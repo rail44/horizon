@@ -11,7 +11,7 @@ use crate::judge::ApprovalCandidate;
 use crate::tools::bash;
 use crate::tools::bash::{ApprovalSource, HostExecutionApproval};
 use crate::tools::output::{Response, error as error_output};
-use crate::tools::state::{SessionRuntime, ToolSessionState, session_runtime};
+use crate::tools::state::{SessionRuntime, session_runtime};
 
 /// The user's decision on a pending `ApprovalRequested` tool call.
 #[derive(Clone, Debug)]
@@ -133,79 +133,6 @@ pub fn resolve_auto_approval(
         &ApprovalDecision::Approve,
         candidate.approval.kind.clone(),
         ApprovalSource::Judge,
-    )
-}
-
-/// The result a tool call resolves to when it would otherwise wait for a
-/// human in a session that has none (`ToolSessionState::is_unattended`):
-/// the call does not run, and the model is told what it may reach instead.
-/// `None` in an attended session, whose approval path is unchanged.
-///
-/// This is the pre-fold shape, for a call whose `ToolCallRequested` has not
-/// been folded into the session's live frame yet — the host's
-/// synchronous approval gate. [`refuse_unattended`] is the same refusal for
-/// a request already in the frame.
-pub fn unattended_refusal_result(
-    tool_state: &ToolSessionState,
-    request: &ToolCallRequest,
-) -> Option<ToolCallResult> {
-    let message = unattended_refusal_message(tool_state, request)?;
-    Some(request.identity().finish(error_output(message)))
-}
-
-/// [`unattended_refusal_result`] folded into the session's live frame and
-/// paired with the provider command, for a candidate already recorded there
-/// — what an approval left to a human resolves to in an unattended session.
-/// A candidate offering to retry an attempt that already ran resolves to
-/// that attempt's result instead, as a deny would, with a note that the
-/// retry needed an approval nobody can give: the model keeps what the
-/// command printed. `None` when the session is attended or has no
-/// registered runtime.
-pub fn refuse_unattended(
-    session_id: SessionId,
-    candidate: &ApprovalCandidate,
-) -> Option<ApprovalOutcome> {
-    let runtime = session_runtime(session_id)?;
-    if !runtime.tool_state.is_unattended() {
-        return None;
-    }
-    if let Some(prior) = candidate.approval.kind.prior_result() {
-        let mut prior = prior.clone();
-        if let Some(output) = prior.output.as_object_mut() {
-            output.insert(
-                "retry_not_approved".into(),
-                serde_json::Value::String(format!(
-                    "Retrying this call needed an approval ({}), and this session has nobody \
-                     who can give it; this is the result of the attempt that ran.",
-                    candidate.approval.reason
-                )),
-            );
-        }
-        return Some(forward_prior_result(&runtime, prior));
-    }
-    let result = unattended_refusal_result(&runtime.tool_state, &candidate.request)?;
-    Some(ApprovalOutcome::from(ToolUpdate::finish(
-        &runtime.live_state,
-        result,
-    )))
-}
-
-fn unattended_refusal_message(
-    tool_state: &ToolSessionState,
-    request: &ToolCallRequest,
-) -> Option<String> {
-    if !tool_state.is_unattended() {
-        return None;
-    }
-    Some(
-        crate::tools::out_of_root_refusal(tool_state, &request.tool_id, &request.input)
-            .unwrap_or_else(|| {
-                format!(
-                    "`{}` needs approval and this session has nobody who can give it; the call \
-                     was not run.",
-                    request.tool_id
-                )
-            }),
     )
 }
 

@@ -27,16 +27,13 @@ mod worktree;
 pub use background::{drain_session_work, session_tool_work_settled};
 pub(crate) mod web;
 
-pub use approval::{
-    ApprovalDecision, ApprovalOutcome, refuse_unattended, resolve_approval, resolve_auto_approval,
-    unattended_refusal_result,
-};
+pub use approval::{ApprovalDecision, ApprovalOutcome, resolve_approval, resolve_auto_approval};
 pub(crate) use bash::metadata_writable_roots;
 pub use catalog::READ_ONLY_TOOL_IDS;
 pub(crate) use catalog::{Definition, builtin_definitions, definitions, permission_for_tool};
 pub use completion::{BashCompletion, ToolCompletion, should_fold_completion};
 pub use fs::restore_file_versions;
-pub(crate) use fs::{call_escapes_root, call_writes_git_metadata, out_of_root_refusal};
+pub(crate) use fs::{call_escapes_root, call_writes_git_metadata};
 // The `task` host seam (`docs/agent-explore-design.md`): `pub`
 // because `horizon-agent-host` implements it and installs it on every
 // session's `ToolSessionState`, the same way it constructs the network

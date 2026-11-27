@@ -114,11 +114,6 @@ impl SessionEnvironment<'_> {
                     requester_id: session_id,
                     provider_id: provider_id.clone(),
                     workspace_root: workspace_root.clone(),
-                    // A child's approval is shown through its requester, so
-                    // a requester nobody watches has nobody to show it to.
-                    requester_unattended: role_id
-                        .and_then(|role| packages.resolve_role(role))
-                        .is_some_and(|role| role.unattended),
                     forwarded: Default::default(),
                 }))
             };
@@ -166,26 +161,14 @@ impl SessionEnvironment<'_> {
             .unwrap_or_default();
         let tool_state = tool_session_builder_for(workspace_root, agent_config.tools, recall)
             .with_primary_checkout(primary_checkout)
-            // An unattended role's session (a wiki thread, a board session)
-            // has nobody to answer an approval prompt raised for it.
-            .with_unattended(
-                role_id
-                    .and_then(|role| packages.resolve_role(role))
-                    .is_some_and(|role| role.unattended),
-            )
-            // A role that may not write here gets a shell that writes
-            // nowhere (`docs/agent-subagent-design.md` decision 7); one that
-            // writes only in its own worktree gets a writable one when the
-            // activation that makes the worktree prepares this again.
+            // A role that may not write gets a shell that writes nowhere
+            // (`docs/agent-subagent-design.md` decision 7).
             .with_read_only(
                 match role_id
                     .and_then(|role| packages.resolve_role(role))
                     .map(|role| role.writes)
                 {
                     Some(RoleWrites::Nowhere) => Some(ReadOnly::Delegated),
-                    Some(RoleWrites::InOwnWorktree) if !isolated => {
-                        Some(ReadOnly::UntilOwnWorktree)
-                    }
                     _ => None,
                 },
             )

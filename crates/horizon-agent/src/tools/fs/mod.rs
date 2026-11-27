@@ -10,8 +10,6 @@ mod staleness;
 mod traverse;
 mod write;
 
-use serde_json::Value;
-
 use super::state::ToolSessionState;
 
 pub(super) use edit::execute as edit;
@@ -116,54 +114,6 @@ pub(crate) fn call_writes_git_metadata<'a>(
         .write_paths()
         .into_iter()
         .find(|path| safety::is_in_git_metadata(tool_state, path))
-}
-
-/// The message an out-of-root read is refused with when no human can
-/// approve it: which root this session may read, plus the equivalent
-/// in-workspace path when the request named the same relative path in
-/// another working tree of this repository. `None` for a call this module
-/// does not own, or one that names no path.
-pub(crate) fn out_of_root_refusal(
-    tool_state: &ToolSessionState,
-    tool_id: &str,
-    input: &Value,
-) -> Option<String> {
-    let path_arg = read_path_arg(tool_id, input)?;
-    let workspace_root = tool_state.workspace_root()?;
-    let verb = match tool_id {
-        "fs_grep" => "search",
-        "fs_glob" => "list",
-        _ => "read",
-    };
-    let mut message = format!(
-        "`{tool_id}` cannot {verb} `{path_arg}`: it is outside this session's workspace root \
-         `{}`, and this session has nobody who can approve access outside it.",
-        workspace_root.display()
-    );
-    match safety::in_workspace_equivalent(tool_state, path_arg) {
-        Some(equivalent) => message.push_str(&format!(
-            " That path is in another checkout of the same repository; the same path in this \
-             workspace is `{}`. Use that one.",
-            equivalent.display()
-        )),
-        None => message.push_str(&format!(
-            " Work from paths under `{}` instead.",
-            workspace_root.display()
-        )),
-    }
-    Some(message)
-}
-
-fn read_path_arg<'a>(tool_id: &str, input: &'a Value) -> Option<&'a str> {
-    match tool_id {
-        "fs_read" => input.get("path").and_then(Value::as_str),
-        // `path` is the alias `tools::input::Grep`/`Glob` accept.
-        "fs_glob" | "fs_grep" => input
-            .get("base_path")
-            .or_else(|| input.get("path"))
-            .and_then(Value::as_str),
-        _ => None,
-    }
 }
 
 use super::output::error as error_output;

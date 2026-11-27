@@ -838,10 +838,8 @@ fn an_empty_prompt_or_description_is_rejected_without_spawning_anything() {
 #[test]
 fn a_requester_that_may_not_write_cannot_start_a_write_child() {
     let (host, _terminated) = ScriptedHost::new();
-    let requester = Requester::with_read_only(
-        Some(host.clone()),
-        Some(crate::tools::ReadOnly::UntilOwnWorktree),
-    );
+    let requester =
+        Requester::with_read_only(Some(host.clone()), Some(crate::tools::ReadOnly::Delegated));
     let output = requester.call(
         "t1",
         TOOL_ID,
@@ -851,7 +849,7 @@ fn a_requester_that_may_not_write_cannot_start_a_write_child() {
     assert!(
         output["message"]
             .as_str()
-            .is_some_and(|message| message.contains("worktree of its own")),
+            .is_some_and(|message| message.contains("a write task cannot be started")),
         "{output}"
     );
     assert!(host.started.lock().unwrap().is_empty());

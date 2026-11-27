@@ -733,7 +733,7 @@ mod tests {
         std::fs::write(root_path.join("tracked.txt"), "before").unwrap();
         let tracked = root_path.join("tracked.txt");
         let tool_state = crate::tools::ToolSessionBuilder::new(root_path.clone())
-            .with_read_only(Some(crate::tools::ReadOnly::UntilOwnWorktree))
+            .with_read_only(Some(crate::tools::ReadOnly::Delegated))
             .build();
         let plan = |tool_id: &str, input: serde_json::Value| {
             plan_tool_call(
@@ -768,7 +768,7 @@ mod tests {
             };
             let message = output.message().to_string();
             assert!(
-                message.contains("worktree of its own"),
+                message.contains("leave the step that writes to the session that delegated"),
                 "{tool_id}: {message}"
             );
         }

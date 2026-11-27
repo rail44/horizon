@@ -40,7 +40,6 @@ pub(super) struct AgentHostExplorationHost {
     pub(super) workspace_root: Option<PathBuf>,
     /// Whether the requesting session is one nobody watches: its children's
     /// approvals then have nobody to be shown to.
-    pub(super) requester_unattended: bool,
     /// Every child approval shown through the requester and not yet
     /// settled, by child -- withdrawn when the child ends.
     pub(super) forwarded: Mutex<HashMap<SessionId, Vec<OccurrenceId>>>,
@@ -165,9 +164,6 @@ impl horizon_agent::tools::ExplorationHost for AgentHostExplorationHost {
     }
 
     fn forward_approval(&self, child: SessionId, request: ApprovalRequest) -> bool {
-        if self.requester_unattended {
-            return false;
-        }
         lock_unpoisoned(&self.forwarded)
             .entry(child)
             .or_default()
@@ -274,15 +270,15 @@ mod tests {
     /// result comes back.
     #[test]
     fn a_childs_out_of_root_read_asks_and_once_denied_the_session_still_reports() {
-        let workspace = std::env::temp_dir().canonicalize().unwrap().join(format!(
-            "horizon-unattended-explore-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let workspace = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("horizon-explore-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&workspace).unwrap();
-        let outside = workspace.parent().unwrap().join(format!(
-            "horizon-unattended-outside-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let outside = workspace
+            .parent()
+            .unwrap()
+            .join(format!("horizon-explore-outside-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&outside).unwrap();
         let outside_file = outside.join("elsewhere.txt");
         std::fs::write(&outside_file, "not yours\n").unwrap();
@@ -293,7 +289,6 @@ mod tests {
             requester_id: SessionId::new(),
             provider_id: lock_unpoisoned(&state.providers).default_provider_id(),
             workspace_root: Some(workspace.clone()),
-            requester_unattended: false,
             forwarded: Default::default(),
         };
         let started = horizon_agent::tools::ExplorationHost::start(
@@ -399,7 +394,6 @@ mod tests {
             requester_id,
             provider_id: lock_unpoisoned(&state.providers).default_provider_id(),
             workspace_root: None,
-            requester_unattended: true,
             forwarded: Default::default(),
         };
         let started = horizon_agent::tools::ExplorationHost::start(
@@ -551,7 +545,6 @@ mod tests {
                 requester_id,
                 provider_id: ProviderId("builtin.agent.mock".to_string()),
                 workspace_root: Some(root.clone()),
-                requester_unattended: false,
                 forwarded: Default::default(),
             });
         let tool_state = horizon_agent::tools::ToolSessionBuilder::for_current_dir(
@@ -651,7 +644,6 @@ mod tests {
                 requester_id,
                 provider_id: ProviderId("builtin.agent.mock".to_string()),
                 workspace_root: None,
-                requester_unattended: false,
                 forwarded: Default::default(),
             });
         let tool_state = horizon_agent::tools::ToolSessionBuilder::for_current_dir(
@@ -849,7 +841,6 @@ mod tests {
             requester_id: SessionId::new(),
             provider_id: ProviderId("builtin.agent.mock".into()),
             workspace_root: None,
-            requester_unattended: false,
             forwarded: Default::default(),
         };
         assert!(host.wait_stopped(parent, Duration::from_secs(2)));

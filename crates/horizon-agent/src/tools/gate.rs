@@ -9,15 +9,13 @@
 //! 1. The judge is offered the call. If it takes it, the call is pending:
 //!    nothing is shown, and the judge's answer comes back later as
 //!    `ToolCompletion::ApprovalJudged`.
-//! 2. A call the judge does not take, or gives back, is left to a person.
-//!    A session nobody can approve for (`ToolSessionState::is_unattended`)
-//!    resolves it as a refused result the model can act on; any other
-//!    session asks.
+//! 2. A call the judge does not take, or gives back, is asked of a
+//!    person.
 //!
 //! Every event the gate returns is already in the session's live state
 //! (`live`); the host only publishes it and sends what it is told to. The
-//! judge and whether the session is attended come from its registered
-//! runtime; a session without one has every call put to a person.
+//! judge comes from its registered runtime; a session without one has
+//! every call put to a person.
 
 use crate::contract::{
     ApprovalKind, ApprovalRequest, Command, Event, OccurrenceId, SessionId, SessionState,
@@ -25,7 +23,7 @@ use crate::contract::{
 };
 use crate::judge::{ApprovalCandidate, ApprovalGate, ApprovalJudgment, JudgeDecision};
 
-use super::approval::{ApprovalOutcome, refuse_unattended, resolve_auto_approval};
+use super::approval::{ApprovalOutcome, resolve_auto_approval};
 use crate::live::LiveState;
 
 use super::state::session_runtime;
@@ -54,7 +52,7 @@ pub fn judged(session_id: SessionId, live: &LiveState, judgment: ApprovalJudgmen
             session_id,
             &judgment.candidate,
         )),
-        JudgeDecision::Escalate => leave_to_a_person(session_id, live, judgment.candidate),
+        JudgeDecision::Escalate => leave_to_a_person(live, judgment.candidate),
     }
 }
 
@@ -119,7 +117,7 @@ fn offer(session_id: SessionId, live: &LiveState, candidate: ApprovalCandidate) 
     };
     match gate {
         ApprovalGate::Pending => GateStep::Pending,
-        ApprovalGate::Human(candidate) => leave_to_a_person(session_id, live, *candidate),
+        ApprovalGate::Human(candidate) => leave_to_a_person(live, *candidate),
     }
 }
 
@@ -147,16 +145,9 @@ pub(crate) fn review(
     }
 }
 
-/// A session nobody can approve for refuses the call; any other asks,
-/// while the call is still waiting for a verdict.
-fn leave_to_a_person(
-    session_id: SessionId,
-    live: &LiveState,
-    candidate: ApprovalCandidate,
-) -> GateStep {
-    if let Some(outcome) = refuse_unattended(session_id, &candidate) {
-        return GateStep::Decided(outcome);
-    }
+/// The call is asked of a person, while it is still waiting for a
+/// verdict.
+fn leave_to_a_person(live: &LiveState, candidate: ApprovalCandidate) -> GateStep {
     let frame = live.frame();
     let approval = candidate.approval;
     if !super::should_fold_completion(&frame, &approval.call_id)

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use super::*;
-use crate::contract::{ToolCallId, ToolCallResult, ToolOutcome};
+use crate::contract::ToolCallId;
 use crate::decision::{DecisionClient, DecisionRequest, DecisionResponse};
 use crate::judge::JudgeHandle;
 use crate::live::LiveState;
@@ -26,7 +26,7 @@ impl DecisionClient for Unhurried {
 struct Session {
     id: SessionId,
     live: LiveState,
-    root: tempfile::TempDir,
+    _root: tempfile::TempDir,
     _results: crossbeam_channel::Receiver<ToolCompletion>,
 }
 
@@ -37,8 +37,8 @@ impl Drop for Session {
 }
 
 /// A registered session that may read only its own root, with or without a
-/// person to ask and a judge to offer calls to.
-fn session(unattended: bool, judged: bool) -> Session {
+/// judge to offer calls to.
+fn session(judged: bool) -> Session {
     let root = tempfile::tempdir().unwrap();
     let canonical = root.path().canonicalize().unwrap();
     let judge = judged.then(|| {
@@ -51,7 +51,6 @@ fn session(unattended: bool, judged: bool) -> Session {
         crate::config::AgentToolsConfig::default(),
         RecallContext::default(),
     )
-    .with_unattended(unattended)
     .with_judge(judge)
     .build();
     let id = SessionId::new();
@@ -61,7 +60,7 @@ fn session(unattended: bool, judged: bool) -> Session {
     Session {
         id,
         live,
-        root,
+        _root: root,
         _results: receiver,
     }
 }
@@ -93,7 +92,7 @@ fn asks(events: &[Event]) -> bool {
 
 #[test]
 fn a_call_nobody_judges_is_put_to_a_person() {
-    let session = session(false, false);
+    let session = session(false);
     let candidate = outside_read(&session.live, "ask");
 
     let GateStep::Asked(events) = open(session.id, &session.live, candidate.clone()) else {
@@ -115,32 +114,8 @@ fn a_call_nobody_judges_is_put_to_a_person() {
 }
 
 #[test]
-fn a_session_nobody_can_approve_for_refuses_instead_of_asking() {
-    let session = session(true, false);
-    let candidate = outside_read(&session.live, "refuse");
-
-    let GateStep::Decided(ApprovalOutcome::Applied(update)) =
-        open(session.id, &session.live, candidate.clone())
-    else {
-        panic!("an unattended session refuses");
-    };
-    let (events, result) = update.into_parts();
-    let result: ToolCallResult = result.expect("the call finishes");
-    assert_eq!(result.call_id, candidate.request.call_id);
-    assert_eq!(result.outcome, ToolOutcome::Failed);
-    let root = session.root.path().canonicalize().unwrap();
-    let message = result.output["message"].as_str().unwrap().to_string();
-    assert!(message.contains(&root.display().to_string()), "{message}");
-    assert!(!asks(&events));
-    assert!(
-        !asks(&session.live.events()),
-        "no prompt for a session nobody watches"
-    );
-}
-
-#[test]
-fn a_call_the_judge_takes_waits_for_it_even_where_nobody_can_approve() {
-    let session = session(true, true);
+fn a_call_the_judge_takes_waits_for_it() {
+    let session = session(true);
     let candidate = outside_read(&session.live, "judged");
 
     std::assert_matches!(
@@ -160,7 +135,7 @@ fn a_call_the_judge_takes_waits_for_it_even_where_nobody_can_approve() {
 
 #[test]
 fn a_call_the_judge_gives_back_is_put_to_a_person() {
-    let session = session(false, false);
+    let session = session(false);
     let candidate = outside_read(&session.live, "escalated");
 
     let step = judged(
@@ -183,7 +158,7 @@ fn a_call_the_judge_gives_back_is_put_to_a_person() {
 
 #[test]
 fn a_reissued_call_is_a_new_attempt_that_closes_a_fetch_stopped_at_a_new_domain() {
-    let session = session(false, false);
+    let session = session(false);
     let first = outside_read(&session.live, "fetch").request;
 
     let reissued = reissue(

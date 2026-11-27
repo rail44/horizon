@@ -111,7 +111,8 @@ has no way to reach an agent at all. The agent never reads
     (stage 6), a resumed session is not running already.
 - What the roles' `unattended` did, refusing instead of asking when no
   one can approve, is the client's: a client with no person behind it
-  answers `session/request_permission` itself.
+  answers `session/request_permission` itself. The flag went in stage 5
+  (#117).
 
 ### The board
 
@@ -194,9 +195,12 @@ settings (#117):
 
 - which of the agent's own tools a session has (the wiki thread is
   given only the wiki's MCP server, and the agent's builtin tools are
-  narrowed by this option);
+  narrowed by this option): `tools`, `all` or `read-only`, chosen at
+  `session/new`;
 - writing nothing until the session is in its own worktree (what
-  `RoleWrites::InOwnWorktree` did for the board's task sessions).
+  `RoleWrites::InOwnWorktree` did for the board's task sessions). It
+  went in stage 5 with no role setting it; the board, when it is made
+  again, asks for it as such an option if it needs it (#117).
 
 ### Sessions on demand (after the move)
 

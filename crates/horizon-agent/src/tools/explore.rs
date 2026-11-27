@@ -182,10 +182,9 @@ pub trait ExplorationHost: Send + Sync {
 
     /// Shows `request`, raised by `child`, to the human answering for the
     /// requesting session (`docs/agent-subagent-design.md` decision 4); the
-    /// answer goes straight to the child. `false` when nobody can answer --
-    /// the default, and a requester that is itself unattended -- and the
-    /// child then fails as a task that asked for an approval it can never
-    /// receive.
+    /// answer goes straight to the child. `false` when nobody can answer
+    /// (the default), and the child then fails as a task that asked for an
+    /// approval it can never receive.
     fn forward_approval(
         &self,
         _child: SessionId,

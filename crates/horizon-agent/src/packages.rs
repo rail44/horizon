@@ -116,7 +116,7 @@ impl Packages {
             .iter()
             .copied()
             .chain(self.0.roles.iter().copied())
-            .filter(|role| !crate::roles::is_delegated(role.id) && !role.unattended)
+            .filter(|role| !crate::roles::is_delegated(role.id))
             .collect()
     }
 

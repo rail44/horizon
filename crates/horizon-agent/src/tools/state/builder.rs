@@ -56,7 +56,6 @@ impl ToolSessionBuilder {
                 skills: SkillRegistry::default(),
                 packages: Default::default(),
                 data_home: None,
-                unattended: false,
                 read_only: None,
                 loopback_connect: Vec::new(),
                 domains: SessionDomainPolicy::default(),
@@ -112,12 +111,6 @@ impl ToolSessionBuilder {
     /// Install what packages add: the tools a call can name.
     pub fn with_packages(mut self, packages: crate::packages::Packages) -> Self {
         self.inner.packages = packages;
-        self
-    }
-
-    /// Record whether any client can answer an approval prompt.
-    pub fn with_unattended(mut self, unattended: bool) -> Self {
-        self.inner.unattended = unattended;
         self
     }
 

@@ -91,14 +91,6 @@ pub struct RoleDefinition {
     /// module doc's v2 update), so a repository skill can override an
     /// embedded one even for a role.
     pub skill_ids: &'static [&'static str],
-    /// Whether nobody is there to answer an approval for a session with this
-    /// role -- it has no pane, or it works where its owner is not watching
-    /// -- so a tool call the judge would leave to a human is refused instead
-    /// of parked (`ToolSessionState::is_unattended`), and the session goes
-    /// on. Such a role is started by the harness, never by the user, so
-    /// [`user_launchable`] leaves it out. The wiki's thread role and the
-    /// board's roles set it.
-    pub unattended: bool,
 }
 
 /// Where a role's sessions may write ([`RoleDefinition::writes`]).
@@ -108,8 +100,6 @@ pub enum RoleWrites {
     Anywhere,
     /// Nowhere: a delegated child that only reads ([`EXPLORE_ROLE`]).
     Nowhere,
-    /// Only in a worktree made for the session; until it has one, nowhere.
-    InOwnWorktree,
 }
 
 /// [`EXPLORE_ROLE`]'s id, named as a constant because two things outside
@@ -171,7 +161,6 @@ pub(crate) const EXPLORE_ROLE: RoleDefinition = RoleDefinition {
     writes: RoleWrites::Nowhere,
     include_repository_instructions: true,
     skill_ids: &[],
-    unattended: false,
 };
 
 const EXPLORE_ROLE_PROMPT_SECTION: &str = "You are an exploration session: another agent asked \
@@ -222,7 +211,6 @@ pub(crate) const WRITE_TASK_ROLE: RoleDefinition = RoleDefinition {
     writes: RoleWrites::Anywhere,
     include_repository_instructions: true,
     skill_ids: &[],
-    unattended: false,
 };
 
 const WRITE_TASK_ROLE_PROMPT_SECTION: &str = "You are a task session: another agent handed you \
@@ -387,7 +375,6 @@ mod tests {
                 writes: RoleWrites::Anywhere,
                 include_repository_instructions: false,
                 skill_ids: &[],
-                unattended: false,
             }])
             .build();
         let role = packages
@@ -415,7 +402,6 @@ mod tests {
                 writes: RoleWrites::Anywhere,
                 include_repository_instructions: false,
                 skill_ids: &[],
-                unattended: false,
             }])
             .build();
         // Built-in roles must still be found.
@@ -452,7 +438,6 @@ mod tests {
             writes: RoleWrites::Anywhere,
             include_repository_instructions: false,
             skill_ids: &[],
-            unattended: false,
         };
         let packages = crate::packages::Packages::builder()
             .roles(vec![role("test-first", "First")])

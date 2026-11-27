@@ -353,7 +353,7 @@ fn fs_grep_and_glob_out_of_root_route_to_approval() {
     std::assert_matches!(execution, Execution::AwaitApproval(_));
 }
 
-// --- Git metadata reads and the unattended refusal ----------------------
+// --- Git metadata reads ---------------------------------------------------
 
 /// A linked worktree laid out on disk the way `git worktree add` leaves
 /// one, built with plain file writes: nothing here invokes git, so no
@@ -361,7 +361,6 @@ fn fs_grep_and_glob_out_of_root_route_to_approval() {
 /// fixture.
 struct LinkedWorktreeLayout {
     root: PathBuf,
-    main: PathBuf,
     workspace: PathBuf,
     worktree_git_dir: PathBuf,
     common_git_dir: PathBuf,
@@ -392,7 +391,6 @@ fn linked_worktree_layout(label: &str) -> LinkedWorktreeLayout {
     fs::write(worktree_git_dir.join("HEAD"), "ref: refs/heads/agent\n").unwrap();
     LinkedWorktreeLayout {
         root,
-        main,
         workspace,
         worktree_git_dir,
         common_git_dir,
@@ -500,132 +498,6 @@ fn writes_never_reach_the_git_metadata_a_read_may() {
     assert!(is_error(&output), "{output}");
 
     assert_eq!(fs::read_to_string(&head).unwrap(), before);
-    fs::remove_dir_all(layout.root).unwrap();
-}
-
-/// An out-of-root read in an ordinary (attended) session is unchanged: it
-/// routes to the approval gate and there is no refusal to substitute.
-#[test]
-fn an_attended_session_still_asks_for_an_out_of_root_read() {
-    let root = temp_workspace("attended-asks");
-    let outside = temp_workspace("attended-asks-outside");
-    let outside_file = outside.join("notes.txt");
-    fs::write(&outside_file, "elsewhere").unwrap();
-
-    let tool_state = ToolSessionState::new(root);
-    let request = read_request(
-        "call-attended",
-        "fs_read",
-        json!({ "path": outside_file.display().to_string() }),
-    );
-
-    std::assert_matches!(
-        execute_agent_tool(&StubHostTools, &tool_state, SessionId::new(), &request),
-        Execution::AwaitApproval(_)
-    );
-    assert!(
-        crate::tools::unattended_refusal_result(&tool_state, &request).is_none(),
-        "an attended session has someone to ask"
-    );
-    let events = crate::tools::test_support::policy_events(
-        &Event::ToolCallRequested(request),
-        &tool_state,
-        SessionId::new(),
-    );
-    assert!(
-        events
-            .iter()
-            .any(|event| matches!(event, Event::ApprovalRequested(_)))
-    );
-
-    fs::remove_dir_all(outside).unwrap();
-}
-
-/// The refusal an unattended session gets names the root it may read.
-#[test]
-fn the_refusal_names_the_workspace_root() {
-    let root = temp_workspace("refusal-root");
-    let outside = temp_workspace("refusal-root-outside");
-    let outside_file = outside.join("Cargo.toml");
-    fs::write(&outside_file, "[package]\n").unwrap();
-
-    let tool_state = crate::tools::ToolSessionBuilder::new(root.clone())
-        .with_unattended(true)
-        .build();
-    let result = crate::tools::unattended_refusal_result(
-        &tool_state,
-        &read_request(
-            "call-refused",
-            "fs_read",
-            json!({ "path": outside_file.display().to_string() }),
-        ),
-    )
-    .expect("an unattended session refuses instead of asking");
-
-    assert!(result.is_error());
-    let message = result.output["message"].as_str().unwrap().to_string();
-    assert!(message.contains(&root.display().to_string()), "{message}");
-    assert!(
-        message.contains(&outside_file.display().to_string()),
-        "{message}"
-    );
-    assert!(message.contains("Work from paths under"), "{message}");
-
-    fs::remove_dir_all(root).unwrap();
-    fs::remove_dir_all(outside).unwrap();
-}
-
-/// A path inside another checkout of the same repository is answered with
-/// this session's own copy of it — the main worktree and a sibling linked
-/// worktree alike.
-#[test]
-fn the_refusal_points_at_this_workspaces_copy_of_another_checkouts_path() {
-    let layout = linked_worktree_layout("refusal-sibling");
-    let sibling = layout.root.join("sibling");
-    fs::create_dir_all(sibling.join("src")).unwrap();
-    fs::create_dir_all(layout.common_git_dir.join("worktrees").join("sibling")).unwrap();
-    fs::write(
-        layout
-            .common_git_dir
-            .join("worktrees")
-            .join("sibling")
-            .join("gitdir"),
-        sibling.join(".git").display().to_string(),
-    )
-    .unwrap();
-    for tree in [&layout.main, &sibling, &layout.workspace] {
-        fs::create_dir_all(tree.join("src")).unwrap();
-        fs::write(tree.join("src").join("lib.rs"), "fn main() {}\n").unwrap();
-    }
-
-    let tool_state = crate::tools::ToolSessionBuilder::new(layout.workspace.clone())
-        .with_unattended(true)
-        .build();
-    let expected = layout
-        .workspace
-        .join("src")
-        .join("lib.rs")
-        .display()
-        .to_string();
-
-    for other in [&layout.main, &sibling] {
-        let result = crate::tools::unattended_refusal_result(
-            &tool_state,
-            &read_request(
-                "call-other-checkout",
-                "fs_read",
-                json!({ "path": other.join("src").join("lib.rs").display().to_string() }),
-            ),
-        )
-        .expect("an unattended session refuses instead of asking");
-        let message = result.output["message"].as_str().unwrap().to_string();
-        assert!(
-            message.contains("another checkout of the same repository"),
-            "{message}"
-        );
-        assert!(message.contains(&expected), "{message}");
-    }
-
     fs::remove_dir_all(layout.root).unwrap();
 }
 

@@ -42,9 +42,6 @@ pub enum ReadOnly {
     /// (`docs/agent-subagent-design.md` decision 7): whatever writes is
     /// left to the session that delegated to it.
     Delegated,
-    /// A session whose role writes only in a worktree of its own
-    /// (`roles::RoleWrites::InOwnWorktree`) and that has none yet.
-    UntilOwnWorktree,
 }
 
 impl ReadOnly {
@@ -56,11 +53,6 @@ impl ReadOnly {
                 "this session is read-only: its shell can write nowhere, so nothing can grant \
                  this. Use commands that only read, and leave the step that writes to the \
                  session that delegated to you"
-            }
-            Self::UntilOwnWorktree => {
-                "this session writes only in a worktree of its own and has none yet, so nothing \
-                 can grant this. Use commands and tools that only read; writing files, building, \
-                 and running tests wait until the session's own worktree is active"
             }
         }
     }
@@ -125,20 +117,11 @@ struct Inner {
     /// Horizon's data home, where the knowledge tools keep their store
     /// (`RigAgentConfig::data_home`). `None`: they have none.
     data_home: Option<PathBuf>,
-    /// Whether nobody is there to answer an approval prompt for this session
-    /// (`roles::RoleDefinition::unattended`): a wiki thread, a board
-    /// session. A call that would otherwise wait for a human resolves as a
-    /// refused tool result instead, so the session keeps running
-    /// (`tools::approval::unattended_refusal_result`). Threaded in after
-    /// construction through [`ToolSessionBuilder`]: only
-    /// `horizon-agent-host`'s `session::run_session` knows the session's role.
-    /// `false` everywhere except that call site.
-    unattended: bool,
     /// Why this session may write nothing at all, or `None` when it may
     /// (`roles::RoleDefinition::writes`, `docs/agent-subagent-design.md`
     /// decision 7): its sandbox gets no writable root and no write grant,
     /// and the file-writing tools are refused before they run. Threaded in
-    /// through [`ToolSessionBuilder`] alongside `unattended`.
+    /// through [`ToolSessionBuilder`].
     read_only: Option<ReadOnly>,
     /// Loopback TCP endpoints this session's contained calls may connect to
     /// (e.g. a compile cache on `127.0.0.1:4226`), from the project's
@@ -223,12 +206,6 @@ impl ToolSessionState {
     #[cfg(test)]
     pub(crate) fn without_root() -> Self {
         Self::with_root(None, AgentToolsConfig::default(), RecallContext::default())
-    }
-
-    /// Whether an approval prompt raised for this session would reach
-    /// nobody -- see [`Inner::unattended`]'s doc comment.
-    pub(crate) fn is_unattended(&self) -> bool {
-        self.inner.unattended
     }
 
     /// Why this session may write nothing at all, if it may not -- see
