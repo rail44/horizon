@@ -39,7 +39,12 @@ pub fn test_config() -> AgentConfig {
         },
         rig,
         persistence: AgentPersistenceConfig {
-            sessions_dir: Default::default(),
+            // A session's lock makes its log (`lock::take`): not in the
+            // directory the tests run in.
+            sessions_dir: std::env::temp_dir().join(format!(
+                "horizon-agent-host-test-sessions-{}",
+                std::process::id()
+            )),
             legacy_event_log: None,
             duckdb_path: None,
             data_home: Default::default(),
@@ -175,7 +180,11 @@ fn session_fixtures_do_not_read_host_provider_or_persistence_settings() {
             config.rig.clearing_threshold_pct,
             horizon_agent::config::RigAgentConfig::default().clearing_threshold_pct
         );
-        assert!(config.persistence.sessions_dir.as_os_str().is_empty());
+        assert!(
+            (config.persistence.sessions_dir).starts_with(std::env::temp_dir()),
+            "{:?}",
+            config.persistence.sessions_dir
+        );
         assert_eq!(config.persistence.duckdb_path, None);
         assert!(!config.providers.entries[0].api_key_present);
     }
