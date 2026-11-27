@@ -287,6 +287,11 @@ lands:
   `docs/image-viewer-design.md`): a `file://` link to an image clicked in
   a terminal opens it over the workspace, through the extensions' own
   `horizon:ui/opener`. Git diff is not started.
+- **The agent as an extension, extensions serving each other —
+  decided 2026-11-28** (board #114, `docs/agent-as-extension-design.md`):
+  the ACP client becomes the agent extension's, extensions publish
+  typed WIT interfaces to each other through the shell, and the agent
+  view becomes an extension.
 - **Board and wiki as ACP clients, sessions hosted on demand —
   implemented 2026-11-27** (board #117, `docs/agent-sessions-on-demand-design.md`):
   the agent knows nothing of the board or the wiki; the board's thread
