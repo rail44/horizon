@@ -538,7 +538,8 @@ impl Mapper {
             Event::ModelSelected { .. }
             | Event::ReasoningSelected { .. }
             | Event::PromptPrefixFixed(_)
-            | Event::PromptChangesTold { .. } => Vec::new(),
+            | Event::PromptChangesTold { .. }
+            | Event::InstructionsGiven { .. } => Vec::new(),
             Event::SessionTitled { title } => {
                 vec![Outgoing::update(v2::SessionUpdate::SessionInfoUpdate(
                     v2::SessionInfoUpdate::new().title(title.clone()),

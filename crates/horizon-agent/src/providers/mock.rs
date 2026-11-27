@@ -614,6 +614,7 @@ mod tests {
                 trusted_project: true,
                 modules: None,
                 packages: None,
+                instructions: None,
             });
             let commands = handle.sender();
             let events = handle.events();
@@ -666,6 +667,7 @@ mod tests {
             trusted_project: true,
             modules: None,
             packages: None,
+            instructions: None,
         });
         handle.sender().send(Command::Suspend).unwrap();
         let events = handle.events();

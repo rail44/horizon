@@ -43,6 +43,9 @@ pub struct NewSession {
     /// The session's packages with the tools its client handed it; `None`
     /// has the provider use its own.
     pub packages: Option<crate::packages::Packages>,
+    /// The instructions the session's client gave it now (ACP's
+    /// `systemPrompt`).
+    pub instructions: Option<String>,
 }
 
 pub(crate) trait Provider: Send + Sync {
@@ -224,6 +227,7 @@ impl ProviderRegistry {
                 trusted_project: session.trusted_project,
                 modules: session.modules,
                 packages: session.packages,
+                instructions: session.instructions,
             })
         })
     }

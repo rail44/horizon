@@ -41,6 +41,22 @@ impl SessionModule for DelegationRouting {
     }
 }
 
+/// The instructions the session's client gave it (ACP's `systemPrompt`,
+/// appended to the agent's own).
+pub(super) struct ClientInstructions;
+
+impl SessionModule for ClientInstructions {
+    fn sections(&self, cx: &ResolveContext<'_>) -> Vec<Section> {
+        match &cx.config.client_instructions {
+            Some(text) => vec![Section {
+                name: "client",
+                text: text.clone(),
+            }],
+            None => Vec::new(),
+        }
+    }
+}
+
 /// The session's role's own section.
 pub(super) struct RoleSection;
 

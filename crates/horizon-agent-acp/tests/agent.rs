@@ -774,3 +774,18 @@ async fn a_closed_sessions_mcp_servers_stop() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
+
+/// A client's `systemPrompt` (ACP v2): the agent takes it appended to its
+/// own instructions, and refuses one that would replace them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_system_prompt_is_taken_appended_and_refused_otherwise() {
+    let agent_acp = InProcess::start();
+    let client = agent_acp.connect().await;
+    let appended = v2::SystemPrompt::new(vec!["Answer in one line.".to_string().into()]);
+    open_session(&client, session_new().system_prompt(appended)).await;
+
+    let replacing = v2::SystemPrompt::new(vec!["Only this.".to_string().into()])
+        .mode(v2::SystemPromptMode::Override);
+    let refused = client.request(session_new().system_prompt(replacing)).await;
+    assert!(refused.is_err(), "{refused:?}");
+}

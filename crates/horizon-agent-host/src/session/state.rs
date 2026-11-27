@@ -74,6 +74,9 @@ pub struct AgentHostState {
     /// The MCP servers each session's client named for it, kept running
     /// for the session's life (`crate::mcp`).
     mcp: Mutex<HashMap<SessionId, Arc<crate::mcp::McpServers>>>,
+    /// The instructions each session's client gave it at `session/new`
+    /// (ACP's `systemPrompt`), for its start to hand the provider.
+    instructions: Mutex<HashMap<SessionId, String>>,
     pub(super) agent_subscribers: super::attachment::Streams,
     /// In-process observers of a session's `contract::Event` stream,
     /// installed alongside (never instead of) the client-facing
@@ -159,6 +162,7 @@ impl AgentHostState {
             writer: Mutex::new(writer),
             sessions: Mutex::new(HashMap::new()),
             mcp: Mutex::new(HashMap::new()),
+            instructions: Mutex::new(HashMap::new()),
             agent_subscribers: Mutex::new(HashMap::new()),
             task_seeds: Mutex::new(HashMap::new()),
             session_subscriptions: Mutex::new(HashMap::new()),
@@ -200,6 +204,19 @@ impl AgentHostState {
     pub(crate) fn drop_mcp(&self, session_id: SessionId) {
         let servers = lock_unpoisoned(&self.mcp).remove(&session_id);
         drop(servers);
+        lock_unpoisoned(&self.instructions).remove(&session_id);
+    }
+
+    /// Keeps the instructions `session_id`'s client gave it, for its start.
+    pub(crate) fn give_instructions(&self, session_id: SessionId, text: String) {
+        lock_unpoisoned(&self.instructions).insert(session_id, text);
+    }
+
+    /// The instructions `session_id`'s client gave it at `session/new`.
+    pub(crate) fn session_instructions(&self, session_id: SessionId) -> Option<String> {
+        lock_unpoisoned(&self.instructions)
+            .get(&session_id)
+            .cloned()
     }
 
     /// The packages a session runs with: these, with the tools its MCP

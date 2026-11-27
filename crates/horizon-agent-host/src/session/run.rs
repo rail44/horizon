@@ -102,6 +102,7 @@ pub(super) fn run_session(
                 packages: state
                     .has_mcp(session_id)
                     .then(|| state.session_packages(session_id)),
+                instructions: state.session_instructions(session_id),
             },
         )
     };

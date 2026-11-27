@@ -125,6 +125,10 @@ pub(crate) struct StartSession {
     /// own. Code, not data: never serialized.
     #[serde(skip)]
     pub packages: Option<crate::packages::Packages>,
+    /// The instructions the session's client gave it now (ACP's
+    /// `systemPrompt`); a session started again has them in `history`.
+    #[serde(default)]
+    pub instructions: Option<String>,
 }
 
 /// Retained Git environment identity; base is the resolved commit, never an
@@ -331,6 +335,12 @@ pub enum Event {
         sections: Vec<String>,
         tools: Vec<String>,
     },
+    /// The instructions the session's client gave it when it was started
+    /// (ACP's `systemPrompt`, appended), kept for a session started again:
+    /// `session/resume` carries none.
+    InstructionsGiven {
+        text: String,
+    },
 
     InputOutcome(SessionInputOutcome),
     DeliveryAcknowledged(String),
@@ -496,6 +506,7 @@ pub fn event_kind(event: &Event) -> &'static str {
         Event::SessionTitled { .. } => "session_titled",
         Event::PromptPrefixFixed(_) => "prompt_prefix_fixed",
         Event::PromptChangesTold { .. } => "prompt_changes_told",
+        Event::InstructionsGiven { .. } => "instructions_given",
         Event::InputOutcome(_) => "input_outcome",
         Event::DeliveryAcknowledged(_) => "delivery_acknowledged",
         Event::ConversationRecorded(_) => "conversation_recorded",

@@ -42,6 +42,11 @@ impl Connection {
         self.state.clone()
     }
 
+    /// Keeps the instructions a client gave `session_id` at `session/new`.
+    pub(crate) fn give_instructions(&self, session_id: SessionId, text: String) {
+        self.state.give_instructions(session_id, text);
+    }
+
     /// Whether `session_id`'s thread is running in this process.
     pub(crate) fn is_running(&self, session_id: SessionId) -> bool {
         self.state.session_exists(session_id)

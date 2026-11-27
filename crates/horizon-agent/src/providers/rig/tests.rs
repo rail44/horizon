@@ -1762,6 +1762,7 @@ fn start_fallback_rig_session_with_history(
             trusted_project: true,
             modules: None,
             packages: None,
+            instructions: None,
         },
     );
     let tx = handle.sender();
@@ -2365,6 +2366,7 @@ fn session_environment_uses_the_start_session_workspace_root_for_an_isolated_ses
         trusted_project: true,
         modules: None,
         packages: None,
+        instructions: None,
     };
 
     let environment = session_environment(&request);
@@ -2388,6 +2390,7 @@ fn session_environment_falls_back_to_process_cwd_when_no_workspace_root_is_known
         trusted_project: true,
         modules: None,
         packages: None,
+        instructions: None,
     };
 
     let environment = session_environment(&request);
@@ -3384,4 +3387,77 @@ fn restored_input_admission_and_receipts_match_the_live_session() {
             }
         }
     }
+}
+
+/// Starts a fallback rig session given `instructions` (ACP's
+/// `systemPrompt`) over `history`, and collects what it records as it
+/// starts.
+fn started_with_instructions(instructions: Option<&str>, history: Vec<Event>) -> Vec<Event> {
+    let provider = Provider::for_entry(RigAgentConfig {
+        api_key_present: false,
+        model: "unused-in-fallback-mode".to_string(),
+        ..Default::default()
+    });
+    let handle = AgentProvider::start_session(
+        &provider,
+        StartSession {
+            session_id: SessionId::new(),
+            provider_id: ProviderId("builtin.agent.rig".to_string()),
+            role_id: None,
+            workspace_root: None,
+            history,
+            trusted_project: true,
+            modules: None,
+            packages: None,
+            instructions: instructions.map(str::to_string),
+        },
+    );
+    let rx = handle.events();
+    let mut events = Vec::new();
+    while let Ok(event) = rx.recv_timeout(std::time::Duration::from_secs(1)) {
+        if let Some(event) = event.into_event() {
+            let done = matches!(event, Event::PromptPrefixFixed(_));
+            events.push(event);
+            if done {
+                break;
+            }
+        }
+    }
+    let _ = handle.sender().send(Command::Shutdown);
+    events
+}
+
+/// The instructions a client gives a session are the last section of its
+/// system prompt, and recorded; a session started again over that record,
+/// given none, keeps them.
+#[test]
+fn a_clients_instructions_are_the_last_section_and_kept_for_a_resume() {
+    let events = started_with_instructions(Some("Answer in one line."), Vec::new());
+    assert!(
+        events.contains(&Event::InstructionsGiven {
+            text: "Answer in one line.".into()
+        }),
+        "{events:?}"
+    );
+    let Some(Event::PromptPrefixFixed(prefix)) = events.last() else {
+        panic!("{events:?}");
+    };
+    assert_eq!(prefix.sections.last().unwrap(), "Answer in one line.");
+
+    let resumed = started_with_instructions(
+        None,
+        vec![Event::InstructionsGiven {
+            text: "Answer in one line.".into(),
+        }],
+    );
+    assert!(
+        !resumed
+            .iter()
+            .any(|event| matches!(event, Event::InstructionsGiven { .. })),
+        "recorded once: {resumed:?}"
+    );
+    let Some(Event::PromptPrefixFixed(prefix)) = resumed.last() else {
+        panic!("{resumed:?}");
+    };
+    assert_eq!(prefix.sections.last().unwrap(), "Answer in one line.");
 }

@@ -153,9 +153,13 @@ has no way to reach an agent at all. The agent never reads
 
 ### Roles
 
-A role's prompt section and its skill pointers become text the client
-sends first. What else a role set has no standard carrier, and becomes a
-session config option the agent advertises, ACP's form for per-session
+A role's prompt section and its skill pointers come in the client's
+`systemPrompt` at `session/new` (ACP v2), appended to the agent's own
+instructions (#117). The agent advertises `session.systemPrompt` (append
+only), makes the text the last section of the session's system prompt,
+and records it (`Event::InstructionsGiven`), since `session/resume`
+carries none. What else a role set has no standard carrier, and becomes
+a session config option the agent advertises, ACP's form for per-session
 settings (#117):
 
 - which of the agent's own tools a session has (the wiki thread is
@@ -198,10 +202,10 @@ Each ends with the gate clean.
 6. **Sessions on demand**: per-session locks, no startup resume, one
    process per session.
 
-## To settle in stage 3
+## How a client knows a turn's final answer
 
-How a client knows a turn's final answer. `session/prompt` is answered
-at once today (`hub.rs:474-492`), so a client would read the last agent
-message before the session goes idle. Whether v2's `session/prompt`
-should be answered when the turn ends, with its stop reason, is read in
-the ACP specification first and then decided (#117).
+v2's `session/prompt` is answered once the prompt is in the
+conversation, not when the turn ends ("Processing and completion are
+reported through `state_update` session updates"), as the agent does.
+A client takes the last agent message once the session's state goes
+idle (#117).

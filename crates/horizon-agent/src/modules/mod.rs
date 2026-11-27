@@ -232,6 +232,7 @@ pub(crate) fn builtin(
         Arc::new(sections::Skills),
         Arc::new(sections::RepositoryInstructions),
         Arc::new(sections::KnowledgeIndex),
+        Arc::new(sections::ClientInstructions),
         Arc::new(crate::providers::rig::TierOneClearing {
             threshold_pct: config.clearing_threshold_pct,
         }),

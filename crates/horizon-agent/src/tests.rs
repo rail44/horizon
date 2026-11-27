@@ -37,6 +37,7 @@ fn mock_agent_emits_initial_session_events() {
             trusted_project: true,
             modules: None,
             packages: None,
+            instructions: None,
         },
     );
 
@@ -87,6 +88,7 @@ fn provider_initialization_preserves_a_replayed_failed_turn() {
             trusted_project: true,
             modules: None,
             packages: None,
+            instructions: None,
         });
         let rx = handle.events();
         // Created, initialization message, then input readiness.
@@ -591,6 +593,7 @@ fn mock_agent_accepts_tool_call_result_command() {
             trusted_project: true,
             modules: None,
             packages: None,
+            instructions: None,
         },
     );
     let tx = handle.sender();
@@ -635,6 +638,7 @@ fn mock_agent_cancel_mid_turn_keeps_partial_and_marks_cancelled() {
             trusted_project: true,
             modules: None,
             packages: None,
+            instructions: None,
         },
     );
     let tx = handle.sender();
@@ -729,6 +733,7 @@ fn mock_agent_slow_turn_emits_provider_request_lifecycle_in_order() {
             trusted_project: true,
             modules: None,
             packages: None,
+            instructions: None,
         },
     );
     let tx = handle.sender();
@@ -786,6 +791,7 @@ fn mock_agent_cancel_marks_pending_approval_cancelled_and_recovers() {
             trusted_project: true,
             modules: None,
             packages: None,
+            instructions: None,
         },
     );
     let tx = handle.sender();
@@ -1128,6 +1134,7 @@ fn provider_registry_starts_builtin_provider() {
                 trusted_project: true,
                 modules: None,
                 packages: None,
+                instructions: None,
             },
         )
         .expect("builtin provider");

@@ -555,6 +555,9 @@ pub struct RigAgentConfig {
     /// (fail-closed), matching `StartSession::trusted_project`'s own
     /// `#[serde(default)]`.
     pub trusted_project: bool,
+    /// Instructions the session's client gave it (ACP's `systemPrompt`,
+    /// appended): the last section of its system prompt.
+    pub client_instructions: Option<String>,
     /// The `decision_model` connection the session's turn-continuation
     /// check asks (`docs/agent-decision-model-design.md`). Copied from
     /// [`AgentConfig::decision`] onto every provider's config when the
@@ -587,6 +590,7 @@ impl Default for RigAgentConfig {
             clearing_threshold_pct: DEFAULT_CLEARING_TRIGGER_PCT,
             allowed_tool_ids: None,
             trusted_project: false,
+            client_instructions: None,
             decision: None,
             data_home: None,
         }

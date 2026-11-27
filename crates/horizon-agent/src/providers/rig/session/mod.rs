@@ -75,6 +75,7 @@ pub(super) fn spawn_rig_session(
     let provider_id = request.provider_id;
     let session_id = request.session_id;
     let fallback_events = request.history;
+    let given_instructions = request.instructions;
     let restored_inputs = input::Inputs::restore(&fallback_events);
     let trusted_project = request.trusted_project;
     let composed = request.modules;
@@ -85,6 +86,14 @@ pub(super) fn spawn_rig_session(
     // role-level.
     let mut config = config;
     config.trusted_project = trusted_project;
+    // The client's instructions: given now, or kept from when the session
+    // was started (`session/resume` carries none), and recorded once.
+    let kept = fallback_events.iter().rev().find_map(|event| match event {
+        Event::InstructionsGiven { text } => Some(text.clone()),
+        _ => None,
+    });
+    let to_record = given_instructions.clone().filter(|_| kept.is_none());
+    config.client_instructions = given_instructions.or(kept);
 
     let panic_events_tx = events_tx.clone();
     thread::spawn(move || {
@@ -145,6 +154,9 @@ pub(super) fn spawn_rig_session(
                 super::reasoning_selection(&config),
             ));
             // Recorded beside the conversation, once the session is there.
+            if let Some(text) = to_record {
+                let _ = events_tx.send(Event::InstructionsGiven { text }.into());
+            }
             for record in settled.records {
                 let _ = events_tx.send(record.into());
             }

@@ -257,7 +257,8 @@ impl Shared {
                     v2::SessionCapabilities::new()
                         .fork(v2::SessionForkCapabilities::new())
                         .options(v2::SessionOptionsCapabilities::new())
-                        .mcp(v2::McpCapabilities::new().stdio(v2::McpStdioCapabilities::new())),
+                        .mcp(v2::McpCapabilities::new().stdio(v2::McpStdioCapabilities::new()))
+                        .system_prompt(v2::SessionSystemPromptCapabilities::new()),
                 ),
             ),
         )
@@ -289,6 +290,10 @@ impl Shared {
             },
         };
         let servers = request.mcp_servers;
+        let instructions = match request.system_prompt.map(appended_instructions).transpose() {
+            Ok(instructions) => instructions,
+            Err(error) => return responder.respond_with_error(error),
+        };
         let new = SessionNew {
             // The agent names its sessions.
             session_id: SessionId::new(),
@@ -303,6 +308,9 @@ impl Shared {
             // spawn, and a spawn racing `set_writer` would run without it.
             this.connection.wait_until_resume_ready().await;
             let session_id = new.session_id;
+            if let Some(text) = instructions {
+                this.connection.give_instructions(session_id, text);
+            }
             if !servers.is_empty() {
                 match crate::mcp::connect(servers, session_id).await {
                     Ok(connected) => this.connection.hand_mcp(session_id, connected),
@@ -638,6 +646,28 @@ fn answer<T: agent_client_protocol::JsonRpcResponse>(
 /// Serves one accepted connection until the client goes away. A dropped
 /// connection is never a session lifecycle event: every attachment on it
 /// ends as `Detached` and the sessions keep running.
+/// The text of a client's `systemPrompt`, which this agent takes appended
+/// to its own instructions, in text blocks: another mode, another block,
+/// or none at all is refused, as ACP asks.
+fn appended_instructions(prompt: v2::SystemPrompt) -> Result<String, Error> {
+    let invalid =
+        |message: &str| Error::new(agent_client_protocol::ErrorCode::INVALID_PARAMS, message);
+    if prompt.mode != v2::SystemPromptMode::Append {
+        return Err(invalid("this agent takes a systemPrompt appended only"));
+    }
+    if prompt.content.is_empty() {
+        return Err(invalid("a systemPrompt needs content"));
+    }
+    let mut texts = Vec::new();
+    for block in prompt.content {
+        let v2::ContentBlock::Text(text) = block else {
+            return Err(invalid("this agent takes a systemPrompt of text only"));
+        };
+        texts.push(text.text);
+    }
+    Ok(texts.join("\n\n"))
+}
+
 pub async fn serve<R, W>(read: R, write: W, state: Arc<AgentHostState>) -> Result<(), Error>
 where
     R: AsyncRead + Send + 'static,
