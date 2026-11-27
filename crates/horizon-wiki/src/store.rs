@@ -15,6 +15,8 @@ use crate::{Result, WikiError};
 
 /// The concept file's name; it is not a page.
 pub const CONCEPTS_FILE: &str = "concepts.md";
+/// The file that names the project the store is of.
+const PROJECT_FILE: &str = "project";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Store {
@@ -57,6 +59,25 @@ impl Store {
 
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// The project the store is of, as whoever last opened it from the
+    /// project said ([`Self::remember_project`]): where a thread's agent
+    /// session works. A store's directory name cannot be read back into
+    /// its project.
+    pub fn project(&self) -> Option<PathBuf> {
+        let text = std::fs::read_to_string(self.dir.join(PROJECT_FILE)).ok()?;
+        let root = PathBuf::from(text.trim());
+        root.is_absolute().then_some(root)
+    }
+
+    /// Writes down that the store is of the project at `root`.
+    pub fn remember_project(&self, root: &Path) -> Result<()> {
+        if self.project().as_deref() == Some(root) {
+            return Ok(());
+        }
+        std::fs::create_dir_all(&self.dir)?;
+        crate::page::write_atomically(&self.dir.join(PROJECT_FILE), &root.to_string_lossy())
     }
 
     /// The file of page `name` (a slug: lowercase letters, digits, hyphens).

@@ -2769,7 +2769,6 @@ dependencies = [
  "horizon-control",
  "horizon-daemon-testkit",
  "horizon-sandbox",
- "horizon-wiki-flow",
  "libc",
  "serde_json",
  "tempfile",
@@ -3097,21 +3096,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "horizon-wiki-flow"
-version = "0.1.0"
-dependencies = [
- "crossbeam-channel",
- "horizon-agent",
- "horizon-agent-host",
- "horizon-wiki",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "uuid",
-]
-
-[[package]]
 name = "horizon-wiki-plugin"
 version = "0.1.0"
 dependencies = [
@@ -3121,6 +3105,7 @@ dependencies = [
  "horizon-wiki",
  "keyboard-types",
  "markdown",
+ "serde_json",
  "uuid",
  "wit-bindgen 0.63.0",
 ]

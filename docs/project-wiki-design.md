@@ -439,11 +439,11 @@ owner's call.
   Esc closes it). Not yet decided between this and the margin.
 - **Only "a session is writing a reply" is shown** ("エージェントが返信を
   書こうとしている状態であることのみは見えてよい"), in English like the
-  rest of Horizon. `horizon-wiki-flow` writes
-  `threads/replying.json` each pass: comments whose input the thread's
-  session accepted, with no reply yet, while that session runs. The
-  shell's session list carries no status, and adopting hidden thread
-  sessions as the board adopts its own was the heavier alternative.
+  rest of Horizon. The wiki extension (`plugins/wiki/src/answer.rs`)
+  writes `threads/replying.json`: a comment goes on it when it is handed
+  to the thread's session and off it when the answer is written. (Since
+  board #117 the thread's sessions are ordinary sessions of the
+  workspace, listed with the rest, where their approvals wait.)
 
 ### Still open before planning
 

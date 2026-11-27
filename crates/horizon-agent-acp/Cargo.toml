@@ -7,7 +7,6 @@ edition = "2024"
 anyhow = "1.0"
 horizon-agent = { path = "../horizon-agent" }
 horizon-agent-host = { path = "../horizon-agent-host" }
-horizon-wiki-flow = { path = "../horizon-wiki-flow" }
 horizon-config = { path = "../horizon-config" }
 horizon-sandbox = { path = "../horizon-sandbox" }
 # `_exit`, for a drain.

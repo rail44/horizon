@@ -94,7 +94,6 @@ impl InProcess {
             config: setup.config,
             config_path: setup.config_path,
             places,
-            start_dir: None,
             control_socket: setup.control_socket,
             checkpoints: false,
             before_resume: setup.before_resume,
@@ -787,5 +786,25 @@ async fn a_system_prompt_is_taken_appended_and_refused_otherwise() {
     let replacing = v2::SystemPrompt::new(vec!["Only this.".to_string().into()])
         .mode(v2::SystemPromptMode::Override);
     let refused = client.request(session_new().system_prompt(replacing)).await;
+    assert!(refused.is_err(), "{refused:?}");
+}
+
+/// A client chooses a session's built-in tools at `session/new` with the
+/// `tools` option: `all` or `read-only`; any other value is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_tools_option_is_taken_at_session_new_and_refused_otherwise() {
+    let agent_acp = InProcess::start();
+    let client = agent_acp.connect().await;
+    let tools = |value: &str| {
+        let mut options = initial_options(&mock_provider_id().0);
+        options.push(v2::InitialSessionConfigOption::new(
+            acp::TOOLS_CONFIG_ID,
+            v2::SessionConfigOptionValue::id(value.to_string()),
+        ));
+        v2::NewSessionRequest::new(test_cwd()).config_options(options)
+    };
+    open_session(&client, tools(acp::TOOLS_READ_ONLY)).await;
+    open_session(&client, tools(acp::TOOLS_ALL)).await;
+    let refused = client.request(tools("writes-only")).await;
     assert!(refused.is_err(), "{refused:?}");
 }

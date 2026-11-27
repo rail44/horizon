@@ -1,7 +1,8 @@
-//! What the wiki gives agents, as plain data and functions a composition
-//! root wraps (`horizon-wiki-flow` registers them with `horizon-agent`): the
-//! page tools, the role a thread's session runs with, the input that hands a
-//! comment to it, and the derived ids that tie a thread to its session.
+//! What the wiki gives agents, as plain data and functions: the page tools
+//! (`horizon mcp wiki` serves them), the instructions a thread's session is
+//! started with, the prompt that hands it a comment, how its answer is read
+//! from what the agent sends (ACP JSON), and the id of the reply written
+//! for it. The wiki extension is the threads' client (`plugins/wiki`).
 
 use std::path::PathBuf;
 
@@ -23,43 +24,14 @@ pub fn derived_id(name: &str) -> Uuid {
     Uuid::new_v5(&NAMESPACE, name.as_bytes())
 }
 
-/// The session that answers the thread whose root annotation is `root`.
-pub fn thread_session(root: &str) -> Uuid {
-    derived_id(&format!("thread-session:{root}"))
-}
-
 /// The id of the reply recorded for answer `answer` of session `session`,
 /// so a reply delivered twice is recorded once.
 pub fn reply_id(session: Uuid, answer: &str) -> Uuid {
     derived_id(&format!("reply:{session}:{answer}"))
 }
 
-pub const THREAD_ROLE_ID: &str = "wiki-thread";
-pub const THREAD_ROLE_TITLE: &str = "Wiki Thread";
-
-/// Read-only access to the repository and the web, plus the wiki's own
-/// tools: a thread's session does not change the repository
-/// (docs/project-wiki-design.md, "Comments and the wiki view").
-pub const THREAD_ROLE_TOOLS: &[&str] = &[
-    "fs_read",
-    "fs_grep",
-    "fs_glob",
-    "recall_search",
-    "recall_read",
-    "recall_sessions",
-    "knowledge_read",
-    "skill_read",
-    "task",
-    "web_search",
-    "web_fetch",
-    "wiki_list",
-    "wiki_read",
-    "wiki_write",
-    "wiki_edit",
-];
-
-pub const THREAD_ROLE_SKILLS: &[&str] = &["project-wiki"];
-
+/// What a thread's session is told it does: the first part of
+/// [`thread_instructions`].
 pub const THREAD_ROLE_PROMPT: &str = "You answer the owner's comments on the project wiki: \
      human-facing pages, kept outside the repository, that describe the project's current \
      state. Each message names a page, the passage the comment is on, and the owner's \
@@ -317,6 +289,133 @@ pub fn unanswered(thread: &Thread) -> Vec<&Annotation> {
         .collect()
 }
 
+/// The instructions a thread's session is started with: the thread role's
+/// text and the `project-wiki` skill, whose page format it follows.
+pub fn thread_instructions() -> String {
+    let skill = crate::skill::SKILL_SOURCE;
+    // The skill's front matter is for a skill registry, not for the model.
+    let body = (skill.strip_prefix("---"))
+        .and_then(|rest| rest.split_once("\n---"))
+        .map_or(skill, |(_, body)| body);
+    format!(
+        "{THREAD_ROLE_PROMPT}\n\nThe `project-wiki` skill:\n\n{}",
+        body.trim()
+    )
+}
+
+/// The line that ends the prompt for comment `id`: what tells the prompt
+/// apart in the session's history.
+fn comment_marker(id: &str) -> String {
+    format!("(wiki comment {id})")
+}
+
+/// The prompt that hands `annotation` in `thread` on page `page` (its
+/// name) to the thread's session.
+pub fn comment_prompt(
+    store: &Store,
+    page: &str,
+    thread: &Thread,
+    annotation: &Annotation,
+) -> String {
+    format!(
+        "{}\n\n{}",
+        thread_input(store, page, thread, annotation),
+        comment_marker(&annotation.id)
+    )
+}
+
+/// What a thread's session has said of comment `id`, read from what the
+/// agent sent for it (ACP `session/update`s as JSON, in order).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Answered {
+    /// The comment's prompt is in the session.
+    pub asked: bool,
+    /// The turn that answers it has ended: its last agent message, empty
+    /// when it gave none.
+    pub answer: Option<String>,
+}
+
+/// [`Answered`] of comment `id`, from `messages`: the turn after the last
+/// user message that carries the comment's marker.
+pub fn answered(messages: &[Value], id: &str) -> Answered {
+    let marker = comment_marker(id);
+    let mut users: Vec<(String, String, usize)> = Vec::new();
+    let updates: Vec<&Value> = (messages.iter())
+        .filter(|message| message["method"] == "session/update")
+        .map(|message| &message["params"]["update"])
+        .collect();
+    // Each user message's text by its id, and where it began.
+    for (at, update) in updates.iter().enumerate() {
+        let kind = update["sessionUpdate"].as_str().unwrap_or_default();
+        let message_id = update["messageId"].as_str().unwrap_or_default().to_string();
+        match kind {
+            "user_message_chunk" => match users.iter_mut().find(|(id, ..)| *id == message_id) {
+                Some((_, text, _)) => text.push_str(&chunk_text(&update["content"])),
+                None => users.push((message_id, chunk_text(&update["content"]), at)),
+            },
+            "user_message" => {
+                let text = blocks_text(&update["content"]);
+                match users.iter_mut().find(|(id, ..)| *id == message_id) {
+                    Some((_, held, _)) => *held = text,
+                    None => users.push((message_id, text, at)),
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(&(_, _, asked_at)) = (users.iter().rev()).find(|(_, text, _)| text.contains(&marker))
+    else {
+        return Answered::default();
+    };
+    let mut agent: Vec<(String, String)> = Vec::new();
+    for update in &updates[asked_at..] {
+        let kind = update["sessionUpdate"].as_str().unwrap_or_default();
+        let message_id = update["messageId"].as_str().unwrap_or_default().to_string();
+        match kind {
+            "agent_message_chunk" => match agent.iter_mut().find(|(id, _)| *id == message_id) {
+                Some((_, text)) => text.push_str(&chunk_text(&update["content"])),
+                None => agent.push((message_id, chunk_text(&update["content"]))),
+            },
+            "agent_message" => {
+                let text = blocks_text(&update["content"]);
+                match agent.iter_mut().find(|(id, _)| *id == message_id) {
+                    Some((_, held)) => *held = text,
+                    None => agent.push((message_id, text)),
+                }
+            }
+            "state_update" if update["state"] == "idle" => {
+                let answer = agent
+                    .last()
+                    .map(|(_, text)| text.clone())
+                    .unwrap_or_default();
+                return Answered {
+                    asked: true,
+                    answer: Some(answer),
+                };
+            }
+            _ => {}
+        }
+    }
+    Answered {
+        asked: true,
+        answer: None,
+    }
+}
+
+/// A content block's text; nothing for one that is not text.
+fn chunk_text(block: &Value) -> String {
+    match block["type"].as_str() {
+        Some("text") => block["text"].as_str().unwrap_or_default().to_string(),
+        _ => String::new(),
+    }
+}
+
+fn blocks_text(blocks: &Value) -> String {
+    (blocks.as_array().into_iter().flatten())
+        .map(chunk_text)
+        .collect()
+}
+
 /// The session input text for `annotation` in `thread` on page `page`
 /// (its name). The thread's first message carries the quoted passage.
 pub fn thread_input(store: &Store, page: &str, thread: &Thread, annotation: &Annotation) -> String {
@@ -356,10 +455,74 @@ mod tests {
     use super::*;
     use crate::annotation::{Agent, markdown_body};
 
+    fn update(update: Value) -> Value {
+        json!({"method": "session/update", "params": {"update": update}})
+    }
+
+    fn said(kind: &str, id: &str, text: &str) -> Value {
+        update(
+            json!({"sessionUpdate": kind, "messageId": id, "content": {"type": "text", "text": text}}),
+        )
+    }
+
+    fn idle() -> Value {
+        update(json!({"sessionUpdate": "state_update", "state": "idle"}))
+    }
+
+    /// A comment's answer is the last agent message of the turn after its
+    /// prompt; a turn before it, or one still going, is not it.
+    #[test]
+    fn a_comments_answer_is_read_from_the_turn_after_its_prompt() {
+        let mut messages = vec![
+            said("user_message_chunk", "u0", "Earlier.\n\n(wiki comment c0)"),
+            said("agent_message_chunk", "a0", "An earlier answer."),
+            idle(),
+        ];
+        assert_eq!(answered(&messages, "c1"), Answered::default());
+        messages.push(said("user_message_chunk", "u1", "Is this right?\n\n"));
+        messages.push(said("user_message_chunk", "u1", "(wiki comment c1)"));
+        assert_eq!(
+            answered(&messages, "c1"),
+            Answered {
+                asked: true,
+                answer: None
+            }
+        );
+        messages.push(said("agent_message_chunk", "a1", "Let me look."));
+        messages.push(said("agent_message_chunk", "a2", "Yes, "));
+        messages.push(said("agent_message_chunk", "a2", "it is."));
+        messages.push(update(json!({
+            "sessionUpdate": "agent_message", "messageId": "a2",
+            "content": [{"type": "text", "text": "Yes, it is right."}],
+        })));
+        messages.push(idle());
+        assert_eq!(
+            answered(&messages, "c1"),
+            Answered {
+                asked: true,
+                answer: Some("Yes, it is right.".into())
+            }
+        );
+        assert_eq!(
+            answered(&messages, "c0").answer.as_deref(),
+            Some("An earlier answer.")
+        );
+    }
+
+    /// A thread's session is told the role and the skill, without the
+    /// skill's front matter.
+    #[test]
+    fn a_threads_instructions_carry_the_role_and_the_skill() {
+        let given = thread_instructions();
+        assert!(given.starts_with(THREAD_ROLE_PROMPT), "{given}");
+        assert!(given.contains("The `project-wiki` skill:"), "{given}");
+        assert!(!given.contains("\nname: project-wiki"), "{given}");
+    }
+
     #[test]
     fn derived_ids_are_stable_and_distinct() {
-        assert_eq!(thread_session("urn:uuid:a"), thread_session("urn:uuid:a"));
-        assert_ne!(thread_session("urn:uuid:a"), thread_session("urn:uuid:b"));
+        assert_eq!(derived_id("a"), derived_id("a"));
+        assert_ne!(derived_id("a"), derived_id("b"));
         let session = Uuid::new_v4();
         assert_ne!(reply_id(session, "1"), reply_id(session, "2"));
     }

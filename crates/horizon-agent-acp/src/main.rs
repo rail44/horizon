@@ -78,7 +78,6 @@ async fn main() -> anyhow::Result<()> {
         // Resolved once at startup; a provider reload reads it again.
         config_path: horizon_config::resolved_path(),
         places: Places::from_env(),
-        start_dir: std::env::current_dir().ok(),
         // The shell that started this process puts its control plane here;
         // `workspace_snapshot` asks it.
         control_socket: std::env::var_os("HORIZON_SOCKET")

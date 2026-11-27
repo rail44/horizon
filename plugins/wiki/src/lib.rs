@@ -4,19 +4,34 @@
 //!
 //! The pages and the threads are files in Horizon's own data, which the
 //! extension is lent to write in: a comment is a line appended to the
-//! page's log, where the daemon's wiki flow finds it.
+//! page's log. The extension hands it to the thread's agent session and
+//! writes the answer back (`answer`).
 //!
 //! The view itself is `view`.
 #![cfg(target_family = "wasm")]
 
+mod answer;
 mod view;
 
 #[horizon_ui::plugin(
     name = "wiki",
     title = "Wiki",
-    access(read = ["/"], write = ["{data}/wiki"])
+    access(read = ["/"], write = ["{data}/wiki"]),
+    uses = ["agent"]
 )]
 mod wiki {
+    /// Answers what the owner has asked in a thread (`crate::answer`).
+    #[call]
+    pub async fn answer_thread(store: String, page: String, root: String) {
+        crate::answer::answer_thread(store, page, root).await;
+    }
+
+    /// Answers what is left unanswered on a page (`crate::answer`).
+    #[call]
+    pub async fn settle_threads(store: String, page: String) {
+        crate::answer::settle_threads(store, page).await;
+    }
+
     pub mod pane {
         use std::cell::RefCell;
         use std::path::PathBuf;
@@ -75,6 +90,10 @@ mod wiki {
             let store = horizon_wiki::Store::for_dir(&directory).ok_or_else(|| {
                 format!("{} is not in a repository with a wiki", directory.display())
             })?;
+            // Where a thread's agent session is to work.
+            if let Some(root) = horizon_wiki::store::project_root(&directory) {
+                let _ = store.remember_project(&root);
+            }
             let path = store.page_path(&page).map_err(|error| error.to_string())?;
             if !path.is_file() {
                 return Err(format!("the wiki has no page `{page}`"));

@@ -24,6 +24,8 @@ use uuid::Uuid;
 
 /// The progress hint's file name in `threads/`; not a page log.
 pub const REPLYING_FILE: &str = "replying.json";
+/// Each thread's agent session, by the thread's root annotation.
+const SESSIONS_FILE: &str = "sessions.json";
 
 use crate::annotation::{Agent, Annotation, Motivation, Quote, Target, TextualBody};
 use crate::logical::LogicalText;
@@ -70,6 +72,44 @@ impl Store {
     /// unreadable reads as none: the file is only a progress hint.
     pub fn replying(&self) -> BTreeSet<String> {
         std::fs::read_to_string(self.replying_path())
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    /// Puts comment `id` on the list of those being answered, or takes it
+    /// off.
+    pub fn mark_replying(&self, id: &str, replying: bool) -> Result<()> {
+        let mut ids = self.replying();
+        let changed = match replying {
+            true => ids.insert(id.to_string()),
+            false => ids.remove(id),
+        };
+        if !changed {
+            return Ok(());
+        }
+        std::fs::create_dir_all(self.threads_dir())?;
+        self.write_replying(&ids)
+    }
+
+    /// The agent session that answers the thread whose root annotation is
+    /// `root`, as the agent named it, if one has.
+    pub fn thread_session(&self, root: &str) -> Option<String> {
+        self.thread_sessions().remove(root)
+    }
+
+    /// Writes down that session `session` answers the thread of `root`.
+    pub fn record_thread_session(&self, root: &str, session: &str) -> Result<()> {
+        let mut sessions = self.thread_sessions();
+        sessions.insert(root.to_string(), session.to_string());
+        let text = serde_json::to_string(&sessions)
+            .map_err(|error| WikiError::Invalid(error.to_string()))?;
+        std::fs::create_dir_all(self.threads_dir())?;
+        crate::page::write_atomically(&self.threads_dir().join(SESSIONS_FILE), &text)
+    }
+
+    fn thread_sessions(&self) -> std::collections::BTreeMap<String, String> {
+        std::fs::read_to_string(self.threads_dir().join(SESSIONS_FILE))
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default()

@@ -1,6 +1,6 @@
 # Board and wiki as ACP clients, and sessions hosted on demand
 
-Status: designed; stages 1 to 3 implemented. Board item #117 holds the
+Status: designed; stages 1 to 4 implemented. Board item #117 holds the
 decisions this design follows.
 
 ## Goal
@@ -143,17 +143,37 @@ has no way to reach an agent at all. The agent never reads
 ### The wiki
 
 - **Tools as an MCP server**, `horizon mcp wiki` over stdio: `wiki_list`,
-  `wiki_read`, `wiki_write`, `wiki_edit` over the project's wiki store.
-- **The view prompts the thread's session.** The wiki extension already
-  watches its thread logs; on an owner's comment it starts or resumes the
-  thread's session, prompts it with the thread, and appends the answer
-  to the thread. A wasm extension can do this only through a host
-  interface it does not have yet: an `agent` interface in
-  `plugin.wit` to start or resume a session, prompt it, and follow its
-  updates. The same interface is what the agent view needs to become an
-  extension too (the owner's direction of 2026-11-25 on #114).
-- A thread's session is found again by an id the wiki records with the
-  thread, since an ACP agent names its sessions.
+  `wiki_read` (read-only), `wiki_write`, `wiki_edit` over the project's
+  wiki store, each with its result's schema as `outputSchema`. The shell
+  names it for every session, beside the board's, and vouches for its
+  descriptions (`_meta.horizon.trustedDescriptions`), which the approval
+  judge is then given (#117; other servers', #118).
+- **The extension is the threads' client** (`plugins/wiki/src/answer.rs`),
+  through two host interfaces in `plugin.wit` (#117):
+  - `agent`: `start` (directory, instructions, read-only tools) or
+    `resume` a session, which is then one of the workspace's agent
+    sessions; `prompt` it; read what the agent sent for it as ACP JSON
+    (`messages`, `changed`); answer its permission requests. The host
+    provides it now; an extension is to provide the same interface later
+    (#114).
+  - `calls`: an extension runs a function of its own `calls` export
+    (`#[call] async fn`) in an instance of its own, given each parameter
+    as WAVE text; the instance goes once the function has returned. An
+    extension's lifecycle so far was its views'; this is its work apart
+    from them (#117).
+- The view, once it has written a comment, runs `answer-thread`: the
+  thread's session (the one the store records for the thread, resumed,
+  or a new one started with the thread role and the `project-wiki` skill
+  as instructions and only the built-in tools that change nothing) is
+  prompted with each unanswered comment in turn, and each answer is
+  written to the thread as the session's reply. A page shown with
+  comments nobody is answering runs `settle-threads` for them: what was
+  left when Horizon stopped. Approvals the judge does not take wait in
+  the workspace's sessions, as any session's do.
+- A thread's session is found again by the name the agent gave it, which
+  the store keeps (`threads/sessions.json`); the project a store is of,
+  where the session works, by what the pane or the MCP server last wrote
+  (`project`).
 
 ### Roles
 

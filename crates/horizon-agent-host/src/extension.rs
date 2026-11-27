@@ -1,6 +1,8 @@
 //! What a host's composer adds to the agent without the host naming it:
 //! roles, skills and tools, what starts sessions on its own and where
-//! their answers go. The wiki is the one today (`horizon-wiki-flow`).
+//! their answers go. Horizon's guidance (`horizon-agent-acp`'s) adds prompt
+//! sections; nothing starts sessions or takes answers any more (board
+//! #117: the board and the wiki are the agent's clients).
 
 use std::sync::Arc;
 

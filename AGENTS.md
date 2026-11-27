@@ -32,8 +32,7 @@ on demand, owns every PTY (`docs/terminald-split-design.md`).
 If either binary was never built (or is stale after a change on its side),
 `cargo run` still starts Horizon but that domain's panes fail to spawn a
 runtime — run `cargo build --workspace` first (and again after touching
-`crates/horizon-agent`, `crates/horizon-agent-host`, the flows composed
-into it (`crates/horizon-board-flow`, `crates/horizon-wiki-flow`) or
+`crates/horizon-agent`, `crates/horizon-agent-host` or
 `crates/horizon-agent-acp`, or
 `crates/horizon-terminal-core`/`crates/horizon-terminald`). The agent's
 child is started again whenever it ends, from the binary as it is then,
@@ -431,9 +430,7 @@ their wiring:
   session updates to what the pane shows is `horizon-shell-runtime`'s
   `agent_model`, `agent_view` and `agent_display`. Contract/providers/tools/persistence
   live in `crates/horizon-agent`; the sessions are hosted by
-  `crates/horizon-agent-host` (with the board and the wiki composed in as
-  extensions, `crates/horizon-board-flow` and `crates/horizon-wiki-flow`),
-  served by `crates/horizon-agent-acp` over its standard input and output — see
+  `crates/horizon-agent-host`, served by `crates/horizon-agent-acp` over its standard input and output — see
   `docs/acp-agentd-design.md` and `docs/agent-stdio-child-design.md`.
 - `board/` — the task board as two session-less views, the list and the
   thread, over `crates/horizon-board`; what they decide from, with no

@@ -17,7 +17,6 @@ use horizon_agent_host::hub::{self, flush_event_log_before_exit};
 use horizon_agent_host::session::AgentHostState;
 use horizon_agent_host::startup::{StartupHooks, spawn_resume_task};
 use horizon_agent_host::{outbox, providers};
-use horizon_wiki_flow::WikiFlow;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 /// Where the agent keeps what it keeps, and the daemon it writes the
@@ -70,9 +69,6 @@ pub struct Composition {
     /// `None`: it is not watched.
     pub config_path: Option<PathBuf>,
     pub places: Places,
-    /// The directory the agent starts in: the wiki of its project is
-    /// watched for threads.
-    pub start_dir: Option<PathBuf>,
     /// The control plane of the shell that started the agent, which
     /// `workspace_snapshot` asks.
     pub control_socket: Option<PathBuf>,
@@ -89,15 +85,11 @@ pub struct Composition {
     pub refused: Box<dyn FnOnce(anyhow::Error) + Send>,
 }
 
-/// Horizon's guidance, the board and the wiki. What they add to the agent
-/// (prompt sections, roles, skills and tools) is carried on the agent
-/// configuration (`RigAgentConfig::packages`) to the providers and every
-/// session.
-pub fn extensions(start_dir: Option<PathBuf>, places: &Places) -> Extensions {
-    Extensions::new(vec![
-        Arc::new(guidance::HorizonGuidance),
-        Arc::new(WikiFlow::new(start_dir, places.data_home.clone())),
-    ])
+/// Horizon's guidance. What it adds to the agent (prompt sections) is
+/// carried on the agent configuration (`RigAgentConfig::packages`) to the
+/// providers and every session.
+pub fn extensions() -> Extensions {
+    Extensions::new(vec![Arc::new(guidance::HorizonGuidance)])
 }
 
 /// The agent composed and started: its sessions are read and resumed on a
@@ -113,14 +105,13 @@ impl Agent {
             config,
             config_path,
             places,
-            start_dir,
             control_socket,
             checkpoints,
             before_resume,
             hold_mock_streams,
             refused,
         } = composition;
-        let extensions = extensions(start_dir, &places);
+        let extensions = extensions();
         let mut agent_config = providers::agent_config(&config);
         agent_config.rig.packages = extensions.packages();
         agent_config.persistence = horizon_agent::config::AgentPersistenceConfig {
@@ -218,8 +209,6 @@ mod tests {
     /// one that does not, which would stop every session at startup.
     #[test]
     fn every_skill_the_packages_add_parses() {
-        let places = Places::under(&std::env::temp_dir());
-        let _ =
-            horizon_agent::skills::SkillRegistry::embedded(&extensions(None, &places).packages());
+        let _ = horizon_agent::skills::SkillRegistry::embedded(&extensions().packages());
     }
 }

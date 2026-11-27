@@ -223,11 +223,25 @@ impl State {
             self.target.set(None);
         }
         let id = page.id;
+        // A page shown with comments nobody is answering hands them to
+        // their threads' sessions: they were left when Horizon last
+        // stopped.
+        let left = (page.threads.iter()).any(|placed| {
+            !horizon_wiki::agent::unanswered(&placed.thread).is_empty()
+                && !placed.replying(&page.replying)
+        });
         self.error.set(None);
         self.page.set(Some(Rc::new(page)));
         // The log to watch is known once the page has an id.
         if id != had_id {
             self.watch();
+            if let (true, Some(id), Some(store)) = (left, id, self.store()) {
+                let args = [
+                    horizon_ui::guest::wave_string(&store.dir().to_string_lossy()),
+                    horizon_ui::guest::wave_string(&id.to_string()),
+                ];
+                let _ = horizon_ui::guest::call("settle-threads", &args);
+            }
         }
     }
 
@@ -332,19 +346,29 @@ impl State {
         let written = match &target {
             Target::Selection(chars) => store
                 .ask(&name, chars.clone(), creator, markdown_body(text))
-                .map(|(_, root)| Some(root.id)),
+                .map(|(page, root)| (page, root.id.clone(), Some(root.id))),
             Target::Thread(root) => {
                 let id = self.page.get_untracked().and_then(|page| page.id);
                 match (id, self.placed(root)) {
                     (Some(id), Some(placed)) => store
                         .reply(id, &placed.thread.last().id, creator, markdown_body(text))
-                        .map(|_| None),
+                        .map(|_| (id, root.clone(), None)),
                     _ => return,
                 }
             }
         };
         match written {
-            Ok(new_root) => {
+            Ok((page, root, new_root)) => {
+                // The thread's session is handed the comment apart from the
+                // view, which may go before the answer comes.
+                let args = [
+                    horizon_ui::guest::wave_string(&store.dir().to_string_lossy()),
+                    horizon_ui::guest::wave_string(&page.to_string()),
+                    horizon_ui::guest::wave_string(&root),
+                ];
+                if let Err(error) = horizon_ui::guest::call("answer-thread", &args) {
+                    self.notice.set(Some(error));
+                }
                 self.notice.set(None);
                 self.typed.set(String::new());
                 // A new thread is open and in focus; the keys go back to
