@@ -1,5 +1,5 @@
-use agent_client_protocol::schema::MaybeUndefined;
-use agent_client_protocol::v2::schema as v2;
+use agent_client_protocol_schema::MaybeUndefined;
+use agent_client_protocol_schema::v2;
 use serde_json::json;
 
 use super::*;

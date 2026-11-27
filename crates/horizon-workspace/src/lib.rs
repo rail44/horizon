@@ -20,7 +20,7 @@ mod session;
 mod session_id;
 pub mod snapshot;
 pub mod store;
-pub mod title;
+pub use horizon_session_model::title;
 pub mod types;
 
 pub use arrange::Arrangement;

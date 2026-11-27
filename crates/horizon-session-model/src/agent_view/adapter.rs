@@ -1035,17 +1035,17 @@ mod tests {
     /// the requester's own turn has ended: it waits on the child.
     #[test]
     fn a_task_childs_approval_rides_its_task_line_across_the_requesters_turns() {
-        let child = horizon_wire::SessionId::new();
+        let child = uuid::Uuid::new_v4();
         let mut session = model(
             SessionPhase::Idle,
             vec![
                 user_message("look into it"),
                 turn_end(TurnEndReason::Completed),
-                task_approval_requested(&child.as_uuid().to_string(), "occ-child"),
+                task_approval_requested(&child.to_string(), "occ-child"),
             ],
         );
         session.subagents.push(Subagent {
-            session_id: child.as_uuid().to_string(),
+            session_id: child.to_string(),
             title: Some("map the module".to_string()),
             waiting: true,
             seen_at_epoch_ms: 0,
@@ -1075,7 +1075,7 @@ mod tests {
             model: "gpt-x".to_string(),
         });
         session.subagents.push(Subagent {
-            session_id: horizon_wire::SessionId::new().as_uuid().to_string(),
+            session_id: uuid::Uuid::new_v4().to_string(),
             title: Some("cargo build".to_string()),
             waiting: false,
             seen_at_epoch_ms: 1_000,

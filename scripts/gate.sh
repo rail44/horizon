@@ -29,6 +29,9 @@ step cargo clippy --workspace --all-targets --locked -- -D warnings
 step ./scripts/extensions.sh clippy --locked -- -D warnings
 unset CARGO_BUILD_WARNINGS
 step ./scripts/extensions.sh build --locked
+# The agent session's fold and view model are for an extension too
+# (`docs/agent-as-extension-design.md`): they build for its target.
+step cargo check -p horizon-session-model --target wasm32-wasip2 --locked
 
 # Inside a Horizon sandboxed agent session the default nextest profile
 # cannot pass (AGENTS.md): the tests that probe the host boundary are

@@ -1,6 +1,7 @@
 # The agent as an extension, and extensions that serve each other
 
-Status: decided 2026-11-28 (board #114); step 1 under way.
+Status: decided 2026-11-28 (board #114); step 1 done, step 2 to be
+consulted on (its interfaces).
 
 ## Why
 
@@ -49,7 +50,9 @@ and the shell's public surface, concerns and code shrink.
    `agent_model`, `agent_view` and `agent_display` leave
    `horizon-shell-runtime` for a crate that depends on ACP's schema
    crate (serde only) instead of the SDK, and on nothing that needs
-   tokio, so both the shell and an extension build it.
+   tokio, so both the shell and an extension build it. Done:
+   `horizon-session-model` (with the session title's shape, from
+   `horizon-workspace`), checked for `wasm32-wasip2` by the gate.
 2. **Extensions serving extensions**: the manifest says what a plugin
    provides and which providers it uses; the shell links them, carries
    calls and resources across, and keeps a provider running by the rule

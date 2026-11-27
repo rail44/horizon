@@ -12,6 +12,8 @@ agent-client-protocol = { workspace = true }
 crossbeam-channel = "0.5"
 futures = "0.3"
 horizon-control = { path = "../horizon-control" }
+# The fold of what an agent sends and the pane's view model of it.
+horizon-session-model = { path = "../horizon-session-model" }
 horizon-terminal-core = { path = "../horizon-terminal-core" }
 horizon-wire = { path = "../horizon-wire" }
 horizon-workspace = { path = "../horizon-workspace" }

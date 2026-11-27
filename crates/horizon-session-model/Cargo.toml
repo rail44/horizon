@@ -1,0 +1,20 @@
+[package]
+name = "horizon-session-model"
+description = "Sessions as views read them: a session title's shape, and an agent session folded from what its ACP agent sends, adapted for a pane. Builds for wasm too, so an extension can be the agent's view."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# ACP's types alone (serde), not the SDK, which brings tokio: an extension
+# builds this crate for wasm. The same version the SDK in the workspace
+# uses, so the types are the shell's too.
+agent-client-protocol-schema = { version = "=1.22.0", default-features = false, features = ["unstable_protocol_v2", "unstable_session_fork", "unstable_session_cursors", "unstable_session_options"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[dev-dependencies]
+uuid = { version = "1.18", features = ["v4"] }
+
+[lints]
+workspace = true

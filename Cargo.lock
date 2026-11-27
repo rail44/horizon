@@ -2952,6 +2952,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "horizon-session-model"
+version = "0.1.0"
+dependencies = [
+ "agent-client-protocol-schema",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "horizon-sessions-plugin"
 version = "0.1.0"
 dependencies = [
@@ -2970,6 +2980,7 @@ dependencies = [
  "crossbeam-channel",
  "futures",
  "horizon-control",
+ "horizon-session-model",
  "horizon-terminal-core",
  "horizon-wire",
  "horizon-workspace",
@@ -3129,6 +3140,7 @@ dependencies = [
 name = "horizon-workspace"
 version = "0.1.0"
 dependencies = [
+ "horizon-session-model",
  "horizon-wire",
  "serde",
  "serde_json",

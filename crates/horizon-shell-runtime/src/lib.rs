@@ -18,12 +18,10 @@
 //! its tasks) stays with each shell.
 //!
 //! [`agent_model`] is the agent session as the routes carry it and as a
-//! pane folds it: the events, and the frame they fold into.
+//! pane folds it: the events, and the frame they fold into. It and the
+//! pane's view model of it are `horizon-session-model`'s, re-exported.
 
 mod agent;
-pub mod agent_display;
-pub mod agent_model;
-pub mod agent_view;
 mod attachment;
 mod common;
 mod connection;
@@ -35,6 +33,7 @@ pub mod terminal_glyphs;
 pub mod terminal_links;
 pub use agent::SessionSummary;
 pub use attachment::{AgentCommand, AgentUpdate, AttachmentState};
+pub use horizon_session_model::{agent_display, agent_model, agent_view};
 pub use routing::RuntimeNews;
 pub use terminal::HandOver;
 mod terminal;

@@ -1,7 +1,7 @@
 //! A session's title from its transcript: its first message from the
 //! person, as a tab can show it.
 
-use horizon_workspace::title::derive_session_title;
+use crate::title::derive_session_title;
 
 use crate::agent_model::{AgentFrameItem, MessageRole};
 
