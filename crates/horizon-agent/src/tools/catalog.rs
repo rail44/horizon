@@ -51,6 +51,27 @@ pub(super) fn legend_after(prose: &str, legend: String) -> String {
 }
 
 /// The built-in tools' catalog entries.
+/// The built-in tools that change nothing: they read the workspace, the
+/// session history, the knowledge and the skills, ask a subagent to look,
+/// or search and read the web. A session whose client chose them
+/// (`RigAgentConfig::read_only_tools`) is offered these alone of the
+/// built-in tools.
+pub const READ_ONLY_TOOL_IDS: &[&str] = &[
+    "workspace_snapshot",
+    "fs_read",
+    "fs_grep",
+    "fs_glob",
+    "recall_search",
+    "recall_read",
+    "recall_sessions",
+    "knowledge_read",
+    "skill_read",
+    "task",
+    "task_output",
+    "web_search",
+    "web_fetch",
+];
+
 pub(crate) fn builtin_definitions() -> &'static [Definition] {
     catalog()
 }
@@ -592,5 +613,21 @@ mod tests {
             "{}",
             grep.description
         );
+    }
+}
+
+#[cfg(test)]
+mod read_only_tests {
+    /// Every tool the read-only choice names is a built-in tool.
+    #[test]
+    fn the_read_only_tools_are_built_in_tools() {
+        for id in super::READ_ONLY_TOOL_IDS {
+            assert!(
+                super::builtin_definitions()
+                    .iter()
+                    .any(|tool| tool.id == *id),
+                "{id} is not a built-in tool"
+            );
+        }
     }
 }

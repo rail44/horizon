@@ -12,6 +12,17 @@ pub const MODEL_CONFIG_ID: &str = "model";
 /// are the levels the session's current model takes.
 pub const EFFORT_CONFIG_ID: &str = "effort";
 
+/// `configId` of the session config option a client sets at
+/// `session/new` to choose the session's built-in tools: [`TOOLS_ALL`] or
+/// [`TOOLS_READ_ONLY`], those that change nothing. The tools the client
+/// hands the session (its MCP servers') stay either way. It is chosen when
+/// the session starts and not changed after.
+pub const TOOLS_CONFIG_ID: &str = "tools";
+/// [`TOOLS_CONFIG_ID`]'s value for every built-in tool.
+pub const TOOLS_ALL: &str = "all";
+/// [`TOOLS_CONFIG_ID`]'s value for the built-in tools that change nothing.
+pub const TOOLS_READ_ONLY: &str = "read-only";
+
 /// `optionId` of the approving choice on every `session/request_permission`.
 pub const PERMISSION_OPTION_APPROVE: &str = "approve";
 /// `optionId` of the denying choice on every `session/request_permission`.

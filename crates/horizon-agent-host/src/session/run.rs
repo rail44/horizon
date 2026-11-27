@@ -103,6 +103,7 @@ pub(super) fn run_session(
                     .has_mcp(session_id)
                     .then(|| state.session_packages(session_id)),
                 instructions: state.session_instructions(session_id),
+                read_only_tools: state.chose_read_only_tools(session_id),
             },
         )
     };

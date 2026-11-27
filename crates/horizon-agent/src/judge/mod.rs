@@ -133,12 +133,12 @@ pub enum ApprovalGate {
 /// What the judge is allowed to see for one call -- `docs/agent-approval-
 /// design.md`'s "Input restriction (the injection defense)": prior user
 /// messages plus the raw tool-call arguments only, never tool results or
-/// assistant prose. `tool_description` is populated only for this crate's
-/// own built-in tools (a short, Horizon-authored, static string -- trusted
-/// framing text, not attacker-influenced); left `None` for anything else
-/// (there are no MCP/external tools wired into this crate yet -- see
-/// `docs/agent-approval-design.md`'s "Tool description / schema" open
-/// question for why that case stays unbuilt here).
+/// assistant prose. `tool_description` is populated for this crate's own
+/// built-in tools (a short, Horizon-authored, static string -- trusted
+/// framing text, not attacker-influenced) and for a session tool whose
+/// client vouches for its description as its own text (board #117: the
+/// shell's own MCP servers); left `None` for any other MCP tool, whose
+/// description a third party wrote (board #118).
 #[derive(Clone, Debug)]
 pub(crate) struct JudgeInput {
     pub(crate) identity: crate::contract::ToolCallIdentity,
@@ -161,6 +161,8 @@ pub(crate) struct JudgeInput {
 pub(crate) struct JudgeApprovalContext {
     requested_domains: Vec<String>,
     host_execution_requested: bool,
+    /// A session tool's description its client vouches for.
+    tool_description: Option<String>,
 }
 
 /// One judgment on the session's decision connection.
@@ -220,8 +222,15 @@ impl crate::modules::SessionModule for JudgeModule {
         let prior_user_messages = crate::tools::live_frame_for_session(cx.session_id)
             .map(|frame| prior_user_messages_from_frame(&frame))
             .unwrap_or_default();
-        let context =
+        let mut context =
             trusted_approval_context(&cx.candidate.approval.kind, &cx.candidate.request.tool_id);
+        context.tool_description =
+            crate::tools::session_runtime(cx.session_id).and_then(|runtime| {
+                crate::tools::session_tool::trusted_description(
+                    runtime.tool_state.packages(),
+                    &cx.candidate.request.tool_id,
+                )
+            });
         self.handle.start(
             cx.session_id,
             cx.candidate.clone(),
@@ -237,10 +246,12 @@ fn trusted_approval_context(kind: &ApprovalKind, tool_id: &str) -> JudgeApproval
         ApprovalKind::DomainGrant { domains } => JudgeApprovalContext {
             requested_domains: domains.clone(),
             host_execution_requested: false,
+            tool_description: None,
         },
         ApprovalKind::Standard => JudgeApprovalContext {
             requested_domains: Vec::new(),
             host_execution_requested: tool_id == "bash",
+            tool_description: None,
         },
     }
 }

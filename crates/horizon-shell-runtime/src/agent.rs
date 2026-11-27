@@ -596,9 +596,15 @@ fn mcp_servers(servers: &[super::McpServer], directory: Option<&Path>) -> Vec<v2
                     None => arg.clone(),
                 })
                 .collect();
-            v2::McpServer::Stdio(
-                v2::McpServerStdio::new(server.name.clone(), server.program.clone()).args(args),
-            )
+            let mut stdio =
+                v2::McpServerStdio::new(server.name.clone(), server.program.clone()).args(args);
+            if server.trusted_descriptions {
+                // Read by the agent's MCP client (`horizon-agent-host`'s
+                // `mcp.rs`).
+                let meta = serde_json::json!({"horizon": {"trustedDescriptions": true}});
+                stdio = stdio.meta(meta.as_object().cloned());
+            }
+            v2::McpServer::Stdio(stdio)
         })
         .collect()
 }
@@ -678,7 +684,8 @@ mod mcp_server_tests {
     use super::*;
 
     /// A session's servers are named with its directory in place of
-    /// `{directory}`.
+    /// `{directory}`, and one whose descriptions the client vouches for
+    /// says so in `_meta`.
     #[test]
     fn a_sessions_servers_name_its_directory() {
         let servers = [super::super::McpServer {
@@ -687,6 +694,7 @@ mod mcp_server_tests {
             args: ["mcp", "board", "--dir", "{directory}"]
                 .map(String::from)
                 .to_vec(),
+            trusted_descriptions: true,
         }];
         let named = mcp_servers(&servers, Some(Path::new("/work/project")));
         let [v2::McpServer::Stdio(stdio)] = named.as_slice() else {
@@ -694,5 +702,7 @@ mod mcp_server_tests {
         };
         assert_eq!(stdio.name, "board");
         assert_eq!(stdio.args, ["mcp", "board", "--dir", "/work/project"]);
+        let meta = serde_json::Value::Object(stdio.meta.clone().unwrap());
+        assert_eq!(meta["horizon"]["trustedDescriptions"], true);
     }
 }

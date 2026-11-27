@@ -64,6 +64,14 @@ impl SessionModule for RoleSection {
     /// A role that lists its tools is offered those alone, and `task_output`
     /// only with `task`.
     fn withholds_tool(&self, cx: &ResolveContext<'_>, tool_id: &str) -> bool {
+        // A client that chose built-in tools that change nothing keeps the
+        // tools it handed the session.
+        if cx.config.read_only_tools
+            && !crate::tools::READ_ONLY_TOOL_IDS.contains(&tool_id)
+            && !crate::tools::session_tool::is_session_tool(&cx.config.packages, tool_id)
+        {
+            return true;
+        }
         let Some(allowed) = cx.config.allowed_tool_ids.as_deref() else {
             return false;
         };

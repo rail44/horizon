@@ -37,6 +37,10 @@ pub struct SessionTool {
     pub output_schema: Option<Value>,
     /// Only reads, as the tool's server says: it runs without asking.
     pub read_only: bool,
+    /// The client vouches for the description as its own text (board
+    /// #117), so the approval judge is given it as it is given a built-in
+    /// tool's.
+    pub trusted_description: bool,
     pub call: SessionToolCall,
 }
 
@@ -75,6 +79,17 @@ fn definition_of(tool: &SessionTool) -> super::Definition {
             ToolPermission::RequireApproval
         },
     }
+}
+
+/// The description of the session's tool `tool_id`, when its client
+/// vouches for it, as the catalog shows it.
+pub(crate) fn trusted_description(
+    packages: &crate::packages::Packages,
+    tool_id: &str,
+) -> Option<String> {
+    (packages.session_tools().iter())
+        .find(|tool| tool.id == tool_id && tool.trusted_description)
+        .map(|tool| definition_of(tool).description)
 }
 
 /// The session's tool `tool_id` names, as a [`super::tool::Tool`].
@@ -216,4 +231,45 @@ fn runtime() -> &'static tokio::runtime::Runtime {
             .build()
             .expect("session tools runtime")
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tool(id: &str, trusted_description: bool) -> SessionTool {
+        SessionTool {
+            id: id.to_string(),
+            title: "Write a wiki page".to_string(),
+            description: "Write a project wiki page whole.".to_string(),
+            input_schema: serde_json::json!({"type": "object"}),
+            output_schema: Some(serde_json::json!({
+                "title": "WikiPageWritten",
+                "properties": {"page": {"description": "The page name written."}},
+            })),
+            read_only: false,
+            trusted_description,
+            call: Arc::new(|_| Box::pin(async { Ok(Value::Null) })),
+        }
+    }
+
+    /// The judge is given a session tool's description, with its result's
+    /// fields, only when the client vouches for it.
+    #[test]
+    fn only_a_vouched_description_is_given_to_the_judge() {
+        let packages = crate::packages::Packages::builder()
+            .build()
+            .with_session_tools(vec![
+                tool("mcp__wiki__wiki_write", true),
+                tool("mcp__other__write", false),
+            ]);
+        let given = trusted_description(&packages, "mcp__wiki__wiki_write").unwrap();
+        assert!(
+            given.starts_with("Write a project wiki page whole."),
+            "{given}"
+        );
+        assert!(given.contains("page — The page name written."), "{given}");
+        assert_eq!(trusted_description(&packages, "mcp__other__write"), None);
+        assert_eq!(trusted_description(&packages, "mcp__absent__tool"), None);
+    }
 }

@@ -46,6 +46,8 @@ pub struct NewSession {
     /// The instructions the session's client gave it now (ACP's
     /// `systemPrompt`).
     pub instructions: Option<String>,
+    /// The client chose built-in tools that change nothing.
+    pub read_only_tools: bool,
 }
 
 pub(crate) trait Provider: Send + Sync {
@@ -228,6 +230,7 @@ impl ProviderRegistry {
                 modules: session.modules,
                 packages: session.packages,
                 instructions: session.instructions,
+                read_only_tools: session.read_only_tools,
             })
         })
     }

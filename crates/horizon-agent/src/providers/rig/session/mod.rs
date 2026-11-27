@@ -76,6 +76,7 @@ pub(super) fn spawn_rig_session(
     let session_id = request.session_id;
     let fallback_events = request.history;
     let given_instructions = request.instructions;
+    let chose_read_only = request.read_only_tools;
     let restored_inputs = input::Inputs::restore(&fallback_events);
     let trusted_project = request.trusted_project;
     let composed = request.modules;
@@ -94,6 +95,10 @@ pub(super) fn spawn_rig_session(
     });
     let to_record = given_instructions.clone().filter(|_| kept.is_none());
     config.client_instructions = given_instructions.or(kept);
+    let kept_read_only =
+        (fallback_events.iter()).any(|event| matches!(event, Event::ReadOnlyToolsChosen));
+    let record_read_only = chose_read_only && !kept_read_only;
+    config.read_only_tools = chose_read_only || kept_read_only;
 
     let panic_events_tx = events_tx.clone();
     thread::spawn(move || {
@@ -156,6 +161,9 @@ pub(super) fn spawn_rig_session(
             // Recorded beside the conversation, once the session is there.
             if let Some(text) = to_record {
                 let _ = events_tx.send(Event::InstructionsGiven { text }.into());
+            }
+            if record_read_only {
+                let _ = events_tx.send(Event::ReadOnlyToolsChosen.into());
             }
             for record in settled.records {
                 let _ = events_tx.send(record.into());

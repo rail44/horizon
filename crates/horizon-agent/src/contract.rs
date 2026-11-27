@@ -129,6 +129,12 @@ pub(crate) struct StartSession {
     /// `systemPrompt`); a session started again has them in `history`.
     #[serde(default)]
     pub instructions: Option<String>,
+    /// The session's client chose, at `session/new`, that its built-in
+    /// tools be those that change nothing
+    /// ([`crate::tools::READ_ONLY_TOOL_IDS`]); a session started again has
+    /// the choice in `history`.
+    #[serde(default)]
+    pub read_only_tools: bool,
 }
 
 /// Retained Git environment identity; base is the resolved commit, never an
@@ -341,6 +347,10 @@ pub enum Event {
     InstructionsGiven {
         text: String,
     },
+    /// The session's client chose, when it was started, that its built-in
+    /// tools be those that change nothing; kept for a session started
+    /// again.
+    ReadOnlyToolsChosen,
 
     InputOutcome(SessionInputOutcome),
     DeliveryAcknowledged(String),
@@ -507,6 +517,7 @@ pub fn event_kind(event: &Event) -> &'static str {
         Event::PromptPrefixFixed(_) => "prompt_prefix_fixed",
         Event::PromptChangesTold { .. } => "prompt_changes_told",
         Event::InstructionsGiven { .. } => "instructions_given",
+        Event::ReadOnlyToolsChosen => "read_only_tools_chosen",
         Event::InputOutcome(_) => "input_outcome",
         Event::DeliveryAcknowledged(_) => "delivery_acknowledged",
         Event::ConversationRecorded(_) => "conversation_recorded",

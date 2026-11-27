@@ -558,6 +558,10 @@ pub struct RigAgentConfig {
     /// Instructions the session's client gave it (ACP's `systemPrompt`,
     /// appended): the last section of its system prompt.
     pub client_instructions: Option<String>,
+    /// The session's client chose built-in tools that change nothing
+    /// ([`crate::tools::READ_ONLY_TOOL_IDS`]); the tools its client handed
+    /// it stay.
+    pub read_only_tools: bool,
     /// The `decision_model` connection the session's turn-continuation
     /// check asks (`docs/agent-decision-model-design.md`). Copied from
     /// [`AgentConfig::decision`] onto every provider's config when the
@@ -591,6 +595,7 @@ impl Default for RigAgentConfig {
             allowed_tool_ids: None,
             trusted_project: false,
             client_instructions: None,
+            read_only_tools: false,
             decision: None,
             data_home: None,
         }

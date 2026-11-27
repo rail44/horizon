@@ -1763,6 +1763,7 @@ fn start_fallback_rig_session_with_history(
             modules: None,
             packages: None,
             instructions: None,
+            read_only_tools: false,
         },
     );
     let tx = handle.sender();
@@ -2367,6 +2368,7 @@ fn session_environment_uses_the_start_session_workspace_root_for_an_isolated_ses
         modules: None,
         packages: None,
         instructions: None,
+        read_only_tools: false,
     };
 
     let environment = session_environment(&request);
@@ -2391,6 +2393,7 @@ fn session_environment_falls_back_to_process_cwd_when_no_workspace_root_is_known
         modules: None,
         packages: None,
         instructions: None,
+        read_only_tools: false,
     };
 
     let environment = session_environment(&request);
@@ -3393,6 +3396,17 @@ fn restored_input_admission_and_receipts_match_the_live_session() {
 /// `systemPrompt`) over `history`, and collects what it records as it
 /// starts.
 fn started_with_instructions(instructions: Option<&str>, history: Vec<Event>) -> Vec<Event> {
+    started_with(instructions, false, None, history)
+}
+
+/// [`started_with_instructions`], with the client's choice of read-only
+/// built-in tools and the packages the client's tools are in.
+fn started_with(
+    instructions: Option<&str>,
+    read_only_tools: bool,
+    packages: Option<crate::packages::Packages>,
+    history: Vec<Event>,
+) -> Vec<Event> {
     let provider = Provider::for_entry(RigAgentConfig {
         api_key_present: false,
         model: "unused-in-fallback-mode".to_string(),
@@ -3408,8 +3422,9 @@ fn started_with_instructions(instructions: Option<&str>, history: Vec<Event>) ->
             history,
             trusted_project: true,
             modules: None,
-            packages: None,
+            packages,
             instructions: instructions.map(str::to_string),
+            read_only_tools,
         },
     );
     let rx = handle.events();
@@ -3460,4 +3475,70 @@ fn a_clients_instructions_are_the_last_section_and_kept_for_a_resume() {
         panic!("{resumed:?}");
     };
     assert_eq!(prefix.sections.last().unwrap(), "Answer in one line.");
+}
+
+/// The tool names a recorded prefix offers.
+fn prefix_tools(events: &[Event]) -> Vec<String> {
+    let Some(Event::PromptPrefixFixed(prefix)) = events.last() else {
+        panic!("{events:?}");
+    };
+    (prefix.tools.as_array().unwrap().iter())
+        .map(|tool| tool["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// A client that chooses read-only built-in tools has a session offered
+/// those that change nothing, and the tools it handed the session; the
+/// choice is recorded, and a session started again over that record keeps
+/// it.
+#[test]
+fn a_client_chooses_read_only_tools_and_a_resume_keeps_the_choice() {
+    let handed = crate::tools::SessionTool {
+        id: "mcp__wiki__wiki_write".to_string(),
+        title: "Write a wiki page".to_string(),
+        description: "Write a project wiki page whole.".to_string(),
+        input_schema: serde_json::json!({"type": "object"}),
+        output_schema: None,
+        read_only: false,
+        trusted_description: true,
+        call: std::sync::Arc::new(|_| Box::pin(async { Ok(serde_json::Value::Null) })),
+    };
+    let packages = crate::packages::Packages::builder()
+        .build()
+        .with_session_tools(vec![handed]);
+    let read_only = |tools: &[String]| {
+        assert!(
+            tools.iter().any(|tool| tool == "mcp__wiki__wiki_write"),
+            "{tools:?}"
+        );
+        assert!(tools.iter().any(|tool| tool == "fs_read"), "{tools:?}");
+        for tool in tools {
+            assert!(
+                tool == "mcp__wiki__wiki_write"
+                    || crate::tools::READ_ONLY_TOOL_IDS.contains(&tool.as_str()),
+                "{tool} changes something: {tools:?}"
+            );
+        }
+    };
+    let events = started_with(None, true, Some(packages.clone()), Vec::new());
+    assert!(events.contains(&Event::ReadOnlyToolsChosen), "{events:?}");
+    read_only(&prefix_tools(&events));
+
+    let resumed = started_with(
+        None,
+        false,
+        Some(packages),
+        vec![Event::ReadOnlyToolsChosen],
+    );
+    assert!(
+        !resumed.contains(&Event::ReadOnlyToolsChosen),
+        "recorded once: {resumed:?}"
+    );
+    read_only(&prefix_tools(&resumed));
+
+    let unchosen = prefix_tools(&started_with(None, false, None, Vec::new()));
+    assert!(
+        unchosen.iter().any(|tool| tool == "fs_write"),
+        "{unchosen:?}"
+    );
 }

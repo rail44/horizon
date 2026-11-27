@@ -38,6 +38,7 @@ fn mock_agent_emits_initial_session_events() {
             modules: None,
             packages: None,
             instructions: None,
+            read_only_tools: false,
         },
     );
 
@@ -89,6 +90,7 @@ fn provider_initialization_preserves_a_replayed_failed_turn() {
             modules: None,
             packages: None,
             instructions: None,
+            read_only_tools: false,
         });
         let rx = handle.events();
         // Created, initialization message, then input readiness.
@@ -594,6 +596,7 @@ fn mock_agent_accepts_tool_call_result_command() {
             modules: None,
             packages: None,
             instructions: None,
+            read_only_tools: false,
         },
     );
     let tx = handle.sender();
@@ -639,6 +642,7 @@ fn mock_agent_cancel_mid_turn_keeps_partial_and_marks_cancelled() {
             modules: None,
             packages: None,
             instructions: None,
+            read_only_tools: false,
         },
     );
     let tx = handle.sender();
@@ -734,6 +738,7 @@ fn mock_agent_slow_turn_emits_provider_request_lifecycle_in_order() {
             modules: None,
             packages: None,
             instructions: None,
+            read_only_tools: false,
         },
     );
     let tx = handle.sender();
@@ -792,6 +797,7 @@ fn mock_agent_cancel_marks_pending_approval_cancelled_and_recovers() {
             modules: None,
             packages: None,
             instructions: None,
+            read_only_tools: false,
         },
     );
     let tx = handle.sender();
@@ -1135,6 +1141,7 @@ fn provider_registry_starts_builtin_provider() {
                 modules: None,
                 packages: None,
                 instructions: None,
+                read_only_tools: false,
             },
         )
         .expect("builtin provider");

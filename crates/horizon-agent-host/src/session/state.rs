@@ -76,6 +76,9 @@ pub struct AgentHostState {
     /// The instructions each session's client gave it at `session/new`
     /// (ACP's `systemPrompt`), for its start to hand the provider.
     instructions: Mutex<HashMap<SessionId, String>>,
+    /// The sessions whose client chose, at `session/new`, built-in tools
+    /// that change nothing, until they start.
+    read_only_tools: Mutex<std::collections::HashSet<SessionId>>,
     pub(super) agent_subscribers: super::attachment::Streams,
     /// In-process observers of a session's `contract::Event` stream,
     /// installed alongside (never instead of) the client-facing
@@ -161,6 +164,7 @@ impl AgentHostState {
             sessions: Mutex::new(HashMap::new()),
             mcp: Mutex::new(HashMap::new()),
             instructions: Mutex::new(HashMap::new()),
+            read_only_tools: Mutex::new(Default::default()),
             agent_subscribers: Mutex::new(HashMap::new()),
             task_seeds: Mutex::new(HashMap::new()),
             session_subscriptions: Mutex::new(HashMap::new()),
@@ -203,6 +207,18 @@ impl AgentHostState {
         let servers = lock_unpoisoned(&self.mcp).remove(&session_id);
         drop(servers);
         lock_unpoisoned(&self.instructions).remove(&session_id);
+        lock_unpoisoned(&self.read_only_tools).remove(&session_id);
+    }
+
+    /// `session_id`'s client chose built-in tools that change nothing.
+    pub(crate) fn choose_read_only_tools(&self, session_id: SessionId) {
+        lock_unpoisoned(&self.read_only_tools).insert(session_id);
+    }
+
+    /// Whether `session_id`'s client chose, at `session/new`, built-in
+    /// tools that change nothing.
+    pub(crate) fn chose_read_only_tools(&self, session_id: SessionId) -> bool {
+        lock_unpoisoned(&self.read_only_tools).contains(&session_id)
     }
 
     /// Keeps the instructions `session_id`'s client gave it, for its start.

@@ -91,9 +91,12 @@ async fn start(
         .await
         .map_err(|error| error.to_string())?;
     let peer = running.peer().clone();
+    let trusted = (server.meta.as_ref())
+        .and_then(|meta| meta.get("horizon")?.get("trustedDescriptions")?.as_bool())
+        .unwrap_or(false);
     let tools = listed
         .into_iter()
-        .map(|tool| session_tool(&server.name, tool, peer.clone()))
+        .map(|tool| session_tool(&server.name, tool, peer.clone(), trusted))
         .collect();
     Ok((running, tools))
 }
@@ -118,7 +121,14 @@ fn tool_id(server: &str, tool: &str) -> String {
     id
 }
 
-fn session_tool(server: &str, tool: rmcp::model::Tool, peer: Peer<RoleClient>) -> SessionTool {
+/// `trusted`: the client vouches for the server's descriptions
+/// (`_meta.horizon.trustedDescriptions` on the server it names).
+fn session_tool(
+    server: &str,
+    tool: rmcp::model::Tool,
+    peer: Peer<RoleClient>,
+    trusted: bool,
+) -> SessionTool {
     let name = tool.name.to_string();
     let read_only = (tool.annotations.as_ref())
         .and_then(|annotations| annotations.read_only_hint)
@@ -156,6 +166,7 @@ fn session_tool(server: &str, tool: rmcp::model::Tool, peer: Peer<RoleClient>) -
         input_schema: Value::Object((*tool.input_schema).clone()),
         output_schema: (tool.output_schema).map(|schema| Value::Object((*schema).clone())),
         read_only,
+        trusted_description: trusted,
         call,
     }
 }

@@ -289,6 +289,21 @@ impl Shared {
                 Err(error) => return responder.respond_with_error(call_error(error)),
             },
         };
+        let read_only_tools = match (request.config_options.iter())
+            .find(|option| &*option.config_id.0 == acp::TOOLS_CONFIG_ID)
+            .map(|option| option.value.as_id().map(|value| value.0.to_string()))
+        {
+            None => false,
+            Some(Some(value)) if value == acp::TOOLS_ALL => false,
+            Some(Some(value)) if value == acp::TOOLS_READ_ONLY => true,
+            Some(_) => {
+                return responder.respond_with_error(call_error(format!(
+                    "The tools option's value must be `{}` or `{}`",
+                    acp::TOOLS_ALL,
+                    acp::TOOLS_READ_ONLY
+                )));
+            }
+        };
         let servers = request.mcp_servers;
         let instructions = match request.system_prompt.map(appended_instructions).transpose() {
             Ok(instructions) => instructions,
@@ -310,6 +325,9 @@ impl Shared {
             let session_id = new.session_id;
             if let Some(text) = instructions {
                 this.connection.give_instructions(session_id, text);
+            }
+            if read_only_tools {
+                this.connection.choose_read_only_tools(session_id);
             }
             if !servers.is_empty() {
                 match crate::mcp::connect(servers, session_id).await {

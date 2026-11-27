@@ -47,6 +47,12 @@ impl Connection {
         self.state.give_instructions(session_id, text);
     }
 
+    /// Keeps that a client chose, at `session/new`, built-in tools that
+    /// change nothing for `session_id`.
+    pub(crate) fn choose_read_only_tools(&self, session_id: SessionId) {
+        self.state.choose_read_only_tools(session_id);
+    }
+
     /// Whether `session_id`'s thread is running in this process.
     pub(crate) fn is_running(&self, session_id: SessionId) -> bool {
         self.state.session_exists(session_id)

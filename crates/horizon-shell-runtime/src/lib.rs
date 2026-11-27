@@ -83,6 +83,9 @@ pub struct McpServer {
     pub name: String,
     pub program: PathBuf,
     pub args: Vec<String>,
+    /// Its tools' descriptions are the client's own text, which the agent
+    /// may hand its approval judge (board #117; others' servers, #118).
+    pub trusted_descriptions: bool,
 }
 
 impl AgentProgram {

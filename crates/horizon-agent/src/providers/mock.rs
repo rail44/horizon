@@ -615,6 +615,7 @@ mod tests {
                 modules: None,
                 packages: None,
                 instructions: None,
+                read_only_tools: false,
             });
             let commands = handle.sender();
             let events = handle.events();
@@ -668,6 +669,7 @@ mod tests {
             modules: None,
             packages: None,
             instructions: None,
+            read_only_tools: false,
         });
         handle.sender().send(Command::Suspend).unwrap();
         let events = handle.events();

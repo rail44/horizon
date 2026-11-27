@@ -35,6 +35,7 @@ pub use approval::{
     unattended_refusal_result,
 };
 pub(crate) use bash::metadata_writable_roots;
+pub use catalog::READ_ONLY_TOOL_IDS;
 pub(crate) use catalog::{
     Definition, builtin_definitions, definitions, is_builtin as is_builtin_tool, is_valid_tool_id,
     permission_for_tool,
@@ -83,7 +84,7 @@ pub use state::{
 // Narrow, crate-internal-only read for the approval judge --
 // see `state::live_frame_for_session`'s own doc comment for why this stays
 // `pub(crate)` rather than exposing `SessionRuntime` itself.
-pub(crate) use state::live_frame_for_session;
+pub(crate) use state::{live_frame_for_session, session_runtime};
 
 pub use crate::judge::{ApprovalCandidate, ApprovalGate, ApprovalJudgment, JudgeDecision};
 

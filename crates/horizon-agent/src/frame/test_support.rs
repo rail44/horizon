@@ -143,6 +143,7 @@ pub(crate) fn render_agent_transcript(events: &[Event]) -> String {
             | Event::PromptPrefixFixed(_)
             | Event::PromptChangesTold { .. }
             | Event::InstructionsGiven { .. }
+            | Event::ReadOnlyToolsChosen
             | Event::ReasoningSelected { .. }
             | Event::InputQueuePaused(_)
             | Event::InputStarted(_)

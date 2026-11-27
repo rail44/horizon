@@ -136,7 +136,8 @@ impl JudgeHandle {
             identity: request.identity(),
             tool_id: request.tool_id.clone(),
             args: request.input.0.clone(),
-            tool_description: super::builtin_tool_description(&request.tool_id),
+            tool_description: super::builtin_tool_description(&request.tool_id)
+                .or(context.tool_description),
             prior_user_messages,
             requested_domains: context.requested_domains,
             host_execution_requested: context.host_execution_requested,

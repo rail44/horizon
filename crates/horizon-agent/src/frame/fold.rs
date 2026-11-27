@@ -127,6 +127,7 @@ pub(crate) fn apply_agent_event_to_frame(
         | Event::PromptPrefixFixed(_)
         | Event::PromptChangesTold { .. }
         | Event::InstructionsGiven { .. }
+        | Event::ReadOnlyToolsChosen
         | Event::ReasoningSelected { .. }
         | Event::InputQueuePaused(_)
         | Event::InputStarted(_)

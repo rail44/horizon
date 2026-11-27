@@ -87,6 +87,8 @@ fn run_window() {
                 args: ["mcp", name, "--dir", "{directory}"]
                     .map(String::from)
                     .to_vec(),
+                // Horizon's own text.
+                trusted_descriptions: true,
             });
         }
     }
