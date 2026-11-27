@@ -315,10 +315,24 @@ impl AgentAcpHandle {
         session_id: SessionId,
         workspace_root: Option<std::path::PathBuf>,
     ) -> AgentSessionHandle {
+        self.start_session_with(session_id, workspace_root, None)
+    }
+
+    /// [`Self::start_session`], given `instructions` its client gives it
+    /// (ACP's `systemPrompt`, appended to the agent's own).
+    pub fn start_session_with(
+        &self,
+        session_id: SessionId,
+        workspace_root: Option<std::path::PathBuf>,
+        instructions: Option<String>,
+    ) -> AgentSessionHandle {
         let (handle, commands) = self.register_agent(session_id);
         let _ = self.ops.send(agent::Op::NewAgent {
             route: handle.route,
-            new: Box::new(agent::SessionNew { workspace_root }),
+            new: Box::new(agent::SessionNew {
+                workspace_root,
+                instructions,
+            }),
             commands,
         });
         handle

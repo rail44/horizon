@@ -109,9 +109,11 @@ impl AgentAcp {
     pub fn spawn(&self) -> SpawnAgent {
         let runtime = self.clone();
         Box::new(move |starting| {
-            AgentSession::attached(
-                (runtime.handle()).start_session(starting.session, starting.directory),
-            )
+            AgentSession::attached((runtime.handle()).start_session_with(
+                starting.session,
+                starting.directory,
+                starting.instructions,
+            ))
         })
     }
 

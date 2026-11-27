@@ -352,13 +352,6 @@ fn build_definitions() -> Vec<Definition> {
                 super::output_legend::legend::<super::output::KnowledgeWritten>("KnowledgeWritten"),
             ),
         ),
-        Definition {
-            id: "board_session".into(),
-            title: "Work on Board Task".into(),
-            description: "consult: send a task session a request whose final answer goes to that task's board conversation. implement: request a worktree at explicit base for your assigned task, retaining this session. Wait for the environment outcome before editing. review: ask the task's separate reviewer to inspect base..tip with checks; its final answer returns to you. send: deliver text to a session, optionally requesting a reply to a session UUID. Inputs never cancel a running tool.".into(),
-            input_schema: super::board::session_schema(),
-            permission: ToolPermission::AutoAllowRead,
-        },
     ]
 }
 

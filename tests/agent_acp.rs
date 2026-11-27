@@ -483,6 +483,7 @@ api_key_env = "HORIZON_TEST_MOCK_KEY"
         session: started,
         from: None,
         directory: Some(directory.join("project")),
+        instructions: None,
     });
     // (Under the name the agent gives it.)
     until("the daemon to have it", &|| {
@@ -517,6 +518,7 @@ api_key_env = "HORIZON_TEST_MOCK_KEY"
         session: started,
         from: None,
         directory: Some(directory.join("project")),
+        instructions: None,
     });
     until("the daemon to have it", &|| {
         let named = running.session_id();

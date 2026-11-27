@@ -85,9 +85,6 @@ fn builtin(definition: Definition) -> Arc<dyn Tool> {
         "task" => run_task,
         "task_output" => run_task_output,
         "worktree_enter" => |cx, _| super::worktree::enter(cx.host, cx.session_id).into(),
-        "board_session" => {
-            |cx, call| super::board::execute_operation(cx.state, cx.session_id, call).into()
-        }
         "workspace_snapshot" => run_host,
         // Always planned for approval: nothing runs without asking.
         _ => run_unavailable,

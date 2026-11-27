@@ -157,9 +157,6 @@ impl SessionEnvironment<'_> {
         let mach_services = configured_mach_services(state, workspace_root.as_deref());
         // Constructed before `workspace_root` is moved into
         // `tool_session_builder_for` below.
-        let board = workspace_root
-            .as_deref()
-            .and_then(|root| state.extensions().board_host(state, root));
         // A session in a worktree made for it commits there without asking
         // (`docs/agent-subagent-design.md` decision 10).
         let own_worktree_grants = workspace_root
@@ -206,8 +203,7 @@ impl SessionEnvironment<'_> {
             .with_domain_policy(domains)
             .with_modules(self.modules.clone())
             .with_exploration_host(exploration)
-            .build()
-            .with_board_host(board);
+            .build();
         let persisted_context = PersistedSessionContext {
             workspace_root: tool_state.workspace_root().map(Path::to_path_buf),
             isolated_worktree: isolated,

@@ -4,7 +4,6 @@ members = [
     "crates/horizon-agent",
     "crates/horizon-agent-acp",
     "crates/horizon-agent-host",
-    "crates/horizon-board-flow",
     "crates/horizon-wiki-flow",
     "crates/horizon-agent-probe",
     "crates/horizon-daemon-testkit",

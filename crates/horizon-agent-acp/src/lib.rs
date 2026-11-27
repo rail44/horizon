@@ -17,7 +17,6 @@ use horizon_agent_host::hub::{self, flush_event_log_before_exit};
 use horizon_agent_host::session::AgentHostState;
 use horizon_agent_host::startup::{StartupHooks, spawn_resume_task};
 use horizon_agent_host::{outbox, providers};
-use horizon_board_flow::{BoardFlow, BoardPlaces};
 use horizon_wiki_flow::WikiFlow;
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -35,8 +34,6 @@ pub struct Places {
     pub legacy_event_log: Option<PathBuf>,
     /// The DuckDB projection of the logs, when there is one.
     pub state_db: Option<PathBuf>,
-    /// The socket of the log daemon that writes the board.
-    pub logd_socket: PathBuf,
 }
 
 impl Places {
@@ -51,7 +48,6 @@ impl Places {
             sessions_dir: persistence.sessions_dir,
             legacy_event_log: persistence.legacy_event_log,
             state_db: persistence.duckdb_path,
-            logd_socket: horizon_wire::socket::default_logd_socket_path(),
         }
     }
 
@@ -62,7 +58,6 @@ impl Places {
             sessions_dir: dir.join("sessions"),
             legacy_event_log: None,
             state_db: Some(dir.join("agent-state.duckdb")),
-            logd_socket: dir.join("logd.sock"),
         }
     }
 }
@@ -101,10 +96,6 @@ pub struct Composition {
 pub fn extensions(start_dir: Option<PathBuf>, places: &Places) -> Extensions {
     Extensions::new(vec![
         Arc::new(guidance::HorizonGuidance),
-        Arc::new(BoardFlow::new(BoardPlaces {
-            data_home: places.data_home.clone(),
-            logd_socket: places.logd_socket.clone(),
-        })),
         Arc::new(WikiFlow::new(start_dir, places.data_home.clone())),
     ])
 }
@@ -152,8 +143,7 @@ impl Agent {
             horizon_config::project_grants(&config),
             horizon_config::trusted_projects(&config),
         )
-        .with_checkpoints(checkpoints)
-        .with_extensions(extensions.clone());
+        .with_checkpoints(checkpoints);
         if let Some(socket) = control_socket {
             state = state.with_control_socket(socket);
         }

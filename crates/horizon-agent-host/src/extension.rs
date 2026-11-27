@@ -1,16 +1,12 @@
 //! What a host's composer adds to the agent without the host naming it:
 //! roles, skills and tools, what starts sessions on its own and where
-//! their answers go, and the board tool's host. The board and the wiki are
-//! the two today (`horizon-board-flow`, `horizon-wiki-flow`).
+//! their answers go. The wiki is the one today (`horizon-wiki-flow`).
 
-use std::path::Path;
 use std::sync::Arc;
 
 use horizon_agent::packages::{Packages, PackagesBuilder};
-use horizon_agent::tools::BoardHost;
 
 use crate::outbox::{ReplySink, TriggerSource};
-use crate::session::AgentHostState;
 
 /// One addition to the host. Every method has a default that adds nothing.
 pub trait Extension: Send + Sync + 'static {
@@ -27,11 +23,6 @@ pub trait Extension: Send + Sync + 'static {
     /// Where answers addressed by this extension's inputs are delivered.
     fn reply_sinks(&self) -> Vec<Arc<dyn ReplySink>> {
         Vec::new()
-    }
-
-    /// The board tool's host for a session rooted at `root`.
-    fn board_host(&self, _state: &Arc<AgentHostState>, _root: &Path) -> Option<Arc<dyn BoardHost>> {
-        None
     }
 }
 
@@ -66,15 +57,5 @@ impl Extensions {
             .iter()
             .flat_map(|extension| extension.reply_sinks())
             .collect()
-    }
-
-    pub(crate) fn board_host(
-        &self,
-        state: &Arc<AgentHostState>,
-        root: &Path,
-    ) -> Option<Arc<dyn BoardHost>> {
-        self.0
-            .iter()
-            .find_map(|extension| extension.board_host(state, root))
     }
 }

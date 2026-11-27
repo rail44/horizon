@@ -51,7 +51,6 @@ pub struct AgentHostState {
     /// config for its whole lifetime, so a swap takes effect for the next
     /// session, not a running turn.
     pub(super) lifecycle: Mutex<()>,
-    extensions: crate::extension::Extensions,
     /// Sessions sent `Command::Suspend` whose threads have not ended yet:
     /// their thread-exit cleanup keeps an owned worktree for the resume.
     suspending: Mutex<std::collections::HashSet<SessionId>>,
@@ -155,7 +154,6 @@ impl AgentHostState {
         Self {
             lifecycle: Mutex::new(()),
             checkpoints: false,
-            extensions: crate::extension::Extensions::default(),
             suspending: Mutex::new(std::collections::HashSet::new()),
             providers: Mutex::new(providers),
             agent_config: Mutex::new(agent_config),
@@ -265,16 +263,6 @@ impl AgentHostState {
 
     pub(crate) fn checkpoints(&self) -> bool {
         self.checkpoints
-    }
-
-    /// The extensions the host is composed with.
-    pub fn with_extensions(mut self, extensions: crate::extension::Extensions) -> Self {
-        self.extensions = extensions;
-        self
-    }
-
-    pub(crate) fn extensions(&self) -> &crate::extension::Extensions {
-        &self.extensions
     }
 
     /// What packages add to the agent (`Extensions::packages`).

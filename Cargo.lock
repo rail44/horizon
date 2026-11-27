@@ -2765,13 +2765,11 @@ dependencies = [
  "duckdb",
  "horizon-agent",
  "horizon-agent-host",
- "horizon-board-flow",
  "horizon-config",
  "horizon-control",
  "horizon-daemon-testkit",
  "horizon-sandbox",
  "horizon-wiki-flow",
- "horizon-wire",
  "libc",
  "serde_json",
  "tempfile",
@@ -2825,21 +2823,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
-]
-
-[[package]]
-name = "horizon-board-flow"
-version = "0.1.0"
-dependencies = [
- "agent-client-protocol",
- "horizon-agent",
- "horizon-agent-host",
- "horizon-board",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "uuid",
 ]
 
 [[package]]

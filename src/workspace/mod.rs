@@ -271,6 +271,9 @@ pub struct Starting {
     pub session: SessionId,
     pub from: Option<SessionId>,
     pub directory: Option<PathBuf>,
+    /// What the session's client gives it as instructions (ACP's
+    /// `systemPrompt`): an agent session the board starts for a task.
+    pub instructions: Option<String>,
 }
 
 use horizon_theme::spec::{FONT_SIZE_STEP, MAX_FONT_SIZE, MIN_FONT_SIZE};
@@ -411,6 +414,8 @@ struct Start {
     /// The session it was made from.
     from: Option<SessionId>,
     directory: Option<PathBuf>,
+    /// Instructions its client gives it (ACP's `systemPrompt`).
+    instructions: Option<String>,
 }
 
 impl Start {
@@ -688,6 +693,7 @@ impl Shell {
                             session: session_id,
                             from,
                             directory: start.directory,
+                            instructions: None,
                         }));
                         (kept.sessions.borrow_mut()).insert(session_id, session.clone());
                         session
@@ -722,6 +728,7 @@ impl Shell {
                             session: session_id,
                             from: start.from,
                             directory: directory.clone(),
+                            instructions: start.instructions,
                         }));
                         (kept.agents.borrow_mut()).insert(session_id, session.clone());
                         // Kept under this id until the agent names it.
@@ -1040,6 +1047,7 @@ impl Shell {
                 let start = Start {
                     from,
                     directory: None,
+                    instructions: None,
                 };
                 kept.starting.borrow_mut().insert(made, start);
             }

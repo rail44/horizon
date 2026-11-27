@@ -1,6 +1,5 @@
 mod approval;
 mod bash;
-mod board;
 mod catalog;
 mod completion;
 mod transition;
@@ -52,7 +51,6 @@ pub use input::TaskAccess;
 // The board host seam (`docs/board-keeper-design.md`): `pub` for the
 // same reason as `ExplorationHost` — `horizon-board-flow` implements
 // `BoardHost` and installs it on every session's `ToolSessionState`.
-pub use board::BoardHost;
 // The model-visible ids of that tool and its companion fetch tool, named
 // for the places outside `explore` that have to recognize them: dispatch
 // (`execution`), the prompt's delegation-routing block

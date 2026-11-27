@@ -47,6 +47,9 @@ impl SessionSummary {
 /// What `session/new` needs beyond the route.
 pub(super) struct SessionNew {
     pub(super) workspace_root: Option<PathBuf>,
+    /// The session's instructions from its client, sent as ACP's
+    /// `systemPrompt`, appended to the agent's own.
+    pub(super) instructions: Option<String>,
 }
 
 /// One typed request from the sync world to the runtime. Requests carry
@@ -467,8 +470,11 @@ fn handle_op(
                 routes.agent_failed(route, error);
                 return;
             };
-            let request = v2::NewSessionRequest::new(workspace_root.clone())
+            let mut request = v2::NewSessionRequest::new(workspace_root.clone())
                 .mcp_servers(mcp_servers(servers, Some(&workspace_root)));
+            if let Some(text) = new.instructions {
+                request = request.system_prompt(v2::SystemPrompt::new(vec![text.into()]));
+            }
             open_session(
                 routes,
                 route,

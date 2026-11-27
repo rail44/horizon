@@ -63,7 +63,6 @@ impl ToolSessionBuilder {
                 mach_services: Vec::new(),
                 modules: crate::modules::Modules::tiers_only(),
                 exploration: None,
-                board: None,
                 primary_checkout: None,
             },
         }

@@ -344,6 +344,7 @@ impl Shell {
                 let start = Start {
                     from: split.map(|(target, _)| target).or(issuer),
                     directory: None,
+                    instructions: None,
                 };
                 kept.starting.borrow_mut().insert(made, start);
             }
