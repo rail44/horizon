@@ -32,13 +32,9 @@ pub fn try_run(args: &[String], stderr: &mut impl Write) -> Option<u8> {
             return Some(2);
         }
     };
-    let store = match Store::from_dir(&dir) {
-        Ok(store) => store,
-        Err(error) => {
-            let _ = writeln!(stderr, "error: {error}");
-            return Some(1);
-        }
-    };
+    // A directory with no board (outside a git repository) gets a server
+    // that offers no tools, so a session there still starts.
+    let store = Store::from_dir(&dir).ok();
     let author = std::env::var("HORIZON_SESSION_ID")
         .map(|id| format!("session:{id}"))
         .unwrap_or_else(|_| "agent".to_string());
@@ -69,7 +65,7 @@ pub fn try_run(args: &[String], stderr: &mut impl Write) -> Option<u8> {
 }
 
 struct BoardServer {
-    store: Store,
+    store: Option<Store>,
     author: String,
 }
 
@@ -87,6 +83,9 @@ impl ServerHandler for BoardServer {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
+        if self.store.is_none() {
+            return Ok(ListToolsResult::with_all_items(Vec::new()));
+        }
         Ok(ListToolsResult::with_all_items(
             horizon_board::tools::tools()
                 .into_iter()
@@ -109,8 +108,12 @@ impl ServerHandler for BoardServer {
         _context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let input = request.arguments.map(Value::Object).unwrap_or(Value::Null);
-        let result =
-            horizon_board::tools::call(&self.store, &self.author, &request.name, &input).await;
+        let result = match &self.store {
+            Some(store) => {
+                horizon_board::tools::call(store, &self.author, &request.name, &input).await
+            }
+            None => Err("this session's directory has no board".to_string()),
+        };
         Ok(match result {
             Ok(value) => CallToolResult::success(vec![ContentBlock::text(value.to_string())]),
             Err(message) => CallToolResult::error(vec![ContentBlock::text(message)]),
@@ -130,7 +133,7 @@ mod tests {
     async fn an_agent_sees_the_boards_tools_and_reads_the_board() {
         let dir = tempfile::tempdir().unwrap();
         let server = BoardServer {
-            store: Store::at(dir.path().join("events.jsonl")),
+            store: Some(Store::at(dir.path().join("events.jsonl"))),
             author: "agent".into(),
         };
         let (client_side, server_side) = tokio::io::duplex(1 << 16);
@@ -161,5 +164,22 @@ mod tests {
             .unwrap();
         assert_eq!(result.is_error, Some(false));
         assert_eq!(result.content[0].as_text().unwrap().text, "[]");
+    }
+
+    /// Outside a git repository there is no board: the server still serves,
+    /// with no tools, so the session it is named for starts.
+    #[tokio::test]
+    async fn outside_a_repository_the_server_serves_no_tools() {
+        let server = BoardServer {
+            store: None,
+            author: "agent".into(),
+        };
+        let (client_side, server_side) = tokio::io::duplex(1 << 16);
+        tokio::spawn(async move {
+            let running = server.serve(server_side).await.unwrap();
+            let _ = running.waiting().await;
+        });
+        let client = ().serve(client_side).await.unwrap();
+        assert!(client.list_all_tools().await.unwrap().is_empty());
     }
 }
