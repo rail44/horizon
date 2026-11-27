@@ -23,6 +23,17 @@ pub const TOOLS_ALL: &str = "all";
 /// [`TOOLS_CONFIG_ID`]'s value for the built-in tools that change nothing.
 pub const TOOLS_READ_ONLY: &str = "read-only";
 
+/// `_horizon/retire`: the client has started a newer build of this agent,
+/// which takes the new sessions and the resumed ones; this process lets
+/// its sessions rest as they can and ends once it hosts none
+/// (`session::retire`). Answered with `null` at once. The shell runtime's
+/// `agent.rs` sends it.
+#[derive(
+    Clone, Debug, serde::Serialize, serde::Deserialize, agent_client_protocol::JsonRpcRequest,
+)]
+#[request(method = "_horizon/retire", response = serde_json::Value)]
+pub struct RetireRequest {}
+
 /// `optionId` of the approving choice on every `session/request_permission`.
 pub const PERMISSION_OPTION_APPROVE: &str = "approve";
 /// `optionId` of the denying choice on every `session/request_permission`.

@@ -553,6 +553,20 @@ impl Shared {
         answer(responder, result)
     }
 
+    /// `_horizon/retire` (`options::RetireRequest`).
+    fn retire(
+        self: &Arc<Self>,
+        _request: acp::RetireRequest,
+        responder: Responder<serde_json::Value>,
+        _cx: V2ConnectionTo<Client>,
+    ) -> Result<(), Error> {
+        crate::session::retire::retire(
+            &self.connection.state(),
+            crate::session::retire::exit_process(),
+        );
+        responder.respond(serde_json::Value::Null)
+    }
+
     /// Ends the session, and answers once its attachment on this connection
     /// has sent its last: nothing of the session follows the answer.
     fn close_session(
@@ -726,6 +740,7 @@ where
         set_config_option
     );
     let builder = on_request!(builder, v2::SessionOptionsRequest, session_options);
+    let builder = on_request!(builder, acp::RetireRequest, retire);
     let cancel = shared.clone();
     let builder = builder.on_receive_notification(
         async move |notification: v2::CancelSessionNotification, _cx: V2ConnectionTo<Client>| {

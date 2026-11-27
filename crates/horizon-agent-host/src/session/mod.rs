@@ -52,6 +52,7 @@ mod lock;
 mod model_selection;
 mod panic;
 mod resume;
+pub mod retire;
 mod run;
 mod settled;
 mod setup;

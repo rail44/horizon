@@ -106,6 +106,8 @@ pub struct AgentHostState {
     /// The locks of the sessions whose threads run in this process
     /// (`super::lock`).
     session_locks: Mutex<HashMap<SessionId, super::lock::SessionLock>>,
+    /// A newer build's process has replaced this one (`super::retire`).
+    pub(super) retiring: std::sync::atomic::AtomicBool,
     /// Horizon's single config file's host-resolved path (`main`'s
     /// `horizon_config::resolved_path()` call), which a provider reload
     /// reads again. `None` means the same thing it means for
@@ -174,6 +176,7 @@ impl AgentHostState {
             resume_ready: AtomicBool::new(false),
             resume_notify: Notify::new(),
             session_locks: Mutex::new(HashMap::new()),
+            retiring: std::sync::atomic::AtomicBool::new(false),
             config_path,
             project_grants,
             trusted_projects,

@@ -842,3 +842,50 @@ async fn a_session_another_agent_hosts_is_not_resumed_here() {
         .await
         .expect("resumed where it runs");
 }
+
+/// A retired agent lets a session rest once nobody is attached and its
+/// turn is over, ends once it hosts none, and lets go of the session's
+/// lock: the newer agent resumes it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retired_agent_rests_its_sessions_and_ends() {
+    let shared = tempfile::tempdir().expect("shared session logs");
+    let sessions_dir = shared.path().join("sessions");
+    let older = InProcess::with(Setup {
+        sessions_dir: Some(sessions_dir.clone()),
+        ..Setup::default()
+    });
+    let client = older.connect().await;
+    let session = open_session(&client, session_new()).await;
+    prompt(&client, session, "hello").await;
+
+    let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let told = ended.clone();
+    horizon_agent_host::session::retire::retire(
+        older.agent.state(),
+        Box::new(move || told.store(true, std::sync::atomic::Ordering::SeqCst)),
+    );
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert!(
+        !ended.load(std::sync::atomic::Ordering::SeqCst),
+        "an attached session keeps the agent"
+    );
+
+    drop(client);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !ended.load(std::sync::atomic::Ordering::SeqCst) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the retired agent did not end"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let newer = InProcess::with(Setup {
+        sessions_dir: Some(sessions_dir),
+        ..Setup::default()
+    });
+    let mut newer_client = newer.connect().await;
+    resume(&mut newer_client, session)
+        .await
+        .expect("the rested session resumes on the newer agent");
+}
