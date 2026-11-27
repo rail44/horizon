@@ -47,7 +47,20 @@
 //! `uses = [..]` names what of the host's beyond the document it uses --
 //! an interface (`"sessions"`), or one function or resource of one
 //! (`"session-control.show"`, `"modal.modal"`); the host gives it nothing
-//! else of those, and refuses a name it has not.
+//! else of those, and refuses a name it has not. It names, too, an
+//! interface another extension provides, whole
+//! (`"horizon-ext:agent/sessions"`): the world imports it, its WIT read
+//! from that extension's `wit` directory beside this crate's
+//! (`../agent/wit`), and its bindings are `horizon_ext::agent::sessions`
+//! in the module.
+//!
+//! `provides = [..]` names the interfaces the plugin provides to other
+//! extensions (`docs/agent-as-extension-design.md`), each written by hand
+//! in the crate's `wit` directory, whose package is the plugin's own
+//! (`horizon-ext:<name>`). The world exports them; the module implements
+//! them through wit-bindgen's traits for `HorizonPlugin`
+//! (`exports::horizon_ext::<name>::<interface>::Guest`), as for any
+//! export. A plugin may provide interfaces and nothing else.
 //!
 //! ```ignore
 //! #[horizon_ui::plugin(name = "notes", title = "Notes", access(read = ["/"]))]
@@ -93,9 +106,16 @@ struct About {
     write: Vec<String>,
     /// What of the host's beyond the document it uses (`uses = [..]`):
     /// an interface, or one function or resource of one
-    /// (`interface.item`). The host checks the names.
+    /// (`interface.item`). The host checks the names. One that begins
+    /// with [`PROVIDED`] is another extension's interface.
     uses: Vec<String>,
+    /// The interfaces it provides to other extensions (`provides = [..]`).
+    provides: Vec<String>,
 }
+
+/// What the name of an interface an extension provides begins with: the
+/// package is the extension's, `horizon-ext:<name>`.
+const PROVIDED: &str = "horizon-ext:";
 
 /// A command, as its attribute says it.
 struct Command {
@@ -611,19 +631,53 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
             other => kept.push(other),
         }
     }
-    if pane.is_none() && commands.said.is_empty() && opener.is_none() && status_bar.is_none() {
+    if pane.is_none()
+        && commands.said.is_empty()
+        && opener.is_none()
+        && status_bar.is_none()
+        && about.provides.is_empty()
+    {
         return Err(error(
             module.ident.span(),
-            "a `mod pane`, or a function marked `#[command(..)]`, `#[open(..)]` or \
-             `#[status_bar]`",
+            "a `mod pane`, a function marked `#[command(..)]`, `#[open(..)]` or \
+             `#[status_bar]`, or `provides = [..]`",
         ));
     }
 
-    // The world, as a plugin's own WIT would say it.
+    // The world, as a plugin's own WIT would say it. (Its package is not
+    // the plugin's `horizon-ext:<name>`, which the plugin's own `wit`
+    // directory declares when it provides interfaces.)
     let package = kebab(&name);
+    let crate_directory = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
+    let mut wit = vec![concat!(env!("CARGO_MANIFEST_DIR"), "/../horizon-ui/wit").to_string()];
     let mut text = format!(
-        "package horizon-ext:{package};\n\nworld plugin {{\n    include horizon:ui/imports;\n"
+        "package horizon-plugin:{package};\n\nworld plugin {{\n    include horizon:ui/imports;\n"
     );
+    for used in &about.uses {
+        let Some(interface) = used.strip_prefix(PROVIDED) else {
+            continue;
+        };
+        let Some((provider, _)) = interface.split_once('/') else {
+            return Err(syn::Error::new(
+                Span::call_site(),
+                format!(
+                    "`uses` names {used:?}: an interface of another extension is \
+                     `{PROVIDED}<extension>/<interface>`"
+                ),
+            ));
+        };
+        text.push_str(&format!("\n    import {used};\n"));
+        let directory = format!("{crate_directory}/../{provider}/wit");
+        if !wit.contains(&directory) {
+            wit.push(directory);
+        }
+    }
+    for provided in &about.provides {
+        text.push_str(&format!("\n    export {PROVIDED}{package}/{provided};\n"));
+    }
+    if !about.provides.is_empty() {
+        wit.push(format!("{crate_directory}/wit"));
+    }
     if let Some(pane) = &pane {
         text.push_str(&pane.interface);
         text.push_str(&pane.commands.interface("pane-commands"));
@@ -644,6 +698,7 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
         "commands": commands.described(),
         "access": { "read": about.read, "write": about.write },
         "uses": about.uses,
+        "provides": about.provides,
     });
     if let Some(opener) = &opener {
         manifest["opens"] = serde_json::json!(opener.types);
@@ -664,9 +719,12 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
     let length = manifest.len();
     let manifest = LitByteStr::new(manifest.as_bytes(), Span::call_site());
 
+    // Another extension's interface has its bindings made here.
+    let generated: Vec<&String> = (about.uses.iter())
+        .filter(|used| used.starts_with(PROVIDED))
+        .collect();
     // (The boundary's own WIT is the SDK's, beside this crate.)
-    let host = concat!(env!("CARGO_MANIFEST_DIR"), "/../horizon-ui/wit");
-    let world_name = format!("horizon-ext:{package}/plugin");
+    let world_name = format!("horizon-plugin:{package}/plugin");
     let commands_export = (!commands.functions.is_empty()).then(|| {
         let functions = &commands.functions;
         quote! {
@@ -710,7 +768,7 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
         #visibility mod #ident {
             ::wit_bindgen::generate!({
                 inline: #text,
-                path: #host,
+                path: [#(#wit),*],
                 world: #world_name,
                 // What every plugin imports is the SDK's own bindings.
                 with: {
@@ -726,6 +784,7 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
                     "horizon:ui/keys": ::horizon_ui::guest::bindings::horizon::ui::keys,
                     "horizon:ui/agent": ::horizon_ui::guest::bindings::horizon::ui::agent,
                     "horizon:ui/calls": ::horizon_ui::guest::bindings::horizon::ui::calls,
+                    #(#generated: generate,)*
                 },
                 additional_derives: [#(#derives),*],
             });
@@ -778,8 +837,12 @@ pub(crate) fn plugin(arguments: TokenStream, input: TokenStream) -> TokenStream 
             })?;
         } else if meta.path.is_ident("uses") {
             about.uses = strings(&meta.value()?.parse::<ExprArray>()?)?;
+        } else if meta.path.is_ident("provides") {
+            about.provides = strings(&meta.value()?.parse::<ExprArray>()?)?;
         } else {
-            return Err(meta.error("`name`, `title`, `access(..)` or `uses = [..]`"));
+            return Err(
+                meta.error("`name`, `title`, `access(..)`, `uses = [..]` or `provides = [..]`")
+            );
         }
         Ok(())
     });

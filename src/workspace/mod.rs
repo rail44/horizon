@@ -559,6 +559,9 @@ struct Kept {
     commanded: RefCell<Vec<commands::Commanded>>,
     /// The instances made for extensions' calls, until each is done.
     called: RefCell<Vec<extension_calls::Called>>,
+    /// The instances of the extensions that provide interfaces to others,
+    /// while something keeps each (`crate::provided`).
+    providing: RefCell<Vec<extension_calls::Providing>>,
     commanded_count: Cell<u64>,
     /// What the sessions the board views name are doing: every board view
     /// is given it.
@@ -1373,6 +1376,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
             choices: Cell::new(None),
             commanded: RefCell::default(),
             called: RefCell::default(),
+            providing: RefCell::default(),
             commanded_count: Cell::new(0),
             board_activity: RwSignal::new(HashMap::new()),
             refocus: Cell::new(false),
@@ -1478,6 +1482,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
     horizon_ui::each_effects(move || {
         shell.let_go_of_commanded();
         shell.let_go_of_called();
+        shell.let_go_of_idle_providers();
     });
     let place = el("div").class(styles::STATUS_PLACE);
     shell.kept().status_place.set(Some(place));

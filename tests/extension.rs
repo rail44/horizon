@@ -1150,3 +1150,70 @@ fn an_extensions_own_command_is_carried_out_with_no_pane_of_it() {
     opened.key(Key::Named(NamedKey::Escape));
     opened.until("the view left", || !over() && !there());
 }
+
+/// The extension that provides an interface to the fixture, where cargo
+/// builds it.
+fn fixture_provider() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/wasm32-wasip2/debug/horizon_fixture_provider_plugin.wasm")
+}
+
+/// An interface one extension provides to another
+/// (`docs/agent-as-extension-design.md`): the provider's instance is made
+/// for a call into it, and kept while a call into it has not returned or
+/// a resource it handed out is held; what the consumer lets go of, the
+/// provider hears of.
+#[test]
+fn an_interface_one_extension_provides_is_used_by_another_while_it_keeps_it() {
+    let opened = open_with(Opening {
+        extensions: vec![fixture(), fixture_provider()],
+        ..Opening::default()
+    });
+    let new = |view: &str| {
+        let answer = opened.ask(
+            "new",
+            serde_json::json!({
+                "plugin": "fixture", "arguments": [view], "directory": "/", "activate": true,
+            }),
+        );
+        std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    };
+    let settle = || {
+        opened.app.run_effects();
+        opened.app.resolve();
+    };
+    assert_eq!(opened.shell.providing(), 0, "nothing has asked for it");
+
+    // A call that waits keeps the provider while it waits.
+    new("added");
+    opened.until("the call made", || opened.text().contains("waiting"));
+    opened.until("the provider", || opened.shell.providing() == 1);
+
+    // A tally handed out keeps it too; adding to it answers the call
+    // that waits, in the provider's one instance.
+    new("tally");
+    opened.until("the tally", || opened.text().contains("tally 2"));
+    settle();
+    assert_eq!(opened.shell.providing(), 1, "the tally is held");
+
+    // The pane that holds the tally goes, and the tally with it: nothing
+    // keeps the provider. The pane before it, in front again, has had
+    // its answer.
+    opened.shell.execute(CommandId::CloseActiveTab);
+    opened.until("the call answered", || opened.text().contains("added 2"));
+    opened.until("the provider let go of", || opened.shell.providing() == 0);
+
+    // A tally its holder drops is dropped in the provider: none is held.
+    new("tally-dropped");
+    opened.until("the drop heard", || {
+        opened.text().contains("held 0 after the drop")
+    });
+    opened.until("the provider let go of", || opened.shell.providing() == 0);
+
+    // A call that waits, whose caller goes, no longer keeps it.
+    new("added");
+    opened.until("the call made", || opened.text().contains("waiting"));
+    opened.until("the provider", || opened.shell.providing() == 1);
+    opened.shell.execute(CommandId::CloseActiveTab);
+    opened.until("the provider let go of", || opened.shell.providing() == 0);
+}

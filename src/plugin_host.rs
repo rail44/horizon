@@ -15,6 +15,11 @@
 //! wanted where the call is made, so the call polls the future until it
 //! has it.
 //!
+//! An interface another extension provides is imported as this host's
+//! functions and resources, which carry each call to that extension's
+//! instance (`crate::provided`). The calls into one plugin go on side by
+//! side: a call into a provider that waits does not hold up the next.
+//!
 //! A plugin that traps is let go of. It traps when it takes more memory
 //! than [`MEMORY_LIMIT`], or one poll of its future goes on for longer
 //! than [`CALL_LIMIT`].
@@ -41,10 +46,12 @@ use horizon_ui::{
 };
 use keyboard_types::Key;
 use wasmtime::component::{
-    Accessor, Component, HasSelf, Instance, Linker, Resource, ResourceTable,
+    Accessor, Component, HasSelf, Instance, Linker, Resource, ResourceDynamic, ResourceTable,
+    ResourceType, Val,
 };
 use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
 
+use crate::provided::{Carried, PROVIDED, ProvidedCall};
 use crate::wake::Wake;
 use horizon_theme::seed::{AccentValue, HueSlot, Seed};
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
@@ -125,6 +132,19 @@ pub struct AgentAsks {
     pub start: Rc<dyn Fn(AgentStart, AgentAnswer)>,
     /// The session of an id, from where it rests or runs.
     pub resume: Rc<dyn Fn(String, AgentAnswer)>,
+}
+
+/// What the host does with the calls a plugin makes into interfaces other
+/// extensions provide.
+#[derive(Clone)]
+pub struct ProvidedAsks {
+    /// Carries a call to the instance of the extension that provides it.
+    pub call: Rc<dyn Fn(ProvidedCall)>,
+    /// The resource of an interface's provider held under a number is let
+    /// go of.
+    pub release: Rc<dyn Fn(String, u32)>,
+    /// The same, answered while the plugin waits.
+    pub now: crate::provided::ProvidedNow,
 }
 
 /// What the host does for a plugin that runs its own functions apart from
@@ -305,6 +325,8 @@ pub struct Asks {
     pub agent: Option<AgentAsks>,
     /// Its own functions, run apart from the view.
     pub calls: Option<CallAsks>,
+    /// The interfaces other extensions provide.
+    pub provided: Option<ProvidedAsks>,
 }
 
 /// What the host does with the shell's theme for a plugin.
@@ -340,6 +362,10 @@ enum Asked {
     StartAgent(AgentStart, AgentAnswer),
     ResumeAgent(String, AgentAnswer),
     Call(String, Vec<String>),
+    Provided(ProvidedCall),
+    /// A resource of an interface's provider, by the number it is held
+    /// under, is let go of.
+    Released(String, u32),
 }
 
 /// What of the host's beyond the document a plugin may use, as its
@@ -347,7 +373,8 @@ enum Asked {
 /// function or resource of one (`session-control.terminate`,
 /// `workspace.set-cursor`). The rest of the host's -- the document, its
 /// events, the pane, the desktop, the files it is lent -- every plugin
-/// uses.
+/// uses. It names, too, an interface another extension provides, whole
+/// (`horizon-ext:agent/sessions`): the host links no other.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Uses(Vec<String>);
 
@@ -374,6 +401,9 @@ impl Uses {
     /// The names a manifest says, each one of the host's.
     pub fn new(names: Vec<String>) -> Result<Self, String> {
         for name in &names {
+            if name.starts_with(PROVIDED) {
+                continue;
+            }
             let (interface, item) = match name.split_once('.') {
                 Some((interface, item)) => (interface, Some(item)),
                 None => (name.as_str(), None),
@@ -386,6 +416,12 @@ impl Uses {
             }
         }
         Ok(Self(names))
+    }
+
+    /// Whether the interface another extension provides, `interface`, is
+    /// used.
+    pub fn provided(&self, interface: &str) -> bool {
+        self.0.iter().any(|name| name == interface)
     }
 
     /// Whether `item` of `interface` is used: the interface is named, or
@@ -448,6 +484,10 @@ pub struct State {
     calls: Option<Vec<String>>,
     /// What of the above its manifest says it uses.
     uses: Uses,
+    /// The resources of other extensions' it holds, by their interfaces
+    /// and the numbers they are held under: those it has not let go of are
+    /// as it goes.
+    held: Arc<Mutex<HashSet<(String, u32)>>>,
 }
 
 /// What a plugin leaves for this shell to do once the poll it was left in
@@ -1284,15 +1324,13 @@ impl Watchdog {
     }
 }
 
-thread_local! {
-    /// Whether this thread is polling a plugin's future, or in a call that
-    /// will poll it again before it is left.
-    static POLLING: Cell<bool> = const { Cell::new(false) };
-}
-
 /// What a plugin's future is polled with: something wants it polled.
 struct Woken {
     asked: AtomicBool,
+    /// Whether its future is being polled, or it is in a call that will
+    /// poll it again before it is left. (Another plugin's poll is not
+    /// this one's: a call into a provider wakes the plugin that waits.)
+    polled: AtomicBool,
     page: Wake,
     /// The UI thread, which may be waiting for a call's answer.
     thread: Thread,
@@ -1304,7 +1342,7 @@ impl std::task::Wake for Woken {
         // The thread that is polling polls again before it leaves, so the
         // page has nothing to be woken for; from anywhere else, the page's
         // effects are what polls.
-        if POLLING.with(Cell::get) {
+        if self.polled.load(Ordering::Acquire) {
             return;
         }
         self.thread.unpark();
@@ -1385,10 +1423,18 @@ pub struct Loaded {
     cursored: RefCell<HashSet<NodeId>>,
     /// Whether, made for a call, what it ran is done.
     done: Cell<bool>,
+    /// The resources of other extensions' it holds (`State::held`).
+    held: Arc<Mutex<HashSet<(String, u32)>>>,
 }
 
 impl Drop for Loaded {
     fn drop(&mut self) {
+        // What it held of other extensions' is let go of with it.
+        if let Some(provided) = &self.asks.provided {
+            for (interface, id) in std::mem::take(&mut *self.held.lock().unwrap()) {
+                (provided.release)(interface, id);
+            }
+        }
         if !host::there() {
             return;
         }
@@ -1425,7 +1471,10 @@ impl Loaded {
         *self.began.lock().unwrap() = Some(Instant::now());
         let _ = self.watchdog.polls.send(true);
         let waker = Waker::from(self.woken.clone());
+        let now = (self.asks.provided.as_ref()).map(|provided| provided.now.clone());
+        let before = crate::provided::POLLED.replace(now);
         let polled = future.as_mut().poll(&mut Context::from_waker(&waker));
+        crate::provided::POLLED.set(before);
         let _ = self.watchdog.polls.send(false);
         *self.began.lock().unwrap() = None;
         if let Poll::Ready(ended) = polled {
@@ -1523,6 +1572,18 @@ impl Loaded {
                         (calls.call)(name, args);
                     }
                 }
+                // (With no provided interfaces given, the answer is
+                // dropped, which the plugin's task hears.)
+                Asked::Provided(call) => {
+                    if let Some(provided) = &self.asks.provided {
+                        (provided.call)(call);
+                    }
+                }
+                Asked::Released(interface, id) => {
+                    if let Some(provided) = &self.asks.provided {
+                        (provided.release)(interface, id);
+                    }
+                }
                 Asked::SetCursor(node, session) => {
                     if let Some(workspace) = &self.asks.workspace {
                         match session.is_some() {
@@ -1556,9 +1617,9 @@ impl Loaded {
         if self.polling.replace(true) {
             return None;
         }
-        let before = POLLING.replace(true);
+        let before = self.woken.polled.swap(true, Ordering::AcqRel);
         let answer = work();
-        POLLING.set(before);
+        self.woken.polled.store(before, Ordering::Release);
         self.polling.set(false);
         self.take_left();
         Some(answer)
@@ -1600,9 +1661,9 @@ impl Loaded {
                 } else {
                     // The answer waits on something outside this thread
                     // (a file read), which unparks it.
-                    POLLING.set(false);
+                    self.woken.polled.store(false, Ordering::Release);
                     std::thread::park_timeout(Duration::from_millis(50));
-                    POLLING.set(true);
+                    self.woken.polled.store(true, Ordering::Release);
                 }
                 if let Some(answer) = answer.borrow_mut().take() {
                     break Some(answer);
@@ -1612,6 +1673,29 @@ impl Loaded {
             answered
         })
         .flatten()
+    }
+
+    /// Has the plugin make `call` beside its other work, and comes back at
+    /// once: what the call does is done as the future is polled, when the
+    /// page's effects drive it.
+    pub fn queue(
+        &self,
+        call: impl for<'a> FnOnce(&'a Plugin, &'a Accessor<State>) -> Calling<'a, ()> + 'static,
+    ) {
+        if self.gone() {
+            return;
+        }
+        let waiting = {
+            let mut jobs = self.jobs.borrow_mut();
+            jobs.asked.push_back(Box::new(call));
+            jobs.waiting.take()
+        };
+        if let Some(waiting) = waiting {
+            waiting.wake();
+        }
+        // (What the loop waited with is the store's own: the page is woken
+        // to poll the future, as `call` polls it itself.)
+        Waker::from(self.woken.clone()).wake();
     }
 
     /// Polls the future if something asked for it: the plugin's tasks go
@@ -1729,13 +1813,175 @@ fn compiled_cache() -> Option<wasmtime::Cache> {
         .clone()
 }
 
-/// What the host offers a plugin: WASI, and the interfaces of
-/// `horizon:ui`.
-fn linker(engine: &Engine) -> wasmtime::Result<Linker<State>> {
+/// What the host offers a plugin: WASI, the interfaces of `horizon:ui`,
+/// and those of the interfaces other extensions provide that `component`
+/// imports and `provided` lets it have.
+fn linker(
+    engine: &Engine,
+    component: &Component,
+    provided: impl Fn(&str) -> bool,
+) -> wasmtime::Result<Linker<State>> {
     let mut linker = Linker::<State>::new(engine);
     wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
     View::add_to_linker::<_, HasSelf<State>>(&mut linker, |state| state)?;
+    for (interface, resources, functions) in crate::provided::imported(component) {
+        if provided(&interface) {
+            link_provided(&mut linker, &interface, &resources, &functions)?;
+        }
+    }
     Ok(linker)
+}
+
+/// Links `interface`, which another extension provides: its resources are
+/// this host's, each carrying the number the provider's is held under,
+/// and its functions carry each call to the provider. An `async` function
+/// is answered as the provider's instance is driven, beside the plugin's
+/// other work; another is answered while the plugin waits, the provider's
+/// instance called there and then ([`crate::provided::POLLED`]), as a
+/// resource let go of is dropped.
+fn link_provided(
+    linker: &mut Linker<State>,
+    interface: &str,
+    resources: &[String],
+    functions: &[(String, bool)],
+) -> wasmtime::Result<()> {
+    let mut instance = linker.instance(interface)?;
+    for resource in resources {
+        let ty = ResourceType::host_dynamic(crate::provided::resource_type(interface, resource));
+        let named = interface.to_string();
+        instance.resource(resource, ty, move |mut store, id| {
+            let state = store.data_mut();
+            if !state.held.lock().unwrap().remove(&(named.clone(), id)) {
+                return Ok(());
+            }
+            let now = crate::provided::POLLED.with_borrow(Clone::clone);
+            match now {
+                Some(now) => (now.release)(named.clone(), id),
+                None => {
+                    (state.left.lock().unwrap().asked).push(Asked::Released(named.clone(), id));
+                }
+            }
+            Ok(())
+        })?;
+    }
+    let linked = Arc::new(Linked {
+        interface: interface.to_string(),
+        resources: resources.to_vec(),
+    });
+    for (function, asynchronous) in functions {
+        let (linked, named) = (linked.clone(), function.clone());
+        if *asynchronous {
+            instance.func_new_concurrent(function, move |accessor, _, params, results| {
+                let (linked, function) = (linked.clone(), named.clone());
+                Box::pin(async move {
+                    let (answer, answered) = tokio::sync::oneshot::channel();
+                    accessor.with(|mut access| -> wasmtime::Result<()> {
+                        let call = linked.call(&mut access, &function, params, answer)?;
+                        (access.get().left.lock().unwrap().asked).push(Asked::Provided(call));
+                        Ok(())
+                    })?;
+                    // (The provider's instance answers once the poll this
+                    // was asked in is over.)
+                    let given = answered.await;
+                    accessor.with(|mut access| linked.given(&mut access, given, results))
+                })
+            })?;
+        } else {
+            instance.func_new(function, move |mut store, _, params, results| {
+                let (answer, mut answered) = tokio::sync::oneshot::channel();
+                let call = linked.call(&mut store, &named, params, answer)?;
+                let now = crate::provided::POLLED.with_borrow(Clone::clone);
+                if let Some(now) = now {
+                    (now.call)(call);
+                }
+                linked.given(&mut store, answered.try_recv(), results)
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// An interface another extension provides, as a plugin's store links it.
+struct Linked {
+    interface: String,
+    resources: Vec<String>,
+}
+
+impl Linked {
+    /// The call of `function` with `params`, the provider's resources in
+    /// them named by the numbers they are held under. One handed back is
+    /// no longer the plugin's.
+    fn call(
+        &self,
+        mut store: impl wasmtime::AsContextMut<Data = State>,
+        function: &str,
+        params: &[Val],
+        answer: crate::provided::ProvidedAnswer,
+    ) -> wasmtime::Result<ProvidedCall> {
+        let interface = &self.interface;
+        let mut handed = Vec::new();
+        let mut args = Vec::new();
+        for param in params {
+            args.push(Carried::of(param.clone(), &mut |any| {
+                let held = ResourceDynamic::try_from_resource_any(any, &mut store)?;
+                let resource = (self.resources.iter())
+                    .find(|resource| {
+                        crate::provided::resource_type(interface, resource) == held.ty()
+                    })
+                    .cloned()
+                    .ok_or_else(|| {
+                        wasmtime::Error::msg(format!("not a resource of `{interface}`"))
+                    })?;
+                if held.owned() {
+                    handed.push(held.rep());
+                }
+                Ok(Carried::Held {
+                    id: held.rep(),
+                    resource,
+                    owned: held.owned(),
+                })
+            })?);
+        }
+        let mut store = store.as_context_mut();
+        let state = store.data_mut();
+        let mut held = state.held.lock().unwrap();
+        for id in handed {
+            held.remove(&(interface.clone(), id));
+        }
+        Ok(ProvidedCall {
+            interface: interface.clone(),
+            function: function.to_string(),
+            args,
+            answer,
+        })
+    }
+
+    /// Puts what the provider gave in `results`, each resource of its as
+    /// the plugin's resource that carries its number.
+    fn given<E>(
+        &self,
+        mut store: impl wasmtime::AsContextMut<Data = State>,
+        given: Result<Result<Vec<Carried>, String>, E>,
+        results: &mut [Val],
+    ) -> wasmtime::Result<()> {
+        let interface = &self.interface;
+        let given = given
+            .unwrap_or_else(|_| Err(format!("nothing provides `{interface}` here")))
+            .map_err(wasmtime::Error::msg)?;
+        let mut taken = Vec::new();
+        for (slot, carried) in results.iter_mut().zip(given) {
+            *slot = carried.into_val(&mut |id, resource, _| {
+                taken.push(id);
+                let ty = crate::provided::resource_type(interface, &resource);
+                let held = ResourceDynamic::new_own(id, ty);
+                Ok(Val::Resource(held.try_into_resource_any(&mut store)?))
+            })?;
+        }
+        let mut store = store.as_context_mut();
+        let mut held = store.data_mut().held.lock().unwrap();
+        held.extend(taken.into_iter().map(|id| (interface.clone(), id)));
+        Ok(())
+    }
 }
 
 /// Holds what `compiled` imports to what the host offers: an import the
@@ -1743,7 +1989,9 @@ fn linker(engine: &Engine) -> wasmtime::Result<Linker<State>> {
 /// that asks for less than is offered is taken.
 pub fn offered(compiled: &Compiled) -> Result<(), String> {
     let said = |error: wasmtime::Error| format!("{error:#}");
-    let linker = linker(&compiled.engine).map_err(said)?;
+    // (An interface another extension provides is linked whatever it is:
+    // its provider's is held to it as each call is made.)
+    let linker = linker(&compiled.engine, &compiled.component, |_| true).map_err(said)?;
     (linker.instantiate_pre(&compiled.component))
         .map(drop)
         .map_err(said)
@@ -1761,8 +2009,11 @@ pub fn instantiate(
     wake: Wake,
     failed: RwSignal<Option<String>>,
 ) -> wasmtime::Result<Rc<Loaded>> {
-    let linker = linker(&compiled.engine)?;
+    let linker = linker(&compiled.engine, &compiled.component, |interface| {
+        uses.provided(interface)
+    })?;
     let left = Arc::new(Mutex::new(Left::default()));
+    let held = Arc::new(Mutex::new(HashSet::new()));
     let mut store = Store::new(
         &compiled.engine,
         State {
@@ -1779,6 +2030,7 @@ pub fn instantiate(
             agent: asks.agent.is_some(),
             calls: (asks.calls.as_ref()).map(|calls| calls.names.clone()),
             uses,
+            held: held.clone(),
         },
     );
     store.limiter(|state| &mut state.limits);
@@ -1808,10 +2060,22 @@ pub fn instantiate(
                 // What runs the plugin's own tasks: it comes back, they
                 // go on.
                 plugin.events().call_tasks(accessor).await?;
-                loop {
-                    let job = Next(taken.clone()).await;
-                    job(&plugin, accessor).await?;
-                }
+                // The calls go on side by side, each taken as it is asked.
+                let mut under_way = futures::stream::FuturesUnordered::new();
+                std::future::poll_fn(|context| {
+                    loop {
+                        if let Poll::Ready(job) = Pin::new(&mut Next(taken.clone())).poll(context) {
+                            under_way.push(job(&plugin, accessor));
+                            continue;
+                        }
+                        match futures::Stream::poll_next(Pin::new(&mut under_way), context) {
+                            Poll::Ready(Some(Err(error))) => return Poll::Ready(Err(error)),
+                            Poll::Ready(Some(Ok(()))) => continue,
+                            Poll::Ready(None) | Poll::Pending => return Poll::Pending,
+                        }
+                    }
+                })
+                .await
             })
             .await?
     });
@@ -1823,6 +2087,7 @@ pub fn instantiate(
         watchdog: Watchdog::over(compiled.engine.clone(), limits.call),
         woken: Arc::new(Woken {
             asked: AtomicBool::new(false),
+            polled: AtomicBool::new(false),
             page: wake,
             thread: std::thread::current(),
         }),
@@ -1834,6 +2099,7 @@ pub fn instantiate(
         over: RefCell::default(),
         cursored: RefCell::default(),
         done: Cell::new(false),
+        held,
     });
     // The plugin is made by the future's first polls: a call that asks
     // nothing of it is answered once it is there.

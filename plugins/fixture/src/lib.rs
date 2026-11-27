@@ -7,7 +7,11 @@
 
 mod views;
 
-#[horizon_ui::plugin(name = "fixture", title = "Fixture", uses = ["modal", "workspace"])]
+#[horizon_ui::plugin(
+    name = "fixture",
+    title = "Fixture",
+    uses = ["modal", "workspace", "horizon-ext:fixture-provider/counter"]
+)]
 mod fixture {
     /// Run apart from the view (the view `calls` runs it): done once the
     /// keys have gone from a pane with no session (the view's) to one with

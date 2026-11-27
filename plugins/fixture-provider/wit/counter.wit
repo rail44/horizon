@@ -1,0 +1,19 @@
+package horizon-ext:fixture-provider;
+
+/// What the shell's tests have one extension provide to another
+/// (`tests/extension.rs`): a function, a resource handed out, and a call
+/// that waits.
+interface counter {
+    /// A count kept for whoever holds it.
+    resource tally {
+        /// Adds `n`, and gives the count.
+        add: func(n: u32) -> u32;
+    }
+
+    /// A new tally, at nought.
+    open: func() -> tally;
+    /// How many tallies are held: one its holder has let go of is not.
+    held: func() -> u32;
+    /// Comes back once a tally has been added to, with what was added.
+    added: async func() -> u32;
+}

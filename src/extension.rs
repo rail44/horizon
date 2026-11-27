@@ -17,7 +17,7 @@
 //! A pane's state is kept as the value's text in WAVE, the WIT values'
 //! text format, and given back to `mount` when the pane is made again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -33,6 +33,7 @@ use crate::plugin::Given;
 use crate::plugin_host::{
     Asks, Compiled, Limits, Loaded, Plugin, State, Uses, compile, instantiate, offered,
 };
+use crate::provided::PROVIDED;
 use crate::wake::Wake;
 
 /// The custom section of a component that holds its manifest, as JSON.
@@ -65,9 +66,14 @@ struct Manifest {
     #[serde(default)]
     access: Access,
     /// What of the host's beyond the document it uses
-    /// (`crate::plugin_host::Uses`).
+    /// (`crate::plugin_host::Uses`), and the interfaces of other
+    /// extensions' it uses.
     #[serde(default)]
     uses: Vec<String>,
+    /// The interfaces it provides to other extensions, by their names in
+    /// its own package (`crate::provided`).
+    #[serde(default)]
+    provides: Vec<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -192,6 +198,10 @@ pub struct Extension {
     /// panes keep nothing (it exports no `state`, and its `mount` takes
     /// nothing).
     state: Option<Type>,
+    /// The interfaces it provides to other extensions
+    /// (`horizon-ext:<name>/<interface>`), each with the names of its
+    /// resources.
+    pub provides: HashMap<String, Vec<String>>,
 }
 
 /// One thing an extension's `create` takes to make a new pane's state.
@@ -249,7 +259,7 @@ struct Shape {
 
 /// Reads what the component exports, and holds it to what an extension
 /// must export.
-fn shape_of(compiled: &Compiled) -> Result<Shape, String> {
+fn shape_of(compiled: &Compiled, provides: bool) -> Result<Shape, String> {
     let engine = &compiled.engine;
     let exported = compiled.component.component_type();
     // The host's resources, as the component names them.
@@ -380,9 +390,10 @@ fn shape_of(compiled: &Compiled) -> Result<Shape, String> {
             _ => {}
         }
     }
-    if !shape.pane && shape.commands.is_empty() && !shape.opener && !shape.status_bar {
+    if !shape.pane && shape.commands.is_empty() && !shape.opener && !shape.status_bar && !provides {
         return Err(
-            "the component exports no `pane`, no command of its own, no `open` and no status bar"
+            "the component exports no `pane`, no command of its own, no `open`, no status bar \
+             and no interface it provides"
                 .to_string(),
         );
     }
@@ -445,7 +456,21 @@ impl Extension {
             mut creates,
             opener,
             status_bar,
-        } = shape_of(&compiled)?;
+        } = shape_of(&compiled, !manifest.provides.is_empty())?;
+        // What it provides is of its own package.
+        let package = manifest.plugin.name.clone();
+        let provided: Vec<String> = (manifest.provides.iter())
+            .map(|interface| format!("{PROVIDED}{package}/{interface}"))
+            .collect();
+        let provides = crate::provided::exported(&compiled.component, &provided)?;
+        // An interface of another's it imports is one its manifest uses.
+        for (interface, _, _) in crate::provided::imported(&compiled.component) {
+            if !manifest.uses.contains(&interface) {
+                return Err(format!(
+                    "it imports `{interface}`, which its manifest's `uses` does not name"
+                ));
+            }
+        }
         match (opener, manifest.opens.is_empty()) {
             (true, true) => return Err("the manifest says no media type `open` opens".to_string()),
             (false, false) => {
@@ -494,6 +519,7 @@ impl Extension {
             write: manifest.access.write,
             uses: Uses::new(manifest.uses)?,
             state,
+            provides,
         })
     }
 
@@ -903,6 +929,30 @@ impl Running {
     /// effects when the page's run.
     pub fn follow(&self) {
         self.loaded.follow();
+    }
+
+    /// Has it make `call`, and waits here until it has (`Loaded::call`).
+    pub fn make(
+        &self,
+        call: impl for<'a> FnOnce(
+            &'a Plugin,
+            &'a Accessor<State>,
+        ) -> crate::plugin_host::Calling<'a, ()>
+        + 'static,
+    ) {
+        let _ = self.loaded.call(call);
+    }
+
+    /// Has it make `call` beside its other work (`Loaded::queue`).
+    pub fn queue(
+        &self,
+        call: impl for<'a> FnOnce(
+            &'a Plugin,
+            &'a Accessor<State>,
+        ) -> crate::plugin_host::Calling<'a, ()>
+        + 'static,
+    ) {
+        self.loaded.queue(call);
     }
 
     /// Whether it has stopped: trapped, or ended.

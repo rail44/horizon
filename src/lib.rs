@@ -15,6 +15,7 @@ pub mod plugin;
 pub mod plugin_host;
 pub mod preview;
 pub mod primary;
+pub mod provided;
 pub mod restore;
 pub mod terminal;
 pub mod terminald;

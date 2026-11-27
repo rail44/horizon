@@ -167,6 +167,7 @@ impl Shell {
             workspace: Some(self.workspace_asks()),
             agent: Some(self.agent_asks()),
             calls: None,
+            provided: Some(self.provided_asks()),
         };
         let owner = Owner::new();
         let failed = owner.with(|| RwSignal::new(None::<String>));

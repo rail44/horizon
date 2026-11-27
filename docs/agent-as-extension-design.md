@@ -1,7 +1,7 @@
 # The agent as an extension, and extensions that serve each other
 
-Status: decided 2026-11-28 (board #114); step 1 done, step 2 to be
-consulted on (its interfaces).
+Status: decided 2026-11-28 (board #114); steps 1 and 2 done; the agent
+interface's contents to be consulted on before step 3.
 
 ## Why
 
@@ -56,7 +56,30 @@ and the shell's public surface, concerns and code shrink.
 2. **Extensions serving extensions**: the manifest says what a plugin
    provides and which providers it uses; the shell links them, carries
    calls and resources across, and keeps a provider running by the rule
-   above.
+   above. Done (#114, the owner's choices of 2026-11-28: the WIT written
+   by hand in the provider's `wit` directory; linked by the components'
+   import and export names, a consumer given only what its `uses` names;
+   one shared instance per provider; checked with fixture extensions):
+   - `horizon_ui::plugin(provides = ["counter"])` exports
+     `horizon-ext:<name>/counter` from the crate's `wit`;
+     `uses = ["horizon-ext:<name>/counter"]` imports it, its WIT read
+     from `../<name>/wit`.
+   - `src/provided.rs`: the values carried between stores, the provider's
+     resources held under numbers, and the rule. `src/plugin_host.rs`
+     links a consumer's imports: an `async` function is answered as the
+     provider's instance is driven, beside the consumer's other work; one
+     that is not is answered while the consumer waits, the provider
+     called there and then (a component model rule: a function that is
+     not `async` cannot be given a concurrent host function), as a
+     resource let go of is dropped. `src/workspace/extension_calls.rs`
+     makes a provider's instance for a call and lets go of it once
+     idle.
+   - The calls into one instance now go on side by side, and whether a
+     plugin is being polled is its own (a provider's answer wakes the
+     plugin that waits).
+   - Not yet: a consumer's own resources handed to a provider; a future
+     or a stream carried; a provider that traps fails the calls under
+     way and leaves what was held of it dangling.
 3. **The agent extension**: the ACP client over the shell's pipe to the
    agent's program, serving `agent`; the wiki moves to it.
 4. **The agent view as an extension**; the shell's `src/agent/` and

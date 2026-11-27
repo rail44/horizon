@@ -399,6 +399,7 @@ impl Shell {
             workspace: Some(self.workspace_asks()),
             agent: Some(self.agent_asks()),
             calls: self.call_asks(&extension),
+            provided: Some(self.provided_asks()),
         };
         let name = extension.name;
         let (root, running) = self.run_extension(&extension, asks, shown.state.as_str());

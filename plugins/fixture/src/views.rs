@@ -6,13 +6,24 @@ use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, Update};
 use horizon_ui::{El, dispatched, each_layout, el, relayout, stop_propagation};
 use keyboard_types::Key;
 
-pub const NAMES: [&str; 6] = ["rows", "selection", "over", "stuck", "sessions", "calls"];
+pub const NAMES: [&str; 9] = [
+    "rows",
+    "selection",
+    "over",
+    "stuck",
+    "sessions",
+    "calls",
+    "tally",
+    "tally-dropped",
+    "added",
+];
 
 pub fn view(name: &str) -> Option<El> {
     match name {
         "rows" => Some(rows()),
         "selection" => Some(selection()),
         "over" => Some(over()),
+        "tally" | "tally-dropped" | "added" => Some(provided(name)),
         // Runs one of the fixture's own functions apart from the view.
         "calls" => {
             let note = horizon_ui::guest::wave_string("a \"quoted\" note");
@@ -180,4 +191,39 @@ pub fn show_over() {
             })
             .focus()
     });
+}
+
+thread_local! {
+    /// The tally a pane of `tally` holds, for as long as the pane is there.
+    static TALLY: std::cell::RefCell<Option<counter::Tally>> = const { std::cell::RefCell::new(None) };
+}
+
+use crate::fixture::horizon_ext::fixture_provider::counter;
+
+/// What another extension provides (`plugins/fixture-provider`), used:
+/// `tally` holds a tally it added 2 to, `tally-dropped` lets go of one and
+/// asks how many are held, and `added` waits for a tally to be added to.
+fn provided(name: &str) -> El {
+    let said = RwSignal::new(String::new());
+    match name {
+        "tally" => {
+            let tally = counter::open();
+            said.set(format!("tally {}", tally.add(2)));
+            TALLY.with_borrow_mut(|held| *held = Some(tally));
+        }
+        "tally-dropped" => {
+            let tally = counter::open();
+            tally.add(1);
+            drop(tally);
+            said.set(format!("held {} after the drop", counter::held()));
+        }
+        _ => {
+            said.set("waiting".to_string());
+            horizon_ui::guest::spawn(async move {
+                let added = counter::added().await;
+                said.set(format!("added {added}"));
+            });
+        }
+    }
+    el("div").text_dyn(move || said.get())
 }
