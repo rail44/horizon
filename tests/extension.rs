@@ -1217,3 +1217,28 @@ fn an_interface_one_extension_provides_is_used_by_another_while_it_keeps_it() {
     opened.shell.execute(CommandId::CloseActiveTab);
     opened.until("the provider let go of", || opened.shell.providing() == 0);
 }
+
+/// A function an extension runs apart from its view goes on once the
+/// pane that ran it is gone.
+#[test]
+fn an_extensions_call_outlives_the_pane_that_made_it() {
+    let opened = open_with(Opening {
+        extensions: vec![fixture()],
+        ..Opening::default()
+    });
+    let answer = opened.ask(
+        "new",
+        serde_json::json!({
+            "plugin": "fixture", "arguments": ["calls"], "directory": "/", "activate": true,
+        }),
+    );
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.until("the call's instance", || opened.shell.called() == 1);
+    opened.app.run_effects();
+    opened.app.resolve();
+
+    // The pane goes: the keys go to the terminal, which is what the call
+    // waits for, and it is done.
+    opened.shell.execute(CommandId::CloseActiveTab);
+    opened.until("let go of", || opened.shell.called() == 0);
+}

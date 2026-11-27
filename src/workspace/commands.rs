@@ -169,7 +169,9 @@ impl Shell {
             calls: None,
             provided: Some(self.provided_asks()),
         };
-        let owner = Owner::new();
+        // (The shell's, not that of whatever asked for the command, such
+        // as the palette: the instance outlives it.)
+        let owner = kept.owner.child();
         let failed = owner.with(|| RwSignal::new(None::<String>));
         match start(asks, kept.wake.clone(), failed) {
             Ok(running) => {

@@ -278,7 +278,9 @@ impl Shell {
     fn run_call(&self, extension: &Arc<Extension>, name: &str, args: &[String]) {
         let kept = self.kept();
         let asks = self.extension_asks(extension);
-        let owner = Owner::new();
+        // (The shell's, not that of the pane that called: the call
+        // outlives it.)
+        let owner = kept.owner.child();
         let failed = owner.with(|| RwSignal::new(None::<String>));
         match extension.run_call(name, args, asks, kept.wake.clone(), failed) {
             Ok(running) => {
