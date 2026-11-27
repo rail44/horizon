@@ -216,7 +216,33 @@ settings (#117):
   window says so instead of opening it.
 - Before this step: the start time and memory of one session's process,
   measured; and whether two processes writing the knowledge store at
-  once is safe.
+  once is safe. Measured 2026-11-27 at `08bea454`, the dev profile
+  (optimized, with debug info), a provider whose key is unset (the
+  session answers with its fallback, no network), a data home of its
+  own:
+  - `initialize` answers 10-14 ms after the process starts, at 35-38 MB
+    resident.
+  - With no session logs, `session/new` takes 8-11 ms and a turn 2-15
+    ms. The first session brings the process to 72-75 MB; each further
+    session in the same process adds 3-8 MB (ten sessions: 120 MB).
+  - Over a copy of the owner's logs (63 sessions, 65 MB), the first
+    `session/new` takes 155-177 ms: it waits for the startup pass that
+    reads and settles every log. A process for one session need read
+    only that session's.
+  - `session/resume` of a 1.7 MB session alone in a new process: 54-55
+    ms, at 101-108 MB.
+  - Not measured: a real provider's model catalog, which each process
+    would fetch at its start.
+  - The knowledge store is a file per entry, written with
+    `std::fs::write` after reading the entry (`knowledge::execute_write`):
+    entries of different ids never meet; two writes of one id keep the
+    later, and a read during a write can see the file half written. Two
+    sessions of one process already write the same way at once, so a
+    process per session adds no case; writing through a temporary file
+    and a rename would close the half-written read.
+  - The history projection (DuckDB) is opened per query and closed, and
+    an open waits up to 30 s for another process to close it
+    (`projection/duckdb`).
 
 ## Stages
 
