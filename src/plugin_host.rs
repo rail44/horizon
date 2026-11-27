@@ -58,6 +58,9 @@ wasmtime::component::bindgen!({
         "horizon:ui/sessions.[method]watch.changed": async | store | trappable,
         "horizon:ui/workspace.[method]watch.changed": async | store | trappable,
         "horizon:ui/modal.[method]modal.closed": async | store | trappable,
+        "horizon:ui/agent.start": async | store | trappable,
+        "horizon:ui/agent.resume": async | store | trappable,
+        "horizon:ui/agent.[method]session.changed": async | store | trappable,
         default: trappable,
     },
     // Every call is made through the accessor, beside the plugin's tasks.
@@ -72,6 +75,7 @@ wasmtime::component::bindgen!({
         "horizon:ui/sessions.watch": SessionsWatching,
         "horizon:ui/modal.modal": ModalShown,
         "horizon:ui/workspace.watch": WorkspaceWatching,
+        "horizon:ui/agent.session": AgentHeld,
     },
 });
 
@@ -91,6 +95,47 @@ pub struct Watching(Option<Arc<crate::watch::Kept>>);
 
 /// The sessions a plugin watches, for as long as the plugin holds this.
 pub struct SessionsWatching(tokio::sync::watch::Receiver<u64>);
+
+/// An agent session as whoever shows a plugin hands it over: its name, what
+/// the agent sends for it, and where commands to it go.
+#[derive(Clone)]
+pub struct AgentLink {
+    pub id: String,
+    pub messages: Arc<crate::agent::Messages>,
+    pub commands: crossbeam_channel::Sender<horizon_shell_runtime::AgentCommand>,
+}
+
+/// An agent session a plugin holds (`horizon:ui/agent.session`).
+pub struct AgentHeld {
+    link: AgentLink,
+    /// How many of the messages it has been given.
+    seen: usize,
+    changes: Option<tokio::sync::watch::Receiver<usize>>,
+}
+
+pub use self::horizon::ui::agent::SessionStart as AgentStart;
+
+/// The answer to a plugin's ask for an agent session.
+pub type AgentAnswer = tokio::sync::oneshot::Sender<Result<AgentLink, String>>;
+
+/// What the host does with the agent's sessions for a plugin.
+#[derive(Clone)]
+pub struct AgentAsks {
+    /// Starts a session, and answers once the agent has named it.
+    pub start: Rc<dyn Fn(AgentStart, AgentAnswer)>,
+    /// The session of an id, from where it rests or runs.
+    pub resume: Rc<dyn Fn(String, AgentAnswer)>,
+}
+
+/// What the host does for a plugin that runs its own functions apart from
+/// the view.
+#[derive(Clone)]
+pub struct CallAsks {
+    /// The functions of its `calls`.
+    pub names: Vec<String>,
+    /// Runs one, given each parameter as WAVE text.
+    pub call: Rc<dyn Fn(String, Vec<String>)>,
+}
 
 pub use self::horizon::ui::sessions::{
     Activity as SessionActivity, Attention as SessionAttention, Project as SessionProject, Session,
@@ -256,6 +301,10 @@ pub struct Asks {
     pub modal: Option<ModalAsks>,
     /// The workspace's focus and cursor.
     pub workspace: Option<WorkspaceAsks>,
+    /// The agent's sessions.
+    pub agent: Option<AgentAsks>,
+    /// Its own functions, run apart from the view.
+    pub calls: Option<CallAsks>,
 }
 
 /// What the host does with the shell's theme for a plugin.
@@ -288,6 +337,9 @@ enum Asked {
     OpenModal(NodeId, ModalClosed),
     CloseModal(NodeId),
     SetCursor(NodeId, Option<String>),
+    StartAgent(AgentStart, AgentAnswer),
+    ResumeAgent(String, AgentAnswer),
+    Call(String, Vec<String>),
 }
 
 /// What of the host's beyond the document a plugin may use, as its
@@ -315,6 +367,7 @@ const USED: &[(&str, &[&str])] = &[
     ("modal", &["modal"]),
     ("workspace", &["focus", "cursor", "set-cursor", "watch"]),
     ("keys", &["focused", "typing"]),
+    ("agent", &["start", "resume"]),
 ];
 
 impl Uses {
@@ -388,6 +441,11 @@ pub struct State {
     workspace: Option<Arc<WorkspaceFeed>>,
     /// The views it moved the cursor from, which take it back as they go.
     cursored: HashSet<NodeId>,
+    /// Whether whoever shows it gives it the agent's sessions.
+    agent: bool,
+    /// The functions of its own it may run apart from the view, if whoever
+    /// shows it lets it.
+    calls: Option<Vec<String>>,
     /// What of the above its manifest says it uses.
     uses: Uses,
 }
@@ -404,6 +462,8 @@ struct Left {
     effects_wait: bool,
     /// Whether the plugin has work for after a layout, if it said.
     layout_work: Option<bool>,
+    /// Whether what an instance made for a call ran is done.
+    done: bool,
 }
 
 const BUSY: &str = "the document cannot be changed from work after a layout or an event";
@@ -746,6 +806,153 @@ impl<T: Send> self::horizon::ui::theme::HostWithStore<T> for HasSelf<State> {
         Ok(answered
             .await
             .unwrap_or_else(|_| Err("the theme is not given to this plugin".to_string())))
+    }
+}
+
+/// Asks whoever shows the plugin for an agent session, and holds it.
+async fn agent_session<T: Send>(
+    accessor: &Accessor<T, HasSelf<State>>,
+    item: &str,
+    ask: impl FnOnce(AgentAnswer) -> Asked,
+) -> wasmtime::Result<Result<Resource<AgentHeld>, String>> {
+    let (answer, answered) = tokio::sync::oneshot::channel();
+    accessor.with(|mut access| -> wasmtime::Result<()> {
+        let state = access.get();
+        state.may("agent", item)?;
+        if !state.agent {
+            return Err(wasmtime::Error::msg(
+                "the agent is not given to this plugin",
+            ));
+        }
+        (state.left.lock().unwrap().asked).push(ask(answer));
+        Ok(())
+    })?;
+    // (Whoever shows the plugin answers once the poll this was asked in is
+    // over.)
+    let link = match answered.await {
+        Ok(Ok(link)) => link,
+        Ok(Err(error)) => return Ok(Err(error)),
+        Err(_) => return Ok(Err("the agent is not given to this plugin".to_string())),
+    };
+    accessor.with(|mut access| {
+        let changes = link.messages.changes();
+        let held = AgentHeld {
+            link,
+            seen: 0,
+            changes,
+        };
+        Ok(Ok(access.get().table.push(held)?))
+    })
+}
+
+impl self::horizon::ui::agent::Host for State {}
+
+impl<T: Send> self::horizon::ui::agent::HostWithStore<T> for HasSelf<State> {
+    async fn start(
+        accessor: &Accessor<T, Self>,
+        start: AgentStart,
+    ) -> wasmtime::Result<Result<Resource<AgentHeld>, String>> {
+        agent_session(accessor, "start", |answer| Asked::StartAgent(start, answer)).await
+    }
+
+    async fn resume(
+        accessor: &Accessor<T, Self>,
+        id: String,
+    ) -> wasmtime::Result<Result<Resource<AgentHeld>, String>> {
+        agent_session(accessor, "resume", |answer| Asked::ResumeAgent(id, answer)).await
+    }
+}
+
+impl self::horizon::ui::agent::HostSession for State {
+    fn id(&mut self, held: Resource<AgentHeld>) -> wasmtime::Result<String> {
+        Ok(self.table.get(&held)?.link.id.clone())
+    }
+
+    fn prompt(&mut self, held: Resource<AgentHeld>, text: String) -> wasmtime::Result<()> {
+        let held = self.table.get(&held)?;
+        let _ = (held.link.commands).send(horizon_shell_runtime::AgentCommand::Prompt { text });
+        Ok(())
+    }
+
+    fn messages(&mut self, held: Resource<AgentHeld>) -> wasmtime::Result<Vec<String>> {
+        let held = self.table.get_mut(&held)?;
+        let (messages, seen) = held.link.messages.since(held.seen);
+        held.seen = seen;
+        Ok(messages)
+    }
+
+    fn approve(&mut self, held: Resource<AgentHeld>, tool_call: String) -> wasmtime::Result<()> {
+        let held = self.table.get(&held)?;
+        let identity = horizon_shell_runtime::agent_model::ToolCallIdentity {
+            occurrence_id: tool_call,
+        };
+        let _ =
+            (held.link.commands).send(horizon_shell_runtime::AgentCommand::Approve { identity });
+        Ok(())
+    }
+
+    fn deny(
+        &mut self,
+        held: Resource<AgentHeld>,
+        tool_call: String,
+        reason: Option<String>,
+    ) -> wasmtime::Result<()> {
+        let held = self.table.get(&held)?;
+        let identity = horizon_shell_runtime::agent_model::ToolCallIdentity {
+            occurrence_id: tool_call,
+        };
+        let command = horizon_shell_runtime::AgentCommand::Deny { identity, reason };
+        let _ = held.link.commands.send(command);
+        Ok(())
+    }
+
+    fn drop(&mut self, held: Resource<AgentHeld>) -> wasmtime::Result<()> {
+        self.table.delete(held)?;
+        Ok(())
+    }
+}
+
+impl<T: Send> self::horizon::ui::agent::HostSessionWithStore<T> for HasSelf<State> {
+    async fn changed(
+        accessor: &Accessor<T, Self>,
+        held: Resource<AgentHeld>,
+    ) -> wasmtime::Result<()> {
+        let (seen, changes) = accessor.with(|mut access| -> wasmtime::Result<_> {
+            let held = access.get().table.get(&held)?;
+            Ok((held.seen, held.changes.clone()))
+        })?;
+        let Some(mut changes) = changes else {
+            std::future::pending::<()>().await;
+            return Ok(());
+        };
+        // A message since `messages` was last called is told at once.
+        if *changes.borrow_and_update() != seen {
+            return Ok(());
+        }
+        if changes.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+        Ok(())
+    }
+}
+
+impl self::horizon::ui::calls::Host for State {
+    fn call(&mut self, name: String, args: Vec<String>) -> wasmtime::Result<Result<(), String>> {
+        let Some(names) = &self.calls else {
+            return Ok(Err(
+                "this plugin's functions are not run apart from it here".to_string(),
+            ));
+        };
+        if !names.contains(&name) {
+            return Ok(Err(format!("the plugin's `calls` has no `{name}`")));
+        }
+        (self.left.lock().unwrap().asked).push(Asked::Call(name, args));
+        Ok(Ok(()))
+    }
+
+    fn done(&mut self) -> wasmtime::Result<()> {
+        self.left.lock().unwrap().done = true;
+        Ok(())
     }
 }
 
@@ -1176,6 +1383,8 @@ pub struct Loaded {
     /// The views it moved the cursor from: each takes it back when the
     /// plugin goes.
     cursored: RefCell<HashSet<NodeId>>,
+    /// Whether, made for a call, what it ran is done.
+    done: Cell<bool>,
 }
 
 impl Drop for Loaded {
@@ -1198,10 +1407,13 @@ impl Drop for Loaded {
 }
 
 impl Loaded {
-    /// Whether the plugin has trapped, or ended.
+    /// Whether the plugin has trapped, or ended, or is an instance made
+    /// for a call that said it is done.
     pub fn gone(&self) -> bool {
         // (The signal goes with the pane; a handler may outlast it a moment.)
-        self.failed.try_get_untracked().flatten().is_some() || self.driving.borrow().is_none()
+        self.failed.try_get_untracked().flatten().is_some()
+            || self.driving.borrow().is_none()
+            || self.done.get()
     }
 
     /// Polls the future once, under the limit.
@@ -1240,7 +1452,11 @@ impl Loaded {
             listens,
             effects_wait,
             layout_work,
+            done,
         } = std::mem::take(&mut *self.left.lock().unwrap());
+        if done {
+            self.done.set(true);
+        }
         // Its effects are run when the page's are: the page is woken for
         // them.
         if effects_wait && !self.effects_wait.replace(true) {
@@ -1288,6 +1504,23 @@ impl Loaded {
                 Asked::CloseModal(node) => {
                     if let Some(modal) = &self.asks.modal {
                         (modal.close)(node);
+                    }
+                }
+                // (With no agent given, the answer is dropped, which the
+                // plugin's task hears.)
+                Asked::StartAgent(start, answer) => {
+                    if let Some(agent) = &self.asks.agent {
+                        (agent.start)(start, answer);
+                    }
+                }
+                Asked::ResumeAgent(id, answer) => {
+                    if let Some(agent) = &self.asks.agent {
+                        (agent.resume)(id, answer);
+                    }
+                }
+                Asked::Call(name, args) => {
+                    if let Some(calls) = &self.asks.calls {
+                        (calls.call)(name, args);
                     }
                 }
                 Asked::SetCursor(node, session) => {
@@ -1543,6 +1776,8 @@ pub fn instantiate(
             modal: asks.modal.is_some(),
             workspace: (asks.workspace.as_ref()).map(|workspace| workspace.feed.clone()),
             cursored: HashSet::new(),
+            agent: asks.agent.is_some(),
+            calls: (asks.calls.as_ref()).map(|calls| calls.names.clone()),
             uses,
         },
     );
@@ -1598,6 +1833,7 @@ pub fn instantiate(
         layout_work: Cell::new(false),
         over: RefCell::default(),
         cursored: RefCell::default(),
+        done: Cell::new(false),
     });
     // The plugin is made by the future's first polls: a call that asks
     // nothing of it is answered once it is there.

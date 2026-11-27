@@ -219,7 +219,7 @@ pub(super) async fn run(
                         responder,
                         options: request.options.clone(),
                     });
-                    let event = AgentEvent::PermissionRequested(permission);
+                    let event = AgentEvent::PermissionRequested(permission, request);
                     if !routes.send_agent(route, AgentUpdate::Event(Box::new(event))).await {
                         break;
                     }

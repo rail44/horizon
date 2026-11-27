@@ -397,6 +397,8 @@ impl Shell {
             sessions: Some(self.session_asks()),
             modal: Some(self.modal_asks(None)),
             workspace: Some(self.workspace_asks()),
+            agent: Some(self.agent_asks()),
+            calls: self.call_asks(&extension),
         };
         let name = extension.name;
         let (root, running) = self.run_extension(&extension, asks, shown.state.as_str());

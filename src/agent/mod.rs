@@ -36,7 +36,7 @@ pub mod plugin;
 mod session;
 
 pub use pane::live;
-pub use session::{AgentSession, Standing};
+pub use session::{AgentSession, Messages, Standing};
 
 const COMPOSER_MAX_ROWS: usize = 8;
 

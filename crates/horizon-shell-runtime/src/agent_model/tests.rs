@@ -48,7 +48,23 @@ fn tool_update(
 }
 
 fn permission(occurrence: &str) -> Permission {
-    let request = v2::RequestPermissionRequest::new(
+    Permission::from_request(
+        &permission_request(occurrence),
+        &v2::SessionId::new("session"),
+    )
+    .expect("the request names its tool call")
+}
+
+/// The event of a permission request for `occurrence`.
+fn requested(occurrence: &str) -> AgentEvent {
+    AgentEvent::PermissionRequested(
+        permission(occurrence),
+        Box::new(permission_request(occurrence)),
+    )
+}
+
+fn permission_request(occurrence: &str) -> v2::RequestPermissionRequest {
+    v2::RequestPermissionRequest::new(
         "session",
         "Run bash",
         vec![
@@ -58,9 +74,7 @@ fn permission(occurrence: &str) -> Permission {
     )
     .subject(v2::RequestPermissionSubject::ToolCall(Box::new(
         v2::ToolCallPermissionSubject::new(v2::ToolCallUpdate::new(occurrence)),
-    )));
-    Permission::from_request(&request, &v2::SessionId::new("session"))
-        .expect("the request names its tool call")
+    )))
 }
 
 fn identity(occurrence: &str) -> ToolCallIdentity {
@@ -220,8 +234,8 @@ fn pending_approvals_are_the_unanswered_permission_requests_of_the_open_turn() {
             Some("bash"),
         )),
     );
-    model.apply(AgentEvent::PermissionRequested(permission("occ-1")));
-    model.apply(AgentEvent::PermissionRequested(permission("occ-2")));
+    model.apply(requested("occ-1"));
+    model.apply(requested("occ-2"));
     apply(&mut model, requires_action());
     assert_eq!(model.frame.state(), Some(SessionState::WaitingForApproval));
     assert_eq!(
@@ -230,7 +244,7 @@ fn pending_approvals_are_the_unanswered_permission_requests_of_the_open_turn() {
     );
 
     // A re-sent request for the same occurrence does not duplicate it.
-    model.apply(AgentEvent::PermissionRequested(permission("occ-1")));
+    model.apply(requested("occ-1"));
     assert_eq!(
         actionable_pending_approval_identities_in(&model.frame.items).len(),
         2
@@ -310,7 +324,7 @@ fn the_settled_revision_moves_only_when_an_ended_turns_item_changes() {
     apply(&mut model, running());
     apply(&mut model, agent_chunk("a2", "sec"));
     apply(&mut model, agent_chunk("a2", "ond"));
-    model.apply(AgentEvent::PermissionRequested(permission("occ-2")));
+    model.apply(requested("occ-2"));
     model.apply(AgentEvent::PermissionResolved {
         identity: identity("occ-2"),
         decision: PermissionDecision::Approved,
@@ -502,7 +516,7 @@ fn a_frame_says_in_a_line_what_its_session_does_or_asks() {
     assert_eq!(model.frame.words().as_deref(), Some("bash: cargo build"));
 
     // A permission it waits for: what the request says.
-    model.apply(AgentEvent::PermissionRequested(permission("occ-1")));
+    model.apply(requested("occ-1"));
     apply(&mut model, requires_action());
     assert_eq!(model.frame.words().as_deref(), Some("Run bash"));
 
@@ -583,7 +597,7 @@ fn a_failed_call_whose_approval_was_denied_reads_as_denied() {
             Some("bash"),
         )),
     );
-    model.apply(AgentEvent::PermissionRequested(permission("occ-1")));
+    model.apply(requested("occ-1"));
     model.apply(AgentEvent::PermissionResolved {
         identity: identity("occ-1"),
         decision: PermissionDecision::Denied,

@@ -50,6 +50,9 @@ pub(super) struct SessionNew {
     /// The session's instructions from its client, sent as ACP's
     /// `systemPrompt`, appended to the agent's own.
     pub(super) instructions: Option<String>,
+    /// Its built-in tools limited to those that change nothing (the
+    /// agent's `tools` config option, `read-only`).
+    pub(super) read_only_tools: bool,
 }
 
 /// One typed request from the sync world to the runtime. Requests carry
@@ -474,6 +477,12 @@ fn handle_op(
                 .mcp_servers(mcp_servers(servers, Some(&workspace_root)));
             if let Some(text) = new.instructions {
                 request = request.system_prompt(v2::SystemPrompt::new(vec![text.into()]));
+            }
+            if new.read_only_tools {
+                request = request.config_options(vec![v2::InitialSessionConfigOption::new(
+                    "tools",
+                    v2::SessionConfigOptionValue::id("read-only"),
+                )]);
             }
             open_session(
                 routes,

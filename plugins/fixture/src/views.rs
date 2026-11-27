@@ -6,13 +6,22 @@ use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, Update};
 use horizon_ui::{El, dispatched, each_layout, el, relayout, stop_propagation};
 use keyboard_types::Key;
 
-pub const NAMES: [&str; 5] = ["rows", "selection", "over", "stuck", "sessions"];
+pub const NAMES: [&str; 6] = ["rows", "selection", "over", "stuck", "sessions", "calls"];
 
 pub fn view(name: &str) -> Option<El> {
     match name {
         "rows" => Some(rows()),
         "selection" => Some(selection()),
         "over" => Some(over()),
+        // Runs one of the fixture's own functions apart from the view.
+        "calls" => {
+            let note = horizon_ui::guest::wave_string("a \"quoted\" note");
+            let said = match horizon_ui::guest::call("wait-for-focus", &[note]) {
+                Ok(()) => "called".to_string(),
+                Err(error) => error,
+            };
+            Some(el("div").text(&said))
+        }
         // The sessions, which the manifest does not say it uses.
         "sessions" => {
             let sessions = horizon_ui::guest::bindings::horizon::ui::sessions::all();

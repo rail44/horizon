@@ -108,6 +108,7 @@ impl Shell {
             from: None,
             directory: Some(root.clone()),
             instructions: Some(instructions(task)),
+            read_only_tools: false,
         }));
         kept.agents.borrow_mut().insert(session, started);
         kept.unnamed.borrow_mut().insert(session, Vec::new());

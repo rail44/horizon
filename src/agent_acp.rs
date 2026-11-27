@@ -111,8 +111,11 @@ impl AgentAcp {
         Box::new(move |starting| {
             AgentSession::attached((runtime.handle()).start_session_with(
                 starting.session,
-                starting.directory,
-                starting.instructions,
+                horizon_shell_runtime::SessionStart {
+                    workspace_root: starting.directory,
+                    instructions: starting.instructions,
+                    read_only_tools: starting.read_only_tools,
+                },
             ))
         })
     }

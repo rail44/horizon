@@ -165,6 +165,8 @@ impl Shell {
             sessions: Some(self.session_asks()),
             modal: Some(self.modal_asks(Some(id))),
             workspace: Some(self.workspace_asks()),
+            agent: Some(self.agent_asks()),
+            calls: None,
         };
         let owner = Owner::new();
         let failed = owner.with(|| RwSignal::new(None::<String>));

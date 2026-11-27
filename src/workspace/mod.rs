@@ -55,6 +55,7 @@ mod board_sessions;
 mod chooser;
 mod commands;
 mod control;
+mod extension_calls;
 mod extensions;
 mod finder;
 pub(crate) mod held;
@@ -275,6 +276,8 @@ pub struct Starting {
     /// What the session's client gives it as instructions (ACP's
     /// `systemPrompt`): an agent session the board starts for a task.
     pub instructions: Option<String>,
+    /// Its built-in tools limited to those that change nothing.
+    pub read_only_tools: bool,
 }
 
 use horizon_theme::spec::{FONT_SIZE_STEP, MAX_FONT_SIZE, MIN_FONT_SIZE};
@@ -554,6 +557,8 @@ struct Kept {
     choices: Cell<Option<El>>,
     /// The extensions carrying out commands of their own.
     commanded: RefCell<Vec<commands::Commanded>>,
+    /// The instances made for extensions' calls, until each is done.
+    called: RefCell<Vec<extension_calls::Called>>,
     commanded_count: Cell<u64>,
     /// What the sessions the board views name are doing: every board view
     /// is given it.
@@ -698,6 +703,7 @@ impl Shell {
                             from,
                             directory: start.directory,
                             instructions: None,
+                            read_only_tools: false,
                         }));
                         (kept.sessions.borrow_mut()).insert(session_id, session.clone());
                         session
@@ -733,6 +739,7 @@ impl Shell {
                             from: start.from,
                             directory: directory.clone(),
                             instructions: start.instructions,
+                            read_only_tools: false,
                         }));
                         (kept.agents.borrow_mut()).insert(session_id, session.clone());
                         // Kept under this id until the agent names it.
@@ -1365,6 +1372,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
             over_asked: Cell::new(0),
             choices: Cell::new(None),
             commanded: RefCell::default(),
+            called: RefCell::default(),
             commanded_count: Cell::new(0),
             board_activity: RwSignal::new(HashMap::new()),
             refocus: Cell::new(false),
@@ -1467,7 +1475,10 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
     shell.focus_active();
     shell.reload_extensions(configured);
     horizon_ui::each_effects(move || shell.follow_extensions());
-    horizon_ui::each_effects(move || shell.let_go_of_commanded());
+    horizon_ui::each_effects(move || {
+        shell.let_go_of_commanded();
+        shell.let_go_of_called();
+    });
     let place = el("div").class(styles::STATUS_PLACE);
     shell.kept().status_place.set(Some(place));
     let window = el("div")

@@ -406,6 +406,62 @@ interface status-bar {
     mount: func() -> u64;
 }
 
+/// The agent's sessions, with the plugin as their ACP client
+/// (`docs/agent-sessions-on-demand-design.md`). The host provides it; an
+/// extension is to provide the same interface later (board #114).
+interface agent {
+    /// How a session is to start.
+    record session-start {
+        /// The directory it works in (ACP's `cwd`).
+        directory: string,
+        /// Text added to its instructions (ACP's `systemPrompt`,
+        /// appended).
+        instructions: option<string>,
+        /// Its built-in tools limited to those that change nothing (the
+        /// agent's `tools` config option, `read-only`).
+        read-only-tools: bool,
+    }
+
+    /// A session the plugin holds; the session is in the workspace's
+    /// sessions as any agent session is. Dropped, the plugin lets go of
+    /// it, and the session goes on.
+    resource session {
+        /// The agent's name for it.
+        id: func() -> string;
+        /// Sends the session a prompt (ACP's `session/prompt`).
+        prompt: func(text: string);
+        /// What the agent has sent for the session since this was last
+        /// called, as ACP JSON: each a `session/update`'s or a
+        /// `session/request_permission`'s `{"method", "params"}`. A
+        /// session resumed, or opened again, sends its history first.
+        messages: func() -> list<string>;
+        /// Comes back once a message has come: while this was waited in,
+        /// or since `messages` was last called.
+        changed: async func();
+        /// Answers a `session/request_permission` of the tool call
+        /// `tool-call` (its `toolCallId`).
+        approve: func(tool-call: string);
+        deny: func(tool-call: string, reason: option<string>);
+    }
+
+    /// A new session, once the agent has named it.
+    start: async func(start: session-start) -> result<session, string>;
+    /// The session the agent names `id`, from where it rests or runs.
+    resume: async func(id: string) -> result<session, string>;
+}
+
+/// Running the plugin's own functions apart from the view.
+interface calls {
+    /// Runs `name`, a function of the interface `calls` the plugin
+    /// exports, given `args` (each parameter as WAVE text), in an
+    /// instance of its own that stops when the function says it is done
+    /// (`done`). It comes back at once. A failure of the function is
+    /// said as the plugin's.
+    call: func(name: string, args: list<string>) -> result<_, string>;
+    /// From an instance `call` made: what it ran is done.
+    done: func();
+}
+
 /// What a plugin imports: a plugin's world includes it, and declares
 /// only what is its own.
 world imports {
@@ -419,6 +475,8 @@ world imports {
     import modal;
     import workspace;
     import keys;
+    import agent;
+    import calls;
 }
 
 /// The shared exports with the imports: what the SDK's bindings are made

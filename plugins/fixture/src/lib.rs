@@ -7,8 +7,26 @@
 
 mod views;
 
-#[horizon_ui::plugin(name = "fixture", title = "Fixture", uses = ["modal"])]
+#[horizon_ui::plugin(name = "fixture", title = "Fixture", uses = ["modal", "workspace"])]
 mod fixture {
+    /// Run apart from the view (the view `calls` runs it): done once the
+    /// keys have gone from a pane with no session (the view's) to one with
+    /// a session.
+    #[call]
+    pub async fn wait_for_focus(note: String) {
+        let _ = note;
+        let watching = horizon_ui::guest::bindings::horizon::ui::workspace::Watch::new();
+        let mut left_a_session = false;
+        loop {
+            match horizon_ui::guest::focus() {
+                None => left_a_session = true,
+                Some(_) if left_a_session => return,
+                Some(_) => {}
+            }
+            watching.changed().await;
+        }
+    }
+
     #[command(
         title = "Show Over, Alone",
         description = "Put a view over the workspace, with no pane."

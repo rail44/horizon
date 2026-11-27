@@ -1051,6 +1051,36 @@ fn an_extension_puts_a_view_over_the_workspace_and_hears_it_taken_away() {
     );
 }
 
+/// A function an extension runs apart from its view goes on in an
+/// instance of its own until it is done, and that instance goes then.
+#[test]
+fn an_extensions_call_runs_apart_from_its_view_until_it_is_done() {
+    let opened = open_with(Opening {
+        extensions: vec![fixture()],
+        ..Opening::default()
+    });
+    let answer = opened.ask(
+        "new",
+        serde_json::json!({
+            "plugin": "fixture", "arguments": ["calls"], "directory": "/", "activate": true,
+        }),
+    );
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.until("the pane's view", || opened.text().contains("called"));
+    opened.until("the call's instance", || opened.shell.called() == 1);
+    opened.app.run_effects();
+    opened.app.resolve();
+    assert_eq!(opened.shell.called(), 1, "it waits for the focus to change");
+
+    // The focus moves to a new terminal: the call is done, and let go of.
+    let answer = opened.ask(
+        "new",
+        serde_json::json!({ "plugin": "terminal", "directory": "/", "activate": true }),
+    );
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.until("let go of", || opened.shell.called() == 0);
+}
+
 #[test]
 fn an_extensions_own_command_is_carried_out_with_no_pane_of_it() {
     use horizon::workspace::Modal;

@@ -166,6 +166,9 @@ pub struct Extension {
     pub pane_commands: Vec<ExtensionCommand>,
     /// Its own commands, which need no pane (`commands`).
     pub commands: Vec<ExtensionCommand>,
+    /// Its functions run apart from a view (`calls`), with the types of
+    /// their parameters.
+    pub calls: Vec<(String, Vec<Type>)>,
     /// What a new pane of it is made from, if it says (`create`): what
     /// `create` takes, in order.
     pub creates: Option<Vec<Parameter>>,
@@ -232,6 +235,9 @@ struct Shape {
     pane_commands: Vec<String>,
     /// Those of its `commands` interface.
     commands: Vec<String>,
+    /// The functions of its `calls` interface, with their parameters'
+    /// types.
+    calls: Vec<(String, Vec<Type>)>,
     /// What `create` takes, in order, if it exports one. (A file's
     /// `types` are the manifest's to say.)
     creates: Option<Vec<Parameter>>,
@@ -342,6 +348,14 @@ fn shape_of(compiled: &Compiled) -> Result<Shape, String> {
             ("commands", ComponentItem::ComponentInstance(instance)) => {
                 shape.commands = commands_of(&instance)?;
             }
+            ("calls", ComponentItem::ComponentInstance(instance)) => {
+                for (call, item) in instance.exports(engine) {
+                    if let ComponentItem::ComponentFunc(function) = item.ty {
+                        let parameters = function.params().map(|(_, ty)| ty).collect();
+                        shape.calls.push((call.to_string(), parameters));
+                    }
+                }
+            }
             (OPENER, ComponentItem::ComponentInstance(instance)) => {
                 shape.opener = (instance.exports(engine)).any(|(name, item)| {
                     name == "open" && matches!(item.ty, ComponentItem::ComponentFunc(_))
@@ -427,6 +441,7 @@ impl Extension {
             state,
             pane_commands,
             commands,
+            calls,
             mut creates,
             opener,
             status_bar,
@@ -469,6 +484,7 @@ impl Extension {
             pane,
             pane_commands: listed(manifest.pane.commands),
             commands: listed(manifest.commands),
+            calls,
             creates,
             opens: manifest.opens,
             status_bar,
@@ -694,6 +710,51 @@ impl Extension {
             Box::pin(async move {
                 let command = function(plugin, accessor, Some("commands"), &named)?;
                 command.call_concurrent(accessor, &[], &mut []).await
+            })
+        });
+        match ran {
+            Some(()) => Ok(running),
+            None => {
+                Err((failed.get_untracked())
+                    .unwrap_or_else(|| format!("`{name}` was not carried out")))
+            }
+        }
+    }
+}
+
+impl Extension {
+    /// Runs its function `name` of `calls`, given each parameter as WAVE
+    /// text, in an instance made for it, which is what comes back: it is
+    /// the call's until the function says it is done.
+    pub fn run_call(
+        self: &Arc<Self>,
+        name: &str,
+        args: &[String],
+        asks: Asks,
+        wake: Wake,
+        failed: RwSignal<Option<String>>,
+    ) -> Result<Running, String> {
+        let (_, parameters) = (self.calls.iter())
+            .find(|(call, _)| call == name)
+            .ok_or_else(|| format!("`{}` has no call `{name}`", self.name))?;
+        if parameters.len() != args.len() {
+            return Err(format!(
+                "`{name}` takes {} arguments, given {}",
+                parameters.len(),
+                args.len()
+            ));
+        }
+        let given = (parameters.iter().zip(args))
+            .map(|(ty, text)| {
+                Val::from_wave(ty, text).map_err(|error| format!("`{name}`'s {text:?}: {error}"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let running = self.instantiate(asks, wake, failed)?;
+        let named = name.to_string();
+        let ran = running.loaded.call(|plugin, accessor| {
+            Box::pin(async move {
+                let call = function(plugin, accessor, Some("calls"), &named)?;
+                call.call_concurrent(accessor, &given, &mut []).await
             })
         });
         match ran {

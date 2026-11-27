@@ -55,8 +55,75 @@ fn title_from(folded: &Folded, title: &Arc<Mutex<Title>>) {
     }
 }
 
+/// What the agent sent for the session as ACP JSON (`session/update`s and
+/// `session/request_permission`s), for a client of it other than its pane
+/// (an extension's, `horizon:ui/agent`). An attachment that starts over
+/// sends its history again, and the log with it.
+#[derive(Default)]
+pub struct Messages {
+    log: Mutex<Vec<String>>,
+    /// The number of messages logged, moved at each.
+    count: Option<tokio::sync::watch::Sender<usize>>,
+}
+
+impl Messages {
+    fn new() -> Self {
+        Self {
+            log: Mutex::default(),
+            count: Some(tokio::sync::watch::channel(0).0),
+        }
+    }
+
+    fn push(&self, message: serde_json::Value) {
+        let mut log = self.log.lock().unwrap();
+        log.push(message.to_string());
+        let count = log.len();
+        drop(log);
+        if let Some(sender) = &self.count {
+            sender.send_replace(count);
+        }
+    }
+
+    fn start_over(&self) {
+        self.log.lock().unwrap().clear();
+        if let Some(sender) = &self.count {
+            sender.send_replace(0);
+        }
+    }
+
+    /// The messages after the first `seen`, and how many there are now. A
+    /// log that started over since is read from its start.
+    pub fn since(&self, seen: usize) -> (Vec<String>, usize) {
+        let log = self.log.lock().unwrap();
+        let from = if seen > log.len() { 0 } else { seen };
+        (log[from..].to_vec(), log.len())
+    }
+
+    /// Changes each time a message is logged.
+    pub fn changes(&self) -> Option<tokio::sync::watch::Receiver<usize>> {
+        self.count.as_ref().map(|sender| sender.subscribe())
+    }
+}
+
+/// An update or a permission request as ACP JSON.
+fn message_of(event: &horizon_shell_runtime::agent_model::AgentEvent) -> Option<serde_json::Value> {
+    use horizon_shell_runtime::agent_model::AgentEvent;
+    match event {
+        AgentEvent::Update(update) => Some(serde_json::json!({
+            "method": "session/update",
+            "params": { "update": update },
+        })),
+        AgentEvent::PermissionRequested(_, request) => Some(serde_json::json!({
+            "method": "session/request_permission",
+            "params": request,
+        })),
+        AgentEvent::Ended | AgentEvent::PermissionResolved { .. } => None,
+    }
+}
+
 pub struct AgentSession {
     commands: Sender<AgentCommand>,
+    messages: Arc<Messages>,
     folded: Arc<Mutex<Folded>>,
     title: Arc<Mutex<Title>>,
     waker: Wake,
@@ -79,6 +146,8 @@ impl AgentSession {
         let (folding, woken) = (Arc::clone(&folded), Arc::clone(&waker));
         let title = Arc::<Mutex<Title>>::default();
         let titled = Arc::clone(&title);
+        let messages = Arc::new(Messages::new());
+        let logged = Arc::clone(&messages);
         let mut updates = handle.take_events();
         std::thread::spawn(move || {
             let changed = |change: &mut dyn FnMut(&mut Folded)| {
@@ -97,10 +166,16 @@ impl AgentSession {
                         // fold starts over.
                         if state == AttachmentState::Restoring {
                             folded.model.restart();
+                            logged.start_over();
                         }
                         folded.attachment = state;
                     }
-                    Some(AgentUpdate::Event(event)) => folded.model.apply(*event),
+                    Some(AgentUpdate::Event(event)) => {
+                        if let Some(message) = message_of(&event) {
+                            logged.push(message);
+                        }
+                        folded.model.apply(*event)
+                    }
                     None => {}
                 });
             }
@@ -108,6 +183,7 @@ impl AgentSession {
         });
         Self {
             commands: handle.sender(),
+            messages,
             folded,
             title,
             waker,
@@ -118,6 +194,16 @@ impl AgentSession {
     /// The session's id: the agent's name for it, once it has named it.
     pub fn session_id(&self) -> horizon_workspace::SessionId {
         self.attachment.session_id()
+    }
+
+    /// What the agent sent for the session, as ACP JSON.
+    pub fn messages(&self) -> Arc<Messages> {
+        self.messages.clone()
+    }
+
+    /// Where commands to the session go, from any thread.
+    pub fn commands(&self) -> Sender<AgentCommand> {
+        self.commands.clone()
     }
 
     pub fn send(&self, command: AgentCommand) {

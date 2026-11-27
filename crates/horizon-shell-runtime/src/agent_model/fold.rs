@@ -14,8 +14,9 @@ pub enum AgentEvent {
     /// The session is no longer running: the client closed it, or the
     /// agent no longer lists it.
     Ended,
-    /// A `session/request_permission` the attachment now holds a responder for.
-    PermissionRequested(Permission),
+    /// A `session/request_permission` the attachment now holds a responder
+    /// for, folded, and as the agent sent it.
+    PermissionRequested(Permission, Box<v2::RequestPermissionRequest>),
     /// The attachment answered a held permission request.
     PermissionResolved {
         identity: ToolCallIdentity,
@@ -77,7 +78,7 @@ impl AgentModel {
         match event {
             AgentEvent::Update(update) => self.apply_update(*update),
             AgentEvent::Ended => self.frame.phase = Some(SessionPhase::Terminated),
-            AgentEvent::PermissionRequested(permission) => {
+            AgentEvent::PermissionRequested(permission, _) => {
                 let existing = self.frame.items.iter().position(|item| {
                     matches!(item, AgentFrameItem::Permission(held) if held.identity == permission.identity)
                 });

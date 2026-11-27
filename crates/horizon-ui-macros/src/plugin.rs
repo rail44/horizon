@@ -21,6 +21,9 @@
 //! - a function marked `#[status_bar]` beside it: the view the bottom of
 //!   the window shows, its root node, where the shell shows the plugin
 //!   named `status-bar`. It takes nothing.
+//! - `async` functions marked `#[call]` beside it: what the plugin runs
+//!   apart from its view (`horizon:ui/calls`), each in an instance of its
+//!   own that goes once the function has returned. They give nothing.
 //!
 //! A plugin has a `mod pane`, a command of its own, an `open`, a status
 //! bar, or any of them together.
@@ -261,6 +264,55 @@ fn forward(function: &ItemFn, names: &[syn::Ident]) -> Tokens {
         fn #name(#inputs) #output {
             #name(#(#names),*)
         }
+    }
+}
+
+/// The functions marked `#[call]`: each as a line of the `calls`
+/// interface, and handed on from the bindings' trait as one of the
+/// plugin's tasks.
+#[derive(Default)]
+struct Calls {
+    lines: Vec<String>,
+    functions: Vec<Tokens>,
+}
+
+impl Calls {
+    /// Takes `function` in if it is marked `#[call]`, and says whether it
+    /// was.
+    fn take(&mut self, function: &mut ItemFn) -> syn::Result<bool> {
+        let Some(attribute) = take(&mut function.attrs, "call") else {
+            return Ok(false);
+        };
+        if function.sig.asyncness.is_none() {
+            return Err(error(attribute.span(), "an `async fn`"));
+        }
+        if !matches!(function.sig.output, ReturnType::Default) {
+            return Err(error(
+                function.sig.output.span(),
+                "a call that gives nothing",
+            ));
+        }
+        let (names, shape) = signature(function)?;
+        let written = kebab(&function.sig.ident.to_string());
+        self.lines.push(format!("        {written}: {shape};"));
+        let name = &function.sig.ident;
+        let inputs = &function.sig.inputs;
+        self.functions.push(quote! {
+            fn #name(#inputs) {
+                ::horizon_ui::guest::spawn_call(#name(#(#names),*));
+            }
+        });
+        Ok(true)
+    }
+
+    fn interface(&self) -> String {
+        if self.lines.is_empty() {
+            return String::new();
+        }
+        format!(
+            "\n    export calls: interface {{\n{}\n    }}\n",
+            self.lines.join("\n")
+        )
     }
 }
 
@@ -521,6 +573,7 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
     let mut commands = Commands::default();
     let mut opener = None::<Opener>;
     let mut status_bar = None::<syn::Ident>;
+    let mut calls = Calls::default();
     for item in items {
         match item {
             Item::Mod(inner) if inner.ident == "pane" => {
@@ -549,6 +602,7 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
                         return Err(error(function.sig.ident.span(), "one `#[status_bar]`"));
                     }
                     status_bar = Some(found);
+                } else if calls.take(&mut function)? {
                 } else {
                     commands.take(&mut function)?;
                 }
@@ -575,6 +629,7 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
         text.push_str(&pane.commands.interface("pane-commands"));
     }
     text.push_str(&commands.interface("commands"));
+    text.push_str(&calls.interface());
     if opener.is_some() {
         text.push_str("\n    export horizon:ui/opener;\n");
     }
@@ -630,6 +685,14 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
             }
         }
     });
+    let calls_export = (!calls.functions.is_empty()).then(|| {
+        let functions = &calls.functions;
+        quote! {
+            impl exports::calls::Guest for HorizonPlugin {
+                #(#functions)*
+            }
+        }
+    });
     let status_bar_export = status_bar.as_ref().map(|function| {
         quote! {
             impl exports::horizon::ui::status_bar::Guest for HorizonPlugin {
@@ -661,6 +724,8 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
                     "horizon:ui/modal": ::horizon_ui::guest::bindings::horizon::ui::modal,
                     "horizon:ui/workspace": ::horizon_ui::guest::bindings::horizon::ui::workspace,
                     "horizon:ui/keys": ::horizon_ui::guest::bindings::horizon::ui::keys,
+                    "horizon:ui/agent": ::horizon_ui::guest::bindings::horizon::ui::agent,
+                    "horizon:ui/calls": ::horizon_ui::guest::bindings::horizon::ui::calls,
                 },
                 additional_derives: [#(#derives),*],
             });
@@ -676,6 +741,8 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
             #opener_export
 
             #status_bar_export
+
+            #calls_export
 
             export!(HorizonPlugin);
             // What every plugin exports.

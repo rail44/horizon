@@ -792,7 +792,7 @@ async fn permission_requests_are_answered_from_the_panes_decisions() {
         occurrence_id: occurrence.into(),
     };
     let requested = |event: AgentEvent| match event {
-        AgentEvent::PermissionRequested(permission) => permission.identity,
+        AgentEvent::PermissionRequested(permission, _) => permission.identity,
         event => panic!("expected a permission request, got {event:?}"),
     };
     let resolved = |event: AgentEvent| match event {
@@ -934,7 +934,7 @@ async fn a_subagents_permission_request_is_shown_where_its_parent_is() {
             occurrence_id: "child-occ".into(),
         },
     );
-    let AgentEvent::PermissionRequested(permission) = next_agent_event(&mut handle).await else {
+    let AgentEvent::PermissionRequested(permission, _) = next_agent_event(&mut handle).await else {
         panic!("the child's request reaches the parent's pane");
     };
     assert_eq!(permission.identity.occurrence_id, "child-occ");

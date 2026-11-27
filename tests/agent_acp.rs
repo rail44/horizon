@@ -484,6 +484,7 @@ api_key_env = "HORIZON_TEST_MOCK_KEY"
         from: None,
         directory: Some(directory.join("project")),
         instructions: None,
+        read_only_tools: false,
     });
     // (Under the name the agent gives it.)
     until("the daemon to have it", &|| {
@@ -492,6 +493,23 @@ api_key_env = "HORIZON_TEST_MOCK_KEY"
         named != started && running.iter().any(|agent| agent.session == named)
     });
     let elsewhere = spawned.session_id();
+    // What the agent sends for it is kept as ACP JSON, for an extension
+    // that is a client of it (`horizon:ui/agent`).
+    let messages = spawned.messages();
+    spawned.send(horizon_shell_runtime::AgentCommand::Prompt {
+        text: "hello".into(),
+    });
+    until("the turn's end, as the agent sent it", &|| {
+        let (sent, _) = messages.since(0);
+        let parsed: Vec<serde_json::Value> = (sent.iter())
+            .map(|message| serde_json::from_str(message).unwrap())
+            .collect();
+        parsed.iter().any(|message| {
+            message["method"] == "session/update"
+                && message["params"]["update"]["sessionUpdate"] == "state_update"
+                && message["params"]["update"]["state"] == "idle"
+        })
+    });
     // What whoever asked is told went wrong.
     let notice = horizon_ui::reactive_graph::signal::RwSignal::new(None);
     let failed = horizon_ui::Callback::new(move |error: String| {
@@ -519,6 +537,7 @@ api_key_env = "HORIZON_TEST_MOCK_KEY"
         from: None,
         directory: Some(directory.join("project")),
         instructions: None,
+        read_only_tools: false,
     });
     until("the daemon to have it", &|| {
         let named = running.session_id();

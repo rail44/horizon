@@ -76,6 +76,18 @@ pub struct AgentProgram {
     pub mcp_servers: Vec<McpServer>,
 }
 
+/// How a new agent session is to start.
+#[derive(Clone, Debug, Default)]
+pub struct SessionStart {
+    pub workspace_root: Option<PathBuf>,
+    /// What its client gives it as instructions (ACP's `systemPrompt`,
+    /// appended to the agent's own).
+    pub instructions: Option<String>,
+    /// Its built-in tools limited to those that change nothing (the
+    /// agent's `tools` config option).
+    pub read_only_tools: bool,
+}
+
 /// An MCP server over stdio to name for each session: an argument
 /// `{directory}` is the session's directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -318,23 +330,28 @@ impl AgentAcpHandle {
         session_id: SessionId,
         workspace_root: Option<std::path::PathBuf>,
     ) -> AgentSessionHandle {
-        self.start_session_with(session_id, workspace_root, None)
+        self.start_session_with(
+            session_id,
+            SessionStart {
+                workspace_root,
+                ..SessionStart::default()
+            },
+        )
     }
 
-    /// [`Self::start_session`], given `instructions` its client gives it
-    /// (ACP's `systemPrompt`, appended to the agent's own).
+    /// [`Self::start_session`], as `start` says.
     pub fn start_session_with(
         &self,
         session_id: SessionId,
-        workspace_root: Option<std::path::PathBuf>,
-        instructions: Option<String>,
+        start: SessionStart,
     ) -> AgentSessionHandle {
         let (handle, commands) = self.register_agent(session_id);
         let _ = self.ops.send(agent::Op::NewAgent {
             route: handle.route,
             new: Box::new(agent::SessionNew {
-                workspace_root,
-                instructions,
+                workspace_root: start.workspace_root,
+                instructions: start.instructions,
+                read_only_tools: start.read_only_tools,
             }),
             commands,
         });

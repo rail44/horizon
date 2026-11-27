@@ -831,6 +831,58 @@ pub fn watch_sessions(changed: impl Fn() + 'static) -> Watch {
     Watch(dropped)
 }
 
+/// An agent session the plugin holds, and how one is to start
+/// (`horizon:ui/agent`).
+pub use bindings::horizon::ui::agent::{Session as AgentSession, SessionStart};
+
+/// A new agent session, once the agent has named it.
+pub async fn start_session(start: SessionStart) -> Result<AgentSession, String> {
+    bindings::horizon::ui::agent::start(start).await
+}
+
+/// The agent session `id`, from where it rests or runs.
+pub async fn resume_session(id: &str) -> Result<AgentSession, String> {
+    bindings::horizon::ui::agent::resume(id.to_string()).await
+}
+
+/// Runs the plugin's own function `name` (one marked `#[call]`) apart from
+/// the view, given each parameter as WAVE text ([`wave_string`]). It comes
+/// back at once.
+pub fn call(name: &str, args: &[String]) -> Result<(), String> {
+    bindings::horizon::ui::calls::call(name, args)
+}
+
+/// `text` as a WAVE string, for [`call`].
+pub fn wave_string(text: &str) -> String {
+    let mut written = String::with_capacity(text.len() + 2);
+    written.push('"');
+    for character in text.chars() {
+        match character {
+            '"' => written.push_str("\\\""),
+            '\\' => written.push_str("\\\\"),
+            '\n' => written.push_str("\\n"),
+            '\r' => written.push_str("\\r"),
+            '\t' => written.push_str("\\t"),
+            character if character.is_control() => {
+                written.push_str(&format!("\\u{{{:x}}}", character as u32));
+            }
+            character => written.push(character),
+        }
+    }
+    written.push('"');
+    written
+}
+
+/// Runs what a function marked `#[call]` does as one of the plugin's
+/// tasks, and says the call is done once it has.
+#[doc(hidden)]
+pub fn spawn_call(task: impl std::future::Future<Output = ()> + 'static) {
+    spawn(async move {
+        task.await;
+        bindings::horizon::ui::calls::done();
+    });
+}
+
 /// What a view over the workspace takes itself away with.
 #[derive(Clone, Default)]
 pub struct Close(Rc<Closing>);

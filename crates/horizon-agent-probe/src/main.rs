@@ -182,7 +182,7 @@ fn drive(agent_acp: &AgentAcpHandle, dir: &Path, args: &Args) -> Result<(), Stri
                 }
                 AgentUpdate::State(_) => {}
                 AgentUpdate::Event(event) => {
-                    if let AgentEvent::PermissionRequested(permission) = &*event {
+                    if let AgentEvent::PermissionRequested(permission, _) = &*event {
                         answer(permission, &args.answer, &commands)?;
                     }
                     model.apply(*event);
