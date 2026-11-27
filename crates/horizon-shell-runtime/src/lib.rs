@@ -118,10 +118,10 @@ impl AgentProgram {
 /// (`docs/agent-sessions-on-demand-design.md`, board #117): a new session
 /// or a resume finds the binary changed since the newest process started,
 /// and starts a process of the new build for it and the ones after. An
-/// older process is told to retire, and which of its sessions a pane
-/// shows: it lets each other one rest once its turn is over, and ends once
-/// it hosts none. A session shown on it moves to the newest when its pane
-/// is closed and the session opened again.
+/// older process is let go of -- its input closed, as when the runtime
+/// stops -- once no pane shows any of its sessions; a turn still under way
+/// in one stops there, and the session resumes on the newest. Nothing of
+/// it is particular to Horizon's agent: any ACP agent's binary is run so.
 #[derive(Clone)]
 pub struct AgentAcpHandle {
     fleet: Arc<Fleet>,
@@ -138,10 +138,8 @@ struct Generation {
     stamp: Option<BinaryStamp>,
     /// A newer build's process has been started.
     superseded: std::sync::atomic::AtomicBool,
-    /// It has been told to retire: its end is not one to start it again.
+    /// It has been let go of: its end is not one to start it again.
     retired: Arc<std::sync::atomic::AtomicBool>,
-    /// The sessions a pane showed, as it was last told while retiring.
-    told_shown: std::sync::Mutex<Option<Vec<SessionId>>>,
 }
 
 /// What tells one build of the agent's binary from another.
@@ -214,7 +212,6 @@ impl Fleet {
             stamp,
             superseded: std::sync::atomic::AtomicBool::new(false),
             retired: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            told_shown: std::sync::Mutex::new(None),
         });
         (generation, ops_rx)
     }
@@ -267,9 +264,8 @@ impl Fleet {
         fresh
     }
 
-    /// Retires the superseded processes, telling each again which of its
-    /// sessions a pane shows as that changes; lets go of those that have
-    /// ended.
+    /// Lets go of each superseded process once no pane shows any of its
+    /// sessions, and of those that have ended.
     fn retire_superseded(self: &Arc<Self>) {
         use std::sync::atomic::Ordering;
         if self.watching.swap(true, Ordering::AcqRel) {
@@ -290,16 +286,14 @@ impl Fleet {
                         {
                             continue;
                         }
-                        waiting = true;
-                        let mut shown = generation.routes.shown();
-                        shown.sort_by_key(|session| session.as_uuid());
-                        let mut told = generation.told_shown.lock().unwrap();
-                        if told.as_ref() != Some(&shown) {
+                        if generation.retired.load(Ordering::Acquire) {
+                            continue;
+                        }
+                        if generation.routes.is_empty() {
                             generation.retired.store(true, Ordering::Release);
-                            let _ = generation.ops.send(agent::Op::Retire {
-                                shown: shown.clone(),
-                            });
-                            *told = Some(shown);
+                            generation.control.cancel();
+                        } else {
+                            waiting = true;
                         }
                     }
                     let newest = generations.last().cloned();

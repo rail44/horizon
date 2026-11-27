@@ -132,12 +132,6 @@ fn a_rebuilt_agent_takes_the_new_sessions_and_the_older_one_ends() {
     let unshown_id = unshown.session_id();
     drop(unshown_events);
     drop(unshown);
-    let rested = |session: SessionId| {
-        let log = dir
-            .join("sessions")
-            .join(format!("{}.jsonl", session.as_uuid()));
-        std::fs::read_to_string(log).is_ok_and(|text| text.contains("\"Suspended\""))
-    };
 
     // A rebuild: the next session starts on a process of the new build,
     // and the older one goes on while a pane is on its session.
@@ -146,21 +140,28 @@ fn a_rebuilt_agent_takes_the_new_sessions_and_the_older_one_ends() {
     let mut newer_events = newer_session.take_events();
     ready(&mut newer_events);
     until("an agent per build", || agents_of(&program).len() == 2);
-    // The session no pane shows rests; the one shown keeps the older agent.
-    until("the unshown session to rest", || rested(unshown_id));
+    // A session shown keeps the older agent.
     std::thread::sleep(Duration::from_millis(1000));
     assert!(
         agents_of(&program).contains(&older_agent),
         "a session shown keeps the older agent"
     );
 
-    // The pane lets go: the older agent rests the session and ends.
+    // The pane lets go: no pane shows a session of the older agent, which
+    // is let go of.
     drop(older_events);
     drop(older_session);
     until("the older agent to end", || {
         !agents_of(&program).contains(&older_agent)
     });
     assert_eq!(agents_of(&program).len(), 1, "the newer agent goes on");
+
+    // What ran on it resumes on the newer one.
+    let mut resumed = runtime.attach_session(unshown_id);
+    let mut resumed_events = resumed.take_events();
+    ready(&mut resumed_events);
+    drop(resumed_events);
+    drop(resumed);
 
     runtime.stop_and_wait();
     drop(newer_events);

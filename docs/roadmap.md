@@ -295,8 +295,8 @@ lands:
   tools come as MCP servers the shell names, and the outbox and the
   input queue are gone. Each session's log is its lock, and the shell
   runs an agent process per build: a rebuilt agent takes the new and
-  the resumed sessions, and an older process rests its sessions and
-  ends once no pane shows one. External extensions and MCP servers:
+  the resumed sessions, and an older process is let go of once no pane
+  shows one of its sessions. External extensions and MCP servers:
   #118.
 - **The agent as a stdio ACP child of the shell — implemented
   2026-11-26** (board #114, `docs/agent-stdio-child-design.md`): the

@@ -26,9 +26,6 @@ pub(super) struct SessionStream {
     /// answer is checked against before it reaches the child
     /// ([`SessionStream::task_approval`]).
     task_approvals: BTreeMap<String, (SessionId, ApprovalRequest)>,
-    /// A turn is under way: the session last said it runs, runs a tool, or
-    /// waits for an approval.
-    busy: bool,
 }
 
 struct Subscriber {
@@ -40,24 +37,8 @@ struct Subscriber {
 pub(super) type Streams = std::sync::Mutex<HashMap<SessionId, SessionStream>>;
 
 impl SessionStream {
-    /// Nothing is under way: no turn, no child task, no child's approval.
-    /// A retired process lets such a session rest (`super::retire`); the
-    /// client retires it only once no pane is on it, which an ACP
-    /// connection's attachment does not tell.
-    pub(super) fn can_rest(&self) -> bool {
-        !self.busy && self.tasks.is_empty() && self.task_approvals.is_empty()
-    }
-
     pub(super) fn publish(&mut self, event: AgentWireEvent) {
         match &event {
-            AgentWireEvent::Event(Event::StateChanged(state)) => {
-                self.busy = matches!(
-                    state,
-                    horizon_agent::contract::SessionState::Running
-                        | horizon_agent::contract::SessionState::ToolRunning
-                        | horizon_agent::contract::SessionState::WaitingForApproval
-                );
-            }
             AgentWireEvent::TaskProgress(progress) => {
                 let known = self
                     .tasks

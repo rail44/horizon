@@ -92,8 +92,7 @@ has no way to reach an agent at all. The agent never reads
   line (`persistence/event_log`). What a stop held back -- the turn a
   finished background task would start -- is held in memory now, since
   the task does not outlive the process. `suspend_session` stays,
-  uncalled: a session's thread let go while the session stays
-  resumable is what stage 6 hosts sessions by.
+  uncalled (stage 6 lets an older process go whole instead).
 - **An MCP client** (`horizon-agent-host/src/mcp.rs`, on `rmcp`). At
   `session/new`, and at `session/resume` of a session not running, the
   agent starts the stdio servers the client names, for the session's
@@ -216,17 +215,18 @@ settings (#117):
   2026-11-27 over a process per session): the shell starts a new
   `horizon-agent-acp` when the binary has changed since its current one
   started, checked at a `session/new` and a `session/resume`; new
-  sessions and resumed ones go to the new process. An older process
-  keeps the sessions it hosts, and ends once none of them is shown in a
-  pane and none has a turn under way: the shell retires it with the
-  sessions a pane shows (`_horizon/retire`, again as they change), and it
-  lets each other session rest (a suspend: the thread ends, the log stays
-  resumable) once its turn is over. A session shown on an older process
-  keeps that build until its pane is closed; opened again, it is resumed
-  on the newest. (An ACP attachment does not tell the agent whether a
-  pane shows the session, so the shell says it.) (Zed starts a new agent process for new
-  threads when a new version is out and leaves the old threads on the
-  old one, zed-industries/zed#60814 and #66971.)
+  sessions and resumed ones go to the new process. An older process is
+  let go of -- its input closed, as when the runtime stops -- once no
+  pane shows any of its sessions; a turn still under way in one stops
+  there, and the session resumes on the newest. A session shown on an
+  older process keeps that build until its pane is closed; opened again,
+  it is resumed on the newest. Nothing here is particular to Horizon's
+  agent: the shell runs any ACP agent's binary so, and asks of it only
+  ACP (#114, the owner's direction of 2026-11-26; #117, the owner's
+  choice of 2026-11-27 to drop an earlier `_horizon/retire`). (Zed starts
+  a new agent process for new threads when a new version is out and
+  leaves the old threads on the old one, zed-industries/zed#60814 and
+  #66971.)
 - A session is open in the window whose process hosts it; another
   window says so instead of opening it.
 - Before this step: the start time and memory of one session's process,

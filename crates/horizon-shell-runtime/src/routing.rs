@@ -246,13 +246,9 @@ impl AgentRoutes {
         }
     }
 
-    /// The sessions a pane's route is here for, by the agent's names.
-    pub(super) fn shown(&self) -> Vec<SessionId> {
-        let locals: Vec<SessionId> = self.state.lock().unwrap().agent.keys().copied().collect();
-        locals
-            .into_iter()
-            .map(|local| self.agent_of(local))
-            .collect()
+    /// Whether no pane's route is here.
+    pub(super) fn is_empty(&self) -> bool {
+        self.state.lock().unwrap().agent.is_empty()
     }
 
     /// Whether a pane's route for `session_id` is here.
