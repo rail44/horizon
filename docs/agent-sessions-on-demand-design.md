@@ -223,8 +223,16 @@ settings (#117):
   - `initialize` answers 10-14 ms after the process starts, at 35-38 MB
     resident.
   - With no session logs, `session/new` takes 8-11 ms and a turn 2-15
-    ms. The first session brings the process to 72-75 MB; each further
-    session in the same process adds 3-8 MB (ten sessions: 120 MB).
+    ms. The first session brings the process to 72-75 MB resident;
+    each further session in the same process adds 3-8 MB (ten
+    sessions: 120 MB).
+  - Of those 76 MB after the first session, 50 MB are file pages read
+    and never written (`Shared_Clean`: 36 MB of `libduckdb.so`, 14 MB
+    of the binary's code), which every process of the same files shares
+    from the page cache; 26 MB are the process's own (`Private_*`),
+    22 MB of them anonymous: the allocator's arenas and thread stacks,
+    not yet broken down further. The process has 31 threads after
+    `initialize` and 153 during the first session, 62 after ten.
   - Over a copy of the owner's logs (63 sessions, 65 MB), the first
     `session/new` takes 155-177 ms: it waits for the startup pass that
     reads and settles every log. A process for one session need read
