@@ -265,11 +265,9 @@ pub(super) fn spawn_session_thread_with_context(
             horizon_agent::tools::drain_session_work(session_id, std::time::Duration::from_secs(5));
         let _lifecycle = lock_unpoisoned(&thread_state.lifecycle);
         let entry = lock_unpoisoned(&thread_state.sessions).remove(&session_id);
-        // A suspended session resumes into the worktree it owns.
-        let suspended = thread_state.take_suspending(session_id);
         // The session's checkpoints go with it: with the worktree it owns,
         // once that is removed, or as it ends when it owns none.
-        let checkpoints_in = match entry.filter(|_| !suspended) {
+        let checkpoints_in = match entry {
             Some(SessionEntry {
                 worktree: Some(worktree),
                 ..

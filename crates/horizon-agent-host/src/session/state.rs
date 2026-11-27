@@ -51,9 +51,6 @@ pub struct AgentHostState {
     /// config for its whole lifetime, so a swap takes effect for the next
     /// session, not a running turn.
     pub(super) lifecycle: Mutex<()>,
-    /// Sessions sent `Command::Suspend` whose threads have not ended yet:
-    /// their thread-exit cleanup keeps an owned worktree for the resume.
-    suspending: Mutex<std::collections::HashSet<SessionId>>,
     pub(crate) providers: Mutex<ProviderRegistry>,
     /// Same swap story as `providers`: `[[providers]]`'s `base_url` is read at
     /// spawn time for the enforcing judge (see `run_session`), so a live
@@ -157,7 +154,6 @@ impl AgentHostState {
         Self {
             lifecycle: Mutex::new(()),
             checkpoints: false,
-            suspending: Mutex::new(std::collections::HashSet::new()),
             providers: Mutex::new(providers),
             agent_config: Mutex::new(agent_config),
             writer: Mutex::new(writer),
@@ -241,25 +237,6 @@ impl AgentHostState {
     ) -> horizon_agent::packages::Packages {
         self.packages()
             .with_session_tools(self.session_tools(session_id))
-    }
-
-    /// Ends `session_id`'s thread without ending the session
-    /// (`Command::Suspend`): it is not resumed at startup, keeps any
-    /// worktree it owns, and `resume_session` brings it back. `false` when
-    /// no live session has that id.
-    pub fn suspend_session(&self, session_id: SessionId) -> bool {
-        lock_unpoisoned(&self.suspending).insert(session_id);
-        let sent = self.send_command(session_id, Command::Suspend);
-        if !sent {
-            lock_unpoisoned(&self.suspending).remove(&session_id);
-        }
-        sent
-    }
-
-    /// Whether `session_id`'s thread is ending on a suspend, clearing the
-    /// mark. Called once by the thread's own exit cleanup.
-    pub(super) fn take_suspending(&self, session_id: SessionId) -> bool {
-        lock_unpoisoned(&self.suspending).remove(&session_id)
     }
 
     /// The control plane `workspace_snapshot` asks.

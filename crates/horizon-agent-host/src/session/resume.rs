@@ -390,8 +390,8 @@ fn terminate_orphaned_exploration(
 
 /// Whether `frame`'s folded state shows its session's thread already ended:
 /// `SessionState::Terminated` (the state `rig`'s `Command::Shutdown` path
-/// sends -- see `providers::rig::session`), `SessionState::Suspended` (its
-/// `Command::Suspend` path; such a session is resumed only on demand, by
+/// sends -- see `providers::rig::session`), `SessionState::Suspended` (an
+/// earlier build's resting; such a session is resumed only on demand, by
 /// [`resume_session`]), or an `Event::Exited` item (the
 /// mock provider's shutdown path, `providers::mock`, pairs this with
 /// `Terminated`; checked independently here in case a future provider ever
@@ -1007,9 +1007,8 @@ mod tests {
     /// `rig`'s `Command::Shutdown` path sends, with no accompanying
     /// `Event::Exited` -- see `providers::rig::session`) must be treated as
     /// dead.
-    /// A suspended session's thread has ended too, so startup leaves it for
-    /// an explicit resume (`rig`'s `Command::Suspend` path sends no
-    /// `Event::Exited`).
+    /// A session an earlier build logged as suspended has ended its thread
+    /// too, so startup leaves it for an explicit resume.
     #[test]
     fn a_suspended_session_is_not_resumed_at_startup() {
         let events = vec![

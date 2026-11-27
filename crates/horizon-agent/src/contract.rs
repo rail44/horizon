@@ -194,10 +194,6 @@ pub enum Command {
         level: crate::config::ReasoningLevel,
     },
     Shutdown,
-    /// Ends the session's thread but not the session: the persisted state is
-    /// [`SessionState::Suspended`] rather than `Terminated`, startup does not
-    /// resume it, and an explicit resume brings it back.
-    Suspend,
     /// Host-to-provider delivery of an already validated selection. Explicitly
     /// excluded from serialization/schema so clients cannot supply provider
     /// endpoints or key-variable names instead of selecting configured entries.
@@ -483,8 +479,10 @@ pub enum SessionState {
     Cancelled,
     Failed,
     Terminated,
-    /// The thread ended on [`Command::Suspend`]: not running, not resumed at
-    /// startup, and resumable on demand, unlike the owner's `Terminated`.
+    /// The thread ended and the session rested, resumable on demand,
+    /// unlike the owner's `Terminated`. Logs of earlier builds hold it (a
+    /// wiki thread's session rested so); nothing ends a thread so now
+    /// (board #119).
     Suspended,
 }
 

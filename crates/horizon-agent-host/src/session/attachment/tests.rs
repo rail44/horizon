@@ -51,10 +51,13 @@ fn replacement_revokes_old_commands_and_old_drop_keeps_new_subscription() {
     let previous = snapshot(&state, session, &live);
     let mut current = snapshot(&state, session, &live);
     assert_eq!(*previous.ended.borrow(), Some(AttachmentEnd::Replaced));
-    assert!(!previous.lease.command(Command::Suspend));
+    assert!(!previous.lease.command(Command::Cancel { request_id: None }));
     drop(previous);
-    assert!(current.lease.command(Command::Suspend));
-    assert_eq!(commands.try_recv().unwrap(), Command::Suspend);
+    assert!(current.lease.command(Command::Cancel { request_id: None }));
+    assert_eq!(
+        commands.try_recv().unwrap(),
+        Command::Cancel { request_id: None }
+    );
     assert!(commands.try_recv().is_err());
     publish(&state, session, &live, message(1));
     assert_eq!(
@@ -227,8 +230,11 @@ fn duplicate_creation_preserves_the_existing_session_command_owner() {
             .unwrap_err()
             .contains("already exists")
     );
-    assert!(state.send_command(session, Command::Suspend));
-    assert_eq!(commands.try_recv().unwrap(), Command::Suspend);
+    assert!(state.send_command(session, Command::Cancel { request_id: None }));
+    assert_eq!(
+        commands.try_recv().unwrap(),
+        Command::Cancel { request_id: None }
+    );
 }
 
 /// A `task` child's approval shown through its requester

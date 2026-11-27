@@ -91,8 +91,9 @@ has no way to reach an agent at all. The agent never reads
   keeps those events; a build that no longer knows an event skips its
   line (`persistence/event_log`). What a stop held back -- the turn a
   finished background task would start -- is held in memory now, since
-  the task does not outlive the process. `suspend_session` stays,
-  uncalled (stage 6 lets an older process go whole instead).
+  the task does not outlive the process. `suspend_session` and
+  `Command::Suspend` went after stage 6, which lets an older process go
+  whole; the state `Suspended` stays for the logs that hold it (#119).
 - **An MCP client** (`horizon-agent-host/src/mcp.rs`, on `rmcp`). At
   `session/new`, and at `session/resume` of a session not running, the
   agent starts the stdio servers the client names, for the session's
