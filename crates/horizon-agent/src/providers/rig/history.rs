@@ -29,7 +29,8 @@ pub(super) fn load_rig_session_history(events: &[Event]) -> Result<RigSessionHis
     Ok(RigSessionHistory {
         messages: ConversationHistory::from_events(events)?,
         cleared_occurrence_ids: cleared_occurrence_ids_from_events(events),
-        prefix: events.iter().find_map(|event| match event {
+        // The latest: a prefix that gained a tool is fixed again.
+        prefix: events.iter().rev().find_map(|event| match event {
             Event::PromptPrefixFixed(prefix) => Some(prefix.clone()),
             _ => None,
         }),

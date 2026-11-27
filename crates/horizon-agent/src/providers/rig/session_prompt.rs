@@ -167,31 +167,44 @@ pub(super) struct Settled {
     /// What changed since it was last told, to be told now.
     pub(super) changes: Option<String>,
     /// What to record of it.
-    pub(super) record: Option<Event>,
+    pub(super) records: Vec<Event>,
 }
 
 /// The prefix a session starting sends: the one recorded when it first
 /// started (`recorded`), unchanged, so a provider's prompt cache still holds
 /// for it; and what applies to it now (`now`, under `environment`) told from
 /// what it was last told (`last_told`), as a session that moved to its
-/// worktree is told. A session with no recorded prefix, or one this build
-/// cannot read, fixes `now` as its prefix.
+/// worktree is told. A tool `now` offers that the prefix does not (one an
+/// MCP server added, or this build) joins the prefix's tools, recorded
+/// again: a model calls only the tools it is offered, so this request's
+/// tool list changes, and reads nothing from the cache (#117). A session
+/// with no recorded prefix, or one this build cannot read, fixes `now` as
+/// its prefix.
 pub(super) fn settle(
     recorded: Option<&PromptPrefix>,
     last_told: Option<Told>,
     environment: SessionEnvironment,
     now: Resolved,
 ) -> Settled {
-    let Some((fixed_environment, prefix)) = recorded.and_then(Resolved::restored) else {
+    let Some((fixed_environment, mut prefix)) = recorded.and_then(Resolved::restored) else {
         let record = Event::PromptPrefixFixed(now.fixed(&environment));
         return Settled {
             told: now.told(),
             environment,
             prefix: now,
             changes: None,
-            record: Some(record),
+            records: vec![record],
         };
     };
+    let mut records = Vec::new();
+    let added: Vec<_> = (now.tools.iter())
+        .filter(|tool| !prefix.tools.iter().any(|offered| offered.name == tool.name))
+        .cloned()
+        .collect();
+    if !added.is_empty() {
+        prefix.tools.extend(added);
+        records.push(Event::PromptPrefixFixed(prefix.fixed(&fixed_environment)));
+    }
     let told = last_told.unwrap_or_else(|| prefix.told());
     let Some(changes) = prefix_changes(&told, &now) else {
         return Settled {
@@ -199,20 +212,20 @@ pub(super) fn settle(
             prefix,
             told,
             changes: None,
-            record: None,
+            records,
         };
     };
     let told = now.told();
-    let record = Event::PromptChangesTold {
+    records.push(Event::PromptChangesTold {
         sections: told.sections.clone(),
         tools: told.tools.clone(),
-    };
+    });
     Settled {
         environment: fixed_environment,
         prefix,
         told,
         changes: Some(changes),
-        record: Some(record),
+        records,
     }
 }
 
@@ -281,8 +294,11 @@ mod tests {
     }
 
     fn fixed(date: &str, cwd: &str, sections: &[&str]) -> PromptPrefix {
-        match settle(None, None, environment(date, cwd), resolved(sections)).record {
-            Some(Event::PromptPrefixFixed(prefix)) => prefix,
+        match settle(None, None, environment(date, cwd), resolved(sections))
+            .records
+            .as_slice()
+        {
+            [Event::PromptPrefixFixed(prefix)] => prefix.clone(),
             other => panic!("{other:?}"),
         }
     }
@@ -299,8 +315,8 @@ mod tests {
         assert_eq!(settled.prefix.sections, ["A"]);
         assert_eq!(settled.environment.date, "2026-11-25");
         assert!(settled.changes.is_none());
-        let Some(Event::PromptPrefixFixed(prefix)) = settled.record else {
-            panic!("{:?}", settled.record);
+        let [Event::PromptPrefixFixed(prefix)] = settled.records.as_slice() else {
+            panic!("{:?}", settled.records);
         };
         assert_eq!(prefix.sections, ["A"]);
         assert_eq!(prefix.cwd, "/repo");
@@ -331,8 +347,8 @@ mod tests {
         assert!(changes.contains("No longer applies here: B"), "{changes}");
         assert_eq!(settled.told.sections, ["A", "C"]);
         assert!(matches!(
-            settled.record,
-            Some(Event::PromptChangesTold { ref sections, .. }) if sections == &["A", "C"]
+            settled.records.as_slice(),
+            [Event::PromptChangesTold { sections, .. }] if sections == &["A", "C"]
         ));
     }
 
@@ -349,8 +365,41 @@ mod tests {
         );
         assert_eq!(settled.prefix.sections, ["A", "B"]);
         assert!(settled.changes.is_none());
-        assert!(settled.record.is_none());
+        assert!(settled.records.is_empty());
         assert_eq!(settled.told, told);
+    }
+
+    /// A tool offered now that the prefix was fixed without (an MCP
+    /// server's added, a build's new one) joins the prefix's tools, after
+    /// the ones it had, and the prefix is recorded again with it.
+    #[test]
+    fn a_tool_new_since_the_prefix_was_fixed_joins_it() {
+        let mut recorded = fixed("2026-11-25", "/repo", &["A"]);
+        let full = resolved(&["A"]);
+        let dropped = full.tools.last().unwrap().name.clone();
+        let mut fewer: Vec<rig_core::completion::ToolDefinition> =
+            serde_json::from_value(recorded.tools.0.clone()).unwrap();
+        fewer.retain(|tool| tool.name != dropped);
+        recorded.tools = serde_json::to_value(&fewer).unwrap().into();
+
+        let settled = settle(
+            Some(&recorded),
+            None,
+            environment("2026-11-27", "/repo"),
+            resolved(&["A"]),
+        );
+        assert_eq!(settled.prefix.tools.last().unwrap().name, dropped);
+        assert_eq!(settled.prefix.tools.len(), full.tools.len());
+        assert_eq!(
+            settled.environment.date, "2026-11-25",
+            "the rest stays fixed"
+        );
+        let [Event::PromptPrefixFixed(again)] = settled.records.as_slice() else {
+            panic!("{:?}", settled.records);
+        };
+        let (_, restored) = Resolved::restored(again).unwrap();
+        assert_eq!(restored.tools, settled.prefix.tools);
+        assert!(settled.changes.is_none());
     }
 
     /// The record goes through the event log's own encoding.

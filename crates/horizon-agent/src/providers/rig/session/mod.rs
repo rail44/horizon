@@ -145,7 +145,7 @@ pub(super) fn spawn_rig_session(
                 super::reasoning_selection(&config),
             ));
             // Recorded beside the conversation, once the session is there.
-            if let Some(record) = settled.record {
+            for record in settled.records {
                 let _ = events_tx.send(record.into());
             }
 
