@@ -71,6 +71,10 @@ pub(crate) fn settle_persisted_sessions(state: &Arc<AgentHostState>) {
             }
             continue;
         }
+        // A session another process hosts is its to settle (`super::lock`).
+        let Ok(_settling) = super::lock::take(&dir, session_id) else {
+            continue;
+        };
         match read_session(&dir, session_id) {
             Ok(own) => skipped.extend(own.skipped_summary()),
             Err(error) => {
@@ -457,6 +461,14 @@ pub fn resume_session(state: &Arc<AgentHostState>, session_id: SessionId) -> Res
         }
     }
     let _lifecycle = lifecycle;
+    // Another process hosting it (`super::lock`) refuses the resume
+    // before anything is written. Let go again if it does not start.
+    state.hold_session_lock(session_id)?;
+    let mut lock = HeldForResume {
+        state,
+        session_id,
+        started: false,
+    };
 
     let own = || {
         records
@@ -552,7 +564,23 @@ pub fn resume_session(state: &Arc<AgentHostState>, session_id: SessionId) -> Res
         Some(context),
         appender.tip(),
     );
+    lock.started = true;
     Ok(())
+}
+
+/// A session's lock taken for a resume, let go unless the session started.
+struct HeldForResume<'a> {
+    state: &'a AgentHostState,
+    session_id: SessionId,
+    started: bool,
+}
+
+impl Drop for HeldForResume<'_> {
+    fn drop(&mut self) {
+        if !self.started {
+            self.state.release_session_lock(self.session_id);
+        }
+    }
 }
 
 /// A role no longer defined (one retired since the session ran, like the

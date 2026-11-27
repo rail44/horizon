@@ -1,12 +1,13 @@
 //! Opening the session logs and resuming their sessions when the host
 //! starts, off the path that answers the client: [`spawn_resume_task`].
 //!
-//! The host takes the directory of session logs for itself (a lock beside
-//! it: one process hosts a data home's sessions at a time), splits the
-//! single log every session shared before into it once, starts the writer,
-//! and resumes every session whose latest state did not end it. After
-//! that it catches the DuckDB projection up, which recall also does before
-//! each query (`docs/agent-stdio-child-design.md`).
+//! The host splits the single log every session shared before into the
+//! directory of session logs once, starts the writer, and settles every
+//! session whose latest state did not end it and whose lock no other
+//! process holds (`session::lock`: processes of different builds host
+//! sessions of the same logs, `docs/agent-sessions-on-demand-design.md`).
+//! After that it catches the DuckDB projection up, which recall also does
+//! before each query (`docs/agent-stdio-child-design.md`).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -81,10 +82,13 @@ fn catch_up_projection(state: &AgentHostState) {
 fn open_persistence(state: &AgentHostState, agent_config: &AgentConfig) -> Result<()> {
     let persistence = &agent_config.persistence;
     let dir = &persistence.sessions_dir;
-    state.hold_host_lock(lock_sessions(dir)?);
+    // Several processes host sessions of the same logs, each holding the
+    // locks of its own (`session::lock`); splitting the shared log of an
+    // older layout is done by one of them alone.
     if let Some(legacy) = &persistence.legacy_event_log
         && legacy.exists()
     {
+        let _splitting = lock_sessions(dir)?;
         split_shared_log(legacy, dir)?;
     }
     std::fs::create_dir_all(dir)
@@ -94,7 +98,7 @@ fn open_persistence(state: &AgentHostState, agent_config: &AgentConfig) -> Resul
 }
 
 /// Locks `<dir>.lock`, beside the directory, for as long as the returned
-/// file is kept: another process hosting the same sessions is refused.
+/// file is kept: another process splitting the same log is refused.
 fn lock_sessions(dir: &Path) -> Result<std::fs::File> {
     let path = lock_path(dir);
     if let Some(parent) = path.parent() {
@@ -109,7 +113,7 @@ fn lock_sessions(dir: &Path) -> Result<std::fs::File> {
     match file.try_lock() {
         Ok(()) => Ok(file),
         Err(std::fs::TryLockError::WouldBlock) => anyhow::bail!(
-            "another process hosts the agent sessions in {} (it holds {})",
+            "another process is splitting the agent session log into {} (it holds {})",
             dir.display(),
             path.display()
         ),
@@ -253,14 +257,14 @@ mod tests {
     }
 
     #[test]
-    fn a_second_process_cannot_take_the_same_sessions() {
+    fn a_second_process_cannot_split_the_same_log_at_once() {
         let home = tempfile::tempdir().unwrap();
         let dir = home.path().join("sessions");
         let held = lock_sessions(&dir).unwrap();
         // Another process: a lock taken through another open file.
         let refused = lock_sessions(&dir).unwrap_err();
         assert!(
-            format!("{refused:#}").contains("another process hosts"),
+            format!("{refused:#}").contains("another process is splitting"),
             "{refused:#}"
         );
         drop(held);

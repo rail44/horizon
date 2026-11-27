@@ -155,6 +155,17 @@ pub(super) fn spawn_session_thread_with_context(
         );
         return;
     }
+    // The session's own lock (`super::lock`): taken already by a resume,
+    // or taken now for a new session.
+    if let Err(message) = state.hold_session_lock(session_id) {
+        super::events::report_persistence_failure(
+            &state,
+            &horizon_agent::live::LiveState::with_disabled_persistence(),
+            session_id,
+            message,
+        );
+        return;
+    }
     let (inbound_tx, inbound_rx) = unbounded::<Command>();
     let (replay_tx, replay_rx) = unbounded::<crate::session::attachment::AttachRequest>();
     let (model, selection) =
@@ -282,6 +293,7 @@ pub(super) fn spawn_session_thread_with_context(
             eprintln!("horizon-agent: could not remove the checkpoints of {session_id:?}: {error}");
         }
         thread_state.drop_mcp(session_id);
+        thread_state.release_session_lock(session_id);
         // Last: the session's attachments end with their subscription, and a
         // `session/close` is answered when they have, so a client that ends
         // the agent on that answer leaves nothing of the session behind.

@@ -207,11 +207,22 @@ settings (#117):
 - Each session's log has a lock of its own, and the data home's lock
   goes. (Starting every live session at startup already went, before
   stage 2: the startup only settles the logs, `session/list` lists the
-  sessions resting, and a `session/resume` runs one, #117.) A process hosts a session
-  when it takes that session's lock: when a pane opens it, or a client
-  prompts it.
-- The shell starts one `horizon-agent-acp` per session it hosts, so a
-  new session runs the binary as it is when it starts.
+  sessions resting, and a `session/resume` runs one, #117.) A process
+  hosts a session when it takes that session's lock: when a pane opens
+  it, or a client prompts it. The startup settles only the logs whose
+  lock it can take; a `session/resume` of a session another process
+  holds is refused.
+- **A process per build of the agent** (#117, the owner's choice of
+  2026-11-27 over a process per session): the shell starts a new
+  `horizon-agent-acp` when the binary has changed since its current one
+  started, checked at a `session/new` and a `session/resume`; new
+  sessions and resumed ones go to the new process. An older process
+  keeps the sessions it hosts, and ends once none of them is shown in a
+  pane and none has a turn under way. A session shown on an older
+  process keeps that build until its pane is closed; opened again, it is
+  resumed on the newest. (Zed starts a new agent process for new
+  threads when a new version is out and leaves the old threads on the
+  old one, zed-industries/zed#60814 and #66971.)
 - A session is open in the window whose process hosts it; another
   window says so instead of opening it.
 - Before this step: the start time and memory of one session's process,

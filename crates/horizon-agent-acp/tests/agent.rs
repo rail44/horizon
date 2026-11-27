@@ -808,3 +808,37 @@ async fn the_tools_option_is_taken_at_session_new_and_refused_otherwise() {
     let refused = client.request(tools("writes-only")).await;
     assert!(refused.is_err(), "{refused:?}");
 }
+
+/// Two agents on the same session logs, as processes of two builds are: a
+/// session one hosts is refused to the other, which still starts sessions
+/// of its own (`docs/agent-sessions-on-demand-design.md`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_another_agent_hosts_is_not_resumed_here() {
+    let shared = tempfile::tempdir().expect("shared session logs");
+    let sessions_dir = shared.path().join("sessions");
+    let first = InProcess::with(Setup {
+        sessions_dir: Some(sessions_dir.clone()),
+        ..Setup::default()
+    });
+    let mut first_client = first.connect().await;
+    let hosted = open_session(&first_client, session_new()).await;
+    prompt(&first_client, hosted, "hello").await;
+
+    let second = InProcess::with(Setup {
+        sessions_dir: Some(sessions_dir.clone()),
+        ..Setup::default()
+    });
+    let mut second_client = second.connect().await;
+    let refused = resume(&mut second_client, hosted).await;
+    let error = refused.expect_err("the first agent hosts it");
+    assert!(
+        format!("{error:?}").contains("open in another Horizon agent process"),
+        "{error:?}"
+    );
+    let own = open_session(&second_client, session_new()).await;
+    assert_ne!(own, hosted);
+    // The first still has it.
+    resume(&mut first_client, hosted)
+        .await
+        .expect("resumed where it runs");
+}

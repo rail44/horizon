@@ -48,6 +48,7 @@ mod environment;
 mod events;
 mod exploration;
 mod host_tools;
+mod lock;
 mod model_selection;
 mod panic;
 mod resume;

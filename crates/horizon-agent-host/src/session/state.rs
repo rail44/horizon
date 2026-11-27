@@ -103,9 +103,9 @@ pub struct AgentHostState {
     /// at all, which is the whole point of binding first (see `main`).
     resume_ready: AtomicBool,
     resume_notify: Notify,
-    /// The lock on the session logs' directory this process holds while it
-    /// hosts them (`crate::startup`).
-    host_lock: Mutex<Option<std::fs::File>>,
+    /// The locks of the sessions whose threads run in this process
+    /// (`super::lock`).
+    session_locks: Mutex<HashMap<SessionId, super::lock::SessionLock>>,
     /// Horizon's single config file's host-resolved path (`main`'s
     /// `horizon_config::resolved_path()` call), which a provider reload
     /// reads again. `None` means the same thing it means for
@@ -173,7 +173,7 @@ impl AgentHostState {
             config_changed: Notify::new(),
             resume_ready: AtomicBool::new(false),
             resume_notify: Notify::new(),
-            host_lock: Mutex::new(None),
+            session_locks: Mutex::new(HashMap::new()),
             config_path,
             project_grants,
             trusted_projects,
@@ -319,9 +319,22 @@ impl AgentHostState {
             .map(|db| Projection::new(&persistence.sessions_dir, db))
     }
 
-    /// Keeps `lock` for as long as this process hosts the sessions.
-    pub(crate) fn hold_host_lock(&self, lock: std::fs::File) {
-        *lock_unpoisoned(&self.host_lock) = Some(lock);
+    /// Takes `session_id`'s lock for its thread in this process; an error
+    /// when another process holds it. Held already here: nothing to do.
+    pub(crate) fn hold_session_lock(&self, session_id: SessionId) -> Result<(), String> {
+        let mut locks = lock_unpoisoned(&self.session_locks);
+        if locks.contains_key(&session_id) {
+            return Ok(());
+        }
+        let taken = super::lock::take(&self.sessions_dir(), session_id)
+            .map_err(|not| not.message(session_id))?;
+        locks.insert(session_id, taken);
+        Ok(())
+    }
+
+    /// Lets go of `session_id`'s lock, as its thread ends.
+    pub(crate) fn release_session_lock(&self, session_id: SessionId) {
+        lock_unpoisoned(&self.session_locks).remove(&session_id);
     }
 
     pub fn writer(&self) -> Option<WriterHandle> {
