@@ -39,19 +39,20 @@ config option the model picker and `horizon set-effort` switch. Open: whether
 `max` turns need more than the fixed 32,768 output tokens.
 See [the effort design](agent-reasoning-effort-design.md).
 
-The built-in agent is to be split into a core common to agent frameworks
+The built-in agent is split into a core common to agent frameworks
 (loop, provider, tools, conversation record, compaction) and modules that
 plug into fixed stages of it (approval and judge, continuation, prompt
 sections), and a session into a conversation tree and the run attached to
-one of its leaves, so a conversation can be branched. Not started. See
+one of its leaves, so a conversation can be branched: stages 1-6
+implemented. Open: the UI that branches. See
 [the core and extension design](agent-core-extension-design.md) and
 [the framework survey](research/agent-frameworks-core-and-extension-2026-11-23.md).
 
-Subagents become one delegation tool with a read and a write mode: `task`
-gains `access`, exploration is its read mode, a child has no budget,
+Subagents are one delegation tool with a read and a write mode: `task`
+has `access`, exploration is its read mode, a child has no budget,
 reports how it ended, can be sent a follow-up, routes its approvals to the
 human through the requester, and a write child works in its own worktree
-(owner decisions 2026-11-20). Design and staging in
+(owner decisions 2026-11-20): the four stages implemented. See
 [the subagent design](agent-subagent-design.md); measurements and prior
 art in [the research record](research/agent-subagent-prior-art-2026-11-20.md).
 
@@ -286,11 +287,17 @@ lands:
   `docs/image-viewer-design.md`): a `file://` link to an image clicked in
   a terminal opens it over the workspace, through the extensions' own
   `horizon:ui/opener`. Git diff is not started.
-- **Board and wiki as ACP clients, sessions hosted on demand — proposed
-  2026-11-27** (board #117, `docs/agent-sessions-on-demand-design.md`):
-  the agent loses its board and wiki knowledge, the views start and
-  prompt sessions as ACP clients and hand tools in as MCP servers, and a
-  session is hosted, one process each, only while something needs it.
+- **Board and wiki as ACP clients, sessions hosted on demand —
+  implemented 2026-11-27** (board #117, `docs/agent-sessions-on-demand-design.md`):
+  the agent knows nothing of the board or the wiki; the board's thread
+  and the wiki extension start and prompt sessions as ACP clients (the
+  wiki through the extensions' `agent` and `calls` interfaces), their
+  tools come as MCP servers the shell names, and the outbox and the
+  input queue are gone. Each session's log is its lock, and the shell
+  runs an agent process per build: a rebuilt agent takes the new and
+  the resumed sessions, and an older process rests its sessions and
+  ends once no pane shows one. External extensions and MCP servers:
+  #118.
 - **The agent as a stdio ACP child of the shell — implemented
   2026-11-26** (board #114, `docs/agent-stdio-child-design.md`): the
   agent is a library that is an ACP agent, composed from what it is
