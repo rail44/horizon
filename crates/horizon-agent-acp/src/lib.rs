@@ -14,9 +14,9 @@ use std::sync::Arc;
 use horizon_agent::registry::ProviderRegistry;
 use horizon_agent_host::extension::Extensions;
 use horizon_agent_host::hub::{self, flush_event_log_before_exit};
+use horizon_agent_host::providers;
 use horizon_agent_host::session::AgentHostState;
 use horizon_agent_host::startup::{StartupHooks, spawn_resume_task};
-use horizon_agent_host::{outbox, providers};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 /// Where the agent keeps what it keeps, and the daemon it writes the
@@ -93,7 +93,7 @@ pub fn extensions() -> Extensions {
 }
 
 /// The agent composed and started: its sessions are read and resumed on a
-/// background task, and the outbox delivers its answers.
+/// background task.
 pub struct Agent {
     state: Arc<AgentHostState>,
     _config_watch: Option<horizon_agent_host::config_watch::RecommendedWatcher>,
@@ -149,11 +149,6 @@ impl Agent {
                 before_resume,
                 refused,
             },
-        );
-        outbox::spawn(
-            state.clone(),
-            extensions.trigger_sources(),
-            extensions.reply_sinks(),
         );
         Self {
             state,

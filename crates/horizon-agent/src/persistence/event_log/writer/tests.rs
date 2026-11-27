@@ -164,8 +164,7 @@ fn a_failed_write_or_flush_is_retained_by_every_later_flush() {
 }
 
 #[test]
-fn failed_durable_input_does_not_enter_live_history() {
-    use crate::contract::SessionInput;
+fn a_failed_durable_event_does_not_enter_live_history() {
     use crate::live::LiveState;
 
     for on_flush in [false, true] {
@@ -179,20 +178,14 @@ fn failed_durable_input_does_not_enter_live_history() {
             history.clone(),
         );
         let frame = live.frame();
-        let result = live.persist_provider_events([Event::InputAccepted(SessionInput {
-            id: "retryable-input".into(),
-            origin: "owner".into(),
-            text: "work".into(),
-            reply_to: None,
-            resume_work: false,
-        })
-        .into()]);
-        assert!(result.is_err(), "an enqueue is not a durable acceptance");
-        assert_eq!(
-            live.events(),
-            history,
-            "failed input must not suppress redelivery"
-        );
+        let result =
+            live.persist_provider_events([Event::MessageCommitted(crate::contract::Message {
+                role: crate::contract::MessageRole::User,
+                text: "work".into(),
+            })
+            .into()]);
+        assert!(result.is_err(), "an enqueue is not a durable record");
+        assert_eq!(live.events(), history, "what failed is not in the history");
         assert_eq!(live.frame(), frame);
         assert!(writer.flush().is_err());
     }

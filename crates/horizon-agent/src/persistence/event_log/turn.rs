@@ -139,7 +139,7 @@ mod tests {
             &Event::StateChanged(SessionState::WaitingForApproval),
             Some(&id),
         );
-        restored.restore(&Event::DeliveryAcknowledged("other-input".into()), None);
+        restored.restore(&Event::ReadOnlyToolsChosen, None);
         assert_eq!(
             restored.turn_id_for_event(&Event::TurnEnded(TurnEndReason::Cancelled)),
             Some(id.clone())
@@ -166,7 +166,7 @@ mod tests {
             let mut restored = TurnTracker::new();
             restored.restore(&committed(MessageRole::User), Some("old-turn"));
             restored.restore(&boundary, Some("old-turn"));
-            restored.restore(&Event::DeliveryAcknowledged("input".into()), None);
+            restored.restore(&Event::ReadOnlyToolsChosen, None);
             assert_eq!(
                 restored.turn_id_for_event(&Event::StateChanged(SessionState::Created)),
                 None

@@ -85,7 +85,7 @@ pub(super) fn resolve(
         .into_iter()
         .map(|section| section.text)
         .collect();
-    let tools = super::completion::rig_tool_definitions(&config.packages, trusted_project)
+    let tools = super::completion::rig_tool_definitions(&config.packages)
         .into_iter()
         .filter(|tool| {
             !modules

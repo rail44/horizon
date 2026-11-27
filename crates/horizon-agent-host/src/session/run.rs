@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use horizon_agent::contract::{
-    self, Command, Error as AgentError, Event, Initialization, ProviderEvent, ProviderId, SessionId,
+    Command, Error as AgentError, Event, Initialization, ProviderEvent, ProviderId, SessionId,
 };
 use horizon_agent::hosting::AgentWireEvent;
 use horizon_agent::live::LiveState;
@@ -21,9 +21,7 @@ use horizon_agent::tools::{
 use super::approval::dispatch_inbound_command;
 use super::completion::fold_tool_completion;
 use super::environment::{EnvironmentLocation, PreparedEnvironment, SessionEnvironment};
-use super::events::{
-    persist_and_send_session_event, report_persistence_failure, send_session_event,
-};
+use super::events::{report_persistence_failure, send_session_event};
 use super::host_tools::AgentHostHostTools;
 use super::panic::{
     SessionLoopPhase, catch_session_panic, record_session_loop_panic,
@@ -307,16 +305,6 @@ pub(super) fn run_session(
         phase.set(SessionLoopPhase::RecordingPanic);
         record_session_loop_panic(state, &live_state, session_id, &failure);
     }
-    let unfinished = super::resume::interrupted_input_outcomes(&live_state.events());
-    for event in unfinished {
-        if let Event::InputOutcome(mut outcome) = event {
-            outcome.outcome = contract::InputResult::Failure {
-                message: "Session runtime ended before completing this input.".into(),
-            };
-            let event = Event::InputOutcome(outcome);
-            persist_and_send_session_event(state, &live_state, session_id, event);
-        }
-    }
 }
 
 /// One provider event through the same processing pipeline the deleted
@@ -418,6 +406,7 @@ fn handle_provider_event(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use horizon_agent::contract;
 
     #[test]
     fn failed_request_persistence_prevents_tool_execution_and_provider_release() {

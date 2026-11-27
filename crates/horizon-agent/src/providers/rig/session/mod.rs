@@ -77,7 +77,6 @@ pub(super) fn spawn_rig_session(
     let fallback_events = request.history;
     let given_instructions = request.instructions;
     let chose_read_only = request.read_only_tools;
-    let restored_inputs = input::Inputs::restore(&fallback_events);
     let trusted_project = request.trusted_project;
     let composed = request.modules;
     // Thread `trusted_project` into the per-session config so
@@ -183,10 +182,9 @@ pub(super) fn spawn_rig_session(
                     cleared_occurrence_ids,
                 )
                 .await;
-                state.inputs = restored_inputs;
                 state.told = settled.told;
                 if let Some(changes) = settled.changes {
-                    state.inputs.note_prefix_changes(changes);
+                    state.additions.note_prefix_changes(changes);
                 }
                 state.run().await;
             });

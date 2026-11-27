@@ -592,12 +592,6 @@ impl Mapper {
             Event::SessionResumed
             | Event::ProviderRequestFirstToken
             | Event::ProviderRequestFinished
-            | Event::InputAccepted(_)
-            | Event::InputStarted(_)
-            | Event::InputQueuePaused(_)
-            | Event::InputOutcome(_)
-            | Event::DeliveryAcknowledged(_)
-            | Event::SessionInputSent { .. }
             | Event::EnvironmentReady { .. }
             | Event::EnvironmentActivated(_)
             | Event::EnvironmentActivationFailed(_)

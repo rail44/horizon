@@ -1,30 +1,18 @@
 //! What a host's composer adds to the agent without the host naming it:
-//! roles, skills and tools, what starts sessions on its own and where
-//! their answers go. Horizon's guidance (`horizon-agent-acp`'s) adds prompt
-//! sections; nothing starts sessions or takes answers any more (board
-//! #117: the board and the wiki are the agent's clients).
+//! prompt sections, roles and skills. Horizon's guidance
+//! (`horizon-agent-acp`'s) adds prompt sections. What works with the
+//! agent from outside it -- the board, the wiki -- is its client (board
+//! #117).
 
 use std::sync::Arc;
 
 use horizon_agent::packages::{Packages, PackagesBuilder};
 
-use crate::outbox::{ReplySink, TriggerSource};
-
-/// One addition to the host. Every method has a default that adds nothing.
+/// One addition to the host.
 pub trait Extension: Send + Sync + 'static {
-    /// Adds roles, skills and tools to every session.
+    /// Adds prompt sections, roles and skills to every session.
     fn packages(&self, packages: PackagesBuilder) -> PackagesBuilder {
         packages
-    }
-
-    /// What starts sessions on its own, driven by the outbox.
-    fn trigger_sources(&self) -> Vec<Box<dyn TriggerSource>> {
-        Vec::new()
-    }
-
-    /// Where answers addressed by this extension's inputs are delivered.
-    fn reply_sinks(&self) -> Vec<Arc<dyn ReplySink>> {
-        Vec::new()
     }
 }
 
@@ -37,7 +25,7 @@ impl Extensions {
         Self(extensions)
     }
 
-    /// The roles, skills and tools every extension adds.
+    /// The prompt sections, roles and skills every extension adds.
     pub fn packages(&self) -> Packages {
         self.0
             .iter()
@@ -45,19 +33,5 @@ impl Extensions {
                 extension.packages(packages)
             })
             .build()
-    }
-
-    pub fn trigger_sources(&self) -> Vec<Box<dyn TriggerSource>> {
-        self.0
-            .iter()
-            .flat_map(|extension| extension.trigger_sources())
-            .collect()
-    }
-
-    pub fn reply_sinks(&self) -> Vec<Arc<dyn ReplySink>> {
-        self.0
-            .iter()
-            .flat_map(|extension| extension.reply_sinks())
-            .collect()
     }
 }

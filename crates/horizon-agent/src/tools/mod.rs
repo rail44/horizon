@@ -7,9 +7,6 @@ pub use transition::ToolUpdate;
 pub(crate) mod background;
 mod execution;
 pub(crate) mod explore;
-mod external;
-pub(crate) use external::requires_trusted_project as external_requires_trust;
-pub use external::{ExternalOutput, ExternalTool, ExternalToolCall, ExternalToolExecutor};
 pub use session_tool::{SessionTool, SessionToolCall};
 mod fs;
 pub mod gate;
@@ -36,10 +33,7 @@ pub use approval::{
 };
 pub(crate) use bash::metadata_writable_roots;
 pub use catalog::READ_ONLY_TOOL_IDS;
-pub(crate) use catalog::{
-    Definition, builtin_definitions, definitions, is_builtin as is_builtin_tool, is_valid_tool_id,
-    permission_for_tool,
-};
+pub(crate) use catalog::{Definition, builtin_definitions, definitions, permission_for_tool};
 pub use completion::{BashCompletion, ToolCompletion, should_fold_completion};
 pub use fs::restore_file_versions;
 pub(crate) use fs::{call_escapes_root, call_writes_git_metadata, out_of_root_refusal};
@@ -101,49 +95,14 @@ pub(crate) fn execute_approved(
         .unwrap_or_else(|| output::error("tool has no synchronous Horizon-side execution"))
 }
 
-/// External board/host adapters retain their existing JSON error convention.
-/// Built-in typed handlers use `output::error`, which owns its failed outcome.
-pub(crate) fn error_output(message: impl Into<String>) -> serde_json::Value {
-    serde_json::json!({ "is_error": true, "message": message.into() })
-}
-
-#[cfg(test)]
-mod error_output_tests {
-    use super::error_output;
-    use serde_json::json;
-
-    #[test]
-    fn base_shape_is_error_with_message() {
-        let value = error_output("something went wrong");
-        assert_eq!(
-            value,
-            json!({ "is_error": true, "message": "something went wrong" })
-        );
-    }
-
-    #[test]
-    fn extra_fields_on_top_of_base() {
-        let mut value = error_output("partial failure");
-        if let Some(map) = value.as_object_mut() {
-            map.insert("output".to_string(), json!("captured text"));
-            map.insert("truncated".to_string(), json!(true));
-            map.insert("output_file".to_string(), json!("/tmp/spill.txt"));
-        }
-        assert_eq!(
-            value,
-            json!({
-                "is_error": true,
-                "message": "partial failure",
-                "output": "captured text",
-                "truncated": true,
-                "output_file": "/tmp/spill.txt",
-            })
-        );
-    }
-}
-
 #[cfg(test)]
 mod tests;
 
 #[cfg(test)]
 pub(crate) mod test_support;
+
+/// A tool test's failure in the JSON shape a built-in tool's error takes.
+#[cfg(test)]
+pub(crate) fn error_output(message: impl Into<String>) -> serde_json::Value {
+    serde_json::json!({ "is_error": true, "message": message.into() })
+}

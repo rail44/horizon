@@ -13,25 +13,20 @@ pub(crate) struct Definition {
     pub permission: ToolPermission,
 }
 
-/// The built-in tools, then any registered from outside
-/// ([`super::external`]), then the ones the session's client handed it
+/// The built-in tools, then the ones the session's client handed it
 /// ([`super::session_tool`]).
 pub(crate) fn definitions(packages: &crate::packages::Packages) -> Vec<Definition> {
     let mut definitions = catalog().to_vec();
-    definitions.extend(super::external::definitions(packages));
     definitions.extend(super::session_tool::definitions(packages));
     definitions
 }
 
 /// Whether `tool_id` can be sent to a provider as a function name: OpenAI's
 /// `^[a-zA-Z0-9_-]{1,64}$`, which OpenAI-compatible providers enforce.
-pub(crate) fn is_valid_tool_id(tool_id: &str) -> bool {
+#[cfg(test)]
+fn is_valid_tool_id(tool_id: &str) -> bool {
     (1..=64).contains(&tool_id.len())
         && (tool_id.bytes()).all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-}
-
-pub(crate) fn is_builtin(tool_id: &str) -> bool {
-    catalog().iter().any(|definition| definition.id == tool_id)
 }
 
 /// Joins a tool's hand-written prose to the field legend generated from its

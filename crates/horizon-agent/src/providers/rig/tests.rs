@@ -2062,7 +2062,6 @@ fn rig_session_cancel_mid_batch_drops_remaining_results_and_recovers() {
     );
 
     let _ = tx.send(Command::Cancel { request_id: None });
-    assert_eq!(recv(&rx), Event::InputQueuePaused(true));
     let remaining = &call_ids[1..];
     let mut cancelled_ids: HashSet<ToolCallId> = HashSet::new();
     for _ in remaining {
@@ -2099,7 +2098,6 @@ fn rig_session_cancel_mid_batch_drops_remaining_results_and_recovers() {
     let _ = tx.send(Command::UserMessage {
         text: "hello again".to_string(),
     });
-    assert_eq!(recv(&rx), Event::InputQueuePaused(false));
     assert_eq!(recv(&rx), Event::StateChanged(SessionState::Running));
     std::assert_matches!(
         recv(&rx),
@@ -3093,53 +3091,6 @@ fn a_task_completion_is_deferred_while_a_tool_call_is_still_outstanding() {
 }
 
 #[test]
-fn identified_input_additions_wait_for_tool_results_and_keep_answer_destinations() {
-    let (tx, rx) = start_fallback_rig_session();
-    let input = |id: &str, text: &str, route: &str| {
-        Command::SessionInput(crate::contract::SessionInput {
-            resume_work: false,
-            id: id.into(),
-            origin: "owner".into(),
-            text: text.into(),
-            reply_to: Some(route.into()),
-        })
-    };
-    tx.send(input("first", "multi tool please", "first-route"))
-        .unwrap();
-    let mut calls = Vec::new();
-    while calls.len() < MULTI_TOOL_TEST_BATCH_SIZE {
-        if let Event::ToolCallRequested(call) = recv(&rx) {
-            calls.push(call.call_id);
-        }
-    }
-    tx.send(input("addition", "include this detail", "first-route"))
-        .unwrap();
-    tx.send(input("other", "separate question", "other-route"))
-        .unwrap();
-    for call in calls {
-        tx.send(Command::ToolCallResult(ToolCallResult::new(
-            call.clone(),
-            crate::contract::OccurrenceId(call.0.clone()),
-            serde_json::json!({"ok":true}),
-        )))
-        .unwrap();
-    }
-    let mut outcomes = Vec::new();
-    while outcomes.len() < 2 {
-        let event = recv(&rx);
-        assert!(!matches!(event, Event::TurnEnded(TurnEndReason::Cancelled)));
-        if let Event::InputOutcome(outcome) = event {
-            outcomes.push(outcome);
-        }
-    }
-    assert_eq!(outcomes[0].input_ids, ["first", "addition"]);
-    assert_eq!(outcomes[0].reply_to.as_deref(), Some("first-route"));
-    assert_eq!(outcomes[1].input_ids, ["other"]);
-    assert_eq!(outcomes[1].reply_to.as_deref(), Some("other-route"));
-    tx.send(Command::Shutdown).unwrap();
-}
-
-#[test]
 fn activation_waits_for_the_complete_tool_batch_and_blocks_the_next_provider_round() {
     let (tx, rx) = start_fallback_rig_session();
     tx.send(Command::UserMessage {
@@ -3199,79 +3150,6 @@ fn activation_waits_for_the_complete_tool_batch_and_blocks_the_next_provider_rou
 }
 
 #[test]
-fn cancel_preserves_queued_requests_without_automatically_starting_them() {
-    let (tx, rx) = start_fallback_rig_session();
-    let input = |id: &str, text: &str| {
-        Command::SessionInput(crate::contract::SessionInput {
-            resume_work: false,
-            id: id.into(),
-            origin: "owner".into(),
-            text: text.into(),
-            reply_to: Some(id.into()),
-        })
-    };
-    tx.send(input("active", "multi tool please")).unwrap();
-    let mut count = 0;
-    while count < MULTI_TOOL_TEST_BATCH_SIZE {
-        if matches!(recv(&rx), Event::ToolCallRequested(_)) {
-            count += 1;
-        }
-    }
-    tx.send(input("queued", "later question")).unwrap();
-    tx.send(Command::Cancel { request_id: None }).unwrap();
-    loop {
-        if matches!(recv(&rx), Event::StateChanged(SessionState::WaitingForUser)) {
-            break;
-        }
-    }
-    for event in rx.try_iter() {
-        assert!(!matches!(
-            event.clone().into_event().expect("conversation event"),
-            Event::InputOutcome(crate::contract::SessionInputOutcome {
-                outcome: crate::contract::InputResult::Success { .. },
-                ..
-            })
-        ));
-    }
-    assert!(
-        rx.recv_timeout(std::time::Duration::from_millis(100))
-            .is_err()
-    );
-    tx.send(Command::SessionInput(crate::contract::SessionInput {
-        resume_work: false,
-        id: "passive".into(),
-        origin: "external".into(),
-        text: "dependency update".into(),
-        reply_to: None,
-    }))
-    .unwrap();
-    assert!(
-        rx.recv_timeout(std::time::Duration::from_millis(100))
-            .is_err()
-    );
-    tx.send(Command::SessionInput(crate::contract::SessionInput {
-        resume_work: true,
-        id: "owner".into(),
-        origin: "opaque".into(),
-        text: "resume the work".into(),
-        reply_to: Some("owner".into()),
-    }))
-    .unwrap();
-    loop {
-        if matches!(
-            recv(&rx),
-            Event::InputOutcome(crate::contract::SessionInputOutcome {
-                outcome: crate::contract::InputResult::Success { .. },
-                ..
-            })
-        ) {
-            break;
-        }
-    }
-    tx.send(Command::Shutdown).unwrap();
-}
-
-#[test]
 fn shutdown_during_environment_handoff_never_starts_another_provider_round() {
     let (tx, rx) = start_fallback_rig_session();
     tx.send(Command::UserMessage {
@@ -3319,75 +3197,6 @@ fn shutdown_during_environment_handoff_never_starts_another_provider_round() {
         ));
         if matches!(event, Event::StateChanged(SessionState::Terminated)) {
             break;
-        }
-    }
-}
-
-#[test]
-fn restored_input_admission_and_receipts_match_the_live_session() {
-    use crate::contract::{InputResult, SessionInput, SessionInputOutcome};
-    for paused in [false, true] {
-        let input = |id: &str| SessionInput {
-            id: id.into(),
-            origin: "owner".into(),
-            text: format!("question {id}"),
-            reply_to: Some(id.into()),
-            resume_work: false,
-        };
-        let history = vec![
-            Event::MessageCommitted(AgentMessage {
-                role: MessageRole::User,
-                text: "previous question".into(),
-            }),
-            Event::MessageCommitted(AgentMessage {
-                role: MessageRole::Assistant,
-                text: "previous answer".into(),
-            }),
-            Event::InputAccepted(input("done")),
-            Event::InputStarted(vec!["done".into()]),
-            Event::InputOutcome(SessionInputOutcome {
-                input_ids: vec!["done".into()],
-                delivery_id: "input-result:done".into(),
-                reply_to: Some("done".into()),
-                outcome: InputResult::Interrupted,
-            }),
-            Event::InputQueuePaused(paused),
-            Event::InputAccepted(input("pending")),
-        ];
-        let (tx, rx) = start_fallback_rig_session_with_history(
-            RigAgentConfig {
-                api_key_present: false,
-                ..Default::default()
-            },
-            None,
-            SessionId::new(),
-            super::conversation::upgrade::fixture(history),
-        );
-        if paused {
-            tx.send(Command::UserMessage {
-                text: "resume".into(),
-            })
-            .unwrap();
-        }
-        loop {
-            let event = recv(&rx);
-            if let Event::InputOutcome(outcome) = event {
-                assert_eq!(outcome.input_ids, ["pending"]);
-                assert_eq!(outcome.reply_to.as_deref(), Some("pending"));
-                std::assert_matches!(outcome.outcome, InputResult::Success { .. });
-                break;
-            }
-        }
-        // Re-delivery of either completed request cannot produce a receipt.
-        tx.send(Command::SessionInput(input("done"))).unwrap();
-        tx.send(Command::SessionInput(input("pending"))).unwrap();
-        tx.send(Command::Shutdown).unwrap();
-        loop {
-            match recv(&rx) {
-                Event::InputOutcome(outcome) => panic!("duplicate receipt: {outcome:?}"),
-                Event::StateChanged(SessionState::Terminated) => break,
-                _ => {}
-            }
         }
     }
 }

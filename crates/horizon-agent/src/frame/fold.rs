@@ -116,8 +116,7 @@ pub(crate) fn apply_agent_event_to_frame(
                 .push(AgentFrameItem::HistoryCleared(cleared.clone()));
         }
         // Audit/observability-only (board #41): no frame item.
-        Event::SessionInputSent { .. }
-        | Event::EnvironmentReady { .. }
+        Event::EnvironmentReady { .. }
         | Event::EnvironmentActivated(_)
         | Event::EnvironmentActivationFailed(_)
         | Event::SessionResumed
@@ -129,11 +128,6 @@ pub(crate) fn apply_agent_event_to_frame(
         | Event::InstructionsGiven { .. }
         | Event::ReadOnlyToolsChosen
         | Event::ReasoningSelected { .. }
-        | Event::InputQueuePaused(_)
-        | Event::InputStarted(_)
-        | Event::InputAccepted(_)
-        | Event::InputOutcome(_)
-        | Event::DeliveryAcknowledged(_)
         | Event::ConversationRecorded(_) => {}
         Event::Error(error) => frame.items.push(AgentFrameItem::Error(error.clone())),
         Event::Exited(exit) => {

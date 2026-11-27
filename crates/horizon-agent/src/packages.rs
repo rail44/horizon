@@ -1,5 +1,5 @@
-//! What packages outside this crate add to the agent -- roles, skills,
-//! tools and prompt sections -- as one value the composition root (`horizon-agent-acp`) builds at
+//! What packages outside this crate add to the agent -- roles, skills and
+//! prompt sections -- as one value the composition root (`horizon-agent-acp`) builds at
 //! startup and hands to what needs it: the provider registry and every
 //! session's tool state. Nothing here is global; a process that builds no
 //! `Packages` has the built-in roles, skills and tools only.
@@ -7,7 +7,6 @@
 use std::sync::Arc;
 
 use crate::roles::{RoleDefinition, RoleId};
-use crate::tools::ExternalTool;
 
 #[derive(Clone, Default)]
 pub struct Packages(Arc<Inner>, SessionTools);
@@ -20,7 +19,6 @@ struct SessionTools(Arc<[crate::tools::SessionTool]>);
 struct Inner {
     roles: Vec<&'static RoleDefinition>,
     skill_sources: Vec<&'static str>,
-    tools: Vec<ExternalTool>,
     sections: Vec<Arc<dyn crate::prompt::PromptSection>>,
 }
 
@@ -41,10 +39,6 @@ impl std::fmt::Debug for Packages {
                 &self.0.roles.iter().map(|r| r.id).collect::<Vec<_>>(),
             )
             .field("skill_sources", &self.0.skill_sources.len())
-            .field(
-                "tools",
-                &self.0.tools.iter().map(|t| &t.id).collect::<Vec<_>>(),
-            )
             .field(
                 "sections",
                 &self.0.sections.iter().map(|s| s.name()).collect::<Vec<_>>(),
@@ -84,39 +78,6 @@ impl PackagesBuilder {
             }
         }
         self
-    }
-
-    /// Adds tools. Refuses the whole batch, leaving the builder as it was,
-    /// when an id is not a name a provider accepts, repeats within it, or is
-    /// already taken by a built-in or an added tool.
-    pub fn tools(mut self, tools: Vec<ExternalTool>) -> Result<Self, (Self, String)> {
-        if let Err(error) = self.refusal(&tools) {
-            return Err((self, error));
-        }
-        self.inner.tools.extend(tools);
-        Ok(self)
-    }
-
-    fn refusal(&self, tools: &[ExternalTool]) -> Result<(), String> {
-        let mut seen = std::collections::HashSet::new();
-        for tool in tools {
-            if !crate::tools::is_valid_tool_id(&tool.id) {
-                return Err(format!(
-                    "tool id `{}` is not 1-64 of a-z, A-Z, 0-9, `_` and `-`",
-                    tool.id
-                ));
-            }
-            let taken = crate::tools::is_builtin_tool(&tool.id)
-                || self
-                    .inner
-                    .tools
-                    .iter()
-                    .any(|existing| existing.id == tool.id);
-            if taken || !seen.insert(tool.id.as_str()) {
-                return Err(format!("tool id `{}` is already taken", tool.id));
-            }
-        }
-        Ok(())
     }
 
     /// Adds prompt sections, after the ones added before.
@@ -161,10 +122,6 @@ impl Packages {
 
     pub(crate) fn skill_sources(&self) -> &[&'static str] {
         &self.0.skill_sources
-    }
-
-    pub(crate) fn tools(&self) -> &[ExternalTool] {
-        &self.0.tools
     }
 
     pub(crate) fn sections(&self) -> &[Arc<dyn crate::prompt::PromptSection>] {

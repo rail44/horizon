@@ -275,7 +275,6 @@ fn settle_interrupted_turn(
     frame: &AgentFrame,
     events: &mut Vec<Event>,
 ) -> anyhow::Result<()> {
-    let outcomes = interrupted_input_outcomes(events);
     let mut closing = cancel_unfinished_tool_calls(frame);
     let mut restored = events.clone();
     restored.extend(closing.clone());
@@ -286,14 +285,13 @@ fn settle_interrupted_turn(
             identity,
         )));
     }
-    if frame.is_turn_in_flight() || !outcomes.is_empty() || !closing.is_empty() {
+    if frame.is_turn_in_flight() || !closing.is_empty() {
         // Mirrors what a live `Command::Cancel` does (`providers::rig::
         // session`, `providers::mock`): finish every still-outstanding
         // tool call as cancelled *before* the turn-end/state-change
         // pair, so e.g. a call parked in `WaitingForApproval` doesn't
         // keep reading as pending in the resumed frame -- there is no
         // live provider left to eventually answer it.
-        closing.extend(outcomes);
         if frame.is_turn_in_flight() && appender.has_open_turn() {
             closing.push(Event::TurnEnded(TurnEndReason::Cancelled));
         }
@@ -524,11 +522,10 @@ pub fn resume_session(state: &Arc<AgentHostState>, session_id: SessionId) -> Res
             root.display()
         ));
     }
-    let mut transitions = interrupted_input_outcomes(&events);
-    transitions.extend([
+    let transitions = vec![
         Event::SessionResumed,
         Event::StateChanged(SessionState::Created),
-    ]);
+    ];
     let mut appender = Appender::new(
         writer.clone(),
         session_id,
@@ -569,113 +566,17 @@ fn unavailable_role(
     packages.resolve_role(role).is_none()
 }
 
-/// Settle only inputs that had actually entered work before the process died;
-/// accepted requests for other destinations remain queued for restoration.
-pub(super) fn interrupted_input_outcomes(events: &[Event]) -> Vec<Event> {
-    use horizon_agent::contract::{InputResult, SessionInputOutcome};
-    let mut active = Vec::new();
-    for event in events {
-        match event {
-            Event::InputStarted(ids) => active = ids.clone(),
-            Event::InputOutcome(outcome) => active.retain(|id| !outcome.input_ids.contains(id)),
-            _ => {}
-        }
-    }
-    if active.is_empty() {
-        return Vec::new();
-    }
-    let reply_to = events
-        .iter()
-        .find_map(|event| match event {
-            Event::InputAccepted(input) if input.id == active[0] => Some(input.reply_to.clone()),
-            _ => None,
-        })
-        .flatten();
-    vec![Event::InputOutcome(SessionInputOutcome {
-        delivery_id: format!("input-result:{}", active[0]),
-        input_ids: active,
-        reply_to,
-        outcome: InputResult::Interrupted,
-    })]
-}
-
 impl AgentHostState {
     /// One session's branch (`event_log::read_branch`), for a caller that
     /// has just flushed the writer.
     pub fn flushed_session_records(&self, session_id: SessionId) -> Result<Vec<Record>, String> {
         read_branch(&self.sessions_dir(), session_id).map_err(|error| format!("{error:#}"))
     }
-
-    /// Acknowledge an outbox record even after its source session ended.
-    /// This writes the authoritative log directly; transport records have no
-    /// provider-history or transcript projection to mutate in a live session.
-    pub(crate) fn acknowledge_delivery(
-        &self,
-        session_id: SessionId,
-        delivery_id: String,
-    ) -> Result<(), String> {
-        let _lifecycle = lock_unpoisoned(&self.lifecycle);
-        let writer = self.writer().ok_or("Session persistence is unavailable")?;
-        writer.flush().map_err(|error| error.to_string())?;
-        let records = self.flushed_session_records(session_id)?;
-        if records.iter().any(
-            |record| matches!(&record.event, Event::DeliveryAcknowledged(id) if id == &delivery_id),
-        ) {
-            return Ok(());
-        }
-        let pending = records.iter().any(|record| match &record.event {
-            Event::InputOutcome(outcome) => outcome.delivery_id == delivery_id,
-            Event::SessionInputSent { input, .. } => input.id == delivery_id,
-            _ => false,
-        });
-        if !pending {
-            return Err("Delivery identity is not in the session outbox".into());
-        }
-        let record = records.last().ok_or("Session history is unavailable")?;
-        let mut appender = Appender::new(
-            writer.clone(),
-            session_id,
-            record.provider_id.clone(),
-            record.role_id.clone(),
-        )
-        .with_parent(Some(record.event_id.clone()));
-        if let Some(context) = record.session_context.clone() {
-            appender = appender.with_session_context(context);
-        }
-        appender
-            .commit_provider_events(vec![Event::DeliveryAcknowledged(delivery_id).into()])
-            .map_err(|error| error.to_string())
-    }
 }
 
 #[cfg(test)]
 mod delivery_tests {
     use super::*;
-    use horizon_agent::contract::{InputResult, SessionInput, SessionInputOutcome};
-
-    #[test]
-    fn restart_interrupts_active_destination_and_preserves_other_queued_requests() {
-        let input = |id: &str, route: &str| {
-            Event::InputAccepted(SessionInput {
-                resume_work: false,
-                id: id.into(),
-                origin: "owner".into(),
-                text: id.into(),
-                reply_to: Some(route.into()),
-            })
-        };
-        let mut events = vec![
-            input("first", "one"),
-            input("later", "two"),
-            Event::InputStarted(vec!["first".into()]),
-        ];
-        let outcomes = interrupted_input_outcomes(&events);
-        std::assert_matches!(
-            &outcomes[..], [Event::InputOutcome(SessionInputOutcome { input_ids, reply_to: Some(route), outcome: InputResult::Interrupted, .. })] if input_ids == &["first"] && route == "one"
-        );
-        events.extend(outcomes);
-        assert!(interrupted_input_outcomes(&events).is_empty());
-    }
 
     #[test]
     fn explicit_resume_keeps_same_id_and_retains_prior_termination_history() {
@@ -749,52 +650,6 @@ mod delivery_tests {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-    }
-
-    #[test]
-    fn historical_delivery_ack_is_durable_without_resuming_its_source() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("events.jsonl");
-        let writer = horizon_agent::persistence::event_log::WriterHandle::open(&path);
-        let state = crate::session::test_support::test_state();
-        state.set_writer(Some(writer.clone()));
-        lock_unpoisoned(&state.agent_config)
-            .persistence
-            .sessions_dir = path.clone();
-        let session_id = SessionId::new();
-        let mut appender = Appender::new(writer.clone(), session_id, None, None);
-        appender
-            .append_provider_events(vec![
-                Event::InputOutcome(SessionInputOutcome {
-                    input_ids: vec!["input".into()],
-                    delivery_id: "delivery".into(),
-                    reply_to: Some("target".into()),
-                    outcome: InputResult::Interrupted,
-                })
-                .into(),
-                Event::StateChanged(SessionState::Terminated).into(),
-            ])
-            .unwrap();
-        state
-            .acknowledge_delivery(session_id, "delivery".into())
-            .unwrap();
-        state
-            .acknowledge_delivery(session_id, "delivery".into())
-            .unwrap();
-        let events: Vec<_> = horizon_agent::persistence::event_log::read_all(&path)
-            .unwrap()
-            .records
-            .into_iter()
-            .map(|record| record.event)
-            .collect();
-        assert_eq!(
-            events
-                .iter()
-                .filter(|event| matches!(event, Event::DeliveryAcknowledged(_)))
-                .count(),
-            1
-        );
-        assert!(!state.session_exists(session_id));
     }
 }
 
@@ -898,61 +753,6 @@ mod tests {
                     .collect::<Vec<_>>()
             );
         }
-    }
-
-    #[test]
-    fn recovery_commits_active_receipts_once_and_preserves_queue_pause() {
-        use horizon_agent::contract::{InputResult, SessionInput};
-        let (_dir, path, writer) = open_test_event_log("input-recovery");
-        let session_id = SessionId::new();
-        let mut appender = Appender::new(writer.clone(), session_id, None, None);
-        let input = |id: &str| {
-            Event::InputAccepted(SessionInput {
-                id: id.into(),
-                text: id.into(),
-                origin: "owner".into(),
-                reply_to: Some(id.into()),
-                resume_work: false,
-            })
-        };
-        let mut events = vec![
-            input("active"),
-            Event::InputStarted(vec!["active".into()]),
-            input("queued"),
-            Event::InputQueuePaused(true),
-        ];
-        appender
-            .append_provider_events(events.iter().cloned().map(Into::into).collect())
-            .unwrap();
-        settle_interrupted_turn(
-            &mut appender,
-            &agent_frame_from_events(&events),
-            &mut events,
-        )
-        .unwrap();
-        let settled = events.clone();
-        // A second recovery of the committed log must not send a second reply.
-        settle_interrupted_turn(
-            &mut appender,
-            &agent_frame_from_events(&events),
-            &mut events,
-        )
-        .unwrap();
-        writer.flush().unwrap();
-        assert_eq!(events, settled);
-        assert_eq!(persisted_events(&path, session_id), settled);
-        let receipts = horizon_agent::contract::pending_input_outcomes(&events);
-        assert_eq!(receipts.len(), 1);
-        assert_eq!(receipts[0].input_ids, ["active"]);
-        assert_eq!(receipts[0].outcome, InputResult::Interrupted);
-        assert_eq!(receipts[0].reply_to.as_deref(), Some("active"));
-        assert_eq!(
-            events.iter().rev().find_map(|event| match event {
-                Event::InputQueuePaused(paused) => Some(*paused),
-                _ => None,
-            }),
-            Some(true)
-        );
     }
 
     #[test]
@@ -1247,58 +1047,6 @@ mod tests {
         ];
         let frame = agent_frame_from_events(&events);
         assert!(!session_is_dead(&frame));
-    }
-
-    #[test]
-    fn resume_settles_pending_input_without_inventing_a_turn_end() {
-        for finished_turn in [false, true] {
-            let (_dir, path, writer) = open_test_event_log("pending-input");
-            let state = test_state();
-            state.set_writer(Some(writer.clone()));
-            let session_id = SessionId::new();
-            let mut appender = Appender::new(
-                writer.clone(),
-                session_id,
-                Some(ProviderId("builtin.agent.mock".into())),
-                None,
-            );
-            let mut events = vec![Event::InputStarted(vec!["pending".into()])];
-            if finished_turn {
-                events.extend([
-                    Event::MessageCommitted(horizon_agent::contract::Message {
-                        role: horizon_agent::contract::MessageRole::User,
-                        text: "hello".into(),
-                    }),
-                    Event::TurnEnded(TurnEndReason::Completed),
-                    Event::StateChanged(SessionState::WaitingForUser),
-                ]);
-            } else {
-                // The process died before the provider committed its first
-                // user message, so no persisted turn identity exists yet.
-                events.push(Event::StateChanged(SessionState::Running));
-            }
-            appender
-                .append_provider_events(events.into_iter().map(ProviderEvent::from).collect())
-                .unwrap();
-            writer.flush().unwrap();
-            state.set_sessions_dir(path.clone());
-            settle_persisted_sessions(&state);
-            writer.flush().unwrap();
-            let events = persisted_events(&path, session_id);
-            assert_eq!(
-                events
-                    .iter()
-                    .filter(|event| matches!(event, Event::TurnEnded(_)))
-                    .count(),
-                usize::from(finished_turn)
-            );
-            assert!(interrupted_input_outcomes(&events).is_empty());
-            assert!(events.iter().any(|event| matches!(event,
-                Event::InputOutcome(outcome) if outcome.input_ids == ["pending"]
-            )));
-            assert!(!agent_frame_from_events(&events).is_turn_in_flight());
-            state.send_command(session_id, horizon_agent::contract::Command::Shutdown);
-        }
     }
 }
 

@@ -48,11 +48,11 @@ impl SessionLoopState {
             if !outcome.is_completing() || !self.config.model_in_play() {
                 return Some(outcome);
             }
-            self.collect_inputs();
+            self.collect_activations();
             if self.shutdown_queued() {
                 return None;
             }
-            if self.has_pending_stop() || self.inputs.has_additions() {
+            if self.has_pending_stop() || self.additions.has_additions() {
                 return Some(outcome);
             }
             let reply = match &outcome.stop {
@@ -79,13 +79,13 @@ impl SessionLoopState {
             // Input that arrived during the decision takes precedence over a
             // continuation.
             if decision.prompt.is_some() {
-                self.collect_inputs();
+                self.collect_activations();
                 if self.shutdown_queued() {
                     decision.verdict.continued = false;
                     self.emit_verdict(decision.verdict);
                     return None;
                 }
-                if self.has_pending_stop() || self.inputs.has_additions() {
+                if self.has_pending_stop() || self.additions.has_additions() {
                     decision.prompt = None;
                     decision.verdict.continued = false;
                 }

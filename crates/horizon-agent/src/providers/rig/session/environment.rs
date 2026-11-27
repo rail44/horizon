@@ -40,10 +40,10 @@ impl SessionLoopState {
                         let changes =
                             super::super::session_prompt::prefix_changes(&self.told, &resolved);
                         self.config = config;
-                        self.inputs
+                        self.additions
                             .note_environment_ready(&workspace_root, &branch, &base);
                         if let Some(changes) = changes {
-                            self.inputs.note_prefix_changes(changes);
+                            self.additions.note_prefix_changes(changes);
                             self.told = resolved.told();
                             let _ = self.events_tx.send(
                                 Event::PromptChangesTold {
@@ -59,11 +59,11 @@ impl SessionLoopState {
                         let _ = self
                             .events_tx
                             .send(Event::EnvironmentActivationFailed(message.clone()).into());
-                        self.inputs.note_environment_failure(message);
+                        self.additions.note_environment_failure(message);
                         break;
                     }
                     command @ (Command::Cancel { .. } | Command::Shutdown) => {
-                        self.pause_inputs(true);
+                        self.hold_task_wakes(true);
                         self.inbox.push_front(command);
                     }
                     other => self.inbox.push_back(other),
@@ -76,11 +76,10 @@ impl SessionLoopState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contract::{InputResult, SessionInput};
     use rig_core::completion::Message;
 
     #[tokio::test]
-    async fn prepared_environment_preserves_history_model_and_answer_route() {
+    async fn prepared_environment_preserves_history_and_model() {
         let (commands, receive) = tokio::sync::mpsc::unbounded_channel();
         let mut state = SessionLoopState {
             commands: receive,
@@ -97,17 +96,6 @@ mod tests {
                 &state.events_tx,
             )
             .unwrap();
-        state.inputs.accept(
-            SessionInput {
-                resume_work: false,
-                id: "input".into(),
-                origin: "owner".into(),
-                text: "implement".into(),
-                reply_to: Some("opaque:task".into()),
-            },
-            false,
-        );
-        state.inputs.start_next();
         state.activation.push_back("selected-base".into());
         let root = std::env::current_dir().unwrap();
         commands
@@ -128,16 +116,7 @@ mod tests {
             state.rig_history.messages(),
             [Message::user("retained consultation")]
         );
-        assert_eq!(
-            state
-                .inputs
-                .finish(InputResult::Interrupted)
-                .unwrap()
-                .reply_to
-                .as_deref(),
-            Some("opaque:task")
-        );
-        let note = state.inputs.take_additions().unwrap();
+        let note = state.additions.take_additions().unwrap();
         assert!(note.contains(&root.display().to_string()), "{note}");
         assert!(note.contains("horizon/selected"), "{note}");
         assert!(note.contains("selected-base"), "{note}");
@@ -167,7 +146,7 @@ mod tests {
             state.resolved.sections,
             ["Old instructions\nfrom the first root."]
         );
-        let note = state.inputs.take_additions().unwrap();
+        let note = state.additions.take_additions().unwrap();
         assert!(
             note.contains("No longer applies here: Old instructions"),
             "{note}"
@@ -202,7 +181,7 @@ mod tests {
         assert_eq!(state.resolved.sections, ["original instructions"]);
         assert!(
             state
-                .inputs
+                .additions
                 .take_additions()
                 .unwrap()
                 .contains("base missing")

@@ -1,6 +1,6 @@
 # Board and wiki as ACP clients, and sessions hosted on demand
 
-Status: designed; stages 1 to 4 implemented. Board item #117 holds the
+Status: designed; stages 1 to 5 implemented. Board item #117 holds the
 decisions this design follows.
 
 ## Goal
@@ -84,10 +84,16 @@ has no way to reach an agent at all. The agent never reads
 ### The agent
 
 - No board or wiki crate, tool, role, skill, reply address or trigger.
-  The outbox goes, and with it `SessionInput` and its queue and events,
-  unless something other than the board and the wiki turns out to need
-  them (to be checked: whether the rig session's input queue serves a
-  plain `session/prompt`).
+  The outbox goes, and with it `SessionInput` and its queue and events
+  (a plain `session/prompt` is `Command::UserMessage`, which never went
+  through the queue), the extension's `trigger_sources` and `reply_sinks`,
+  and `ExternalTool`, which MCP's tools replace. A log written before
+  keeps those events; a build that no longer knows an event skips its
+  line (`persistence/event_log`). What a stop held back -- the turn a
+  finished background task would start -- is held in memory now, since
+  the task does not outlive the process. `suspend_session` stays,
+  uncalled: a session's thread let go while the session stays
+  resumable is what stage 6 hosts sessions by.
 - **An MCP client** (`horizon-agent-host/src/mcp.rs`, on `rmcp`). At
   `session/new`, and at `session/resume` of a session not running, the
   agent starts the stdio servers the client names, for the session's

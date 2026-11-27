@@ -41,11 +41,11 @@ impl SessionLoopState {
     /// and the turn-continuation check ([`Self::handle_continuation_check`]).
     pub(crate) async fn run_turn(&mut self, prompt: Prompt, fallback: impl FnOnce() -> Message) {
         crate::tools::sandbox::reprobe();
-        self.collect_inputs();
+        self.collect_activations();
         self.activate_environment().await;
-        self.collect_inputs();
+        self.collect_activations();
         if self.has_pending_stop() {
-            self.pause_inputs(true);
+            self.hold_task_wakes(true);
             self.retain_prompt(prompt);
             self.apply_turn_outcome(TurnCompletion {
                 stop: CompletionStop::Cancelled,
@@ -71,13 +71,13 @@ impl SessionLoopState {
             if outcome.stop.truncation().is_some() {
                 continue;
             }
-            self.collect_inputs();
+            self.collect_activations();
             if self.has_pending_stop() && !matches!(outcome.stop, CompletionStop::Cancelled) {
                 outcome.stop = CompletionStop::Cancelled;
-                self.pause_inputs(true);
+                self.hold_task_wakes(true);
             }
             if outcome.is_completing()
-                && let Some(text) = self.inputs.take_additions()
+                && let Some(text) = self.additions.take_additions()
             {
                 let _ = self
                     .events_tx
@@ -117,10 +117,10 @@ impl SessionLoopState {
     /// needs only to drive the deterministic fallback provider (no network
     /// mode) off the message actually sent.
     pub(crate) fn inject_task_notification(&mut self, prompt: Prompt) -> (Prompt, Option<String>) {
-        self.collect_inputs();
+        self.collect_activations();
         let mut additions = Vec::new();
         let mut failures = Vec::new();
-        if let Some(text) = self.inputs.take_additions() {
+        if let Some(text) = self.additions.take_additions() {
             additions.push(text);
         }
         if let Some(notification) = crate::tools::take_notification(self.session_id) {
@@ -214,9 +214,8 @@ impl SessionLoopState {
                 maybe_command = self.commands.recv() => {
                     match maybe_command {
                         Some(command @ (Command::Cancel { .. } | Command::Shutdown)) => {
-                            if let Some(event) = self.inputs.set_paused(true) {
-                                let _ = self.events_tx.send(event.into());
-                            }
+                            // (The field itself: the turn borrows the rest.)
+                            self.additions.set_held(true);
                             if matches!(command, Command::Shutdown) {
                                 self.inbox.push_front(command);
                             }
@@ -254,18 +253,10 @@ impl SessionLoopState {
             | CompletionStop::Refused
             | CompletionStop::Unknown { .. }
             | CompletionStop::Truncated(_) => {
-                self.end_interaction(
-                    TurnEndReason::Failed,
-                    crate::contract::InputResult::Failure {
-                        message: "Provider request failed.".into(),
-                    },
-                );
+                self.end_interaction(TurnEndReason::Failed);
             }
-            CompletionStop::Finished { text } if outcome.requested_tool_call_ids.is_empty() => {
-                self.end_interaction(
-                    TurnEndReason::Completed,
-                    crate::contract::InputResult::Success { text },
-                );
+            CompletionStop::Finished { .. } if outcome.requested_tool_call_ids.is_empty() => {
+                self.end_interaction(TurnEndReason::Completed);
             }
 
             CompletionStop::Finished { .. } => {
@@ -323,18 +314,12 @@ impl SessionLoopState {
                 .send(Event::TurnEnded(TurnEndReason::Failed).into());
 
             let Truncation::Tools { unfinished, .. } = reason else {
-                self.finish_input(crate::contract::InputResult::Failure {
-                    message: "The provider stopped the response at the output-token limit.".into(),
-                });
                 let _ = self
                     .events_tx
                     .send(Event::StateChanged(SessionState::WaitingForUser).into());
                 return None;
             };
             if !self.guard.record_truncation_continue() {
-                self.finish_input(crate::contract::InputResult::Failure {
-                    message: "Provider truncation recovery exhausted.".into(),
-                });
                 // Consecutive truncation cap exhausted: stop auto-continuing
                 // and let the user take over.
                 let _ = self
@@ -387,16 +372,11 @@ impl SessionLoopState {
     }
 
     pub(crate) fn emit_cancelled_turn(&mut self) {
-        self.end_interaction(
-            TurnEndReason::Cancelled,
-            crate::contract::InputResult::Interrupted,
-        );
+        self.end_interaction(TurnEndReason::Cancelled);
     }
 
-    /// Every terminal path settles its input receipt before publishing the
-    /// turn boundary.
-    fn end_interaction(&mut self, reason: TurnEndReason, result: crate::contract::InputResult) {
-        self.finish_input(result);
+    /// Every terminal path publishes the turn boundary here.
+    fn end_interaction(&mut self, reason: TurnEndReason) {
         let cancelled = reason == TurnEndReason::Cancelled;
         let _ = self.rig_history.apply_event(&Event::TurnEnded(reason));
         let _ = self.events_tx.send(Event::TurnEnded(reason).into());
@@ -427,10 +407,7 @@ impl SessionLoopState {
             .halt(arrived_result.clone(), tool_id.to_string());
 
         self.guard.reset();
-        self.end_interaction(
-            crate::contract::TurnEndReason::HaltedByTokenBudget,
-            crate::contract::InputResult::Interrupted,
-        );
+        self.end_interaction(crate::contract::TurnEndReason::HaltedByTokenBudget);
     }
 }
 

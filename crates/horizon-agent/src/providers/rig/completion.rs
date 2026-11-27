@@ -715,24 +715,16 @@ pub(super) fn deterministic_tool_result_response(result: &ToolCallResult) -> Mes
 /// is advertised only when `EXA_API_KEY` is set in the process environment:
 /// without the key the Exa adapter can only return a "not configured" error,
 /// so advertising it buys a round that cannot succeed (`web_fetch` needs no
-/// key and stays advertised). `knowledge_read`/`knowledge_write` are
-/// advertised only when `trusted_project` is true — an untrusted session
-/// gets no project-knowledge index in its prompt and no way to call
-/// through to the user-side store (see `knowledge`'s module doc).
-pub(super) fn rig_tool_definitions(
-    packages: &crate::packages::Packages,
-    trusted_project: bool,
-) -> Vec<ToolDefinition> {
+/// key and stays advertised). (`knowledge_read`/`knowledge_write` are
+/// withheld from an untrusted session by its modules,
+/// `modules::sections`.)
+pub(super) fn rig_tool_definitions(packages: &crate::packages::Packages) -> Vec<ToolDefinition> {
     let exa_configured = std::env::var(crate::config::EXA_API_KEY_VAR)
         .map(|value| !value.trim().is_empty())
         .unwrap_or(false);
     definitions(packages)
         .into_iter()
-        .filter(|definition| {
-            (exa_configured || definition.id != "web_search")
-                && (trusted_project
-                    || !crate::tools::external_requires_trust(packages, &definition.id))
-        })
+        .filter(|definition| exa_configured || definition.id != "web_search")
         .map(rig_tool_definition_from_horizon)
         .collect()
 }
@@ -752,20 +744,6 @@ pub(crate) fn offered_definitions(
         ..RigAgentConfig::default()
     };
     super::session_prompt::Resolved::from_config(Vec::new(), &config).tools
-}
-
-/// The tool ids [`rig_tool_definitions`] offers, for tests outside this
-/// module.
-#[cfg(test)]
-pub(crate) fn offered_tool_ids(
-    packages: &crate::packages::Packages,
-    allowed_tool_ids: Option<&[String]>,
-    trusted_project: bool,
-) -> Vec<String> {
-    offered_definitions(packages, allowed_tool_ids, trusted_project)
-        .into_iter()
-        .map(|definition| definition.name.to_string())
-        .collect()
 }
 
 fn rig_tool_definition_from_horizon(definition: Definition) -> ToolDefinition {

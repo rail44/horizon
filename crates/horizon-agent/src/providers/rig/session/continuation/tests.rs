@@ -448,14 +448,14 @@ async fn a_pending_stop_or_queued_addition_is_left_to_the_turn_loop() {
 
     let (mut state, events, _server) = session(Some(check(client.clone())), Vec::new()).await;
     state
-        .inputs
+        .additions
         .note_environment_ready(std::path::Path::new("/tmp/wt"), "branch", "base");
     let outcome = state
         .handle_continuation_check(completing())
         .await
         .expect("no shutdown");
     assert!(outcome.is_completing());
-    assert!(state.inputs.has_additions(), "the addition stays queued");
+    assert!(state.additions.has_additions(), "the addition stays queued");
     assert_eq!(client.request_count(), 0);
     assert!(drain(&events).is_empty());
 

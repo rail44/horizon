@@ -29,11 +29,11 @@ enum Next {
     Closed,
 }
 
-/// The session owns command ordering and provider futures. Input admission and
-/// retained execution work have separate owners; configuration is independent.
+/// The session owns command ordering and provider futures. Retained
+/// execution work has its own owner; configuration is independent.
 pub(crate) struct SessionLoopState {
     pub(crate) activation: VecDeque<String>,
-    pub(crate) inputs: super::input::Inputs,
+    pub(crate) additions: super::input::Additions,
     // --- Mutable loop state ---------------------------------------------
     /// Canonical conversation; clearing only changes the provider projection.
     pub(crate) rig_history: ConversationHistory,
@@ -79,7 +79,7 @@ impl Default for SessionLoopState {
         let (_, task_wake) = tokio::sync::mpsc::unbounded_channel::<()>();
         let (events_tx, _) = crossbeam_channel::unbounded::<ProviderEvent>();
         Self {
-            inputs: super::input::Inputs::default(),
+            additions: super::input::Additions::default(),
             activation: VecDeque::new(),
             rig_history: ConversationHistory::default(),
             clearing: ClearingState::disabled(),
@@ -129,7 +129,7 @@ impl SessionLoopState {
         // Only where the config and role call for it.
         let continuation = super::continuation::ContinuationState::default();
         Self {
-            inputs: super::input::Inputs::default(),
+            additions: super::input::Additions::default(),
             activation: VecDeque::new(),
             session_id,
             commands: super::bridge_commands(commands_rx),
@@ -198,18 +198,7 @@ impl SessionLoopState {
                         .into(),
                     );
                 }
-                Command::SessionInput(input) => {
-                    let resume_work = input.resume_work;
-                    self.inputs
-                        .accept(input, self.execution.has_pending_tools());
-                    if resume_work {
-                        self.pause_inputs(false);
-                    }
-                    self.record_active_input();
-                }
-                Command::AcknowledgeDelivery { .. }
-                | Command::SendSessionInput { .. }
-                | Command::TitleSession { .. } => {}
+                Command::TitleSession { .. } => {}
                 Command::ActivateWorktree { base } => {
                     self.activation.push_back(base);
                     if !self.execution.has_pending_tools() {
@@ -239,7 +228,7 @@ impl SessionLoopState {
                 crate::contract::Command::Cancel { .. } => {
                     // A cancel drops the messages not inserted yet.
                     self.steering.clear();
-                    self.pause_inputs(true);
+                    self.hold_task_wakes(true);
                     if !self.cancel_outstanding_tool_calls().await {
                         // Admission remains paused even without a tool batch;
                         // there is no active turn to finish.
@@ -248,7 +237,6 @@ impl SessionLoopState {
                     self.emit_cancelled_turn();
                 }
                 crate::contract::Command::Shutdown => {
-                    self.finish_input(crate::contract::InputResult::Interrupted);
                     let _ = self.events_tx.send(
                         crate::contract::Event::StateChanged(
                             crate::contract::SessionState::Terminated,
@@ -258,7 +246,6 @@ impl SessionLoopState {
                     break;
                 }
                 crate::contract::Command::Suspend => {
-                    self.finish_input(crate::contract::InputResult::Interrupted);
                     let _ = self.events_tx.send(
                         crate::contract::Event::StateChanged(
                             crate::contract::SessionState::Suspended,

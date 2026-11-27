@@ -132,8 +132,7 @@ pub(crate) fn render_agent_transcript(events: &[Event]) -> String {
                 "rate limited: status={:?} attempt={} backoff_ms={}",
                 rate_limited.status, rate_limited.attempt, rate_limited.backoff_ms,
             )),
-            Event::SessionInputSent { .. }
-            | Event::EnvironmentReady { .. }
+            Event::EnvironmentReady { .. }
             | Event::EnvironmentActivated(_)
             | Event::EnvironmentActivationFailed(_)
             | Event::SessionResumed
@@ -145,11 +144,6 @@ pub(crate) fn render_agent_transcript(events: &[Event]) -> String {
             | Event::InstructionsGiven { .. }
             | Event::ReadOnlyToolsChosen
             | Event::ReasoningSelected { .. }
-            | Event::InputQueuePaused(_)
-            | Event::InputStarted(_)
-            | Event::InputAccepted(_)
-            | Event::InputOutcome(_)
-            | Event::DeliveryAcknowledged(_)
             | Event::ConversationRecorded(_) => {}
             Event::Error(error) => lines.push(format!("error: {}", error.message)),
             Event::Exited(exit) => lines.push(format!("exited: {}", exit.reason)),

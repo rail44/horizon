@@ -7,7 +7,7 @@ use crate::contract::ConversationInputKind;
 
 impl SessionLoopState {
     pub(super) async fn handle_user_message(&mut self, text: String) {
-        self.pause_inputs(false);
+        self.hold_task_wakes(false);
         // While a tool batch is out, the message steers the turn: it goes
         // into the history before the next round, once the calls in flight
         // have answered (`inject_task_notification`). Nothing is cancelled
@@ -39,7 +39,7 @@ impl SessionLoopState {
     }
 
     pub(super) async fn handle_task_wake(&mut self) {
-        if self.inputs.is_paused() {
+        if self.additions.is_held() {
             return;
         }
         // A background `task` child finished. If a tool batch is

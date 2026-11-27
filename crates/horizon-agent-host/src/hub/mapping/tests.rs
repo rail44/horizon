@@ -97,31 +97,12 @@ fn message_ids_follow_commits_and_tool_calls() {
     );
 }
 
-fn input_accepted(id: &str) -> Event {
-    Event::InputAccepted(
-        serde_json::from_value(serde_json::json!({"id": id, "origin": "user", "text": id}))
-            .unwrap(),
-    )
-}
-
-fn input_finished(id: &str) -> Event {
-    Event::InputOutcome(horizon_agent::contract::SessionInputOutcome {
-        delivery_id: format!("result:{id}"),
-        input_ids: vec![id.into()],
-        reply_to: None,
-        outcome: horizon_agent::contract::InputResult::Interrupted,
-    })
-}
-
-/// One whole turn for input `id`, from its acceptance to its outcome.
+/// One whole turn for the user message `id`.
 fn turn(id: &str) -> Vec<Event> {
     vec![
-        input_accepted(id),
-        Event::InputStarted(vec![id.into()]),
         committed(MessageRole::User, id),
         committed(MessageRole::Assistant, "done"),
         Event::TurnEnded(TurnEndReason::Completed),
-        input_finished(id),
     ]
 }
 
@@ -167,16 +148,13 @@ fn a_cursor_comes_before_each_user_message_that_follows_a_settled_position() {
 }
 
 #[test]
-fn a_message_queued_during_a_turn_gets_no_cursor() {
-    let mut events = vec![
-        input_accepted("a"),
-        Event::InputStarted(vec!["a".into()]),
+fn a_message_that_steers_a_turn_gets_no_cursor() {
+    let events = vec![
         committed(MessageRole::User, "a"),
-        input_accepted("b"),
+        committed(MessageRole::User, "b"),
+        committed(MessageRole::Assistant, "done"),
         Event::TurnEnded(TurnEndReason::Completed),
-        input_finished("a"),
     ];
-    events.extend(turn("b").into_iter().skip(1));
     assert_eq!(
         cursors(&updates(&mut mapper(), &events)),
         [("before-msg-0".to_string(), "msg-0".to_string())]
