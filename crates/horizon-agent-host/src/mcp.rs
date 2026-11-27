@@ -154,6 +154,7 @@ fn session_tool(server: &str, tool: rmcp::model::Tool, peer: Peer<RoleClient>) -
         title,
         description,
         input_schema: Value::Object((*tool.input_schema).clone()),
+        output_schema: (tool.output_schema).map(|schema| Value::Object((*schema).clone())),
         read_only,
         call,
     }

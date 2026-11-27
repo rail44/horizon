@@ -77,16 +77,18 @@ fn run_window() {
             mcp_servers: Vec::new(),
         })
         .unwrap_or_else(horizon_shell_runtime::AgentProgram::horizon);
-    // Every session has the board of its project, served by this binary
-    // (`horizon mcp board`).
+    // Every session has the board and the wiki of its project, served by
+    // this binary (`horizon mcp board`, `horizon mcp wiki`).
     if let Ok(horizon) = std::env::current_exe() {
-        program.mcp_servers.push(horizon_shell_runtime::McpServer {
-            name: "board".into(),
-            program: horizon,
-            args: ["mcp", "board", "--dir", "{directory}"]
-                .map(String::from)
-                .to_vec(),
-        });
+        for name in ["board", "wiki"] {
+            program.mcp_servers.push(horizon_shell_runtime::McpServer {
+                name: name.into(),
+                program: horizon.clone(),
+                args: ["mcp", name, "--dir", "{directory}"]
+                    .map(String::from)
+                    .to_vec(),
+            });
+        }
     }
     let agent_acp = AgentAcp::start(
         program,

@@ -32,6 +32,9 @@ pub struct SessionTool {
     pub title: String,
     pub description: String,
     pub input_schema: Value,
+    /// The result's schema, when the server gives one (MCP's
+    /// `outputSchema`): its fields are listed after the description.
+    pub output_schema: Option<Value>,
     /// Only reads, as the tool's server says: it runs without asking.
     pub read_only: bool,
     pub call: SessionToolCall,
@@ -55,7 +58,16 @@ fn definition_of(tool: &SessionTool) -> super::Definition {
     super::Definition {
         id: tool.id.clone(),
         title: tool.title.clone(),
-        description: tool.description.clone(),
+        description: match &tool.output_schema {
+            Some(schema) => {
+                let name = (schema.get("title").and_then(Value::as_str)).unwrap_or("Result");
+                super::catalog::legend_after(
+                    &tool.description,
+                    super::output_legend::legend_from_schema(name, schema),
+                )
+            }
+            None => tool.description.clone(),
+        },
         input_schema: tool.input_schema.clone(),
         permission: if tool.read_only {
             ToolPermission::AutoAllowRead
