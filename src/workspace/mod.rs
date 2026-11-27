@@ -50,6 +50,7 @@ use held::Held;
 
 mod activity;
 mod arrangement;
+mod board_consult;
 mod board_sessions;
 mod chooser;
 mod commands;
@@ -523,6 +524,9 @@ struct Kept {
     /// The agent sessions this shell started that the agent has not named
     /// yet, with the control plane's answers waiting for the name.
     unnamed: RefCell<HashMap<SessionId, Vec<naming::Awaiting>>>,
+    /// The board's consultations of its tasks' sessions whose answers have
+    /// not come yet (`board_consult`).
+    consultations: RefCell<HashMap<SessionId, board_consult::Consultation>>,
     /// The components of the extensions that come with the shell.
     own_extensions: Vec<PathBuf>,
     /// What reads the extensions.
@@ -901,6 +905,7 @@ impl Shell {
             relayout();
         }
         self.tell_boards();
+        self.settle_consultations();
         let (mut titles, mut directories, mut exited) = (Vec::new(), Vec::new(), Vec::new());
         let (mut notifications, mut activities) = (Vec::new(), Vec::new());
         // What a session says of itself is read from the session, whether a
@@ -1345,6 +1350,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
             reloading: Cell::new(None),
             looked_for: RefCell::default(),
             unnamed: RefCell::default(),
+            consultations: RefCell::default(),
             own_extensions: opening.extensions,
             read_extensions: (opening.read_extensions)
                 .unwrap_or_else(|| Arc::new(crate::extension::load_all)),

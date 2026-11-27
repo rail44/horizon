@@ -20,7 +20,7 @@ impl Shell {
     /// Takes a session the agent runtime has into the workspace, detached
     /// if it was not in it, and attaches to it. (Called after a layout:
     /// it makes no element.)
-    fn adopt_agent(&self, running: RunningAgent) -> Result<(), String> {
+    pub(super) fn adopt_agent(&self, running: RunningAgent) -> Result<(), String> {
         let kept = self.kept();
         let Some(runtime) = kept.agent_runtime.as_ref() else {
             return Err(NOT_IN_RUNTIME.to_string());

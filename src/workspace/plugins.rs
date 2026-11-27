@@ -195,6 +195,10 @@ impl Shell {
             }
             BoardThreadPlugin::NAME => {
                 let source = self.board_source();
+                let root = match &source {
+                    crate::board::Source::Root(root) => Some(root.clone()),
+                    crate::board::Source::Ready(_) => None,
+                };
                 let plugin = BoardThreadPlugin {
                     source,
                     background: background(),
@@ -204,6 +208,12 @@ impl Shell {
                     ThreadAsked::View(thread::Asked::OpenSession { session, failed }) => {
                         shell.open_task_session(session, failed);
                     }
+                    ThreadAsked::View(thread::Asked::Consult {
+                        task,
+                        session,
+                        text,
+                        failed,
+                    }) => shell.consult_task(root.clone(), task, session, text, failed),
                     ThreadAsked::Bound(sessions) => bound.set(sessions),
                     ThreadAsked::BackToList => shell.back_to_board_list(pane),
                 })

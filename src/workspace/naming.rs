@@ -25,6 +25,7 @@ impl Shell {
         if let Some(start) = start {
             kept.starting.borrow_mut().insert(is, start);
         }
+        self.rename_consultation(was, is);
         // (Taken before the workspace changes, which lets go of the waits
         // on sessions it no longer has.)
         let awaiting = kept.unnamed.borrow_mut().remove(&was);

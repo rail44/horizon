@@ -1,6 +1,6 @@
 # Board and wiki as ACP clients, and sessions hosted on demand
 
-Status: designed; stages 1 and 2 implemented. Board item #117 holds the
+Status: designed; stages 1 to 3 implemented. Board item #117 holds the
 decisions this design follows.
 
 ## Goal
@@ -123,11 +123,15 @@ has no way to reach an agent at all. The agent never reads
   - A comment's author is the session in `HORIZON_SESSION_ID`, which the
     agent sets for every MCP server it starts, as a Horizon pane's
     programs have it.
-- **Sessions the board starts.** The board's code in the shell becomes a
-  client of the agent runtime: it starts a task's session, prompts it,
-  takes the final answer of the turn, and posts it to the task's thread
-  itself. The thread's "Send Board Message", which today writes the
-  owner's comment and delivers it nowhere, does this.
+- **Sessions the board starts** (`src/workspace/board_consult.rs`). The
+  board's code in the shell is a client of the agent runtime: the
+  thread's "Send Board Message" writes the owner's comment and sends it
+  to the task's session, which is started for a task that has none, with
+  the board-task instructions as its `systemPrompt`, and bound to the
+  task by the name the agent gives it. Once the session's turn ends, the
+  last agent message of it is posted to the task's thread, as the
+  session. The board refuses the session's approvals: nobody answers
+  them.
 - **Not rebuilt:** `board_session` (`consult`, `implement`, `review`,
   `send`), the `board-task` and `board-reviewer` roles and their skills,
   the reviewer's worktree and session, and the board's reply sink. They

@@ -137,6 +137,30 @@ impl AgentSession {
         Some((folded.revision, adapted))
     }
 
+    /// How many items the session's frame holds: where what a prompt sent
+    /// now brings begins.
+    pub fn frame_len(&self) -> usize {
+        self.folded.lock().unwrap().model.frame.items.len()
+    }
+
+    /// The answer of a turn that ended after the frame's first `since`
+    /// items: the last agent message before that end, empty when it gave
+    /// none. `None` until such a turn has ended.
+    pub fn answer_after(&self, since: usize) -> Option<String> {
+        use horizon_shell_runtime::agent_model::{AgentFrameItem, MessageRole};
+        let folded = self.folded.lock().unwrap();
+        let items = folded.model.frame.items.get(since..)?;
+        let end =
+            (items.iter()).position(|item| matches!(item, AgentFrameItem::TurnEnded { .. }))?;
+        let answer = items[..end].iter().rev().find_map(|item| match item {
+            AgentFrameItem::Message(message) if message.role == MessageRole::Assistant => {
+                Some(message.text.clone())
+            }
+            _ => None,
+        });
+        Some(answer.unwrap_or_default())
+    }
+
     /// The approvals the session waits on, oldest first.
     pub fn pending_approvals(&self) -> Vec<ToolCallIdentity> {
         let folded = self.folded.lock().unwrap();
