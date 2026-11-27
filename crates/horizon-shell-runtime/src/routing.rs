@@ -246,6 +246,22 @@ impl AgentRoutes {
         }
     }
 
+    /// The sessions a pane's route is here for, by the agent's names.
+    pub(super) fn shown(&self) -> Vec<SessionId> {
+        let locals: Vec<SessionId> = self.state.lock().unwrap().agent.keys().copied().collect();
+        locals
+            .into_iter()
+            .map(|local| self.agent_of(local))
+            .collect()
+    }
+
+    /// Whether a pane's route for `session_id` is here.
+    pub(super) fn has_session(&self, session_id: SessionId) -> bool {
+        let local = self.local_of(session_id);
+        let state = self.state.lock().unwrap();
+        state.agent.contains_key(&session_id) || state.agent.contains_key(&local)
+    }
+
     /// Whether the pane let go of `key`'s session.
     pub(super) fn is_detached(&self, key: RouteKey<SessionId>) -> bool {
         (self.state.lock().unwrap().agent.get(&key.session_id))

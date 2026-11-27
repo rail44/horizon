@@ -556,12 +556,16 @@ impl Shared {
     /// `_horizon/retire` (`options::RetireRequest`).
     fn retire(
         self: &Arc<Self>,
-        _request: acp::RetireRequest,
+        request: acp::RetireRequest,
         responder: Responder<serde_json::Value>,
         _cx: V2ConnectionTo<Client>,
     ) -> Result<(), Error> {
+        let shown = (request.shown.into_iter())
+            .filter_map(|id| mapping::parse_session_id(&v2::SessionId::new(id)))
+            .collect();
         crate::session::retire::retire(
             &self.connection.state(),
+            shown,
             crate::session::retire::exit_process(),
         );
         responder.respond(serde_json::Value::Null)

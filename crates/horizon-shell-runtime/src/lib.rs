@@ -113,12 +113,225 @@ impl AgentProgram {
 
 /// The client of the agent runtime (`horizon-agent-acp`, this process's
 /// child): agent sessions and the connection-global host-tool exchange.
+///
+/// It runs one agent process per build of the agent
+/// (`docs/agent-sessions-on-demand-design.md`, board #117): a new session
+/// or a resume finds the binary changed since the newest process started,
+/// and starts a process of the new build for it and the ones after. An
+/// older process is told to retire, and which of its sessions a pane
+/// shows: it lets each other one rest once its turn is over, and ends once
+/// it hosts none. A session shown on it moves to the newest when its pane
+/// is closed and the session opened again.
 #[derive(Clone)]
 pub struct AgentAcpHandle {
+    fleet: Arc<Fleet>,
+    _lifetime: Arc<FleetLifetime>,
+}
+
+/// One agent process, of one build: its ops, the routes of the sessions it
+/// hosts, and its lifecycle.
+struct Generation {
     ops: tokio::sync::mpsc::UnboundedSender<agent::Op>,
     routes: Arc<AgentRoutes>,
     control: Arc<RuntimeControl>,
-    _lifetime: Arc<RuntimeLifetime>,
+    /// The binary it was started from, as the file was then.
+    stamp: Option<BinaryStamp>,
+    /// A newer build's process has been started.
+    superseded: std::sync::atomic::AtomicBool,
+    /// It has been told to retire: its end is not one to start it again.
+    retired: Arc<std::sync::atomic::AtomicBool>,
+    /// The sessions a pane showed, as it was last told while retiring.
+    told_shown: std::sync::Mutex<Option<Vec<SessionId>>>,
+}
+
+/// What tells one build of the agent's binary from another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct BinaryStamp {
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+    inode: u64,
+}
+
+impl BinaryStamp {
+    fn of(program: &Path) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = std::fs::metadata(program).ok()?;
+        Some(Self {
+            modified: metadata.modified().ok(),
+            len: metadata.len(),
+            inode: metadata.ino(),
+        })
+    }
+}
+
+/// How a new process is started: none for a runtime over a test stream.
+struct Launch {
+    program: AgentProgram,
+    control_socket: PathBuf,
+    log: PathBuf,
+}
+
+/// The agent processes, oldest first; the last takes new sessions.
+struct Fleet {
+    launch: Option<Launch>,
+    timeouts: Timeouts,
+    news: Sender<RuntimeNews>,
+    generations: std::sync::Mutex<Vec<Arc<Generation>>>,
+    /// Whether something watches the superseded processes for the moment
+    /// no pane is on them.
+    watching: std::sync::atomic::AtomicBool,
+}
+
+/// How often the superseded processes are looked at.
+const RETIRE_POLL: std::time::Duration = std::time::Duration::from_millis(300);
+
+struct FleetLifetime {
+    fleet: Arc<Fleet>,
+}
+
+impl Drop for FleetLifetime {
+    fn drop(&mut self) {
+        for generation in self.fleet.generations.lock().unwrap().iter() {
+            generation.control.cancel();
+        }
+    }
+}
+
+impl Fleet {
+    /// A process's ops, routes and control, not started yet.
+    fn generation(
+        &self,
+        stamp: Option<BinaryStamp>,
+    ) -> (
+        Arc<Generation>,
+        tokio::sync::mpsc::UnboundedReceiver<agent::Op>,
+    ) {
+        let (ops_tx, ops_rx) = tokio::sync::mpsc::unbounded_channel();
+        let generation = Arc::new(Generation {
+            ops: ops_tx,
+            routes: Arc::new(AgentRoutes::new(self.news.clone())),
+            control: Arc::new(RuntimeControl::new(self.timeouts)),
+            stamp,
+            superseded: std::sync::atomic::AtomicBool::new(false),
+            retired: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            told_shown: std::sync::Mutex::new(None),
+        });
+        (generation, ops_rx)
+    }
+
+    /// Starts a process of the binary as it is now.
+    fn launch(&self) -> Option<Arc<Generation>> {
+        let launch = self.launch.as_ref()?;
+        let (generation, ops) = self.generation(BinaryStamp::of(&launch.program.program));
+        agent::spawn(
+            launch.program.clone(),
+            launch.control_socket.clone(),
+            launch.log.clone(),
+            ops,
+            generation.routes.clone(),
+            generation.control.clone(),
+            generation.retired.clone(),
+        );
+        Some(generation)
+    }
+
+    fn newest(&self) -> Arc<Generation> {
+        (self.generations.lock().unwrap().last().cloned())
+            .expect("a runtime has a process from its start")
+    }
+
+    /// The process a new session or a resume goes to: the newest, or a new
+    /// one when the binary changed since the newest started; the older
+    /// ones are retired ([`Self::retire_superseded`]).
+    fn current(self: &Arc<Self>) -> Arc<Generation> {
+        let newest = self.newest();
+        let Some(launch) = &self.launch else {
+            return newest;
+        };
+        let now = BinaryStamp::of(&launch.program.program);
+        if now.is_none() || now == newest.stamp {
+            return newest;
+        }
+        let Some(fresh) = self.launch() else {
+            return newest;
+        };
+        let mut generations = self.generations.lock().unwrap();
+        for older in generations.iter() {
+            older
+                .superseded
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+        generations.push(fresh.clone());
+        drop(generations);
+        self.retire_superseded();
+        fresh
+    }
+
+    /// Retires the superseded processes, telling each again which of its
+    /// sessions a pane shows as that changes; lets go of those that have
+    /// ended.
+    fn retire_superseded(self: &Arc<Self>) {
+        use std::sync::atomic::Ordering;
+        if self.watching.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let fleet = Arc::downgrade(self);
+        std::thread::spawn(move || {
+            loop {
+                let Some(fleet) = fleet.upgrade() else {
+                    return;
+                };
+                let mut waiting = false;
+                {
+                    let mut generations = fleet.generations.lock().unwrap();
+                    for generation in generations.iter() {
+                        if !generation.superseded.load(Ordering::Acquire)
+                            || generation.control.is_stopped()
+                        {
+                            continue;
+                        }
+                        waiting = true;
+                        let mut shown = generation.routes.shown();
+                        shown.sort_by_key(|session| session.as_uuid());
+                        let mut told = generation.told_shown.lock().unwrap();
+                        if told.as_ref() != Some(&shown) {
+                            generation.retired.store(true, Ordering::Release);
+                            let _ = generation.ops.send(agent::Op::Retire {
+                                shown: shown.clone(),
+                            });
+                            *told = Some(shown);
+                        }
+                    }
+                    let newest = generations.last().cloned();
+                    generations.retain(|generation| {
+                        !generation.control.is_stopped()
+                            || newest
+                                .as_ref()
+                                .is_some_and(|newest| Arc::ptr_eq(newest, generation))
+                    });
+                }
+                if !waiting {
+                    fleet.watching.store(false, Ordering::Release);
+                    return;
+                }
+                drop(fleet);
+                std::thread::sleep(RETIRE_POLL);
+            }
+        });
+    }
+
+    /// The process `session_id`'s route is on, or the newest.
+    fn hosting(&self, session_id: SessionId) -> Arc<Generation> {
+        let generations = self.generations.lock().unwrap();
+        (generations.iter().rev())
+            .find(|generation| generation.routes.has_session(session_id))
+            .cloned()
+            .unwrap_or_else(|| generations.last().cloned().expect("a process"))
+    }
+
+    fn all(&self) -> Vec<Arc<Generation>> {
+        self.generations.lock().unwrap().clone()
+    }
 }
 
 /// The client runtime for `horizon-terminald`: terminal sessions only.
@@ -237,7 +450,7 @@ impl Drop for TerminalSessionHandle {
 
 impl AgentAcpHandle {
     pub fn same_runtime(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.routes, &other.routes)
+        Arc::ptr_eq(&self.fleet, &other.fleet)
     }
 
     /// Starts the agent runtime (`horizon-agent-acp` as this process's
@@ -267,42 +480,30 @@ impl AgentAcpHandle {
         log: &Path,
         timeouts: Timeouts,
     ) -> (Self, Receiver<RuntimeNews>) {
-        let (handle, workspace_roots, ops) = Self::parts(timeouts);
-        agent::spawn(
-            program,
-            control_socket.to_path_buf(),
-            log.to_path_buf(),
-            ops,
-            handle.routes.clone(),
-            handle.control.clone(),
-        );
-        (handle, workspace_roots)
+        let (news_tx, news_rx) = unbounded();
+        let fleet = Arc::new(Fleet {
+            launch: Some(Launch {
+                program,
+                control_socket: control_socket.to_path_buf(),
+                log: log.to_path_buf(),
+            }),
+            timeouts,
+            news: news_tx,
+            generations: std::sync::Mutex::new(Vec::new()),
+            watching: std::sync::atomic::AtomicBool::new(false),
+        });
+        let first = fleet.launch().expect("a runtime that launches");
+        fleet.generations.lock().unwrap().push(first);
+        (Self::over(fleet), news_rx)
     }
 
-    fn parts(
-        timeouts: Timeouts,
-    ) -> (
-        Self,
-        Receiver<RuntimeNews>,
-        tokio::sync::mpsc::UnboundedReceiver<agent::Op>,
-    ) {
-        let (ops_tx, ops_rx) = tokio::sync::mpsc::unbounded_channel();
-        let (news_tx, news_rx) = unbounded();
-        let routes = Arc::new(AgentRoutes::new(news_tx));
-        let control = Arc::new(RuntimeControl::new(timeouts));
-        let lifetime = Arc::new(RuntimeLifetime {
-            control: control.clone(),
-        });
-        (
-            Self {
-                ops: ops_tx,
-                routes,
-                control,
-                _lifetime: lifetime,
-            },
-            news_rx,
-            ops_rx,
-        )
+    fn over(fleet: Arc<Fleet>) -> Self {
+        Self {
+            _lifetime: Arc::new(FleetLifetime {
+                fleet: fleet.clone(),
+            }),
+            fleet,
+        }
     }
 
     #[cfg(test)]
@@ -310,9 +511,23 @@ impl AgentAcpHandle {
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + 'static,
     {
-        let (handle, workspace_roots, ops) = Self::parts(Timeouts::default());
-        agent::spawn_test_stream(stream, ops, handle.routes.clone(), handle.control.clone());
-        (handle, workspace_roots)
+        let (news_tx, news_rx) = unbounded();
+        let fleet = Arc::new(Fleet {
+            launch: None,
+            timeouts: Timeouts::default(),
+            news: news_tx,
+            generations: std::sync::Mutex::new(Vec::new()),
+            watching: std::sync::atomic::AtomicBool::new(false),
+        });
+        let (generation, ops) = fleet.generation(None);
+        agent::spawn_test_stream(
+            stream,
+            ops,
+            generation.routes.clone(),
+            generation.control.clone(),
+        );
+        fleet.generations.lock().unwrap().push(generation);
+        (Self::over(fleet), news_rx)
     }
 
     /// `workspace_root` is computed shell-side (`WorkspaceShell::reconcile`)
@@ -345,8 +560,9 @@ impl AgentAcpHandle {
         session_id: SessionId,
         start: SessionStart,
     ) -> AgentSessionHandle {
-        let (handle, commands) = self.register_agent(session_id);
-        let _ = self.ops.send(agent::Op::NewAgent {
+        let generation = self.fleet.current();
+        let (handle, commands) = Self::register_agent(&generation, session_id);
+        let _ = generation.ops.send(agent::Op::NewAgent {
             route: handle.route,
             new: Box::new(agent::SessionNew {
                 workspace_root: start.workspace_root,
@@ -359,8 +575,9 @@ impl AgentAcpHandle {
     }
 
     pub fn attach_session(&self, session_id: SessionId) -> AgentSessionHandle {
-        let (handle, commands) = self.register_agent(session_id);
-        let _ = self.ops.send(agent::Op::AttachAgent {
+        let generation = self.fleet.current();
+        let (handle, commands) = Self::register_agent(&generation, session_id);
+        let _ = generation.ops.send(agent::Op::AttachAgent {
             route: handle.route,
             commands,
         });
@@ -372,7 +589,7 @@ impl AgentAcpHandle {
     /// into the runtime (crossbeam → tokio unbounded; the attachment task
     /// carries them out once the attachment is ready).
     fn register_agent(
-        &self,
+        generation: &Generation,
         session_id: SessionId,
     ) -> (
         AgentSessionHandle,
@@ -380,7 +597,7 @@ impl AgentAcpHandle {
     ) {
         let (command_tx, command_rx) = unbounded::<AgentCommand>();
         let (event_tx, event_rx) = tokio::sync::mpsc::channel::<AgentUpdate>(256);
-        let route = self.routes.register_agent(session_id, event_tx);
+        let route = generation.routes.register_agent(session_id, event_tx);
 
         let (bridge_tx, bridge_rx) = tokio::sync::mpsc::unbounded_channel();
         std::thread::spawn(move || {
@@ -395,20 +612,52 @@ impl AgentAcpHandle {
                 commands: command_tx,
                 events: Some(event_rx),
                 route,
-                routes: self.routes.clone(),
+                routes: generation.routes.clone(),
             },
             bridge_rx,
         )
     }
 
+    /// The sessions every agent process lists, each once: those an older
+    /// process hosts are listed by it too.
     pub fn session_list(&self) -> Result<Vec<SessionSummary>, String> {
-        request(&self.ops, |reply| agent::Op::SessionList { reply }).map_err(|error| {
-            error.describe(
-                "session runtime stopped before the agent list was sent",
-                "the agent list did not complete in time",
-                "session runtime stopped before the agent list completed",
-            )
-        })?
+        let mut listed: Vec<SessionSummary> = Vec::new();
+        let mut first_error = None;
+        // (An older process that has ended lists nothing; the newest
+        // answers even then, with why it cannot.)
+        for (index, generation) in self.fleet.all().iter().rev().enumerate() {
+            if index > 0 && generation.control.is_stopped() {
+                continue;
+            }
+            let answer = request(&generation.ops, |reply| agent::Op::SessionList { reply })
+                .map_err(|error| {
+                    error.describe(
+                        "session runtime stopped before the agent list was sent",
+                        "the agent list did not complete in time",
+                        "session runtime stopped before the agent list completed",
+                    )
+                })
+                .and_then(|answer| answer);
+            match answer {
+                Ok(sessions) => {
+                    for session in sessions {
+                        if !listed
+                            .iter()
+                            .any(|known| known.session_id == session.session_id)
+                        {
+                            listed.push(session);
+                        }
+                    }
+                }
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+        match first_error {
+            Some(error) if listed.is_empty() => Err(error),
+            _ => Ok(listed),
+        }
     }
 
     /// Call from a background task: sets the session's config option
@@ -422,11 +671,13 @@ impl AgentAcpHandle {
         config_id: String,
         value: String,
     ) -> Result<(), String> {
-        request(&self.ops, |reply| agent::Op::SetSessionOption {
-            session_id,
-            config_id,
-            value,
-            reply,
+        request(&self.fleet.hosting(session_id).ops, |reply| {
+            agent::Op::SetSessionOption {
+                session_id,
+                config_id,
+                value,
+                reply,
+            }
         })
         .map_err(|error| {
             error.describe(
@@ -440,8 +691,13 @@ impl AgentAcpHandle {
     /// Stops the runtime and waits for its child to end: its input is
     /// closed, and it flushes its session logs before it exits.
     pub fn stop_and_wait(&self) {
-        self.control.cancel();
-        self.control.wait_stopped();
+        let generations = self.fleet.all();
+        for generation in &generations {
+            generation.control.cancel();
+        }
+        for generation in &generations {
+            generation.control.wait_stopped();
+        }
     }
 }
 

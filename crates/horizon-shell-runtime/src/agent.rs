@@ -78,6 +78,20 @@ pub(super) enum Op {
         value: String,
         reply: crossbeam_channel::Sender<Result<(), String>>,
     },
+    /// A newer build's agent has been started: this one lets each session
+    /// rest once its turn is over and it is not in `shown`, the sessions a
+    /// pane shows, and ends once it hosts none (`_horizon/retire`).
+    Retire { shown: Vec<SessionId> },
+}
+
+/// `_horizon/retire`, as `horizon-agent-host`'s `options::RetireRequest`
+/// declares it.
+#[derive(
+    Clone, Debug, serde::Serialize, serde::Deserialize, agent_client_protocol::JsonRpcRequest,
+)]
+#[request(method = "_horizon/retire", response = serde_json::Value)]
+struct RetireRequest {
+    shown: Vec<String>,
 }
 
 /// How long a child that was asked to end (its input closed) has to flush
@@ -101,6 +115,7 @@ pub(super) fn spawn(
     mut ops: UnboundedReceiver<Op>,
     routes: Arc<AgentRoutes>,
     control: Arc<RuntimeControl>,
+    retired: Arc<std::sync::atomic::AtomicBool>,
 ) {
     std::thread::spawn(move || {
         let runtime = match tokio::runtime::Builder::new_current_thread()
@@ -148,6 +163,12 @@ pub(super) fn spawn(
                 {
                     eprintln!("the agent runtime did not end in {CHILD_EXIT:?}; killing it");
                     let _ = child.kill().await;
+                }
+                // A retired agent ends of its own once it hosts nothing; a
+                // pane still on it (none should be) is told it is gone.
+                if retired.load(std::sync::atomic::Ordering::Acquire) {
+                    routes.connection_failed("the older agent runtime ended".to_string());
+                    break;
                 }
                 match end {
                     StreamEnd::Cancelled | StreamEnd::Dropped => {
@@ -531,6 +552,17 @@ fn handle_op(
             let connection = connection.clone();
             tokio::spawn(async move {
                 let _ = reply.send(list_sessions(&connection).await);
+            });
+        }
+        Op::Retire { shown } => {
+            let shown = (shown.into_iter())
+                .map(|session| acp_session_id(session).0.to_string())
+                .collect();
+            let request = send(connection, RetireRequest { shown });
+            tokio::spawn(async move {
+                if let Err(error) = call(OP_TIMEOUT, "retire", request).await {
+                    eprintln!("the older agent runtime was not retired: {error}");
+                }
             });
         }
         Op::SetSessionOption {

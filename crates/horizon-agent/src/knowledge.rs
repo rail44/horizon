@@ -323,7 +323,7 @@ pub(crate) fn execute_write(
     }
 
     let serialized = serialize_entry(&entry);
-    match std::fs::write(&path, &serialized) {
+    match write_whole(&path, &serialized) {
         Ok(()) => Response::succeeded(KnowledgeWritten {
             id: entry.id,
             description: entry.description,
@@ -334,6 +334,23 @@ pub(crate) fn execute_write(
         }),
         Err(error) => error_output(format!("cannot write `{}`: {error}", path.display())),
     }
+}
+
+/// Writes `text` to `path` through a file beside it and a rename, so a
+/// reader -- another session, another agent process -- sees the entry as
+/// it was or as it is, never half written.
+fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+    let name = path
+        .file_name()
+        .map_or_else(Default::default, |name| name.to_os_string());
+    let mut partial = std::ffi::OsString::from(".");
+    partial.push(name);
+    partial.push(format!(".{}.partial", uuid::Uuid::new_v4()));
+    let partial = path.with_file_name(partial);
+    std::fs::write(&partial, text)?;
+    std::fs::rename(&partial, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&partial);
+    })
 }
 
 // --- tests ----------------------------------------------------------------

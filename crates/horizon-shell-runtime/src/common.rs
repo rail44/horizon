@@ -102,6 +102,11 @@ impl RuntimeControl {
         self.established.load(Ordering::Acquire)
     }
 
+    /// Whether the runtime has stopped: its loop is over.
+    pub(super) fn is_stopped(&self) -> bool {
+        *self.stopped.0.lock().unwrap()
+    }
+
     pub(super) fn wait_stopped(&self) {
         let (lock, wake) = &self.stopped;
         let mut stopped = lock.lock().unwrap();

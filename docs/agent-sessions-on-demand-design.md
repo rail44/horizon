@@ -1,6 +1,6 @@
 # Board and wiki as ACP clients, and sessions hosted on demand
 
-Status: designed; stages 1 to 5 implemented. Board item #117 holds the
+Status: designed; stages 1 to 6 implemented. Board item #117 holds the
 decisions this design follows.
 
 ## Goal
@@ -218,9 +218,13 @@ settings (#117):
   started, checked at a `session/new` and a `session/resume`; new
   sessions and resumed ones go to the new process. An older process
   keeps the sessions it hosts, and ends once none of them is shown in a
-  pane and none has a turn under way. A session shown on an older
-  process keeps that build until its pane is closed; opened again, it is
-  resumed on the newest. (Zed starts a new agent process for new
+  pane and none has a turn under way: the shell retires it with the
+  sessions a pane shows (`_horizon/retire`, again as they change), and it
+  lets each other session rest (a suspend: the thread ends, the log stays
+  resumable) once its turn is over. A session shown on an older process
+  keeps that build until its pane is closed; opened again, it is resumed
+  on the newest. (An ACP attachment does not tell the agent whether a
+  pane shows the session, so the shell says it.) (Zed starts a new agent process for new
   threads when a new version is out and leaves the old threads on the
   old one, zed-industries/zed#60814 and #66971.)
 - A session is open in the window whose process hosts it; another
@@ -279,7 +283,7 @@ Each ends with the gate clean.
 5. **The outbox and the input queue** go, with the events and commands
    only they used.
 6. **Sessions on demand**: per-session locks, no startup resume, one
-   process per session.
+   process per build of the agent.
 
 ## How a client knows a turn's final answer
 

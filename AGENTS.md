@@ -34,11 +34,13 @@ If either binary was never built (or is stale after a change on its side),
 runtime — run `cargo build --workspace` first (and again after touching
 `crates/horizon-agent`, `crates/horizon-agent-host` or
 `crates/horizon-agent-acp`, or
-`crates/horizon-terminal-core`/`crates/horizon-terminald`). The agent's
-child is started again whenever it ends, from the binary as it is then,
-and the panes it had open are attached to their sessions again with
-`session/resume`: to have a rebuilt agent used, end the child (`pkill -f
-horizon-agent-acp`), or restart Horizon. For the terminals, `Reload
+`crates/horizon-terminal-core`/`crates/horizon-terminald`). A rebuilt
+agent is used without a restart: a new agent session, or one opened
+again, finds the binary changed and starts on a process of the new
+build, while sessions shown on the older process stay there until their
+panes close (`docs/agent-sessions-on-demand-design.md`). The agent's
+child is also started again whenever it ends, and the panes it had open
+are attached to their sessions again with `session/resume`. For the terminals, `Reload
 Terminal Runtime` from the command palette has the terminal daemon hand
 its terminals to the rebuilt binary (`docs/terminald-handover-design.md`):
 the sessions, and whatever runs in them, go on. A terminal daemon built

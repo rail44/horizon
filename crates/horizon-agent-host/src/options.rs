@@ -24,15 +24,21 @@ pub const TOOLS_ALL: &str = "all";
 pub const TOOLS_READ_ONLY: &str = "read-only";
 
 /// `_horizon/retire`: the client has started a newer build of this agent,
-/// which takes the new sessions and the resumed ones; this process lets
-/// its sessions rest as they can and ends once it hosts none
-/// (`session::retire`). Answered with `null` at once. The shell runtime's
-/// `agent.rs` sends it.
+/// which takes the new sessions and the resumed ones. This process lets
+/// each session rest once its turn is over and no pane shows it -- `shown`
+/// names those a pane shows, which an ACP attachment does not tell -- and
+/// ends once it hosts none (`session::retire`). Sent again as `shown`
+/// changes; answered with `null` at once. The shell runtime's `agent.rs`
+/// sends it.
 #[derive(
     Clone, Debug, serde::Serialize, serde::Deserialize, agent_client_protocol::JsonRpcRequest,
 )]
 #[request(method = "_horizon/retire", response = serde_json::Value)]
-pub struct RetireRequest {}
+pub struct RetireRequest {
+    /// The session ids a pane shows.
+    #[serde(default)]
+    pub shown: Vec<String>,
+}
 
 /// `optionId` of the approving choice on every `session/request_permission`.
 pub const PERMISSION_OPTION_APPROVE: &str = "approve";

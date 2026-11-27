@@ -40,13 +40,12 @@ struct Subscriber {
 pub(super) type Streams = std::sync::Mutex<HashMap<SessionId, SessionStream>>;
 
 impl SessionStream {
-    /// Nobody is attached and nothing is under way: the session can rest
-    /// (`super::retire`).
+    /// Nothing is under way: no turn, no child task, no child's approval.
+    /// A retired process lets such a session rest (`super::retire`); the
+    /// client retires it only once no pane is on it, which an ACP
+    /// connection's attachment does not tell.
     pub(super) fn can_rest(&self) -> bool {
-        self.subscriber.is_none()
-            && !self.busy
-            && self.tasks.is_empty()
-            && self.task_approvals.is_empty()
+        !self.busy && self.tasks.is_empty() && self.task_approvals.is_empty()
     }
 
     pub(super) fn publish(&mut self, event: AgentWireEvent) {
