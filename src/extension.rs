@@ -159,6 +159,9 @@ pub struct ExtensionCommand {
     pub title: &'static str,
     pub description: &'static str,
     pub destructive: bool,
+    /// The types of its parameters: one that takes any is not the
+    /// palette's to carry out.
+    pub parameters: Vec<Type>,
 }
 
 /// A package loaded: its component compiled, matched with its manifest.
@@ -243,8 +246,8 @@ struct Shape {
     /// The commands its `pane-commands` interface exports, in the order
     /// they were read.
     pane_commands: Vec<String>,
-    /// Those of its `commands` interface.
-    commands: Vec<String>,
+    /// Those of its `commands` interface, with their parameters' types.
+    commands: Vec<(String, Vec<Type>)>,
     /// The functions of its `calls` interface, with their parameters'
     /// types.
     calls: Vec<(String, Vec<Type>)>,
@@ -315,19 +318,23 @@ fn shape_of(compiled: &Compiled, provides: bool) -> Result<Shape, String> {
         Ok(taken)
     };
     // The commands an interface exports.
-    let commands_of = |instance: &wasmtime::component::types::ComponentInstance| {
+    // (A pane's take none: the palette carries them out. An extension's
+    // own may take some, given as WAVE text by whoever asks for one.)
+    let commands_of = |instance: &wasmtime::component::types::ComponentInstance,
+                       parameters: bool| {
         let mut commands = Vec::new();
         for (command, item) in instance.exports(engine) {
             let ComponentItem::ComponentFunc(function) = item.ty else {
                 continue;
             };
-            if function.params().next().is_some() {
+            let taken: Vec<Type> = function.params().map(|(_, ty)| ty).collect();
+            if !parameters && !taken.is_empty() {
                 return Err(format!(
-                    "the command `{command}` takes parameters, which an extension's commands \
-                     cannot yet"
+                    "the pane's command `{command}` takes parameters, which the palette cannot \
+                     give"
                 ));
             }
-            commands.push(command.to_string());
+            commands.push((command.to_string(), taken));
         }
         Ok(commands)
     };
@@ -353,10 +360,12 @@ fn shape_of(compiled: &Compiled, provides: bool) -> Result<Shape, String> {
                 }
             }
             ("pane-commands", ComponentItem::ComponentInstance(instance)) => {
-                shape.pane_commands = commands_of(&instance)?;
+                shape.pane_commands = (commands_of(&instance, false)?.into_iter())
+                    .map(|(name, _)| name)
+                    .collect();
             }
             ("commands", ComponentItem::ComponentInstance(instance)) => {
-                shape.commands = commands_of(&instance)?;
+                shape.commands = commands_of(&instance, true)?;
             }
             ("calls", ComponentItem::ComponentInstance(instance)) => {
                 for (call, item) in instance.exports(engine) {
@@ -451,7 +460,7 @@ impl Extension {
             pane,
             state,
             pane_commands,
-            commands,
+            commands: commands_taking,
             calls,
             mut creates,
             opener,
@@ -485,7 +494,11 @@ impl Extension {
             _ => {}
         }
         match_commands(&pane_commands, &manifest.pane.commands)?;
-        match_commands(&commands, &manifest.commands)?;
+        let named: Vec<String> = commands_taking
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect();
+        match_commands(&named, &manifest.commands)?;
         // (What the manifest says of how `create`'s file is asked for.)
         for parameter in creates.iter_mut().flatten() {
             if let Parameter::File { name, types } = parameter {
@@ -500,6 +513,10 @@ impl Extension {
         let listed = |commands: BTreeMap<String, ManifestCommand>| {
             (commands.into_iter())
                 .map(|(name, command)| ExtensionCommand {
+                    parameters: (commands_taking.iter())
+                        .find(|(taking, _)| *taking == name)
+                        .map(|(_, parameters)| parameters.clone())
+                        .unwrap_or_default(),
                     name: kept(name),
                     title: kept(command.title),
                     description: kept(command.description),
@@ -721,25 +738,36 @@ impl Extension {
 }
 
 impl Extension {
-    /// Carries out the extension's own command `name` in an instance made
-    /// for it, which is what comes back: it is the command's, and what
-    /// the command put over the workspace goes with it.
+    /// Whether `args`, WAVE text, are what its own command `name` takes.
+    pub fn check_command(&self, name: &str, args: &[String]) -> Result<(), String> {
+        let command = (self.commands.iter())
+            .find(|command| command.name == name)
+            .ok_or_else(|| format!("`{}` has no command `{name}`", self.name))?;
+        given(name, &command.parameters, args).map(drop)
+    }
+
+    /// Carries out the extension's own command `name`, given each
+    /// parameter as WAVE text, in an instance made for it, which is what
+    /// comes back: it is the command's, and what the command put over the
+    /// workspace goes with it.
     pub fn run_command(
         self: &Arc<Self>,
         name: &str,
+        args: &[String],
         asks: Asks,
         wake: Wake,
         failed: RwSignal<Option<String>>,
     ) -> Result<Running, String> {
-        if !self.commands.iter().any(|command| command.name == name) {
-            return Err(format!("`{}` has no command `{name}`", self.name));
-        }
+        let command = (self.commands.iter())
+            .find(|command| command.name == name)
+            .ok_or_else(|| format!("`{}` has no command `{name}`", self.name))?;
+        let given = given(name, &command.parameters, args)?;
         let running = self.instantiate(asks, wake, failed)?;
         let named = name.to_string();
         let ran = running.loaded.call(|plugin, accessor| {
             Box::pin(async move {
                 let command = function(plugin, accessor, Some("commands"), &named)?;
-                command.call_concurrent(accessor, &[], &mut []).await
+                command.call_concurrent(accessor, &given, &mut []).await
             })
         });
         match ran {
@@ -767,18 +795,7 @@ impl Extension {
         let (_, parameters) = (self.calls.iter())
             .find(|(call, _)| call == name)
             .ok_or_else(|| format!("`{}` has no call `{name}`", self.name))?;
-        if parameters.len() != args.len() {
-            return Err(format!(
-                "`{name}` takes {} arguments, given {}",
-                parameters.len(),
-                args.len()
-            ));
-        }
-        let given = (parameters.iter().zip(args))
-            .map(|(ty, text)| {
-                Val::from_wave(ty, text).map_err(|error| format!("`{name}`'s {text:?}: {error}"))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let given = given(name, parameters, args)?;
         let running = self.instantiate(asks, wake, failed)?;
         let named = name.to_string();
         let ran = running.loaded.call(|plugin, accessor| {
@@ -963,6 +980,22 @@ impl Running {
     pub fn stopped(&self) -> bool {
         self.loaded.gone()
     }
+}
+
+/// `args`, WAVE text, as the values of `name`'s `parameters`.
+fn given(name: &str, parameters: &[Type], args: &[String]) -> Result<Vec<Val>, String> {
+    if parameters.len() != args.len() {
+        return Err(format!(
+            "`{name}` takes {} arguments, given {}",
+            parameters.len(),
+            args.len()
+        ));
+    }
+    (parameters.iter().zip(args))
+        .map(|(ty, text)| {
+            Val::from_wave(ty, text).map_err(|error| format!("`{name}`'s {text:?}: {error}"))
+        })
+        .collect()
 }
 
 /// The function `name` the plugin exports, inside the interface `within`

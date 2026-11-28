@@ -178,6 +178,12 @@ fn over() -> El {
 
 /// Puts a view over the workspace, which `c` takes away; let go of, it is
 /// counted.
+/// Puts `words` over the workspace; Escape takes them away.
+pub fn show_words_over(words: &str) {
+    let words = words.to_string();
+    horizon_ui::guest::modal(move |_| el("div").attr("tabindex", "0").text(&words).focus());
+}
+
 pub fn show_over() {
     let taken = TAKEN.get();
     horizon_ui::guest::modal(move |close| {

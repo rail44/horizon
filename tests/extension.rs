@@ -1351,3 +1351,30 @@ fn the_workspace_keeps_a_session_an_extension_hosts() {
     opened.shell.execute(CommandId::CloseActiveTab);
     opened.until("the provider let go of", || opened.shell.providing() == 0);
 }
+
+/// An extension's own command that takes arguments, asked for by name
+/// with them.
+#[test]
+fn an_extensions_command_is_given_its_arguments() {
+    let opened = open_with(Opening {
+        extensions: vec![fixture()],
+        ..Opening::default()
+    });
+    let run = |arguments: serde_json::Value| {
+        opened.ask(
+            "plugin-command",
+            serde_json::json!({
+                "extension": "fixture", "name": "show-words-over", "arguments": arguments,
+            }),
+        )
+    };
+    let answer = run(serde_json::json!([r#""ab""#, "2"]));
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.until("the words over the workspace", || {
+        opened.text().contains("abab")
+    });
+
+    // Arguments that are not its parameters' are refused.
+    let answer = run(serde_json::json!([r#""ab""#]));
+    std::assert_matches!(answer, EnvelopeBody::Error { .. }, "{answer:?}");
+}

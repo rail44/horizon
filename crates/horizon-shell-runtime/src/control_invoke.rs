@@ -24,6 +24,13 @@ pub enum Command {
     },
     /// The command named, of the plugin the cursor's pane shows.
     PluginCommand(String),
+    /// The command named of the extension named, given its arguments as
+    /// WAVE text: one the palette does not list may take some.
+    ExtensionCommand {
+        extension: String,
+        name: String,
+        arguments: Vec<String>,
+    },
     Attach {
         session_id: SessionId,
         activate: bool,
@@ -80,7 +87,23 @@ pub fn parse(invoke: &Invoke) -> Result<Command, String> {
             issuer: optional_plain_session_id_arg(args, "issuer")?,
             activate: activate_arg(args)?,
         },
-        "plugin-command" => Command::PluginCommand(required_string_arg(args, "name")?),
+        "plugin-command" => match args.get("extension").and_then(|named| named.as_str()) {
+            Some(extension) => Command::ExtensionCommand {
+                extension: extension.to_string(),
+                name: required_string_arg(args, "name")?,
+                arguments: match args.get("arguments") {
+                    None => Vec::new(),
+                    Some(given) => (given.as_array())
+                        .and_then(|given| {
+                            (given.iter())
+                                .map(|argument| argument.as_str().map(str::to_string))
+                                .collect::<Option<Vec<_>>>()
+                        })
+                        .ok_or("`arguments` is a list of strings")?,
+                },
+            },
+            None => Command::PluginCommand(required_string_arg(args, "name")?),
+        },
         "attach" => Command::Attach {
             session_id: session_id_arg(args, "session_id")?,
             activate: activate_arg(args)?,

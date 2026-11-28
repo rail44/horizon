@@ -47,6 +47,14 @@ mod fixture {
     #[command(title = "Do Nothing", description = "Carry out nothing.")]
     pub fn do_nothing() {}
 
+    #[command(
+        title = "Show Words Over",
+        description = "Put the words it is given over the workspace."
+    )]
+    pub fn show_words_over(words: String, times: u32) {
+        crate::views::show_words_over(&words.repeat(times as usize));
+    }
+
     pub mod pane {
         use std::cell::RefCell;
 

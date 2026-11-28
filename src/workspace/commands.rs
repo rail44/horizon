@@ -93,16 +93,19 @@ impl Shell {
             by: By::Shell(entry.spec.id),
         });
         let extensions = plugins::extensions();
+        // (One that takes arguments is asked for with them, not listed.)
         let of_extensions = extensions.iter().flat_map(|extension| {
-            extension.commands.iter().map(|command| Listed {
-                name: command.name,
-                title: command.title,
-                description: command.description,
-                category: None,
-                destructive: command.destructive,
-                enabled: true,
-                by: By::Extension(extension.name),
-            })
+            (extension.commands.iter())
+                .filter(|command| command.parameters.is_empty())
+                .map(|command| Listed {
+                    name: command.name,
+                    title: command.title,
+                    description: command.description,
+                    category: None,
+                    destructive: command.destructive,
+                    enabled: true,
+                    by: By::Extension(extension.name),
+                })
         });
         of_pane.chain(own).chain(of_extensions).collect()
     }
@@ -141,9 +144,19 @@ impl Shell {
     /// The instance is kept for as long as it has a view over the
     /// workspace ([`Shell::let_go_of_commanded`]).
     fn run_extension_command(&self, extension: &Arc<Extension>, command: &'static str) {
+        self.run_extension_command_with(extension, command, Vec::new());
+    }
+
+    /// [`Shell::run_extension_command`], given its arguments as WAVE text.
+    pub(super) fn run_extension_command_with(
+        &self,
+        extension: &Arc<Extension>,
+        command: &'static str,
+        args: Vec<String>,
+    ) {
         let extension = extension.clone();
         self.run_for_extension(command, move |asks, wake, failed| {
-            extension.run_command(command, asks, wake, failed)
+            extension.run_command(command, &args, asks, wake, failed)
         });
     }
 

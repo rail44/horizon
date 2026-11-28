@@ -213,6 +213,21 @@ impl Shell {
                      cursor's pane shows"
                 )),
             },
+            Command::ExtensionCommand {
+                extension,
+                name,
+                arguments,
+            } => {
+                let found = (plugins::extension(&extension))
+                    .ok_or_else(|| format!("no extension `{extension}`"))?;
+                let command = (found.commands.iter())
+                    .find(|command| command.name == name)
+                    .map(|command| command.name)
+                    .ok_or_else(|| format!("`{extension}` has no command `{name}`"))?;
+                found.check_command(command, &arguments)?;
+                self.run_extension_command_with(&found, command, arguments);
+                done
+            }
             Command::Approve {
                 session_id,
                 identity,
