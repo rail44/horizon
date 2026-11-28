@@ -119,6 +119,15 @@ mod fixture_provider {
     impl hosted_sessions::Guest for HorizonPlugin {
         type Session = Hosted;
 
+        async fn start(
+            start: hosted_sessions::SessionStart,
+        ) -> Result<hosted_sessions::Session, String> {
+            Ok(hosted_sessions::Session::new(Hosted(format!(
+                "started-in-{}",
+                start.directory
+            ))))
+        }
+
         async fn resume(id: String) -> Result<hosted_sessions::Session, String> {
             Ok(hosted_sessions::Session::new(Hosted(id)))
         }

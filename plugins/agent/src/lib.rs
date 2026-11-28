@@ -6,13 +6,16 @@
 #![cfg(target_family = "wasm")]
 
 mod client;
+mod picker;
 mod rpc;
+mod shown;
+mod view;
 mod wait;
 
 #[horizon_ui::plugin(
     name = "agent",
     title = "Agent",
-    uses = ["agent-program"],
+    uses = ["agent-program", "modal", "horizon-ext:agent/sessions"],
     provides = ["sessions", "horizon:ui/hosted-sessions"]
 )]
 mod agent {
@@ -152,12 +155,105 @@ mod agent {
     impl hosted_sessions::Guest for HorizonPlugin {
         type Session = Kept;
 
+        async fn start(
+            start: hosted_sessions::SessionStart,
+        ) -> Result<hosted_sessions::Session, String> {
+            let session = client::start(client::Start {
+                directory: start.directory,
+                instructions: start.instructions,
+                read_only_tools: false,
+            })
+            .await?;
+            Ok(hosted_sessions::Session::new(Kept {
+                session: Holding::new(session),
+                read: Cell::new(0),
+            }))
+        }
+
         async fn resume(id: String) -> Result<hosted_sessions::Session, String> {
             let session = client::resume(&id).await?;
             Ok(hosted_sessions::Session::new(Kept {
                 session: Holding::new(session),
                 read: Cell::new(0),
             }))
+        }
+    }
+
+    /// The view of an agent session: the workspace's pane of it.
+    pub mod pane {
+        use std::cell::RefCell;
+
+        use horizon_session_model::agent_model::actionable_pending_approval_identities_in;
+
+        use crate::shown::SHOWING;
+
+        /// What a pane keeps: the session it shows, by the agent's name.
+        pub struct State {
+            pub session: String,
+        }
+
+        thread_local! {
+            static SHOWN: RefCell<String> = const { RefCell::new(String::new()) };
+        }
+
+        pub fn mount(state: Option<State>) -> u64 {
+            let session = state.map(|state| state.session).unwrap_or_default();
+            SHOWN.with_borrow_mut(|shown| *shown = session.clone());
+            let mounted = horizon_ui::guest::mount(|| Some(crate::shown::live(session).0));
+            mounted.unwrap_or_default()
+        }
+
+        pub fn state() -> State {
+            State {
+                session: SHOWN.with_borrow(Clone::clone),
+            }
+        }
+
+        /// The oldest approval the session waits on, and the session.
+        fn oldest(answer: impl FnOnce(&crate::agent::horizon_ext::agent::sessions::Session, &str)) {
+            SHOWING.with_borrow(|showing| {
+                let Some(showing) = showing else {
+                    return;
+                };
+                let pending = {
+                    let model = showing.model.borrow();
+                    actionable_pending_approval_identities_in(&model.frame.items)
+                };
+                let held = showing.session.borrow();
+                if let (Some(session), Some(identity)) = (held.as_ref(), pending.first()) {
+                    answer(session, &identity.occurrence_id);
+                }
+            });
+        }
+
+        #[command(title = "Approve", description = "Allow what the agent waits to do.")]
+        pub fn approve() {
+            oldest(|session, identity| session.approve(identity));
+        }
+
+        #[command(title = "Deny", description = "Refuse what the agent waits to do.")]
+        pub fn deny() {
+            oldest(|session, identity| session.deny(identity, None));
+        }
+
+        #[command(title = "Stop the Turn", description = "Stop what the agent is doing.")]
+        pub fn cancel() {
+            SHOWING.with_borrow(|showing| {
+                let held = showing.as_ref().map(|showing| showing.session.clone());
+                if let Some(held) = held
+                    && let Some(session) = held.borrow().as_ref()
+                {
+                    session.cancel();
+                }
+            });
+        }
+
+        #[command(
+            title = "Switch Model",
+            description = "Choose the model, or the effort, the session goes on with."
+        )]
+        pub fn switch_model() {
+            crate::picker::open();
         }
     }
 }

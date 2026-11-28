@@ -78,6 +78,23 @@ impl Summary {
     }
 }
 
+/// The session a `start` or a `resume` gave, by the number it is held
+/// under.
+fn held_of(answer: Answer) -> Result<u32, String> {
+    match answer.as_deref() {
+        Ok([Carried::Result(Ok(Some(held)))]) => match **held {
+            Carried::Held { id, .. } => Ok(id),
+            _ => Err("no session was given".to_string()),
+        },
+        Ok([Carried::Result(Err(Some(error)))]) => match &**error {
+            Carried::String(error) => Err(error.clone()),
+            other => Err(format!("{other:?}")),
+        },
+        Ok(_) => Err("no session was given".to_string()),
+        Err(error) => Err(error.clone()),
+    }
+}
+
 /// The extension's session held under `held`, lent to a call.
 fn lent(held: u32) -> Carried {
     Carried::Held {
@@ -129,16 +146,7 @@ impl Shell {
     pub fn keep_hosted(&self, extension: &'static str, session: SessionId) {
         let id = Carried::String(session.as_uuid().to_string());
         self.after_hosting(extension, "resume", vec![id], move |shell, answer| {
-            let held = match answer.as_deref() {
-                Ok([Carried::Result(Ok(Some(held)))]) => match **held {
-                    Carried::Held { id, .. } => Ok(id),
-                    _ => Err("`resume` gave no session".to_string()),
-                },
-                Ok([Carried::Result(Err(Some(error)))]) => Err(format!("{error:?}")),
-                Ok(_) => Err("`resume` gave no session".to_string()),
-                Err(error) => Err(error.clone()),
-            };
-            let held = match held {
+            let held = match held_of(answer) {
                 Ok(held) => held,
                 Err(error) => {
                     eprintln!(
@@ -161,6 +169,62 @@ impl Shell {
                 shell.release_held(replaced.extension, replaced.held);
             }
             shell.read_summary(session);
+        });
+    }
+
+    /// Starts a session `extension` hosts for the workspace's `was`, in
+    /// `directory`; once it has its id the workspace keeps it under that
+    /// (`Shell::rename_agent_session`), or hears it did not start.
+    pub fn start_hosted(
+        &self,
+        extension: &'static str,
+        was: SessionId,
+        directory: String,
+        instructions: Option<String>,
+    ) {
+        let start = Carried::Record(vec![
+            ("directory".to_string(), Carried::String(directory)),
+            (
+                "instructions".to_string(),
+                Carried::Option(instructions.map(|text| Box::new(Carried::String(text)))),
+            ),
+        ]);
+        self.after_hosting(extension, "start", vec![start], move |shell, answer| {
+            let held = match held_of(answer) {
+                Ok(held) => held,
+                Err(error) => return shell.agent_session_unnamed(was, &error),
+            };
+            shell.after_hosting(
+                extension,
+                "[method]session.id",
+                vec![lent(held)],
+                move |shell, answer| {
+                    let named = match answer.as_deref() {
+                        Ok([Carried::String(id)]) => (uuid::Uuid::parse_str(id).ok())
+                            .map(SessionId::from_uuid)
+                            .ok_or_else(|| format!("{id:?} is not a session id")),
+                        Ok(_) => Err("the session gave no id".to_string()),
+                        Err(error) => Err(error.clone()),
+                    };
+                    let is = match named {
+                        Ok(is) => is,
+                        Err(error) => {
+                            shell.release_held(extension, held);
+                            return shell.agent_session_unnamed(was, &error);
+                        }
+                    };
+                    shell.kept().hosted.borrow_mut().insert(
+                        is,
+                        Hosted {
+                            extension,
+                            held,
+                            watching: None,
+                        },
+                    );
+                    shell.rename_agent_session(was, is);
+                    shell.read_summary(is);
+                },
+            );
         });
     }
 

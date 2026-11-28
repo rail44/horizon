@@ -515,6 +515,16 @@ interface hosted-sessions {
         terminate: func();
     }
 
+    /// How a new session is to start.
+    record session-start {
+        /// The directory it works in.
+        directory: string,
+        /// Text added to its instructions.
+        instructions: option<string>,
+    }
+
+    /// A new session, once it has its id.
+    start: async func(start: session-start) -> result<session, string>;
     /// The session of `id`, from where it rests or runs.
     resume: async func(id: string) -> result<session, string>;
 }

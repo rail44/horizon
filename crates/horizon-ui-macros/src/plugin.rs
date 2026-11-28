@@ -669,10 +669,7 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
             ));
         };
         text.push_str(&format!("\n    import {used};\n"));
-        let directory = format!("{crate_directory}/../{provider}/wit");
-        if !wit.contains(&directory) {
-            wit.push(directory);
-        }
+        wit.push(format!("{crate_directory}/../{provider}/wit"));
     }
     // (One named whole is the SDK's, such as `horizon:ui/hosted-sessions`.)
     for provided in &about.provides {
@@ -688,6 +685,14 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
     {
         wit.push(format!("{crate_directory}/wit"));
     }
+    // (A plugin that uses what it provides names its own directory twice.)
+    let mut read = Vec::new();
+    wit.retain(|directory| {
+        let same = std::fs::canonicalize(directory).unwrap_or_else(|_| directory.into());
+        let new = !read.contains(&same);
+        read.push(same);
+        new
+    });
     if let Some(pane) = &pane {
         text.push_str(&pane.interface);
         text.push_str(&pane.commands.interface("pane-commands"));

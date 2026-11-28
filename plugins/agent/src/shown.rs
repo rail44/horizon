@@ -1,0 +1,156 @@
+//! A pane's session: held through this extension's own interface
+//! (`horizon-ext:agent/sessions`, another instance of this extension being
+//! its client), what it sends folded, and the view (`view.rs`) given what
+//! the fold adapts to. What the view asks goes to the session.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use agent_client_protocol_schema::v2;
+use horizon_session_model::agent_model::{
+    AgentEvent, AgentModel, Permission, PermissionDecision, ToolCallIdentity,
+};
+use horizon_session_model::agent_view::adapter::{SettledUnits, adapt, unix_epoch_ms};
+use horizon_ui::El;
+use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::traits::Set;
+use serde_json::Value;
+
+use crate::agent::horizon_ext::agent::sessions;
+use crate::view::{Agent, Asked, view};
+
+/// The session a pane shows, once it is held.
+pub struct Showing {
+    pub session: Rc<RefCell<Option<Rc<sessions::Session>>>>,
+    pub model: Rc<RefCell<AgentModel>>,
+}
+
+thread_local! {
+    /// The session this instance's pane shows.
+    pub static SHOWING: RefCell<Option<Showing>> = const { RefCell::new(None) };
+}
+
+/// An event of the fold from one message of the session's log.
+fn event_of(message: &str, own: &v2::SessionId) -> Option<AgentEvent> {
+    let message: Value = serde_json::from_str(message).ok()?;
+    let params = message.get("params").cloned().unwrap_or(Value::Null);
+    match message.get("method")?.as_str()? {
+        "session/update" => {
+            let update = serde_json::from_value(params.get("update")?.clone()).ok()?;
+            Some(AgentEvent::Update(Box::new(update)))
+        }
+        "session/request_permission" => {
+            let request: v2::RequestPermissionRequest = serde_json::from_value(params).ok()?;
+            let permission = Permission::from_request(&request, own)?;
+            Some(AgentEvent::PermissionRequested(
+                permission,
+                Box::new(request),
+            ))
+        }
+        "horizon/permission-resolved" => {
+            let occurrence_id = params.get("toolCallId")?.as_str()?.to_string();
+            let decision = match params.get("decision")?.as_str()? {
+                "approved" => PermissionDecision::Approved,
+                "denied" => PermissionDecision::Denied,
+                _ => PermissionDecision::Cancelled,
+            };
+            Some(AgentEvent::PermissionResolved {
+                identity: ToolCallIdentity { occurrence_id },
+                decision,
+            })
+        }
+        "horizon/ended" => Some(AgentEvent::Ended),
+        _ => None,
+    }
+}
+
+/// The view of the session the agent names `id`, following it once it is
+/// held.
+pub fn live(id: String) -> (El, Agent) {
+    let session: Rc<RefCell<Option<Rc<sessions::Session>>>> = Rc::default();
+    let approvals: Rc<RefCell<Vec<(String, ToolCallIdentity)>>> = Rc::default();
+    let model: Rc<RefCell<AgentModel>> = Rc::default();
+    let shown = RwSignal::new_local(None);
+    let (asking, known) = (session.clone(), approvals.clone());
+    let (root, agent) = view(shown.into(), move |asked| {
+        let held = asking.borrow();
+        let Some(session) = held.as_ref() else {
+            return;
+        };
+        let identity = |id: &str| {
+            (known.borrow().iter())
+                .find(|(known, _)| known == id)
+                .map(|(_, identity)| identity.occurrence_id.clone())
+        };
+        match asked {
+            Asked::Send(text) => session.prompt(&text),
+            Asked::Approve(id) => {
+                if let Some(identity) = identity(&id) {
+                    session.approve(&identity);
+                }
+            }
+            Asked::Deny(id) => {
+                if let Some(identity) = identity(&id) {
+                    session.deny(&identity, None);
+                }
+            }
+            Asked::Stop => session.cancel(),
+            Asked::SwitchModel => crate::picker::open(),
+        }
+    });
+    SHOWING.with_borrow_mut(|showing| {
+        *showing = Some(Showing {
+            session: session.clone(),
+            model: model.clone(),
+        })
+    });
+    horizon_ui::guest::spawn(async move {
+        let held =
+            match sessions::resume(id.clone()).await {
+                Ok(held) => held,
+                Err(error) => {
+                    let notice = v2::Notice::new(v2::NoticeSeverity::Error, error);
+                    model.borrow_mut().apply(AgentEvent::Update(Box::new(
+                        v2::SessionUpdate::Notice(notice),
+                    )));
+                    let adapted = adapt(
+                        &model.borrow(),
+                        true,
+                        unix_epoch_ms(),
+                        &mut SettledUnits::default(),
+                    );
+                    shown.set(Some(adapted.transcript));
+                    horizon_ui::relayout();
+                    return;
+                }
+            };
+        let own = v2::SessionId::new(id.clone());
+        *session.borrow_mut() = Some(Rc::new(held));
+        let mut settled = SettledUnits::default();
+        loop {
+            let held = session.borrow().clone();
+            let Some(held) = held else {
+                return;
+            };
+            let messages = held.messages();
+            if !messages.is_empty() {
+                let mut folded = model.borrow_mut();
+                for message in &messages {
+                    if let Some(event) = event_of(message, &own) {
+                        folded.apply(event);
+                    }
+                }
+                let adapted = adapt(&folded, false, unix_epoch_ms(), &mut settled);
+                drop(folded);
+                let mut pending: Vec<(String, ToolCallIdentity)> =
+                    adapted.approvals.into_iter().collect();
+                pending.sort_by(|a, b| a.0.cmp(&b.0));
+                *approvals.borrow_mut() = pending;
+                shown.set(Some(adapted.transcript));
+                horizon_ui::relayout();
+            }
+            held.changed().await;
+        }
+    });
+    (root, agent)
+}

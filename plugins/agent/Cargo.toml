@@ -12,6 +12,8 @@ crate-type = ["cdylib"]
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 horizon-ui = { path = "../../crates/horizon-ui" }
+horizon-components = { path = "../../crates/horizon-components" }
+keyboard-types = "0.8"
 # The fold of what the agent sends, and the pane's view model of it.
 horizon-session-model = { path = "../../crates/horizon-session-model" }
 # ACP's types, the same as the session model's.
