@@ -714,7 +714,7 @@ mod tests {
         workspace.activate_pane(first);
         workspace.split_session_with_new_session(
             workspace.active_session_id().expect("session"),
-            crate::SessionKind::Agent,
+            crate::SessionKind::Hosted("agent"),
             SplitAxis::Vertical,
             true,
         );

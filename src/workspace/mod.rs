@@ -679,9 +679,9 @@ impl Shell {
                     shown_plugin = Some(plugin);
                     root
                 }
-                Some((SessionKind::Agent, session_id)) => {
+                Some((kind @ SessionKind::Hosted(_), session_id)) => {
                     let begins = kept.starting.borrow_mut().remove(&session_id);
-                    match self.hosted_pane(id, session_id, begins) {
+                    match self.hosted_pane(id, kind, session_id, begins) {
                         Some((root, plugin)) => {
                             shown_plugin = Some(plugin);
                             root

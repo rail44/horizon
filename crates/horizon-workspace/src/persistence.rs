@@ -7,7 +7,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::SessionId;
-use crate::types::{AgentStatus, BlockedOn, Doing, ProgramState, ProgramStatus};
+use crate::types::{Attention, BlockedOn, Doing, HostedActivity, ProgramState, ProgramStatus};
 use crate::types::{
     LayoutChild, LayoutNode, Pane, PaneId, PluginPane, SessionKind, SplitAxis, Tab, TabGroup,
     TabGroupId, TabId, Workspace, WorkspaceSession,
@@ -79,7 +79,10 @@ struct WorkspaceState {
     /// The tab group that last had focus.
     last_group: Option<TabGroupId>,
     next_terminal_display_number: usize,
-    next_agent_display_number: usize,
+    /// (Kept as `next_agent_display_number` before hosted sessions were
+    /// of any extension's.)
+    #[serde(alias = "next_agent_display_number")]
+    next_hosted_display_number: usize,
     root: LayoutState,
     sessions: Vec<SessionState>,
 }
@@ -163,12 +166,31 @@ struct SessionState {
     title: String,
     /// `WorkspaceSession::looked_at`. Left out where there is none, and
     /// read as none where a word in it is not one this build knows.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_if_known"
+    )]
     looked_at: Option<DoingState>,
     /// `WorkspaceSession::last_known`, left out and read as `looked_at`
     /// is.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_if_known"
+    )]
     last_known: Option<SinceState>,
+}
+
+/// What was kept, read as none where it is in a shape this build does not
+/// know (a kind of activity it no longer has).
+fn read_if_known<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let kept = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(kept.and_then(|kept| serde_json::from_value(kept).ok()))
 }
 
 /// What a session was doing, and since when.
@@ -195,8 +217,16 @@ enum DoingState {
         #[serde(default, skip_serializing)]
         message: Option<String>,
     },
-    Agent {
-        status: String,
+    Hosted {
+        state: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attention: Option<String>,
+        #[serde(default)]
+        working: bool,
+        #[serde(default)]
+        present: bool,
+        #[serde(default)]
+        finished: bool,
     },
 }
 
@@ -209,8 +239,14 @@ impl From<&Doing> for DoingState {
                 app: program.app.clone(),
                 message: None,
             },
-            Doing::Agent(status) => Self::Agent {
-                status: status.label().to_string(),
+            Doing::Hosted(hosted) => Self::Hosted {
+                state: hosted.state.clone(),
+                attention: hosted
+                    .attention
+                    .map(|attention| attention.label().to_string()),
+                working: hosted.working,
+                present: hosted.present,
+                finished: hosted.finished,
             },
         }
     }
@@ -232,18 +268,30 @@ impl DoingState {
                 },
                 app,
             }),
-            Self::Agent { status } => Doing::Agent(AgentStatus::from_label(&status)?),
+            Self::Hosted {
+                state,
+                attention,
+                working,
+                present,
+                finished,
+            } => Doing::Hosted(HostedActivity {
+                state,
+                attention: match attention {
+                    Some(attention) => Some(Attention::from_label(&attention)?),
+                    None => None,
+                },
+                working,
+                present,
+                finished,
+            }),
         })
     }
 }
 
-/// A session's persisted kind.
-#[derive(Clone, Copy, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum SessionKindState {
-    Terminal,
-    Agent,
-}
+/// A session's persisted kind: its label (`SessionKind::label`).
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(transparent)]
+struct SessionKindState(String);
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -397,7 +445,7 @@ impl WorkspaceState {
             focus: workspace.focus,
             last_group: workspace.last_group,
             next_terminal_display_number: workspace.next_terminal_display_number,
-            next_agent_display_number: workspace.next_agent_display_number,
+            next_hosted_display_number: workspace.next_hosted_display_number,
             root,
             sessions: workspace
                 .sessions
@@ -430,7 +478,7 @@ impl WorkspaceState {
                 .into_iter()
                 .map(|session| WorkspaceSession {
                     id: session.id,
-                    kind: SessionKind::from(session.kind),
+                    kind: SessionKind::from(session.kind.clone()),
                     display_number: session.display_number,
                     title: session.title,
                     // Not persisted (see `WorkspaceSession::directory`'s
@@ -450,7 +498,7 @@ impl WorkspaceState {
                 })
                 .collect(),
             next_terminal_display_number: self.next_terminal_display_number,
-            next_agent_display_number: self.next_agent_display_number,
+            next_hosted_display_number: self.next_hosted_display_number,
             workspace_mode: Default::default(),
         }
     }
@@ -624,19 +672,13 @@ struct Found<'a> {
 
 impl From<SessionKind> for SessionKindState {
     fn from(kind: SessionKind) -> Self {
-        match kind {
-            SessionKind::Terminal => Self::Terminal,
-            SessionKind::Agent => Self::Agent,
-        }
+        Self(kind.label().to_string())
     }
 }
 
 impl From<SessionKindState> for SessionKind {
     fn from(kind: SessionKindState) -> Self {
-        match kind {
-            SessionKindState::Terminal => Self::Terminal,
-            SessionKindState::Agent => Self::Agent,
-        }
+        Self::from_label(&kind.0)
     }
 }
 
@@ -698,7 +740,7 @@ mod tests {
         let mut workspace = Workspace::mvp();
         let terminal = workspace.active_session_id().expect("terminal");
         let agent = SessionId::new();
-        workspace.split_active(SessionKind::Agent, agent);
+        workspace.split_active(SessionKind::Hosted("agent"), agent);
         workspace.register_detached_session(crate::SessionKind::Terminal, SessionId::new());
         workspace
             .sessions
@@ -725,8 +767,8 @@ mod tests {
             workspace.next_terminal_display_number
         );
         assert_eq!(
-            restored.next_agent_display_number,
-            workspace.next_agent_display_number
+            restored.next_hosted_display_number,
+            workspace.next_hosted_display_number
         );
         assert_eq!(
             restored.workspace_mode,
@@ -912,7 +954,7 @@ mod tests {
     #[test]
     fn validation_rejects_duplicate_ids_kind_mismatch_and_stale_counter() {
         let mut workspace = Workspace::mvp();
-        workspace.split_active(SessionKind::Agent, SessionId::new());
+        workspace.split_active(SessionKind::Hosted("agent"), SessionId::new());
 
         let mut duplicate = json_value(&workspace);
         let first_id = duplicate["sessions"][0]["id"].clone();
@@ -980,7 +1022,7 @@ mod tests {
         let mut workspace = Workspace::mvp();
         let retained = workspace.active_session_id().expect("terminal");
         let missing_agent = SessionId::new();
-        workspace.split_active(SessionKind::Agent, missing_agent);
+        workspace.split_active(SessionKind::Hosted("agent"), missing_agent);
         let second_tab = SessionId::new();
         workspace.open_tab(Content::Session(SessionKind::Terminal, second_tab));
         let daemon_only = SessionId::new();
@@ -1016,11 +1058,14 @@ mod tests {
         let mut workspace = Workspace::mvp();
         let attached = workspace.active_session_id().expect("terminal");
         let detached = SessionId::new();
-        workspace.register_detached_session(crate::SessionKind::Agent, detached);
+        workspace.register_detached_session(crate::SessionKind::Hosted("agent"), detached);
         let detached_before = workspace.session(detached).expect("detached").clone();
 
         let outcome = workspace
-            .reconcile_session_inventory(&SessionInventory::new([(SessionKind::Agent, detached)]))
+            .reconcile_session_inventory(&SessionInventory::new([(
+                SessionKind::Hosted("agent"),
+                detached,
+            )]))
             .expect("reconcile");
 
         assert_eq!(outcome.removed, vec![attached]);
@@ -1040,7 +1085,7 @@ mod tests {
         let error = workspace
             .reconcile_session_inventory(&SessionInventory::new([
                 (SessionKind::Terminal, id),
-                (SessionKind::Agent, id),
+                (SessionKind::Hosted("agent"), id),
             ]))
             .expect_err("duplicate must fail");
         assert!(error.to_string().contains("more than once"));

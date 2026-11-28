@@ -94,7 +94,8 @@ enum Act {
     NewTab,
     MoveToTab,
     Split,
-    Agent,
+    /// A new tab over a new session the extension of this name hosts.
+    NewSession(&'static str),
     Close,
     Commands,
     Commit,
@@ -114,7 +115,7 @@ impl Act {
             Act::NewTab => shell.execute(CommandId::NewTab),
             Act::MoveToTab => shell.execute(CommandId::MoveToTab),
             Act::Split => shell.execute(CommandId::SplitRight),
-            Act::Agent => shell.create(SessionKind::Agent, Placement::NewTab),
+            Act::NewSession(kind) => shell.create(SessionKind::hosted(kind), Placement::NewTab),
             Act::Close => shell.close_pane(),
             Act::Commands => shell.open(Modal::Palette),
             Act::Commit => shell.change(Workspace::commit_workspace_mode),
@@ -154,11 +155,15 @@ pub(super) struct Group {
 }
 
 impl Group {
-    /// Whether its keys work in `shell`: a new agent needs the extension
-    /// that hosts agent sessions.
+    /// Whether its keys work in `shell`: a new session of a kind needs the
+    /// extension that hosts it.
     pub(super) fn here(&self, _shell: Shell) -> bool {
-        let agent = matches!(self.bound, [(_, Act::Agent)]);
-        !agent || super::plugins::extension(super::hosted::AGENTS).is_some()
+        match self.bound {
+            [(_, Act::NewSession(kind))] => {
+                super::hosted::host_of(SessionKind::hosted(kind)).is_some()
+            }
+            _ => true,
+        }
     }
 }
 
@@ -214,7 +219,7 @@ pub(super) const MODE: &[Group] = &[
     Group {
         keys: "a",
         label: "agent",
-        bound: &[(C("a"), Act::Agent)],
+        bound: &[(C("a"), Act::NewSession("agent"))],
     },
     Group {
         keys: "m",

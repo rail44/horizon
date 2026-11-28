@@ -197,7 +197,7 @@ mod tests {
     ) -> SessionSummary {
         SessionSummary {
             id,
-            kind: SessionKind::Agent,
+            kind: SessionKind::Hosted("agent"),
             display_number: 1,
             title: title.to_string(),
             attached: false,

@@ -1279,7 +1279,6 @@ fn an_extension_starts_the_agents_program_and_speaks_with_it() {
 #[test]
 fn the_workspace_keeps_a_session_an_extension_hosts() {
     use horizon_ui::reactive_graph::traits::Update;
-    use horizon_workspace::types::{AgentStatus, Doing};
     use horizon_workspace::{SessionId, SessionKind};
 
     let opened = open_with(Opening {
@@ -1304,7 +1303,7 @@ fn the_workspace_keeps_a_session_an_extension_hosts() {
     opened
         .shell
         .model
-        .update(|model| model.register_detached_session(SessionKind::Agent, session));
+        .update(|model| model.register_detached_session(SessionKind::Hosted("agent"), session));
     opened.shell.keep_hosted("fixture-provider", session);
     let short = &session.as_uuid().to_string()[..8];
     opened.until("the session's summary", || {
@@ -1312,7 +1311,7 @@ fn the_workspace_keeps_a_session_an_extension_hosts() {
             summary.title == format!("hosted {short}")
                 && summary
                     .activity
-                    .is_some_and(|activity| activity.doing == Doing::Agent(AgentStatus::Running))
+                    .is_some_and(|activity| activity.state() == "running")
         })
     });
     assert_eq!(opened.shell.providing(), 1, "what the workspace keeps");
@@ -1323,7 +1322,7 @@ fn the_workspace_keeps_a_session_an_extension_hosts() {
         summary(session)
             .and_then(|summary| summary.activity)
             .is_some_and(|activity| {
-                activity.doing == Doing::Agent(AgentStatus::WaitingForInput)
+                activity.state() == "waiting-for-input"
                     && activity.detail.as_deref() == Some("added 2")
             })
     });
@@ -1343,7 +1342,7 @@ fn the_workspace_keeps_a_session_an_extension_hosts() {
     opened
         .shell
         .model
-        .update(|model| model.register_detached_session(SessionKind::Agent, other));
+        .update(|model| model.register_detached_session(SessionKind::Hosted("agent"), other));
     opened.shell.keep_hosted("fixture-provider", other);
     opened.until("kept", || opened.shell.keeps_hosted(other));
     opened.shell.let_go_of_hosted(other);
@@ -1486,10 +1485,9 @@ fn a_new_agent_session_is_the_agent_extensions() {
 
     // A session the agent has not is out of reach, and not asked for again.
     use horizon_ui::reactive_graph::traits::Update;
-    use horizon_workspace::types::{AgentStatus, Doing};
     let gone = horizon_workspace::SessionId::new();
     opened.shell.model.update(|model| {
-        model.register_detached_session(horizon_workspace::SessionKind::Agent, gone)
+        model.register_detached_session(horizon_workspace::SessionKind::Hosted("agent"), gone)
     });
     opened
         .shell
@@ -1497,7 +1495,7 @@ fn a_new_agent_session_is_the_agent_extensions() {
     opened.until("out of reach", || {
         opened.model(|model| {
             (model.session_activity(gone))
-                .is_some_and(|activity| activity.doing == Doing::Agent(AgentStatus::Unavailable))
+                .is_some_and(|activity| activity.state() == "unavailable" && !activity.present())
         })
     });
     let _ = std::fs::remove_dir_all(&dir);
@@ -1543,7 +1541,7 @@ fn the_agent_extension_starts_a_session_another_extension_prompts() {
     opened
         .shell
         .model
-        .update(|model| model.register_detached_session(SessionKind::Agent, session));
+        .update(|model| model.register_detached_session(SessionKind::Hosted("agent"), session));
     opened.shell.keep_hosted("agent", session);
     opened.until("the session's title", || {
         opened.model(|model| {

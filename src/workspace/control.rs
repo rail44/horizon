@@ -182,12 +182,16 @@ impl Shell {
             let begins = TerminalPlugin::begin(given)?;
             return self.new_session(SessionKind::Terminal, begins, split, issuer, activate);
         }
-        if name == super::hosted::AGENTS {
+        // A session of an extension that hosts them, as it is first told
+        // `--prompt`.
+        let hosting = plugins::extension(name).filter(|extension| super::hosted::hosts(extension));
+        if let Some(extension) = hosting {
             let mut given = given;
             let prompt = given.named("prompt");
             given.done()?;
             let begins = Begins { prompt };
-            return self.new_session(SessionKind::Agent, begins, split, issuer, activate);
+            let kind = SessionKind::hosted(extension.name);
+            return self.new_session(kind, begins, split, issuer, activate);
         }
         let made = match plugins::created(name, given.clone()) {
             Some(made) => made?,
@@ -264,7 +268,7 @@ impl Shell {
         activate: bool,
     ) -> Result<EnvelopeBody, String> {
         let kept = self.kept();
-        if kind == SessionKind::Agent && plugins::extension(super::hosted::AGENTS).is_none() {
+        if kind != SessionKind::Terminal && super::hosted::host_of(kind).is_none() {
             return Err(NOT_YET.to_string());
         }
         let Begins { prompt } = begins;
@@ -381,15 +385,14 @@ impl Shell {
                         .session_activity(session)
                         .map(|activity| activity.doing.clone())
                 });
-                use horizon_workspace::types::{AgentStatus, Doing};
-                let pending_approval =
-                    matches!(doing, Some(Doing::Agent(AgentStatus::WaitingForApproval)));
-                let turn_in_flight = matches!(
-                    doing,
-                    Some(Doing::Agent(
-                        AgentStatus::Running | AgentStatus::ToolRunning
-                    ))
-                );
+                use horizon_workspace::types::{Attention, Doing};
+                let hosted = match doing {
+                    Some(Doing::Hosted(hosted)) => Some(hosted),
+                    _ => None,
+                };
+                let pending_approval = (hosted.as_ref())
+                    .is_some_and(|hosted| hosted.attention == Some(Attention::Approval));
+                let turn_in_flight = hosted.is_some_and(|hosted| hosted.working);
                 EnvelopeBody::State(State {
                     tab_count: state.tab_count,
                     visible_pane_count: state.visible_pane_count,

@@ -6,7 +6,7 @@ mod summary;
 mod tree;
 
 pub use activity::{
-    AgentStatus, Attention, BlockedOn, Doing, ProgramState, ProgramStatus, SessionActivity,
+    Attention, BlockedOn, Doing, HostedActivity, ProgramState, ProgramStatus, SessionActivity,
 };
 pub use entity::{Pane, PluginPane, Workspace, WorkspaceSession};
 pub use id::{PaneId, TabGroupId, TabId};

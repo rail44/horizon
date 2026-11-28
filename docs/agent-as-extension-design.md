@@ -1,6 +1,6 @@
 # The agent as an extension, and extensions that serve each other
 
-Status: decided 2026-11-28 (board #114); steps 1 to 4 done.
+Status: decided 2026-11-28 (board #114); steps 1 to 5 done.
 
 ## Why
 
@@ -119,9 +119,27 @@ and the shell's public surface, concerns and code shrink.
    `benches/scenarios/agent.rs`). `horizon-agent-probe` has a blocking ACP
    client of its own.
 
+5. **Session kinds of any extension's** (#114, the owner's choices of
+   2026-11-29). Done:
+   - `SessionKind` is `Terminal` or `Hosted(name)`, the name the
+     extension's that exports `horizon:ui/hosted-sessions`; a kind's label
+     is kept as before (`terminal`, `agent`).
+   - What a hosted session is doing is `Doing::Hosted`: its kind's own
+     word, what it waits on its owner for, whether it is at work, whether
+     it is there, whether it finished something not looked at. The
+     extension reads its own statuses into these (`hosted-sessions`'
+     summary); the workspace knows no agent status. An activity kept in
+     a shape this build does not know is read as none.
+   - `new <name>` starts a session of any extension that hosts them (with
+     `--prompt`), the view chooser lists those extensions by title, and
+     workspace mode's `a` is a row of the default keys naming the kind
+     `agent`. Sessions are hosted where their kind's extension is loaded,
+     whether or not an agent's program is given.
+   - Kept as they are: `horizon:ui/agent-program`, the CLI's agent verbs
+     (the CLI names the agent extension), and the board's reading of an
+     agent's words (the board is to go).
+
 ## Open
 
 - The view's benchmarks again, over the extension. (Its tests are
   `tests/agent_view.rs`, over `crates/horizon-scripted-agent`.)
-- The workspace's session kinds are `terminal` and `agent`; a kind of any
-  name, hosted by the extension of that name, is the model's to allow.

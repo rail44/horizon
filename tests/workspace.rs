@@ -1291,7 +1291,7 @@ fn what_a_program_says_of_its_state_is_on_its_tab() {
     let program = || -> Option<ProgramStatus> {
         match activity()?.doing {
             Doing::Program(program) => Some(program),
-            Doing::Agent(_) => None,
+            Doing::Hosted(_) => None,
         }
     };
     let state = || program().map(|program| program.state);

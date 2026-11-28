@@ -1,6 +1,6 @@
-//! The view chooser: which view a new pane shows. A terminal, an agent,
-//! an agent in one of the roles a person can start one in, the board,
-//! or an extension (the Markdown view, the wiki and the theme settings
+//! The view chooser: which view a new pane shows. A terminal, a session
+//! of an extension that hosts them (the agent's), the board, or an
+//! extension (the Markdown view, the wiki and the theme settings
 //! are extensions the shell comes with); an extension that
 //! makes its pane on a file has the file found next.
 
@@ -22,18 +22,24 @@ enum Choice {
 
 /// The views to choose from whose titles hold `query`.
 fn matching(query: &str) -> Vec<(String, Choice)> {
-    let mut choices = vec![
-        (
-            "Terminal".to_string(),
-            Choice::Session(SessionKind::Terminal),
-        ),
-        ("Agent".to_string(), Choice::Session(SessionKind::Agent)),
-    ];
+    let mut choices = vec![(
+        "Terminal".to_string(),
+        Choice::Session(SessionKind::Terminal),
+    )];
+    // A session of each extension that hosts them, by its title; its
+    // pane is the session's.
+    let extensions = plugins::extensions();
+    for extension in extensions
+        .iter()
+        .filter(|extension| super::hosted::hosts(extension))
+    {
+        let kind = SessionKind::hosted(extension.name);
+        choices.push((extension.title.clone(), Choice::Session(kind)));
+    }
     choices.push(("Board".to_string(), Choice::Plugin(plugins::list())));
     // (One with no view of its own for a pane is its commands only.)
-    for extension in plugins::extensions()
-        .into_iter()
-        .filter(|extension| extension.pane)
+    for extension in (extensions.into_iter())
+        .filter(|extension| extension.pane && !super::hosted::hosts(extension))
     {
         choices.push((extension.title.clone(), Choice::Extension(extension)));
     }

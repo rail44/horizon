@@ -446,18 +446,26 @@ interface agent-program {
 /// it keeps, shown in a pane or not. The workspace's sessions of a kind
 /// are hosted by the extension of that name (`agent`).
 interface hosted-sessions {
+    /// What a session waits on its person for.
+    enum attention { approval, input, login, blocked, failed }
+
     /// What the session list shows of a session.
     record summary {
         title: option<string>,
         directory: option<string>,
-        /// What it is doing, in its kind's words as the workspace keeps
-        /// them: for `agent`, `starting`, `running`, `running-a-tool`,
-        /// `waiting-for-input`, `waiting-for-approval`, `cancelled`,
-        /// `completed`, `failed`, `paused` or `terminated`. The workspace
-        /// reads from it whether the session waits on its person.
+        /// What it is doing, in its kind's own word, as the list shows it.
         doing: string,
         /// What it does or asks, in a line of its own words.
         detail: option<string>,
+        /// What it waits on its person for, if it does.
+        attention: option<attention>,
+        /// Whether it is at work.
+        working: bool,
+        /// Whether there is a session at the other end: one not heard
+        /// from, out of reach or ended is none.
+        present: bool,
+        /// Whether it finished something its person has not looked at.
+        finished: bool,
     }
 
     /// A session the workspace keeps. Dropped, the workspace has let go of

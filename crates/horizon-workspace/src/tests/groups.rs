@@ -140,7 +140,7 @@ fn the_new_tab_command_on_a_pane_under_no_group_makes_its_place_a_group() {
 fn a_session_no_pane_shows_opens_in_the_group_that_last_had_focus() {
     let mut workspace = Workspace::mvp();
     let detached = SessionId::new();
-    workspace.register_detached_session(SessionKind::Agent, detached);
+    workspace.register_detached_session(SessionKind::Hosted("agent"), detached);
     let list = with_a_list_on_the_left(&mut workspace);
     workspace.activate_pane(list);
     let list_width = |workspace: &Workspace| match workspace.layout() {
@@ -308,7 +308,7 @@ fn a_saved_state_of_version_1_is_not_read() {
         "version": 1,
         "active_tab": TabId::new(),
         "next_terminal_display_number": 1,
-        "next_agent_display_number": 1,
+        "next_hosted_display_number": 1,
         "tabs": [],
         "sessions": [],
     })

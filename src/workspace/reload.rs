@@ -17,10 +17,11 @@ use crate::plugin::Running;
 use crate::terminal::Session;
 use crate::terminal::plugin::TerminalPlugin;
 
-fn sessions_of(model: &Workspace, kind: SessionKind) -> Vec<SessionId> {
+/// The sessions extensions host, with their kinds.
+fn hosted_sessions(model: &Workspace) -> Vec<(SessionKind, SessionId)> {
     (model.session_summaries().iter())
-        .filter(|session| session.kind == kind)
-        .map(|session| session.id)
+        .filter(|session| matches!(session.kind, SessionKind::Hosted(_)))
+        .map(|session| (session.kind, session.id))
         .collect()
 }
 
@@ -29,12 +30,23 @@ impl Shell {
     /// arranged again, which makes them anew. (Not here: this is also
     /// called after a layout, when no element can be made.)
     pub(super) fn remake_panes(&self, kind: SessionKind) {
+        self.remake_panes_where(|of| of == kind);
+    }
+
+    /// [`Shell::remake_panes`] for every hosted kind.
+    pub(super) fn remake_hosted_panes(&self) {
+        self.remake_panes_where(|of| matches!(of, SessionKind::Hosted(_)));
+    }
+
+    fn remake_panes_where(&self, kind_of: impl Fn(SessionKind) -> bool) {
         let kept = self.kept();
         let panes: Vec<_> = self.model.with_untracked(|model| {
             (model.all_pane_ids().into_iter())
                 .filter(|id| {
                     let session = model.pane_session_id(*id);
-                    session.and_then(|session| model.session_kind(session)) == Some(kind)
+                    session
+                        .and_then(|session| model.session_kind(session))
+                        .is_some_and(&kind_of)
                 })
                 .collect()
         });
@@ -101,17 +113,12 @@ impl Shell {
             })
             .collect();
         // The workspace goes by what the runtime runs now, as it does when
-        // the shell opens. (The agents are as the workspace has them:
-        // their runtime was not asked.)
+        // the shell opens. (The hosted sessions are as the workspace has
+        // them: their hosts were not asked.)
         self.model.update(|model| {
-            let agents = sessions_of(model, SessionKind::Agent);
-            let inventory = SessionInventory::new(
-                inventory_of::<TerminalPlugin>(&running).chain(
-                    agents
-                        .into_iter()
-                        .map(|session| (SessionKind::Agent, session)),
-                ),
-            );
+            let hosted = hosted_sessions(model);
+            let inventory =
+                SessionInventory::new(inventory_of::<TerminalPlugin>(&running).chain(hosted));
             if let Err(error) = take_in(model, inventory, &running) {
                 eprintln!("failed to bring the workspace to the terminal runtime: {error}");
             }

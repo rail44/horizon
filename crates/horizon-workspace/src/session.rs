@@ -215,7 +215,7 @@ impl Workspace {
     fn allocate_session_display_number(&mut self, kind: SessionKind) -> usize {
         let next = match kind {
             SessionKind::Terminal => &mut self.next_terminal_display_number,
-            SessionKind::Agent => &mut self.next_agent_display_number,
+            SessionKind::Hosted(_) => &mut self.next_hosted_display_number,
         };
         let display_number = *next;
         *next += 1;

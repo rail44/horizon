@@ -92,7 +92,7 @@ impl Workspace {
             sessions: vec![WorkspaceSession::new(session_id, SessionKind::Terminal, 1)],
             focus: Some(active),
             next_terminal_display_number: 2,
-            next_agent_display_number: 1,
+            next_hosted_display_number: 1,
             workspace_mode: Default::default(),
         }
     }

@@ -63,7 +63,7 @@ pub(super) fn entry(activity: SessionActivity) -> ActivityEntry {
         since_ms: activity.since_ms,
         app: match &activity.doing {
             Doing::Program(program) => program.app.clone(),
-            Doing::Agent(_) => None,
+            Doing::Hosted(_) => None,
         },
         detail: activity.detail,
     }
@@ -72,7 +72,7 @@ pub(super) fn entry(activity: SessionActivity) -> ActivityEntry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use horizon_workspace::types::AgentStatus;
+    use horizon_workspace::types::HostedActivity;
 
     fn program(state: ProgramState) -> SessionActivity {
         SessionActivity {
@@ -87,9 +87,17 @@ mod tests {
         }
     }
 
-    fn agent(status: AgentStatus) -> SessionActivity {
+    /// An agent session's activity, as the agent extension reads its
+    /// status.
+    fn agent(word: &str) -> SessionActivity {
         SessionActivity {
-            doing: Doing::Agent(status),
+            doing: Doing::Hosted(HostedActivity {
+                state: word.to_string(),
+                attention: (word == "waiting-for-approval").then_some(Attention::Approval),
+                working: matches!(word, "running" | "running-a-tool"),
+                present: !matches!(word, "loading" | "unavailable" | "terminated"),
+                finished: word == "completed",
+            }),
             detail: None,
             since_ms: 0,
             seen: false,
@@ -98,7 +106,7 @@ mod tests {
 
     #[test]
     fn finished_work_is_marked_as_news_until_it_is_seen() {
-        for mut done in [program(ProgramState::Done), agent(AgentStatus::Completed)] {
+        for mut done in [program(ProgramState::Done), agent("completed")] {
             assert_eq!(mark(&done), Some("●"));
             assert_eq!(entry(done.clone()).attention.as_deref(), Some("unseen"));
             done.seen = true;
@@ -120,7 +128,7 @@ mod tests {
             entry(blocked.clone()).detail.as_deref(),
             Some("approve Bash: touch notes.txt")
         );
-        let waiting = agent(AgentStatus::WaitingForApproval);
+        let waiting = agent("waiting-for-approval");
         assert_eq!(mark(&waiting), Some("?"));
         assert_eq!(entry(waiting).attention.as_deref(), Some("approval"));
 
@@ -135,20 +143,13 @@ mod tests {
     #[test]
     fn a_session_at_work_or_at_rest_is_marked_and_one_that_is_not_there_is_not() {
         assert_eq!(mark(&program(ProgramState::Working)), Some("◐"));
-        assert_eq!(mark(&agent(AgentStatus::ToolRunning)), Some("◐"));
+        assert_eq!(mark(&agent("running-a-tool")), Some("◐"));
         assert_eq!(mark(&program(ProgramState::Idle)), Some("✳"));
-        assert_eq!(mark(&agent(AgentStatus::WaitingForInput)), Some("✳"));
-        for gone in [
-            AgentStatus::Loading,
-            AgentStatus::Unavailable,
-            AgentStatus::Terminated,
-        ] {
+        assert_eq!(mark(&agent("waiting-for-input")), Some("✳"));
+        for gone in ["loading", "unavailable", "terminated"] {
             assert_eq!(mark(&agent(gone)), None);
         }
         assert_eq!(marked(None, "notes".into()), "notes");
-        assert_eq!(
-            marked(Some(&agent(AgentStatus::Running)), "notes".into()),
-            "◐ notes"
-        );
+        assert_eq!(marked(Some(&agent("running")), "notes".into()), "◐ notes");
     }
 }

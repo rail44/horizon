@@ -60,7 +60,9 @@ impl Shell {
     fn arrangement_of(&self, layout: &Layout) -> Result<Arrangement, String> {
         Ok(match layout {
             Layout::View { name, arguments } => {
-                if name == TerminalPlugin::NAME || name == super::hosted::AGENTS {
+                let hosting = super::plugins::extension(name)
+                    .is_some_and(|extension| super::hosted::hosts(&extension));
+                if name == TerminalPlugin::NAME || hosting {
                     return Err(format!(
                         "a layout's views hold no session: `{name}` is not one"
                     ));

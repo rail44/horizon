@@ -63,9 +63,11 @@ impl Workspace {
         self.pane_session_of(pane, SessionKind::Terminal)
     }
 
-    pub fn agent_session_id(&self, pane_id: PaneId) -> Option<SessionId> {
+    /// The session an extension hosts that the pane shows, if it shows one.
+    pub fn hosted_session_id(&self, pane_id: PaneId) -> Option<SessionId> {
         let pane = self.panes.iter().find(|pane| pane.id == pane_id)?;
-        self.pane_session_of(pane, SessionKind::Agent)
+        let session = pane.session_id?;
+        matches!(self.session_kind(session), Some(SessionKind::Hosted(_))).then_some(session)
     }
 
     /// Test-only now: no production caller remains (2026-07-18 visibility
@@ -236,13 +238,13 @@ impl Workspace {
 
     /// Test-only now: the GPUI shell's recursive renderer
     /// (`src/workspace/render.rs`, `docs/recursive-layout-design.md`'s slice 2)
-    /// resolves an agent pane's session by `PaneId` (`agent_session_id`)
+    /// resolves an agent pane's session by `PaneId` (`hosted_session_id`)
     /// rather than a visible index, which was this method's last
     /// production caller.
     #[cfg(test)]
-    pub fn visible_agent_session_id(&self, index: usize) -> Option<SessionId> {
+    pub fn visible_hosted_session_id(&self, index: usize) -> Option<SessionId> {
         let pane_id = self.visible_pane_id(index)?;
-        self.agent_session_id(pane_id)
+        self.hosted_session_id(pane_id)
     }
 
     /// Test-only now: the workspace overview's header text

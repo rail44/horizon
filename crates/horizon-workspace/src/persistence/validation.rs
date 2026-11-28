@@ -16,7 +16,7 @@ impl WorkspaceState {
         }
         // An empty workspace -- a root tab group with no tab -- is a valid,
         // persistable state, so there is no "at least one tab" rule here.
-        if self.next_terminal_display_number == 0 || self.next_agent_display_number == 0 {
+        if self.next_terminal_display_number == 0 || self.next_hosted_display_number == 0 {
             return Err(state_error("display counters must be positive"));
         }
 
@@ -46,7 +46,7 @@ fn validate_sessions(
         if session.title.trim().is_empty() {
             return Err(state_error("session titles must not be empty"));
         }
-        let kind = SessionKind::from(session.kind);
+        let kind = SessionKind::from(session.kind.clone());
         if !display_numbers.insert((kind.label(), session.display_number)) {
             return Err(state_error(format!(
                 "duplicate {} display number {}",
@@ -56,12 +56,12 @@ fn validate_sessions(
         }
         match kind {
             SessionKind::Terminal => max_terminal = max_terminal.max(session.display_number),
-            SessionKind::Agent => max_agent = max_agent.max(session.display_number),
+            SessionKind::Hosted(_) => max_agent = max_agent.max(session.display_number),
         }
         sessions.insert(session.id, kind);
     }
     if state.next_terminal_display_number <= max_terminal
-        || state.next_agent_display_number <= max_agent
+        || state.next_hosted_display_number <= max_agent
     {
         return Err(state_error(
             "display counter must exceed every allocated number",
@@ -100,9 +100,9 @@ fn validate_attachment(
 ) -> Result<(), WorkspaceStateError> {
     let Some(session_id) = pane.session_id else {
         // A view of no session shows any plugin but a session kind's.
-        let session_plugin = [SessionKind::Terminal, SessionKind::Agent]
-            .into_iter()
-            .any(|kind| kind.plugin_name() == pane.plugin.name);
+        // (A hosted kind's plugin is its extension, whose views of no
+        // session are its own panes: only the terminal's is a session's.)
+        let session_plugin = SessionKind::Terminal.plugin_name() == pane.plugin.name;
         if session_plugin {
             return Err(state_error(format!(
                 "pane {:?} shows a session's plugin but has no session attachment",

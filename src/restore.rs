@@ -106,12 +106,11 @@ pub fn opening(mut store: WorkspaceStateStore, terminald: &Terminald) -> Opening
         Ok(running) => running,
         Err(error) => return failed(error),
     };
-    // The agent sessions are kept as they were: the extension that hosts
-    // them resumes each once it is read, and one the agent has not ends
-    // then.
+    // The sessions extensions host are kept as they were: each extension
+    // resumes its own once it is read.
     let agents: Vec<_> = (model.session_summaries().into_iter())
-        .filter(|session| session.kind == SessionKind::Agent)
-        .map(|session| (SessionKind::Agent, session.id))
+        .filter(|session| matches!(session.kind, SessionKind::Hosted(_)))
+        .map(|session| (session.kind, session.id))
         .collect();
     let inventory = SessionInventory::new(inventory_of::<TerminalPlugin>(&terminals).chain(agents));
     let running: Vec<_> = terminals.into_iter().collect();

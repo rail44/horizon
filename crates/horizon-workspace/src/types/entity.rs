@@ -17,7 +17,7 @@ pub struct Workspace {
     /// is opened.
     pub(crate) last_group: Option<TabGroupId>,
     pub(crate) next_terminal_display_number: usize,
-    pub(crate) next_agent_display_number: usize,
+    pub(crate) next_hosted_display_number: usize,
     /// Explicit mode entry and its optional cursor are one state. Empty
     /// workspaces remain an implicit command surface (see `mode`).
     pub(crate) workspace_mode: crate::mode::WorkspaceMode,
@@ -138,6 +138,6 @@ impl Pane {
 fn session_title(kind: SessionKind, display_number: usize) -> String {
     match kind {
         SessionKind::Terminal => format!("Terminal #{display_number}"),
-        SessionKind::Agent => format!("Agent #{display_number}"),
+        SessionKind::Hosted(_) => format!("{} #{display_number}", kind.plugin().title),
     }
 }

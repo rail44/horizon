@@ -17,7 +17,7 @@ use horizon_ui::App;
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{BlitzImeEvent, BlitzKeyEvent, KeyState, UiEvent};
 use horizon_ui::reactive_graph::traits::{Update, WithUntracked};
-use horizon_workspace::types::{AgentStatus, Doing, ProgramState, ProgramStatus};
+use horizon_workspace::types::{Doing, ProgramState, ProgramStatus};
 use horizon_workspace::{SessionId, SessionKind, Workspace};
 use keyboard_types::{Key, Modifiers, NamedKey};
 
@@ -36,8 +36,13 @@ fn open() -> Opened {
 }
 
 fn open_with(opening: Opening) -> Opened {
-    let extensions =
-        horizon::extension::own_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug"));
+    // (Not the agent's: the agent sessions here are the list's data, with
+    // no agent to host them, which would say each is out of reach.)
+    let extensions: Vec<_> =
+        horizon::extension::own_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug"))
+            .into_iter()
+            .filter(|file| !file.ends_with("horizon_agent_plugin.wasm"))
+            .collect();
     let (mut shell, mut top) = (None, None);
     let app = App::new(1200, 800, "Test", css(), || {
         let spawn: Spawn = Box::new(|_| support::shell("sh", TerminalSize::new(80, 24)));
@@ -365,22 +370,37 @@ fn make(opened: &Opened, places: &Places) -> Made {
                 let at = now.saturating_sub(8 * 60 * 60_000) + at * 60_000;
                 model.set_session_activity(id, Some(doing), detail.map(str::to_string), at);
             };
-        let agent = |status| Doing::Agent(status);
+        // (An agent session's activity as the agent extension reads its
+        // status.)
+        let agent = |word: &str| {
+            Doing::Hosted(horizon_workspace::types::HostedActivity {
+                state: word.to_string(),
+                attention: match word {
+                    "waiting-for-approval" => Some(horizon_workspace::types::Attention::Approval),
+                    "paused" => Some(horizon_workspace::types::Attention::Input),
+                    "failed" => Some(horizon_workspace::types::Attention::Failed),
+                    _ => None,
+                },
+                working: matches!(word, "running" | "running-a-tool"),
+                present: !matches!(word, "loading" | "unavailable" | "terminated"),
+                finished: word == "completed",
+            })
+        };
         add(
             waiting,
-            SessionKind::Agent,
+            SessionKind::Hosted("agent"),
             "build",
             &letters,
-            agent(AgentStatus::WaitingForApproval),
+            agent("waiting-for-approval"),
             Some("Run bash"),
             100,
         );
         add(
             derived,
-            SessionKind::Agent,
+            SessionKind::Hosted("agent"),
             "tests",
             &letters,
-            agent(AgentStatus::Running),
+            agent("running"),
             None,
             200,
         );
@@ -400,10 +420,10 @@ fn make(opened: &Opened, places: &Places) -> Made {
         );
         add(
             resting,
-            SessionKind::Agent,
+            SessionKind::Hosted("agent"),
             "wiki",
             &notes,
-            agent(AgentStatus::Completed),
+            agent("completed"),
             Some("Updated two pages."),
             400,
         );

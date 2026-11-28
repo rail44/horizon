@@ -27,8 +27,39 @@ pub struct SessionActivity {
 pub enum Doing {
     /// A terminal session: what the program in it says of its own state.
     Program(ProgramStatus),
-    /// An agent session: what its runtime says of it.
-    Agent(AgentStatus),
+    /// A session an extension hosts: what the extension says of it.
+    Hosted(HostedActivity),
+}
+
+/// What a session an extension hosts is doing, as the extension reads it
+/// (`horizon:ui/hosted-sessions`' summary): in its kind's own word, with
+/// the reading that is the same for every kind.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HostedActivity {
+    /// What it is doing, in its kind's word.
+    pub state: String,
+    /// What it waits on its owner for, if it does.
+    pub attention: Option<Attention>,
+    /// Whether it is at work.
+    pub working: bool,
+    /// Whether there is a session at the other end: one not heard from,
+    /// out of reach or ended is none.
+    pub present: bool,
+    /// Whether it finished something its owner has not looked at yet.
+    pub finished: bool,
+}
+
+impl HostedActivity {
+    /// A session the workspace cannot reach.
+    pub fn unavailable() -> Self {
+        Self {
+            state: "unavailable".to_string(),
+            attention: None,
+            working: false,
+            present: false,
+            finished: false,
+        }
+    }
 }
 
 /// A program's report of its own state over OSC 7501, the Program Status
@@ -63,28 +94,6 @@ pub enum BlockedOn {
     Permission,
     Question,
     Auth,
-}
-
-/// What an agent session is doing: the agent runtime's status of it
-/// (`horizon-shell-runtime`'s `SessionStatus`), and the two things the
-/// shell says of a session it has no status of.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AgentStatus {
-    /// Not heard from yet.
-    Loading,
-    /// Out of the shell's reach.
-    Unavailable,
-    Starting,
-    Running,
-    ToolRunning,
-    WaitingForInput,
-    WaitingForApproval,
-    Cancelled,
-    Completed,
-    Failed,
-    /// Stopped by a guard, waiting to be told to go on.
-    Paused,
-    Terminated,
 }
 
 /// What a session waits on its owner for: the reading that is the same
@@ -149,46 +158,23 @@ impl BlockedOn {
     }
 }
 
-impl AgentStatus {
-    const ALL: [Self; 12] = [
-        Self::Loading,
-        Self::Unavailable,
-        Self::Starting,
-        Self::Running,
-        Self::ToolRunning,
-        Self::WaitingForInput,
-        Self::WaitingForApproval,
-        Self::Cancelled,
-        Self::Completed,
+impl Attention {
+    const ALL: [Self; 6] = [
+        Self::Approval,
+        Self::Input,
+        Self::Login,
+        Self::Blocked,
         Self::Failed,
-        Self::Paused,
-        Self::Terminated,
+        Self::Unseen,
     ];
 
-    /// The status a label names.
+    /// The attention a label names.
     pub fn from_label(label: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|status| status.label() == label)
+        Self::ALL
+            .into_iter()
+            .find(|attention| attention.label() == label)
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Loading => "loading",
-            Self::Unavailable => "unavailable",
-            Self::Starting => "starting",
-            Self::Running => "running",
-            Self::ToolRunning => "running-a-tool",
-            Self::WaitingForInput => "waiting-for-input",
-            Self::WaitingForApproval => "waiting-for-approval",
-            Self::Cancelled => "cancelled",
-            Self::Completed => "completed",
-            Self::Failed => "failed",
-            Self::Paused => "paused",
-            Self::Terminated => "terminated",
-        }
-    }
-}
-
-impl Attention {
     pub fn label(self) -> &'static str {
         match self {
             Self::Approval => "approval",
@@ -205,29 +191,27 @@ impl Doing {
     /// Whether this is something a session does: not being unheard from,
     /// out of reach, or ended.
     pub fn present(&self) -> bool {
-        !matches!(
-            self,
-            Self::Agent(AgentStatus::Loading | AgentStatus::Unavailable | AgentStatus::Terminated)
-        )
+        match self {
+            Self::Program(_) => true,
+            Self::Hosted(hosted) => hosted.present,
+        }
     }
 
     /// Whether this is being at work.
     pub fn working(&self) -> bool {
         match self {
             Self::Program(program) => program.state == ProgramState::Working,
-            Self::Agent(status) => {
-                matches!(status, AgentStatus::Running | AgentStatus::ToolRunning)
-            }
+            Self::Hosted(hosted) => hosted.working,
         }
     }
 }
 
 impl SessionActivity {
     /// The session's state in its own kind's word.
-    pub fn state(&self) -> &'static str {
+    pub fn state(&self) -> &str {
         match &self.doing {
             Doing::Program(program) => program.state.label(),
-            Doing::Agent(status) => status.label(),
+            Doing::Hosted(hosted) => &hosted.state,
         }
     }
 
@@ -246,12 +230,9 @@ impl SessionActivity {
                 ProgramState::Done => unseen,
                 ProgramState::Idle | ProgramState::Working => None,
             },
-            Doing::Agent(status) => match status {
-                AgentStatus::WaitingForApproval => Some(Attention::Approval),
-                AgentStatus::Paused => Some(Attention::Input),
-                AgentStatus::Failed => Some(Attention::Failed),
-                AgentStatus::Completed => unseen,
-                _ => None,
+            Doing::Hosted(hosted) => match hosted.attention {
+                Some(attention) => Some(attention),
+                None => unseen.filter(|_| hosted.finished),
             },
         }
     }
@@ -261,7 +242,7 @@ impl SessionActivity {
         self.doing.working()
     }
 
-    /// Whether there is a session at the other end to be at rest: an agent
+    /// Whether there is a session at the other end to be at rest: a hosted
     /// session not heard from, out of reach or ended is none.
     pub fn present(&self) -> bool {
         self.doing.present()

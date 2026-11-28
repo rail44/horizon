@@ -16,7 +16,7 @@ use std::path::PathBuf;
 
 use horizon_ui::El;
 use horizon_ui::reactive_graph::signal::RwSignal;
-use horizon_workspace::types::{AgentStatus, Doing};
+use horizon_workspace::types::{Attention, Doing, HostedActivity};
 use horizon_workspace::{PaneId, PluginPane, SessionId, SessionKind};
 
 use super::{Shell, Start, plugins};
@@ -25,9 +25,19 @@ use crate::provided::{Carried, ProvidedCall};
 /// The interface a hosting extension exports.
 pub const HOSTED: &str = "horizon:ui/hosted-sessions";
 
-/// The extension that hosts the workspace's agent sessions: the one of the
-/// kind's name.
-pub const AGENTS: &str = "agent";
+/// Whether `extension` hosts sessions: it exports [`HOSTED`].
+pub(super) fn hosts(extension: &crate::extension::Extension) -> bool {
+    extension.provides.contains_key(HOSTED)
+}
+
+/// The extension that hosts sessions of `kind`: the one of the kind's name.
+pub(super) fn host_of(kind: SessionKind) -> Option<&'static str> {
+    let SessionKind::Hosted(name) = kind else {
+        return None;
+    };
+    let extension = plugins::extension(name).filter(|extension| hosts(extension))?;
+    Some(extension.name)
+}
 
 /// What a call of a hosting extension gave.
 type Answer = Result<Vec<Carried>, String>;
@@ -58,6 +68,10 @@ pub struct Summary {
     pub directory: Option<String>,
     pub doing: String,
     pub detail: Option<String>,
+    pub attention: Option<Attention>,
+    pub working: bool,
+    pub present: bool,
+    pub finished: bool,
 }
 
 impl Summary {
@@ -80,6 +94,18 @@ impl Summary {
                 "directory" => summary.directory = optional(value),
                 "doing" => summary.doing = text(value).unwrap_or_default(),
                 "detail" => summary.detail = optional(value),
+                "attention" => {
+                    summary.attention = match value {
+                        Carried::Option(Some(inner)) => match &**inner {
+                            Carried::Enum(case) => Attention::from_label(case),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                }
+                "working" => summary.working = matches!(value, Carried::Bool(true)),
+                "present" => summary.present = matches!(value, Carried::Bool(true)),
+                "finished" => summary.finished = matches!(value, Carried::Bool(true)),
                 _ => {}
             }
         }
@@ -87,22 +113,23 @@ impl Summary {
     }
 }
 
-/// What a board row says of an agent session doing `status`.
-fn board_activity(status: AgentStatus) -> crate::board::activity::BoardSessionActivity {
+/// What a board row says of a session doing what the agent extension
+/// calls `doing`.
+fn board_activity(doing: &str) -> crate::board::activity::BoardSessionActivity {
     use crate::board::activity::BoardSessionActivity as Told;
-    match status {
-        AgentStatus::Loading => Told::Loading,
-        AgentStatus::Unavailable => Told::Unavailable,
-        AgentStatus::Starting => Told::Starting,
-        AgentStatus::Running => Told::Running,
-        AgentStatus::ToolRunning => Told::ToolRunning,
-        AgentStatus::WaitingForInput => Told::WaitingForInput,
-        AgentStatus::WaitingForApproval => Told::WaitingForApproval,
-        AgentStatus::Cancelled => Told::Cancelled,
-        AgentStatus::Completed => Told::Completed,
-        AgentStatus::Failed => Told::Failed,
-        AgentStatus::Paused => Told::Paused,
-        AgentStatus::Terminated => Told::Terminated,
+    match doing {
+        "unavailable" => Told::Unavailable,
+        "starting" => Told::Starting,
+        "running" => Told::Running,
+        "running-a-tool" => Told::ToolRunning,
+        "waiting-for-input" => Told::WaitingForInput,
+        "waiting-for-approval" => Told::WaitingForApproval,
+        "cancelled" => Told::Cancelled,
+        "completed" => Told::Completed,
+        "failed" => Told::Failed,
+        "paused" => Told::Paused,
+        "terminated" => Told::Terminated,
+        _ => Told::Loading,
     }
 }
 
@@ -189,7 +216,7 @@ impl Shell {
                     let now_ms = (std::time::SystemTime::now())
                         .duration_since(std::time::UNIX_EPOCH)
                         .map_or(0, |since| since.as_millis() as u64);
-                    let doing = Some(Doing::Agent(AgentStatus::Unavailable));
+                    let doing = Some(Doing::Hosted(HostedActivity::unavailable()));
                     shell.model.update(|model| {
                         model.set_session_activity(session, doing, Some(error), now_ms);
                     });
@@ -316,12 +343,16 @@ impl Shell {
         let now_ms = (std::time::SystemTime::now())
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as u64);
-        let doing = AgentStatus::from_label(&summary.doing).map(Doing::Agent);
         // What a board row says of a session bound to its task.
-        if let Some(Doing::Agent(status)) = &doing {
-            let told = board_activity(*status);
-            (self.kept().board_activity).update(|known| _ = known.insert(session, told));
-        }
+        let told = board_activity(&summary.doing);
+        (self.kept().board_activity).update(|known| _ = known.insert(session, told));
+        let doing = Some(Doing::Hosted(HostedActivity {
+            state: summary.doing.clone(),
+            attention: summary.attention,
+            working: summary.working,
+            present: summary.present,
+            finished: summary.finished,
+        }));
         self.model.update(|model| {
             let title = summary
                 .title
@@ -406,19 +437,19 @@ impl Shell {
 }
 
 impl Shell {
-    /// The view of the agent session `session` in the pane `pane`: the
+    /// The view of the session `session` of `kind` in the pane `pane`: the
     /// hosting extension's pane of it. A session that `begins` is started
     /// first, and has no view until it has its id, when its panes are
     /// made again.
     pub(super) fn hosted_pane(
         &self,
         pane: PaneId,
+        kind: SessionKind,
         session: SessionId,
         begins: Option<Start>,
     ) -> Option<(El, plugins::Shown)> {
         let kept = self.kept();
-        plugins::extension(AGENTS)?;
-        kept.agent_program.as_ref()?;
+        let host = host_of(kind)?;
         if let Some(start) = begins {
             // It works where the session it was made from is.
             let directory = start.directory.or_else(|| {
@@ -432,7 +463,7 @@ impl Shell {
             self.model
                 .update(|model| model.set_session_directory(session, directory.clone()));
             self.start_hosted(
-                AGENTS,
+                host,
                 session,
                 directory.to_string_lossy().into_owned(),
                 start.instructions,
@@ -446,19 +477,18 @@ impl Shell {
         // (One out of reach is tried again: a pane of it was asked for.)
         kept.unreachable.borrow_mut().remove(&session);
         if !self.keeps_hosted(session) && !kept.resuming.borrow().contains(&session) {
-            self.keep_hosted(AGENTS, session);
+            self.keep_hosted(host, session);
         }
         let shown = PluginPane {
-            name: AGENTS.to_string(),
+            name: host.to_string(),
             title: String::new(),
             state: serde_json::Value::String(format!("{{session: \"{}\"}}", session.as_uuid())),
         };
         self.mount_plugin(pane, &shown, RwSignal::new(Vec::new()))
     }
 
-    /// Keeps the workspace's agent sessions, and ends those it no longer
-    /// has: one resumed that the agent has not is no session of the
-    /// workspace's either.
+    /// Keeps the workspace's hosted sessions, and ends those it no longer
+    /// has.
     pub(super) fn keep_hosted_sessions(&self, sessions: &HashSet<SessionId>) {
         let kept = self.kept();
         let gone: Vec<SessionId> = (kept.hosted.borrow().keys())
@@ -468,26 +498,21 @@ impl Shell {
         for session in gone {
             self.terminate_hosted(session);
         }
-        // (With no agent's program, there are no agent sessions to host.)
-        if !self.extensions_read()
-            || plugins::extension(AGENTS).is_none()
-            || kept.agent_program.is_none()
-        {
+        if !self.extensions_read() {
             return;
         }
-        let agents: Vec<SessionId> = self.model.with_untracked(|model| {
+        let hosted: Vec<(&'static str, SessionId)> = self.model.with_untracked(|model| {
             (model.session_summaries().into_iter())
-                .filter(|summary| summary.kind == SessionKind::Agent)
-                .map(|summary| summary.id)
+                .filter_map(|summary| Some((host_of(summary.kind)?, summary.id)))
                 .collect()
         });
-        for session in agents {
+        for (host, session) in hosted {
             let waiting = kept.unnamed.borrow().contains_key(&session)
                 || kept.starting.borrow().contains_key(&session)
                 || kept.resuming.borrow().contains(&session)
                 || kept.unreachable.borrow().contains(&session);
             if !waiting && !self.keeps_hosted(session) {
-                self.keep_hosted(AGENTS, session);
+                self.keep_hosted(host, session);
             }
         }
     }

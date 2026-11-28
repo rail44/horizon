@@ -96,6 +96,10 @@ mod fixture_provider {
                     _ => "waiting-for-input".to_string(),
                 },
                 detail: (times > 0).then(|| format!("added {added}")),
+                attention: (times > 0).then_some(hosted_sessions::Attention::Input),
+                working: times == 0,
+                present: true,
+                finished: false,
             }
         }
 

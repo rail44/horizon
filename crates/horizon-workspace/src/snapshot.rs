@@ -93,7 +93,7 @@ mod tests {
     fn the_snapshot_gives_the_tree_and_names_a_tab_by_its_group_and_index() {
         let mut workspace = Workspace::mvp();
         workspace.split_active(SessionKind::Terminal, SessionId::new());
-        workspace.open_tab_with_new_session_activated(SessionKind::Agent, true);
+        workspace.open_tab_with_new_session_activated(SessionKind::Hosted("agent"), true);
 
         let snapshot = workspace_snapshot(&workspace);
         let tabs = &snapshot["layout"]["tabs"];

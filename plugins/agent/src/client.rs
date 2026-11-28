@@ -561,8 +561,7 @@ impl Session {
     }
 
     /// What the session list shows of it: its title, its directory, what
-    /// it is doing in the workspace's words for an agent's session, and
-    /// that in a line.
+    /// it is doing in this extension's word, and that in a line.
     pub fn summary(&self) -> (Option<String>, Option<String>, String, Option<String>) {
         use horizon_session_model::agent_view::title::derive_title_from_items;
         use horizon_session_model::title::derive_session_title;

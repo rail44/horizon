@@ -30,7 +30,7 @@ fn split_creates_new_attachment_for_session() {
 fn pane_id_accessors_resolve_kind_session_and_title_for_a_specific_pane() {
     let mut workspace = Workspace::mvp();
     let session_id = SessionId::new();
-    let pane_id = workspace.split_active(SessionKind::Agent, session_id);
+    let pane_id = workspace.split_active(SessionKind::Hosted("agent"), session_id);
 
     assert_eq!(
         workspace
@@ -38,12 +38,12 @@ fn pane_id_accessors_resolve_kind_session_and_title_for_a_specific_pane() {
             .map(|plugin| plugin.name.as_str()),
         Some("agent")
     );
-    assert_eq!(workspace.agent_session_id(pane_id), Some(session_id));
+    assert_eq!(workspace.hosted_session_id(pane_id), Some(session_id));
     assert_eq!(workspace.terminal_session_id(pane_id), None);
     assert!(workspace.pane_title_for(pane_id).is_some());
     // The other (unrelated) pane must not be confused with this one.
     let first_pane_id = workspace.visible_pane_id(0).expect("first pane");
-    assert_ne!(workspace.agent_session_id(first_pane_id), Some(session_id));
+    assert_ne!(workspace.hosted_session_id(first_pane_id), Some(session_id));
 }
 
 #[test]
@@ -288,7 +288,10 @@ fn all_pane_ids_includes_panes_in_every_tab_not_just_the_active_one() {
     let mut workspace = Workspace::mvp();
     let first_pane_id = workspace.visible_pane_id(0).expect("first pane");
     let second_pane_id = workspace.split_active(SessionKind::Terminal, SessionId::new());
-    let third_pane_id = workspace.open_tab(Content::Session(SessionKind::Agent, SessionId::new()));
+    let third_pane_id = workspace.open_tab(Content::Session(
+        SessionKind::Hosted("agent"),
+        SessionId::new(),
+    ));
 
     let all = workspace.all_pane_ids();
 
@@ -311,13 +314,16 @@ fn split_active_with_new_session_uses_active_pane_kind() {
         Some(terminal_session_id)
     );
 
-    workspace.open_tab(Content::Session(SessionKind::Agent, SessionId::new()));
+    workspace.open_tab(Content::Session(
+        SessionKind::Hosted("agent"),
+        SessionId::new(),
+    ));
     let (agent_kind, agent_session_id) = workspace
         .split_active_with_new_session()
         .expect("agent split");
-    assert_eq!(agent_kind, SessionKind::Agent);
+    assert_eq!(agent_kind, SessionKind::Hosted("agent"));
     assert_eq!(
-        workspace.visible_agent_session_id(1),
+        workspace.visible_hosted_session_id(1),
         Some(agent_session_id)
     );
 }
@@ -624,7 +630,7 @@ fn set_session_parent_is_reflected_in_session_summaries() {
     let mut workspace = Workspace::mvp();
     let parent_id = workspace.active_terminal_session_id().expect("session");
     let child_id = SessionId::new();
-    workspace.register_detached_session(crate::SessionKind::Agent, child_id);
+    workspace.register_detached_session(crate::SessionKind::Hosted("agent"), child_id);
 
     workspace.set_session_parent(child_id, parent_id);
 
@@ -685,7 +691,7 @@ fn a_registered_detached_session_is_attachable() {
         "an unregistered id must not attach"
     );
 
-    workspace.register_detached_session(crate::SessionKind::Agent, session_id);
+    workspace.register_detached_session(crate::SessionKind::Hosted("agent"), session_id);
     workspace
         .attach_existing_session_to_split_activated(session_id, true)
         .expect("the registered session attaches");
@@ -711,7 +717,7 @@ fn session_display_numbers_are_not_reused_after_terminate() {
 fn attach_existing_session_to_split_reuses_session_kind() {
     let mut workspace = Workspace::mvp();
     let session_id = SessionId::new();
-    workspace.open_tab(Content::Session(SessionKind::Agent, session_id));
+    workspace.open_tab(Content::Session(SessionKind::Hosted("agent"), session_id));
     workspace.close_tab_index(1);
 
     let pane_id = workspace
@@ -744,9 +750,10 @@ fn attaching_a_session_a_pane_shows_adds_no_pane_and_shows_that_one() {
 fn open_tab_with_new_session_attaches_requested_kind() {
     let mut workspace = Workspace::mvp();
 
-    let session_id = workspace.open_tab_with_new_session_activated(crate::SessionKind::Agent, true);
+    let session_id =
+        workspace.open_tab_with_new_session_activated(crate::SessionKind::Hosted("agent"), true);
 
-    assert_eq!(workspace.visible_agent_session_id(0), Some(session_id));
+    assert_eq!(workspace.visible_hosted_session_id(0), Some(session_id));
     assert_eq!(workspace.visible_panes()[0].plugin.name, "agent");
     assert!(workspace.session_is_referenced(session_id));
 }
@@ -757,7 +764,10 @@ fn opening_tab_is_reflected_in_tab_summaries() {
     let first_session = workspace.active_terminal_session_id().expect("session");
     let agent_session = SessionId::new();
 
-    workspace.open_tab(Content::Session(SessionKind::Agent, agent_session));
+    workspace.open_tab(Content::Session(
+        SessionKind::Hosted("agent"),
+        agent_session,
+    ));
 
     assert_eq!(
         workspace.tab_summaries(),
@@ -785,7 +795,7 @@ fn opening_tab_is_reflected_in_tab_summaries() {
 #[test]
 fn activate_tab_index_switches_visible_panes() {
     let mut workspace = Workspace::mvp();
-    workspace.open_tab(Content::View(SessionKind::Agent.plugin()));
+    workspace.open_tab(Content::View(SessionKind::Hosted("agent").plugin()));
 
     assert!(workspace.activate_tab_index(0));
     assert_eq!(workspace.visible_panes()[0].plugin.name, "terminal");
@@ -851,26 +861,26 @@ fn close_active_tab_returns_active_tab_sessions() {
 #[test]
 fn close_active_tab_activates_neighbor() {
     let mut workspace = Workspace::mvp();
-    workspace.open_tab(Content::View(SessionKind::Agent.plugin()));
+    workspace.open_tab(Content::View(SessionKind::Hosted("agent").plugin()));
     workspace.open_tab(Content::Session(SessionKind::Terminal, SessionId::new()));
 
     assert!(workspace.tab_summaries()[2].active);
     assert_eq!(workspace.close_tab_index(2).len(), 1);
     assert_eq!(workspace.tab_count(), 2);
     assert!(workspace.tab_summaries()[1].active);
-    assert_eq!(workspace.active_title(), "AI Agent");
+    assert_eq!(workspace.active_title(), "Agent");
 }
 
 #[test]
 fn close_inactive_tab_preserves_active_tab() {
     let mut workspace = Workspace::mvp();
     let first_session = workspace.active_terminal_session_id().expect("session");
-    workspace.open_tab(Content::View(SessionKind::Agent.plugin()));
+    workspace.open_tab(Content::View(SessionKind::Hosted("agent").plugin()));
 
-    assert_eq!(workspace.active_title(), "AI Agent");
+    assert_eq!(workspace.active_title(), "Agent");
     assert_eq!(workspace.close_tab_index(0), vec![first_session]);
     assert_eq!(workspace.tab_count(), 1);
-    assert_eq!(workspace.active_title(), "AI Agent");
+    assert_eq!(workspace.active_title(), "Agent");
 }
 
 #[test]
@@ -890,7 +900,7 @@ fn activate_tab_index_switches_tab_and_focuses_its_active_pane() {
     let mut workspace = Workspace::mvp();
     workspace.split_active(SessionKind::Terminal, SessionId::new());
     workspace.activate_visible_pane(0);
-    workspace.open_tab(Content::View(SessionKind::Agent.plugin()));
+    workspace.open_tab(Content::View(SessionKind::Hosted("agent").plugin()));
 
     assert_eq!(workspace.active_tab_index(), 1);
     assert!(workspace.activate_tab_index(0));
@@ -905,7 +915,7 @@ fn activate_tab_index_switches_tab_and_focuses_its_active_pane() {
 fn show_tab_of_shows_a_panes_tab_and_leaves_the_focus() {
     let mut workspace = Workspace::mvp();
     let first = workspace.visible_panes()[0].id;
-    workspace.open_tab(Content::View(SessionKind::Agent.plugin()));
+    workspace.open_tab(Content::View(SessionKind::Hosted("agent").plugin()));
     let second = workspace.visible_panes()[0].id;
     assert_eq!(workspace.active_tab_index(), 1);
 
@@ -919,7 +929,7 @@ fn show_tab_of_shows_a_panes_tab_and_leaves_the_focus() {
 #[test]
 fn active_tab_index_tracks_active_tab() {
     let mut workspace = Workspace::mvp();
-    workspace.open_tab(Content::View(SessionKind::Agent.plugin()));
+    workspace.open_tab(Content::View(SessionKind::Hosted("agent").plugin()));
 
     assert_eq!(workspace.active_tab_index(), 1);
     assert!(workspace.activate_tab_index(0));
@@ -1153,9 +1163,7 @@ fn a_title_reset_restores_the_fallback_and_an_unknown_session_is_ignored() {
 
 #[test]
 fn what_a_session_does_is_news_until_the_session_is_looked_at() {
-    use crate::types::{
-        AgentStatus, Attention, BlockedOn, Doing, ProgramState, ProgramStatus, SessionActivity,
-    };
+    use crate::types::{Attention, BlockedOn, Doing, ProgramState, ProgramStatus, SessionActivity};
 
     let mut workspace = Workspace::mvp();
     let session = workspace.active_terminal_session_id().expect("session");
@@ -1232,29 +1240,33 @@ fn what_a_session_does_is_news_until_the_session_is_looked_at() {
         (program(ProgramState::Working, None), false, None),
         (program(ProgramState::Idle, None), false, None),
         (
-            Doing::Agent(AgentStatus::WaitingForApproval),
+            crate::tests::agent_activity("waiting-for-approval"),
             true,
             Some(Attention::Approval),
         ),
         (
-            Doing::Agent(AgentStatus::Paused),
+            crate::tests::agent_activity("paused"),
             true,
             Some(Attention::Input),
         ),
         (
-            Doing::Agent(AgentStatus::Failed),
+            crate::tests::agent_activity("failed"),
             true,
             Some(Attention::Failed),
         ),
         (
-            Doing::Agent(AgentStatus::Completed),
+            crate::tests::agent_activity("completed"),
             false,
             Some(Attention::Unseen),
         ),
-        (Doing::Agent(AgentStatus::Completed), true, None),
-        (Doing::Agent(AgentStatus::WaitingForInput), false, None),
-        (Doing::Agent(AgentStatus::Running), false, None),
-        (Doing::Agent(AgentStatus::Cancelled), false, None),
+        (crate::tests::agent_activity("completed"), true, None),
+        (
+            crate::tests::agent_activity("waiting-for-input"),
+            false,
+            None,
+        ),
+        (crate::tests::agent_activity("running"), false, None),
+        (crate::tests::agent_activity("cancelled"), false, None),
     ] {
         assert_eq!(reads(doing.clone(), seen), read, "{doing:?}, seen: {seen}");
     }
@@ -1262,7 +1274,7 @@ fn what_a_session_does_is_news_until_the_session_is_looked_at() {
 
 #[test]
 fn what_was_looked_at_stays_seen_until_the_session_has_been_at_work() {
-    use crate::types::{AgentStatus, Doing, ProgramState, ProgramStatus};
+    use crate::types::{Doing, ProgramState, ProgramStatus};
 
     let mut workspace = Workspace::mvp();
     let session = workspace.active_terminal_session_id().expect("session");
@@ -1276,18 +1288,28 @@ fn what_was_looked_at_stays_seen_until_the_session_has_been_at_work() {
             app: None,
         })
     };
-    let completed = Doing::Agent(AgentStatus::Completed);
+    let completed = crate::tests::agent_activity("completed");
 
     // Out of reach and back with nothing done in between: still seen.
     workspace.set_session_activity(session, Some(completed.clone()), None, 0);
     workspace.mark_session_seen(session);
-    workspace.set_session_activity(session, Some(Doing::Agent(AgentStatus::Loading)), None, 0);
+    workspace.set_session_activity(
+        session,
+        Some(crate::tests::agent_activity("loading")),
+        None,
+        0,
+    );
     assert!(!seen(&workspace));
     workspace.set_session_activity(session, Some(completed.clone()), None, 0);
     assert!(seen(&workspace));
 
     // At work and done again: what is done now is new.
-    workspace.set_session_activity(session, Some(Doing::Agent(AgentStatus::Running)), None, 0);
+    workspace.set_session_activity(
+        session,
+        Some(crate::tests::agent_activity("running")),
+        None,
+        0,
+    );
     workspace.set_session_activity(session, Some(completed.clone()), None, 0);
     assert!(!seen(&workspace));
 
@@ -1377,7 +1399,7 @@ fn showing_a_session_goes_to_its_pane_or_puts_it_beside_the_active_one() {
 
     // One no pane shows: a pane of it, beside the active one.
     let detached = SessionId::new();
-    workspace.register_detached_session(SessionKind::Agent, detached);
+    workspace.register_detached_session(SessionKind::Hosted("agent"), detached);
     assert!(workspace.show_session(detached));
     assert_eq!(workspace.active_session_id(), Some(detached));
     assert_eq!(workspace.visible_panes().len(), 3);
@@ -1393,7 +1415,7 @@ fn ending_a_session_with_what_was_derived_from_it_leaves_the_others() {
     let kept = workspace.active_terminal_session_id().expect("session");
     let (root, child, grandchild) = (SessionId::new(), SessionId::new(), SessionId::new());
     for session in [root, child, grandchild] {
-        workspace.register_detached_session(SessionKind::Agent, session);
+        workspace.register_detached_session(SessionKind::Hosted("agent"), session);
     }
     workspace.set_session_parent(child, root);
     workspace.set_session_parent(grandchild, child);
@@ -1408,7 +1430,7 @@ fn ending_a_session_with_what_was_derived_from_it_leaves_the_others() {
 
 #[test]
 fn a_session_has_done_what_it_does_since_it_came_to_do_it() {
-    use crate::types::{AgentStatus, Doing, ProgramState, ProgramStatus};
+    use crate::types::{Doing, ProgramState, ProgramStatus};
 
     let mut workspace = Workspace::mvp();
     let session = workspace.active_terminal_session_id().expect("session");
@@ -1425,7 +1447,7 @@ fn a_session_has_done_what_it_does_since_it_came_to_do_it() {
         blocked_on: None,
         app: None,
     });
-    let completed = Doing::Agent(AgentStatus::Completed);
+    let completed = crate::tests::agent_activity("completed");
 
     // Its words change as it works; it has worked since it began.
     assert!(workspace.set_session_activity(session, Some(working.clone()), None, 100));
@@ -1442,7 +1464,12 @@ fn a_session_has_done_what_it_does_since_it_came_to_do_it() {
     assert_eq!(since(&workspace), Some(400));
 
     // Out of reach and back, or restarted, it has done it since it did.
-    workspace.set_session_activity(session, Some(Doing::Agent(AgentStatus::Loading)), None, 500);
+    workspace.set_session_activity(
+        session,
+        Some(crate::tests::agent_activity("loading")),
+        None,
+        500,
+    );
     assert_eq!(since(&workspace), Some(500));
     workspace.set_session_activity(session, Some(completed.clone()), None, 600);
     assert_eq!(since(&workspace), Some(400));
@@ -1470,4 +1497,23 @@ fn a_state_kept_with_a_programs_words_in_it_is_still_read() {
     let with_words = state.to_string();
     let restored = Workspace::from_persisted_json(&with_words).expect("restore");
     assert_eq!(restored.session_activity(session), None);
+}
+
+/// An agent session's activity as the agent extension reads its status
+/// (`plugins/agent`'s `summary`), for the tests.
+#[cfg(test)]
+pub(crate) fn agent_activity(word: &str) -> crate::types::Doing {
+    use crate::types::{Attention, Doing, HostedActivity};
+    Doing::Hosted(HostedActivity {
+        state: word.to_string(),
+        attention: match word {
+            "waiting-for-approval" => Some(Attention::Approval),
+            "paused" => Some(Attention::Input),
+            "failed" => Some(Attention::Failed),
+            _ => None,
+        },
+        working: matches!(word, "running" | "running-a-tool"),
+        present: !matches!(word, "loading" | "unavailable" | "terminated"),
+        finished: word == "completed",
+    })
 }

@@ -135,9 +135,20 @@ mod agent {
         fn summary(&self) -> hosted_sessions::Summary {
             self.read.set(self.session.0.changes.now());
             let (title, directory, doing, detail) = self.session.0.summary();
+            // The reading of its status that is the same for every kind.
+            let attention = match doing.as_str() {
+                "waiting-for-approval" => Some(hosted_sessions::Attention::Approval),
+                "paused" => Some(hosted_sessions::Attention::Input),
+                "failed" => Some(hosted_sessions::Attention::Failed),
+                _ => None,
+            };
             hosted_sessions::Summary {
                 title,
                 directory,
+                attention,
+                working: matches!(doing.as_str(), "running" | "running-a-tool"),
+                present: !matches!(doing.as_str(), "loading" | "unavailable" | "terminated"),
+                finished: doing == "completed",
                 doing,
                 detail,
             }
