@@ -176,11 +176,7 @@ fn a_session_of_a_real_terminald_runs_what_is_typed_into_the_view() {
 fn open(daemon: &Daemon, terminald: &Terminald, state: &Path) -> (App, Shell) {
     let opening = workspace::Opening {
         reload_terminals: Some(terminald.reload()),
-        ..restore::opening(
-            WorkspaceStateStore::new(state.to_path_buf()),
-            terminald,
-            None,
-        )
+        ..restore::opening(WorkspaceStateStore::new(state.to_path_buf()), terminald)
     };
     let (spawning, spec) = (terminald.clone(), daemon.spec());
     let spawn: workspace::Spawn = Box::new(move |starting| {

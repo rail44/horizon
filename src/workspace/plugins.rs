@@ -25,7 +25,6 @@ mod styles {
 use horizon_workspace::{PaneId, PluginPane, SessionId};
 
 use super::Shell;
-use crate::agent::plugin::AgentPlugin;
 use crate::background::Background;
 use crate::board::plugin::{
     BoardListPlugin, BoardThreadPlugin, ListAsked, ThreadAsked, ThreadState,
@@ -105,7 +104,6 @@ pub(super) fn commands() -> Vec<Listed> {
     commands.extend(listed::<BoardThreadPlugin>());
     commands.extend(listed::<PreviewPlugin>());
     commands.extend(listed::<TerminalPlugin>());
-    commands.extend(listed::<AgentPlugin>());
     EXTENSIONS.with(|kept| {
         for extension in kept.borrow().iter() {
             commands.extend(extension.pane_commands.iter().map(|command| Listed {
@@ -195,25 +193,26 @@ impl Shell {
             }
             BoardThreadPlugin::NAME => {
                 let source = self.board_source();
-                let root = match &source {
-                    crate::board::Source::Root(root) => Some(root.clone()),
-                    crate::board::Source::Ready(_) => None,
-                };
                 let plugin = BoardThreadPlugin {
                     source,
                     background: background(),
                     activity,
                 };
                 self.mount(pane, plugin, state, move |asked| match asked {
+                    // (A task's session the workspace has is shown.)
                     ThreadAsked::View(thread::Asked::OpenSession { session, failed }) => {
-                        shell.open_task_session(session, failed);
+                        let known = (shell.model)
+                            .with_untracked(|model| model.session_kind(session).is_some());
+                        match known {
+                            true => shell.show_session(session),
+                            false => failed.run("the workspace has no such session".to_string()),
+                        }
                     }
-                    ThreadAsked::View(thread::Asked::Consult {
-                        task,
-                        session,
-                        text,
-                        failed,
-                    }) => shell.consult_task(root.clone(), task, session, text, failed),
+                    // (Sending a task's session what was written is not the
+                    // board's now: board #114, 2026-11-28.)
+                    ThreadAsked::View(thread::Asked::Consult { failed, .. }) => {
+                        failed.run("the board no longer sends a task's session".to_string());
+                    }
                     ThreadAsked::Bound(sessions) => bound.set(sessions),
                     ThreadAsked::BackToList => shell.back_to_board_list(pane),
                 })
@@ -397,7 +396,6 @@ impl Shell {
             sessions: Some(self.session_asks()),
             modal: Some(self.modal_asks(None)),
             workspace: Some(self.workspace_asks()),
-            agent: Some(self.agent_asks()),
             calls: self.call_asks(&extension),
             provided: Some(self.provided_asks()),
             agent_program: kept.agent_program.clone(),
@@ -428,9 +426,8 @@ impl Shell {
 }
 
 /// The names of the plugins this shell has of its own.
-pub(super) const NAMES: [&str; 5] = [
+pub(super) const NAMES: [&str; 4] = [
     TerminalPlugin::NAME,
-    AgentPlugin::NAME,
     BoardListPlugin::NAME,
     BoardThreadPlugin::NAME,
     PreviewPlugin::NAME,

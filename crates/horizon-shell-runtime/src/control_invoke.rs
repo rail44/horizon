@@ -1,7 +1,6 @@
 //! The control plane's external commands, their arguments validated
 //! before any shell operation runs: what both shells dispatch on.
 
-use crate::agent_model::ToolCallIdentity;
 use horizon_control::contract::Invoke;
 use horizon_workspace::commands::CommandId;
 use horizon_workspace::{SessionId, SplitAxis};
@@ -38,30 +37,6 @@ pub enum Command {
     Terminate(SessionId),
     TerminateAllDetached,
     Execute(CommandId),
-    Approve {
-        session_id: SessionId,
-        identity: ToolCallIdentity,
-    },
-    Deny {
-        session_id: SessionId,
-        identity: ToolCallIdentity,
-        reason: Option<String>,
-    },
-    CancelTurn(SessionId),
-    Send {
-        session_id: SessionId,
-        text: String,
-    },
-    SetModel {
-        session_id: SessionId,
-        provider: String,
-        model: String,
-    },
-    SetEffort {
-        session_id: SessionId,
-        /// The level's word.
-        level: String,
-    },
     /// Takes the extension whose component is `file` in place of the one
     /// of its name, until it is reset or the app restarts.
     ExtensionUse {
@@ -114,29 +89,6 @@ pub fn parse(invoke: &Invoke) -> Result<Command, String> {
         "open-terminal-in-session-directory" => {
             Command::Execute(CommandId::OpenTerminalInSessionDirectory)
         }
-        "approve" => Command::Approve {
-            session_id: session_id_arg(args, "session_id")?,
-            identity: approval_identity_arg(args)?,
-        },
-        "deny" => Command::Deny {
-            session_id: session_id_arg(args, "session_id")?,
-            identity: approval_identity_arg(args)?,
-            reason: optional_string_arg(args, "reason")?,
-        },
-        "cancel-turn" => Command::CancelTurn(session_id_arg(args, "session_id")?),
-        "send" => Command::Send {
-            session_id: session_id_arg(args, "session_id")?,
-            text: nonempty_string_arg(args, "text")?,
-        },
-        "set-model" => Command::SetModel {
-            session_id: session_id_arg(args, "session_id")?,
-            provider: nonempty_string_arg(args, "provider")?,
-            model: nonempty_string_arg(args, "model")?,
-        },
-        "set-effort" => Command::SetEffort {
-            session_id: session_id_arg(args, "session_id")?,
-            level: nonempty_string_arg(args, "level")?,
-        },
         "extension-use" => Command::ExtensionUse {
             file: nonempty_string_arg(args, "file")?.into(),
         },
@@ -211,17 +163,7 @@ fn optional_string_arg(args: &serde_json::Value, key: &str) -> Result<Option<Str
     }
 }
 
-fn approval_identity_arg(args: &serde_json::Value) -> Result<ToolCallIdentity, String> {
-    let occurrence_id = required_string_arg(args, "occurrence_id")?;
-    if occurrence_id.is_empty() {
-        return Err("approval requires a non-empty occurrence_id".into());
-    }
-    Ok(ToolCallIdentity { occurrence_id })
-}
-
-/// Parses a required plain-string argument -- the `send` command's `text`
-/// payload. Mirrors [`approval_identity_arg`]'s shape but returns a bare `String`
-/// rather than a typed wrapper. The `send` arm enforces non-emptiness
+/// Parses a required plain-string argument. The `send` arm enforces non-emptiness
 /// separately (empty input is rejected at the CLI layer already; this is
 /// defensive).
 /// Parses a table of strings by name; none when the key is left out.
@@ -325,7 +267,6 @@ mod tests {
 
     #[test]
     fn invalid_arguments_report_the_first_error_before_execution() {
-        let id = uuid::Uuid::nil().to_string();
         for (command, args, expected) in [
             (
                 "new",
@@ -338,26 +279,6 @@ mod tests {
                 "`named` must be a table of strings",
             ),
             ("new", serde_json::json!({}), "`plugin` is required"),
-            (
-                "send",
-                serde_json::json!({"text": ""}),
-                "`session_id` is required",
-            ),
-            (
-                "send",
-                serde_json::json!({"session_id": id, "text": ""}),
-                "`text` must not be empty",
-            ),
-            (
-                "set-model",
-                serde_json::json!({"session_id": id, "provider": "", "model": ""}),
-                "`provider` must not be empty",
-            ),
-            (
-                "set-model",
-                serde_json::json!({"session_id": id, "provider": "p", "model": ""}),
-                "`model` must not be empty",
-            ),
         ] {
             assert_eq!(
                 parse(&Invoke {
@@ -368,15 +289,6 @@ mod tests {
                 expected
             );
         }
-    }
-
-    #[test]
-    fn model_switch_dispatches() {
-        std::assert_matches!(
-            parse(&Invoke { command: "set-model".into(), args: serde_json::json!({
-            "session_id": uuid::Uuid::nil().to_string(), "provider": "p", "model": "m",
-        }) }).unwrap(), Command::SetModel { provider, model, .. } if provider == "p" && model == "m"
-        );
     }
 
     #[test]
@@ -471,25 +383,6 @@ mod tests {
         assert_eq!(
             optional_string_arg(&args, "reason").unwrap_err(),
             "`reason` must be a string".to_string()
-        );
-    }
-
-    #[test]
-    fn approval_identity_requires_the_occurrence_and_preserves_it() {
-        use super::approval_identity_arg;
-        use crate::agent_model::ToolCallIdentity;
-        for args in [
-            serde_json::json!({}),
-            serde_json::json!({"occurrence_id":""}),
-            serde_json::json!({"occurrence_id":42}),
-        ] {
-            assert!(approval_identity_arg(&args).is_err());
-        }
-        assert_eq!(
-            approval_identity_arg(&serde_json::json!({"occurrence_id":"old"})).unwrap(),
-            ToolCallIdentity {
-                occurrence_id: "old".into()
-            }
         );
     }
 }

@@ -3,17 +3,14 @@ name = "horizon-shell-runtime"
 version = "0.1.0"
 edition = "2024"
 
-# The shell's side of the two runtimes, apart from any UI framework: the
-# eager clients of `horizon-agent-acp` and `horizon-terminald`, their route
-# tables, and the agent session model the agent routes carry. A shell
-# bridges an attachment's channels into its own framework's tasks.
+# The shell's side of the terminal runtime, apart from any UI framework:
+# the eager client of `horizon-terminald` and its route table. A shell
+# bridges an attachment's channels into its own framework's tasks. (The
+# agent's client is the agent extension's.)
 [dependencies]
-agent-client-protocol = { workspace = true }
 crossbeam-channel = "0.5"
 futures = "0.3"
 horizon-control = { path = "../horizon-control" }
-# The fold of what an agent sends and the pane's view model of it.
-horizon-session-model = { path = "../horizon-session-model" }
 horizon-terminal-core = { path = "../horizon-terminal-core" }
 horizon-wire = { path = "../horizon-wire" }
 horizon-workspace = { path = "../horizon-workspace" }

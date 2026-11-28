@@ -128,8 +128,9 @@ fn rows(
     }
 }
 
-/// Opens the picker over the session the pane shows.
-pub fn open() {
+/// Opens the picker over the session the pane shows; at its effort step
+/// when `at_effort` and the session has one.
+pub fn open(at_effort: bool) {
     let Some((models, effort, session)) = SHOWING.with_borrow(|showing| {
         let showing = showing.as_ref()?;
         let model = showing.model.borrow();
@@ -142,7 +143,10 @@ pub fn open() {
         return;
     };
     horizon_ui::guest::modal(move |close| {
-        let stage = RwSignal::new(Stage::Providers);
+        let stage = RwSignal::new(match (at_effort, effort.is_some()) {
+            (true, true) => Stage::Effort,
+            _ => Stage::Providers,
+        });
         let query = RwSignal::new(String::new());
         let chosen = RwSignal::new(0usize);
         let (models, effort) = (Rc::new(models), Rc::new(effort));

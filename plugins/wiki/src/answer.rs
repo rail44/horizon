@@ -2,6 +2,8 @@
 //! comments are handed to the thread's session, one at a time, and each
 //! answer is written to the thread as the session's reply.
 //!
+//! The sessions are the agent extension's (`horizon-ext:agent/sessions`).
+//!
 //! It runs apart from the view (`horizon:ui/calls`): the view runs
 //! `answer-thread` once it has written a comment, and `settle-threads`
 //! when it shows a page, for what was left unanswered when Horizon last
@@ -14,7 +16,7 @@
 //! Its approvals are not answered here: they wait in the workspace's
 //! sessions, as any session's do.
 
-use horizon_ui::guest::{self, AgentSession, SessionStart};
+use crate::wiki::horizon_ext::agent::sessions::{self, Session as AgentSession, SessionStart};
 use horizon_wiki::annotation::{Agent, Annotation, markdown_body};
 use horizon_wiki::thread::Thread;
 use horizon_wiki::{Store, WikiError, agent};
@@ -56,13 +58,13 @@ fn thread(store: &Store, page: Uuid, root: &str) -> Result<Thread, String> {
 /// The thread's session: the one the store names for it, else a new one.
 async fn session_of(store: &Store, root: &str) -> Result<AgentSession, String> {
     if let Some(id) = store.thread_session(root)
-        && let Ok(session) = guest::resume_session(&id).await
+        && let Ok(session) = sessions::resume(id.clone()).await
     {
         return Ok(session);
     }
     let directory = (store.project())
         .ok_or("the wiki does not say which project it is of; open it from the project once")?;
-    let session = guest::start_session(SessionStart {
+    let session = sessions::start(SessionStart {
         directory: directory.to_string_lossy().into_owned(),
         instructions: Some(agent::thread_instructions()),
         read_only_tools: true,

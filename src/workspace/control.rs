@@ -6,14 +6,12 @@ use horizon_control::contract::{
     EnvelopeBody, Query, SessionEntry, Sessions, State, Workspace as Snapshot,
 };
 use horizon_control::host::executor::{ControlRequest, error_body};
-use horizon_shell_runtime::AgentCommand;
 use horizon_shell_runtime::control_invoke::{self, Command};
 use horizon_ui::reactive_graph::traits::{Update, WithUntracked};
 use horizon_workspace::commands::{CommandId, core_commands};
 use horizon_workspace::{PaneId, PluginPane, SessionId, SessionKind, Workspace};
 
 use super::{Shell, Start, plugins};
-use crate::agent::plugin::AgentPlugin;
 use crate::plugin::{Begins, Given, Plugin as _, SessionPlugin as _};
 use crate::preview::Target;
 use crate::terminal::plugin::TerminalPlugin;
@@ -44,71 +42,6 @@ impl Shell {
             ControlRequest::Query(_) => None,
         };
         match later {
-            Some(Command::SetModel {
-                session_id,
-                provider,
-                model,
-            }) => {
-                let Some(models) = self.kept().models.clone() else {
-                    reply(error_body("the agent runtime is not running"));
-                    return;
-                };
-                // The entry named `model` in the group named `provider`.
-                let Some(choices) = self
-                    .kept()
-                    .agents
-                    .borrow()
-                    .get(&session_id)
-                    .cloned()
-                    .map(|agent| agent.models())
-                else {
-                    reply(error_body("the session is not attached here"));
-                    return;
-                };
-                let entry = (choices.groups.iter())
-                    .filter(|group| group.name == provider)
-                    .flat_map(|group| group.entries.iter())
-                    .find(|entry| entry.name == model || entry.value == model)
-                    .map(|entry| entry.value.clone());
-                let Some(value) = entry else {
-                    reply(error_body(format!(
-                        "the session offers no {provider} {model}"
-                    )));
-                    return;
-                };
-                let option = choices.config_id;
-                std::thread::spawn(move || {
-                    reply(match models.set_option(session_id, &option, &value) {
-                        Ok(()) => EnvelopeBody::Ok { session_id: None },
-                        Err(error) => error_body(format!("model switch failed: {error}")),
-                    });
-                });
-            }
-            Some(Command::SetEffort { session_id, level }) => {
-                let Some(models) = self.kept().models.clone() else {
-                    reply(error_body("the agent runtime is not running"));
-                    return;
-                };
-                let agent = self.kept().agents.borrow().get(&session_id).cloned();
-                let Some(effort) = agent.and_then(|agent| agent.effort()) else {
-                    reply(error_body("the session has no effort to set"));
-                    return;
-                };
-                let entry = (effort.choices.iter())
-                    .find(|entry| entry.name == level || entry.value == level)
-                    .map(|entry| entry.value.clone());
-                let Some(value) = entry else {
-                    reply(error_body(format!("the session offers no effort {level}")));
-                    return;
-                };
-                let option = effort.config_id;
-                std::thread::spawn(move || {
-                    reply(match models.set_option(session_id, &option, &value) {
-                        Ok(()) => EnvelopeBody::Ok { session_id: None },
-                        Err(error) => error_body(format!("effort switch failed: {error}")),
-                    });
-                });
-            }
             // (Answered once the components are read, off the UI thread.)
             Some(Command::ExtensionUse { file }) => {
                 self.use_extension(file, move |shell, used| {
@@ -228,19 +161,6 @@ impl Shell {
                 self.run_extension_command_with(&found, command, arguments);
                 done
             }
-            Command::Approve {
-                session_id,
-                identity,
-            } => self.tell(session_id, AgentCommand::Approve { identity }),
-            Command::Deny {
-                session_id,
-                identity,
-                reason,
-            } => self.tell(session_id, AgentCommand::Deny { identity, reason }),
-            Command::CancelTurn(session) => self.tell(session, AgentCommand::Cancel),
-            Command::Send { session_id, text } => {
-                self.tell(session_id, AgentCommand::Prompt { text })
-            }
             _ => Err(NOT_YET.to_string()),
         }
     }
@@ -262,8 +182,11 @@ impl Shell {
             let begins = TerminalPlugin::begin(given)?;
             return self.new_session(SessionKind::Terminal, begins, split, issuer, activate);
         }
-        if name == AgentPlugin::NAME {
-            let begins = AgentPlugin::begin(given)?;
+        if name == super::hosted::AGENTS {
+            let mut given = given;
+            let prompt = given.named("prompt");
+            given.done()?;
+            let begins = Begins { prompt };
             return self.new_session(SessionKind::Agent, begins, split, issuer, activate);
         }
         let made = match plugins::created(name, given.clone()) {
@@ -341,7 +264,7 @@ impl Shell {
         activate: bool,
     ) -> Result<EnvelopeBody, String> {
         let kept = self.kept();
-        if kind == SessionKind::Agent && kept.spawn_agent.is_none() {
+        if kind == SessionKind::Agent && plugins::extension(super::hosted::AGENTS).is_none() {
             return Err(NOT_YET.to_string());
         }
         let Begins { prompt } = begins;
@@ -358,8 +281,8 @@ impl Shell {
             if let Some(made) = made {
                 let start = Start {
                     from: split.map(|(target, _)| target).or(issuer),
-                    directory: None,
-                    instructions: None,
+                    prompt: prompt.clone(),
+                    ..Start::default()
                 };
                 kept.starting.borrow_mut().insert(made, start);
             }
@@ -367,11 +290,6 @@ impl Shell {
         // (The pane, and the session with it, exist from here.)
         self.reconcile();
         let made = made.ok_or("unknown split target session")?;
-        if let Some(text) = prompt
-            && let Some(session) = kept.agents.borrow().get(&made)
-        {
-            session.send(AgentCommand::Prompt { text });
-        }
         if activate {
             self.focus_active();
         }
@@ -437,15 +355,6 @@ impl Shell {
         Ok(EnvelopeBody::Ok { session_id: None })
     }
 
-    /// Sends an agent session a command.
-    fn tell(&self, session: SessionId, command: AgentCommand) -> Result<EnvelopeBody, String> {
-        let kept = self.kept();
-        let agents = kept.agents.borrow();
-        let session = agents.get(&session).ok_or("unknown session")?;
-        session.send(command);
-        Ok(EnvelopeBody::Ok { session_id: None })
-    }
-
     fn query(&self, query: &Query) -> EnvelopeBody {
         match query.what.as_str() {
             "extensions" => self.extensions_body(),
@@ -464,17 +373,30 @@ impl Shell {
             }),
             "state" => {
                 let state = self.command_state();
-                // (What the agent on the cursor's pane is doing.)
-                let standing = (self.active_agent())
-                    .map(|session| session.standing())
-                    .unwrap_or_default();
+                // (What the agent on the cursor's pane is doing, as the
+                // workspace knows it.)
+                let doing = self.model.with_untracked(|model| {
+                    let session = model.active_session_id()?;
+                    model
+                        .session_activity(session)
+                        .map(|activity| activity.doing.clone())
+                });
+                use horizon_workspace::types::{AgentStatus, Doing};
+                let pending_approval =
+                    matches!(doing, Some(Doing::Agent(AgentStatus::WaitingForApproval)));
+                let turn_in_flight = matches!(
+                    doing,
+                    Some(Doing::Agent(
+                        AgentStatus::Running | AgentStatus::ToolRunning
+                    ))
+                );
                 EnvelopeBody::State(State {
                     tab_count: state.tab_count,
                     visible_pane_count: state.visible_pane_count,
                     has_active_session: state.has_active_session,
                     detached_session_count: state.detached_session_count,
-                    has_pending_approval: standing.pending_approval,
-                    has_turn_in_flight: standing.turn_in_flight,
+                    has_pending_approval: pending_approval,
+                    has_turn_in_flight: turn_in_flight,
                     destructive_commands: destructive_commands(),
                 })
             }

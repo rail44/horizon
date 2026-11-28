@@ -5,10 +5,8 @@
 use horizon_control::contract::ActivityEntry;
 use horizon_terminal_core::{ProgramBlockedOn, TerminalProgramStatus};
 use horizon_workspace::types::{
-    AgentStatus, Attention, BlockedOn, Doing, ProgramState, ProgramStatus, SessionActivity,
+    Attention, BlockedOn, Doing, ProgramState, ProgramStatus, SessionActivity,
 };
-
-use crate::board::activity::BoardSessionActivity;
 
 /// A program's report as the terminal runtime sends it, as the model
 /// keeps it: what it is doing, and its words about it.
@@ -30,25 +28,6 @@ pub(super) fn reported(status: TerminalProgramStatus) -> (Doing, Option<String>)
         app: status.app,
     });
     (doing, status.message)
-}
-
-/// What an agent session is doing, as the model keeps it.
-pub(super) fn of_agent(activity: BoardSessionActivity) -> Doing {
-    use BoardSessionActivity as Told;
-    Doing::Agent(match activity {
-        Told::Loading => AgentStatus::Loading,
-        Told::Unavailable => AgentStatus::Unavailable,
-        Told::Starting => AgentStatus::Starting,
-        Told::Running => AgentStatus::Running,
-        Told::ToolRunning => AgentStatus::ToolRunning,
-        Told::WaitingForInput => AgentStatus::WaitingForInput,
-        Told::WaitingForApproval => AgentStatus::WaitingForApproval,
-        Told::Cancelled => AgentStatus::Cancelled,
-        Told::Completed => AgentStatus::Completed,
-        Told::Failed => AgentStatus::Failed,
-        Told::Paused => AgentStatus::Paused,
-        Told::Terminated => AgentStatus::Terminated,
-    })
 }
 
 /// The mark before a tab's title, for a session there is one for. A
@@ -93,6 +72,7 @@ pub(super) fn entry(activity: SessionActivity) -> ActivityEntry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use horizon_workspace::types::AgentStatus;
 
     fn program(state: ProgramState) -> SessionActivity {
         SessionActivity {

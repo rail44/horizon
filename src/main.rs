@@ -9,7 +9,6 @@ use std::cell::Cell;
 use std::io::{self, IsTerminal as _};
 use std::process::ExitCode;
 
-use horizon::agent_acp::{AgentAcp, RuntimeModels};
 use horizon::terminal::Session;
 use horizon::terminald::Terminald;
 use horizon::{application, control, desktop_notify, restore, window, workspace};
@@ -69,19 +68,17 @@ fn run_window() {
         &horizon_wire::socket::default_terminald_socket_path(),
         &control_socket,
     );
-    // The ACP agent the configuration names, else Horizon's own.
-    let mut program = (horizon_config::load().agent.program())
-        .map(|(program, args)| horizon_shell_runtime::AgentProgram {
-            program,
-            args,
-            mcp_servers: Vec::new(),
-        })
-        .unwrap_or_else(horizon_shell_runtime::AgentProgram::horizon);
+    // The ACP agent the configuration names, else Horizon's own, for the
+    // extension that is its client (`docs/agent-as-extension-design.md`).
+    let (program, args) = (horizon_config::load().agent.program()).unwrap_or_else(|| {
+        let horizon = horizon_wire::spawn::resolve_daemon_binary("horizon-agent-acp");
+        (horizon, Vec::new())
+    });
     // Every session has the board and the wiki of its project, served by
     // this binary (`horizon mcp board`, `horizon mcp wiki`).
-    if let Ok(horizon) = std::env::current_exe() {
-        for name in ["board", "wiki"] {
-            program.mcp_servers.push(horizon_shell_runtime::McpServer {
+    let mcp_servers = (std::env::current_exe().ok().into_iter())
+        .flat_map(|horizon| {
+            ["board", "wiki"].map(|name| horizon::agent_program::McpServer {
                 name: name.into(),
                 program: horizon.clone(),
                 args: ["mcp", name, "--dir", "{directory}"]
@@ -89,30 +86,16 @@ fn run_window() {
                     .to_vec(),
                 // Horizon's own text.
                 trusted_descriptions: true,
-            });
-        }
-    }
-    // The same program, for the extension that is its client
-    // (`docs/agent-as-extension-design.md`).
-    let agent_program = std::sync::Arc::new(horizon::agent_program::AgentProgram {
-        program: program.program.clone(),
-        args: program.args.clone(),
-        mcp_servers: (program.mcp_servers.iter())
-            .map(|server| horizon::agent_program::McpServer {
-                name: server.name.clone(),
-                program: server.program.clone(),
-                args: server.args.clone(),
-                trusted_descriptions: server.trusted_descriptions,
             })
-            .collect(),
+        })
+        .collect();
+    let agent_program = std::sync::Arc::new(horizon::agent_program::AgentProgram {
+        program,
+        args,
+        mcp_servers,
         control_socket: Some(control_socket.clone()),
         log: Some(control_socket.with_file_name("agent.log")),
     });
-    let agent_acp = AgentAcp::start(
-        program,
-        &control_socket,
-        &control_socket.with_file_name("agent.log"),
-    );
     let store = WorkspaceStateStore::from_environment();
     let wake = horizon::wake::Wake::default();
     let (poster, clicked) = desktop_notify::poster(wake.clone());
@@ -123,13 +106,10 @@ fn run_window() {
         config: horizon_config::load().clone(),
         reload: Some(Box::new(horizon_config::reload)),
         extensions: horizon::extension::own(),
-        agents: Some(agent_acp.spawn()),
         open_url: Some(std::rc::Rc::new(open_url)),
-        models: Some(std::sync::Arc::new(RuntimeModels(agent_acp.clone()))),
-        agent_runtime: Some(agent_acp.runtime()),
         agent_program: Some(agent_program),
         reload_terminals: Some(terminald.reload()),
-        ..restore::opening(store, &terminald, Some(&agent_acp))
+        ..restore::opening(store, &terminald)
     };
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
     let directory = (std::env::current_dir().ok().or(home)).unwrap_or_else(|| "/".into());
@@ -170,7 +150,6 @@ fn run_window() {
             shell.reveal_session(session);
         }
         requests.answer(waker, &shell);
-        agent_acp.answer(waker, &shell);
     });
 
     // The daemons and their sessions outlive the window.

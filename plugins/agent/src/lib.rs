@@ -164,6 +164,9 @@ mod agent {
                 read_only_tools: false,
             })
             .await?;
+            if let Some(text) = start.prompt {
+                session.prompt(text);
+            }
             Ok(hosted_sessions::Session::new(Kept {
                 session: Holding::new(session),
                 read: Cell::new(0),
@@ -176,6 +179,146 @@ mod agent {
                 session: Holding::new(session),
                 read: Cell::new(0),
             }))
+        }
+    }
+
+    // What the control plane asks of a session (`horizon approve` and the
+    // rest, board #114): each a command that runs the call that carries
+    // it out, as a command's instance comes and goes at once.
+    use horizon_ui::guest::wave_string as wave;
+
+    fn carried_out(call: &str, args: &[String]) {
+        if let Err(error) = horizon_ui::guest::call(call, args) {
+            let _ = error;
+        }
+    }
+
+    fn wave_option(text: &Option<String>) -> String {
+        match text {
+            Some(text) => format!("some({})", wave(text)),
+            None => "none".to_string(),
+        }
+    }
+
+    #[command(title = "Approve", description = "Allow what a session waits to do.")]
+    pub fn approve(session: String, tool_call: String) {
+        carried_out("approve-call", &[wave(&session), wave(&tool_call)]);
+    }
+
+    #[command(title = "Deny", description = "Refuse what a session waits to do.")]
+    pub fn deny(session: String, tool_call: String, reason: Option<String>) {
+        carried_out(
+            "deny-call",
+            &[wave(&session), wave(&tool_call), wave_option(&reason)],
+        );
+    }
+
+    #[command(title = "Stop a Turn", description = "Stop what a session is doing.")]
+    pub fn cancel_turn(session: String) {
+        carried_out("cancel-turn-call", &[wave(&session)]);
+    }
+
+    #[command(title = "Send", description = "Send a session a prompt.")]
+    pub fn send(session: String, text: String) {
+        carried_out("send-call", &[wave(&session), wave(&text)]);
+    }
+
+    #[command(title = "Set the Model", description = "Switch a session's model.")]
+    pub fn set_model(session: String, provider: String, model: String) {
+        carried_out(
+            "set-model-call",
+            &[wave(&session), wave(&provider), wave(&model)],
+        );
+    }
+
+    #[command(
+        title = "Set the Effort",
+        description = "Switch a session's reasoning effort."
+    )]
+    pub fn set_effort(session: String, level: String) {
+        carried_out("set-effort-call", &[wave(&session), wave(&level)]);
+    }
+
+    use self::horizon_ext::agent::sessions as held;
+
+    /// The session the agent names `id`, and its model as what it sent so
+    /// far folds into.
+    async fn folded(
+        id: String,
+    ) -> Option<(
+        held::Session,
+        horizon_session_model::agent_model::AgentModel,
+    )> {
+        let session = held::resume(id.clone()).await.ok()?;
+        let own = agent_client_protocol_schema::v2::SessionId::new(id);
+        let mut model = horizon_session_model::agent_model::AgentModel::default();
+        for message in session.messages() {
+            if let Some(event) = crate::shown::event_of(&message, &own) {
+                model.apply(event);
+            }
+        }
+        Some((session, model))
+    }
+
+    #[call]
+    pub async fn approve_call(session: String, tool_call: String) {
+        if let Ok(session) = held::resume(session).await {
+            session.approve(&tool_call);
+        }
+    }
+
+    #[call]
+    pub async fn deny_call(session: String, tool_call: String, reason: Option<String>) {
+        if let Ok(session) = held::resume(session).await {
+            session.deny(&tool_call, reason.as_deref());
+        }
+    }
+
+    #[call]
+    pub async fn cancel_turn_call(session: String) {
+        if let Ok(session) = held::resume(session).await {
+            session.cancel();
+        }
+    }
+
+    #[call]
+    pub async fn send_call(session: String, text: String) {
+        if let Ok(session) = held::resume(session).await {
+            session.prompt(&text);
+        }
+    }
+
+    #[call]
+    pub async fn set_model_call(session: String, provider: String, model: String) {
+        let Some((session, folded)) = folded(session).await else {
+            return;
+        };
+        let choices = folded.models;
+        let entry = (choices.groups.iter())
+            .filter(|group| group.name == provider)
+            .flat_map(|group| group.entries.iter())
+            .find(|entry| entry.name == model || entry.value == model);
+        if let Some(entry) = entry {
+            let _ = session
+                .set_option(choices.config_id.clone(), entry.value.clone())
+                .await;
+        }
+    }
+
+    #[call]
+    pub async fn set_effort_call(session: String, level: String) {
+        let Some((session, folded)) = folded(session).await else {
+            return;
+        };
+        let Some(effort) = folded.effort else {
+            return;
+        };
+        let entry =
+            (effort.choices.iter()).find(|entry| entry.name == level || entry.value == level);
+        if let Some(entry) = entry {
+            let _ = session
+                .set_option(effort.config_id.clone(), entry.value.clone())
+                .await;
         }
     }
 
@@ -226,18 +369,27 @@ mod agent {
             });
         }
 
-        #[command(title = "Approve", description = "Allow what the agent waits to do.")]
-        pub fn approve() {
+        #[command(
+            title = "Approve Pending Tool Call",
+            description = "Approve the pending tool call awaiting approval."
+        )]
+        pub fn approve_tool_call() {
             oldest(|session, identity| session.approve(identity));
         }
 
-        #[command(title = "Deny", description = "Refuse what the agent waits to do.")]
-        pub fn deny() {
+        #[command(
+            title = "Deny Pending Tool Call",
+            description = "Deny the pending tool call awaiting approval."
+        )]
+        pub fn deny_tool_call() {
             oldest(|session, identity| session.deny(identity, None));
         }
 
-        #[command(title = "Stop the Turn", description = "Stop what the agent is doing.")]
-        pub fn cancel() {
+        #[command(
+            title = "Cancel Agent Turn",
+            description = "Cancel the agent turn currently in flight."
+        )]
+        pub fn cancel_agent_turn() {
             SHOWING.with_borrow(|showing| {
                 let held = showing.as_ref().map(|showing| showing.session.clone());
                 if let Some(held) = held
@@ -249,11 +401,19 @@ mod agent {
         }
 
         #[command(
-            title = "Switch Model",
-            description = "Choose the model, or the effort, the session goes on with."
+            title = "Switch Model…",
+            description = "Switch the active agent session's provider and model."
         )]
         pub fn switch_model() {
-            crate::picker::open();
+            crate::picker::open(false);
+        }
+
+        #[command(
+            title = "Switch Effort…",
+            description = "Switch how much the active agent session's model reasons."
+        )]
+        pub fn switch_effort() {
+            crate::picker::open(true);
         }
     }
 }

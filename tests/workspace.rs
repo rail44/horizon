@@ -1207,58 +1207,6 @@ fn the_board_opens_in_a_tab_and_a_task_s_thread_beside_its_list() {
     });
 }
 
-/// `set-model` and `set-effort` name an entry of the session's own config
-/// options: for a session this shell has not attached to, there is none,
-/// and the runtime is not asked. (Over a real agent: `tests/agent_acp.rs`.)
-#[test]
-fn the_control_plane_sets_no_option_of_a_session_it_has_not_attached() {
-    use std::sync::{Arc, Mutex, mpsc};
-
-    use horizon::workspace::Models;
-    use horizon_control::contract::{EnvelopeBody, Invoke};
-    use horizon_control::host::executor::ControlRequest;
-
-    #[derive(Default)]
-    struct Asked(Mutex<Vec<String>>);
-    impl Models for Asked {
-        fn set_option(&self, _: SessionId, config_id: &str, value: &str) -> Result<(), String> {
-            (self.0.lock().unwrap()).push(format!("{config_id}={value}"));
-            Ok(())
-        }
-    }
-
-    let asked = Arc::new(Asked::default());
-    let opened = open_with(Opening {
-        models: Some(asked.clone()),
-        ..Opening::default()
-    });
-    let session = SessionId::new().as_uuid().to_string();
-    let ask = |command: &str, args: serde_json::Value| {
-        let (reply, answer) = mpsc::channel();
-        opened.shell.control_answering(
-            &ControlRequest::Invoke(Invoke {
-                command: command.to_string(),
-                args,
-            }),
-            move |body| reply.send(body).unwrap(),
-        );
-        answer
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .expect("an answer")
-    };
-    let answer = ask(
-        "set-model",
-        serde_json::json!({ "session_id": session, "provider": "local", "model": "small" }),
-    );
-    std::assert_matches!(answer, EnvelopeBody::Error(_), "{answer:?}");
-    let answer = ask(
-        "set-effort",
-        serde_json::json!({ "session_id": session, "level": "high" }),
-    );
-    std::assert_matches!(answer, EnvelopeBody::Error(_), "{answer:?}");
-    assert!(asked.0.lock().unwrap().is_empty());
-}
-
 /// A file whose making tells a program in a test's terminal to go on:
 /// `until [ -e FILE ]` waits on it.
 fn go_file(what: &str) -> std::path::PathBuf {

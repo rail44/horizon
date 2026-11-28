@@ -10,15 +10,24 @@
 //! own: a call's answer is taken in once the page's effects run after it
 //! has come.
 
-use horizon_ui::reactive_graph::traits::Update;
-use horizon_workspace::SessionId;
-use horizon_workspace::types::{AgentStatus, Doing};
+use horizon_ui::reactive_graph::traits::{Update, WithUntracked};
+use std::collections::HashSet;
+use std::path::PathBuf;
 
-use super::Shell;
+use horizon_ui::El;
+use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_workspace::types::{AgentStatus, Doing};
+use horizon_workspace::{PaneId, PluginPane, SessionId, SessionKind};
+
+use super::{Shell, Start, plugins};
 use crate::provided::{Carried, ProvidedCall};
 
 /// The interface a hosting extension exports.
 pub const HOSTED: &str = "horizon:ui/hosted-sessions";
+
+/// The extension that hosts the workspace's agent sessions: the one of the
+/// kind's name.
+pub const AGENTS: &str = "agent";
 
 /// What a call of a hosting extension gave.
 type Answer = Result<Vec<Carried>, String>;
@@ -75,6 +84,25 @@ impl Summary {
             }
         }
         Some(summary)
+    }
+}
+
+/// What a board row says of an agent session doing `status`.
+fn board_activity(status: AgentStatus) -> crate::board::activity::BoardSessionActivity {
+    use crate::board::activity::BoardSessionActivity as Told;
+    match status {
+        AgentStatus::Loading => Told::Loading,
+        AgentStatus::Unavailable => Told::Unavailable,
+        AgentStatus::Starting => Told::Starting,
+        AgentStatus::Running => Told::Running,
+        AgentStatus::ToolRunning => Told::ToolRunning,
+        AgentStatus::WaitingForInput => Told::WaitingForInput,
+        AgentStatus::WaitingForApproval => Told::WaitingForApproval,
+        AgentStatus::Cancelled => Told::Cancelled,
+        AgentStatus::Completed => Told::Completed,
+        AgentStatus::Failed => Told::Failed,
+        AgentStatus::Paused => Told::Paused,
+        AgentStatus::Terminated => Told::Terminated,
     }
 }
 
@@ -145,7 +173,9 @@ impl Shell {
     /// not come of it is said on stderr.
     pub fn keep_hosted(&self, extension: &'static str, session: SessionId) {
         let id = Carried::String(session.as_uuid().to_string());
+        self.kept().resuming.borrow_mut().insert(session);
         self.after_hosting(extension, "resume", vec![id], move |shell, answer| {
+            shell.kept().resuming.borrow_mut().remove(&session);
             let held = match held_of(answer) {
                 Ok(held) => held,
                 Err(error) => {
@@ -181,13 +211,15 @@ impl Shell {
         was: SessionId,
         directory: String,
         instructions: Option<String>,
+        prompt: Option<String>,
     ) {
+        let text = |text: Option<String>| {
+            Carried::Option(text.map(|text| Box::new(Carried::String(text))))
+        };
         let start = Carried::Record(vec![
             ("directory".to_string(), Carried::String(directory)),
-            (
-                "instructions".to_string(),
-                Carried::Option(instructions.map(|text| Box::new(Carried::String(text)))),
-            ),
+            ("instructions".to_string(), text(instructions)),
+            ("prompt".to_string(), text(prompt)),
         ]);
         self.after_hosting(extension, "start", vec![start], move |shell, answer| {
             let held = match held_of(answer) {
@@ -223,6 +255,7 @@ impl Shell {
                     );
                     shell.rename_agent_session(was, is);
                     shell.read_summary(is);
+                    shell.remake_session_panes(is);
                 },
             );
         });
@@ -274,6 +307,11 @@ impl Shell {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as u64);
         let doing = AgentStatus::from_label(&summary.doing).map(Doing::Agent);
+        // What a board row says of a session bound to its task.
+        if let Some(Doing::Agent(status)) = &doing {
+            let told = board_activity(*status);
+            (self.kept().board_activity).update(|known| _ = known.insert(session, told));
+        }
         self.model.update(|model| {
             let title = summary
                 .title
@@ -354,6 +392,118 @@ impl Shell {
         for (then, answer) in came {
             then(*self, answer);
         }
+    }
+}
+
+impl Shell {
+    /// The view of the agent session `session` in the pane `pane`: the
+    /// hosting extension's pane of it. A session that `begins` is started
+    /// first, and has no view until it has its id, when its panes are
+    /// made again.
+    pub(super) fn hosted_pane(
+        &self,
+        pane: PaneId,
+        session: SessionId,
+        begins: Option<Start>,
+    ) -> Option<(El, plugins::Shown)> {
+        let kept = self.kept();
+        plugins::extension(AGENTS)?;
+        if let Some(start) = begins {
+            // It works where the session it was made from is.
+            let directory = start.directory.or_else(|| {
+                let from = start.from?;
+                (self.model)
+                    .with_untracked(|model| model.session_directory(from).map(PathBuf::from))
+            });
+            let directory = (directory.or_else(|| std::env::current_dir().ok()))
+                .unwrap_or_else(|| PathBuf::from("/"));
+            kept.unnamed.borrow_mut().entry(session).or_default();
+            self.model
+                .update(|model| model.set_session_directory(session, directory.clone()));
+            self.start_hosted(
+                AGENTS,
+                session,
+                directory.to_string_lossy().into_owned(),
+                start.instructions,
+                start.prompt,
+            );
+            return None;
+        }
+        if kept.unnamed.borrow().contains_key(&session) {
+            return None;
+        }
+        if !self.keeps_hosted(session) {
+            self.keep_hosted(AGENTS, session);
+        }
+        let shown = PluginPane {
+            name: AGENTS.to_string(),
+            title: String::new(),
+            state: serde_json::Value::String(format!("{{session: \"{}\"}}", session.as_uuid())),
+        };
+        self.mount_plugin(pane, &shown, RwSignal::new(Vec::new()))
+    }
+
+    /// Keeps the workspace's agent sessions, and ends those it no longer
+    /// has: one resumed that the agent has not is no session of the
+    /// workspace's either.
+    pub(super) fn keep_hosted_sessions(&self, sessions: &HashSet<SessionId>) {
+        let kept = self.kept();
+        let gone: Vec<SessionId> = (kept.hosted.borrow().keys())
+            .filter(|session| !sessions.contains(session))
+            .copied()
+            .collect();
+        for session in gone {
+            self.terminate_hosted(session);
+        }
+        if !self.extensions_read() || plugins::extension(AGENTS).is_none() {
+            return;
+        }
+        let agents: Vec<SessionId> = self.model.with_untracked(|model| {
+            (model.session_summaries().into_iter())
+                .filter(|summary| summary.kind == SessionKind::Agent)
+                .map(|summary| summary.id)
+                .collect()
+        });
+        for session in agents {
+            let waiting = kept.unnamed.borrow().contains_key(&session)
+                || kept.starting.borrow().contains_key(&session)
+                || kept.resuming.borrow().contains(&session);
+            if !waiting && !self.keeps_hosted(session) {
+                self.keep_hosted(AGENTS, session);
+            }
+        }
+    }
+
+    /// [`Shell::keep_hosted_sessions`] for the sessions the model has now.
+    pub(super) fn keep_hosted_now(&self) {
+        let sessions: HashSet<SessionId> = self.model.with_untracked(|model| {
+            (model.session_summaries().iter())
+                .map(|session| session.id)
+                .collect()
+        });
+        self.keep_hosted_sessions(&sessions);
+    }
+
+    /// Makes the panes that show `session` again.
+    fn remake_session_panes(&self, session: SessionId) {
+        let kept = self.kept();
+        let panes: Vec<PaneId> = self.model.with_untracked(|model| {
+            (model.all_pane_ids().into_iter())
+                .filter(|pane| model.pane_session_id(*pane) == Some(session))
+                .collect()
+        });
+        if panes.is_empty() {
+            return;
+        }
+        for pane in panes {
+            let view = kept.panes.borrow_mut().remove(&pane);
+            if let Some(view) = view {
+                view.owner.cleanup();
+                view.element.remove();
+            }
+        }
+        self.rearranged
+            .update(|times| *times = times.wrapping_add(1));
     }
 }
 

@@ -35,12 +35,10 @@ use horizon_ui::reactive_graph::traits::{
     Get, GetUntracked, Set, Track, Update, With, WithUntracked, WithValue,
 };
 use horizon_ui::reactive_graph::wrappers::read::Signal;
-use horizon_ui::{Callback, El, each_layout, el, relayout};
+use horizon_ui::{El, each_layout, el, relayout};
 use horizon_workspace::title::derive_session_title;
 use horizon_workspace::{PaneId, SessionId, SessionKind, Side, SplitAxis, Workspace};
 
-use crate::agent::plugin::{AgentAsked, AgentPlugin};
-use crate::agent::{Agent, AgentSession};
 use crate::board;
 use crate::plugin_host::OpenUrl;
 use crate::terminal::plugin::TerminalPlugin;
@@ -50,8 +48,6 @@ use held::Held;
 
 mod activity;
 mod arrangement;
-mod board_consult;
-mod board_sessions;
 mod chooser;
 mod commands;
 mod control;
@@ -66,7 +62,6 @@ mod keys;
 mod layouts;
 mod lent_cursor;
 mod links;
-mod models;
 mod move_to;
 mod moving;
 mod naming;
@@ -290,34 +285,8 @@ pub type Notify = Rc<dyn Fn(SessionId, TerminalNotification)>;
 /// Starts a terminal session.
 pub type Spawn = Box<dyn Fn(Starting) -> Session>;
 
-/// Starts an agent session.
-pub type SpawnAgent = Box<dyn Fn(Starting) -> AgentSession>;
-
-/// Sets an agent session's config options (its model, its effort) through
-/// the agent runtime. Each call waits for the runtime's answer, and is
-/// made off the UI thread.
-pub trait Models: Send + Sync {
-    /// Sets the option `config_id` to its entry `value`.
-    fn set_option(&self, session: SessionId, config_id: &str, value: &str) -> Result<(), String>;
-}
-
 /// What is done on the UI thread with what a thread came back with.
 type Arrived = Box<dyn FnOnce(Shell) + Send>;
-
-/// An agent session a runtime has, with what the runtime knows of it.
-pub type RunningAgent = crate::plugin::Running;
-
-/// What the runtime is asked off the UI thread.
-type Asks<Of, Answer> = Arc<dyn Fn(Of) -> Result<Answer, String> + Send + Sync>;
-
-/// The agent runtime beyond starting a session in it: what the reload
-/// command and the board need of it.
-pub struct AgentRuntime {
-    /// Attaches to a session of the runtime as it is now.
-    pub attach: Box<dyn Fn(SessionId) -> AgentSession>,
-    /// A session of the runtime, if it has it. Called off the UI thread.
-    pub find: Asks<SessionId, Option<RunningAgent>>,
-}
 
 /// What `Reload Terminal Runtime` does with the runtime: has it hand its
 /// terminals to its next image, and attaches to every terminal it then
@@ -357,20 +326,11 @@ pub struct Opening {
     pub model: Workspace,
     /// The sessions of `model` that are running already.
     pub sessions: Vec<(SessionId, Session)>,
-    pub agent_sessions: Vec<(SessionId, AgentSession)>,
-    /// What starts an agent session: without it this shell has terminals
-    /// only.
-    pub agents: Option<SpawnAgent>,
     /// Hands a URL to the desktop: a link in a document that is not a
     /// file.
     pub open_url: Option<OpenUrl>,
     /// Posts a desktop notification: without it none is posted.
     pub notify: Option<Notify>,
-    /// What the model picker lists and switches with.
-    pub models: Option<Arc<dyn Models>>,
-    /// What the reload commands do with their runtimes, and what the
-    /// board asks of the agents'.
-    pub agent_runtime: Option<AgentRuntime>,
     /// The agent's program, for the extension that is its client.
     pub agent_program: Option<Arc<crate::agent_program::AgentProgram>>,
     pub reload_terminals: Option<ReloadTerminals>,
@@ -399,12 +359,8 @@ impl Default for Opening {
             reload: None,
             model: Workspace::mvp(),
             sessions: Vec::new(),
-            agent_sessions: Vec::new(),
-            agents: None,
             open_url: None,
             notify: None,
-            models: None,
-            agent_runtime: None,
             agent_program: None,
             reload_terminals: None,
             board: None,
@@ -424,6 +380,8 @@ struct Start {
     directory: Option<PathBuf>,
     /// Instructions its client gives it (ACP's `systemPrompt`).
     instructions: Option<String>,
+    /// What it is first told.
+    prompt: Option<String>,
 }
 
 impl Start {
@@ -448,11 +406,6 @@ pub enum Modal {
     Palette,
     /// Which view the new pane at this place shows.
     Chooser(Placement),
-    /// Which model an agent session goes on with.
-    Models(SessionId),
-    /// Which reasoning effort an agent session goes on with: the model
-    /// picker, at its effort step.
-    Effort(SessionId),
     /// Which file the new pane of this extension at this place is made
     /// on.
     Finder(&'static str, Placement),
@@ -484,11 +437,8 @@ struct PaneView {
     /// What the pane's view made: effects that end with the pane.
     owner: Owner,
     terminal: Option<(SessionId, Terminal)>,
-    agent: Option<Agent>,
     /// The plugin a plugin view shows.
     plugin: Option<plugins::Shown>,
-    /// The sessions a board view says its tasks are bound to.
-    bound: Option<RwSignal<Vec<SessionId>>>,
     /// The edges of its tab's card it is at, where it is a part of a split
     /// tab (`arrangement`): told the pane itself, as what it is drawn by.
     place: RwSignal<Option<arrangement::Edges>>,
@@ -506,8 +456,6 @@ struct Kept {
     /// The sessions of the model, whether a pane shows them or not:
     /// closing a pane lets go of its view and keeps its session.
     sessions: Held<TerminalPlugin>,
-    agents: Held<AgentPlugin>,
-    spawn_agent: Option<SpawnAgent>,
     /// How the sessions made and not yet started are to begin.
     starting: RefCell<HashMap<SessionId, Start>>,
     keymap: RefCell<Keymap>,
@@ -521,20 +469,12 @@ struct Kept {
     wake: Wake,
     open_url: OpenUrl,
     notify: Option<Notify>,
-    models: Option<Arc<dyn Models>>,
-    agent_runtime: Option<AgentRuntime>,
     agent_program: Option<Arc<crate::agent_program::AgentProgram>>,
     reload_terminals: Option<ReloadTerminals>,
     reloading: Cell<Option<Reloading>>,
-    /// The sessions a board named that this workspace did not have, and
-    /// whether the agent runtime has answered about each.
-    looked_for: RefCell<HashMap<SessionId, bool>>,
     /// The agent sessions this shell started that the agent has not named
     /// yet, with the control plane's answers waiting for the name.
     unnamed: RefCell<HashMap<SessionId, Vec<naming::Awaiting>>>,
-    /// The board's consultations of its tasks' sessions whose answers have
-    /// not come yet (`board_consult`).
-    consultations: RefCell<HashMap<SessionId, board_consult::Consultation>>,
     /// The components of the extensions that come with the shell.
     own_extensions: Vec<PathBuf>,
     /// What reads the extensions.
@@ -567,6 +507,9 @@ struct Kept {
     /// The instances of the extensions that provide interfaces to others,
     /// while something keeps each (`crate::provided`).
     providing: RefCell<Vec<extension_calls::Providing>>,
+    /// The sessions extensions host that are being resumed for the
+    /// workspace.
+    resuming: RefCell<HashSet<SessionId>>,
     /// The sessions extensions host that the workspace keeps.
     hosted: RefCell<HashMap<SessionId, hosted::Hosted>>,
     /// The answers awaited from hosting extensions.
@@ -667,7 +610,7 @@ impl Shell {
             (panes, sessions)
         });
         kept.sessions.keep_only(&sessions);
-        kept.agents.keep_only(&sessions);
+        self.keep_hosted_sessions(&sessions);
         self.forget_unnamed(&sessions);
         let gone: Vec<PaneId> = (kept.panes.borrow().keys())
             .filter(|id| !panes.iter().any(|(pane, ..)| pane == *id))
@@ -691,9 +634,8 @@ impl Shell {
     fn pane(&self, id: PaneId, session: Option<(SessionKind, SessionId)>) -> PaneView {
         let (shell, kept) = (*self, self.kept());
         let owner = kept.owner.child();
-        let (mut terminal, mut agent) = (None, None);
+        let mut terminal = None;
         let mut shown_plugin = None;
-        let mut bound = None;
         let place = owner.with(|| RwSignal::new(None::<arrangement::Edges>));
         let start = |session| {
             kept.starting
@@ -702,8 +644,8 @@ impl Shell {
                 .unwrap_or_default()
         };
         let element = owner.with(|| {
-            let content = match (session, &kept.spawn_agent) {
-                (Some((SessionKind::Terminal, session_id)), _) => {
+            let content = match session {
+                Some((SessionKind::Terminal, session_id)) => {
                     let running = kept.sessions.borrow().get(&session_id).cloned();
                     let session = running.unwrap_or_else(|| {
                         let start = start(session_id);
@@ -734,61 +676,27 @@ impl Shell {
                     shown_plugin = Some(plugin);
                     root
                 }
-                (Some((SessionKind::Agent, session_id)), Some(spawn)) => {
-                    let running = kept.agents.borrow().get(&session_id).cloned();
-                    let session = running.unwrap_or_else(|| {
-                        let start = start(session_id);
-                        // It works where the session it was made from is.
-                        let directory = start.directory.or_else(|| {
-                            let from = start.from?;
-                            (self.model).with_untracked(|model| {
-                                model.session_directory(from).map(PathBuf::from)
-                            })
-                        });
-                        let directory = directory.or_else(|| std::env::current_dir().ok());
-                        let session = Rc::new(spawn(Starting {
-                            session: session_id,
-                            from: start.from,
-                            directory: directory.clone(),
-                            instructions: start.instructions,
-                            read_only_tools: false,
-                        }));
-                        (kept.agents.borrow_mut()).insert(session_id, session.clone());
-                        // Kept under this id until the agent names it.
-                        kept.unnamed.borrow_mut().insert(session_id, Vec::new());
-                        if let Some(directory) = directory {
-                            self.model.update(|model| {
-                                model.set_session_directory(session_id, directory);
-                            });
+                Some((SessionKind::Agent, session_id)) => {
+                    let begins = kept.starting.borrow_mut().remove(&session_id);
+                    match self.hosted_pane(id, session_id, begins) {
+                        Some((root, plugin)) => {
+                            shown_plugin = Some(plugin);
+                            root
                         }
-                        session
-                    });
-                    if let Some(waker) = kept.waker.borrow().clone() {
-                        session.set_waker(waker);
+                        None => el("div").class(styles::EMPTY).attr("tabindex", "0").text(
+                            match self.extensions_read() {
+                                true => "Starting the session.",
+                                false => "Reading the agent's extension.",
+                            },
+                        ),
                     }
-                    // (The session as the pane shows it now: the agent
-                    // names a new one after it is shown.)
-                    let ask = Callback::new(move |asked| {
-                        let shown = (shell.model).with_untracked(|model| model.pane_session_id(id));
-                        let session_id = shown.unwrap_or(session_id);
-                        match asked {
-                            AgentAsked::SwitchModel => shell.switch_model(session_id),
-                            AgentAsked::SwitchEffort => shell.switch_effort(session_id),
-                        }
-                    });
-                    let (mounted, view) = AgentPlugin { session }.mount_keeping(ask);
-                    agent = Some(view);
-                    let (root, plugin) = self.shown::<AgentPlugin>(id, mounted);
-                    shown_plugin = Some(plugin);
-                    root
                 }
-                (None, _) => {
+                None => {
                     let shown = (self.model).with_untracked(|model| model.pane_plugin(id).cloned());
                     let named = RwSignal::new(Vec::new());
                     let mounted = shown.and_then(|shown| self.mount_plugin(id, &shown, named));
                     match mounted {
                         Some((root, plugin)) => {
-                            bound = Some(named);
                             shown_plugin = Some(plugin);
                             root
                         }
@@ -802,10 +710,6 @@ impl Shell {
                         ),
                     }
                 }
-                _ => el("div")
-                    .class(styles::EMPTY)
-                    .attr("tabindex", "0")
-                    .text("This view is not shown yet."),
             };
             el("div")
                 // The focused pane's border is the theme's quiet line; in
@@ -863,9 +767,7 @@ impl Shell {
             element,
             owner,
             terminal,
-            agent,
             plugin: shown_plugin,
-            bound,
             place,
         }
     }
@@ -923,8 +825,6 @@ impl Shell {
             }
             relayout();
         }
-        self.tell_boards();
-        self.settle_consultations();
         let (mut titles, mut directories, mut exited) = (Vec::new(), Vec::new(), Vec::new());
         let (mut notifications, mut activities) = (Vec::new(), Vec::new());
         // What a session says of itself is read from the session, whether a
@@ -958,21 +858,6 @@ impl Shell {
             // What is for a view has nowhere to go without one.
             if !shown.contains(id) {
                 session.take_updates();
-            }
-        }
-        for (id, session) in kept.agents.borrow().iter() {
-            if let Some(title) = session.take_title() {
-                titles.push((*id, Some(title)));
-            }
-            // An agent session is asked what it is doing, and the model
-            // told where that is not what it has.
-            let (doing, detail) = (activity::of_agent(session.activity()), session.words());
-            let known = self.model.with_untracked(|model| {
-                (model.session_activity(*id))
-                    .is_some_and(|known| known.doing == doing && known.detail == detail)
-            });
-            if !known {
-                activities.push((*id, Some(doing), detail));
             }
         }
         // The session the owner is looking at: the active pane's, and
@@ -1049,9 +934,6 @@ impl Shell {
         for session in kept.sessions.borrow().values() {
             session.set_waker(waker.clone());
         }
-        for session in kept.agents.borrow().values() {
-            session.set_waker(waker.clone());
-        }
         kept.wake.set(waker.clone());
         *kept.waker.borrow_mut() = Some(waker);
     }
@@ -1070,8 +952,7 @@ impl Shell {
             if let Some(made) = made {
                 let start = Start {
                     from,
-                    directory: None,
-                    instructions: None,
+                    ..Start::default()
                 };
                 kept.starting.borrow_mut().insert(made, start);
             }
@@ -1081,7 +962,7 @@ impl Shell {
     /// A new pane at `placement`: of the view chosen, when there is more
     /// than terminals to choose from.
     fn place(&self, placement: Placement) {
-        if self.kept().spawn_agent.is_some() || !plugins::extensions().is_empty() {
+        if !plugins::extensions().is_empty() {
             self.open(Modal::Chooser(placement));
         } else {
             self.create(SessionKind::Terminal, placement);
@@ -1102,28 +983,6 @@ impl Shell {
             (arrived.lock().unwrap()).push(Box::new(move |shell| then(shell, came)));
             wake.wake();
         });
-    }
-
-    /// Opens the model picker for an agent session, if there is a runtime
-    /// to ask.
-    fn switch_model(&self, session: SessionId) {
-        if self.kept().models.is_some() {
-            self.open(Modal::Models(session));
-        }
-    }
-
-    /// Opens the model picker at its effort step, if there is a runtime to
-    /// ask.
-    fn switch_effort(&self, session: SessionId) {
-        if self.kept().models.is_some() {
-            self.open(Modal::Effort(session));
-        }
-    }
-
-    /// The agent session the commands act on: the cursor's.
-    fn active_agent(&self) -> Option<Rc<AgentSession>> {
-        let session = self.model.with_untracked(Workspace::active_session_id)?;
-        self.kept().agents.borrow().get(&session).cloned()
     }
 
     /// The store a board pane made now reads: the one handed in, else
@@ -1265,11 +1124,6 @@ impl Shell {
         });
     }
 
-    /// The agent view a pane shows.
-    pub fn agent(&self, pane: PaneId) -> Option<Agent> {
-        self.kept().panes.borrow().get(&pane)?.agent
-    }
-
     /// The node a pane is drawn in, while it is drawn.
     pub fn pane_element(&self, pane: PaneId) -> Option<horizon_ui::blitz_dom::NodeId> {
         Some(self.kept().panes.borrow().get(&pane)?.element.0)
@@ -1331,9 +1185,6 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
     let sessions = Held::default();
     (sessions.borrow_mut())
         .extend((opening.sessions.into_iter()).map(|(id, session)| (id, Rc::new(session))));
-    let agents = Held::default();
-    (agents.borrow_mut())
-        .extend((opening.agent_sessions.into_iter()).map(|(id, session)| (id, Rc::new(session))));
     let shell = Shell {
         model,
         theme: RwSignal::new(theme),
@@ -1352,8 +1203,6 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
             strip_elements: RefCell::default(),
             tab_labels: RefCell::default(),
             sessions,
-            agents,
-            spawn_agent: opening.agents,
             starting: RefCell::default(),
             keymap: RefCell::new(Keymap::from_config(&opening.config)),
             spawn,
@@ -1363,14 +1212,10 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
             wake: Wake::default(),
             open_url: opening.open_url.unwrap_or_else(|| Rc::new(|_| {})),
             notify: opening.notify,
-            models: opening.models,
-            agent_runtime: opening.agent_runtime,
             agent_program: opening.agent_program,
             reload_terminals: opening.reload_terminals,
             reloading: Cell::new(None),
-            looked_for: RefCell::default(),
             unnamed: RefCell::default(),
-            consultations: RefCell::default(),
             own_extensions: opening.extensions,
             read_extensions: (opening.read_extensions)
                 .unwrap_or_else(|| Arc::new(crate::extension::load_all)),
@@ -1387,6 +1232,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
             commanded: RefCell::default(),
             called: RefCell::default(),
             providing: RefCell::default(),
+            resuming: RefCell::default(),
             hosted: RefCell::default(),
             hosting: RefCell::default(),
             commanded_count: Cell::new(0),
@@ -1471,14 +1317,6 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
                     Modal::Palette => palette::view(shell),
                     Modal::Chooser(placement) => chooser::view(shell, shell.search, *placement),
                     Modal::Finder(plugin, placement) => finder::view(shell, plugin, *placement),
-                    Modal::Models(session) => match shell.kept().models.clone() {
-                        Some(source) => models::view(shell, *session, source, false),
-                        None => el("div"),
-                    },
-                    Modal::Effort(session) => match shell.kept().models.clone() {
-                        Some(source) => models::view(shell, *session, source, true),
-                        None => el("div"),
-                    },
                     Modal::Extension(_) => el("div"),
                     Modal::Layouts => layouts::view(shell),
                     Modal::MoveTo => move_to::view(shell),

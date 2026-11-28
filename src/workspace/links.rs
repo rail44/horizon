@@ -32,7 +32,7 @@ impl Shell {
             return false;
         };
         let path = path.to_path_buf();
-        self.run_for_extension("open", move |asks, wake, failed| {
+        self.run_for_extension("open", None, move |asks, wake, failed| {
             extension.open(&path, asks, wake, failed)
         });
         true

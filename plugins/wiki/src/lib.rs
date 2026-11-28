@@ -17,7 +17,7 @@ mod view;
     name = "wiki",
     title = "Wiki",
     access(read = ["/"], write = ["{data}/wiki"]),
-    uses = ["agent"]
+    uses = ["horizon-ext:agent/sessions"]
 )]
 mod wiki {
     /// Answers what the owner has asked in a thread (`crate::answer`).

@@ -27,12 +27,13 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use horizon_shell_runtime::agent_model::{
-    AgentEvent, AgentFrameItem, AgentModel, Permission, ToolCall,
+use agent_client_protocol_schema::v2;
+use horizon_session_model::agent_model::{
+    AgentEvent, AgentFrameItem, AgentModel, Permission, PermissionDecision, ToolCall,
 };
-use horizon_shell_runtime::{AgentAcpHandle, AgentCommand, AgentUpdate, AttachmentState};
-use horizon_wire::SessionId;
 use serde_json::{Value, json};
+
+mod acp;
 
 const USAGE: &str = "usage: horizon-agent-probe [--dir DIR] [--home DIR] \
                      [--approve | --deny REASON] [--timeout SECS] PROMPT...";
@@ -133,60 +134,55 @@ fn run(args: Args) -> Result<(), String> {
         "sessions": data.join("horizon/sessions"),
     }));
 
-    let (agent_acp, _roots) = AgentAcpHandle::start(
-        horizon_shell_runtime::AgentProgram::horizon(),
-        &control,
-        &home.join("agent.log"),
-    );
-    let outcome = drive(&agent_acp, &dir, &args);
-    agent_acp.stop_and_wait();
-    outcome
+    let program = horizon_wire::spawn::resolve_daemon_binary("horizon-agent-acp");
+    let mut agent = acp::Agent::start(&program, &control, &home.join("agent.log"))?;
+    let outcome = drive(&mut agent, &dir, &args);
+    agent.stop();
+    // The agent tidies an ended session after saying it ended: wait for
+    // the session's checkpoint refs, the last thing it removes, to be gone.
+    if let Ok(Some(session)) = &outcome {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while checkpoints_remain(&dir, session) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    outcome.map(drop)
 }
 
-fn drive(agent_acp: &AgentAcpHandle, dir: &Path, args: &Args) -> Result<(), String> {
-    let session_id = SessionId::new();
-    let mut session = agent_acp.start_session(session_id, Some(dir.to_path_buf()));
-    let commands = session.sender();
-    let mut updates = session.take_events();
+fn to_value(value: impl serde::Serialize) -> Value {
+    serde_json::to_value(value).unwrap_or(Value::Null)
+}
+
+/// Runs the session; its id once it was named.
+fn drive(agent: &mut acp::Agent, dir: &Path, args: &Args) -> Result<Option<String>, String> {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let initialize = v2::InitializeRequest::new(
+        agent_client_protocol_schema::ProtocolVersion::V2,
+        v2::Implementation::new("horizon-agent-probe", env!("CARGO_PKG_VERSION")),
+    );
+    agent.request("initialize", to_value(initialize), deadline)?;
+    let opened = agent.request(
+        "session/new",
+        to_value(v2::NewSessionRequest::new(dir)),
+        deadline,
+    )?;
+    let opened: v2::NewSessionResponse =
+        serde_json::from_value(opened).map_err(|error| format!("`session/new`: {error}"))?;
+    let session = opened.session_id.clone();
     let mut model = AgentModel::default();
     let mut printed = 0;
 
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        match receive(&mut updates, deadline)? {
-            AgentUpdate::State(AttachmentState::Ready) => break,
-            AgentUpdate::State(
-                AttachmentState::Failed(why) | AttachmentState::Disconnected(why),
-            ) => {
-                return Err(format!("the session did not open: {why}"));
-            }
-            AgentUpdate::State(_) => {}
-            AgentUpdate::Event(event) => model.apply(*event),
-        }
-    }
-    printed = model.frame.items.len().max(printed);
-
     for prompt in &args.prompts {
         print(json!({ "prompt": prompt }));
-        commands
-            .send(AgentCommand::Prompt {
-                text: prompt.clone(),
-            })
-            .map_err(|_| "the session stopped taking commands".to_string())?;
+        let request = v2::PromptRequest::new(session.clone(), vec![prompt.clone().into()]);
+        let asked = agent.ask("session/prompt", to_value(request))?;
         let deadline = Instant::now() + args.timeout;
         loop {
-            match receive(&mut updates, deadline)? {
-                AgentUpdate::State(AttachmentState::Failed(why))
-                | AgentUpdate::State(AttachmentState::Disconnected(why)) => {
-                    return Err(format!("the session ended: {why}"));
-                }
-                AgentUpdate::State(_) => {}
-                AgentUpdate::Event(event) => {
-                    if let AgentEvent::PermissionRequested(permission, _) = &*event {
-                        answer(permission, &args.answer, &commands)?;
-                    }
-                    model.apply(*event);
-                }
+            let message = agent.next(deadline)?;
+            if acp::answer_to(&message) == Some(asked) {
+                acp::result_of(message, "session/prompt")?;
+            } else {
+                heard(agent, &mut model, &session, &args.answer, message)?;
             }
             let ended = model.frame.items[printed.min(model.frame.items.len())..]
                 .iter()
@@ -203,72 +199,75 @@ fn drive(agent_acp: &AgentAcpHandle, dir: &Path, args: &Args) -> Result<(), Stri
         }
     }
     // Ending the session is what removes its worktree (when clean) and its
-    // checkpoint refs from the repository; wait for it before the daemon is
-    // drained.
-    let _ = commands.send(AgentCommand::Close);
+    // checkpoint refs from the repository.
+    let close = v2::CloseSessionRequest::new(session.clone());
     let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        match receive(&mut updates, deadline) {
-            Ok(AgentUpdate::State(AttachmentState::Disconnected(why))) => {
-                print(json!({ "closed": why }));
-                break;
-            }
-            Ok(AgentUpdate::State(AttachmentState::Failed(why))) | Err(why) => {
-                print(json!({ "close_failed": why }));
-                break;
-            }
-            Ok(_) => {}
-        }
+    match agent.request("session/close", to_value(close), deadline) {
+        Ok(_) => print(json!({ "closed": "Session closed" })),
+        Err(why) => print(json!({ "close_failed": why })),
     }
-    // The daemon tidies an ended session after saying it ended, and a drain
-    // ends the daemon without waiting for that: wait for the session's
-    // checkpoint refs, the last thing it removes, to be gone.
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while checkpoints_remain(dir, session_id) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(100));
+    Ok(Some(session.to_string()))
+}
+
+/// Takes in what the agent sent that is not an answer: an update is
+/// folded, an approval answered.
+fn heard(
+    agent: &mut acp::Agent,
+    model: &mut AgentModel,
+    session: &v2::SessionId,
+    answer: &Answer,
+    message: Value,
+) -> Result<(), String> {
+    let params = message.get("params").cloned().unwrap_or(Value::Null);
+    match message.get("method").and_then(Value::as_str) {
+        Some("session/update") => {
+            if let Ok(notification) =
+                serde_json::from_value::<v2::UpdateSessionNotification>(params)
+            {
+                model.apply(AgentEvent::Update(Box::new(notification.update)));
+            }
+        }
+        Some("session/request_permission") => {
+            let id = message.get("id").cloned().unwrap_or(Value::Null);
+            let request: v2::RequestPermissionRequest = serde_json::from_value(params)
+                .map_err(|error| format!("a permission request: {error}"))?;
+            let Some(permission) = Permission::from_request(&request, session) else {
+                return agent.respond(id, to_value(cancelled()));
+            };
+            let (response, decision) = answered(&permission, answer, &request.options);
+            agent.respond(id, to_value(response))?;
+            let identity = permission.identity.clone();
+            model.apply(AgentEvent::PermissionRequested(
+                permission,
+                Box::new(request),
+            ));
+            model.apply(AgentEvent::PermissionResolved { identity, decision });
+            // A reason is the next message: the agent hears it after the
+            // denial.
+            if let Answer::Deny(reason) = answer {
+                let prompt = v2::PromptRequest::new(session.clone(), vec![reason.clone().into()]);
+                agent.ask("session/prompt", to_value(prompt))?;
+            }
+        }
+        _ => {}
     }
     Ok(())
 }
 
-/// Whether `session_id`'s checkpoint refs are still in the repository `dir`
-/// is in; `false` outside a repository.
-fn checkpoints_remain(dir: &Path, session_id: SessionId) -> bool {
-    std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args([
-            "for-each-ref",
-            "--count=1",
-            &format!("refs/horizon/checkpoints/{}/", session_id.as_uuid()),
-        ])
-        .output()
-        .is_ok_and(|output| output.status.success() && !output.stdout.is_empty())
+fn cancelled() -> v2::RequestPermissionResponse {
+    v2::RequestPermissionResponse::new(v2::RequestPermissionOutcome::Cancelled(
+        v2::CancelledPermissionOutcome::new(),
+    ))
 }
 
-fn receive(
-    updates: &mut tokio::sync::mpsc::Receiver<AgentUpdate>,
-    deadline: Instant,
-) -> Result<AgentUpdate, String> {
-    loop {
-        match updates.try_recv() {
-            Ok(update) => return Ok(update),
-            Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
-                return Err("the session's updates stopped".into());
-            }
-            Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {}
-        }
-        if Instant::now() >= deadline {
-            return Err("timed out waiting for the session".into());
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-fn answer(
+/// The probe's answer to `permission`, as the option of `options` it
+/// picks, and what that decides.
+fn answered(
     permission: &Permission,
     answer: &Answer,
-    commands: &crossbeam_channel::Sender<AgentCommand>,
-) -> Result<(), String> {
+    options: &[v2::PermissionOption],
+) -> (v2::RequestPermissionResponse, PermissionDecision) {
+    use v2::PermissionOptionKind::{AllowAlways, AllowOnce, RejectAlways, RejectOnce};
     print(json!({
         "approval": permission.reason,
         "call": permission.identity.occurrence_id,
@@ -277,17 +276,37 @@ fn answer(
             Answer::Deny(reason) => format!("deny: {reason}"),
         },
     }));
-    let identity = permission.identity.clone();
-    let command = match answer {
-        Answer::Approve => AgentCommand::Approve { identity },
-        Answer::Deny(reason) => AgentCommand::Deny {
-            identity,
-            reason: Some(reason.clone()),
-        },
+    let (kinds, decision) = match answer {
+        Answer::Approve => ([AllowOnce, AllowAlways], PermissionDecision::Approved),
+        Answer::Deny(_) => ([RejectOnce, RejectAlways], PermissionDecision::Denied),
     };
-    commands
-        .send(command)
-        .map_err(|_| "the session stopped taking commands".to_string())
+    let option = (kinds.iter())
+        .find_map(|kind| options.iter().find(|option| option.kind == *kind))
+        .map(|option| option.option_id.clone());
+    match option {
+        Some(option) => (
+            v2::RequestPermissionResponse::new(v2::RequestPermissionOutcome::Selected(
+                v2::SelectedPermissionOutcome::new(option),
+            )),
+            decision,
+        ),
+        None => (cancelled(), PermissionDecision::Cancelled),
+    }
+}
+
+/// Whether `session`'s checkpoint refs are still in the repository `dir`
+/// is in; `false` outside a repository.
+fn checkpoints_remain(dir: &Path, session: &str) -> bool {
+    std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "for-each-ref",
+            "--count=1",
+            &format!("refs/horizon/checkpoints/{session}/"),
+        ])
+        .output()
+        .is_ok_and(|output| output.status.success() && !output.stdout.is_empty())
 }
 
 /// One frame item as a JSON line; `None` for the ones not worth a line.

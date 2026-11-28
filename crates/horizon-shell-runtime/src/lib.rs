@@ -1,28 +1,17 @@
-//! Horizon's eager clients for the per-view-kind runtimes, **two of
-//! them**: [`AgentAcpHandle`] speaks ACP v2 to `horizon-agent-acp`, its
-//! child, over stdio (the agent runtime, `docs/agent-stdio-child-design.md`)
-//! and [`TerminaldHandle`] remoc to `horizon-terminald` over its socket (the
-//! terminal runtime, `docs/remoc-adoption-design.md` §2), each with its own
-//! connection, op queue, and `RuntimeControl`
-//! (`docs/terminald-split-design.md`).
+//! Horizon's eager client for the terminal runtime: [`TerminaldHandle`]
+//! speaks remoc to `horizon-terminald` over its socket
+//! (`docs/remoc-adoption-design.md` §2), with its own connection, op queue,
+//! and `RuntimeControl` (`docs/terminald-split-design.md`). (The agent's
+//! client is the agent extension's: `docs/agent-as-extension-design.md`.)
 //!
-//! Reloads and connection failures leave the other runtime's sessions and
-//! processes untouched. The two connections have separate route tables.
-//!
-//! Each handle exposes a synchronous API and starts without blocking, with
+//! The handle exposes a synchronous API and starts without blocking, with
 //! a dedicated current-thread Tokio runtime on a background OS thread.
 //!
 //! [`notify`] is this layer's view-facing half that no UI framework
 //! shapes: the decision of when a burst of updates is worth a repaint. The
 //! half that is a framework's own (bridging an attachment's channels into
 //! its tasks) stays with each shell.
-//!
-//! [`agent_model`] is the agent session as the routes carry it and as a
-//! pane folds it: the events, and the frame they fold into. It and the
-//! pane's view model of it are `horizon-session-model`'s, re-exported.
 
-mod agent;
-mod attachment;
 mod common;
 mod connection;
 pub mod control_invoke;
@@ -31,20 +20,15 @@ mod request;
 mod routing;
 pub mod terminal_glyphs;
 pub mod terminal_links;
-pub use agent::SessionSummary;
-pub use attachment::{AgentCommand, AgentUpdate, AttachmentState};
-pub use horizon_session_model::{agent_display, agent_model, agent_view};
-pub use routing::RuntimeNews;
 pub use terminal::HandOver;
 mod terminal;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use horizon_terminal_core::{TerminalCommand, TerminalSpawnSpec, TerminalSummary, TerminalUpdate};
-use horizon_wire::SessionId;
-use routing::{AgentRoutes, RouteKey, TerminalRoutes};
+use routing::{RouteKey, TerminalRoutes};
 use uuid::Uuid;
 
 use common::RuntimeControl;
@@ -60,272 +44,6 @@ pub use notify::{NotifyCoalescer, NotifyDecision};
 /// wait turns a wedged runtime into an error the caller can render instead
 /// of a UI hang.
 const SYNC_REPLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
-
-/// The agent runtime's binary, found beside this executable (or named by
-/// `HORIZON_AGENT_ACP_BINARY`, `horizon_wire::spawn::resolve_daemon_binary`).
-pub const AGENT_BINARY_NAME: &str = "horizon-agent-acp";
-
-/// The ACP agent the runtime starts as its child: a program and its
-/// arguments, and the MCP servers every session it starts or resumes is
-/// named in ACP's `mcpServers`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AgentProgram {
-    pub program: PathBuf,
-    pub args: Vec<String>,
-    pub mcp_servers: Vec<McpServer>,
-}
-
-/// How a new agent session is to start.
-#[derive(Clone, Debug, Default)]
-pub struct SessionStart {
-    pub workspace_root: Option<PathBuf>,
-    /// What its client gives it as instructions (ACP's `systemPrompt`,
-    /// appended to the agent's own).
-    pub instructions: Option<String>,
-    /// Its built-in tools limited to those that change nothing (the
-    /// agent's `tools` config option).
-    pub read_only_tools: bool,
-}
-
-/// An MCP server over stdio to name for each session: an argument
-/// `{directory}` is the session's directory.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct McpServer {
-    pub name: String,
-    pub program: PathBuf,
-    pub args: Vec<String>,
-    /// Its tools' descriptions are the client's own text, which the agent
-    /// may hand its approval judge (board #117; others' servers, #118).
-    pub trusted_descriptions: bool,
-}
-
-impl AgentProgram {
-    /// Horizon's own agent, [`AGENT_BINARY_NAME`].
-    pub fn horizon() -> Self {
-        Self {
-            program: horizon_wire::spawn::resolve_daemon_binary(AGENT_BINARY_NAME),
-            args: Vec::new(),
-            mcp_servers: Vec::new(),
-        }
-    }
-}
-
-/// The client of the agent runtime (`horizon-agent-acp`, this process's
-/// child): agent sessions and the connection-global host-tool exchange.
-///
-/// It runs one agent process per build of the agent
-/// (`docs/agent-sessions-on-demand-design.md`, board #117): a new session
-/// or a resume finds the binary changed since the newest process started,
-/// and starts a process of the new build for it and the ones after. An
-/// older process is let go of -- its input closed, as when the runtime
-/// stops -- once no pane shows any of its sessions; a turn still under way
-/// in one stops there, and the session resumes on the newest. Nothing of
-/// it is particular to Horizon's agent: any ACP agent's binary is run so.
-#[derive(Clone)]
-pub struct AgentAcpHandle {
-    fleet: Arc<Fleet>,
-    _lifetime: Arc<FleetLifetime>,
-}
-
-/// One agent process, of one build: its ops, the routes of the sessions it
-/// hosts, and its lifecycle.
-struct Generation {
-    ops: tokio::sync::mpsc::UnboundedSender<agent::Op>,
-    routes: Arc<AgentRoutes>,
-    control: Arc<RuntimeControl>,
-    /// The binary it was started from, as the file was then.
-    stamp: Option<BinaryStamp>,
-    /// A newer build's process has been started.
-    superseded: std::sync::atomic::AtomicBool,
-    /// It has been let go of: its end is not one to start it again.
-    retired: Arc<std::sync::atomic::AtomicBool>,
-}
-
-/// What tells one build of the agent's binary from another.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct BinaryStamp {
-    modified: Option<std::time::SystemTime>,
-    len: u64,
-    inode: u64,
-}
-
-impl BinaryStamp {
-    fn of(program: &Path) -> Option<Self> {
-        use std::os::unix::fs::MetadataExt;
-        let metadata = std::fs::metadata(program).ok()?;
-        Some(Self {
-            modified: metadata.modified().ok(),
-            len: metadata.len(),
-            inode: metadata.ino(),
-        })
-    }
-}
-
-/// How a new process is started: none for a runtime over a test stream.
-struct Launch {
-    program: AgentProgram,
-    control_socket: PathBuf,
-    log: PathBuf,
-}
-
-/// The agent processes, oldest first; the last takes new sessions.
-struct Fleet {
-    launch: Option<Launch>,
-    timeouts: Timeouts,
-    news: Sender<RuntimeNews>,
-    generations: std::sync::Mutex<Vec<Arc<Generation>>>,
-    /// Whether something watches the superseded processes for the moment
-    /// no pane is on them.
-    watching: std::sync::atomic::AtomicBool,
-}
-
-/// How often the superseded processes are looked at.
-const RETIRE_POLL: std::time::Duration = std::time::Duration::from_millis(300);
-
-struct FleetLifetime {
-    fleet: Arc<Fleet>,
-}
-
-impl Drop for FleetLifetime {
-    fn drop(&mut self) {
-        for generation in self.fleet.generations.lock().unwrap().iter() {
-            generation.control.cancel();
-        }
-    }
-}
-
-impl Fleet {
-    /// A process's ops, routes and control, not started yet.
-    fn generation(
-        &self,
-        stamp: Option<BinaryStamp>,
-    ) -> (
-        Arc<Generation>,
-        tokio::sync::mpsc::UnboundedReceiver<agent::Op>,
-    ) {
-        let (ops_tx, ops_rx) = tokio::sync::mpsc::unbounded_channel();
-        let generation = Arc::new(Generation {
-            ops: ops_tx,
-            routes: Arc::new(AgentRoutes::new(self.news.clone())),
-            control: Arc::new(RuntimeControl::new(self.timeouts)),
-            stamp,
-            superseded: std::sync::atomic::AtomicBool::new(false),
-            retired: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        });
-        (generation, ops_rx)
-    }
-
-    /// Starts a process of the binary as it is now.
-    fn launch(&self) -> Option<Arc<Generation>> {
-        let launch = self.launch.as_ref()?;
-        let (generation, ops) = self.generation(BinaryStamp::of(&launch.program.program));
-        agent::spawn(
-            launch.program.clone(),
-            launch.control_socket.clone(),
-            launch.log.clone(),
-            ops,
-            generation.routes.clone(),
-            generation.control.clone(),
-            generation.retired.clone(),
-        );
-        Some(generation)
-    }
-
-    fn newest(&self) -> Arc<Generation> {
-        (self.generations.lock().unwrap().last().cloned())
-            .expect("a runtime has a process from its start")
-    }
-
-    /// The process a new session or a resume goes to: the newest, or a new
-    /// one when the binary changed since the newest started; the older
-    /// ones are retired ([`Self::retire_superseded`]).
-    fn current(self: &Arc<Self>) -> Arc<Generation> {
-        let newest = self.newest();
-        let Some(launch) = &self.launch else {
-            return newest;
-        };
-        let now = BinaryStamp::of(&launch.program.program);
-        if now.is_none() || now == newest.stamp {
-            return newest;
-        }
-        let Some(fresh) = self.launch() else {
-            return newest;
-        };
-        let mut generations = self.generations.lock().unwrap();
-        for older in generations.iter() {
-            older
-                .superseded
-                .store(true, std::sync::atomic::Ordering::Release);
-        }
-        generations.push(fresh.clone());
-        drop(generations);
-        self.retire_superseded();
-        fresh
-    }
-
-    /// Lets go of each superseded process once no pane shows any of its
-    /// sessions, and of those that have ended.
-    fn retire_superseded(self: &Arc<Self>) {
-        use std::sync::atomic::Ordering;
-        if self.watching.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        let fleet = Arc::downgrade(self);
-        std::thread::spawn(move || {
-            loop {
-                let Some(fleet) = fleet.upgrade() else {
-                    return;
-                };
-                let mut waiting = false;
-                {
-                    let mut generations = fleet.generations.lock().unwrap();
-                    for generation in generations.iter() {
-                        if !generation.superseded.load(Ordering::Acquire)
-                            || generation.control.is_stopped()
-                        {
-                            continue;
-                        }
-                        if generation.retired.load(Ordering::Acquire) {
-                            continue;
-                        }
-                        if generation.routes.is_empty() {
-                            generation.retired.store(true, Ordering::Release);
-                            generation.control.cancel();
-                        } else {
-                            waiting = true;
-                        }
-                    }
-                    let newest = generations.last().cloned();
-                    generations.retain(|generation| {
-                        !generation.control.is_stopped()
-                            || newest
-                                .as_ref()
-                                .is_some_and(|newest| Arc::ptr_eq(newest, generation))
-                    });
-                }
-                if !waiting {
-                    fleet.watching.store(false, Ordering::Release);
-                    return;
-                }
-                drop(fleet);
-                std::thread::sleep(RETIRE_POLL);
-            }
-        });
-    }
-
-    /// The process `session_id`'s route is on, or the newest.
-    fn hosting(&self, session_id: SessionId) -> Arc<Generation> {
-        let generations = self.generations.lock().unwrap();
-        (generations.iter().rev())
-            .find(|generation| generation.routes.has_session(session_id))
-            .cloned()
-            .unwrap_or_else(|| generations.last().cloned().expect("a process"))
-    }
-
-    fn all(&self) -> Vec<Arc<Generation>> {
-        self.generations.lock().unwrap().clone()
-    }
-}
 
 /// The client runtime for `horizon-terminald`: terminal sessions only.
 #[derive(Clone)]
@@ -377,13 +95,6 @@ impl TerminaldSlot {
     }
 }
 
-pub struct AgentSessionHandle {
-    commands: Sender<AgentCommand>,
-    events: Option<tokio::sync::mpsc::Receiver<AgentUpdate>>,
-    route: RouteKey<SessionId>,
-    routes: Arc<AgentRoutes>,
-}
-
 pub struct TerminalSessionHandle {
     commands: Sender<TerminalCommand>,
     /// What the daemon sends: the terminal's state and the bytes after it,
@@ -392,31 +103,6 @@ pub struct TerminalSessionHandle {
     events: Receiver<TerminalUpdate>,
     route: RouteKey<Uuid>,
     routes: Arc<TerminalRoutes>,
-}
-
-impl AgentSessionHandle {
-    pub fn sender(&self) -> Sender<AgentCommand> {
-        self.commands.clone()
-    }
-
-    pub fn take_events(&mut self) -> tokio::sync::mpsc::Receiver<AgentUpdate> {
-        self.events
-            .take()
-            .expect("attachment has one event consumer")
-    }
-
-    /// The daemon-side session id, for connection-level requests that
-    /// address the session by id (`session/set_config_option` -- the model
-    /// picker's confirm path).
-    pub fn session_id(&self) -> SessionId {
-        self.routes.agent_of(self.route.session_id())
-    }
-}
-
-impl Drop for AgentSessionHandle {
-    fn drop(&mut self) {
-        self.routes.detach_agent(self.route);
-    }
 }
 
 impl TerminalSessionHandle {
@@ -441,267 +127,14 @@ impl Drop for TerminalSessionHandle {
     }
 }
 
-impl AgentAcpHandle {
-    pub fn same_runtime(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.fleet, &other.fleet)
-    }
-
-    /// Starts the agent runtime (`horizon-agent-acp` as this process's
-    /// child) and returns before it has started or answered `initialize`.
-    /// Typed requests enqueue onto the op queue meanwhile; once it answers,
-    /// each op is *dispatched* in queue order but *executed* on its own
-    /// task, so there is no cross-op completion-order guarantee -- a slow
-    /// `session/new` does not delay a `session/list` behind it, and two lists
-    /// may complete in either order. Per-session ordering is carried by
-    /// each attachment's own channels, not the op queue.
-    ///
-    /// The child's own children reach this Horizon through
-    /// `control_socket`; its standard error is appended to `log`.
-    pub fn start(
-        program: AgentProgram,
-        control_socket: &Path,
-        log: &Path,
-    ) -> (Self, Receiver<RuntimeNews>) {
-        Self::start_within(program, control_socket, log, Timeouts::default())
-    }
-
-    /// [`Self::start`], waiting on the runtime for `timeouts` in place of
-    /// its own: a test's shorter ones.
-    pub fn start_within(
-        program: AgentProgram,
-        control_socket: &Path,
-        log: &Path,
-        timeouts: Timeouts,
-    ) -> (Self, Receiver<RuntimeNews>) {
-        let (news_tx, news_rx) = unbounded();
-        let fleet = Arc::new(Fleet {
-            launch: Some(Launch {
-                program,
-                control_socket: control_socket.to_path_buf(),
-                log: log.to_path_buf(),
-            }),
-            timeouts,
-            news: news_tx,
-            generations: std::sync::Mutex::new(Vec::new()),
-            watching: std::sync::atomic::AtomicBool::new(false),
-        });
-        let first = fleet.launch().expect("a runtime that launches");
-        fleet.generations.lock().unwrap().push(first);
-        (Self::over(fleet), news_rx)
-    }
-
-    fn over(fleet: Arc<Fleet>) -> Self {
-        Self {
-            _lifetime: Arc::new(FleetLifetime {
-                fleet: fleet.clone(),
-            }),
-            fleet,
-        }
-    }
-
-    #[cfg(test)]
-    fn start_on_stream<S>(stream: S) -> (Self, Receiver<RuntimeNews>)
-    where
-        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + 'static,
-    {
-        let (news_tx, news_rx) = unbounded();
-        let fleet = Arc::new(Fleet {
-            launch: None,
-            timeouts: Timeouts::default(),
-            news: news_tx,
-            generations: std::sync::Mutex::new(Vec::new()),
-            watching: std::sync::atomic::AtomicBool::new(false),
-        });
-        let (generation, ops) = fleet.generation(None);
-        agent::spawn_test_stream(
-            stream,
-            ops,
-            generation.routes.clone(),
-            generation.control.clone(),
-        );
-        fleet.generations.lock().unwrap().push(generation);
-        (Self::over(fleet), news_rx)
-    }
-
-    /// `workspace_root` is computed shell-side (`WorkspaceShell::reconcile`)
-    /// and recorded on the workspace model before this is called, so the
-    /// model and the daemon spawn can never disagree; it travels as
-    /// `session/new`'s `cwd`. `spawn_source_session_id` is the pane this
-    /// spawn was invoked "from" (kind-agnostic -- may be a terminal or an
-    /// agent session id; `docs/session-relationship-design.md` decision 3).
-    /// Once the session enters a worktree, the daemon reports the worktree
-    /// path back via `SessionInfoMeta::workspace_root` (see
-    /// `WorkspaceShell::spawn_agent_resume`/`spawn_workspace_restore`).
-    /// Starts a session on the agent's default model.
-    pub fn start_session(
-        &self,
-        session_id: SessionId,
-        workspace_root: Option<std::path::PathBuf>,
-    ) -> AgentSessionHandle {
-        self.start_session_with(
-            session_id,
-            SessionStart {
-                workspace_root,
-                ..SessionStart::default()
-            },
-        )
-    }
-
-    /// [`Self::start_session`], as `start` says.
-    pub fn start_session_with(
-        &self,
-        session_id: SessionId,
-        start: SessionStart,
-    ) -> AgentSessionHandle {
-        let generation = self.fleet.current();
-        let (handle, commands) = Self::register_agent(&generation, session_id);
-        let _ = generation.ops.send(agent::Op::NewAgent {
-            route: handle.route,
-            new: Box::new(agent::SessionNew {
-                workspace_root: start.workspace_root,
-                instructions: start.instructions,
-                read_only_tools: start.read_only_tools,
-            }),
-            commands,
-        });
-        handle
-    }
-
-    pub fn attach_session(&self, session_id: SessionId) -> AgentSessionHandle {
-        let generation = self.fleet.current();
-        let (handle, commands) = Self::register_agent(&generation, session_id);
-        let _ = generation.ops.send(agent::Op::AttachAgent {
-            route: handle.route,
-            commands,
-        });
-        handle
-    }
-
-    /// Registers the pane-facing channels for one agent session and starts
-    /// the bridge thread that carries its commands from the sync world
-    /// into the runtime (crossbeam → tokio unbounded; the attachment task
-    /// carries them out once the attachment is ready).
-    fn register_agent(
-        generation: &Generation,
-        session_id: SessionId,
-    ) -> (
-        AgentSessionHandle,
-        tokio::sync::mpsc::UnboundedReceiver<AgentCommand>,
-    ) {
-        let (command_tx, command_rx) = unbounded::<AgentCommand>();
-        let (event_tx, event_rx) = tokio::sync::mpsc::channel::<AgentUpdate>(256);
-        let route = generation.routes.register_agent(session_id, event_tx);
-
-        let (bridge_tx, bridge_rx) = tokio::sync::mpsc::unbounded_channel();
-        std::thread::spawn(move || {
-            while let Ok(command) = command_rx.recv() {
-                if bridge_tx.send(command).is_err() {
-                    break;
-                }
-            }
-        });
-        (
-            AgentSessionHandle {
-                commands: command_tx,
-                events: Some(event_rx),
-                route,
-                routes: generation.routes.clone(),
-            },
-            bridge_rx,
-        )
-    }
-
-    /// The sessions every agent process lists, each once: those an older
-    /// process hosts are listed by it too.
-    pub fn session_list(&self) -> Result<Vec<SessionSummary>, String> {
-        let mut listed: Vec<SessionSummary> = Vec::new();
-        let mut first_error = None;
-        // (An older process that has ended lists nothing; the newest
-        // answers even then, with why it cannot.)
-        for (index, generation) in self.fleet.all().iter().rev().enumerate() {
-            if index > 0 && generation.control.is_stopped() {
-                continue;
-            }
-            let answer = request(&generation.ops, |reply| agent::Op::SessionList { reply })
-                .map_err(|error| {
-                    error.describe(
-                        "session runtime stopped before the agent list was sent",
-                        "the agent list did not complete in time",
-                        "session runtime stopped before the agent list completed",
-                    )
-                })
-                .and_then(|answer| answer);
-            match answer {
-                Ok(sessions) => {
-                    for session in sessions {
-                        if !listed
-                            .iter()
-                            .any(|known| known.session_id == session.session_id)
-                        {
-                            listed.push(session);
-                        }
-                    }
-                }
-                Err(error) => {
-                    first_error.get_or_insert(error);
-                }
-            }
-        }
-        match first_error {
-            Some(error) if listed.is_empty() => Err(error),
-            _ => Ok(listed),
-        }
-    }
-
-    /// Call from a background task: sets the session's config option
-    /// `config_id` to the entry `value` (the model picker's and the effort
-    /// picker's confirm path). The reply carries the agent's refusal; on
-    /// success the `config_option_update` on the attachment's event channel
-    /// is the UI's confirmation.
-    pub fn set_session_option(
-        &self,
-        session_id: SessionId,
-        config_id: String,
-        value: String,
-    ) -> Result<(), String> {
-        request(&self.fleet.hosting(session_id).ops, |reply| {
-            agent::Op::SetSessionOption {
-                session_id,
-                config_id,
-                value,
-                reply,
-            }
-        })
-        .map_err(|error| {
-            error.describe(
-                "session runtime stopped before the option was sent",
-                "setting the option did not complete in time",
-                "session runtime stopped before the option was set",
-            )
-        })?
-    }
-
-    /// Stops the runtime and waits for its child to end: its input is
-    /// closed, and it flushes its session logs before it exits.
-    pub fn stop_and_wait(&self) {
-        let generations = self.fleet.all();
-        for generation in &generations {
-            generation.control.cancel();
-        }
-        for generation in &generations {
-            generation.control.wait_stopped();
-        }
-    }
-}
-
 impl TerminaldHandle {
     pub fn same_runtime(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.routes, &other.routes)
     }
 
-    /// Starts the terminal-runtime connection. Same eager, non-blocking
-    /// contract as [`AgentAcpHandle::start`] — a `create_terminal` queued
-    /// before the daemon is even up is dispatched once it is.
+    /// Starts the terminal-runtime connection, eagerly and without
+    /// blocking: a `create_terminal` queued before the daemon is even up is
+    /// dispatched once it is.
     pub fn start(socket_path: &Path, control_socket: &Path) -> Self {
         let (handle, ops) = Self::parts();
         terminal::spawn(
@@ -756,8 +189,8 @@ impl TerminaldHandle {
         handle
     }
 
-    /// The terminal twin of [`AgentAcpHandle::register_agent`]. The bridge's
-    /// sending half is also registered with [`TerminalRoutes`] so a
+    /// Registers a terminal session's channels. The bridge's sending half
+    /// is also registered with [`TerminalRoutes`] so a
     /// broadcast ([`Self::broadcast_terminal_color_scheme`]) can inject
     /// commands without a pane's handle.
     fn register_terminal(
@@ -870,8 +303,8 @@ impl TerminaldHandle {
         let _ = self.ops.send(terminal::Op::Drain);
     }
 
-    /// Drains the daemon — see [`AgentAcpHandle::begin_reload`] for the
-    /// return contract. Draining terminald kills every PTY it hosts, so
+    /// Drains the daemon: `false` when it is not connected to be drained.
+    /// Draining terminald kills every PTY it hosts, so
     /// `Reload Terminal Runtime` calls this only for a daemon that cannot
     /// [`hand_over`](Self::hand_over).
     pub fn begin_reload(&self) -> bool {

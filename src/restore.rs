@@ -6,8 +6,6 @@ use horizon_workspace::{
     SessionId, SessionInventory, SessionKind, WORKSPACE_STATE_VERSION, Workspace,
 };
 
-use crate::agent::plugin::AgentPlugin;
-use crate::agent_acp::AgentAcp;
 use crate::plugin::SessionPlugin;
 use crate::terminal::Session;
 use crate::terminal::plugin::TerminalPlugin;
@@ -75,11 +73,7 @@ fn kept(store: &mut WorkspaceStateStore) -> Kept {
 /// runtime no longer has leaves the workspace with its pane, and one the
 /// workspace did not know arrives detached. With nothing kept, one new
 /// terminal. Without an agent runtime, the agent sessions leave.
-pub fn opening(
-    mut store: WorkspaceStateStore,
-    terminald: &Terminald,
-    agent_acp: Option<&AgentAcp>,
-) -> Opening {
+pub fn opening(mut store: WorkspaceStateStore, terminald: &Terminald) -> Opening {
     let save = |mut store: WorkspaceStateStore| -> Option<Save> {
         Some(Box::new(move |model| {
             let saved = (model.to_persisted_json().map_err(|error| error.to_string()))
@@ -112,15 +106,15 @@ pub fn opening(
         Ok(running) => running,
         Err(error) => return failed(error),
     };
-    let agents = match agent_acp.map(AgentPlugin::running) {
-        Some(Ok(agents)) => agents,
-        Some(Err(error)) => return failed(error),
-        None => Vec::new(),
-    };
-    let inventory = SessionInventory::new(
-        inventory_of::<TerminalPlugin>(&terminals).chain(inventory_of::<AgentPlugin>(&agents)),
-    );
-    let running: Vec<_> = terminals.into_iter().chain(agents).collect();
+    // The agent sessions are kept as they were: the extension that hosts
+    // them resumes each once it is read, and one the agent has not ends
+    // then.
+    let agents: Vec<_> = (model.session_summaries().into_iter())
+        .filter(|session| session.kind == SessionKind::Agent)
+        .map(|session| (SessionKind::Agent, session.id))
+        .collect();
+    let inventory = SessionInventory::new(inventory_of::<TerminalPlugin>(&terminals).chain(agents));
+    let running: Vec<_> = terminals.into_iter().collect();
     if let Err(error) = take_in(&mut model, inventory, &running) {
         return failed(error);
     }
@@ -130,12 +124,6 @@ pub fn opening(
             .filter(|session| session.kind == kind)
             .map(|session| session.id)
             .collect()
-    };
-    let agent_sessions = match agent_acp {
-        Some(agent_acp) => (of_kind(&model, SessionKind::Agent).into_iter())
-            .map(|session| (session, agent_acp.attach(session)))
-            .collect(),
-        None => Vec::new(),
     };
     let known = of_kind(&model, SessionKind::Terminal);
     let attached = terminald.attach_terminals(known.iter().map(|id| id.as_uuid()).collect());
@@ -151,7 +139,6 @@ pub fn opening(
     Opening {
         model,
         sessions,
-        agent_sessions,
         save: save(store),
         ..Opening::default()
     }

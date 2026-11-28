@@ -25,9 +25,9 @@
 # what removes self-contention as a variable.
 [[profile.default.overrides]]
 # The shell's own tests over real daemons (`tests/terminald.rs`,
-# `tests/agent_acp.rs`, `tests/board_logd.rs`) are in the group for the same
+# `tests/board_logd.rs`) are in the group for the same
 # reason: each starts a daemon and waits on it against a wall clock.
-filter = 'binary_id(horizon-agent-acp::e2e) + binary_id(horizon-terminald::e2e) + binary_id(horizon-logd::e2e) + binary_id(horizon::terminald) + binary_id(horizon::agent_acp) + binary_id(horizon::board_logd)'
+filter = 'binary_id(horizon-agent-acp::e2e) + binary_id(horizon-terminald::e2e) + binary_id(horizon-logd::e2e) + binary_id(horizon::terminald) + binary_id(horizon::board_logd)'
 test-group = 'daemon-e2e'
 
 # Three at once, not one (2026-11-19): one at a time, the group's 53 tests
@@ -157,9 +157,8 @@ slow-timeout = { period = "60s", terminate-after = 3 }
 # and stay in.
 #
 # The shell's tests over real daemons -- `binary_id(horizon::terminald)`,
-# `binary_id(horizon::agent_acp)`, `binary_id(horizon::board_logd)`. Each binds
-# sockets under /tmp and spawns a real daemon (and `agent_acp` a loopback mock
-# provider), as the daemons' own `e2e` binaries do.
+# `binary_id(horizon::board_logd)`. Each binds sockets under /tmp and spawns a
+# real daemon, as the daemons' own `e2e` binaries do.
 #
 # `horizon-shell-runtime`'s `tests::` -- the runtime clients' tests bind
 # sockets, and fail under containment with the SUN_LEN `InvalidInput` bind
@@ -205,7 +204,6 @@ default-filter = '''
         + binary_id(horizon-terminald::e2e)
         + binary_id(horizon-logd::e2e)
         + binary_id(horizon::terminald)
-        + binary_id(horizon::agent_acp)
         + binary_id(horizon::board_logd)
         + (binary_id(horizon-shell-runtime) & test(/^tests::/))
         + test(/^tools::tests::bash_auto_executes_sandboxed/)

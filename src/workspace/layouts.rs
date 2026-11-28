@@ -10,7 +10,6 @@ use horizon_workspace::{Arrangement, SplitAxis};
 
 use super::picker::{self, Row};
 use super::{Shell, styles};
-use crate::agent::plugin::AgentPlugin;
 use crate::plugin::{Given, Plugin};
 use crate::terminal::plugin::TerminalPlugin;
 
@@ -61,7 +60,7 @@ impl Shell {
     fn arrangement_of(&self, layout: &Layout) -> Result<Arrangement, String> {
         Ok(match layout {
             Layout::View { name, arguments } => {
-                if name == TerminalPlugin::NAME || name == AgentPlugin::NAME {
+                if name == TerminalPlugin::NAME || name == super::hosted::AGENTS {
                     return Err(format!(
                         "a layout's views hold no session: `{name}` is not one"
                     ));

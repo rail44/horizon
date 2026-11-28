@@ -9,11 +9,11 @@ edition = "2024"
 
 [dependencies]
 horizon-wire = { path = "../horizon-wire" }
-horizon-shell-runtime = { path = "../horizon-shell-runtime" }
+# What the agent sends, folded.
+horizon-session-model = { path = "../horizon-session-model" }
+agent-client-protocol-schema = { version = "=1.22.0", default-features = false, features = ["unstable_protocol_v2", "unstable_session_fork", "unstable_session_cursors", "unstable_session_options"] }
+serde = "1.0"
 serde_json = "1.0"
-# The session's command and update channels, as `horizon-shell-runtime` hands them out.
-crossbeam-channel = "0.5"
-tokio = { version = "1.52", features = ["sync"] }
 uuid = { version = "1.18", features = ["v4"] }
 
 [lints]

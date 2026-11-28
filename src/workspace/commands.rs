@@ -154,8 +154,9 @@ impl Shell {
         command: &'static str,
         args: Vec<String>,
     ) {
+        let calls = self.call_asks(extension);
         let extension = extension.clone();
-        self.run_for_extension(command, move |asks, wake, failed| {
+        self.run_for_extension(command, calls, move |asks, wake, failed| {
             extension.run_command(command, &args, asks, wake, failed)
         });
     }
@@ -166,6 +167,7 @@ impl Shell {
     pub(super) fn run_for_extension(
         &self,
         command: &'static str,
+        calls: Option<crate::plugin_host::CallAsks>,
         start: impl FnOnce(Asks, Wake, RwSignal<Option<String>>) -> Result<Running, String>,
     ) {
         let kept = self.kept();
@@ -178,8 +180,7 @@ impl Shell {
             sessions: Some(self.session_asks()),
             modal: Some(self.modal_asks(Some(id))),
             workspace: Some(self.workspace_asks()),
-            agent: Some(self.agent_asks()),
-            calls: None,
+            calls,
             provided: Some(self.provided_asks()),
             agent_program: kept.agent_program.clone(),
         };

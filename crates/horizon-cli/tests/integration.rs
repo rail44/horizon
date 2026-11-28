@@ -614,10 +614,13 @@ fn send_with_text_arg_reaches_the_server_and_reports_ok() {
         .unwrap()
         .clone()
         .expect("server saw a request");
-    assert_eq!(received.0, "send");
+    // (The agent extension's command, its arguments WAVE text.)
+    assert_eq!(received.0, "plugin-command");
     assert_eq!(
         received.1,
-        serde_json::json!({ "session_id": "s-1", "text": "fix the bug" })
+        serde_json::json!({
+            "extension": "agent", "name": "send", "arguments": [r#""s-1""#, r#""fix the bug""#],
+        })
     );
 
     let _ = std::fs::remove_file(&socket_path);
@@ -665,10 +668,13 @@ fn send_without_text_arg_reads_stdin_for_the_body() {
         .unwrap()
         .clone()
         .expect("server saw a request");
-    assert_eq!(received.0, "send");
+    // (The agent extension's command, its arguments WAVE text.)
+    assert_eq!(received.0, "plugin-command");
     assert_eq!(
         received.1,
-        serde_json::json!({ "session_id": "s-1", "text": "multi\nline\nbrief" })
+        serde_json::json!({
+            "extension": "agent", "name": "send", "arguments": [r#""s-1""#, r#""multi\nline\nbrief""#],
+        })
     );
 
     let _ = std::fs::remove_file(&socket_path);

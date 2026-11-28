@@ -797,7 +797,6 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
                     "horizon:ui/modal": ::horizon_ui::guest::bindings::horizon::ui::modal,
                     "horizon:ui/workspace": ::horizon_ui::guest::bindings::horizon::ui::workspace,
                     "horizon:ui/keys": ::horizon_ui::guest::bindings::horizon::ui::keys,
-                    "horizon:ui/agent": ::horizon_ui::guest::bindings::horizon::ui::agent,
                     "horizon:ui/calls": ::horizon_ui::guest::bindings::horizon::ui::calls,
                     "horizon:ui/agent-program": ::horizon_ui::guest::bindings::horizon::ui::agent_program,
                     #(#generated: generate,)*

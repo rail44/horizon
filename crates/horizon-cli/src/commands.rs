@@ -117,66 +117,41 @@ pub fn to_request(
             serde_json::json!({ "session_id": session_id }),
         ),
         Subcommand::TerminateAllDetached => invoke(command_name, serde_json::json!({})),
+        // An agent session's verbs are the agent extension's commands
+        // (board #114, 2026-11-28), each argument WAVE text.
         Subcommand::Approve {
             session_id,
             occurrence_id,
-        } => invoke(
-            command_name,
-            serde_json::json!({ "session_id": session_id, "occurrence_id": occurrence_id }),
-        ),
+        } => agent_command(command_name, &[wave(session_id), wave(occurrence_id)]),
         Subcommand::Deny {
             session_id,
             occurrence_id,
             reason,
-        } => match reason {
-            // Omit the key when no reason was supplied -- the server's
-            // `Command::DenyToolCall.reason` carries `#[serde(default)]`, so
-            // absence decodes as `None` (mirrors the `send` arm's text
-            // omission).
-            Some(reason) => invoke(
-                command_name,
-                serde_json::json!({ "session_id": session_id, "occurrence_id": occurrence_id, "reason": reason }),
-            ),
-            None => invoke(
-                command_name,
-                serde_json::json!({ "session_id": session_id, "occurrence_id": occurrence_id }),
-            ),
-        },
-        Subcommand::CancelTurn { session_id } => invoke(
+        } => agent_command(
             command_name,
-            serde_json::json!({ "session_id": session_id }),
+            &[
+                wave(session_id),
+                wave(occurrence_id),
+                wave_option(reason.as_deref()),
+            ],
         ),
-        Subcommand::Send { session_id, text } => match text {
-            Some(text) => invoke(
-                command_name,
-                serde_json::json!({ "session_id": session_id, "text": text }),
-            ),
-            // Pre-resolution state: `text` is `None` only between `parse`
-            // and `run`'s stdin-fallback step, so `to_request` is never
-            // called with `None` in production. Omitting the key lets the
-            // server's own validation reject it (defensive -- see
-            // `required_string_arg`).
-            None => invoke(
-                command_name,
-                serde_json::json!({ "session_id": session_id }),
-            ),
-        },
+        Subcommand::CancelTurn { session_id } => agent_command(command_name, &[wave(session_id)]),
+        // (`text` is `None` only between `parse` and `run`'s stdin step.)
+        Subcommand::Send { session_id, text } => agent_command(
+            command_name,
+            &[wave(session_id), wave(text.as_deref().unwrap_or_default())],
+        ),
         Subcommand::SetModel {
             session_id,
             provider,
             model,
-        } => invoke(
+        } => agent_command(
             command_name,
-            serde_json::json!({
-                "session_id": session_id,
-                "provider": provider,
-                "model": model
-            }),
+            &[wave(session_id), wave(provider), wave(model)],
         ),
-        Subcommand::SetEffort { session_id, level } => invoke(
-            command_name,
-            serde_json::json!({ "session_id": session_id, "level": level }),
-        ),
+        Subcommand::SetEffort { session_id, level } => {
+            agent_command(command_name, &[wave(session_id), wave(level)])
+        }
         Subcommand::ReloadTerminalRuntime => invoke(command_name, serde_json::json!({})),
         Subcommand::ReloadConfig => invoke(command_name, serde_json::json!({})),
         Subcommand::OpenTerminalInSessionDirectory => invoke(command_name, serde_json::json!({})),
@@ -195,6 +170,43 @@ pub fn to_request(
         Subcommand::ExtensionList => Request::Query(Query {
             what: command_name.to_string(),
         }),
+    }
+}
+
+/// The agent extension's command `name`, given `arguments`.
+fn agent_command(name: &str, arguments: &[String]) -> Request {
+    invoke(
+        "plugin-command",
+        serde_json::json!({ "extension": "agent", "name": name, "arguments": arguments }),
+    )
+}
+
+/// `text` as a WAVE string.
+fn wave(text: &str) -> String {
+    let mut written = String::with_capacity(text.len() + 2);
+    written.push('"');
+    for character in text.chars() {
+        match character {
+            '"' => written.push_str("\\\""),
+            '\\' => written.push_str("\\\\"),
+            '\n' => written.push_str("\\n"),
+            '\r' => written.push_str("\\r"),
+            '\t' => written.push_str("\\t"),
+            character if character.is_control() => {
+                written.push_str(&format!("\\u{{{:x}}}", character as u32));
+            }
+            character => written.push(character),
+        }
+    }
+    written.push('"');
+    written
+}
+
+/// `text`, if any, as a WAVE option.
+fn wave_option(text: Option<&str>) -> String {
+    match text {
+        Some(text) => format!("some({})", wave(text)),
+        None => "none".to_string(),
     }
 }
 
@@ -364,24 +376,6 @@ mod tests {
     }
 
     #[test]
-    fn set_model_carries_the_session_provider_and_model_and_is_not_destructive() {
-        let subcommand = Subcommand::SetModel {
-            session_id: "s-1".to_string(),
-            provider: "openai".to_string(),
-            model: "gpt-4o".to_string(),
-        };
-        assert!(!is_destructive(&subcommand));
-        let Request::Invoke(invoke) = to_request(&subcommand, None, None) else {
-            panic!("expected an Invoke request");
-        };
-        assert_eq!(invoke.command, "set-model");
-        assert_eq!(
-            invoke.args,
-            serde_json::json!({ "session_id": "s-1", "provider": "openai", "model": "gpt-4o" })
-        );
-    }
-
-    #[test]
     fn only_the_two_terminate_subcommands_are_destructive_candidates() {
         assert!(is_destructive(&Subcommand::TerminateAllDetached));
         assert!(is_destructive(&Subcommand::TerminateSession {
@@ -400,21 +394,6 @@ mod tests {
             session_id: "s-1".to_string(),
             text: None
         }));
-    }
-
-    #[test]
-    fn cancel_turn_carries_the_session_id() {
-        let Request::Invoke(cancel) = to_request(
-            &Subcommand::CancelTurn {
-                session_id: "s-1".to_string(),
-            },
-            None,
-            None,
-        ) else {
-            panic!("expected an Invoke request");
-        };
-        assert_eq!(cancel.command, "cancel-turn");
-        assert_eq!(cancel.args, serde_json::json!({ "session_id": "s-1" }));
     }
 
     #[test]
@@ -451,76 +430,88 @@ mod tests {
         assert_eq!(invoke.args, serde_json::json!({ "session_id": "s-1" }));
     }
 
+    /// An agent session's verbs are the agent extension's commands, each
+    /// argument WAVE text.
     #[test]
-    fn approve_and_deny_carry_the_occurrence() {
-        let Request::Invoke(approve) = to_request(
-            &Subcommand::Approve {
-                session_id: "s-1".to_string(),
-                occurrence_id: "occ".into(),
-            },
-            None,
-            None,
-        ) else {
-            panic!("expected an Invoke request");
+    fn an_agent_sessions_verbs_go_to_the_agent_extension() {
+        let sent = |subcommand: Subcommand| {
+            let Request::Invoke(invoke) = to_request(&subcommand, None, None) else {
+                panic!("expected an Invoke request");
+            };
+            assert_eq!(invoke.command, "plugin-command");
+            assert_eq!(invoke.args["extension"], "agent");
+            (
+                invoke.args["name"].clone(),
+                invoke.args["arguments"].clone(),
+            )
         };
-        assert_eq!(approve.command, "approve");
+        let session_id = || "s-1".to_string();
         assert_eq!(
-            approve.args,
-            serde_json::json!({ "session_id": "s-1", "occurrence_id": "occ" })
+            sent(Subcommand::Approve {
+                session_id: session_id(),
+                occurrence_id: "occ".into()
+            }),
+            (
+                "approve".into(),
+                serde_json::json!([r#""s-1""#, r#""occ""#])
+            )
         );
-
-        let Request::Invoke(deny) = to_request(
-            &Subcommand::Deny {
-                session_id: "s-1".to_string(),
+        assert_eq!(
+            sent(Subcommand::Deny {
+                session_id: session_id(),
                 occurrence_id: "occ".into(),
-                reason: None,
-            },
-            None,
-            None,
-        ) else {
-            panic!("expected an Invoke request");
-        };
-        assert_eq!(deny.command, "deny");
-        assert_eq!(
-            deny.args,
-            serde_json::json!({ "session_id": "s-1", "occurrence_id": "occ" })
+                reason: Some("too \"risky\"".to_string()),
+            }),
+            (
+                "deny".into(),
+                serde_json::json!([r#""s-1""#, r#""occ""#, r#"some("too \"risky\"")"#])
+            )
         );
-
-        // `--reason` rides as a `reason` string on the invoke args; omitted
-        // when `None` so the server's `#[serde(default)]` defaults it.
-        let Request::Invoke(deny_reason) = to_request(
-            &Subcommand::Deny {
-                session_id: "s-1".to_string(),
+        assert_eq!(
+            sent(Subcommand::Deny {
+                session_id: session_id(),
                 occurrence_id: "occ".into(),
-                reason: Some("too risky".to_string()),
-            },
-            None,
-            None,
-        ) else {
-            panic!("expected an Invoke request");
-        };
-        assert_eq!(
-            deny_reason.args,
-            serde_json::json!({ "session_id": "s-1", "occurrence_id": "occ", "reason": "too risky" })
+                reason: None
+            })
+            .1[2],
+            "none"
         );
-    }
-
-    #[test]
-    fn send_carries_session_id_and_text() {
-        let Request::Invoke(invoke) = to_request(
-            &Subcommand::Send {
-                session_id: "s-1".to_string(),
-                text: Some("fix the bug".to_string()),
-            },
-            None,
-            None,
-        ) else {
-            panic!("expected an Invoke request");
-        };
-        assert_eq!(invoke.command, "send");
         assert_eq!(
-            invoke.args,
-            serde_json::json!({ "session_id": "s-1", "text": "fix the bug" })
+            sent(Subcommand::CancelTurn {
+                session_id: session_id()
+            }),
+            ("cancel-turn".into(), serde_json::json!([r#""s-1""#]))
+        );
+        assert_eq!(
+            sent(Subcommand::Send {
+                session_id: session_id(),
+                text: Some("fix\nit".to_string())
+            }),
+            (
+                "send".into(),
+                serde_json::json!([r#""s-1""#, r#""fix\nit""#])
+            )
+        );
+        assert_eq!(
+            sent(Subcommand::SetModel {
+                session_id: session_id(),
+                provider: "openai".to_string(),
+                model: "gpt-4o".to_string(),
+            }),
+            (
+                "set-model".into(),
+                serde_json::json!([r#""s-1""#, r#""openai""#, r#""gpt-4o""#])
+            )
+        );
+        assert_eq!(
+            sent(Subcommand::SetEffort {
+                session_id: session_id(),
+                level: "high".to_string()
+            }),
+            (
+                "set-effort".into(),
+                serde_json::json!([r#""s-1""#, r#""high""#])
+            )
         );
     }
 

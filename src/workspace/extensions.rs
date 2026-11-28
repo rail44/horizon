@@ -65,6 +65,10 @@ impl Shell {
                 shell.say_unknown_bindings();
                 shell.watch_extensions();
                 shell.remake_panes_of(&names);
+                // The sessions extensions host are kept from here. (No
+                // element is made now: the panes are arranged again.)
+                shell.remake_panes(horizon_workspace::SessionKind::Agent);
+                shell.keep_hosted_now();
                 then(shell);
             },
         );

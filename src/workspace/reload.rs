@@ -28,7 +28,7 @@ impl Shell {
     /// Lets go of the views of the panes of `kind` and has the panes
     /// arranged again, which makes them anew. (Not here: this is also
     /// called after a layout, when no element can be made.)
-    fn remake_panes(&self, kind: SessionKind) {
+    pub(super) fn remake_panes(&self, kind: SessionKind) {
         let kept = self.kept();
         let panes: Vec<_> = self.model.with_untracked(|model| {
             (model.all_pane_ids().into_iter())
@@ -38,6 +38,10 @@ impl Shell {
                 })
                 .collect()
         });
+        // (With none, nothing is arranged again.)
+        if panes.is_empty() {
+            return;
+        }
         for id in panes {
             let view = kept.panes.borrow_mut().remove(&id);
             if let Some(view) = view {

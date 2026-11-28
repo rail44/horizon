@@ -65,19 +65,6 @@ pub(super) fn view(
     list(search, rows, picked, enter, ("close", || false))
 }
 
-/// [`view`] for a list of more than one step: Escape asks `back`, which
-/// says whether there was a step to go back to, and is the sheet's where
-/// there was none.
-pub(super) fn view_in_steps(
-    search: Search,
-    rows: impl Fn(&str) -> Vec<Row> + Send + Sync + 'static,
-    picked: impl Fn(usize) + Clone + 'static,
-    enter: &str,
-    back: impl Fn() -> bool + 'static,
-) -> El {
-    list(search, rows, picked, enter, ("back", back))
-}
-
 /// The list, Escape doing `leave` by `back` or else left to the sheet.
 fn list(
     search: Search,

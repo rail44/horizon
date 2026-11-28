@@ -154,11 +154,11 @@ pub(super) struct Group {
 }
 
 impl Group {
-    /// Whether its keys work in `shell`: a new agent needs the agent
-    /// runtime.
-    pub(super) fn here(&self, shell: Shell) -> bool {
+    /// Whether its keys work in `shell`: a new agent needs the extension
+    /// that hosts agent sessions.
+    pub(super) fn here(&self, _shell: Shell) -> bool {
         let agent = matches!(self.bound, [(_, Act::Agent)]);
-        !agent || shell.kept().spawn_agent.is_some()
+        !agent || super::plugins::extension(super::hosted::AGENTS).is_some()
     }
 }
 

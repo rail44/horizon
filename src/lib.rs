@@ -1,8 +1,6 @@
 //! Horizon's shell on Blitz: the views and their wiring, as a library the
 //! binary and the tests share.
 
-pub mod agent;
-pub mod agent_acp;
 pub mod agent_program;
 pub mod application;
 pub mod background;

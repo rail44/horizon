@@ -1026,7 +1026,7 @@ fn function(
 
 /// The components of the extensions that come with the shell, by their
 /// files' names and the packages they are built from.
-const OWN: [(&str, &str); 6] = [
+const OWN: [(&str, &str); 7] = [
     ("horizon_markdown_plugin.wasm", "horizon-markdown-plugin"),
     (
         "horizon_theme_settings_plugin.wasm",
@@ -1039,6 +1039,8 @@ const OWN: [(&str, &str); 6] = [
         "horizon_status_bar_plugin.wasm",
         "horizon-status-bar-plugin",
     ),
+    // The agent's client and its view (`docs/agent-as-extension-design.md`).
+    ("horizon_agent_plugin.wasm", "horizon-agent-plugin"),
 ];
 
 /// The files of the extensions that come with the shell: each beside the

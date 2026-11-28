@@ -20,7 +20,6 @@
 //! A listener gap during simulated recovery must not start a real daemon;
 //! process spawning is covered separately by the daemon e2e suites.
 
-mod agent;
 mod spawn_isolation;
 
 use std::collections::HashMap;
@@ -321,46 +320,6 @@ async fn recv_output(events: crossbeam_channel::Receiver<TerminalUpdate>, bytes:
 /// terminal pane. Before the split one `Routes` served both, and
 /// `connection_failed` fanned a `TerminalUpdate::Error` out to every
 /// terminal.
-#[test]
-fn an_agent_runtime_failure_does_not_touch_terminal_routes() {
-    let (workspace_roots, _workspace_roots_rx) = unbounded();
-    let agent_routes = AgentRoutes::new(workspace_roots);
-    let terminal_routes = TerminalRoutes::new();
-
-    let terminal_id = Uuid::new_v4();
-    let (terminal_event_tx, terminal_event_rx) = unbounded();
-    let (command_tx, _command_rx) = tokio::sync::mpsc::unbounded_channel();
-    terminal_routes.register_terminal(terminal_id, terminal_event_tx, command_tx);
-    let agent_id = horizon_wire::SessionId::new();
-    let (agent_event_tx, mut agent_event_rx) = tokio::sync::mpsc::channel(16);
-    agent_routes.register_agent(agent_id, agent_event_tx);
-
-    agent_routes.connection_failed("the agent runtime died".to_string());
-
-    std::assert_matches!(
-        agent_event_rx.try_recv().unwrap(),
-        AgentUpdate::State(AttachmentState::Failed(_))
-    );
-    assert!(
-        terminal_event_rx
-            .recv_timeout(Duration::from_millis(100))
-            .is_err(),
-        "a agent_acp failure must not reach terminal panes"
-    );
-
-    // And a terminal registered *after* the agent failure is still clean --
-    // the sticky failure is per-table too.
-    let later_id = Uuid::new_v4();
-    let (later_events, later_events_rx) = unbounded();
-    let (later_commands, _later_commands_rx) = tokio::sync::mpsc::unbounded_channel();
-    terminal_routes.register_terminal(later_id, later_events, later_commands);
-    assert!(
-        later_events_rx
-            .recv_timeout(Duration::from_millis(100))
-            .is_err()
-    );
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn start_returns_before_the_connection_and_a_queued_create_arrives_after() {
     let (client, server) = tokio::io::duplex(64 * 1024);

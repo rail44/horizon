@@ -2815,11 +2815,11 @@ dependencies = [
 name = "horizon-agent-probe"
 version = "0.1.0"
 dependencies = [
- "crossbeam-channel",
- "horizon-shell-runtime",
+ "agent-client-protocol-schema",
+ "horizon-session-model",
  "horizon-wire",
+ "serde",
  "serde_json",
- "tokio",
  "uuid",
 ]
 
@@ -2997,12 +2997,10 @@ dependencies = [
 name = "horizon-shell-runtime"
 version = "0.1.0"
 dependencies = [
- "agent-client-protocol",
  "anyhow",
  "crossbeam-channel",
  "futures",
  "horizon-control",
- "horizon-session-model",
  "horizon-terminal-core",
  "horizon-wire",
  "horizon-workspace",

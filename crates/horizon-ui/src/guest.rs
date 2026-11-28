@@ -831,20 +831,6 @@ pub fn watch_sessions(changed: impl Fn() + 'static) -> Watch {
     Watch(dropped)
 }
 
-/// An agent session the plugin holds, and how one is to start
-/// (`horizon:ui/agent`).
-pub use bindings::horizon::ui::agent::{Session as AgentSession, SessionStart};
-
-/// A new agent session, once the agent has named it.
-pub async fn start_session(start: SessionStart) -> Result<AgentSession, String> {
-    bindings::horizon::ui::agent::start(start).await
-}
-
-/// The agent session `id`, from where it rests or runs.
-pub async fn resume_session(id: &str) -> Result<AgentSession, String> {
-    bindings::horizon::ui::agent::resume(id.to_string()).await
-}
-
 /// Runs the plugin's own function `name` (one marked `#[call]`) apart from
 /// the view, given each parameter as WAVE text ([`wave_string`]). It comes
 /// back at once.

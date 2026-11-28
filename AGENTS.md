@@ -154,7 +154,8 @@ so a filter by crate does not see them: the extensions (`plugins/*`) are
 tested by the root package's tests that load them (`tests/extension.rs`,
 `tests/wiki.rs`, ...), and the processes (`horizon-agent-acp`,
 `horizon-terminald`, `horizon-logd`) by the root package's tests that
-spawn them (`tests/agent_acp.rs`, `tests/terminald.rs`, `tests/board_logd.rs`).
+spawn them (`tests/terminald.rs`, `tests/board_logd.rs`, and
+`tests/extension.rs`'s agent extension over the real `horizon-agent-acp`).
 A change to `Cargo.lock`, `.cargo/` or `.config/nextest.toml` reaches
 everything.
 
@@ -345,11 +346,12 @@ The display's scale matters to what is drawn: a test about pixels at a
 scale other than one sets the document's viewport to it and paints at it
 (`block_art_has_no_seams_in_either_pane_of_a_split_at_a_fractional_scale`).
 
-`tests/terminald.rs`, `tests/agent_acp.rs` and `tests/board_logd.rs` run the
-shell over the real runtimes, each started for the test with a data
-home of its own (the agent's provider is the local mock
-`scripts/mock-openai-provider.py`): a session created and typed into, the
-workspace coming back after the shell is closed, a runtime reloaded.
+`tests/terminald.rs` and `tests/board_logd.rs` run the shell over the
+real runtimes, each started for the test with a data home of its own: a
+session created and typed into, the workspace coming back after the
+shell is closed, a runtime reloaded. `tests/extension.rs` runs the agent
+extension over the real `horizon-agent-acp` with a provider whose key is
+unset (it answers with the session's fallback).
 
 What the agent itself does with a build -- its tools, the sandbox, the
 approvals, with the real provider -- is seen without the running Horizon
@@ -411,29 +413,30 @@ their wiring:
   `docs/workspace-layout-design.md`), keeps the sessions (the close-vs-detach
   seam), workspace mode, the key map, command dispatch (`execute`), the
   sheet over the workspace (`over.rs`) and what the shell puts in it
-  (palette, view chooser, model picker; an extension puts its own view
-  there, as the session manager is), the
+  (palette, view chooser; an extension puts its own view there, as the
+  session manager and the agent's model picker are), the
   control plane's requests, and the runtime reloads. The model itself —
   the workspace's tree, panes, session attachments, mode state, the pure
   command model, the `workspace_snapshot` payload — is
   `crates/horizon-workspace`.
-- `terminald.rs` / `agent_acp.rs` — the two runtimes as the shell holds them:
-  a handle that a reload replaces (terminald's), and the agent's child. The clients themselves are
-  `crates/horizon-shell-runtime`, with no UI framework in them (see
-  `docs/terminald-split-design.md` for why reloading one must not disturb
-  the other).
+- `terminald.rs` — the terminal runtime as the shell holds it: a handle
+  that a reload replaces. The client itself is `crates/horizon-shell-runtime`,
+  with no UI framework in it (`docs/terminald-split-design.md`).
+- `agent_program.rs` — the agent's program, started for the agent extension
+  (`plugins/agent`), which is the agent's ACP client, its sessions' host and
+  their view (`docs/agent-as-extension-design.md`).
 - `terminal/` — the terminal view: the session's frames painted by a
   widget of its own (grid, box and block characters as shapes, the cursor,
   the selection), key/mouse/IME handling, local scrollback. PTY ownership
   lives in `crates/horizon-terminald`; emulation and the session loop in
   `crates/horizon-terminal-core`, over libghostty-vt, whose encoder also
   writes the keys.
-- `agent/` — the agent view and its live session. The fold from ACP
-  session updates to what the pane shows is `horizon-shell-runtime`'s
-  `agent_model`, `agent_view` and `agent_display`. Contract/providers/tools/persistence
+- The agent's view and client are an extension, `plugins/agent`; the fold
+  from ACP session updates to what the pane shows is
+  `crates/horizon-session-model`. Contract/providers/tools/persistence
   live in `crates/horizon-agent`; the sessions are hosted by
   `crates/horizon-agent-host`, served by `crates/horizon-agent-acp` over its standard input and output — see
-  `docs/acp-agentd-design.md` and `docs/agent-stdio-child-design.md`.
+  `docs/acp-agentd-design.md` and `docs/agent-as-extension-design.md`.
 - `board/` — the task board as two session-less views, the list and the
   thread, over `crates/horizon-board`; what they decide from, with no
   UI in it, is beside them (`model.rs`, `activity.rs`, `chrome.rs`,

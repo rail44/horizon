@@ -43,7 +43,7 @@ fn open_with(opening: Opening) -> Opened {
     let mut extensions =
         horizon::extension::own_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug"));
     assert_eq!(extensions.first(), Some(&component()));
-    assert_eq!(extensions.len(), 6, "{extensions:?}");
+    assert_eq!(extensions.len(), 7, "{extensions:?}");
     // (And those `opening` adds to them.)
     extensions.extend(opening.extensions.iter().cloned());
     let mut shell = None;
@@ -910,7 +910,7 @@ fn an_extension_is_used_from_its_file_for_now_in_place_of_the_one_of_its_name() 
         Some(("temporary".to_string(), tried.clone()))
     );
     assert!(titled("Notebook") && !titled("Markdown"));
-    assert_eq!(opened.extensions().len(), 6);
+    assert_eq!(opened.extensions().len(), 7);
 
     // A file that is no extension is refused, and nothing changes.
     let none = directory.join("none.wasm");
@@ -1379,21 +1379,12 @@ fn an_extensions_command_is_given_its_arguments() {
     std::assert_matches!(answer, EnvelopeBody::Error { .. }, "{answer:?}");
 }
 
-/// The agent extension, where cargo builds it.
-fn agent_extension() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("target/wasm32-wasip2/debug/horizon_agent_plugin.wasm")
-}
-
-/// The agent extension as the agent's client (`plugins/agent`), over the
-/// real agent's program with a provider whose key is unset: another
-/// extension starts and prompts a session through it, and the workspace
-/// keeps the session, its title what it was first sent.
-#[test]
-fn the_agent_extension_starts_a_session_another_extension_prompts() {
-    use horizon_ui::reactive_graph::traits::Update;
-    use horizon_workspace::{SessionId, SessionKind};
-
+/// The real agent's program, with a provider whose key is unset (it
+/// answers with the session's fallback), its places in a directory of the
+/// test's own, which is given too. The agent reads its places from the
+/// environment it inherits: a test that calls this is the only one in its
+/// process.
+fn offline_agent() -> (PathBuf, Arc<horizon::agent_program::AgentProgram>) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let program = root.join("target/debug/horizon-agent-acp");
     assert!(
@@ -1410,8 +1401,6 @@ fn the_agent_extension_starts_a_session_another_extension_prompts() {
          api_key_env = \"HORIZON_TEST_UNSET_KEY\"\nbase_url = \"http://127.0.0.1:9/v1\"\n",
     )
     .unwrap();
-    // The agent reads its places from the environment it inherits; this
-    // test is the only one in its process.
     unsafe {
         std::env::set_var("HORIZON_CONFIG", dir.join("config.toml"));
         std::env::set_var("HORIZON_AGENT_SESSIONS_DIR", dir.join("sessions"));
@@ -1421,15 +1410,90 @@ fn the_agent_extension_starts_a_session_another_extension_prompts() {
         std::env::set_var("HORIZON_AGENT_TEST_NO_CHECKPOINTS", "1");
         std::env::remove_var("HORIZON_TEST_UNSET_KEY");
     }
+    let program = Arc::new(horizon::agent_program::AgentProgram {
+        program,
+        args: Vec::new(),
+        mcp_servers: Vec::new(),
+        control_socket: None,
+        log: Some(dir.join("agent.log")),
+    });
+    (dir, program)
+}
+
+/// The workspace's agent session, through the agent extension that comes
+/// with the shell (`docs/agent-as-extension-design.md`): `new agent`
+/// starts it and is answered with the agent's name for it, its pane is the
+/// extension's view, what the session list shows of it is the
+/// extension's, and the control plane's `send` reaches it as the
+/// extension's command.
+#[test]
+fn a_new_agent_session_is_the_agent_extensions() {
+    let (dir, program) = offline_agent();
     let opened = open_with(Opening {
-        extensions: vec![fixture(), agent_extension()],
-        agent_program: Some(Arc::new(horizon::agent_program::AgentProgram {
-            program,
-            args: Vec::new(),
-            mcp_servers: Vec::new(),
-            control_socket: None,
-            log: Some(dir.join("agent.log")),
-        })),
+        agent_program: Some(program),
+        ..Opening::default()
+    });
+    let answer = opened.answered(
+        "new",
+        serde_json::json!({
+            "plugin": "agent", "named": { "prompt": "hello" }, "directory": "/tmp",
+            "activate": true,
+        }),
+    );
+    let EnvelopeBody::Ok {
+        session_id: Some(named),
+    } = answer
+    else {
+        panic!("{answer:?}");
+    };
+    let session = horizon_workspace::SessionId::from_uuid(uuid::Uuid::parse_str(&named).unwrap());
+    // The pane is the extension's view of it, with what it was told.
+    opened.until("the session's view", || opened.text().contains("hello"));
+    let summary = || {
+        opened.model(|model| {
+            (model.session_summaries().into_iter()).find(|summary| summary.id == session)
+        })
+    };
+    opened.until("the session's title", || {
+        summary().is_some_and(|summary| summary.title == "hello")
+    });
+    assert!(opened.shell.keeps_hosted(session));
+
+    // The control plane's `send`, as the CLI sends it: the agent
+    // extension's command.
+    let answer = opened.ask(
+        "plugin-command",
+        serde_json::json!({
+            "extension": "agent", "name": "send",
+            "arguments": [format!("\"{named}\""), r#""and again""#],
+        }),
+    );
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.until("what was sent", || opened.text().contains("and again"));
+
+    // Terminated, it is let go of.
+    let answer = opened.ask(
+        "terminate-session",
+        serde_json::json!({ "session_id": named }),
+    );
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.until("let go of", || !opened.shell.keeps_hosted(session));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The agent extension as the agent's client (`plugins/agent`), over the
+/// real agent's program with a provider whose key is unset: another
+/// extension starts and prompts a session through it, and the workspace
+/// keeps the session, its title what it was first sent.
+#[test]
+fn the_agent_extension_starts_a_session_another_extension_prompts() {
+    use horizon_ui::reactive_graph::traits::Update;
+    use horizon_workspace::{SessionId, SessionKind};
+
+    let (dir, program) = offline_agent();
+    let opened = open_with(Opening {
+        extensions: vec![fixture()],
+        agent_program: Some(program),
         ..Opening::default()
     });
     let answer = opened.ask(

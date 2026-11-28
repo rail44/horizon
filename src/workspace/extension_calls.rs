@@ -1,30 +1,19 @@
-//! What a workspace gives an extension beyond its view: the agent's
-//! sessions, which the extension is a client of (`horizon:ui/agent`), its
-//! own functions run apart from the view (`horizon:ui/calls`), each in an
-//! instance that goes once the function says it is done, and the
-//! interfaces other extensions provide (`crate::provided`), each
-//! provider's in one instance that goes once nothing keeps it.
-//!
-//! A session an extension starts or resumes is one of the workspace's
-//! agent sessions, as any is: listed, shown in a pane when asked, and its
-//! approvals waited on there.
+//! What a workspace gives an extension beyond its view: its own functions
+//! run apart from the view (`horizon:ui/calls`), each in an instance that
+//! goes once the function says it is done, and the interfaces other
+//! extensions provide (`crate::provided`), each provider's in one instance
+//! that goes once nothing keeps it.
 
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use horizon_control::contract::EnvelopeBody;
 use horizon_ui::reactive_graph::owner::Owner;
 use horizon_ui::reactive_graph::signal::RwSignal;
-use horizon_ui::reactive_graph::traits::{GetUntracked, Update, WithValue};
-use horizon_workspace::{SessionId, SessionKind};
+use horizon_ui::reactive_graph::traits::{GetUntracked, WithValue};
 
-use super::{Shell, Starting};
-use crate::agent::AgentSession;
+use super::Shell;
 use crate::extension::{Extension, Running};
-use crate::plugin_host::{
-    AgentAnswer, AgentAsks, AgentLink, AgentStart, Asks, CallAsks, ProvidedAsks,
-};
+use crate::plugin_host::{Asks, CallAsks, ProvidedAsks};
 use crate::provided::{ProvidedCall, ProvidedNow, Serving};
 
 /// An instance made for a call, kept until the function is done.
@@ -48,24 +37,7 @@ pub(super) struct Providing {
     owner: Owner,
 }
 
-fn link_of(id: String, session: &AgentSession) -> AgentLink {
-    AgentLink {
-        id,
-        messages: session.messages(),
-        commands: session.commands(),
-    }
-}
-
 impl Shell {
-    /// The agent's sessions, for an extension.
-    pub(super) fn agent_asks(&self) -> AgentAsks {
-        let (starting, resuming) = (*self, *self);
-        AgentAsks {
-            start: Rc::new(move |start, answer| starting.start_for_extension(start, answer)),
-            resume: Rc::new(move |id, answer| resuming.resume_for_extension(id, answer)),
-        }
-    }
-
     /// Running `extension`'s own functions apart from its view, if it has
     /// any.
     pub(super) fn call_asks(&self, extension: &Arc<Extension>) -> Option<CallAsks> {
@@ -91,7 +63,6 @@ impl Shell {
             sessions: Some(self.session_asks()),
             modal: None,
             workspace: Some(self.workspace_asks()),
-            agent: Some(self.agent_asks()),
             calls: self.call_asks(extension),
             provided: Some(self.provided_asks()),
             agent_program: kept.agent_program.clone(),
@@ -244,75 +215,6 @@ impl Shell {
     /// How many instances of providers there are.
     pub fn providing(&self) -> usize {
         self.kept().providing.borrow().len()
-    }
-
-    fn start_for_extension(&self, start: AgentStart, answer: AgentAnswer) {
-        let kept = self.kept();
-        let Some(spawn) = kept.spawn_agent.as_ref() else {
-            let _ = answer.send(Err("this window starts no agent sessions".to_string()));
-            return;
-        };
-        let directory = PathBuf::from(start.directory);
-        let session = SessionId::new();
-        self.model.update(|model| {
-            model.register_detached_session(SessionKind::Agent, session);
-            model.set_session_directory(session, directory.clone());
-        });
-        let started = Rc::new(spawn(Starting {
-            session,
-            from: None,
-            directory: Some(directory),
-            instructions: start.instructions,
-            read_only_tools: start.read_only_tools,
-        }));
-        let link = link_of(String::new(), &started);
-        kept.agents.borrow_mut().insert(session, started);
-        kept.unnamed.borrow_mut().insert(session, Vec::new());
-        // Answered by the name the agent gives it.
-        let named = Box::new(move |named: EnvelopeBody| {
-            let _ = answer.send(match named {
-                EnvelopeBody::Ok {
-                    session_id: Some(id),
-                } => Ok(AgentLink { id, ..link }),
-                _ => Err("the session did not start".to_string()),
-            });
-        });
-        if let Err(named) = self.answer_when_named(session, named) {
-            named(EnvelopeBody::Ok {
-                session_id: Some(session.as_uuid().to_string()),
-            });
-        }
-    }
-
-    fn resume_for_extension(&self, id: String, answer: AgentAnswer) {
-        let Ok(uuid) = uuid::Uuid::parse_str(&id) else {
-            let _ = answer.send(Err(format!("{id:?} names no session")));
-            return;
-        };
-        let session = SessionId::from_uuid(uuid);
-        let kept = self.kept();
-        if let Some(running) = kept.agents.borrow().get(&session) {
-            let _ = answer.send(Ok(link_of(id, running)));
-            return;
-        }
-        let Some(find) = (kept.agent_runtime.as_ref()).map(|runtime| runtime.find.clone()) else {
-            let _ = answer.send(Err("the agent runtime is not available".to_string()));
-            return;
-        };
-        self.in_background(
-            move || find(session),
-            move |shell, found| {
-                let adopted = (found.ok().flatten())
-                    .ok_or_else(|| format!("the agent has no session {id}"))
-                    .and_then(|running| shell.adopt_agent(running));
-                let linked = adopted.and_then(|()| {
-                    let running = shell.kept().agents.borrow().get(&session).cloned();
-                    (running.map(|running| link_of(id.clone(), &running)))
-                        .ok_or_else(|| format!("the session {id} was not taken in"))
-                });
-                let _ = answer.send(linked);
-            },
-        );
     }
 
     /// Runs `extension`'s function `name` in an instance made for it, kept

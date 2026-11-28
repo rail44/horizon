@@ -65,9 +65,6 @@ wasmtime::component::bindgen!({
         "horizon:ui/sessions.[method]watch.changed": async | store | trappable,
         "horizon:ui/workspace.[method]watch.changed": async | store | trappable,
         "horizon:ui/modal.[method]modal.closed": async | store | trappable,
-        "horizon:ui/agent.start": async | store | trappable,
-        "horizon:ui/agent.resume": async | store | trappable,
-        "horizon:ui/agent.[method]session.changed": async | store | trappable,
         "horizon:ui/agent-program.[method]process.receive": async | store | trappable,
         default: trappable,
     },
@@ -83,7 +80,6 @@ wasmtime::component::bindgen!({
         "horizon:ui/sessions.watch": SessionsWatching,
         "horizon:ui/modal.modal": ModalShown,
         "horizon:ui/workspace.watch": WorkspaceWatching,
-        "horizon:ui/agent.session": AgentHeld,
         "horizon:ui/agent-program.process": crate::agent_program::AgentProcess,
     },
 });
@@ -104,37 +100,6 @@ pub struct Watching(Option<Arc<crate::watch::Kept>>);
 
 /// The sessions a plugin watches, for as long as the plugin holds this.
 pub struct SessionsWatching(tokio::sync::watch::Receiver<u64>);
-
-/// An agent session as whoever shows a plugin hands it over: its name, what
-/// the agent sends for it, and where commands to it go.
-#[derive(Clone)]
-pub struct AgentLink {
-    pub id: String,
-    pub messages: Arc<crate::agent::Messages>,
-    pub commands: crossbeam_channel::Sender<horizon_shell_runtime::AgentCommand>,
-}
-
-/// An agent session a plugin holds (`horizon:ui/agent.session`).
-pub struct AgentHeld {
-    link: AgentLink,
-    /// How many of the messages it has been given.
-    seen: usize,
-    changes: Option<tokio::sync::watch::Receiver<usize>>,
-}
-
-pub use self::horizon::ui::agent::SessionStart as AgentStart;
-
-/// The answer to a plugin's ask for an agent session.
-pub type AgentAnswer = tokio::sync::oneshot::Sender<Result<AgentLink, String>>;
-
-/// What the host does with the agent's sessions for a plugin.
-#[derive(Clone)]
-pub struct AgentAsks {
-    /// Starts a session, and answers once the agent has named it.
-    pub start: Rc<dyn Fn(AgentStart, AgentAnswer)>,
-    /// The session of an id, from where it rests or runs.
-    pub resume: Rc<dyn Fn(String, AgentAnswer)>,
-}
 
 /// What the host does with the calls a plugin makes into interfaces other
 /// extensions provide.
@@ -323,8 +288,6 @@ pub struct Asks {
     pub modal: Option<ModalAsks>,
     /// The workspace's focus and cursor.
     pub workspace: Option<WorkspaceAsks>,
-    /// The agent's sessions.
-    pub agent: Option<AgentAsks>,
     /// Its own functions, run apart from the view.
     pub calls: Option<CallAsks>,
     /// The interfaces other extensions provide.
@@ -363,8 +326,6 @@ enum Asked {
     OpenModal(NodeId, ModalClosed),
     CloseModal(NodeId),
     SetCursor(NodeId, Option<String>),
-    StartAgent(AgentStart, AgentAnswer),
-    ResumeAgent(String, AgentAnswer),
     Call(String, Vec<String>),
     Provided(ProvidedCall),
     /// A resource of an interface's provider, by the number it is held
@@ -398,7 +359,6 @@ const USED: &[(&str, &[&str])] = &[
     ("modal", &["modal"]),
     ("workspace", &["focus", "cursor", "set-cursor", "watch"]),
     ("keys", &["focused", "typing"]),
-    ("agent", &["start", "resume"]),
     ("agent-program", &["start", "mcp-servers", "process"]),
 ];
 
@@ -482,8 +442,6 @@ pub struct State {
     workspace: Option<Arc<WorkspaceFeed>>,
     /// The views it moved the cursor from, which take it back as they go.
     cursored: HashSet<NodeId>,
-    /// Whether whoever shows it gives it the agent's sessions.
-    agent: bool,
     /// The functions of its own it may run apart from the view, if whoever
     /// shows it lets it.
     calls: Option<Vec<String>>,
@@ -853,133 +811,6 @@ impl<T: Send> self::horizon::ui::theme::HostWithStore<T> for HasSelf<State> {
         Ok(answered
             .await
             .unwrap_or_else(|_| Err("the theme is not given to this plugin".to_string())))
-    }
-}
-
-/// Asks whoever shows the plugin for an agent session, and holds it.
-async fn agent_session<T: Send>(
-    accessor: &Accessor<T, HasSelf<State>>,
-    item: &str,
-    ask: impl FnOnce(AgentAnswer) -> Asked,
-) -> wasmtime::Result<Result<Resource<AgentHeld>, String>> {
-    let (answer, answered) = tokio::sync::oneshot::channel();
-    accessor.with(|mut access| -> wasmtime::Result<()> {
-        let state = access.get();
-        state.may("agent", item)?;
-        if !state.agent {
-            return Err(wasmtime::Error::msg(
-                "the agent is not given to this plugin",
-            ));
-        }
-        (state.left.lock().unwrap().asked).push(ask(answer));
-        Ok(())
-    })?;
-    // (Whoever shows the plugin answers once the poll this was asked in is
-    // over.)
-    let link = match answered.await {
-        Ok(Ok(link)) => link,
-        Ok(Err(error)) => return Ok(Err(error)),
-        Err(_) => return Ok(Err("the agent is not given to this plugin".to_string())),
-    };
-    accessor.with(|mut access| {
-        let changes = link.messages.changes();
-        let held = AgentHeld {
-            link,
-            seen: 0,
-            changes,
-        };
-        Ok(Ok(access.get().table.push(held)?))
-    })
-}
-
-impl self::horizon::ui::agent::Host for State {}
-
-impl<T: Send> self::horizon::ui::agent::HostWithStore<T> for HasSelf<State> {
-    async fn start(
-        accessor: &Accessor<T, Self>,
-        start: AgentStart,
-    ) -> wasmtime::Result<Result<Resource<AgentHeld>, String>> {
-        agent_session(accessor, "start", |answer| Asked::StartAgent(start, answer)).await
-    }
-
-    async fn resume(
-        accessor: &Accessor<T, Self>,
-        id: String,
-    ) -> wasmtime::Result<Result<Resource<AgentHeld>, String>> {
-        agent_session(accessor, "resume", |answer| Asked::ResumeAgent(id, answer)).await
-    }
-}
-
-impl self::horizon::ui::agent::HostSession for State {
-    fn id(&mut self, held: Resource<AgentHeld>) -> wasmtime::Result<String> {
-        Ok(self.table.get(&held)?.link.id.clone())
-    }
-
-    fn prompt(&mut self, held: Resource<AgentHeld>, text: String) -> wasmtime::Result<()> {
-        let held = self.table.get(&held)?;
-        let _ = (held.link.commands).send(horizon_shell_runtime::AgentCommand::Prompt { text });
-        Ok(())
-    }
-
-    fn messages(&mut self, held: Resource<AgentHeld>) -> wasmtime::Result<Vec<String>> {
-        let held = self.table.get_mut(&held)?;
-        let (messages, seen) = held.link.messages.since(held.seen);
-        held.seen = seen;
-        Ok(messages)
-    }
-
-    fn approve(&mut self, held: Resource<AgentHeld>, tool_call: String) -> wasmtime::Result<()> {
-        let held = self.table.get(&held)?;
-        let identity = horizon_shell_runtime::agent_model::ToolCallIdentity {
-            occurrence_id: tool_call,
-        };
-        let _ =
-            (held.link.commands).send(horizon_shell_runtime::AgentCommand::Approve { identity });
-        Ok(())
-    }
-
-    fn deny(
-        &mut self,
-        held: Resource<AgentHeld>,
-        tool_call: String,
-        reason: Option<String>,
-    ) -> wasmtime::Result<()> {
-        let held = self.table.get(&held)?;
-        let identity = horizon_shell_runtime::agent_model::ToolCallIdentity {
-            occurrence_id: tool_call,
-        };
-        let command = horizon_shell_runtime::AgentCommand::Deny { identity, reason };
-        let _ = held.link.commands.send(command);
-        Ok(())
-    }
-
-    fn drop(&mut self, held: Resource<AgentHeld>) -> wasmtime::Result<()> {
-        self.table.delete(held)?;
-        Ok(())
-    }
-}
-
-impl<T: Send> self::horizon::ui::agent::HostSessionWithStore<T> for HasSelf<State> {
-    async fn changed(
-        accessor: &Accessor<T, Self>,
-        held: Resource<AgentHeld>,
-    ) -> wasmtime::Result<()> {
-        let (seen, changes) = accessor.with(|mut access| -> wasmtime::Result<_> {
-            let held = access.get().table.get(&held)?;
-            Ok((held.seen, held.changes.clone()))
-        })?;
-        let Some(mut changes) = changes else {
-            std::future::pending::<()>().await;
-            return Ok(());
-        };
-        // A message since `messages` was last called is told at once.
-        if *changes.borrow_and_update() != seen {
-            return Ok(());
-        }
-        if changes.changed().await.is_err() {
-            std::future::pending::<()>().await;
-        }
-        Ok(())
     }
 }
 
@@ -1637,18 +1468,6 @@ impl Loaded {
                         (modal.close)(node);
                     }
                 }
-                // (With no agent given, the answer is dropped, which the
-                // plugin's task hears.)
-                Asked::StartAgent(start, answer) => {
-                    if let Some(agent) = &self.asks.agent {
-                        (agent.start)(start, answer);
-                    }
-                }
-                Asked::ResumeAgent(id, answer) => {
-                    if let Some(agent) = &self.asks.agent {
-                        (agent.resume)(id, answer);
-                    }
-                }
                 Asked::Call(name, args) => {
                     if let Some(calls) = &self.asks.calls {
                         (calls.call)(name, args);
@@ -2109,7 +1928,6 @@ pub fn instantiate(
             modal: asks.modal.is_some(),
             workspace: (asks.workspace.as_ref()).map(|workspace| workspace.feed.clone()),
             cursored: HashSet::new(),
-            agent: asks.agent.is_some(),
             calls: (asks.calls.as_ref()).map(|calls| calls.names.clone()),
             uses,
             held: held.clone(),

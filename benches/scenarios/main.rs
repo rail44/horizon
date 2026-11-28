@@ -24,7 +24,6 @@
 //!
 //! ```sh
 //! cargo bench --bench scenarios                # every scenario
-//! cargo bench --bench scenarios -- agent/      # those whose name has `agent/`
 //! cargo bench --bench scenarios -- --json out.json
 //! cargo bench --bench scenarios -- --window    # drawn into a window
 //! cargo bench --bench scenarios -- --gpu       # drawn on the GPU, no window
@@ -40,13 +39,9 @@ use horizon_ui::blitz_traits::events::{
 use horizon_ui::{App, El};
 use keyboard_types::{Key, Modifiers, NamedKey};
 
-mod agent;
 mod board;
 mod markdown;
 mod report;
-#[expect(dead_code)]
-#[path = "../../tests/agent/sample.rs"]
-mod sample;
 mod shell;
 #[path = "../../tests/support/mod.rs"]
 mod support;
@@ -292,7 +287,6 @@ pub struct Scenario {
 fn scenarios() -> Vec<Scenario> {
     let mut all = Vec::new();
     all.extend(terminal::scenarios());
-    all.extend(agent::scenarios());
     all.extend(board::scenarios());
     all.extend(markdown::scenarios());
     all.extend(shell::scenarios());

@@ -31,7 +31,7 @@ thread_local! {
 }
 
 /// An event of the fold from one message of the session's log.
-fn event_of(message: &str, own: &v2::SessionId) -> Option<AgentEvent> {
+pub fn event_of(message: &str, own: &v2::SessionId) -> Option<AgentEvent> {
     let message: Value = serde_json::from_str(message).ok()?;
     let params = message.get("params").cloned().unwrap_or(Value::Null);
     match message.get("method")?.as_str()? {
@@ -95,7 +95,7 @@ pub fn live(id: String) -> (El, Agent) {
                 }
             }
             Asked::Stop => session.cancel(),
-            Asked::SwitchModel => crate::picker::open(),
+            Asked::SwitchModel => crate::picker::open(false),
         }
     });
     SHOWING.with_borrow_mut(|showing| {

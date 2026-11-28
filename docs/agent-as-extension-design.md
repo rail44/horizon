@@ -1,7 +1,6 @@
 # The agent as an extension, and extensions that serve each other
 
-Status: decided 2026-11-28 (board #114); steps 1 and 2 done; the agent
-interface's contents to be consulted on before step 3.
+Status: decided 2026-11-28 (board #114); steps 1 to 4 done.
 
 ## Why
 
@@ -81,16 +80,48 @@ and the shell's public surface, concerns and code shrink.
      or a stream carried; a provider that traps fails the calls under
      way and leaves what was held of it dangling.
 3. **The agent extension**: the ACP client over the shell's pipe to the
-   agent's program, serving `agent`; the wiki moves to it.
+   agent's program, serving `agent`; the wiki moves to it. Done (#114,
+   the owner's choices of 2026-11-28):
+   - `horizon:ui/agent-program`: the shell starts the program the
+     configuration names, else Horizon's own, and carries JSON-RPC lines;
+     it says whether the program's file has changed since a process
+     started, and names the MCP servers. Which sessions go to which
+     process is the extension's: a new one once the file has changed, an
+     older one let go of once nothing holds a session on it.
+   - `horizon:ui/hosted-sessions`: the shell's own interface, which an
+     extension that hosts sessions exports. The workspace holds a
+     `session` for each agent session it keeps (the extension of the
+     kind's name, `agent`, hosts them), follows its summary (a title, a
+     directory, what it is doing in the workspace's words for an agent),
+     starts one (with what it is first told), resumes one at restore and
+     terminates one. `start` and its `prompt` were added to what the
+     owner saw: the workspace's new sessions need them.
+   - `horizon-ext:agent/sessions` (`plugins/agent/wit`): the wiki's and
+     the view's. A session's log carries, beside ACP's messages,
+     `horizon/permission-resolved` and `horizon/ended`.
+   - The CLI's agent verbs (`approve`, `deny`, `cancel-turn`, `send`,
+     `set-model`, `set-effort`) are `plugin-command`s of the agent
+     extension, their arguments WAVE text; each command runs a `#[call]`
+     that carries it out.
 4. **The agent view as an extension**; the shell's `src/agent/` and
-   `horizon-shell-runtime`'s ACP client go.
+   `horizon-shell-runtime`'s ACP client go. Done: the view and the model
+   picker are the extension's pane and a view over the workspace (the SDK
+   gives a guest the windowed column); the pane's commands keep their
+   names (`approve-tool-call`, `cancel-agent-turn`, ...). Gone with the
+   shell's agent: `src/agent/`, `src/agent_acp.rs`, the model picker in
+   `src/workspace/models.rs`, `horizon:ui/agent`, the board's own agent
+   sessions (`board_consult`, `board_sessions`: the board no longer sends a
+   task's session what was written, nor takes in a bound session it does
+   not have; its rows still say what a bound session is doing, from the
+   summaries), `horizon-shell-runtime`'s ACP client, and the shell's
+   tests and benchmarks of the native view (`tests/agent/`,
+   `tests/agent_acp.rs`, `tests/agent_builds.rs`,
+   `benches/scenarios/agent.rs`). `horizon-agent-probe` has a blocking ACP
+   client of its own.
 
 ## Open
 
-- What the shell's pipe to the agent's program is: which program and
-  arguments (today `[agent]` in the configuration, and the MCP servers
-  `src/main.rs` names), and whether the process per build (#117) moves
-  into the agent extension with it.
-- How the workspace learns what an agent session is doing (its row in
-  the session list, the board's activity) once the fold is the
-  extension's.
+- The view's tests and benchmarks again, over the extension (a scripted
+  agent's program).
+- The workspace's session kinds are `terminal` and `agent`; a kind of any
+  name, hosted by the extension of that name, is the model's to allow.
