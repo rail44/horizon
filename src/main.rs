@@ -92,6 +92,22 @@ fn run_window() {
             });
         }
     }
+    // The same program, for the extension that is its client
+    // (`docs/agent-as-extension-design.md`).
+    let agent_program = std::sync::Arc::new(horizon::agent_program::AgentProgram {
+        program: program.program.clone(),
+        args: program.args.clone(),
+        mcp_servers: (program.mcp_servers.iter())
+            .map(|server| horizon::agent_program::McpServer {
+                name: server.name.clone(),
+                program: server.program.clone(),
+                args: server.args.clone(),
+                trusted_descriptions: server.trusted_descriptions,
+            })
+            .collect(),
+        control_socket: Some(control_socket.clone()),
+        log: Some(control_socket.with_file_name("agent.log")),
+    });
     let agent_acp = AgentAcp::start(
         program,
         &control_socket,
@@ -111,6 +127,7 @@ fn run_window() {
         open_url: Some(std::rc::Rc::new(open_url)),
         models: Some(std::sync::Arc::new(RuntimeModels(agent_acp.clone()))),
         agent_runtime: Some(agent_acp.runtime()),
+        agent_program: Some(agent_program),
         reload_terminals: Some(terminald.reload()),
         ..restore::opening(store, &terminald, Some(&agent_acp))
     };

@@ -3,6 +3,7 @@
 
 pub mod agent;
 pub mod agent_acp;
+pub mod agent_program;
 pub mod application;
 pub mod background;
 pub mod board;

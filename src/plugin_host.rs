@@ -68,6 +68,7 @@ wasmtime::component::bindgen!({
         "horizon:ui/agent.start": async | store | trappable,
         "horizon:ui/agent.resume": async | store | trappable,
         "horizon:ui/agent.[method]session.changed": async | store | trappable,
+        "horizon:ui/agent-program.[method]process.receive": async | store | trappable,
         default: trappable,
     },
     // Every call is made through the accessor, beside the plugin's tasks.
@@ -83,6 +84,7 @@ wasmtime::component::bindgen!({
         "horizon:ui/modal.modal": ModalShown,
         "horizon:ui/workspace.watch": WorkspaceWatching,
         "horizon:ui/agent.session": AgentHeld,
+        "horizon:ui/agent-program.process": crate::agent_program::AgentProcess,
     },
 });
 
@@ -327,6 +329,8 @@ pub struct Asks {
     pub calls: Option<CallAsks>,
     /// The interfaces other extensions provide.
     pub provided: Option<ProvidedAsks>,
+    /// The agent's program.
+    pub agent_program: Option<Arc<crate::agent_program::AgentProgram>>,
 }
 
 /// What the host does with the shell's theme for a plugin.
@@ -395,6 +399,7 @@ const USED: &[(&str, &[&str])] = &[
     ("workspace", &["focus", "cursor", "set-cursor", "watch"]),
     ("keys", &["focused", "typing"]),
     ("agent", &["start", "resume"]),
+    ("agent-program", &["start", "mcp-servers", "process"]),
 ];
 
 impl Uses {
@@ -488,6 +493,8 @@ pub struct State {
     /// and the numbers they are held under: those it has not let go of are
     /// as it goes.
     held: Arc<Mutex<HashSet<(String, u32)>>>,
+    /// The agent's program, if whoever shows it gives it.
+    agent_program: Option<Arc<crate::agent_program::AgentProgram>>,
 }
 
 /// What a plugin leaves for this shell to do once the poll it was left in
@@ -973,6 +980,81 @@ impl<T: Send> self::horizon::ui::agent::HostSessionWithStore<T> for HasSelf<Stat
             std::future::pending::<()>().await;
         }
         Ok(())
+    }
+}
+
+impl State {
+    fn agent_program(
+        &self,
+        item: &str,
+    ) -> wasmtime::Result<&Arc<crate::agent_program::AgentProgram>> {
+        self.may("agent-program", item)?;
+        (self.agent_program.as_ref())
+            .ok_or_else(|| wasmtime::Error::msg("the agent's program is not given to this plugin"))
+    }
+}
+
+impl self::horizon::ui::agent_program::Host for State {
+    fn start(
+        &mut self,
+    ) -> wasmtime::Result<Result<Resource<crate::agent_program::AgentProcess>, String>> {
+        let program = self.agent_program("start")?.clone();
+        match program.start() {
+            Ok(process) => Ok(Ok(self.table.push(process)?)),
+            Err(error) => Ok(Err(error)),
+        }
+    }
+
+    fn mcp_servers(
+        &mut self,
+    ) -> wasmtime::Result<Vec<self::horizon::ui::agent_program::McpServer>> {
+        let program = self.agent_program("mcp-servers")?;
+        Ok((program.mcp_servers.iter())
+            .map(|server| self::horizon::ui::agent_program::McpServer {
+                name: server.name.clone(),
+                program: server.program.to_string_lossy().into_owned(),
+                args: server.args.clone(),
+                trusted_descriptions: server.trusted_descriptions,
+            })
+            .collect())
+    }
+}
+
+impl self::horizon::ui::agent_program::HostProcess for State {
+    fn send(
+        &mut self,
+        process: Resource<crate::agent_program::AgentProcess>,
+        message: String,
+    ) -> wasmtime::Result<()> {
+        self.table.get_mut(&process)?.send(&message);
+        Ok(())
+    }
+
+    fn superseded(
+        &mut self,
+        process: Resource<crate::agent_program::AgentProcess>,
+    ) -> wasmtime::Result<bool> {
+        Ok(self.table.get(&process)?.superseded())
+    }
+
+    fn drop(
+        &mut self,
+        process: Resource<crate::agent_program::AgentProcess>,
+    ) -> wasmtime::Result<()> {
+        self.table.delete(process)?;
+        Ok(())
+    }
+}
+
+impl<T: Send> self::horizon::ui::agent_program::HostProcessWithStore<T> for HasSelf<State> {
+    async fn receive(
+        accessor: &Accessor<T, Self>,
+        process: Resource<crate::agent_program::AgentProcess>,
+    ) -> wasmtime::Result<Option<String>> {
+        let lines = accessor.with(|mut access| -> wasmtime::Result<_> {
+            Ok(access.get().table.get(&process)?.lines())
+        })?;
+        Ok(lines.next().await)
     }
 }
 
@@ -2031,6 +2113,7 @@ pub fn instantiate(
             calls: (asks.calls.as_ref()).map(|calls| calls.names.clone()),
             uses,
             held: held.clone(),
+            agent_program: asks.agent_program.clone(),
         },
     );
     store.limiter(|state| &mut state.limits);

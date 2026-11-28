@@ -400,6 +400,7 @@ impl Shell {
             agent: Some(self.agent_asks()),
             calls: self.call_asks(&extension),
             provided: Some(self.provided_asks()),
+            agent_program: kept.agent_program.clone(),
         };
         let name = extension.name;
         let (root, running) = self.run_extension(&extension, asks, shown.state.as_str());

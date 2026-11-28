@@ -10,7 +10,12 @@ mod views;
 #[horizon_ui::plugin(
     name = "fixture",
     title = "Fixture",
-    uses = ["modal", "workspace", "horizon-ext:fixture-provider/counter"]
+    uses = [
+        "modal",
+        "workspace",
+        "agent-program",
+        "horizon-ext:fixture-provider/counter"
+    ]
 )]
 mod fixture {
     /// Run apart from the view (the view `calls` runs it): done once the

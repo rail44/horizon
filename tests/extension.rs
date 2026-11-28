@@ -1242,3 +1242,32 @@ fn an_extensions_call_outlives_the_pane_that_made_it() {
     opened.shell.execute(CommandId::CloseActiveTab);
     opened.until("let go of", || opened.shell.called() == 0);
 }
+
+/// The agent's program, which the shell starts for an extension: what is
+/// sent to it, and what it writes, carried line by line.
+#[test]
+fn an_extension_starts_the_agents_program_and_speaks_with_it() {
+    let opened = open_with(Opening {
+        extensions: vec![fixture()],
+        agent_program: Some(Arc::new(horizon::agent_program::AgentProgram {
+            program: PathBuf::from("cat"),
+            args: Vec::new(),
+            mcp_servers: Vec::new(),
+            control_socket: None,
+            log: None,
+        })),
+        ..Opening::default()
+    });
+    let answer = opened.ask(
+        "new",
+        serde_json::json!({
+            "plugin": "fixture", "arguments": ["program"], "directory": "/", "activate": true,
+        }),
+    );
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.until("what the program wrote", || {
+        opened
+            .text()
+            .contains(r#"heard {"jsonrpc":"2.0","method":"hello"}"#)
+    });
+}

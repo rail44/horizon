@@ -168,6 +168,7 @@ impl Shell {
             agent: Some(self.agent_asks()),
             calls: None,
             provided: Some(self.provided_asks()),
+            agent_program: kept.agent_program.clone(),
         };
         // (The shell's, not that of whatever asked for the command, such
         // as the palette: the instance outlives it.)

@@ -94,6 +94,7 @@ impl Shell {
             agent: Some(self.agent_asks()),
             calls: self.call_asks(extension),
             provided: Some(self.provided_asks()),
+            agent_program: kept.agent_program.clone(),
         }
     }
 

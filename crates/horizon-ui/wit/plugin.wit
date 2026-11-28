@@ -450,6 +450,40 @@ interface agent {
     resume: async func(id: string) -> result<session, string>;
 }
 
+/// The agent's program, which the shell starts: the configuration's
+/// (`[agent] program`), else Horizon's own
+/// (`docs/agent-as-extension-design.md`). What it speaks over its
+/// standard input and output is the extension's: JSON-RPC, ACP.
+interface agent-program {
+    /// An MCP server each session is to be named (ACP's `mcpServers`).
+    record mcp-server {
+        name: string,
+        program: string,
+        /// `{directory}` in one is the session's directory.
+        args: list<string>,
+        /// Its tools' descriptions are Horizon's own text, which the agent
+        /// may hand its approval judge.
+        trusted-descriptions: bool,
+    }
+
+    /// A process of the program, its standard input and output a stream
+    /// of JSON-RPC messages, one to a line. Dropped, its input is closed,
+    /// and it ends.
+    resource process {
+        /// Writes one message.
+        send: func(message: string);
+        /// The next message; none once the process has ended.
+        receive: async func() -> option<string>;
+        /// Whether the program's file has changed since this started: a
+        /// new build of the agent is there.
+        superseded: func() -> bool;
+    }
+
+    /// Starts a process of the program as its file is now.
+    start: func() -> result<process, string>;
+    mcp-servers: func() -> list<mcp-server>;
+}
+
 /// Running the plugin's own functions apart from the view.
 interface calls {
     /// Runs `name`, a function of the interface `calls` the plugin
@@ -477,6 +511,7 @@ world imports {
     import keys;
     import agent;
     import calls;
+    import agent-program;
 }
 
 /// The shared exports with the imports: what the SDK's bindings are made

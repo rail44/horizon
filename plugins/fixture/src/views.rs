@@ -6,7 +6,8 @@ use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, Update};
 use horizon_ui::{El, dispatched, each_layout, el, relayout, stop_propagation};
 use keyboard_types::Key;
 
-pub const NAMES: [&str; 9] = [
+pub const NAMES: [&str; 10] = [
+    "program",
     "rows",
     "selection",
     "over",
@@ -24,6 +25,7 @@ pub fn view(name: &str) -> Option<El> {
         "selection" => Some(selection()),
         "over" => Some(over()),
         "tally" | "tally-dropped" | "added" => Some(provided(name)),
+        "program" => Some(program()),
         // Runs one of the fixture's own functions apart from the view.
         "calls" => {
             let note = horizon_ui::guest::wave_string("a \"quoted\" note");
@@ -224,6 +226,24 @@ fn provided(name: &str) -> El {
                 said.set(format!("added {added}"));
             });
         }
+    }
+    el("div").text_dyn(move || said.get())
+}
+
+/// The agent's program, started: a line sent to it, and what it wrote
+/// back, as the test's program (`cat`) writes back what it is sent.
+fn program() -> El {
+    use horizon_ui::guest::bindings::horizon::ui::agent_program;
+    let said = RwSignal::new("starting".to_string());
+    match agent_program::start() {
+        Ok(process) => {
+            process.send("{\"jsonrpc\":\"2.0\",\"method\":\"hello\"}");
+            horizon_ui::guest::spawn(async move {
+                let heard = process.receive().await;
+                said.set(format!("heard {}", heard.unwrap_or_default()));
+            });
+        }
+        Err(error) => said.set(error),
     }
     el("div").text_dyn(move || said.get())
 }

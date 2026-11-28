@@ -370,6 +370,8 @@ pub struct Opening {
     /// What the reload commands do with their runtimes, and what the
     /// board asks of the agents'.
     pub agent_runtime: Option<AgentRuntime>,
+    /// The agent's program, for the extension that is its client.
+    pub agent_program: Option<Arc<crate::agent_program::AgentProgram>>,
     pub reload_terminals: Option<ReloadTerminals>,
     /// The board's store, in place of the one of the project a board pane
     /// is opened in: a test's.
@@ -402,6 +404,7 @@ impl Default for Opening {
             notify: None,
             models: None,
             agent_runtime: None,
+            agent_program: None,
             reload_terminals: None,
             board: None,
             save_theme: None,
@@ -519,6 +522,7 @@ struct Kept {
     notify: Option<Notify>,
     models: Option<Arc<dyn Models>>,
     agent_runtime: Option<AgentRuntime>,
+    agent_program: Option<Arc<crate::agent_program::AgentProgram>>,
     reload_terminals: Option<ReloadTerminals>,
     reloading: Cell<Option<Reloading>>,
     /// The sessions a board named that this workspace did not have, and
@@ -1356,6 +1360,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
             notify: opening.notify,
             models: opening.models,
             agent_runtime: opening.agent_runtime,
+            agent_program: opening.agent_program,
             reload_terminals: opening.reload_terminals,
             reloading: Cell::new(None),
             looked_for: RefCell::default(),
