@@ -807,7 +807,7 @@ shared harness for the scenario tests of views and processes, with
 cargo-mutants checking that a replacement detects what the deleted
 tests did. Tried first on `horizon-workspace`; not started. Open: the
 property-test library (ephyra or proptest, chosen by writing one target
-with both), whether `quint` and cargo-mutants join the gate. See
+with both), whether cargo-mutants joins the gate. See
 [the testing approach design](testing-approach-design.md).
 
 ### Deferred: session-attention surface and non-interrupting sends

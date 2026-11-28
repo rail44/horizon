@@ -51,8 +51,11 @@ the Rust code, comparing the states after every step.
   from the trace (serde over ITF); `Config::state` narrows the compared
   state to a path in the model.
 - A failure prints the seed that reproduces it (`QUINT_SEED=…`).
-- It needs the `quint` CLI on `PATH` (an npm package). Whether async
-  code is supported is not documented.
+- It needs the `quint` CLI on `PATH` (an npm package). It is a
+  machine-level install like Zig and DuckDB, required of the machine
+  that runs the gate; `AGENTS.md`'s build setup names it once the
+  first quint-connect test lands. Whether async code is supported is
+  not documented.
 
 The model is the readable statement of what the crate guarantees, in a
 language apart from the implementation's types. A fact that changes is
@@ -165,9 +168,6 @@ Steps:
 
 ## 5. Open
 
-- Whether the `quint` CLI (and with it Node) becomes a requirement of
-  the gate's machine, or quint-connect's tests are left out of the gate
-  when it is missing.
 - Whether cargo-mutants runs in the gate (scoped by `--in-diff`) or by
   hand, as `scripts/refactor-audit` does.
 - The property-test library (§2.2, step 2 of §4).
