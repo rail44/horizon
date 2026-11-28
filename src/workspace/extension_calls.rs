@@ -116,16 +116,43 @@ impl Shell {
     /// The instance that provides `interface`: the one there is, else one
     /// made of the extension that provides it.
     fn provider_of(&self, interface: &str) -> Result<(Rc<Running>, Rc<Serving>), String> {
+        self.provider(interface, None)
+    }
+
+    /// The instance of `extension`, which provides `interface`.
+    pub(super) fn provider_named(
+        &self,
+        extension: &str,
+        interface: &str,
+    ) -> Result<(Rc<Running>, Rc<Serving>), String> {
+        self.provider(interface, Some(extension))
+    }
+
+    fn provider(
+        &self,
+        interface: &str,
+        named: Option<&str>,
+    ) -> Result<(Rc<Running>, Rc<Serving>), String> {
         let kept = self.kept();
         let running = (kept.providing.borrow().iter())
-            .find(|providing| providing.serving.provides(interface) && !providing.running.stopped())
+            .find(|providing| {
+                providing.serving.provides(interface)
+                    && named.is_none_or(|named| providing.name == named)
+                    && !providing.running.stopped()
+            })
             .map(|providing| (providing.running.clone(), providing.serving.clone()));
         if let Some(running) = running {
             return Ok(running);
         }
         let extension = (super::plugins::extensions().into_iter())
-            .find(|extension| extension.provides.contains_key(interface))
-            .ok_or_else(|| format!("no extension provides `{interface}`"))?;
+            .find(|extension| {
+                extension.provides.contains_key(interface)
+                    && named.is_none_or(|named| extension.name == named)
+            })
+            .ok_or_else(|| match named {
+                Some(named) => format!("no extension `{named}` provides `{interface}`"),
+                None => format!("no extension provides `{interface}`"),
+            })?;
         let asks = self.extension_asks(&extension);
         // (The shell's, not that of whatever called first: it outlives
         // that.)
@@ -180,6 +207,20 @@ impl Shell {
             Some((running, serving)) if now => running.make(serving.release(id)),
             Some((running, serving)) => running.queue(serving.release(id)),
             None => {}
+        }
+    }
+
+    /// The resource of `extension`'s held under `id` by the host is let go
+    /// of.
+    pub(super) fn release_held(&self, extension: &str, id: u32) {
+        let Some(kept) = self.kept.try_with_value(Rc::clone) else {
+            return;
+        };
+        let providing = (kept.providing.borrow().iter())
+            .find(|providing| providing.name == extension)
+            .map(|providing| (providing.running.clone(), providing.serving.clone()));
+        if let Some((running, serving)) = providing {
+            running.queue(serving.release(id));
         }
     }
 

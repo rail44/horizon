@@ -1,0 +1,300 @@
+//! Sessions an extension hosts, as the workspace keeps them
+//! (`horizon:ui/hosted-sessions`, `docs/agent-as-extension-design.md`).
+//! The workspace's sessions of a kind are hosted by the extension of that
+//! name: it holds the extension's `session` for each it keeps, shown in a
+//! pane or not, reads what the session list shows of it as that changes,
+//! and lets go of it once the session is terminated. What it holds keeps
+//! the extension's instance (`crate::provided`).
+//!
+//! The workspace calls the extension from the host, with no store of its
+//! own: a call's answer is taken in once the page's effects run after it
+//! has come.
+
+use horizon_ui::reactive_graph::traits::Update;
+use horizon_workspace::SessionId;
+use horizon_workspace::types::{AgentStatus, Doing};
+
+use super::Shell;
+use crate::provided::{Carried, ProvidedCall};
+
+/// The interface a hosting extension exports.
+pub const HOSTED: &str = "horizon:ui/hosted-sessions";
+
+/// What a call of a hosting extension gave.
+type Answer = Result<Vec<Carried>, String>;
+
+/// What is done with a call's answer.
+type Then = Box<dyn FnOnce(Shell, Answer)>;
+
+/// A call's answer, and what is done with it.
+pub(super) struct Answering {
+    answered: tokio::sync::oneshot::Receiver<Result<Vec<Carried>, String>>,
+    then: Then,
+}
+
+/// A session the workspace keeps of an extension's.
+pub(super) struct Hosted {
+    extension: &'static str,
+    /// The number the extension's `session` is held under.
+    held: u32,
+    /// The wait for its summary to change; dropped with this, which ends
+    /// the wait.
+    watching: Option<Answering>,
+}
+
+/// What the session list shows of a session, as its extension says it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Summary {
+    pub title: Option<String>,
+    pub directory: Option<String>,
+    pub doing: String,
+    pub detail: Option<String>,
+}
+
+impl Summary {
+    fn of(carried: Option<Carried>) -> Option<Self> {
+        let Some(Carried::Record(fields)) = carried else {
+            return None;
+        };
+        let text = |carried: &Carried| match carried {
+            Carried::String(text) => Some(text.clone()),
+            _ => None,
+        };
+        let optional = |carried: &Carried| match carried {
+            Carried::Option(Some(inner)) => text(inner),
+            _ => None,
+        };
+        let mut summary = Self::default();
+        for (name, value) in &fields {
+            match name.as_str() {
+                "title" => summary.title = optional(value),
+                "directory" => summary.directory = optional(value),
+                "doing" => summary.doing = text(value).unwrap_or_default(),
+                "detail" => summary.detail = optional(value),
+                _ => {}
+            }
+        }
+        Some(summary)
+    }
+}
+
+/// The extension's session held under `held`, lent to a call.
+fn lent(held: u32) -> Carried {
+    Carried::Held {
+        id: held,
+        resource: "session".to_string(),
+        owned: false,
+    }
+}
+
+impl Shell {
+    /// Calls `function` of `extension`'s hosted sessions with `args`; `then`
+    /// is given the answer once it has come.
+    fn call_hosting(
+        &self,
+        extension: &str,
+        function: &str,
+        args: Vec<Carried>,
+    ) -> Result<tokio::sync::oneshot::Receiver<Result<Vec<Carried>, String>>, String> {
+        let (running, serving) = self.provider_named(extension, HOSTED)?;
+        let (answer, answered) = tokio::sync::oneshot::channel();
+        running.queue(serving.call(ProvidedCall {
+            interface: HOSTED.to_string(),
+            function: function.to_string(),
+            args,
+            answer,
+        }));
+        Ok(answered)
+    }
+
+    fn after_hosting(
+        &self,
+        extension: &str,
+        function: &str,
+        args: Vec<Carried>,
+        then: impl FnOnce(Shell, Result<Vec<Carried>, String>) + 'static,
+    ) {
+        match self.call_hosting(extension, function, args) {
+            Ok(answered) => self.kept().hosting.borrow_mut().push(Answering {
+                answered,
+                then: Box::new(then),
+            }),
+            Err(error) => then(*self, Err(error)),
+        }
+    }
+
+    /// Keeps `session`, which `extension` hosts: its extension's session is
+    /// resumed, and what the session list shows of it followed. What did
+    /// not come of it is said on stderr.
+    pub fn keep_hosted(&self, extension: &'static str, session: SessionId) {
+        let id = Carried::String(session.as_uuid().to_string());
+        self.after_hosting(extension, "resume", vec![id], move |shell, answer| {
+            let held = match answer.as_deref() {
+                Ok([Carried::Result(Ok(Some(held)))]) => match **held {
+                    Carried::Held { id, .. } => Ok(id),
+                    _ => Err("`resume` gave no session".to_string()),
+                },
+                Ok([Carried::Result(Err(Some(error)))]) => Err(format!("{error:?}")),
+                Ok(_) => Err("`resume` gave no session".to_string()),
+                Err(error) => Err(error.clone()),
+            };
+            let held = match held {
+                Ok(held) => held,
+                Err(error) => {
+                    eprintln!(
+                        "horizon: the session {} of `{extension}`: {error}",
+                        session.as_uuid()
+                    );
+                    return;
+                }
+            };
+            let kept = shell.kept();
+            let replaced = kept.hosted.borrow_mut().insert(
+                session,
+                Hosted {
+                    extension,
+                    held,
+                    watching: None,
+                },
+            );
+            if let Some(replaced) = replaced {
+                shell.release_held(replaced.extension, replaced.held);
+            }
+            shell.read_summary(session);
+        });
+    }
+
+    /// Reads what the session list shows of `session`, and waits for it to
+    /// change.
+    fn read_summary(&self, session: SessionId) {
+        let Some((extension, held)) = (self.kept().hosted.borrow().get(&session))
+            .map(|hosted| (hosted.extension, hosted.held))
+        else {
+            return;
+        };
+        self.after_hosting(
+            extension,
+            "[method]session.summary",
+            vec![lent(held)],
+            move |shell, answer| {
+                let summary = answer.ok().and_then(|mut given| Summary::of(given.pop()));
+                if let Some(summary) = summary {
+                    shell.take_in_summary(session, summary);
+                }
+                shell.watch_summary(session);
+            },
+        );
+    }
+
+    fn watch_summary(&self, session: SessionId) {
+        let kept = self.kept();
+        let mut hosted = kept.hosted.borrow_mut();
+        let Some(hosted) = hosted.get_mut(&session) else {
+            return;
+        };
+        let changed = vec![lent(hosted.held)];
+        match self.call_hosting(hosted.extension, "[method]session.changed", changed) {
+            Ok(answered) => {
+                hosted.watching = Some(Answering {
+                    answered,
+                    then: Box::new(move |shell, _| shell.read_summary(session)),
+                });
+            }
+            Err(error) => eprintln!("horizon: the session {}: {error}", session.as_uuid()),
+        }
+    }
+
+    /// What the session list shows of `session`, into the model.
+    fn take_in_summary(&self, session: SessionId, summary: Summary) {
+        let now_ms = (std::time::SystemTime::now())
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_millis() as u64);
+        let doing = AgentStatus::from_label(&summary.doing).map(Doing::Agent);
+        self.model.update(|model| {
+            let title = summary
+                .title
+                .as_deref()
+                .and_then(horizon_workspace::title::derive_session_title);
+            model.set_session_derived_title(session, title.as_deref());
+            if let Some(directory) = &summary.directory {
+                model.set_session_directory(session, directory.into());
+            }
+            if let Some(doing) = doing {
+                model.set_session_activity(session, Some(doing), summary.detail.clone(), now_ms);
+            }
+        });
+        horizon_ui::relayout();
+    }
+
+    /// Ends `session`, which an extension hosts, and lets go of it.
+    pub fn terminate_hosted(&self, session: SessionId) {
+        let Some(hosted) = self.kept().hosted.borrow_mut().remove(&session) else {
+            return;
+        };
+        let (extension, held) = (hosted.extension, hosted.held);
+        drop(hosted);
+        self.after_hosting(
+            extension,
+            "[method]session.terminate",
+            vec![lent(held)],
+            move |shell, _| shell.release_held(extension, held),
+        );
+    }
+
+    /// Lets go of `session`, which an extension hosts; the session goes on.
+    pub fn let_go_of_hosted(&self, session: SessionId) {
+        if let Some(hosted) = self.kept().hosted.borrow_mut().remove(&session) {
+            self.release_held(hosted.extension, hosted.held);
+        }
+    }
+
+    /// Whether the workspace keeps `session` of an extension's.
+    pub fn keeps_hosted(&self, session: SessionId) -> bool {
+        self.kept().hosted.borrow().contains_key(&session)
+    }
+
+    /// Takes in the answers that have come to calls of hosting
+    /// extensions.
+    pub(super) fn take_hosting_answers(&self) {
+        let kept = self.kept();
+        let mut came = Vec::new();
+        kept.hosting
+            .borrow_mut()
+            .retain_mut(|answering| match answering.answered.try_recv() {
+                Ok(answer) => {
+                    came.push((answering.then_taken(), answer));
+                    false
+                }
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => true,
+                Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
+                    came.push((answering.then_taken(), Err("no answer came".to_string())));
+                    false
+                }
+            });
+        for hosted in kept.hosted.borrow_mut().values_mut() {
+            let Some(watching) = &mut hosted.watching else {
+                continue;
+            };
+            match watching.answered.try_recv() {
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {}
+                answer => {
+                    let answer = answer
+                        .map_err(|_| "no answer came".to_string())
+                        .and_then(|a| a);
+                    let mut watching = hosted.watching.take().expect("watching");
+                    came.push((watching.then_taken(), answer));
+                }
+            }
+        }
+        drop(kept);
+        for (then, answer) in came {
+            then(*self, answer);
+        }
+    }
+}
+
+impl Answering {
+    fn then_taken(&mut self) -> Then {
+        std::mem::replace(&mut self.then, Box::new(|_, _| {}))
+    }
+}

@@ -484,6 +484,41 @@ interface agent-program {
     mcp-servers: func() -> list<mcp-server>;
 }
 
+/// Sessions an extension hosts, as the workspace keeps them
+/// (`docs/agent-as-extension-design.md`): an extension that hosts
+/// sessions exports this, and the workspace holds a `session` for each
+/// it keeps, shown in a pane or not. The workspace's sessions of a kind
+/// are hosted by the extension of that name (`agent`).
+interface hosted-sessions {
+    /// What the session list shows of a session.
+    record summary {
+        title: option<string>,
+        directory: option<string>,
+        /// What it is doing, in its kind's words as the workspace keeps
+        /// them: for `agent`, `starting`, `running`, `running-a-tool`,
+        /// `waiting-for-input`, `waiting-for-approval`, `cancelled`,
+        /// `completed`, `failed`, `paused` or `terminated`. The workspace
+        /// reads from it whether the session waits on its person.
+        doing: string,
+        /// What it does or asks, in a line of its own words.
+        detail: option<string>,
+    }
+
+    /// A session the workspace keeps. Dropped, the workspace has let go of
+    /// it; the session goes on, as one whose pane is closed.
+    resource session {
+        id: func() -> string;
+        summary: func() -> summary;
+        /// Comes back once the summary has changed since it was last read.
+        changed: async func();
+        /// Ends the session.
+        terminate: func();
+    }
+
+    /// The session of `id`, from where it rests or runs.
+    resume: async func(id: string) -> result<session, string>;
+}
+
 /// Running the plugin's own functions apart from the view.
 interface calls {
     /// Runs `name`, a function of the interface `calls` the plugin

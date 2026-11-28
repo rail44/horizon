@@ -60,7 +60,9 @@
 //! (`horizon-ext:<name>`). The world exports them; the module implements
 //! them through wit-bindgen's traits for `HorizonPlugin`
 //! (`exports::horizon_ext::<name>::<interface>::Guest`), as for any
-//! export. A plugin may provide interfaces and nothing else.
+//! export. A plugin may provide interfaces and nothing else. One named
+//! whole is the SDK's, which the host uses: `"horizon:ui/hosted-sessions"`
+//! (`exports::horizon::ui::hosted_sessions::Guest`).
 //!
 //! ```ignore
 //! #[horizon_ui::plugin(name = "notes", title = "Notes", access(read = ["/"]))]
@@ -672,10 +674,18 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
             wit.push(directory);
         }
     }
+    // (One named whole is the SDK's, such as `horizon:ui/hosted-sessions`.)
     for provided in &about.provides {
-        text.push_str(&format!("\n    export {PROVIDED}{package}/{provided};\n"));
+        match provided.contains(':') {
+            true => text.push_str(&format!("\n    export {provided};\n")),
+            false => text.push_str(&format!("\n    export {PROVIDED}{package}/{provided};\n")),
+        }
     }
-    if !about.provides.is_empty() {
+    if about
+        .provides
+        .iter()
+        .any(|provided| !provided.contains(':'))
+    {
         wit.push(format!("{crate_directory}/wit"));
     }
     if let Some(pane) = &pane {

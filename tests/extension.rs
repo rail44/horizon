@@ -1271,3 +1271,83 @@ fn an_extension_starts_the_agents_program_and_speaks_with_it() {
             .contains(r#"heard {"jsonrpc":"2.0","method":"hello"}"#)
     });
 }
+
+/// A session an extension hosts, as the workspace keeps it
+/// (`horizon:ui/hosted-sessions`): what the session list shows of it is
+/// the extension's, and follows it; terminated, the extension hears so;
+/// what the workspace keeps keeps the extension's instance.
+#[test]
+fn the_workspace_keeps_a_session_an_extension_hosts() {
+    use horizon_ui::reactive_graph::traits::Update;
+    use horizon_workspace::types::{AgentStatus, Doing};
+    use horizon_workspace::{SessionId, SessionKind};
+
+    let opened = open_with(Opening {
+        extensions: vec![fixture(), fixture_provider()],
+        ..Opening::default()
+    });
+    let new = |view: &str| {
+        let answer = opened.ask(
+            "new",
+            serde_json::json!({
+                "plugin": "fixture", "arguments": [view], "directory": "/", "activate": true,
+            }),
+        );
+        std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    };
+    let summary = |session: SessionId| {
+        opened.model(|model| {
+            (model.session_summaries().into_iter()).find(|summary| summary.id == session)
+        })
+    };
+    let session = SessionId::new();
+    opened
+        .shell
+        .model
+        .update(|model| model.register_detached_session(SessionKind::Agent, session));
+    opened.shell.keep_hosted("fixture-provider", session);
+    let short = &session.as_uuid().to_string()[..8];
+    opened.until("the session's summary", || {
+        summary(session).is_some_and(|summary| {
+            summary.title == format!("hosted {short}")
+                && summary
+                    .activity
+                    .is_some_and(|activity| activity.doing == Doing::Agent(AgentStatus::Running))
+        })
+    });
+    assert_eq!(opened.shell.providing(), 1, "what the workspace keeps");
+
+    // What it says changes, and the session list follows.
+    new("tally");
+    opened.until("the summary changed", || {
+        summary(session)
+            .and_then(|summary| summary.activity)
+            .is_some_and(|activity| {
+                activity.doing == Doing::Agent(AgentStatus::WaitingForInput)
+                    && activity.detail.as_deref() == Some("added 2")
+            })
+    });
+
+    // Terminated, the extension hears so, and the workspace lets go of it.
+    opened.shell.terminate_hosted(session);
+    assert!(!opened.shell.keeps_hosted(session));
+    new("terminated");
+    opened.until("the extension told", || {
+        opened
+            .text()
+            .contains(&format!("terminated {}", session.as_uuid()))
+    });
+
+    // Another kept and let go of: nothing keeps the extension then.
+    let other = SessionId::new();
+    opened
+        .shell
+        .model
+        .update(|model| model.register_detached_session(SessionKind::Agent, other));
+    opened.shell.keep_hosted("fixture-provider", other);
+    opened.until("kept", || opened.shell.keeps_hosted(other));
+    opened.shell.let_go_of_hosted(other);
+    opened.shell.execute(CommandId::CloseActiveTab);
+    opened.shell.execute(CommandId::CloseActiveTab);
+    opened.until("the provider let go of", || opened.shell.providing() == 0);
+}

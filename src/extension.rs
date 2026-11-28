@@ -459,8 +459,12 @@ impl Extension {
         } = shape_of(&compiled, !manifest.provides.is_empty())?;
         // What it provides is of its own package.
         let package = manifest.plugin.name.clone();
+        // (One named whole is the host's, `horizon:ui/hosted-sessions`.)
         let provided: Vec<String> = (manifest.provides.iter())
-            .map(|interface| format!("{PROVIDED}{package}/{interface}"))
+            .map(|interface| match interface.contains(':') {
+                true => interface.clone(),
+                false => format!("{PROVIDED}{package}/{interface}"),
+            })
             .collect();
         let provides = crate::provided::exported(&compiled.component, &provided)?;
         // An interface of another's it imports is one its manifest uses.

@@ -6,8 +6,9 @@ use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, Update};
 use horizon_ui::{El, dispatched, each_layout, el, relayout, stop_propagation};
 use keyboard_types::Key;
 
-pub const NAMES: [&str; 10] = [
+pub const NAMES: [&str; 11] = [
     "program",
+    "terminated",
     "rows",
     "selection",
     "over",
@@ -26,6 +27,11 @@ pub fn view(name: &str) -> Option<El> {
         "over" => Some(over()),
         "tally" | "tally-dropped" | "added" => Some(provided(name)),
         "program" => Some(program()),
+        // What the provider's hosted sessions were terminated.
+        "terminated" => Some(el("div").text(&format!(
+            "terminated {}",
+            crate::fixture::horizon_ext::fixture_provider::counter::terminated().join(" ")
+        ))),
         // Runs one of the fixture's own functions apart from the view.
         "calls" => {
             let note = horizon_ui::guest::wave_string("a \"quoted\" note");

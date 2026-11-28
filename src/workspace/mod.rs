@@ -60,6 +60,7 @@ mod extensions;
 mod finder;
 pub(crate) mod held;
 mod hints;
+mod hosted;
 mod keymap;
 mod keys;
 mod layouts;
@@ -566,6 +567,10 @@ struct Kept {
     /// The instances of the extensions that provide interfaces to others,
     /// while something keeps each (`crate::provided`).
     providing: RefCell<Vec<extension_calls::Providing>>,
+    /// The sessions extensions host that the workspace keeps.
+    hosted: RefCell<HashMap<SessionId, hosted::Hosted>>,
+    /// The answers awaited from hosting extensions.
+    hosting: RefCell<Vec<hosted::Answering>>,
     commanded_count: Cell<u64>,
     /// What the sessions the board views name are doing: every board view
     /// is given it.
@@ -1382,6 +1387,8 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
             commanded: RefCell::default(),
             called: RefCell::default(),
             providing: RefCell::default(),
+            hosted: RefCell::default(),
+            hosting: RefCell::default(),
             commanded_count: Cell::new(0),
             board_activity: RwSignal::new(HashMap::new()),
             refocus: Cell::new(false),
@@ -1487,6 +1494,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
     horizon_ui::each_effects(move || {
         shell.let_go_of_commanded();
         shell.let_go_of_called();
+        shell.take_hosting_answers();
         shell.let_go_of_idle_providers();
     });
     let place = el("div").class(styles::STATUS_PLACE);

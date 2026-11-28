@@ -14,6 +14,8 @@ interface counter {
     open: func() -> tally;
     /// How many tallies are held: one its holder has let go of is not.
     held: func() -> u32;
+    /// The sessions it hosts that were terminated, by their ids.
+    terminated: func() -> list<string>;
     /// Comes back once a tally has been added to, with what was added.
     added: async func() -> u32;
 }
