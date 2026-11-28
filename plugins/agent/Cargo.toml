@@ -1,0 +1,24 @@
+[package]
+name = "horizon-agent-plugin"
+description = "The agent's client and its view, an extension: speaks ACP to the agent's program the shell starts, hosts the workspace's agent sessions, and provides them to other extensions."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Built for `wasm32-wasip2` (`scripts/extensions.sh`); for any other
+# target the crate is empty.
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+horizon-ui = { path = "../../crates/horizon-ui" }
+# The fold of what the agent sends, and the pane's view model of it.
+horizon-session-model = { path = "../../crates/horizon-session-model" }
+# ACP's types, the same as the session model's.
+agent-client-protocol-schema = { version = "=1.22.0", default-features = false, features = ["unstable_protocol_v2", "unstable_session_fork", "unstable_session_cursors", "unstable_session_options"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+wit-bindgen = { version = "0.63", features = ["async", "async-spawn", "inter-task-wakeup"] }
+
+[lints]
+workspace = true

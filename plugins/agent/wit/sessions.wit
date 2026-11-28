@@ -1,0 +1,53 @@
+package horizon-ext:agent;
+
+/// The agent's sessions, with this extension as their ACP client
+/// (`docs/agent-as-extension-design.md`): for other extensions, and for
+/// this one's view.
+interface sessions {
+    /// How a session is to start.
+    record session-start {
+        /// The directory it works in (ACP's `cwd`).
+        directory: string,
+        /// Text added to its instructions (ACP's `systemPrompt`,
+        /// appended).
+        instructions: option<string>,
+        /// Its built-in tools limited to those that change nothing (the
+        /// agent's `tools` config option, `read-only`).
+        read-only-tools: bool,
+    }
+
+    /// A session held. Dropped, it is let go of, and the session goes on.
+    resource session {
+        /// The agent's name for it.
+        id: func() -> string;
+        /// Sends it a prompt (ACP's `session/prompt`).
+        prompt: func(text: string);
+        /// What the agent has sent for it since this was last called, as
+        /// ACP JSON: each a `session/update`'s or a
+        /// `session/request_permission`'s `{"method", "params"}`, and
+        /// what this client says of the session in the same shape:
+        /// `horizon/permission-resolved` (`{"toolCallId", "decision"}`,
+        /// the decision `approved`, `denied` or `cancelled`) and
+        /// `horizon/ended`. The first call gives its history.
+        messages: func() -> list<string>;
+        /// Comes back once a message has come: while this was waited in,
+        /// or since `messages` was last called.
+        changed: async func();
+        /// Answers a `session/request_permission` of the tool call
+        /// `tool-call` (its `toolCallId`).
+        approve: func(tool-call: string);
+        /// A reason is the next prompt: the agent hears it after the
+        /// denial.
+        deny: func(tool-call: string, reason: option<string>);
+        /// Stops the turn under way (ACP's `session/cancel`).
+        cancel: func();
+        /// Sets its config option `id` to `value` (the model and effort
+        /// pickers).
+        set-option: async func(id: string, value: string) -> result<_, string>;
+    }
+
+    /// A new session, once the agent has named it.
+    start: async func(start: session-start) -> result<session, string>;
+    /// The session the agent names `id`, from where it rests or runs.
+    resume: async func(id: string) -> result<session, string>;
+}

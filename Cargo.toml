@@ -34,6 +34,7 @@ members = [
     "plugins/gallery",
     "plugins/fixture",
     "plugins/fixture-provider",
+    "plugins/agent",
 ]
 resolver = "3"
 # The DuckDB extensions are a sub-workspace (pinned to DuckDB's unstable C

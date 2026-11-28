@@ -29,4 +29,5 @@ exec cargo "$command" \
   -p horizon-gallery-plugin \
   -p horizon-fixture-plugin \
   -p horizon-fixture-provider-plugin \
+  -p horizon-agent-plugin \
   --target wasm32-wasip2 "$@"

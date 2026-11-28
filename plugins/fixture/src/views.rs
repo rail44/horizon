@@ -6,7 +6,8 @@ use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, Update};
 use horizon_ui::{El, dispatched, each_layout, el, relayout, stop_propagation};
 use keyboard_types::Key;
 
-pub const NAMES: [&str; 11] = [
+pub const NAMES: [&str; 12] = [
+    "agent",
     "program",
     "terminated",
     "rows",
@@ -27,6 +28,7 @@ pub fn view(name: &str) -> Option<El> {
         "over" => Some(over()),
         "tally" | "tally-dropped" | "added" => Some(provided(name)),
         "program" => Some(program()),
+        "agent" => Some(agent()),
         // What the provider's hosted sessions were terminated.
         "terminated" => Some(el("div").text(&format!(
             "terminated {}",
@@ -257,5 +259,44 @@ fn program() -> El {
         }
         Err(error) => said.set(error),
     }
+    el("div").text_dyn(move || said.get())
+}
+
+thread_local! {
+    /// The agent session a pane of `agent` holds.
+    static SESSION: std::cell::RefCell<Option<crate::fixture::horizon_ext::agent::sessions::Session>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// An agent session, started through the agent extension: its id, and how
+/// many messages the agent has sent for it since it was prompted.
+fn agent() -> El {
+    use crate::fixture::horizon_ext::agent::sessions;
+    let said = RwSignal::new("starting".to_string());
+    horizon_ui::guest::spawn(async move {
+        let start = sessions::SessionStart {
+            directory: "/tmp".to_string(),
+            instructions: None,
+            read_only_tools: true,
+        };
+        let session = match sessions::start(start).await {
+            Ok(session) => session,
+            Err(error) => return said.set(format!("refused {error}")),
+        };
+        let id = session.id();
+        let _ = session.messages();
+        session.prompt("hello");
+        let mut heard = 0;
+        said.set(format!("session {id} heard {heard}"));
+        loop {
+            session.changed().await;
+            heard += session.messages().len();
+            said.set(format!("session {id} heard {heard}"));
+            if heard > 0 {
+                break;
+            }
+        }
+        SESSION.with_borrow_mut(|held| *held = Some(session));
+    });
     el("div").text_dyn(move || said.get())
 }

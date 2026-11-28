@@ -1378,3 +1378,92 @@ fn an_extensions_command_is_given_its_arguments() {
     let answer = run(serde_json::json!([r#""ab""#]));
     std::assert_matches!(answer, EnvelopeBody::Error { .. }, "{answer:?}");
 }
+
+/// The agent extension, where cargo builds it.
+fn agent_extension() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/wasm32-wasip2/debug/horizon_agent_plugin.wasm")
+}
+
+/// The agent extension as the agent's client (`plugins/agent`), over the
+/// real agent's program with a provider whose key is unset: another
+/// extension starts and prompts a session through it, and the workspace
+/// keeps the session, its title what it was first sent.
+#[test]
+fn the_agent_extension_starts_a_session_another_extension_prompts() {
+    use horizon_ui::reactive_graph::traits::Update;
+    use horizon_workspace::{SessionId, SessionKind};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let program = root.join("target/debug/horizon-agent-acp");
+    assert!(
+        program.is_file(),
+        "no {}: run `cargo build --workspace` first",
+        program.display()
+    );
+    let dir = std::env::temp_dir().join(format!("hz-agent-ext-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("config.toml"),
+        "default_model = { provider = \"offline\", model = \"offline-model\" }\n\n\
+         [[providers]]\nname = \"offline\"\nvendor = \"openai\"\n\
+         api_key_env = \"HORIZON_TEST_UNSET_KEY\"\nbase_url = \"http://127.0.0.1:9/v1\"\n",
+    )
+    .unwrap();
+    // The agent reads its places from the environment it inherits; this
+    // test is the only one in its process.
+    unsafe {
+        std::env::set_var("HORIZON_CONFIG", dir.join("config.toml"));
+        std::env::set_var("HORIZON_AGENT_SESSIONS_DIR", dir.join("sessions"));
+        std::env::set_var("HORIZON_AGENT_STATE_DB", dir.join("state.duckdb"));
+        std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        std::env::set_var("HORIZON_LOGD_SOCKET", dir.join("logd.sock"));
+        std::env::set_var("HORIZON_AGENT_TEST_NO_CHECKPOINTS", "1");
+        std::env::remove_var("HORIZON_TEST_UNSET_KEY");
+    }
+    let opened = open_with(Opening {
+        extensions: vec![fixture(), agent_extension()],
+        agent_program: Some(Arc::new(horizon::agent_program::AgentProgram {
+            program,
+            args: Vec::new(),
+            mcp_servers: Vec::new(),
+            control_socket: None,
+            log: Some(dir.join("agent.log")),
+        })),
+        ..Opening::default()
+    });
+    let answer = opened.ask(
+        "new",
+        serde_json::json!({
+            "plugin": "fixture", "arguments": ["agent"], "directory": "/", "activate": true,
+        }),
+    );
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.until("the agent's answer", || {
+        let text = opened.text();
+        text.contains("heard ") && !text.contains("heard 0") || text.contains("refused")
+    });
+    let text = opened.text();
+    assert!(!text.contains("refused"), "{text}");
+    let id = text
+        .split("session ")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+        .unwrap();
+    let session = SessionId::from_uuid(uuid::Uuid::parse_str(id).unwrap());
+
+    // The workspace keeps it: what the session list shows is the agent
+    // extension's.
+    opened
+        .shell
+        .model
+        .update(|model| model.register_detached_session(SessionKind::Agent, session));
+    opened.shell.keep_hosted("agent", session);
+    opened.until("the session's title", || {
+        opened.model(|model| {
+            (model.session_summaries().into_iter())
+                .any(|summary| summary.id == session && summary.title == "hello")
+        })
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}

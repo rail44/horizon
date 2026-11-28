@@ -2798,6 +2798,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "horizon-agent-plugin"
+version = "0.1.0"
+dependencies = [
+ "agent-client-protocol-schema",
+ "horizon-session-model",
+ "horizon-ui",
+ "serde",
+ "serde_json",
+ "wit-bindgen 0.63.0",
+]
+
+[[package]]
 name = "horizon-agent-probe"
 version = "0.1.0"
 dependencies = [

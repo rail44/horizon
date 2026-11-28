@@ -14,7 +14,8 @@ mod views;
         "modal",
         "workspace",
         "agent-program",
-        "horizon-ext:fixture-provider/counter"
+        "horizon-ext:fixture-provider/counter",
+        "horizon-ext:agent/sessions"
     ]
 )]
 mod fixture {
