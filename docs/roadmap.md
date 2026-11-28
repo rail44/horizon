@@ -800,6 +800,16 @@ every other view still needs its outside-world access made replaceable and
 its module built for wasm. Open ends: a paint widget, text fields, the
 clipboard and the page's selection do not cross.
 
+Tests are moved from example tests to one place per fact of the
+specification: a Quint model replayed by quint-connect for state
+transitions, property tests for pure functions with an invariant, and
+shared harness for the scenario tests of views and processes, with
+cargo-mutants checking that a replacement detects what the deleted
+tests did. Tried first on `horizon-workspace`; not started. Open: the
+property-test library (ephyra or proptest, chosen by writing one target
+with both), whether `quint` and cargo-mutants join the gate. See
+[the testing approach design](testing-approach-design.md).
+
 ### Deferred: session-attention surface and non-interrupting sends
 
 Recorded on owner request 2026-08-05; to be designed together with the

@@ -1,0 +1,175 @@
+# Testing Approach Design
+
+Scope: how Horizon's tests are written so that the suite stays readable
+and a change of the specification is a change in few places. It covers
+what kind of test each shape of code gets, how existing tests are
+replaced by those, and the first crate it is tried on. The tools'
+facts below were read from their own documentation on 2026-11-28.
+
+## 0. Where the suite is
+
+About 2,170 `#[test]`/`#[tokio::test]` functions (1,957 under
+`crates/`, 212 in the root package, none in `plugins/`), counted by
+grep on 2026-11-28. Nearly all are example tests: one starting state,
+one operation, the expected result. The workspace has no
+property-based, snapshot, coverage or mutation tooling.
+
+An example test writes a fact of the specification together with one
+starting state. A fact that holds from many starting states — closing
+a pane detaches its session, say — is written again in every test that
+starts somewhere else. Two costs follow from that one shape:
+
+- what the suite checks can only be learned by reading all of it
+  (`crates/horizon-workspace` alone has 203 tests);
+- a changed fact is edited in every test that wrote it, and a test
+  nobody edited keeps checking the old one.
+
+## 1. One fact, one place
+
+A fact of the specification is written in one place of the test code.
+Which place depends on the shape of the code under test (§2); what
+varies across starting states and inputs is generated rather than
+listed. A change of the specification is then an edit of that place,
+and the place itself says what is checked.
+
+## 2. By the shape of the code under test
+
+### 2.1 State transitions: a Quint model, replayed by quint-connect
+
+Code that is a state and the operations on it is specified once as a
+Quint model; `quint-connect` (crates.io `quint-connect`, 0.1.2,
+Apache-2.0) generates traces from the model and replays them against
+the Rust code, comparing the states after every step.
+
+- `#[quint_run(spec = "…")]` simulates the model (`max_samples`
+  traces, 100 by default; `max_steps`; `seed`), and
+  `#[quint_test(spec, test)]` replays the runs of one Quint test. Each
+  annotates a function returning a `Driver`.
+- The `Driver` maps each Quint action to the Rust operation
+  (`switch!`, with the action's nondeterministic picks as arguments),
+  and `State::from_driver` reads the Rust state into a type deserialized
+  from the trace (serde over ITF); `Config::state` narrows the compared
+  state to a path in the model.
+- A failure prints the seed that reproduces it (`QUINT_SEED=…`).
+- It needs the `quint` CLI on `PATH` (an npm package). Whether async
+  code is supported is not documented.
+
+The model is the readable statement of what the crate guarantees, in a
+language apart from the implementation's types. A fact that changes is
+an action or an invariant of the model; the `Driver` changes only when
+an operation's Rust signature does.
+
+Candidates, in order:
+
+1. `crates/horizon-workspace`: `Workspace` — tab groups, the pane tree,
+   sessions and attachments, focus, the workspace-mode cursor; the
+   operations of `operations.rs`, `reorder.rs`, `mode.rs`, `layout.rs`.
+   `persistence/validation.rs`'s `validate()` already checks the
+   invariants a model would state, and `commands.rs`'s
+   `command_enabled` is a predicate over the same state.
+2. `crates/horizon-session-model`: `AgentModel::apply(AgentEvent)`.
+3. `crates/horizon-agent-host`: `hub/mapping.rs`'s `Mapper::map`.
+4. `crates/horizon-board`: `model.rs`'s `fold`.
+5. `crates/horizon-terminal-core`: `session_loop.rs`'s `Stream`, once
+   its clock is passed in (it calls `Instant::now()` itself).
+
+### 2.2 Pure functions with an invariant: property tests
+
+A function whose specification is an invariant over its inputs
+(`horizon-board`'s `rank::between`, `horizon-terminal-core`'s
+`OscNotificationScanner`, whose output must not depend on how its input
+is chunked, the glyph geometry of `horizon-shell-runtime`'s
+`terminal_glyphs.rs`) is tested by the invariant over generated inputs,
+not by a list of examples.
+
+The library is chosen by writing the same small target with ephyra and
+with proptest and comparing them (§4). What each offers:
+
+| | ephyra | proptest (+ proptest-state-machine) |
+|---|---|---|
+| Version | 0.0.1 (2026-10-29), "experimental", API not frozen | 1.12.0 / 0.9.0 (2026-10-10), passive maintenance |
+| Generators | `Fn(&mut Source) -> T`, `derive(Arbitrary)` | `Strategy` combinators |
+| Failures kept | `.ephyra/regressions/*.jsonl` | `proptest-regressions/` (seeds) |
+| Coverage | with `-C instrument-coverage` and `RUST_TEST_THREADS=1`: which functions a property reached, never reached or partly covered; generators steered to unreached code; on a failure, functions ranked as suspects | none |
+| State machines | inputs as step traces (`Trace`), no state-machine API | reference model and system under test, invariants after every transition, shrinking by deleting transitions |
+| Under nextest | not documented | not documented |
+
+ephyra's per-property coverage is what a replacement needs to show
+(§3): that the property reaches the code the deleted examples reached.
+Its costs are an instrumented, single-threaded build and an unsettled
+API.
+
+### 2.3 Views and processes: scenarios over shared harness
+
+The root package's tests that build a view or the shell into a
+document, and the tests over real daemons, stay scenario tests. Two
+things keep a change of them in one place:
+
+- they drive the shell through its commands and the document's own
+  input events, not through the views' internals;
+- their harness lives once in `tests/support/`. Today each file has its
+  own: 14 copies of the `until` poll loop, 12 `struct Opened`, 4
+  `text_of`, 2 `Scratch`, 2 `Woken`.
+
+## 3. Replacing tests: cargo-mutants as the check
+
+An example test is deleted once what replaces it detects at least what
+it detected. cargo-mutants measures that: it replaces function bodies
+and other code with plausible wrong values and reports each replacement
+no test caught (`missed.txt` in `mutants.out/`).
+
+For a crate being moved to §2's tests:
+
+1. run `cargo mutants -p <crate> --test-tool nextest` and keep
+   `missed.txt`;
+2. add the model or properties;
+3. delete the example tests they cover;
+4. run it again: the missed set must not grow. A mutant that is new to
+   it shows a fact the deleted tests checked and the replacement does
+   not.
+
+Facts that bear on it:
+
+- by default a mutant runs only the tests of the package it is in
+  (`--test-package`, `--test-workspace` widen it), so a crate also
+  exercised by the root package's tests needs them named;
+- it stops at the first failing test and does not record which test
+  caught a mutant. Arguments after `--` (or `--cargo-test-arg`) reach
+  nextest, so `--no-fail-fast` and reading the logs would give a
+  test-by-mutant table; this is not a documented feature and is untried;
+- `#[mutants::skip]` and `exclude_re` in `.cargo/mutants.toml` leave
+  code out; `--in-diff` limits a run to a diff's lines;
+- the machine has 27.0.0; the latest release is 27.1.0 (2026-06-02).
+
+## 4. First crate: `horizon-workspace`
+
+The approach is tried on `crates/horizon-workspace` before it is used
+anywhere else, measured before and after:
+
+- the number of tests and lines of test code;
+- the missed mutants (§3);
+- for one change of the specification, chosen before starting, the
+  number of places edited.
+
+Steps:
+
+1. Baseline: the three measures on the crate as it is.
+2. The property-test comparison of §2.2 on one small pure target, with
+   both libraries; the choice is made from it.
+3. A Quint model of `Workspace` and its `Driver`, starting from the
+   operations behind the `close_*`, `terminate_session_*` and
+   `activate_*` tests of `src/tests.rs`.
+4. Replacement of the example tests the model covers, by §3.
+5. The measures again, and the specification change of step 1 made on
+   the new tests.
+
+## 5. Open
+
+- Whether the `quint` CLI (and with it Node) becomes a requirement of
+  the gate's machine, or quint-connect's tests are left out of the gate
+  when it is missing.
+- Whether cargo-mutants runs in the gate (scoped by `--in-diff`) or by
+  hand, as `scripts/refactor-audit` does.
+- The property-test library (§2.2, step 2 of §4).
+- How long `quint run` takes per test under nextest, which runs each
+  test in its own process.
