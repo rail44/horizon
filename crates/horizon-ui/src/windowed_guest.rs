@@ -4,10 +4,10 @@
 //! (`windowed.rs` beside this, whose doc says how it works).
 //!
 //! What differs is where the reads and the writes are: an element's top is
-//! where it is in the box's content (its place on the page, less the box's,
-//! plus how far the box is scrolled), and the blanks' heights are signals
-//! that the work after a layout writes and the page's effects carry out
-//! before it is laid out again.
+//! where it is in the box's content (its place on the page, as laid out,
+//! less the box's), a scroll asked for is the page's after the work, and
+//! the blanks' heights are signals that the work after a layout writes and
+//! the page's effects carry out before it is laid out again.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -53,11 +53,10 @@ impl<K: Eq + Hash + Clone> State<K> {
     }
 }
 
-/// Where `element`'s top is in `scroller`'s content.
+/// Where `element`'s top is in `scroller`'s content. (A box's place on
+/// the page is where it is laid out, however far its box is scrolled.)
 fn top_in(page: &Page, scroller: El, element: El) -> Option<f64> {
-    let (box_top, element_top) = (page.bounds(scroller)?.y, page.bounds(element)?.y);
-    let (at, _) = page.scrolled(scroller)?;
-    Some(element_top - box_top + at)
+    Some(page.bounds(element)?.y - page.bounds(scroller)?.y)
 }
 
 /// Fills `scroller` with the list `items`, told apart by `key` and built by
@@ -175,9 +174,13 @@ pub fn windowed<T, K>(
             return;
         }
 
+        // (A scroll asked for here is the page's after this work: what is
+        // built is chosen for where it goes.)
+        let mut going = None;
         if state.following {
             if (end_of_scroll - at).abs() > 0.5 {
                 scroller.scroll_to(0., end_of_scroll);
+                going = Some(end_of_scroll);
             }
         } else if !scrolled_by_hand {
             let moved = state.anchor.as_ref().and_then(|(key, was)| {
@@ -186,9 +189,10 @@ pub fn windowed<T, K>(
             });
             if let Some(moved) = moved.filter(|moved| moved.abs() > 0.5) {
                 scroller.scroll_by(0., moved);
+                going = Some(at + moved);
             }
         }
-        at = page.scrolled(scroller).map_or(at, |(at, _)| at);
+        at = going.unwrap_or(at);
         state.seen = (at, end_of_scroll);
         state.anchor = (state.order[start..end].iter()).find_map(|key| {
             let node = *state.nodes.get(key)?;

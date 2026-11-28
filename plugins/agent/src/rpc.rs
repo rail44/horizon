@@ -14,6 +14,19 @@ use serde_json::{Value, json};
 
 use crate::wait::Slot;
 
+/// Comes back the second time it is polled, the task woken in between.
+async fn yield_once() {
+    let mut yielded = false;
+    std::future::poll_fn(|context| match std::mem::replace(&mut yielded, true) {
+        true => std::task::Poll::Ready(()),
+        false => {
+            context.waker().wake_by_ref();
+            std::task::Poll::Pending
+        }
+    })
+    .await
+}
+
 /// What the agent sent that is not an answer.
 pub enum Incoming {
     Notification {
@@ -133,6 +146,9 @@ impl Connection {
                                 .to_string()),
                             None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
                         });
+                        // Whoever waited goes first: a new session is held
+                        // before what the agent tells of it next is read.
+                        yield_once().await;
                     }
                 }
                 (None, None) => {}

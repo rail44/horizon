@@ -29,6 +29,9 @@ thread_local! {
     static AGENT: Agent = Agent::default();
 }
 
+/// The most updates kept for a session before it is held here.
+const EARLY: usize = 4096;
+
 #[derive(Default)]
 struct Agent {
     /// Oldest first; the last takes new sessions.
@@ -137,10 +140,13 @@ fn heard(generation: &Rc<Generation>, incoming: Incoming) {
                 Some(session) => session.update(notification.update),
                 None => AGENT.with(|agent| {
                     let mut early = agent.early.borrow_mut();
+                    // (Bounded: a session never held here, such as a
+                    // subagent's, keeps only its last ones.)
                     let kept = early.entry(id).or_default();
-                    if kept.len() < 256 {
-                        kept.push(notification.update);
+                    if kept.len() >= EARLY {
+                        kept.remove(0);
                     }
+                    kept.push(notification.update);
                 }),
             }
         }

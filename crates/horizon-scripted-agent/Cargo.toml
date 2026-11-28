@@ -1,0 +1,17 @@
+# An ACP agent that answers as a script says, for the shell's tests of the
+# agent extension and its view (`tests/agent_view.rs`): no model, no tools,
+# what it sends known in advance. See `src/main.rs`.
+[package]
+name = "horizon-scripted-agent"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+agent-client-protocol-schema = { version = "=1.22.0", default-features = false, features = ["unstable_protocol_v2", "unstable_session_fork", "unstable_session_cursors", "unstable_session_options"] }
+serde = "1.0"
+serde_json = "1.0"
+uuid = { version = "1.18", features = ["v4"] }
+
+[lints]
+workspace = true

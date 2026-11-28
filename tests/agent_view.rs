@@ -1,0 +1,414 @@
+//! The agent's view, the agent extension's pane (`plugins/agent`), over a
+//! scripted agent (`crates/horizon-scripted-agent`), driven as an owner
+//! drives it: what the session sends shown and followed, a long history
+//! built only near what is in view, the composer, an approval answered from
+//! the view, the model picker over the workspace.
+//!
+//! The components and the scripted agent are built before these run
+//! (`scripts/gate.sh`): `scripts/extensions.sh build` and
+//! `cargo build --workspace`.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use horizon::workspace::{Opening, Shell, Spawn, css, view};
+use horizon_control::contract::{EnvelopeBody, Invoke};
+use horizon_control::host::executor::ControlRequest;
+use horizon_terminal_core::TerminalSize;
+use horizon_ui::App;
+use horizon_ui::blitz_dom::NodeId;
+use horizon_ui::blitz_traits::events::{
+    BlitzImeEvent, BlitzKeyEvent, BlitzWheelDelta, BlitzWheelEvent, KeyState, PointerCoords,
+    UiEvent,
+};
+use horizon_ui::reactive_graph::traits::WithUntracked;
+use horizon_ui::testing::{click_at, move_to};
+use horizon_workspace::Workspace;
+use keyboard_types::{Code, Key, Modifiers, NamedKey};
+
+mod support;
+
+struct Opened {
+    app: App,
+    shell: Shell,
+    session: String,
+}
+
+/// A shell with the extensions it comes with, its agent the scripted one
+/// with `history` turns before it is asked anything, and an agent session
+/// in front.
+fn open(history: usize) -> Opened {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let program = root.join("target/debug/horizon-scripted-agent");
+    assert!(
+        program.is_file(),
+        "no {}: run `cargo build --workspace` first",
+        program.display()
+    );
+    // The agent reads the script from the environment it inherits; this
+    // test is the only one in its process.
+    unsafe { std::env::set_var("HORIZON_SCRIPTED_HISTORY", history.to_string()) };
+    let extensions = horizon::extension::own_in(&root.join("target/debug"));
+    let mut shell = None;
+    let app = App::new(900, 700, "Test", css(), || {
+        let spawn: Spawn = Box::new(|_| support::shell("sh", TerminalSize::new(80, 24)));
+        let (root, built) = view(
+            spawn,
+            Opening {
+                extensions,
+                agent_program: Some(Arc::new(horizon::agent_program::AgentProgram {
+                    program,
+                    args: Vec::new(),
+                    mcp_servers: Vec::new(),
+                    control_socket: None,
+                    log: None,
+                })),
+                ..Opening::default()
+            },
+        );
+        shell = Some(built);
+        root
+    });
+    app.resolve();
+    let mut opened = Opened {
+        app,
+        shell: shell.unwrap(),
+        session: String::new(),
+    };
+    opened.until("the extensions", || opened.shell.extensions_read());
+    let answer = opened.answered(
+        "new",
+        serde_json::json!({ "plugin": "agent", "directory": "/tmp", "activate": true }),
+    );
+    let EnvelopeBody::Ok {
+        session_id: Some(session),
+    } = answer
+    else {
+        panic!("{answer:?}");
+    };
+    opened.session = session;
+    if history > 0 {
+        opened.until("the history", || {
+            opened.text().contains(&format!("answer {history}"))
+        });
+    } else {
+        opened.until("the view", || !opened.all("composer").is_empty());
+    }
+    opened
+}
+
+impl Opened {
+    fn until(&self, what: &str, met: impl Fn() -> bool) {
+        let started = Instant::now();
+        while !met() {
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "no {what} in:\n{}",
+                self.text()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+            self.app.run_effects();
+            self.app.resolve();
+        }
+    }
+
+    /// Lets what came take effect, for a while.
+    fn settle(&self) {
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(5));
+            self.app.run_effects();
+            self.app.resolve();
+        }
+    }
+
+    fn text(&self) -> String {
+        horizon_ui::testing::text(&self.app)
+    }
+
+    /// The elements of a class in the cursor's pane, in document order.
+    fn all(&self, class: &str) -> Vec<NodeId> {
+        let pane = (self.shell.model.with_untracked(Workspace::cursor_pane_id))
+            .and_then(|pane| self.shell.pane_element(pane))
+            .expect("the cursor's pane, drawn");
+        horizon_ui::testing::find(&self.app, pane, class)
+    }
+
+    fn answered(&self, command: &str, args: serde_json::Value) -> EnvelopeBody {
+        let (answer, answers) = std::sync::mpsc::channel();
+        let request = ControlRequest::Invoke(Invoke {
+            command: command.to_string(),
+            args,
+        });
+        (self.shell).control_answering(&request, move |body| _ = answer.send(body));
+        let body = std::cell::RefCell::new(None);
+        self.until(command, || {
+            let mut body = body.borrow_mut();
+            if body.is_none() {
+                *body = answers.try_recv().ok();
+            }
+            body.is_some()
+        });
+        body.into_inner().expect("an answer")
+    }
+
+    /// What the CLI's `send` does: the agent extension's command.
+    fn send(&self, text: &str) {
+        let answer = self.shell.control(&ControlRequest::Invoke(Invoke {
+            command: "plugin-command".to_string(),
+            args: serde_json::json!({
+                "extension": "agent", "name": "send",
+                "arguments": [format!("\"{}\"", self.session), format!("\"{text}\"")],
+            }),
+        }));
+        std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    }
+
+    /// Top and bottom of a node's box on the page.
+    fn span(&self, node: NodeId) -> (f64, f64) {
+        let document = self.app.document();
+        let document = document.borrow();
+        let bounds = document.get_client_bounding_rect(node).expect("a box");
+        (bounds.y, bounds.y + bounds.height)
+    }
+
+    fn click(&self, node: NodeId) {
+        let (x, y) = {
+            let document = self.app.document();
+            let document = document.borrow();
+            let bounds = document.get_client_bounding_rect(node).expect("a box");
+            (bounds.x + bounds.width / 2., bounds.y + bounds.height / 2.)
+        };
+        click_at(&self.app, x as f32, y as f32);
+        self.app.resolve();
+    }
+
+    fn wheel(&self, down: f64) {
+        let coords = PointerCoords {
+            page_x: 400.,
+            page_y: 300.,
+            screen_x: 400.,
+            screen_y: 300.,
+            client_x: 400.,
+            client_y: 300.,
+        };
+        move_to(&self.app, 400., 300.);
+        self.app.dispatch(UiEvent::Wheel(BlitzWheelEvent {
+            delta: BlitzWheelDelta::Pixels(0., -down),
+            phase: Default::default(),
+            source: Default::default(),
+            coords,
+            buttons: Default::default(),
+            mods: Default::default(),
+            element: Default::default(),
+        }));
+        self.app.resolve();
+        self.settle();
+    }
+
+    fn press(&self, key: NamedKey, code: Code, shift: bool) {
+        let mut modifiers = Modifiers::default();
+        if shift {
+            modifiers |= Modifiers::SHIFT;
+        }
+        self.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
+            key: Key::Named(key),
+            code,
+            modifiers,
+            location: keyboard_types::Location::Standard,
+            is_auto_repeating: false,
+            is_composing: false,
+            state: KeyState::Pressed,
+            text: None,
+        }));
+        self.app.resolve();
+    }
+
+    /// Text as an input method commits it into the focused field.
+    fn commit(&self, text: &str) {
+        self.app
+            .dispatch(UiEvent::Ime(BlitzImeEvent::Commit(text.to_string())));
+        self.app.resolve();
+    }
+
+    fn field(&self) -> NodeId {
+        self.all("field")[0]
+    }
+
+    fn field_height(&self) -> f32 {
+        let document = self.app.document();
+        let document = document.borrow();
+        let node = document.get_node(self.field()).unwrap();
+        node.final_layout().size.height
+    }
+
+    /// Where the column ends: where the composer starts, less its padding.
+    fn column_bottom(&self) -> f64 {
+        self.span(self.all("composer")[0]).0 - 30.
+    }
+
+    fn last_bottom(&self) -> f64 {
+        self.span(*self.all("unit").last().unwrap()).1
+    }
+}
+
+#[test]
+fn a_history_opens_at_its_end_and_follows_what_streams_in() {
+    let opened = open(30);
+    opened.settle();
+    // Of the 60 units, the ones near the end are elements.
+    let units = opened.all("unit");
+    assert!((4..30).contains(&units.len()), "{}", units.len());
+    let column_bottom = opened.column_bottom();
+    let at_end = |bottom: f64| bottom <= column_bottom + 1. && bottom > column_bottom - 40.;
+    assert!(
+        at_end(opened.last_bottom()),
+        "{} {column_bottom}",
+        opened.last_bottom()
+    );
+
+    opened.send("stream 40");
+    opened.until("what streamed", || opened.text().contains("part 40"));
+    opened.settle();
+    assert!(
+        at_end(opened.last_bottom()),
+        "{} {column_bottom}",
+        opened.last_bottom()
+    );
+    // The units first built are no longer all elements: the turn grew
+    // past what is kept built above the view.
+    let after = opened.all("unit");
+    assert!(!units.contains(after.last().unwrap()));
+}
+
+#[test]
+fn a_scroll_away_from_the_end_stops_the_following_and_back_resumes_it() {
+    let opened = open(30);
+    opened.settle();
+    let column_bottom = opened.column_bottom();
+    let at_end = |bottom: f64| (bottom - column_bottom).abs() <= 1.;
+    assert!(
+        at_end(opened.last_bottom()),
+        "{} {column_bottom}",
+        opened.last_bottom()
+    );
+
+    opened.wheel(-300.);
+    let away = opened.last_bottom();
+    assert!(
+        (away - column_bottom - 300.).abs() <= 1.,
+        "{away} {column_bottom}"
+    );
+    // What is in view stays where it is while the turn below it grows.
+    let in_view = opened.all("unit")[0];
+    let place = opened.span(in_view);
+    opened.send("stream 3");
+    opened.until("what streamed", || opened.text().contains("part 3"));
+    opened.settle();
+    assert_eq!(opened.all("unit")[0], in_view);
+    assert_eq!(opened.span(in_view), place);
+    assert!(opened.last_bottom() > away);
+
+    opened.wheel(100_000.);
+    assert!(at_end(opened.last_bottom()), "{}", opened.last_bottom());
+    opened.send("stream 2");
+    opened.until("what streamed", || {
+        opened.text().matches("part 2").count() >= 2
+    });
+    opened.settle();
+    assert!(at_end(opened.last_bottom()), "{}", opened.last_bottom());
+}
+
+#[test]
+fn a_long_history_is_scrolled_through_with_few_units_built() {
+    let opened = open(200);
+    opened.settle();
+    let built = opened.all("unit").len();
+    assert!((4..40).contains(&built), "{built} of 400 built");
+    // A scroll to the top builds the first units, and still few.
+    for _ in 0..40 {
+        opened.wheel(-100_000.);
+        if opened.text().contains("question 1 ") || opened.text().contains("question 1\n") {
+            break;
+        }
+    }
+    opened.until("the first question", || {
+        opened.all("unit").first().is_some_and(|&first| {
+            let document = opened.app.document();
+            let document = document.borrow();
+            document.get_node(first).unwrap().text_content() == "question 1"
+        })
+    });
+    assert!(
+        opened.all("unit").len() < 40,
+        "{}",
+        opened.all("unit").len()
+    );
+}
+
+#[test]
+fn the_composer_sends_on_enter_and_grows_with_its_lines() {
+    let opened = open(1);
+    opened.click(opened.field());
+    let one_row = opened.field_height();
+    opened.commit("日本語の");
+    opened.commit("依頼");
+    // Shift+Enter is the field's own: a new line, and a taller field.
+    opened.press(NamedKey::Enter, Code::Enter, true);
+    opened.commit("二行目");
+    opened.settle();
+    assert!(
+        opened.field_height() > one_row,
+        "{} {one_row}",
+        opened.field_height()
+    );
+    assert!(!opened.text().contains("answer to:"));
+
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the answer", || {
+        opened.text().contains("answer to: 日本語の依頼")
+    });
+    opened.settle();
+    assert_eq!(opened.field_height(), one_row);
+
+    // Nothing typed and nothing pending: Enter asks for nothing.
+    let answers = opened.text().matches("answer to:").count();
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.settle();
+    assert_eq!(opened.text().matches("answer to:").count(), answers);
+}
+
+#[test]
+fn an_approval_is_answered_from_the_view_by_key_or_click() {
+    let opened = open(1);
+    opened.send("ask");
+    opened.until("the approval", || !opened.all("approval").is_empty());
+    let text = opened.text();
+    assert!(text.contains("Write a file"), "{text}");
+
+    // Enter with nothing typed approves, from the field.
+    opened.click(opened.field());
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the agent told", || opened.text().contains("approved"));
+    opened.until("the approval gone", || opened.all("approval").is_empty());
+
+    // A click on its deny denies.
+    opened.send("ask");
+    opened.until("the approval", || !opened.all("deny").is_empty());
+    opened.click(opened.all("deny")[0]);
+    opened.until("the agent told", || opened.text().contains("denied"));
+}
+
+#[test]
+fn the_model_picker_is_over_the_workspace_and_escape_leaves_it() {
+    use horizon::workspace::Modal;
+    let opened = open(1);
+    assert!(opened.shell.execute_plugin("switch-model"));
+    opened.until("the picker", || {
+        matches!(opened.shell.modal(), Some(Modal::Extension(_)))
+            && opened.text().contains("Nothing matches")
+    });
+    opened.settle();
+    opened.press(NamedKey::Escape, Code::Escape, false);
+    opened.until("the picker left", || opened.shell.modal().is_none());
+}

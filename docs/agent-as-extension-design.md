@@ -121,7 +121,7 @@ and the shell's public surface, concerns and code shrink.
 
 ## Open
 
-- The view's tests and benchmarks again, over the extension (a scripted
-  agent's program).
+- The view's benchmarks again, over the extension. (Its tests are
+  `tests/agent_view.rs`, over `crates/horizon-scripted-agent`.)
 - The workspace's session kinds are `terminal` and `agent`; a kind of any
   name, hosted by the extension of that name, is the model's to allow.

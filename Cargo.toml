@@ -5,6 +5,7 @@ members = [
     "crates/horizon-agent-acp",
     "crates/horizon-agent-host",
     "crates/horizon-agent-probe",
+    "crates/horizon-scripted-agent",
     "crates/horizon-daemon-testkit",
     "crates/horizon-shell-runtime",
     "crates/horizon-session-model",

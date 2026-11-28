@@ -1,0 +1,214 @@
+//! `horizon-scripted-agent`: an ACP v2 agent over its standard input and
+//! output that answers as a script says, for the shell's tests of the agent
+//! extension and its view (`tests/agent_view.rs`).
+//!
+//! It has one session at a time. A new one, and one resumed, comes with
+//! `HORIZON_SCRIPTED_HISTORY` turns of history (none when unset). A prompt
+//! is a turn of its own: the agent says `answer to: <prompt>`, except for
+//! - `ask`: it asks to write a file (a `session/request_permission`), and
+//!   says `approved` or `denied` once answered;
+//! - `stream <n>`: it says `part <i>` n times, a message each, 30 ms apart.
+
+use std::io::{BufRead, Write};
+
+use agent_client_protocol_schema::v2;
+use serde_json::{Value, json};
+
+fn send(message: &Value) {
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{message}");
+    let _ = out.flush();
+}
+
+fn value(of: impl serde::Serialize) -> Value {
+    serde_json::to_value(of).expect("ACP's types serialize")
+}
+
+fn respond(id: &Value, result: Value) {
+    send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
+}
+
+fn update(session: &v2::SessionId, update: v2::SessionUpdate) {
+    let notification = v2::UpdateSessionNotification::new(session.clone(), update);
+    send(&json!({ "jsonrpc": "2.0", "method": "session/update", "params": value(notification) }));
+}
+
+fn fresh() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+fn user(session: &v2::SessionId, text: &str) {
+    let message =
+        v2::UserMessage::new(fresh()).content(vec![v2::ContentBlock::from(text.to_string())]);
+    update(session, v2::SessionUpdate::UserMessage(message));
+}
+
+fn agent(session: &v2::SessionId, text: &str) {
+    let message =
+        v2::AgentMessage::new(fresh()).content(vec![v2::ContentBlock::from(text.to_string())]);
+    update(session, v2::SessionUpdate::AgentMessage(message));
+}
+
+fn running(session: &v2::SessionId) {
+    update(
+        session,
+        v2::SessionUpdate::StateUpdate(v2::StateUpdate::Running(v2::RunningStateUpdate::new())),
+    );
+}
+
+fn idle(session: &v2::SessionId) {
+    let idle = v2::IdleStateUpdate::new().stop_reason(v2::StopReason::EndTurn);
+    update(
+        session,
+        v2::SessionUpdate::StateUpdate(v2::StateUpdate::Idle(idle)),
+    );
+}
+
+/// A whole turn: what was asked, and its answer.
+fn turn(session: &v2::SessionId, asked: &str, answer: &str) {
+    user(session, asked);
+    running(session);
+    agent(session, answer);
+    idle(session);
+}
+
+fn history(session: &v2::SessionId) {
+    let turns: usize = (std::env::var("HORIZON_SCRIPTED_HISTORY").ok())
+        .and_then(|turns| turns.parse().ok())
+        .unwrap_or(0);
+    for at in 1..=turns {
+        turn(session, &format!("question {at}"), &format!("answer {at}"));
+    }
+}
+
+/// A turn waiting for its permission's answer: the prompt's request id.
+struct Asking {
+    prompt: Value,
+    permission: u64,
+}
+
+fn main() {
+    let session = v2::SessionId::new(fresh());
+    let mut cwd = String::from("/");
+    let mut asking: Option<Asking> = None;
+    let mut next_request = 1000u64;
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else { break };
+        let Ok(message) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        let id = message.get("id").cloned().unwrap_or(Value::Null);
+        let params = message.get("params").cloned().unwrap_or(Value::Null);
+        let Some(method) = message.get("method").and_then(Value::as_str) else {
+            // The client's answer to a permission request.
+            let Some(waiting) = asking.take_if(|asking| id.as_u64() == Some(asking.permission))
+            else {
+                continue;
+            };
+            let selected = message
+                .pointer("/result/outcome/optionId")
+                .and_then(Value::as_str);
+            agent(
+                &session,
+                match selected {
+                    Some("allow") => "approved",
+                    _ => "denied",
+                },
+            );
+            idle(&session);
+            respond(&waiting.prompt, value(v2::PromptResponse::new(fresh())));
+            continue;
+        };
+        match method {
+            "initialize" => {
+                let capabilities =
+                    v2::AgentCapabilities::new().session(v2::SessionCapabilities::new());
+                let answer = v2::InitializeResponse::new(
+                    agent_client_protocol_schema::ProtocolVersion::V2,
+                    v2::Implementation::new("horizon-scripted-agent", "0"),
+                )
+                .capabilities(capabilities);
+                respond(&id, value(answer));
+            }
+            "session/new" => {
+                if let Some(given) = params.get("cwd").and_then(Value::as_str) {
+                    cwd = given.to_string();
+                }
+                respond(&id, value(v2::NewSessionResponse::new(session.clone())));
+                history(&session);
+            }
+            "session/list" => {
+                let info = v2::SessionInfo::new(session.clone(), std::path::PathBuf::from(&cwd));
+                respond(&id, value(v2::ListSessionsResponse::new(vec![info])));
+            }
+            "session/resume" => {
+                history(&session);
+                respond(&id, json!({}));
+            }
+            "session/prompt" => {
+                let text = (params.pointer("/prompt/0/text").and_then(Value::as_str))
+                    .unwrap_or_default()
+                    .to_string();
+                if text == "ask" {
+                    user(&session, &text);
+                    running(&session);
+                    let call = v2::ToolCallUpdate::new(format!("call-{next_request}"))
+                        .title("Write a file".to_string());
+                    update(&session, v2::SessionUpdate::ToolCallUpdate(call.clone()));
+                    let subject = v2::RequestPermissionSubject::ToolCall(Box::new(
+                        v2::ToolCallPermissionSubject::new(call),
+                    ));
+                    let mut request = v2::RequestPermissionRequest::new(
+                        session.clone(),
+                        "Write a file",
+                        vec![
+                            v2::PermissionOption::new(
+                                "allow",
+                                "Allow",
+                                v2::PermissionOptionKind::AllowOnce,
+                            ),
+                            v2::PermissionOption::new(
+                                "reject",
+                                "Reject",
+                                v2::PermissionOptionKind::RejectOnce,
+                            ),
+                        ],
+                    );
+                    request.subject = Some(subject);
+                    send(&json!({
+                        "jsonrpc": "2.0", "id": next_request,
+                        "method": "session/request_permission", "params": value(request),
+                    }));
+                    asking = Some(Asking {
+                        prompt: id,
+                        permission: next_request,
+                    });
+                    next_request += 1;
+                    continue;
+                }
+                if let Some(count) = text
+                    .strip_prefix("stream ")
+                    .and_then(|count| count.parse::<usize>().ok())
+                {
+                    user(&session, &text);
+                    running(&session);
+                    for part in 1..=count {
+                        agent(&session, &format!("part {part}"));
+                        std::thread::sleep(std::time::Duration::from_millis(30));
+                    }
+                    idle(&session);
+                } else {
+                    turn(&session, &text, &format!("answer to: {text}"));
+                }
+                respond(&id, value(v2::PromptResponse::new(fresh())));
+            }
+            "session/cancel" => {}
+            "session/close" | "session/set_config_option" => respond(&id, json!({})),
+            _ if !id.is_null() => send(&json!({
+                "jsonrpc": "2.0", "id": id,
+                "error": { "code": -32601, "message": format!("no `{method}` here") },
+            })),
+            _ => {}
+        }
+    }
+}
