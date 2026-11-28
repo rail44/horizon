@@ -147,8 +147,8 @@ mod agent {
             self.session.0.changes.past(self.read.get()).await;
         }
 
-        fn terminate(&self) {
-            self.session.0.terminate();
+        async fn terminate(&self) {
+            self.session.0.terminate().await;
         }
     }
 

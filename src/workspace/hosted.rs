@@ -178,11 +178,21 @@ impl Shell {
             shell.kept().resuming.borrow_mut().remove(&session);
             let held = match held_of(answer) {
                 Ok(held) => held,
+                // Out of reach, as the session list says, until a pane of
+                // it is made.
                 Err(error) => {
                     eprintln!(
                         "horizon: the session {} of `{extension}`: {error}",
                         session.as_uuid()
                     );
+                    shell.kept().unreachable.borrow_mut().insert(session);
+                    let now_ms = (std::time::SystemTime::now())
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |since| since.as_millis() as u64);
+                    let doing = Some(Doing::Agent(AgentStatus::Unavailable));
+                    shell.model.update(|model| {
+                        model.set_session_activity(session, doing, Some(error), now_ms);
+                    });
                     return;
                 }
             };
@@ -408,6 +418,7 @@ impl Shell {
     ) -> Option<(El, plugins::Shown)> {
         let kept = self.kept();
         plugins::extension(AGENTS)?;
+        kept.agent_program.as_ref()?;
         if let Some(start) = begins {
             // It works where the session it was made from is.
             let directory = start.directory.or_else(|| {
@@ -432,7 +443,9 @@ impl Shell {
         if kept.unnamed.borrow().contains_key(&session) {
             return None;
         }
-        if !self.keeps_hosted(session) {
+        // (One out of reach is tried again: a pane of it was asked for.)
+        kept.unreachable.borrow_mut().remove(&session);
+        if !self.keeps_hosted(session) && !kept.resuming.borrow().contains(&session) {
             self.keep_hosted(AGENTS, session);
         }
         let shown = PluginPane {
@@ -455,7 +468,11 @@ impl Shell {
         for session in gone {
             self.terminate_hosted(session);
         }
-        if !self.extensions_read() || plugins::extension(AGENTS).is_none() {
+        // (With no agent's program, there are no agent sessions to host.)
+        if !self.extensions_read()
+            || plugins::extension(AGENTS).is_none()
+            || kept.agent_program.is_none()
+        {
             return;
         }
         let agents: Vec<SessionId> = self.model.with_untracked(|model| {
@@ -467,7 +484,8 @@ impl Shell {
         for session in agents {
             let waiting = kept.unnamed.borrow().contains_key(&session)
                 || kept.starting.borrow().contains_key(&session)
-                || kept.resuming.borrow().contains(&session);
+                || kept.resuming.borrow().contains(&session)
+                || kept.unreachable.borrow().contains(&session);
             if !waiting && !self.keeps_hosted(session) {
                 self.keep_hosted(AGENTS, session);
             }

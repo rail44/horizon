@@ -829,7 +829,10 @@ impl self::horizon::ui::agent_program::Host for State {
     fn start(
         &mut self,
     ) -> wasmtime::Result<Result<Resource<crate::agent_program::AgentProcess>, String>> {
-        let program = self.agent_program("start")?.clone();
+        self.may("agent-program", "start")?;
+        let Some(program) = self.agent_program.clone() else {
+            return Ok(Err("the agent's program is not given here".to_string()));
+        };
         match program.start() {
             Ok(process) => Ok(Ok(self.table.push(process)?)),
             Err(error) => Ok(Err(error)),

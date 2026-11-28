@@ -467,8 +467,8 @@ interface hosted-sessions {
         summary: func() -> summary;
         /// Comes back once the summary has changed since it was last read.
         changed: async func();
-        /// Ends the session.
-        terminate: func();
+        /// Ends the session, and comes back once it has ended.
+        terminate: async func();
     }
 
     /// How a new session is to start.

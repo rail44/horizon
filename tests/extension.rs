@@ -1478,6 +1478,28 @@ fn a_new_agent_session_is_the_agent_extensions() {
     );
     std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
     opened.until("let go of", || !opened.shell.keeps_hosted(session));
+    // The agent has ended it before its process went.
+    let log = dir.join("sessions").join(format!("{named}.jsonl"));
+    opened.until("the session ended", || {
+        std::fs::read_to_string(&log).is_ok_and(|text| text.contains("\"Terminated\""))
+    });
+
+    // A session the agent has not is out of reach, and not asked for again.
+    use horizon_ui::reactive_graph::traits::Update;
+    use horizon_workspace::types::{AgentStatus, Doing};
+    let gone = horizon_workspace::SessionId::new();
+    opened.shell.model.update(|model| {
+        model.register_detached_session(horizon_workspace::SessionKind::Agent, gone)
+    });
+    opened
+        .shell
+        .execute(horizon_workspace::commands::CommandId::NewTab);
+    opened.until("out of reach", || {
+        opened.model(|model| {
+            (model.session_activity(gone))
+                .is_some_and(|activity| activity.doing == Doing::Agent(AgentStatus::Unavailable))
+        })
+    });
     let _ = std::fs::remove_dir_all(&dir);
 }
 

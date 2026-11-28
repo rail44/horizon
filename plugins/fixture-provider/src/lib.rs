@@ -111,7 +111,7 @@ mod fixture_provider {
             .await
         }
 
-        fn terminate(&self) {
+        async fn terminate(&self) {
             TERMINATED.with_borrow_mut(|terminated| terminated.push(self.0.clone()));
         }
     }

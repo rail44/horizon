@@ -534,19 +534,17 @@ impl Session {
             .map(drop)
     }
 
-    /// Ends the session (ACP's `session/close`).
-    pub fn terminate(self: &Rc<Self>) {
-        let session = self.clone();
-        horizon_ui::guest::spawn(async move {
-            let request = v2::CloseSessionRequest::new(v2::SessionId::new(session.id.clone()));
-            let closed = (session.generation.connection)
-                .request::<Value>(AGENT_METHOD_NAMES.session_close, &request)
-                .await;
-            match closed {
-                Ok(_) => session.ended(),
-                Err(error) => session.notice(format!("close failed: {error}")),
-            }
-        });
+    /// Ends the session (ACP's `session/close`), and comes back once the
+    /// agent has answered.
+    pub async fn terminate(&self) {
+        let request = v2::CloseSessionRequest::new(v2::SessionId::new(self.id.clone()));
+        let closed = (self.generation.connection)
+            .request::<Value>(AGENT_METHOD_NAMES.session_close, &request)
+            .await;
+        match closed {
+            Ok(_) => self.ended(),
+            Err(error) => self.notice(format!("close failed: {error}")),
+        }
     }
 
     /// The messages after the first `seen`, and how many there are now.

@@ -510,6 +510,9 @@ struct Kept {
     /// The sessions extensions host that are being resumed for the
     /// workspace.
     resuming: RefCell<HashSet<SessionId>>,
+    /// The sessions extensions host that would not resume: not tried again
+    /// until a pane of one is made.
+    unreachable: RefCell<HashSet<SessionId>>,
     /// The sessions extensions host that the workspace keeps.
     hosted: RefCell<HashMap<SessionId, hosted::Hosted>>,
     /// The answers awaited from hosting extensions.
@@ -1233,6 +1236,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
             called: RefCell::default(),
             providing: RefCell::default(),
             resuming: RefCell::default(),
+            unreachable: RefCell::default(),
             hosted: RefCell::default(),
             hosting: RefCell::default(),
             commanded_count: Cell::new(0),
