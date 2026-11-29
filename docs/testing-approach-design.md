@@ -226,6 +226,83 @@ generated bounds with each library, 10,000 cases each.
   (`tests/rank.proptest-regressions`) by proptest and in
   `crates/horizon-board/.ephyra/` by ephyra.
 
+`rank` is small enough that random inputs reach all of it, and the
+generator above was a plain function, so this run could show neither
+ephyra's coverage-guided search nor its shrinking. §4.3 compares them
+again where they can differ.
+
+### 4.3 The comparison on a parser (2026-11-29)
+
+`crates/horizon-terminal-core/src/core/osc_notify/properties.rs` checks
+`OscNotificationScanner` with two contracts, each written once:
+
+- cutting a stream into chunks anywhere changes nothing it gives
+  (bytes for the parser, notifications, OSC 7501 messages, what is left
+  unread), over raw streams of up to 64 bytes: any byte, or bytes drawn
+  from what the sequences are made of (`ESC ] 9 ; 7 4 5 0 1 BEL \ a`);
+- a stream built from pieces whose effect is known (text, CSI, OSC 0,
+  OSC 9 with BEL or ST, OSC 777 `notify`, ConEmu progress), cut
+  anywhere, gives exactly the parser's pieces and the notifications.
+  ephyra's pieces are `#[derive(Arbitrary)]`, so they carry a shrinker.
+
+10,000 inputs each; lines of `osc_notify.rs` before its tests (153 that
+count) reached, by cargo-llvm-cov; `osc_notify.rs`'s 98 mutants caught
+with each test alone:
+
+| Input | Library | Lines reached | Mutants caught |
+|---|---|---|---|
+| any byte | proptest | 49 | 6 |
+| any byte | ephyra | 49 | 7 |
+| any byte, `loops::fuzz` on coverage | ephyra | 49; 57 with 200,000 inputs | — |
+| the sequences' bytes | proptest | 124 | 16 |
+| the sequences' bytes | ephyra | 126 | 13 |
+| pieces | proptest | 129 | 66 |
+| pieces | ephyra | 129 | 68 |
+| the 19 example tests | — | — | 78 |
+
+- The libraries differ by a mutant or two either way; the input's shape
+  and the contract decide what is reached and caught.
+- Any byte never makes `ESC ] 9 ;`, so nothing past the classification
+  runs. ephyra's coverage-guided fuzz loop reached the digits of `ESC ]`
+  with 200,000 inputs but never a 9, 777 or 7501 followed by `;`; the
+  report's samples were all of random origin, and whether mutated seeds
+  were kept was not checked.
+- The chunking contract compares the scanner with itself, so a change
+  that behaves the same however the stream is cut passes it: it catches
+  few mutants on any input.
+- All 80 mutants any set caught, but 11, are caught by the pieces
+  property; the examples alone catch those 11: the 64 KiB payload cap
+  (no generated stream is that long), `unread` in the middle of a
+  stream (the contract reads it only at the end), and OSC 7501 (no piece
+  is one).
+
+An injected bug (a chunk ending right after an ESC drops it), the pieces
+property with each library:
+
+- proptest failed after 50 passing cases and shrank the input to three
+  pieces and one cut.
+- ephyra failed after 15 and shrank it to two pieces and one cut (9 of
+  47 shrink candidates accepted). With coverage on, its suspects ranked
+  `scan_pass`, where the bug was, first (`HIGH`), as the span of the
+  whole function (lines 218-282); the property's own code came second.
+  It also warned that coverage stopped growing at input 17
+  (`coverage_plateau`: "the generator may be too narrow").
+
+`ephyra check` runs a generator marked `#[ephyra::generator(predicate)]`
+over 10,000 inputs, checking that every value, shrink candidate and
+mutant satisfies the predicate. With the pieces' generator changed to
+allow an empty OSC 9 body (which gives no notification), it failed on
+the second input with `Nine { body: "", st: true }`; the pieces property
+over the same generator fails too, but as if the scanner were wrong.
+Properties whose strategy never discards are listed and not checked.
+
+What ephyra's coverage takes here: a separate target directory built
+with `-C instrument-coverage`, the terminal engine included. kache's
+sealed build-script outputs do not build into a fresh one (`kache: the
+existing OUT_DIR for … links to a sealed build-script run`), so it was
+built with `KACHE_DISABLED=1`. Uninstrumented, ephyra's tests run as
+plain tests, like proptest's.
+
 ## 5. Open
 
 - Whether cargo-mutants runs in the gate (scoped by `--in-diff`) or by
