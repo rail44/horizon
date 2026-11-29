@@ -39,6 +39,7 @@ use horizon_ui::blitz_traits::events::{
 use horizon_ui::{App, El};
 use keyboard_types::{Key, Modifiers, NamedKey};
 
+mod agent;
 mod board;
 mod markdown;
 mod report;
@@ -290,6 +291,7 @@ fn scenarios() -> Vec<Scenario> {
     all.extend(board::scenarios());
     all.extend(markdown::scenarios());
     all.extend(shell::scenarios());
+    all.extend(agent::scenarios());
     all
 }
 

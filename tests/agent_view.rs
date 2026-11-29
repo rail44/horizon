@@ -70,7 +70,12 @@ fn open(history: usize) -> Opened {
             opened.text().contains(&format!("answer {history}"))
         });
     } else {
-        opened.until("the view", || !opened.all("composer").is_empty());
+        opened.until("the view", || {
+            (opened.shell.model.with_untracked(Workspace::cursor_pane_id))
+                .and_then(|pane| opened.shell.pane_element(pane))
+                .is_some()
+                && !opened.all("composer").is_empty()
+        });
     }
     opened
 }
@@ -450,6 +455,151 @@ fn the_model_picker_is_over_the_workspace_and_sets_what_is_picked() {
     });
     opened.press(NamedKey::Escape, Code::Escape, false);
     opened.until("the picker left", || opened.shell.modal().is_none());
+}
+
+/// What has the keyboard focus.
+fn focused(opened: &Opened) -> Option<NodeId> {
+    opened.app.document().borrow().get_focussed_node_id()
+}
+
+/// Whether the composer's field has the keyboard focus: a text field in
+/// the composer.
+fn in_field(opened: &Opened) -> bool {
+    let Some(at) = focused(opened) else {
+        return false;
+    };
+    let composer = opened.all("composer")[0];
+    let document = opened.app.document();
+    let document = document.borrow();
+    let node = document.get_node(at).unwrap();
+    let field = (node.element_data()).is_some_and(|element| element.text_input_data().is_some());
+    let mut up = Some(at);
+    while let Some(id) = up {
+        if id == composer {
+            return field;
+        }
+        up = document.get_node(id).and_then(|node| node.parent);
+    }
+    false
+}
+
+/// Escape in the field leaves it for the view; from the view, a character
+/// key or Enter goes back into it.
+#[test]
+fn keys_move_between_the_field_and_the_view() {
+    let opened = open(1);
+    opened.until("the conversation", || opened.text().contains("answer 1"));
+    let field = opened.field();
+    opened.click(field);
+    opened.until("the field focused", || in_field(&opened));
+
+    opened.press(NamedKey::Escape, Code::Escape, false);
+    opened.until("the view focused", || {
+        focused(&opened).is_some() && !in_field(&opened)
+    });
+    let view = focused(&opened).unwrap();
+    {
+        let document = opened.app.document();
+        let document = document.borrow();
+        let node = document.get_node(view).unwrap();
+        assert!(
+            node.attr(horizon_ui::blitz_dom::local_name!("tabindex"))
+                .is_some()
+        );
+    }
+    opened.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
+        key: Key::Character("x".into()),
+        code: Code::KeyX,
+        modifiers: Modifiers::default(),
+        location: keyboard_types::Location::Standard,
+        is_auto_repeating: false,
+        is_composing: false,
+        state: KeyState::Pressed,
+        text: Some("x".into()),
+    }));
+    opened.app.resolve();
+    opened.until("the field again", || in_field(&opened));
+
+    opened.press(NamedKey::Escape, Code::Escape, false);
+    opened.until("the view again", || focused(&opened) == Some(view));
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the field by Enter", || in_field(&opened));
+    // (Enter from the view moves, and sends nothing.)
+    opened.settle();
+    assert_eq!(opened.all("unit").len(), 2, "{}", opened.text());
+}
+
+/// What the view's shell is asked to put on the clipboard.
+#[derive(Default)]
+struct Clipboard(std::sync::Mutex<Vec<String>>);
+
+impl horizon_ui::blitz_traits::shell::ShellProvider for Clipboard {
+    fn set_clipboard_text(
+        &self,
+        text: String,
+    ) -> Result<(), horizon_ui::blitz_traits::shell::ClipboardError> {
+        self.0.lock().unwrap().push(text);
+        Ok(())
+    }
+}
+
+/// A press on the conversation leaves the field, so that Ctrl+C copies
+/// what is selected there.
+#[test]
+fn what_is_selected_in_the_conversation_is_copied() {
+    let opened = open(1);
+    let clipboard = Arc::new(Clipboard::default());
+    (opened.app.document().borrow_mut()).set_shell_provider(clipboard.clone());
+    opened.until("the conversation", || opened.text().contains("answer 1"));
+    let field = opened.field();
+    opened.click(field);
+    opened.commit("a draft");
+    opened.until("the field focused", || in_field(&opened));
+
+    let answer = *opened.all("text").last().expect("the answer's text");
+    opened.click(answer);
+    opened.until("the field left", || !in_field(&opened));
+    let paragraph = {
+        let document = opened.app.document();
+        let document = document.borrow();
+        let mut at = answer;
+        // (Down to the element whose text it is.)
+        loop {
+            let node = document.get_node(at).unwrap();
+            match node.children.first() {
+                Some(&child) if document.get_node(child).unwrap().is_element() => at = child,
+                _ => break at,
+            }
+        }
+    };
+    horizon_ui::testing::select(
+        &opened.app,
+        (horizon_ui::El(paragraph), 0),
+        (horizon_ui::El(paragraph), 6),
+    );
+    opened.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
+        key: Key::Character("c".into()),
+        code: Code::KeyC,
+        modifiers: Modifiers::CONTROL,
+        location: keyboard_types::Location::Standard,
+        is_auto_repeating: false,
+        is_composing: false,
+        state: KeyState::Pressed,
+        text: None,
+    }));
+    opened.app.resolve();
+    assert_eq!(*clipboard.0.lock().unwrap(), vec!["answer".to_string()]);
+}
+
+/// A turn thinking shows so, with its dots, until it says something.
+#[test]
+fn a_turn_thinks_until_it_answers() {
+    let opened = open(0);
+    opened.send("think 800");
+    opened.until("the thinking", || !opened.all("thinking").is_empty());
+    assert_eq!(opened.all("d").len(), 3);
+    opened.until("the answer", || opened.text().contains("thought it over"));
+    assert!(opened.all("thinking").is_empty());
 }
 
 /// The pane's commands answer what the session waits on.

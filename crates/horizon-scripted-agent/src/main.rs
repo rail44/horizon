@@ -8,7 +8,9 @@
 //! is a turn of its own: the agent says `answer to: <prompt>`, except for
 //! - `ask`: it asks to write a file (a `session/request_permission`), and
 //!   says `approved` or `denied` once answered;
-//! - `stream <n>`: it says `part <i>` n times, a message each, 30 ms apart.
+//! - `stream <n>`: it says `part <i>` n times, a message each, 30 ms apart;
+//! - `think <ms>`: it thinks for that long (a thought), then says
+//!   `thought it over`.
 //!
 //! Its sessions have a model, of two groups (`Alpha`: `alpha-1`, `alpha-2`;
 //! `Beta`: `beta-1`), and an effort (`low`, `high`), which the client can
@@ -238,7 +240,20 @@ fn main() {
                     next_request += 1;
                     continue;
                 }
-                if let Some(count) = text
+                if let Some(ms) =
+                    (text.strip_prefix("think ")).and_then(|ms| ms.parse::<u64>().ok())
+                {
+                    user(&session, &text);
+                    running(&session);
+                    let thought = v2::ContentChunk::new(
+                        v2::ContentBlock::from("pondering".to_string()),
+                        fresh(),
+                    );
+                    update(&session, v2::SessionUpdate::AgentThoughtChunk(thought));
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
+                    agent(&session, "thought it over");
+                    idle(&session);
+                } else if let Some(count) = text
                     .strip_prefix("stream ")
                     .and_then(|count| count.parse::<usize>().ok())
                 {
