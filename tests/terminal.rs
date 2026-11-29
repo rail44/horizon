@@ -1023,6 +1023,41 @@ fn italics_are_not_drawn_as_upright_text() {
 }
 
 #[test]
+fn text_leaned_over_for_italics_leans_to_the_right() {
+    let opened = open();
+    // The fonts for Japanese have no italic of their own: it is leaned
+    // over, as the built-in font's own italic leans.
+    opened.run(r"clear; printf 'ああああああああ\n\033[3mああああああああ\033[0m\n'");
+    opened.wait("the rows", |text| {
+        text.lines()
+            .filter(|line| *line == "ああああああああ")
+            .count()
+            == 2
+    });
+    let pixels = painted(&opened);
+    let ground = pixels[899];
+    // How far right the ink of a row's top half is of its bottom half's.
+    let lean = |row: usize| {
+        let middle = |rows: std::ops::Range<usize>| {
+            let (sum, count) = rows
+                .flat_map(|y| (0..900).map(move |x| (x, y)))
+                .filter(|(x, y)| pixels[y * 900 + x] != ground)
+                .fold((0., 0.), |(sum, count), (x, _)| {
+                    (sum + x as f64, count + 1.)
+                });
+            sum / count
+        };
+        middle(row * 18..row * 18 + 9) - middle(row * 18 + 9..(row + 1) * 18)
+    };
+    let row = opened.row_of("ああああああああ");
+    let (upright, italic) = (lean(row), lean(row + 1));
+    assert!(
+        italic > upright + 0.5,
+        "upright text leans {upright} pixels and italic text {italic}"
+    );
+}
+
+#[test]
 fn the_colors_a_program_sets_are_the_ones_it_is_drawn_in() {
     let opened = open();
     // The background (OSC 11) and the palette's red (OSC 4).

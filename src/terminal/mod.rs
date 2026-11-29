@@ -1235,9 +1235,11 @@ fn glyphs(
         };
         let [r, g, b] = run.style().brush.0;
         let (font, style) = (run.run(), run.style_index());
-        // A font with no italic of its own is leaned over.
+        // A font with no italic of its own is leaned over. The glyphs'
+        // transform is in the page's space, whose y grows downward: the
+        // skew that leans their tops to the right is a negative one.
         let leaned = (font.synthesis().skew())
-            .map(|degrees| Affine::skew(degrees.to_radians().tan() as f64, 0.));
+            .map(|degrees| Affine::skew(-degrees.to_radians().tan() as f64, 0.));
         let placed = (font.clusters())
             .filter(|cluster| cluster.style_index() == style && !columns.is_empty())
             .flat_map(|cluster| {
