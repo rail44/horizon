@@ -383,13 +383,18 @@ Adopting the first change is one edit to the model (`insertAfter` to
 insert before the target, in `splitBeside`), against the 9 example
 tests that fail.
 
+Owner decisions (2026-11-29):
+
+- The model test runs in the gate on a random seed: each run tries
+  other traces, and a failure is a real divergence between the model
+  and the code.
+- The model grows before example tests are replaced (§4 step 4): the
+  return values, panes of views, vertical splits, and a second group
+  beside the first. A tree of any depth cannot be a Quint type, so each
+  is bounded.
+
 ## 5. Open
 
 - Whether cargo-mutants runs in the gate (scoped by `--in-diff`) or by
   hand, as `scripts/refactor-audit` does.
-- Whether the model test runs in the gate on a random seed (each run
-  tries other traces; a failure is a real divergence, but may turn a
-  run red on an unrelated change) or on a fixed one.
-- How far the model of §4.4 grows before example tests are replaced
-  (§4 step 4): the return values, views, a second group beside the
-  first, vertical splits. A tree of any depth cannot be a Quint type.
+
