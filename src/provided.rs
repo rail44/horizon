@@ -17,7 +17,10 @@
 //!
 //! A provider runs while a call into it has not returned, or while a
 //! resource it handed out is held ([`Serving::idle`]). A call whose caller
-//! has gone no longer counts, though the provider's task goes on.
+//! has gone no longer counts, though the provider's task goes on. A
+//! resource let go of no longer keeps the provider, and is dropped once no
+//! call lends it (dropping one that is lent would end the provider); the
+//! provider may end before then.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -302,6 +305,12 @@ pub struct Serving {
     /// The interfaces it provides, each with the names of its resources.
     interfaces: HashMap<String, Vec<String>>,
     held: RefCell<HashMap<u32, ResourceAny>>,
+    /// How many calls lend each resource held: one is not dropped while
+    /// any does (the provider is ended if it is). A call whose caller has
+    /// gone lends it until the provider's task returns.
+    lent: RefCell<HashMap<u32, usize>>,
+    /// Told when a resource is lent no longer.
+    returned: tokio::sync::Notify,
     next: Cell<u32>,
     pending: Cell<usize>,
     /// Wakes the page once something here has changed: whoever lets go of
@@ -314,6 +323,8 @@ impl Serving {
         Rc::new(Self {
             interfaces,
             held: RefCell::default(),
+            lent: RefCell::default(),
+            returned: tokio::sync::Notify::new(),
             next: Cell::new(1),
             pending: Cell::new(0),
             wake,
@@ -348,10 +359,40 @@ impl Serving {
                     args,
                     mut answer,
                 } = call;
+                let lent: Vec<u32> = (args.iter())
+                    .filter_map(|arg| match arg {
+                        Carried::Held {
+                            id, owned: false, ..
+                        } => Some(*id),
+                        _ => None,
+                    })
+                    .collect();
+                for id in &lent {
+                    *serving.lent.borrow_mut().entry(*id).or_default() += 1;
+                }
+                let answered = Cell::new(false);
                 let made = serving
-                    .make(plugin, accessor, &interface, &function, args, &mut answer)
+                    .make(
+                        (plugin, accessor),
+                        (&interface, &function),
+                        args,
+                        &mut answer,
+                        &answered,
+                    )
                     .await;
-                serving.pending.set(serving.pending.get() - 1);
+                for id in &lent {
+                    let mut lending = serving.lent.borrow_mut();
+                    if let Some(count) = lending.get_mut(id) {
+                        *count -= 1;
+                        if *count == 0 {
+                            lending.remove(id);
+                        }
+                    }
+                }
+                serving.returned.notify_waiters();
+                if !answered.replace(true) {
+                    serving.pending.set(serving.pending.get() - 1);
+                }
                 serving.wake.wake();
                 match made {
                     Ok(Some(results)) => {
@@ -371,12 +412,11 @@ impl Serving {
 
     async fn make(
         &self,
-        plugin: &Plugin,
-        accessor: &Accessor<State>,
-        interface: &str,
-        function: &str,
+        (plugin, accessor): (&Plugin, &Accessor<State>),
+        (interface, function): (&str, &str),
         args: Vec<Carried>,
         answer: &mut ProvidedAnswer,
+        answered: &Cell<bool>,
     ) -> wasmtime::Result<Option<Vec<Carried>>> {
         let instance = plugin.instance;
         let none = |name: &str| wasmtime::Error::msg(format!("the provider has no `{name}`"));
@@ -420,7 +460,15 @@ impl Serving {
             let gone = std::pin::pin!(answer.closed());
             match futures::future::select(call, gone).await {
                 futures::future::Either::Left((finished, _)) => Some(finished),
-                futures::future::Either::Right(_) => None,
+                // It no longer counts as a call under way, and what it
+                // lends is lent until the provider's task returns.
+                futures::future::Either::Right((_, call)) => {
+                    answered.set(true);
+                    self.pending.set(self.pending.get() - 1);
+                    self.wake.wake();
+                    let _ = call.await;
+                    None
+                }
             }
         };
         let Some(finished) = finished else {
@@ -461,13 +509,21 @@ impl Serving {
         let serving = self.clone();
         move |_, accessor| {
             Box::pin(async move {
-                let any = serving.held.borrow().get(&id).copied();
-                if let Some(any) = any {
-                    any.resource_drop_concurrent(accessor).await?;
-                }
-                serving.held.borrow_mut().remove(&id);
+                // Let go of: it no longer keeps the provider, which may
+                // end before it is dropped.
+                let Some(any) = serving.held.borrow_mut().remove(&id) else {
+                    return Ok(());
+                };
                 serving.wake.wake();
-                Ok(())
+                // (Not dropped while a call lends it.)
+                loop {
+                    let returned = serving.returned.notified();
+                    if !serving.lent.borrow().contains_key(&id) {
+                        break;
+                    }
+                    returned.await;
+                }
+                any.resource_drop_concurrent(accessor).await
             })
         }
     }

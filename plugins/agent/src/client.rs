@@ -329,9 +329,14 @@ pub fn tidy() {
             session.holders.get() > 0 || (is_newest(&session.generation) && !session.ended.get())
         });
         let sessions = agent.sessions.borrow();
+        // (One let go of is told so: what reads it holds it until it ends.)
         (agent.generations.borrow_mut()).retain(|generation| {
-            is_newest(generation)
-                || (sessions.values()).any(|session| Rc::ptr_eq(&session.generation, generation))
+            let kept = is_newest(generation)
+                || (sessions.values()).any(|session| Rc::ptr_eq(&session.generation, generation));
+            if !kept {
+                generation.connection.close();
+            }
+            kept
         });
     });
 }

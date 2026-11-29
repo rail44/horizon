@@ -67,6 +67,11 @@ impl Connection {
         self.process.superseded()
     }
 
+    /// Closes the process's input: it ends, and [`Self::read`] with it.
+    pub fn close(&self) {
+        self.process.close();
+    }
+
     fn send(&self, message: &Value) {
         self.process.send(&message.to_string());
     }

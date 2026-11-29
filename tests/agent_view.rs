@@ -35,48 +35,25 @@ struct Opened {
     session: String,
 }
 
-/// A shell with the extensions it comes with, its agent the scripted one
-/// with `history` turns before it is asked anything, and an agent session
-/// in front.
-fn open(history: usize) -> Opened {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let program = root.join("target/debug/horizon-scripted-agent");
+/// The scripted agent, where cargo builds it.
+fn scripted() -> std::path::PathBuf {
+    let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/horizon-scripted-agent");
     assert!(
         program.is_file(),
         "no {}: run `cargo build --workspace` first",
         program.display()
     );
+    program
+}
+
+/// A shell with the extensions it comes with, its agent the scripted one
+/// with `history` turns before it is asked anything, and an agent session
+/// in front.
+fn open(history: usize) -> Opened {
     // The agent reads the script from the environment it inherits; this
     // test is the only one in its process.
     unsafe { std::env::set_var("HORIZON_SCRIPTED_HISTORY", history.to_string()) };
-    let extensions = horizon::extension::own_in(&root.join("target/debug"));
-    let mut shell = None;
-    let app = App::new(900, 700, "Test", css(), || {
-        let spawn: Spawn = Box::new(|_| support::shell("sh", TerminalSize::new(80, 24)));
-        let (root, built) = view(
-            spawn,
-            Opening {
-                extensions,
-                agent_program: Some(Arc::new(horizon::agent_program::AgentProgram {
-                    program,
-                    args: Vec::new(),
-                    mcp_servers: Vec::new(),
-                    control_socket: None,
-                    log: None,
-                })),
-                ..Opening::default()
-            },
-        );
-        shell = Some(built);
-        root
-    });
-    app.resolve();
-    let mut opened = Opened {
-        app,
-        shell: shell.unwrap(),
-        session: String::new(),
-    };
-    opened.until("the extensions", || opened.shell.extensions_read());
+    let mut opened = open_shell(scripted(), Workspace::mvp());
     let answer = opened.answered(
         "new",
         serde_json::json!({ "plugin": "agent", "directory": "/tmp", "activate": true }),
@@ -95,6 +72,41 @@ fn open(history: usize) -> Opened {
     } else {
         opened.until("the view", || !opened.all("composer").is_empty());
     }
+    opened
+}
+
+/// A shell over `model`, its agent `program`, once its extensions are read.
+fn open_shell(program: std::path::PathBuf, model: Workspace) -> Opened {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let extensions = horizon::extension::own_in(&root.join("target/debug"));
+    let mut shell = None;
+    let app = App::new(900, 700, "Test", css(), || {
+        let spawn: Spawn = Box::new(|_| support::shell("sh", TerminalSize::new(80, 24)));
+        let (root, built) = view(
+            spawn,
+            Opening {
+                model,
+                extensions,
+                agent_program: Some(Arc::new(horizon::agent_program::AgentProgram {
+                    program,
+                    args: Vec::new(),
+                    mcp_servers: Vec::new(),
+                    control_socket: None,
+                    log: None,
+                })),
+                ..Opening::default()
+            },
+        );
+        shell = Some(built);
+        root
+    });
+    app.resolve();
+    let opened = Opened {
+        app,
+        shell: shell.unwrap(),
+        session: String::new(),
+    };
+    opened.until("the extensions", || opened.shell.extensions_read());
     opened
 }
 
@@ -411,4 +423,110 @@ fn the_model_picker_is_over_the_workspace_and_escape_leaves_it() {
     opened.settle();
     opened.press(NamedKey::Escape, Code::Escape, false);
     opened.until("the picker left", || opened.shell.modal().is_none());
+}
+
+/// The pane's commands answer what the session waits on.
+#[test]
+fn the_panes_commands_answer_the_approval() {
+    let opened = open(1);
+    opened.send("ask");
+    opened.until("the approval", || !opened.all("approval").is_empty());
+    assert!(opened.shell.execute_plugin("approve-tool-call"));
+    opened.until("the agent told", || opened.text().contains("approved"));
+    opened.send("ask");
+    opened.until("the approval", || !opened.all("approval").is_empty());
+    assert!(opened.shell.execute_plugin("deny-tool-call"));
+    opened.until("the agent told", || opened.text().contains("denied"));
+}
+
+/// An agent session the workspace kept from its last run is resumed from
+/// the agent once the extensions are read: the session list shows what
+/// it is about.
+#[test]
+fn a_kept_agent_session_is_resumed_from_the_agent() {
+    use horizon_workspace::{SessionId, SessionKind};
+    let session = SessionId::new();
+    unsafe {
+        std::env::set_var("HORIZON_SCRIPTED_HISTORY", "2");
+        std::env::set_var("HORIZON_SCRIPTED_SESSION", session.as_uuid().to_string());
+    }
+    let mut model = Workspace::mvp();
+    model.register_detached_session(SessionKind::hosted("agent"), session);
+    let opened = open_shell(scripted(), model);
+    opened.until("the session's title", || {
+        opened.shell.model.with_untracked(|model| {
+            (model.session_summaries().into_iter())
+                .any(|summary| summary.id == session && summary.title == "question 1")
+        })
+    });
+    assert!(opened.shell.keeps_hosted(session));
+}
+
+/// The test's agent processes: this process's children run from `program`.
+fn agents_of(program: &Path) -> Vec<u32> {
+    let own = std::process::id();
+    let listed = std::process::Command::new("ps")
+        .args(["-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "args="])
+        .output()
+        .expect("ps");
+    String::from_utf8_lossy(&listed.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let pid: u32 = words.next()?.parse().ok()?;
+            let parent: u32 = words.next()?.parse().ok()?;
+            let command = words.collect::<Vec<_>>().join(" ");
+            (parent == own && command.contains(&*program.to_string_lossy())).then_some(pid)
+        })
+        .collect()
+}
+
+/// A rebuilt agent's program takes the new sessions, and the older process
+/// is let go of once nothing holds a session on it (the agent extension's
+/// processes, `docs/agent-as-extension-design.md`).
+#[test]
+fn a_rebuilt_agent_takes_the_new_sessions_and_the_older_one_ends() {
+    let dir = std::env::temp_dir().join(format!("hz-agent-builds-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("agent");
+    let install = || {
+        let fresh = dir.join("agent.new");
+        std::fs::copy(scripted(), &fresh).unwrap();
+        std::fs::rename(&fresh, &program).unwrap();
+    };
+    install();
+    let opened = open_shell(program.clone(), Workspace::mvp());
+    let new = || {
+        let answer = opened.answered(
+            "new",
+            serde_json::json!({ "plugin": "agent", "directory": "/tmp", "activate": true }),
+        );
+        let EnvelopeBody::Ok {
+            session_id: Some(session),
+        } = answer
+        else {
+            panic!("{answer:?}");
+        };
+        session
+    };
+    let older = new();
+    opened.until("one agent", || agents_of(&program).len() == 1);
+    let older_agent = agents_of(&program)[0];
+
+    install();
+    let _newer = new();
+    opened.until("an agent per build", || agents_of(&program).len() == 2);
+
+    // The older session ends: nothing holds a session on the older
+    // process, which is let go of.
+    let answer = opened.shell.control(&ControlRequest::Invoke(Invoke {
+        command: "terminate-session".to_string(),
+        args: serde_json::json!({ "session_id": older }),
+    }));
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.until("the older agent to end", || {
+        !agents_of(&program).contains(&older_agent)
+    });
+    assert_eq!(agents_of(&program).len(), 1, "the newer agent goes on");
+    let _ = std::fs::remove_dir_all(&dir);
 }

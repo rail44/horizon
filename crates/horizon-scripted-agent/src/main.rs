@@ -2,7 +2,8 @@
 //! output that answers as a script says, for the shell's tests of the agent
 //! extension and its view (`tests/agent_view.rs`).
 //!
-//! It has one session at a time. A new one, and one resumed, comes with
+//! It has one session at a time, named `HORIZON_SCRIPTED_SESSION` when
+//! that is set. A new one, and one resumed, comes with
 //! `HORIZON_SCRIPTED_HISTORY` turns of history (none when unset). A prompt
 //! is a turn of its own: the agent says `answer to: <prompt>`, except for
 //! - `ask`: it asks to write a file (a `session/request_permission`), and
@@ -88,7 +89,8 @@ struct Asking {
 }
 
 fn main() {
-    let session = v2::SessionId::new(fresh());
+    let session =
+        v2::SessionId::new(std::env::var("HORIZON_SCRIPTED_SESSION").unwrap_or_else(|_| fresh()));
     let mut cwd = String::from("/");
     let mut asking: Option<Asking> = None;
     let mut next_request = 1000u64;

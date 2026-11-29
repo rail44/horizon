@@ -433,6 +433,9 @@ interface agent-program {
         /// Whether the program's file has changed since this started: a
         /// new build of the agent is there.
         superseded: func() -> bool;
+        /// Closes its input: it ends, and `receive` gives none once it
+        /// has.
+        close: func();
     }
 
     /// Starts a process of the program as its file is now.

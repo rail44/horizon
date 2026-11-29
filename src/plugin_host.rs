@@ -871,6 +871,14 @@ impl self::horizon::ui::agent_program::HostProcess for State {
         Ok(self.table.get(&process)?.superseded())
     }
 
+    fn close(
+        &mut self,
+        process: Resource<crate::agent_program::AgentProcess>,
+    ) -> wasmtime::Result<()> {
+        self.table.get_mut(&process)?.close();
+        Ok(())
+    }
+
     fn drop(
         &mut self,
         process: Resource<crate::agent_program::AgentProcess>,

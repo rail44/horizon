@@ -142,6 +142,11 @@ impl AgentProcess {
         }
     }
 
+    /// Closes its input: the process ends.
+    pub fn close(&mut self) {
+        self.stdin = None;
+    }
+
     pub fn lines(&self) -> Lines {
         self.lines.clone()
     }
