@@ -50,12 +50,19 @@ the Rust code, comparing the states after every step.
   and `State::from_driver` reads the Rust state into a type deserialized
   from the trace (serde over ITF); `Config::state` narrows the compared
   state to a path in the model.
-- A failure prints the seed that reproduces it (`QUINT_SEED=…`).
-- It needs the `quint` CLI on `PATH` (an npm package). It is a
-  machine-level install like Zig and DuckDB, required of the machine
-  that runs the gate; `AGENTS.md`'s build setup names it once the
-  first quint-connect test lands. Whether async code is supported is
-  not documented.
+- The seed is random unless the attribute fixes one. A failure prints
+  only the seed and `State invariant failed`; the states' diff and the
+  steps are printed with `QUINT_VERBOSE=1`, and the seed is replayed
+  with `QUINT_SEED=…`. quint-connect reads both with `option_env!`, so
+  they take effect when the test is built, not when it runs.
+- `switch!` expands only as the tail of a function: as an expression
+  followed by `?` it does not compile (an attribute on an expression).
+  One Driver replays every trace, so `init` must reset all of it.
+- It needs the `quint` CLI on `PATH` (an npm package), a machine-level
+  install like Zig and DuckDB, required of the machine that runs the
+  gate; `AGENTS.md`'s build setup says how. Its default simulator
+  backend (`rust`) downloads an evaluator into `~/.quint` on its first
+  run. Whether async code is supported is not documented.
 
 The model is the readable statement of what the crate guarantees, in a
 language apart from the implementation's types. A fact that changes is
@@ -166,7 +173,7 @@ Steps:
    both libraries; the choice is made from it (done: §4.2, §4.3).
 3. A Quint model of `Workspace` and its `Driver`, starting from the
    operations behind the `close_*`, `terminate_session_*` and
-   `activate_*` tests of `src/tests.rs`.
+   `activate_*` tests of `src/tests.rs` (done: §4.4).
 4. Replacement of the example tests the model covers, by §3.
 5. The measures again, and the specification change of step 1 made on
    the new tests.
@@ -313,9 +320,76 @@ existing OUT_DIR for … links to a sealed build-script run`), so it was
 built with `KACHE_DISABLED=1`. Uninstrumented, ephyra's tests run as
 plain tests, like proptest's.
 
+### 4.4 The model of `Workspace` (2026-11-29)
+
+`crates/horizon-workspace/src/tests/workspace.qnt` models the workspace
+as one tab group whose tabs each hold a row of panes, every pane showing
+a terminal session: Quint has no recursive types, so the tree is cut to
+the shape the `close_*`, `terminate_session_*` and `activate_*` tests
+use. Its actions are `open_tab_with_new_session_activated`,
+`split_session_with_new_session` (horizontal), `close_pane_or_tab`,
+`close_pane`, `close_tab_in`, `activate_tab_in`, `activate_pane`,
+`reveal_pane`, `terminate_session` and
+`attach_existing_session_to_split_activated`; its state is the tabs
+(panes and active pane), the shown tab, the focus, the sessions with
+their display numbers, and which pane shows which session. Three
+invariants hold over its runs: focus is the shown tab's active pane,
+every pane is in exactly one tab, and every pane shows a session the
+workspace has and no other pane shows.
+
+`src/tests/model.rs` is the Driver: it numbers panes and sessions in
+the order the workspace makes them, as the model does, and reads the
+same state back from `Workspace`. 300 traces of 20 steps run in about
+2 s under nextest.
+
+The three specification changes of §4.1, each made in the code with
+the model left as it is:
+
+| Change | The model test (runs failed) | The crate's 203 example tests |
+|---|---|---|
+| a split puts the new pane on the left | 5 of 5 | 9 fail |
+| the shown tab closing shows the one on its left | 10 of 10 | all pass |
+| a new tab opens right after the shown one | 5 of 5 | all pass |
+
+The second shows only where a shown tab in the middle of three or more
+closes; with 100 traces it was caught in 9 runs of 10.
+
+Mutants of `operations.rs`, `layout.rs` and `session.rs` (246; 23
+unviable), each test set alone:
+
+| | caught | missed |
+|---|---|---|
+| the crate's example tests | 191 | 32 |
+| the model test | 91 | 132 |
+
+- The model catches 2 the examples miss: `keeping_focus_unless`
+  putting back the shown tab (`==` to `!=`), and `close_pane`'s guard
+  (`||` to `&&`: a pane of a tab not shown, while one pane is on
+  screen).
+- Of the 102 only the examples catch, most are outside what the model
+  has: views and plugins, split weights, session activity and titles,
+  nested groups and their dissolving, vertical splits, the cursor, and
+  the operations it does not call (`close_active_*`, `show_session`,
+  `*_with_view`, `terminate_session_with_derived`, ...).
+- Twelve are in what it calls. Two are return values the Driver does
+  not compare (the sessions `close_tab_in` and `detach_pane` return);
+  the rest need a shape the model does not make — more than one group,
+  a vertical split, a pane the workspace does not have — or change
+  nothing where there is one group (`detach_pane`'s `focused`,
+  `without_pane` collapsing a one-child split that `flatten` collapses
+  anyway).
+
+Adopting the first change is one edit to the model (`insertAfter` to
+insert before the target, in `splitBeside`), against the 9 example
+tests that fail.
+
 ## 5. Open
 
 - Whether cargo-mutants runs in the gate (scoped by `--in-diff`) or by
   hand, as `scripts/refactor-audit` does.
-- How long `quint run` takes per test under nextest, which runs each
-  test in its own process.
+- Whether the model test runs in the gate on a random seed (each run
+  tries other traces; a failure is a real divergence, but may turn a
+  run red on an unrelated change) or on a fixed one.
+- How far the model of §4.4 grows before example tests are replaced
+  (§4 step 4): the return values, views, a second group beside the
+  first, vertical splits. A tree of any depth cannot be a Quint type.

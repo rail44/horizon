@@ -1,5 +1,7 @@
 #[path = "tests/groups.rs"]
 mod groups;
+#[path = "tests/model.rs"]
+mod model;
 
 use super::types::{LayoutNode, SessionSummary, TabSummary};
 use super::*;

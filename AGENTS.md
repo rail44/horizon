@@ -248,6 +248,17 @@ still reads it. A machine moving to 2.0.1 runs
 `scripts/install-duckdb-prefix.sh` again; `~/opt/duckdb/current` then
 points at it.
 
+A model test (`crates/horizon-workspace/src/tests/model.rs`,
+`docs/testing-approach-design.md` §2.1) runs the `quint` CLI, a
+machine-level install too: `npm install -g @informalsystems/quint`, with
+`quint` on `PATH`, then one `quint run` of any model (`quint run
+crates/horizon-workspace/src/tests/workspace.qnt`) outside a sandbox,
+because its first run downloads its evaluator into `~/.quint`. Without
+it the test fails with `Failed to execute Quint command`. Its seed is
+random; a failure prints it, and `QUINT_SEED=<seed>` and
+`QUINT_VERBOSE=1` (read when the test is built, not when it runs) replay
+it with the states' diff.
+
 The extensions (`plugins/*`) build for `wasm32-wasip2`: install the
 target once with `rustup target add wasm32-wasip2`. No WASI C toolchain is
 needed. Each is a workspace member whose crate is empty for any other
