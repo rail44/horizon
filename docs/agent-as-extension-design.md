@@ -139,7 +139,9 @@ and the shell's public surface, concerns and code shrink.
      (the CLI names the agent extension), and the board's reading of an
      agent's words (the board is to go).
 
-## Open
+## Tests and scenarios
 
-- The view's benchmarks again, over the extension. (Its tests are
-  `tests/agent_view.rs`, over `crates/horizon-scripted-agent`.)
+The view's tests are `tests/agent_view.rs` and its scenarios
+`benches/scenarios/agent.rs`, both over the agent extension in the whole
+shell with `crates/horizon-scripted-agent` as its agent. The wiki's
+answering through `horizon-ext:agent/sessions` is in `tests/wiki.rs`.
