@@ -150,7 +150,7 @@ fn the_environment_is_the_daemons_with_the_programs_own_over_it() {
         size(24, 80),
         Program {
             path: "/bin/sh",
-            args: &sh("echo \"[$HORIZON_PTY_TEST] [$SHELL] [${PATH:+path}]\""),
+            args: &sh("echo \"[$HORIZON_PTY_TEST] [${PATH:+path}]\""),
             env: vec![("HORIZON_PTY_TEST".into(), "set".into())],
             cwd: Path::new("/"),
         },
@@ -159,7 +159,6 @@ fn the_environment_is_the_daemons_with_the_programs_own_over_it() {
     let said = read_to_end(&pty);
     assert!(said.contains("[set]"), "{said:?}");
     assert!(said.contains("[path]"), "{said:?}");
-    assert!(!said.contains("[]"), "a SHELL: {said:?}");
 }
 
 #[test]

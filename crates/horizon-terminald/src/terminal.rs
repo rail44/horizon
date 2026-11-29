@@ -627,6 +627,10 @@ fn spawn_terminal(
     if std::env::var_os("FORCE_HYPERLINK").is_none() {
         env.push(("FORCE_HYPERLINK".into(), "1".into()));
     }
+    // `SHELL` names the shell this terminal runs, whatever the daemon's
+    // own environment says: the daemon inherits the environment of
+    // whatever started Horizon, which need not be the user's shell.
+    env.push(("SHELL".into(), (&spec.shell).into()));
     env.push(("HORIZON_SOCKET".into(), (&spec.control_socket).into()));
     env.push(("HORIZON_SESSION_ID".into(), session_id.to_string().into()));
     let program = Program {

@@ -117,7 +117,7 @@ fn run_window() {
         Session::attached(terminald.handle().start_terminal(
             starting.session.as_uuid(),
             TerminalSpawnSpec {
-                shell: std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string()),
+                shell: horizon_shell_runtime::login_shell(),
                 args: Vec::new(),
                 term: "xterm-256color".to_string(),
                 scrollback_lines: DEFAULT_SCROLLBACK_LINES,

@@ -14,6 +14,8 @@ horizon-control = { path = "../horizon-control" }
 horizon-terminal-core = { path = "../horizon-terminal-core" }
 horizon-wire = { path = "../horizon-wire" }
 horizon-workspace = { path = "../horizon-workspace" }
+# The login shell, from the password database (`login_shell`).
+libc = "0.2"
 log = "0.4"
 remoc = { workspace = true }
 serde = { version = "1.0", features = ["derive"] }

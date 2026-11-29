@@ -471,6 +471,25 @@ async fn terminal_list_is_sorted_and_a_missing_attach_is_explicit() {
     send_terminal_command(&high.commands, TerminalCommand::Shutdown).await;
 }
 
+/// `SHELL` in a terminal names the shell it runs, not the one in the
+/// daemon's environment, which is whatever started Horizon's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_terminals_shell_variable_is_the_shell_it_runs() {
+    let terminald = spawn_terminald();
+    let client = connect_hub(&terminald.socket_path).await;
+    let id = uuid::Uuid::new_v4();
+    let mut spec = terminal_spec(std::env::temp_dir(), None);
+    spec.shell = "sh".into();
+    let mut terminal = client.hub.create_terminal(id, spec).await.unwrap();
+    send_terminal_command(
+        &terminal.commands,
+        TerminalCommand::Input(b"printf 'SHELL_IS:%s:\\n' \"$SHELL\"\n".to_vec()),
+    )
+    .await;
+    let _ = screen_until(&mut terminal, "SHELL_IS:sh:").await;
+    send_terminal_command(&terminal.commands, TerminalCommand::Shutdown).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn terminal_spawn_uses_fallback_and_source_session_cwds() {
     let terminald = spawn_terminald();

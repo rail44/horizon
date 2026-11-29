@@ -3014,6 +3014,7 @@ dependencies = [
  "horizon-terminal-core",
  "horizon-wire",
  "horizon-workspace",
+ "libc",
  "log",
  "remoc",
  "serde",

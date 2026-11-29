@@ -149,8 +149,10 @@
 # Everything this section used to also cover is fixed now: line height is
 # always font_size * 18/13 (not independently settable), TERM is always
 # "xterm-256color" (paired with a COLORTERM=truecolor injection so truecolor
-# detection works), the spawned shell is always $SHELL (falling back to
-# /bin/sh) with no extra argv, and scrollback is always 10000 lines.
+# detection works), the spawned shell is always the user's login shell in
+# the password database (falling back to /bin/sh), not Horizon's own
+# $SHELL, with no extra argv and with SHELL set to it, and scrollback is
+# always 10000 lines.
 # ---------------------------------------------------------------------------
 [terminal]
 # The app-wide font size (px), despite living in this section: terminal

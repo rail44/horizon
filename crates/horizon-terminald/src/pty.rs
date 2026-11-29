@@ -48,9 +48,6 @@ impl Pty {
         let mut command = Command::new(program.path);
         command.args(program.args);
         command.current_dir(directory_or_home(program.cwd));
-        if std::env::var_os("SHELL").is_none() {
-            command.env("SHELL", login_shell());
-        }
         command.envs(program.env);
         command
             .stdin(Stdio::from(slave.try_clone()?))
@@ -423,12 +420,6 @@ unsafe fn mark_close_on_exec_from(first: libc::c_int, highest: libc::c_int) {
             }
         }
     }
-}
-
-/// The user's shell in the password database, else `/bin/sh`: what
-/// `SHELL` says where the daemon's environment does not.
-fn login_shell() -> OsString {
-    password_entry(|entry| entry.pw_shell).unwrap_or_else(|| OsString::from("/bin/sh"))
 }
 
 /// `cwd` where it is a directory, else `$HOME`, else the user's home in

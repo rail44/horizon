@@ -15,6 +15,7 @@
 mod common;
 mod connection;
 pub mod control_invoke;
+mod login_shell;
 mod notify;
 mod request;
 mod routing;
@@ -35,6 +36,7 @@ use common::RuntimeControl;
 pub use common::Timeouts;
 use request::request;
 
+pub use login_shell::login_shell;
 pub use notify::{NotifyCoalescer, NotifyDecision};
 
 /// The sync world's overall budget for one queued request: the op may
