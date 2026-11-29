@@ -166,6 +166,66 @@ Steps:
 5. The measures again, and the specification change of step 1 made on
    the new tests.
 
+### 4.1 Baseline (2026-11-29)
+
+- Tests: 203; test code about 4,700 lines (`src/tests.rs`,
+  `src/tests/`, and the crate's inline `mod tests`), beside about 5,400
+  lines of the rest.
+- Mutants (`cargo mutants -p horizon-workspace --test-tool nextest`,
+  the crate's own tests only): 814 in all; 595 caught, 125 missed, 89
+  unviable, 5 timeouts; 31 minutes at `-j 6`. The most missed are in
+  `nav.rs` (27), `operations.rs` (17), `reorder.rs` (15) and
+  `query.rs` (15).
+- The specification change: `split_active` puts the new pane on the
+  left of the focused one instead of the right. It fails 29 tests in 5
+  files (`src/tests.rs`, `mode.rs`, `snapshot.rs`, `persistence.rs`,
+  `layout.rs`), most of which use a split to set up and then hold where
+  the panes are; the crate's dependents' tests (`rdeps`, the daemon e2e
+  binaries left out) all pass.
+
+Two other changes tried for this fail no test at all, in the crate or
+its dependents: showing the tab on the left when the shown tab closes
+(instead of the one that takes its place), and opening a new tab right
+after the shown one (instead of at the end). Every test closes or opens
+with the last tab shown, where the old and the new rule agree.
+
+### 4.2 The property-test comparison (2026-11-29)
+
+`crates/horizon-board/tests/rank.rs` checks `rank_between`'s contract
+(a valid rank strictly between the bounds, `None` exactly where there is
+no room or a bound is rejected), written once, over the same shape of
+generated bounds with each library, 10,000 cases each.
+
+| | examples (`rank.rs`'s own tests) | proptest | ephyra |
+|---|---|---|---|
+| `rank.rs`'s 68 mutants missed | 13 (+1 timeout) | 12 (+1 timeout) | 12 (+1 timeout) |
+| Run time | — | 0.05 s | 0.03 s; 1.5 s with coverage |
+| An injected bug's counterexample | — | shrunk to `("a", "ay")` | not shrunk: `("qw", "qwo")` |
+
+- The two libraries missed the same mutants.
+- The property caught three the examples miss (`between_strs` always
+  `None`, two in its midpoint arithmetic): the example of midpoints
+  asserts only `if let Some(mid)`.
+- The examples caught two the property misses: a rank `"a"` issued
+  before `"b"`, and `after` always appending. Both pass the
+  single-call contract; the example that inserts 1,000 times at either
+  end catches them, because it holds two facts the contract does not
+  say — repeated insertion never runs out of room, and ranks grow
+  slowly.
+- ephyra shrinks with the shrinker its generators carry; a generator
+  written as a plain function has none, so its counterexample stays as
+  found. proptest shrinks through its combinators.
+- ephyra's coverage mode ran under nextest as under `cargo test`
+  (`--features ephyra/coverage`, `RUSTFLAGS="-C instrument-coverage"`,
+  its own target directory, `EPHYRA_COVERAGE_FILTER=horizon_board::rank`).
+  It reached all 11 functions of `rank`; the lines never run were the
+  guards its own input check makes unreachable and lines holding a `?`.
+  The report is an HTML page, with the data as JSON in it; a passing
+  run prints nothing.
+- Failures are kept beside the test file
+  (`tests/rank.proptest-regressions`) by proptest and in
+  `crates/horizon-board/.ephyra/` by ephyra.
+
 ## 5. Open
 
 - Whether cargo-mutants runs in the gate (scoped by `--in-diff`) or by
