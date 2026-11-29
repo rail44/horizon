@@ -13,7 +13,7 @@ use reactive_graph::owner::Owner;
 use crate::class::Classes;
 use crate::component::Component;
 use crate::input_method::InputPurpose;
-use crate::shared::{drop_node, name, shared, with_document, write};
+use crate::shared::{Focus, drop_node, name, shared, with_document, write};
 
 /// An element being built: a node of the document already.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -323,14 +323,26 @@ impl El {
     /// follows boxes that are gone if the node was built or moved since
     /// the last layout.
     pub fn focus(self) -> Self {
-        shared().focus.set(Some((self.0, false)));
+        shared().focus.set(Some(Focus {
+            element: self.0,
+            within: false,
+            asked: None,
+        }));
         self
     }
 
     /// [`focus`](Self::focus) for the first thing inside this element that
-    /// takes focus: a text field, or an element with a `tabindex`.
+    /// takes focus: a text field, or an element with a `tabindex`. A focus
+    /// already asked for inside this element, not yet carried out, is kept:
+    /// it says which of those takes it.
     pub fn focus_within(self) -> Self {
-        shared().focus.set(Some((self.0, true)));
+        let asked =
+            (shared().focus.get()).and_then(|asked| (!asked.within).then_some(asked.element));
+        shared().focus.set(Some(Focus {
+            element: self.0,
+            within: true,
+            asked,
+        }));
         self
     }
 

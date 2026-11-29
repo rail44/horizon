@@ -412,15 +412,42 @@ fn an_approval_is_answered_from_the_view_by_key_or_click() {
 }
 
 #[test]
-fn the_model_picker_is_over_the_workspace_and_escape_leaves_it() {
+fn the_model_picker_is_over_the_workspace_and_sets_what_is_picked() {
     use horizon::workspace::Modal;
     let opened = open(1);
+    opened.until("the model", || opened.text().contains("alpha-1"));
+
+    // The session's groups, under the effort; a group, then its models.
     assert!(opened.shell.execute_plugin("switch-model"));
     opened.until("the picker", || {
-        matches!(opened.shell.modal(), Some(Modal::Extension(_)))
-            && opened.text().contains("Nothing matches")
+        matches!(opened.shell.modal(), Some(Modal::Extension(_))) && opened.text().contains("Beta")
     });
     opened.settle();
+    assert!(opened.text().contains("Alpha"), "{}", opened.text());
+    // Typing narrows the rows; Enter takes the one chosen.
+    opened.commit("alp");
+    opened.until("the rows narrowed", || !opened.text().contains("Beta"));
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the group's models", || opened.text().contains("alpha-2"));
+    opened.press(NamedKey::ArrowDown, Code::ArrowDown, false);
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the picker left", || opened.shell.modal().is_none());
+    // The agent says the session has changed, and the pane shows it.
+    opened.until("the model set", || {
+        opened.text().contains("alpha-2") && !opened.text().contains("alpha-1")
+    });
+
+    // The effort's own step: Escape steps back to the groups, and from
+    // there leaves.
+    assert!(opened.shell.execute_plugin("switch-effort"));
+    opened.until("the effort step", || {
+        opened.shell.modal().is_some() && opened.text().contains("low")
+    });
+    opened.settle();
+    opened.press(NamedKey::Escape, Code::Escape, false);
+    opened.until("the groups", || {
+        opened.text().contains("Beta") && !opened.text().contains("low")
+    });
     opened.press(NamedKey::Escape, Code::Escape, false);
     opened.until("the picker left", || opened.shell.modal().is_none());
 }

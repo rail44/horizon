@@ -4,11 +4,11 @@
 use std::rc::Rc;
 
 use any_spawner::Executor;
-use blitz_dom::BaseDocument;
+use blitz_dom::{BaseDocument, NodeId};
 
 use crate::display_scale::{restyle_on_a_new_scale, round_to_device_pixels};
 use crate::input_method::place_input_method;
-use crate::shared::{Shared, current, enter, shared};
+use crate::shared::{Focus, Shared, current, enter, shared};
 
 /// How many times a frame lays out before it is painted as it is.
 const LAYOUTS_A_FRAME: usize = 8;
@@ -154,7 +154,25 @@ fn after_layout(shared: &Shared, document: &mut BaseDocument) {
 
 /// What follows the last layout before a paint.
 fn before_paint(shared: &Shared, document: &mut BaseDocument) {
-    if let Some((element, within)) = shared.focus.take() {
+    if let Some(Focus {
+        element,
+        within,
+        asked,
+    }) = shared.focus.take()
+    {
+        let inside = |mut at: Option<NodeId>| {
+            while let Some(id) = at {
+                if id == element {
+                    return true;
+                }
+                at = document.get_node(id).and_then(|node| node.parent);
+            }
+            false
+        };
+        let (element, within) = match asked {
+            Some(asked) if within && asked != element && inside(Some(asked)) => (asked, false),
+            _ => (element, within),
+        };
         let mut pending = vec![element];
         while let Some(id) = pending.pop() {
             let Some(node) = document.get_node(id) else {

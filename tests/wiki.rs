@@ -49,10 +49,15 @@ fn open(name: &str) -> Opened {
     open_at(name, 900)
 }
 
+fn open_at(name: &str, width: u32) -> Opened {
+    open_with(name, width, None)
+}
+
 /// A shell `width` wide with the extensions it comes with, over a project
 /// (a repository) with a wiki of two pages, and a wiki pane on the page
 /// `sandbox`: 900 has room for a margin beside the text, 500 has not.
-fn open_at(name: &str, width: u32) -> Opened {
+/// With `agent`, the agent extension's sessions are that program's.
+fn open_with(name: &str, width: u32, agent: Option<PathBuf>) -> Opened {
     let scratch =
         Scratch(std::env::temp_dir().join(format!("hzb-wiki-{name}-{}", std::process::id())));
     let project = scratch.0.join("project");
@@ -92,6 +97,15 @@ fn open_at(name: &str, width: u32) -> Opened {
             spawn,
             Opening {
                 extensions,
+                agent_program: agent.map(|program| {
+                    std::sync::Arc::new(horizon::agent_program::AgentProgram {
+                        program,
+                        args: Vec::new(),
+                        mcp_servers: Vec::new(),
+                        control_socket: None,
+                        log: None,
+                    })
+                }),
                 ..Opening::default()
             },
         );
@@ -388,6 +402,47 @@ fn a_selected_passage_is_commented_on_and_its_thread_replied_in() {
     // Escape leaves the field.
     opened.key(Key::Named(NamedKey::Escape));
     opened.until("the field left", || opened.all("composer").is_empty());
+}
+
+#[test]
+fn a_comment_is_answered_by_the_threads_agent_session() {
+    let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/horizon-scripted-agent");
+    assert!(
+        program.is_file(),
+        "no {}: run `cargo build --workspace` first",
+        program.display()
+    );
+    let opened = open_with("answered", 900, Some(program));
+    opened.comment_on("helper", "Which helper?");
+
+    // The thread's session is started through the agent extension, and
+    // its answer is written to the thread as the session's reply.
+    opened.until("the reply", || {
+        opened
+            .threads()
+            .first()
+            .is_some_and(|thread| !thread.replies.is_empty())
+    });
+    let thread = &opened.threads()[0];
+    let reply = &thread.replies[0];
+    assert!(
+        reply.body.value.starts_with("answer to: "),
+        "{:?}",
+        reply.body.value
+    );
+    assert!(
+        reply.body.value.contains("Which helper?"),
+        "{:?}",
+        reply.body.value
+    );
+    let session = opened
+        .store
+        .thread_session(&thread.root.id)
+        .expect("the thread's session");
+    assert!(reply.creator.id.contains(&session), "{:?}", reply.creator);
+    // The view shows it, and nothing is awaited any longer.
+    opened.until("the reply shown", || opened.all("post").len() == 2);
+    opened.until("nothing awaited", || opened.all("replying").is_empty());
 }
 
 #[test]

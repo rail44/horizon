@@ -9,6 +9,10 @@
 //! - `ask`: it asks to write a file (a `session/request_permission`), and
 //!   says `approved` or `denied` once answered;
 //! - `stream <n>`: it says `part <i>` n times, a message each, 30 ms apart.
+//!
+//! Its sessions have a model, of two groups (`Alpha`: `alpha-1`, `alpha-2`;
+//! `Beta`: `beta-1`), and an effort (`low`, `high`), which the client can
+//! set.
 
 use std::io::{BufRead, Write};
 
@@ -82,6 +86,33 @@ fn history(session: &v2::SessionId) {
     }
 }
 
+/// The session's config options, at the values set: the model's and the
+/// effort's.
+fn options(model: &str, effort: &str) -> Vec<v2::SessionConfigOption> {
+    let group = |id: &str, name: &str, entries: &[&str]| {
+        v2::SessionConfigSelectGroup::new(
+            id,
+            name,
+            (entries.iter())
+                .map(|value| v2::SessionConfigSelectOption::new(*value, *value))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let models = vec![
+        group("alpha", "Alpha", &["alpha-1", "alpha-2"]),
+        group("beta", "Beta", &["beta-1"]),
+    ];
+    let efforts = ["low", "high"]
+        .map(|level| v2::SessionConfigSelectOption::new(level, level))
+        .to_vec();
+    vec![
+        v2::SessionConfigOption::select("model", "Model", model.to_string(), models)
+            .category(v2::SessionConfigOptionCategory::Model),
+        v2::SessionConfigOption::select("effort", "Effort", effort.to_string(), efforts)
+            .category(v2::SessionConfigOptionCategory::ThoughtLevel),
+    ]
+}
+
 /// A turn waiting for its permission's answer: the prompt's request id.
 struct Asking {
     prompt: Value,
@@ -94,6 +125,7 @@ fn main() {
     let mut cwd = String::from("/");
     let mut asking: Option<Asking> = None;
     let mut next_request = 1000u64;
+    let (mut model, mut effort) = ("alpha-1".to_string(), "high".to_string());
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         let Ok(message) = serde_json::from_str::<Value>(&line) else {
@@ -136,7 +168,9 @@ fn main() {
                 if let Some(given) = params.get("cwd").and_then(Value::as_str) {
                     cwd = given.to_string();
                 }
-                respond(&id, value(v2::NewSessionResponse::new(session.clone())));
+                let answer = v2::NewSessionResponse::new(session.clone())
+                    .config_options(options(&model, &effort));
+                respond(&id, value(answer));
                 history(&session);
             }
             "session/list" => {
@@ -145,7 +179,23 @@ fn main() {
             }
             "session/resume" => {
                 history(&session);
+                let options = v2::ConfigOptionUpdate::new(options(&model, &effort));
+                update(&session, v2::SessionUpdate::ConfigOptionUpdate(options));
                 respond(&id, json!({}));
+            }
+            "session/set_config_option" => {
+                let set = (params.get("value"))
+                    .and_then(|set| set.as_str().or_else(|| set.get("value")?.as_str()))
+                    .unwrap_or_default();
+                match params.get("configId").and_then(Value::as_str) {
+                    Some("model") => model = set.to_string(),
+                    Some("effort") => effort = set.to_string(),
+                    _ => {}
+                }
+                let options = options(&model, &effort);
+                let update_of = v2::ConfigOptionUpdate::new(options.clone());
+                update(&session, v2::SessionUpdate::ConfigOptionUpdate(update_of));
+                respond(&id, json!({ "configOptions": value(options) }));
             }
             "session/prompt" => {
                 let text = (params.pointer("/prompt/0/text").and_then(Value::as_str))
@@ -205,7 +255,7 @@ fn main() {
                 respond(&id, value(v2::PromptResponse::new(fresh())));
             }
             "session/cancel" => {}
-            "session/close" | "session/set_config_option" => respond(&id, json!({})),
+            "session/close" => respond(&id, json!({})),
             _ if !id.is_null() => send(&json!({
                 "jsonrpc": "2.0", "id": id,
                 "error": { "code": -32601, "message": format!("no `{method}` here") },

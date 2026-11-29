@@ -32,6 +32,16 @@ pub(crate) type LayoutWork = (u64, Box<dyn FnMut(&mut BaseDocument)>);
 /// back out by.
 pub(crate) type EffectsWork = (u64, Box<dyn FnMut()>);
 
+/// A focus asked for: the element, or with `within` the first thing
+/// inside it that takes focus -- `asked`, when that was asked for before
+/// and is inside it.
+#[derive(Clone, Copy)]
+pub(crate) struct Focus {
+    pub element: NodeId,
+    pub within: bool,
+    pub asked: Option<NodeId>,
+}
+
 pub(crate) struct Shared {
     pub(crate) document: Rc<RefCell<BaseDocument>>,
     pub(crate) handlers: Handlers,
@@ -43,9 +53,8 @@ pub(crate) struct Shared {
     /// What handlers asked of the document as it was when they ran.
     pub(crate) dispatched: RefCell<Vec<Deferred>>,
     /// What is to have the keyboard focus once the document is next laid
-    /// out, and whether that is the element itself or the first thing
-    /// inside it that takes focus.
-    pub(crate) focus: Cell<Option<(NodeId, bool)>>,
+    /// out ([`Focus`]).
+    pub(crate) focus: Cell<Option<Focus>>,
     /// Whether a handler of the input event being dispatched asked the
     /// document not to do what it would have done with it.
     pub(crate) prevented: Cell<bool>,
