@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::rc::Rc;
 
-use blitz_dom::{BaseDocument, LocalName, NodeId, QualName, ns};
+use blitz_dom::{BaseDocument, LocalName, NodeId, QualName, RestyleHint, ns};
 use blitz_traits::events::{DomEvent, DomEventData};
 use reactive_graph::effect::Effect;
 use reactive_graph::graph::untrack;
@@ -37,20 +37,38 @@ pub fn svg(tag: &str) -> El {
 }
 
 /// Puts `child` at the end of `parent`.
-///
-/// An element that was on the page and was taken out keeps the styles it
-/// had, and what is added inside it while it is out has none. Put back
-/// (itself, or inside something new), it is not looked into for what has
-/// no styles, and the layout that follows would read styles that are not
-/// there. So when something is put on the page, every styled element in
-/// it with an unstyled one inside is marked as having something to style.
 pub(crate) fn append(document: &mut BaseDocument, parent: NodeId, child: NodeId) {
     document.mutate().append_children(parent, &[child]);
-    let on_the_page = (document.get_node(parent)).is_some_and(|node| node.flags.is_in_document());
+    put_on_page(document, &[child]);
+}
+
+/// Has the styles of `nodes`, just put in a parent, and of what is in
+/// them, worked out again where blitz-dom would not, once they are on the
+/// page.
+///
+/// An element that was on the page and was taken out keeps the styles it
+/// had, and what is added inside it while it is out has none. blitz-dom
+/// styles again what is put straight into an element on the page, but not
+/// what is inside it, and a styled element put somewhere else that way
+/// keeps the styles of where it was:
+///
+/// - a styled element with an unstyled one inside is not looked into for
+///   it, and the layout that follows would read styles that are not
+///   there: it is marked as having something to style;
+/// - a styled element inside an unstyled one (moved into something new
+///   while that was off the page) keeps the styles of where it was, and
+///   the rules of where it is now are not read -- nor are classes changed
+///   above it meanwhile, which do not look past an unstyled element: it
+///   is styled again, with all inside it.
+pub(crate) fn put_on_page(document: &mut BaseDocument, nodes: &[NodeId]) {
+    let on_the_page = (nodes.first())
+        .and_then(|node| document.get_node(*node))
+        .is_some_and(|node| node.flags.is_in_document());
     if !on_the_page {
         return;
     }
-    let mut pending = vec![child];
+    let mut pending = nodes.to_vec();
+    let mut moved = Vec::new();
     while let Some(id) = pending.pop() {
         let Some(node) = document.get_node(id) else {
             continue;
@@ -64,12 +82,23 @@ pub(crate) fn append(document: &mut BaseDocument, parent: NodeId, child: NodeId)
             if found.element_data().is_none() {
                 continue;
             }
+            let found_styled = found.primary_styles().is_some();
+            if !styled && found_styled {
+                // (Styled again with all inside it: not looked into here.)
+                moved.push(*inside);
+                continue;
+            }
             pending.push(*inside);
-            if styled && !marked && found.primary_styles().is_none() {
+            if styled && !marked && !found_styled {
                 node.set_dirty_descendants();
                 node.mark_ancestors_dirty();
                 marked = true;
             }
+        }
+    }
+    for id in moved {
+        if let Some(node) = document.get_node_mut(id) {
+            node.set_restyle_hint(RestyleHint::restyle_subtree());
         }
     }
 }
@@ -406,12 +435,18 @@ impl El {
                     drop_node(&shared(), document, node);
                 }
                 let mut mutator = document.mutate();
-                if moved || !appended {
+                let put = if moved || !appended {
                     // Put in order again, each before the marker.
                     mutator.insert_nodes_before(marker, &order);
-                } else if !created.is_empty() {
-                    mutator.insert_nodes_before(marker, &created);
-                }
+                    &order
+                } else {
+                    if !created.is_empty() {
+                        mutator.insert_nodes_before(marker, &created);
+                    }
+                    &created
+                };
+                drop(mutator);
+                put_on_page(document, put);
             });
             next
         });
