@@ -318,8 +318,8 @@ lands:
 - **ACP as the shell↔agentd line — implemented 2026-09-27, superseded
   by the entry above** (stages A–D
   on the integration branch, main merge pending; stage E, external
-  agents, pending a config consultation) (`docs/acp-agentd-design.md`,
-  `docs/acp-agentd-implementation-plan.md`; decision on board #63). The
+  agents, pending a config consultation) (`docs/acp-agentd-design.md`;
+  decision on board #63). The
   shell is an ACP client; `horizon-agentd` speaks ACP v2 in place of the
   remoc agent hub (terminald/logd stay remoc), and external ACP agents
   (Claude Code via `claude-agent-acp`, v1) attach to the same client
@@ -874,8 +874,7 @@ external notification path.
   transcript cache, terminal scroll-window row sharing/shaping cache plus
   directional prefetch and continuous pixel viewport, and variable-height
   Agent transcript virtualization
-  (`docs/agent-ui-performance-design.md`,
-  `docs/terminal-scrollback-design.md`)
+  (`docs/terminal-scrollback-design.md`)
 - 2026-07-22 Native GPUI platform restored on every OS; custom winit platform
   retired so event-loop, IME, renderer presentation, and frame scheduling stay
   under one maintained backend (`docs/native-gpui-platform-design.md`)

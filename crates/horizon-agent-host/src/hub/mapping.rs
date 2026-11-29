@@ -1,6 +1,6 @@
 //! One attachment's translation of a session's `AgentWireEvent` stream into
 //! ACP v2 `session/update`s and `_horizon/*` notifications
-//! (`docs/acp-agentd-implementation-plan.md` "agentd 側").
+//! (`docs/acp-agentd-design.md`).
 //!
 //! The translation is a pure fold over the event sequence: the same
 //! sequence always yields the same output, so a bootstrap replay reproduces

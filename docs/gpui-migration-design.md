@@ -51,7 +51,7 @@ graphs; the theme is a global-signal idiom. Mapping:
   `TerminalSessionModel` entity per terminal (latest `TerminalFrame`),
   one `AgentSessionModel` entity per agent session (state, items,
   state_entry as plain fields). This finishes what
-  `reactive-store-design.md` slice 2 started — the terminal half is
+  the reactive store's slice 2 started — the terminal half is
   still on the whole-map path today — and the `AgentFrameHandle`
   three-signal split becomes notify granularity. The
   `plan_items_write`/`in_place_mutable_item_indices` write-targeting
@@ -317,8 +317,7 @@ Per the state inventory: `create_signal_from_channel` bridges (6 sites
 signals + `diff_block_content`, `.config/ast-grep/overtracking.yml`
 (retired when the Floem shell is deleted, not before), detached-Scope
 lifetime pinning, request-counter signals, `PaneKeyedSignals`, the
-store-swappable accessor boundary convention (`reactive-store-design.md`
-— superseded by entities; the doc gets a closing note at M5).
+store-swappable accessor boundary convention (superseded by entities).
 
 ## Risks carried forward
 

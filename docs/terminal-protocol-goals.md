@@ -161,8 +161,7 @@ defect) remains accepted as backlog #62.
 - `docs/research/session-daemon.md` §2.D, §3 — push/pull as an
   independent axis; tmux/wezterm/zellij precedents.
 - `docs/tasks/backlog.md` #44 — style bits on `TerminalSpan`.
-- `docs/reactive-store-design.md` (superseded) — the floem-era
-  fine-grained-reactivity record. GPUI's Entity/notify removed that
+- The floem-era fine-grained-reactivity record (superseded, removed). GPUI's Entity/notify removed that
   layer's problem; this document addresses the coarse remainder one
   level below it: a notify carries no payload, and paint has no memo.
 - wezterm codec facts verified 2026-07-19 against

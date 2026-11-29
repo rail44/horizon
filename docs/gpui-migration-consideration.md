@@ -16,8 +16,8 @@ is made.
   tree, tab strip, recursive layout).
 - **The transcript-performance problem class dissolves.** Agent output
   UI cost a full roadmap item plus a three-leg defense against Floem's
-  fine-grained-reactivity over-tracking anti-pattern
-  (`docs/agent-ui-performance-design.md`, the ast-grep pre-commit leg).
+  fine-grained-reactivity over-tracking anti-pattern (the ast-grep
+  pre-commit leg).
   GPUI's Entity/notify model plus gpui-component's virtualized
   List/Table removes that class of bug rather than defending against it.
 - **Ecosystem coherence with the ACP direction.** The roadmap now

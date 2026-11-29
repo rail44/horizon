@@ -315,8 +315,7 @@ pub(crate) fn state_indicates_turn_in_flight(state: Option<SessionState>) -> boo
 mod field_scoped_reads_tests {
     //! `pending_approval_call_ids_in`/`state_indicates_turn_in_flight` are
     //! the pure logic factored out of `AgentFrame::pending_approval_call_ids`/
-    //! `is_turn_in_flight` (`docs/reactive-store-design.md`'s foundation-5
-    //! agent-consumer migration) so a caller holding only one `AgentFrame`
+    //! `is_turn_in_flight` so a caller holding only one `AgentFrame`
     //! field's signal can compute the same answer without the other field.
     //! `AgentFrame`'s own methods already delegate to these, so this pins
     //! the extraction didn't change behavior.
