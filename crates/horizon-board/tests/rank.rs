@@ -1,7 +1,7 @@
-//! `rank_between`'s contract, checked over generated bounds: the same
-//! contract and the same shape of bounds, once with proptest and once
-//! with ephyra.
+//! `rank_between`'s contract, checked over generated bounds.
 
+use ephyra::gens;
+use ephyra::{Gen, GenExt};
 use horizon_board::rank_between;
 
 /// What `rank_between(lo, hi)` must return: `None` for a bound that is
@@ -41,79 +41,40 @@ fn holds(lo: Option<&str>, hi: Option<&str>) -> Result<(), String> {
     }
 }
 
-/// The letters a rank is drawn from: the alphabet's edges more often
-/// than the rest, and now and then a letter outside it.
-const EDGES: [char; 4] = ['a', 'b', 'y', 'z'];
-
-mod with_proptest {
-    use super::{EDGES, holds};
-    use proptest::prelude::*;
-
-    fn letter() -> impl Strategy<Value = char> {
-        prop_oneof![
-            4 => proptest::sample::select(EDGES.to_vec()),
-            4 => proptest::char::range('a', 'z'),
-            1 => Just('A'),
-        ]
-    }
-
-    fn rank() -> impl Strategy<Value = String> {
-        proptest::collection::vec(letter(), 0..=5).prop_map(|letters| letters.into_iter().collect())
-    }
-
-    /// Two independent bounds, or `hi` as `lo` with more after it.
-    fn bounds() -> impl Strategy<Value = (Option<String>, Option<String>)> {
-        prop_oneof![
-            (proptest::option::of(rank()), proptest::option::of(rank())),
-            (rank(), rank()).prop_map(|(lo, more)| (Some(lo.clone()), Some(lo + &more))),
-        ]
-    }
-
-    proptest! {
-        #![proptest_config(ProptestConfig::with_cases(10_000))]
-        #[test]
-        fn a_rank_is_between_its_bounds_or_there_is_no_room((lo, hi) in bounds()) {
-            if let Err(why) = holds(lo.as_deref(), hi.as_deref()) {
-                prop_assert!(false, "{}", why);
-            }
-        }
-    }
+/// A rank's letters: the alphabet's edges more often than the rest, and
+/// now and then a letter outside it.
+fn rank() -> impl Gen<Value = String> {
+    let letter = gens::frequency(vec![
+        (4, gens::pick_from(vec!['a', 'b', 'y', 'z']).boxed()),
+        (4, gens::pick_from(('a'..='z').collect()).boxed()),
+        (1, gens::constant('A').boxed()),
+    ]);
+    gens::string_len(letter, 0..=5)
 }
 
-mod with_ephyra {
-    use super::{EDGES, holds};
-    use ephyra::Source;
+/// The bounds `rank_between` is called with.
+#[derive(Clone, Debug, PartialEq, ephyra::Arbitrary)]
+enum Bounds {
+    /// Two independent bounds.
+    Apart {
+        #[ephyra(gen = gens::option(rank()))]
+        lo: Option<String>,
+        #[ephyra(gen = gens::option(rank()))]
+        hi: Option<String>,
+    },
+    /// `hi` as `lo` with `more` after it.
+    Extended {
+        #[ephyra(gen = rank())]
+        lo: String,
+        #[ephyra(gen = rank())]
+        more: String,
+    },
+}
 
-    fn letter(g: &mut Source) -> char {
-        match g.int(0..9u32) {
-            0..4 => *g.pick(&EDGES),
-            4..8 => char::from(g.int(b'a'..=b'z')),
-            _ => 'A',
-        }
-    }
-
-    fn rank(g: &mut Source) -> String {
-        let len = g.int(0..=5usize);
-        (0..len).map(|_| letter(g)).collect()
-    }
-
-    /// Two independent bounds, or `hi` as `lo` with more after it.
-    fn bounds(g: &mut Source) -> (Option<String>, Option<String>) {
-        if g.bool() {
-            let lo = g.bool().then(|| rank(g));
-            let hi = g.bool().then(|| rank(g));
-            (lo, hi)
-        } else {
-            let lo = rank(g);
-            let hi = format!("{lo}{}", rank(g));
-            (Some(lo), Some(hi))
-        }
-    }
-
-    #[ephyra::test(gen = bounds, tests = 10_000)]
-    fn a_rank_is_between_its_bounds_or_there_is_no_room(
-        bounds: (Option<String>, Option<String>),
-    ) -> Result<(), String> {
-        holds(bounds.0.as_deref(), bounds.1.as_deref())
+#[ephyra::test(tests = 10_000)]
+fn a_rank_is_between_its_bounds_or_there_is_no_room(bounds: Bounds) -> Result<(), String> {
+    match bounds {
+        Bounds::Apart { lo, hi } => holds(lo.as_deref(), hi.as_deref()),
+        Bounds::Extended { lo, more } => holds(Some(&lo), Some(&format!("{lo}{more}"))),
     }
 }

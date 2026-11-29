@@ -1,11 +1,12 @@
 //! The scanner's contract over generated streams: what cutting a stream
 //! into chunks may not change, and what a stream built from known pieces
-//! gives. Each is written once and checked with proptest and with ephyra
-//! over the same shapes of input.
+//! gives.
 
 use super::OscNotificationScanner;
 use crate::contract::TerminalNotification;
 use crate::core::program_status::Message;
+use ephyra::gens;
+use ephyra::{Arbitrary, Gen};
 
 /// What feeding a stream gives: the bytes for the parser, the
 /// notifications, the program-status messages with where each stood in
@@ -200,102 +201,28 @@ const ALPHABET: &[u8] = b"\x1b]9;74501\x07\\a";
 const STREAM: usize = 64;
 const CUTS: usize = 3;
 
-mod with_proptest {
-    use super::*;
-    use proptest::prelude::*;
-
-    fn word(least: usize) -> impl Strategy<Value = String> {
-        proptest::collection::vec(proptest::char::range('a', 'z'), least..=6)
-            .prop_map(|letters| letters.into_iter().collect())
-    }
-
-    fn piece() -> impl Strategy<Value = Piece> {
-        let text = proptest::collection::vec(proptest::sample::select(TEXT.to_vec()), 0..=6);
-        prop_oneof![
-            text.prop_map(|bytes| Piece::Text { bytes }),
-            (0u8..=99, proptest::sample::select(b"mHJK".to_vec()))
-                .prop_map(|(parameter, last)| Piece::Csi { parameter, last }),
-            word(0).prop_map(|title| Piece::Title { title }),
-            (word(1), any::<bool>()).prop_map(|(body, st)| Piece::Nine { body, st }),
-            (proptest::option::of(word(1)), word(1), any::<bool>())
-                .prop_map(|(title, body, st)| Piece::Notify { title, body, st }),
-            (0u8..=4, 0u8..=100).prop_map(|(state, percent)| Piece::Progress { state, percent }),
-        ]
-    }
-
-    fn cuts() -> impl Strategy<Value = Vec<usize>> {
-        proptest::collection::vec(0..=STREAM * 2, 0..=CUTS)
-    }
-
-    proptest! {
-        #![proptest_config(ProptestConfig::with_cases(10_000))]
-
-        #[test]
-        fn pieces((pieces, cuts) in (proptest::collection::vec(piece(), 0..=8), cuts())) {
-            if let Err(why) = pieces_give_what_they_are(&pieces, &cuts) {
-                prop_assert!(false, "{}", why);
-            }
-        }
-
-        #[test]
-        fn any_bytes((stream, cuts) in (proptest::collection::vec(any::<u8>(), 0..=STREAM), cuts())) {
-            if let Err(why) = cutting_changes_nothing(&stream, &cuts) {
-                prop_assert!(false, "{}", why);
-            }
-        }
-
-        #[test]
-        fn alphabet_bytes((stream, cuts) in (
-            proptest::collection::vec(proptest::sample::select(ALPHABET.to_vec()), 0..=STREAM),
-            cuts(),
-        )) {
-            if let Err(why) = cutting_changes_nothing(&stream, &cuts) {
-                prop_assert!(false, "{}", why);
-            }
-        }
-    }
+fn cuts() -> impl Gen<Value = Vec<usize>> {
+    gens::vec(gens::int(0..=STREAM * 2)).len(0..=CUTS)
 }
 
-mod with_ephyra {
-    use super::*;
-    use ephyra::gens;
-    use ephyra::{Arbitrary, Gen};
+fn bytes() -> impl Gen<Value = (Vec<u8>, Vec<usize>)> {
+    (gens::vec(gens::int(0u8..=255)).len(0..=STREAM), cuts())
+}
 
-    fn cuts() -> impl Gen<Value = Vec<usize>> {
-        gens::vec(gens::int(0..=STREAM * 2)).len(0..=CUTS)
-    }
+#[ephyra::test(gen = (gens::vec(Piece::arbitrary()).len(0..=8), cuts()), tests = 10_000)]
+fn pieces(input: (Vec<Piece>, Vec<usize>)) -> Result<(), String> {
+    pieces_give_what_they_are(&input.0, &input.1)
+}
 
-    fn any_bytes() -> impl Gen<Value = (Vec<u8>, Vec<usize>)> {
-        (gens::vec(gens::int(0u8..=255)).len(0..=STREAM), cuts())
-    }
+#[ephyra::test(gen = bytes(), tests = 10_000)]
+fn any_bytes(input: (Vec<u8>, Vec<usize>)) -> Result<(), String> {
+    cutting_changes_nothing(&input.0, &input.1)
+}
 
-    #[ephyra::test(gen = (gens::vec(Piece::arbitrary()).len(0..=8), cuts()), tests = 10_000)]
-    fn pieces(input: (Vec<Piece>, Vec<usize>)) -> Result<(), String> {
-        pieces_give_what_they_are(&input.0, &input.1)
-    }
-
-    #[ephyra::test(gen = any_bytes(), tests = 10_000)]
-    fn any_bytes_random(input: (Vec<u8>, Vec<usize>)) -> Result<(), String> {
-        cutting_changes_nothing(&input.0, &input.1)
-    }
-
-    #[ephyra::test(
-        gen = any_bytes(),
-        tests = 10_000,
-        search = |run| {
-            let mut pool = ephyra::loops::Fifo::new();
-            ephyra::loops::fuzz(run, &mut pool, 10_000);
-        }
-    )]
-    fn any_bytes_fuzzed(input: (Vec<u8>, Vec<usize>)) -> Result<(), String> {
-        cutting_changes_nothing(&input.0, &input.1)
-    }
-
-    #[ephyra::test(
-        gen = (gens::vec(gens::pick_from(ALPHABET.to_vec())).len(0..=STREAM), cuts()),
-        tests = 10_000
-    )]
-    fn alphabet_bytes(input: (Vec<u8>, Vec<usize>)) -> Result<(), String> {
-        cutting_changes_nothing(&input.0, &input.1)
-    }
+#[ephyra::test(
+    gen = (gens::vec(gens::pick_from(ALPHABET.to_vec())).len(0..=STREAM), cuts()),
+    tests = 10_000
+)]
+fn alphabet_bytes(input: (Vec<u8>, Vec<usize>)) -> Result<(), String> {
+    cutting_changes_nothing(&input.0, &input.1)
 }

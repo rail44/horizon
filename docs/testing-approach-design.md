@@ -85,22 +85,27 @@ is chunked, the glyph geometry of `horizon-shell-runtime`'s
 `terminal_glyphs.rs`) is tested by the invariant over generated inputs,
 not by a list of examples.
 
-The library is chosen by writing the same small target with ephyra and
-with proptest and comparing them (§4). What each offers:
+The library is ephyra (owner decision 2026-11-29, from the comparisons
+of §4.2 and §4.3). proptest caught as many mutants on the same targets;
+ephyra was chosen for what helps whoever writes the properties, mostly
+agents here:
 
-| | ephyra | proptest (+ proptest-state-machine) |
-|---|---|---|
-| Version | 0.0.1 (2026-10-29), "experimental", API not frozen | 1.12.0 / 0.9.0 (2026-10-10), passive maintenance |
-| Generators | `Fn(&mut Source) -> T`, `derive(Arbitrary)` | `Strategy` combinators |
-| Failures kept | `.ephyra/regressions/*.jsonl` | `proptest-regressions/` (seeds) |
-| Coverage | with `-C instrument-coverage` and `RUST_TEST_THREADS=1`: which functions a property reached, never reached or partly covered; generators steered to unreached code; on a failure, functions ranked as suspects | none |
-| State machines | inputs as step traces (`Trace`), no state-machine API | reference model and system under test, invariants after every transition, shrinking by deleting transitions |
-| Under nextest | not documented | not documented |
+- a generator is `#[derive(ephyra::Arbitrary)]` on a type, or built
+  from `ephyra::gens`, and then shrinks; a generator written as a plain
+  `Fn(&mut Source) -> T`, or put through `map`, does not;
+- `ephyra check` runs a generator marked
+  `#[ephyra::generator(predicate)]` and fails when it gives a value the
+  predicate refuses, so a broken generator is not mistaken for broken
+  code;
+- with its coverage on, a run warns when coverage stops growing
+  (`coverage_plateau`) and a failure ranks the functions it suspects.
 
-ephyra's per-property coverage is what a replacement needs to show
-(§3): that the property reaches the code the deleted examples reached.
-Its costs are an instrumented, single-threaded build and an unsettled
-API.
+Its tests run in the gate as plain tests. Its coverage is used by hand
+while a property is written: `--features ephyra/coverage`,
+`RUSTFLAGS="-C instrument-coverage"`, `EPHYRA_COVERAGE_FILTER=<module
+path>`, in a target directory of its own built with `KACHE_DISABLED=1`
+(§4.3 says why). ephyra is 0.0.1 and its API is not frozen: its version
+is kept as it is, and the properties are mended when it is raised.
 
 ### 2.3 Views and processes: scenarios over shared harness
 
@@ -158,7 +163,7 @@ Steps:
 
 1. Baseline: the three measures on the crate as it is.
 2. The property-test comparison of §2.2 on one small pure target, with
-   both libraries; the choice is made from it.
+   both libraries; the choice is made from it (done: §4.2, §4.3).
 3. A Quint model of `Workspace` and its `Driver`, starting from the
    operations behind the `close_*`, `terminate_session_*` and
    `activate_*` tests of `src/tests.rs`.
@@ -230,6 +235,11 @@ generated bounds with each library, 10,000 cases each.
 generator above was a plain function, so this run could show neither
 ephyra's coverage-guided search nor its shrinking. §4.3 compares them
 again where they can differ.
+
+With ephyra chosen, the bounds became a `#[derive(ephyra::Arbitrary)]`
+enum of ranks built from `ephyra::gens`; the same kind of injected bug
+then shrinks to `Extended { lo: "a", more: "b" }`, the bounds
+`("a", "ab")`.
 
 ### 4.3 The comparison on a parser (2026-11-29)
 
@@ -307,6 +317,5 @@ plain tests, like proptest's.
 
 - Whether cargo-mutants runs in the gate (scoped by `--in-diff`) or by
   hand, as `scripts/refactor-audit` does.
-- The property-test library (§2.2, step 2 of §4).
 - How long `quint run` takes per test under nextest, which runs each
   test in its own process.
