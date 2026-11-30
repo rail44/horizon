@@ -16,13 +16,14 @@ use horizon_board::{Item, Position};
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::reactive_graph::effect::Effect;
 use horizon_ui::reactive_graph::owner::{LocalStorage, StoredValue};
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::{ReadSignal, RwSignal, WriteSignal, signal};
 use horizon_ui::reactive_graph::traits::{
     Get, GetUntracked, Set, Update, With, WithUntracked, WithValue,
 };
 use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{
-    Component, El, OneOf, dispatched, each_layout, el, prevent_default, relayout, stop_propagation,
+    Callable, Callback, Component, El, OneOf, dispatched, each_layout, el, prevent_default,
+    relayout, stop_propagation,
 };
 use keyboard_types::{Key, NamedKey};
 
@@ -119,21 +120,30 @@ struct Held {
 /// change it; the view ([`BoardListView`]) is given it and follows it.
 #[derive(Clone, Copy)]
 pub struct BoardList {
-    items: RwSignal<Vec<Item>>,
-    positions: RwSignal<HashMap<u64, String>>,
-    rows: RwSignal<Vec<Row>>,
+    items: ReadSignal<Vec<Item>>,
+    set_items: WriteSignal<Vec<Item>>,
+    positions: ReadSignal<HashMap<u64, String>>,
+    set_positions: WriteSignal<HashMap<u64, String>>,
+    rows: ReadSignal<Vec<Row>>,
+    set_rows: WriteSignal<Vec<Row>>,
     /// The parents whose children are folded away.
-    pub collapsed: RwSignal<HashSet<u64>>,
-    pub selected: RwSignal<Option<u64>>,
-    pub finished_expanded: RwSignal<bool>,
+    pub collapsed: ReadSignal<HashSet<u64>>,
+    set_collapsed: WriteSignal<HashSet<u64>>,
+    pub selected: ReadSignal<Option<u64>>,
+    set_selected: WriteSignal<Option<u64>>,
+    pub finished_expanded: ReadSignal<bool>,
+    set_finished_expanded: WriteSignal<bool>,
     /// A line above the field: a write refused, a store that did not open.
-    pub notice: RwSignal<Option<String>>,
+    pub notice: ReadSignal<Option<String>>,
+    set_notice: WriteSignal<Option<String>>,
     /// What the sessions the tasks are bound to are doing.
     pub activity: Activity,
-    typed: RwSignal<String>,
+    typed: ReadSignal<String>,
+    set_typed: WriteSignal<String>,
     /// The task whose row is to be brought into view: the view does, and
     /// takes it.
-    reveal: RwSignal<Option<u64>>,
+    reveal: ReadSignal<Option<u64>>,
+    set_reveal: WriteSignal<Option<u64>>,
     held: StoredValue<Rc<Held>, LocalStorage>,
 }
 
@@ -175,11 +185,11 @@ impl BoardList {
             read,
             move |read| match read {
                 Ok((items, positions)) => {
-                    this.items.set(items);
-                    this.positions.set(positions);
+                    this.set_items.set(items);
+                    this.set_positions.set(positions);
                     this.rebuild();
                 }
-                Err(error) => this.notice.set(Some(error.to_string())),
+                Err(error) => this.set_notice.set(Some(error.to_string())),
             },
         );
     }
@@ -194,10 +204,10 @@ impl BoardList {
             job,
             move |wrote| match wrote {
                 Ok(()) => {
-                    this.notice.set(None);
+                    this.set_notice.set(None);
                     this.load();
                 }
-                Err(error) => this.notice.set(Some(write_refusal(&error))),
+                Err(error) => this.set_notice.set(Some(write_refusal(&error))),
             },
         );
     }
@@ -208,7 +218,7 @@ impl BoardList {
                 (self.collapsed).with_untracked(|collapsed| tree_rows(items, positions, collapsed))
             })
         });
-        self.rows.set(rows);
+        self.set_rows.set(rows);
         self.clamp_selection();
     }
 
@@ -231,7 +241,7 @@ impl BoardList {
     fn clamp_selection(&self) {
         let visible = self.visible();
         if !(self.selected.get_untracked()).is_some_and(|id| visible.contains(&id)) {
-            self.selected.set(visible.first().copied());
+            self.set_selected.set(visible.first().copied());
         }
     }
 
@@ -240,8 +250,8 @@ impl BoardList {
         let selected = self.selected.get_untracked();
         let next = step_selection(&visible, selected, forward);
         if next != selected {
-            self.selected.set(next);
-            self.reveal.set(next);
+            self.set_selected.set(next);
+            self.set_reveal.set(next);
         }
     }
 
@@ -249,10 +259,10 @@ impl BoardList {
         match command {
             ListCommand::SelectNext => self.step(true),
             ListCommand::SelectPrevious => self.step(false),
-            ListCommand::SelectTask(id) => self.selected.set(Some(id)),
+            ListCommand::SelectTask(id) => self.set_selected.set(Some(id)),
             ListCommand::Expand => {
                 if let Some(row) = self.selected_row().filter(|row| row.collapsed) {
-                    self.collapsed.update(|collapsed| {
+                    self.set_collapsed.update(|collapsed| {
                         collapsed.remove(&row.item.id);
                     });
                     self.rebuild();
@@ -265,13 +275,13 @@ impl BoardList {
                     return;
                 };
                 if row.has_children && !row.collapsed {
-                    self.collapsed.update(|collapsed| {
+                    self.set_collapsed.update(|collapsed| {
                         collapsed.insert(row.item.id);
                     });
                     self.rebuild();
                 } else if let Some(parent) = row.item.parent {
-                    self.selected.set(Some(parent));
-                    self.reveal.set(Some(parent));
+                    self.set_selected.set(Some(parent));
+                    self.set_reveal.set(Some(parent));
                 }
             }
             ListCommand::ToggleExpansion(id) => {
@@ -279,7 +289,7 @@ impl BoardList {
                     rows.iter().any(|row| row.item.id == id && row.has_children)
                 });
                 if parent {
-                    self.collapsed.update(|collapsed| {
+                    self.set_collapsed.update(|collapsed| {
                         if !collapsed.remove(&id) {
                             collapsed.insert(id);
                         }
@@ -288,7 +298,7 @@ impl BoardList {
                 }
             }
             ListCommand::ToggleFinished => {
-                self.finished_expanded
+                self.set_finished_expanded
                     .update(|expanded| *expanded = !*expanded);
                 self.clamp_selection();
             }
@@ -309,25 +319,27 @@ impl BoardList {
                     self.move_task(id, position);
                 }
             }
+            ListCommand::Type(typed) => self.set_typed.set(typed),
             ListCommand::AddTask => {
                 let Some(title) = parse_new_task(&self.typed.get_untracked()) else {
                     return;
                 };
-                self.typed.set(String::new());
+                self.set_typed.set(String::new());
                 self.mutate(move |store| {
                     Box::pin(async move {
                         (store.add(&title, "", None, Position::Bottom).await).map(|_| ())
                     })
                 });
             }
-            // A drop: carried out by `move_task` where it lands.
+            // A drop: carried out as `MoveTask` where it lands.
             ListCommand::Reorder => {}
+            ListCommand::MoveTask(id, position) => self.move_task(id, position),
         }
     }
 
     /// The moved task stays the selected one.
     fn move_task(&self, id: u64, position: Position) {
-        self.selected.set(Some(id));
+        self.set_selected.set(Some(id));
         self.mutate(move |store| {
             Box::pin(async move { store.move_item(id, position).await.map(|_| ()) })
         });
@@ -389,7 +401,12 @@ struct Marks {
     indicator: OneOf<Option<(u64, DropHalf)>>,
 }
 
-fn row(state: BoardList, marks: &Marks, row: &Row) -> El {
+fn row(
+    state: BoardList,
+    execute: impl Fn(ListCommand) + Copy + 'static,
+    marks: &Marks,
+    row: &Row,
+) -> El {
     let (marked, above, below) = (marks.clone(), marks.clone(), marks.clone());
     let (id, item) = (row.item.id, &row.item);
     let now = model::now_ms();
@@ -407,9 +424,7 @@ fn row(state: BoardList, marks: &Marks, row: &Row) -> El {
             .text(if row.collapsed { "▸" } else { "▾" })
             // The fold alone: not a press that selects or drags the row.
             .on("pointerdown", |_| stop_propagation())
-            .on("click", move |_| {
-                state.execute(ListCommand::ToggleExpansion(id))
-            });
+            .on("click", move |_| execute(ListCommand::ToggleExpansion(id)));
     }
     let tail = el("div").class(styles::TAIL);
     // The unread posts folded away under the row, beside its own.
@@ -478,17 +493,35 @@ impl BoardList {
         sessions: Sessions,
         ask: impl Fn(Asked) + 'static,
     ) -> Self {
+        let (items, set_items) = signal(Vec::new());
+        let (positions, set_positions) = signal(HashMap::new());
+        let (rows, set_rows) = signal(Vec::new());
+        let (collapsed, set_collapsed) = signal(HashSet::new());
+        let (selected, set_selected) = signal(None);
+        let (finished_expanded, set_finished_expanded) = signal(false);
+        let (notice, set_notice) = signal(None);
+        let (typed, set_typed) = signal(String::new());
+        let (reveal, set_reveal) = signal(None);
         let list = BoardList {
-            items: RwSignal::new(Vec::new()),
-            positions: RwSignal::new(HashMap::new()),
-            rows: RwSignal::new(Vec::new()),
-            collapsed: RwSignal::new(HashSet::new()),
-            selected: RwSignal::new(None),
-            finished_expanded: RwSignal::new(false),
-            notice: RwSignal::new(None),
+            items,
+            set_items,
+            positions,
+            set_positions,
+            rows,
+            set_rows,
+            collapsed,
+            set_collapsed,
+            selected,
+            set_selected,
+            finished_expanded,
+            set_finished_expanded,
+            notice,
+            set_notice,
             activity: sessions.activity,
-            typed: RwSignal::new(String::new()),
-            reveal: RwSignal::new(None),
+            typed,
+            set_typed,
+            reveal,
+            set_reveal,
             held: StoredValue::new_local(Rc::new(Held {
                 source: source.clone(),
                 background: background.clone(),
@@ -513,18 +546,21 @@ impl BoardList {
     }
 }
 
-/// The list's view, over the list a pane keeps.
+/// The list's view, over the list a pane keeps: it reads the list, and
+/// tells what is to be done to it.
 pub struct BoardListView {
     pub list: BoardList,
+    pub on_command: Callback<ListCommand>,
 }
 
 impl Component for BoardListView {
     fn view(self) -> El {
-        view(self.list)
+        view(self.list, self.on_command)
     }
 }
 
-fn view(state: BoardList) -> El {
+fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
+    let execute = move |command: ListCommand| on_command.run(command);
     let root = el("div").class(styles::BOARD_LIST).attr("tabindex", "0");
     let field = el("input").attr("type", "text");
     let scroll = el("div").class(styles::ROWS);
@@ -585,7 +621,7 @@ fn view(state: BoardList) -> El {
         move |line| match line {
             Line::Task(task, _) => {
                 let id = task.item.id;
-                let element = row(state, &marks, task).on("pointerdown", move |event| {
+                let element = row(state, execute, &marks, task).on("pointerdown", move |event| {
                     if let DomEventData::PointerDown(pointer) = &event.data {
                         pressed.set(Some((id, pointer.page_x(), pointer.page_y())));
                     }
@@ -602,7 +638,7 @@ fn view(state: BoardList) -> El {
                     .class(styles::BAND)
                     .child(el("span").text(if *expanded { "▾" } else { "▸" }))
                     .child(el("span").text(&chrome::done_band(*count)))
-                    .on("click", move |_| state.execute(ListCommand::ToggleFinished));
+                    .on("click", move |_| execute(ListCommand::ToggleFinished));
                 if *unread > 0 {
                     let unread = chrome::unread_count(*unread);
                     band.child(Chip {
@@ -625,7 +661,9 @@ fn view(state: BoardList) -> El {
         let Some(id) = state.reveal.get_untracked() else {
             return;
         };
-        state.reveal.set(None);
+        // (Taken: what the view writes of the list, until a row can be
+        // brought into view as it is chosen.)
+        state.set_reveal.set(None);
         let row = revealing.borrow().get(&id).copied();
         let (Some(row), Some(view)) = (row.and_then(|row| page.bounds(row)), page.bounds(scroll))
         else {
@@ -641,7 +679,7 @@ fn view(state: BoardList) -> El {
     });
 
     let dragged = elements.clone();
-    root.keys(keyed(LIST_KEYS, move |command| state.execute(command)))
+    root.keys(keyed(LIST_KEYS, execute))
         .on("pointermove", move |event| {
             let DomEventData::PointerMove(pointer) = &event.data else {
                 return;
@@ -692,7 +730,7 @@ fn view(state: BoardList) -> El {
             if carried.get_untracked().is_none() {
                 // A press and a release in place: a click on the row,
                 // which takes the keys.
-                state.execute(ListCommand::SelectTask(id));
+                execute(ListCommand::SelectTask(id));
                 root.focus();
                 return;
             }
@@ -704,7 +742,7 @@ fn view(state: BoardList) -> El {
                     .with_untracked(|items| drop_position_from_half(id, items, target, half))
             });
             if let Some(position) = position {
-                state.move_task(id, position);
+                execute(ListCommand::MoveTask(id, position));
             }
         })
         .child(el("div").class(styles::HEAD).text_dyn(move || {
@@ -734,7 +772,7 @@ fn view(state: BoardList) -> El {
                         };
                         match &key.key {
                             Key::Named(NamedKey::Enter) => {
-                                state.execute(ListCommand::AddTask);
+                                execute(ListCommand::AddTask);
                                 prevent_default();
                             }
                             Key::Named(NamedKey::Escape) => {
@@ -750,7 +788,7 @@ fn view(state: BoardList) -> El {
                 }),
                 value: Some(state.typed.into()),
                 on_input: Some(horizon_ui::Callback::new(move |typed| {
-                    state.typed.set(typed)
+                    execute(ListCommand::Type(typed))
                 })),
             }),
         )

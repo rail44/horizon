@@ -31,6 +31,10 @@ pub enum ThreadCommand {
     SelectPost(usize),
     FocusComposer,
     LeaveComposer,
+    /// What is typed in the reply's field.
+    Type(String),
+    /// What is typed in the field for a new status.
+    TypeStatus(String),
     ToggleClosed,
     /// Writes the status the header's input holds.
     SaveStatus,
@@ -57,10 +61,14 @@ pub enum ListCommand {
     /// Moves the selected task among its siblings.
     MoveUp,
     MoveDown,
+    /// What is typed in the pinned input, for a new task.
+    Type(String),
     /// Adds a top-level task from the pinned input.
     AddTask,
     /// Applies the move the drop indicator is showing.
     Reorder,
+    /// Moves a task to a place: a drop.
+    MoveTask(u64, horizon_board::Position),
 }
 
 /// Keys that do one thing in a view, as its key map and the bar at the

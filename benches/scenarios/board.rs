@@ -85,7 +85,11 @@ fn list(count: usize) -> Stage {
             horizon::board::Sessions::untold(),
             |_| {},
         );
-        let root = BoardListView { list: state }.view();
+        let root = BoardListView {
+            list: state,
+            on_command: horizon_ui::Callback::new(move |command| state.execute(command)),
+        }
+        .view();
         list = Some(state);
         themed(Theme::built_in, root.focus())
     });
@@ -143,7 +147,11 @@ fn thread(posts: usize) -> Stage {
             horizon::board::Sessions::untold(),
             |_| {},
         );
-        let root = BoardThreadView { thread }.view();
+        let root = BoardThreadView {
+            thread,
+            on_command: horizon_ui::Callback::new(move |command| thread.execute(command)),
+        }
+        .view();
         themed(Theme::built_in, root.focus())
     });
     stage.until_text("the page", "投稿の多いタスク");

@@ -85,7 +85,11 @@ fn open(items: Vec<Item>) -> Opened {
         let state = BoardList::new(source, Background::default(), sessions, move |asked| {
             log.borrow_mut().push(asked)
         });
-        let root = BoardListView { list: state }.view();
+        let root = BoardListView {
+            list: state,
+            on_command: horizon_ui::Callback::new(move |command| state.execute(command)),
+        }
+        .view();
         list = Some(state);
         top = Some(root.0);
         themed(Theme::built_in, root.focus())

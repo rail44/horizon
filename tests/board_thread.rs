@@ -100,7 +100,11 @@ fn open_at(items: Vec<Item>, task: u64, width: u32) -> Opened {
             horizon::board::Sessions::untold(),
             move |asked| log.borrow_mut().push(asked),
         );
-        let root = BoardThreadView { thread: state }.view();
+        let root = BoardThreadView {
+            thread: state,
+            on_command: horizon_ui::Callback::new(move |command| state.execute(command)),
+        }
+        .view();
         thread = Some(state);
         top = Some(root.0);
         themed(Theme::built_in, root.focus())

@@ -15,14 +15,14 @@ use horizon_board::{Comment, Item, read_position_advances};
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::reactive_graph::effect::Effect;
 use horizon_ui::reactive_graph::owner::{LocalStorage, StoredValue, on_cleanup};
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::{ReadSignal, RwSignal, WriteSignal, signal};
 use horizon_ui::reactive_graph::traits::{
     Get, GetUntracked, Set, Update, With, WithUntracked, WithValue,
 };
 use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{
-    Callback, Component, El, OneOf, dispatched, each_layout, el, prevent_default, relayout,
-    stop_propagation,
+    Callable, Callback, Component, El, OneOf, dispatched, each_layout, el, prevent_default,
+    relayout, stop_propagation,
 };
 use horizon_workspace::SessionId;
 use keyboard_types::{Key, NamedKey};
@@ -160,24 +160,34 @@ struct Held {
 /// ([`BoardThreadView`]) is given it and follows it.
 #[derive(Clone, Copy)]
 pub struct BoardThread {
-    pub task: RwSignal<u64>,
-    item: RwSignal<Option<Item>>,
-    positions: RwSignal<HashMap<u64, String>>,
+    pub task: ReadSignal<u64>,
+    set_task: WriteSignal<u64>,
+    item: ReadSignal<Option<Item>>,
+    set_item: WriteSignal<Option<Item>>,
+    positions: ReadSignal<HashMap<u64, String>>,
+    set_positions: WriteSignal<HashMap<u64, String>>,
     /// The post the keyboard is on.
-    pub cursor: RwSignal<Option<usize>>,
+    pub cursor: ReadSignal<Option<usize>>,
+    set_cursor: WriteSignal<Option<usize>>,
     /// The long posts opened in full.
-    expanded: RwSignal<HashSet<String>>,
-    pub notice: RwSignal<Option<String>>,
+    expanded: ReadSignal<HashSet<String>>,
+    set_expanded: WriteSignal<HashSet<String>>,
+    pub notice: ReadSignal<Option<String>>,
+    set_notice: WriteSignal<Option<String>>,
     /// What the sessions the task is bound to are doing.
     pub activity: Activity,
-    typed: RwSignal<String>,
-    status_typed: RwSignal<String>,
+    typed: ReadSignal<String>,
+    set_typed: WriteSignal<String>,
+    status_typed: ReadSignal<String>,
+    set_status_typed: WriteSignal<String>,
     /// The post to bring into view: the view does, and takes it.
-    reveal: RwSignal<Option<usize>>,
+    reveal: ReadSignal<Option<usize>>,
+    set_reveal: WriteSignal<Option<usize>>,
     /// Whether the keys are in the reply's field: the view puts them
     /// there or back in the thread as this changes, and tells it where
     /// they went.
-    composing: RwSignal<bool>,
+    composing: ReadSignal<bool>,
+    set_composing: WriteSignal<bool>,
     held: StoredValue<Rc<Held>, LocalStorage>,
 }
 
@@ -190,7 +200,7 @@ impl BoardThread {
 
     /// Says what went wrong with something asked for, on the notice line.
     fn failed(&self) -> Callback<String> {
-        let notice = self.notice;
+        let notice = self.set_notice;
         Callback::new(move |error| notice.set(Some(error)))
     }
 
@@ -209,16 +219,16 @@ impl BoardThread {
                         return;
                     }
                     let posts = item.as_ref().map_or(0, |item| item.comments.len());
-                    this.item.set(item);
-                    this.positions.set(positions);
+                    this.set_item.set(item);
+                    this.set_positions.set(positions);
                     let cursor = match (this.cursor.get_untracked(), posts) {
                         (_, 0) => None,
                         (Some(index), posts) => Some(index.min(posts - 1)),
                         (None, _) => Some(0),
                     };
-                    this.cursor.set(cursor);
+                    this.set_cursor.set(cursor);
                 }
-                Err(error) => this.notice.set(Some(error.to_string())),
+                Err(error) => this.set_notice.set(Some(error.to_string())),
             }
         });
     }
@@ -231,10 +241,10 @@ impl BoardThread {
             job,
             move |wrote| match wrote {
                 Ok(()) => {
-                    this.notice.set(None);
+                    this.set_notice.set(None);
                     this.load();
                 }
-                Err(error) => this.notice.set(Some(write_refusal(&error))),
+                Err(error) => this.set_notice.set(Some(write_refusal(&error))),
             },
         );
     }
@@ -244,11 +254,11 @@ impl BoardThread {
         if self.task.get_untracked() == task {
             return;
         }
-        self.task.set(task);
-        self.item.set(None);
-        self.cursor.set(None);
-        self.expanded.set(HashSet::new());
-        self.notice.set(None);
+        self.set_task.set(task);
+        self.set_item.set(None);
+        self.set_cursor.set(None);
+        self.set_expanded.set(HashSet::new());
+        self.set_notice.set(None);
         self.load();
     }
 
@@ -275,7 +285,7 @@ impl BoardThread {
         let Some(id) = advanced else {
             return;
         };
-        self.positions.update(|positions| {
+        self.set_positions.update(|positions| {
             positions.insert(id, message.clone());
         });
         let held = self.held();
@@ -292,8 +302,8 @@ impl BoardThread {
                 let cursor = self.cursor.get_untracked();
                 let next = step_post(self.posts(), cursor, forward);
                 if next != cursor {
-                    self.cursor.set(next);
-                    self.reveal.set(next);
+                    self.set_cursor.set(next);
+                    self.set_reveal.set(next);
                 }
             }
             ThreadCommand::ToggleCurrentPost => {
@@ -305,19 +315,21 @@ impl BoardThread {
                     self.execute(ThreadCommand::TogglePost(id));
                 }
             }
-            ThreadCommand::TogglePost(id) => self.expanded.update(|expanded| {
+            ThreadCommand::TogglePost(id) => self.set_expanded.update(|expanded| {
                 if !expanded.remove(&id) {
                     expanded.insert(id);
                 }
             }),
             ThreadCommand::SelectPost(index) => {
                 if index < self.posts() {
-                    self.cursor.set(Some(index));
-                    self.composing.set(false);
+                    self.set_cursor.set(Some(index));
+                    self.set_composing.set(false);
                 }
             }
-            ThreadCommand::FocusComposer => self.composing.set(true),
-            ThreadCommand::LeaveComposer => self.composing.set(false),
+            ThreadCommand::FocusComposer => self.set_composing.set(true),
+            ThreadCommand::Type(typed) => self.set_typed.set(typed),
+            ThreadCommand::TypeStatus(typed) => self.set_status_typed.set(typed),
+            ThreadCommand::LeaveComposer => self.set_composing.set(false),
             ThreadCommand::ToggleClosed => {
                 let state = (self.item)
                     .with_untracked(|item| item.as_ref().map(|item| (item.id, !item.is_closed)));
@@ -333,7 +345,7 @@ impl BoardThread {
                 if status.is_empty() {
                     return;
                 }
-                self.status_typed.set(String::new());
+                self.set_status_typed.set(String::new());
                 self.mutate(move |store| {
                     Box::pin(async move { store.set_status(id, &status).await })
                 });
@@ -352,7 +364,7 @@ impl BoardThread {
                 if text.is_empty() {
                     return;
                 }
-                self.typed.set(String::new());
+                self.set_typed.set(String::new());
                 let consulted = text.clone();
                 self.mutate(move |store| {
                     Box::pin(async move { store.comment(id, "owner", &text).await })
@@ -377,24 +389,29 @@ fn author_label(author: &str) -> String {
     }
 }
 
-fn action(kind: ButtonKind, label: &str, state: BoardThread, command: ThreadCommand) -> El {
+fn action(
+    kind: ButtonKind,
+    label: &str,
+    on_command: Callback<ThreadCommand>,
+    command: ThreadCommand,
+) -> El {
     Button {
         label,
         kind,
-        on_press: Some(Callback::new(move |()| state.execute(command.clone()))),
+        on_press: Some(Callback::new(move |()| on_command.run(command.clone()))),
         ..Default::default()
     }
     .view()
 }
 
 /// The task's actions: the same wherever in the band they are.
-fn actions(state: BoardThread, closed: bool, has_session: bool) -> El {
+fn actions(on_command: Callback<ThreadCommand>, closed: bool, has_session: bool) -> El {
     let actions = el("div")
         .class(styles::ACTIONS)
         .child(action(
             ButtonKind::Primary,
             chrome::REPLY,
-            state,
+            on_command,
             ThreadCommand::FocusComposer,
         ))
         .child(action(
@@ -404,14 +421,14 @@ fn actions(state: BoardThread, closed: bool, has_session: bool) -> El {
             } else {
                 chrome::CLOSE
             },
-            state,
+            on_command,
             ThreadCommand::ToggleClosed,
         ));
     if has_session {
         actions.child(action(
             ButtonKind::Plain,
             chrome::SESSION,
-            state,
+            on_command,
             ThreadCommand::OpenTaskSession,
         ));
     }
@@ -447,7 +464,7 @@ fn chips(state: BoardThread, item: &Item, unread: usize) -> El {
 /// One post. What it shows of its own state (unread, folded) is fixed
 /// when it is built: a post is built again when that changes.
 fn post(
-    state: BoardThread,
+    on_command: Callback<ThreadCommand>,
     current: &OneOf<Option<usize>>,
     index: usize,
     comment: &Comment,
@@ -496,13 +513,13 @@ fn post(
     head.child(el("div").class(styles::SPACER));
     let on_hover = el("div").class(styles::ON_HOVER).child(
         el("span").text(chrome::REPLY).on("click", move |_| {
-            state.execute(ThreadCommand::FocusComposer)
+            on_command.run(ThreadCommand::FocusComposer)
         }),
     );
     if foldable && expanded {
         let id = comment.id.clone();
         on_hover.child(el("span").text(chrome::COLLAPSE).on("click", move |_| {
-            state.execute(ThreadCommand::TogglePost(id.clone()));
+            on_command.run(ThreadCommand::TogglePost(id.clone()));
         }));
     }
     head.child(on_hover);
@@ -519,7 +536,7 @@ fn post(
         .child(head)
         .child(text)
         .on("click", move |_| {
-            state.execute(ThreadCommand::SelectPost(index))
+            on_command.run(ThreadCommand::SelectPost(index))
         });
     if let Some(fold) = fold {
         let id = comment.id.clone();
@@ -528,7 +545,7 @@ fn post(
                 .class(styles::MORE)
                 .text(&chrome::more_lines(fold.hidden_lines))
                 .on("click", move |_| {
-                    state.execute(ThreadCommand::TogglePost(id.clone()));
+                    on_command.run(ThreadCommand::TogglePost(id.clone()));
                     stop_propagation();
                 }),
         );
@@ -543,22 +560,42 @@ impl BoardThread {
         source: Source,
         background: Background,
         // The task the thread is of: it follows it.
-        task: Signal<u64>,
+        given: Signal<u64>,
         sessions: Sessions,
         ask: impl Fn(Asked) + 'static,
     ) -> Self {
+        let (task, set_task) = signal(given.get_untracked());
+        let (item, set_item) = signal(None);
+        let (positions, set_positions) = signal(HashMap::new());
+        let (cursor, set_cursor) = signal(None);
+        let (expanded, set_expanded) = signal(HashSet::new());
+        let (notice, set_notice) = signal(None);
+        let (typed, set_typed) = signal(String::new());
+        let (status_typed, set_status_typed) = signal(String::new());
+        let (reveal, set_reveal) = signal(None);
+        let (composing, set_composing) = signal(false);
         let thread = BoardThread {
-            task: RwSignal::new(task.get_untracked()),
-            item: RwSignal::new(None),
-            positions: RwSignal::new(HashMap::new()),
-            cursor: RwSignal::new(None),
-            expanded: RwSignal::new(HashSet::new()),
-            notice: RwSignal::new(None),
+            task,
+            set_task,
+            item,
+            set_item,
+            positions,
+            set_positions,
+            cursor,
+            set_cursor,
+            expanded,
+            set_expanded,
+            notice,
+            set_notice,
             activity: sessions.activity,
-            typed: RwSignal::new(String::new()),
-            status_typed: RwSignal::new(String::new()),
-            reveal: RwSignal::new(None),
-            composing: RwSignal::new(false),
+            typed,
+            set_typed,
+            status_typed,
+            set_status_typed,
+            reveal,
+            set_reveal,
+            composing,
+            set_composing,
             held: StoredValue::new_local(Rc::new(Held {
                 source: source.clone(),
                 background: background.clone(),
@@ -574,7 +611,7 @@ impl BoardThread {
             }));
         });
         // Another task given from outside is shown in the same thread.
-        Effect::new(move |_| thread.show_task(task.get()));
+        Effect::new(move |_| thread.show_task(given.get()));
         thread.load();
         if let Source::Root(root) = source {
             let stop = follow(root, background, move || thread.load());
@@ -589,18 +626,20 @@ impl BoardThread {
     }
 }
 
-/// The thread's view, over the thread a pane keeps.
+/// The thread's view, over the thread a pane keeps: it reads the thread,
+/// and tells what is to be done to it.
 pub struct BoardThreadView {
     pub thread: BoardThread,
+    pub on_command: Callback<ThreadCommand>,
 }
 
 impl Component for BoardThreadView {
     fn view(self) -> El {
-        view(self.thread)
+        view(self.thread, self.on_command)
     }
 }
 
-fn view(state: BoardThread) -> El {
+fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
     let root = el("div").attr("tabindex", "0");
     let reply = el("textarea");
     let status = el("input").attr("type", "text");
@@ -624,10 +663,12 @@ fn view(state: BoardThread) -> El {
         }
         composing
     });
-    reply.on("focusin", move |_| state.composing.set(true));
+    reply.on("focusin", move |_| {
+        on_command.run(ThreadCommand::FocusComposer)
+    });
     root.on("focusin", move |event| {
         if event.target == root.0 {
-            state.composing.set(false);
+            on_command.run(ThreadCommand::LeaveComposer);
         }
     });
     let found = move || state.item.with(Option::is_some);
@@ -657,7 +698,7 @@ fn view(state: BoardThread) -> El {
         slot(false),
         |shown| *shown,
         move |(closed, has_session)| {
-            let built = actions(state, *closed, *has_session);
+            let built = actions(on_command, *closed, *has_session);
             kept_actions.set(Some(built));
             built
         },
@@ -669,11 +710,11 @@ fn view(state: BoardThread) -> El {
             };
             match &key.key {
                 Key::Named(NamedKey::Enter) => {
-                    state.execute(ThreadCommand::SaveStatus);
+                    on_command.run(ThreadCommand::SaveStatus);
                     prevent_default();
                 }
                 Key::Named(NamedKey::Escape) => {
-                    state.execute(ThreadCommand::LeaveComposer);
+                    on_command.run(ThreadCommand::LeaveComposer);
                 }
                 _ => {}
             }
@@ -685,7 +726,9 @@ fn view(state: BoardThread) -> El {
             shown: Signal::derive(move || state.status_typed.with(String::is_empty)),
         }),
         value: Some(state.status_typed.into()),
-        on_input: Some(Callback::new(move |typed| state.status_typed.set(typed))),
+        on_input: Some(Callback::new(move |typed| {
+            on_command.run(ThreadCommand::TypeStatus(typed))
+        })),
     });
     let line = el("div")
         .class(styles::STATE)
@@ -720,7 +763,7 @@ fn view(state: BoardThread) -> El {
             slot(true),
             |shown| *shown,
             move |(closed, has_session)| {
-                let built = actions(state, *closed, *has_session);
+                let built = actions(on_command, *closed, *has_session);
                 kept_again.set(Some(built));
                 built
             },
@@ -781,7 +824,7 @@ fn view(state: BoardThread) -> El {
                 )
             },
             move |(index, comment, unread, expanded)| {
-                let element = post(state, &current, *index, comment, *unread, *expanded);
+                let element = post(on_command, &current, *index, comment, *unread, *expanded);
                 known.borrow_mut().insert(comment.id.clone(), element);
                 element
             },
@@ -812,12 +855,12 @@ fn view(state: BoardThread) -> El {
                         Key::Named(NamedKey::Enter)
                             if !key.modifiers.shift() && !key.is_composing =>
                         {
-                            state.execute(ThreadCommand::PostMessage);
+                            on_command.run(ThreadCommand::PostMessage);
                             rows.set(COMPOSER_MIN_ROWS);
                             prevent_default();
                         }
                         Key::Named(NamedKey::Escape) => {
-                            state.execute(ThreadCommand::LeaveComposer);
+                            on_command.run(ThreadCommand::LeaveComposer);
                         }
                         _ => {}
                     }
@@ -828,7 +871,9 @@ fn view(state: BoardThread) -> El {
                 shown: Signal::derive(move || state.typed.with(String::is_empty)),
             }),
             value: Some(state.typed.into()),
-            on_input: Some(Callback::new(move |typed| state.typed.set(typed))),
+            on_input: Some(Callback::new(move |typed| {
+                on_command.run(ThreadCommand::Type(typed))
+            })),
         })
         .child(
             el("div")
@@ -870,7 +915,9 @@ fn view(state: BoardThread) -> El {
         });
         let reveal = state.reveal.get_untracked();
         if reveal.is_some() {
-            state.reveal.set(None);
+            // (Taken: what the view writes of the thread, until a post can
+            // be brought into view as it is chosen.)
+            state.set_reveal.set(None);
         }
         if let Some(index) = reveal
             && let Some(bounds) = posts.get(index).and_then(|(_, post)| page.bounds(*post))
@@ -907,7 +954,7 @@ fn view(state: BoardThread) -> El {
     });
 
     root.keys(super::list::keyed(THREAD_KEYS, move |command| {
-        state.execute(command)
+        on_command.run(command)
     }))
     // The band, the column and the field are built once and stay: with no
     // task to show they are only not drawn.

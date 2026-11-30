@@ -135,7 +135,11 @@ fn a_task_added_in_the_list_is_written_and_one_written_elsewhere_arrives() {
             horizon::board::Sessions::untold(),
             |_| {},
         );
-        let root = BoardListView { list: state }.view();
+        let root = BoardListView {
+            list: state,
+            on_command: horizon_ui::Callback::new(move |command| state.execute(command)),
+        }
+        .view();
         (list, top) = (Some(state), Some(root.0));
         themed(Theme::built_in, root.focus())
     });

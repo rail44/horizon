@@ -126,7 +126,10 @@ impl Plugin for BoardListPlugin {
         let list = list::BoardList::new(self.source, self.background, sessions, move |asked| {
             ask.run(ListAsked::View(asked))
         });
-        let view = horizon_ui::Component::view(list::BoardListView { list });
+        let view = horizon_ui::Component::view(list::BoardListView {
+            list,
+            on_command: Callback::new(move |command| list.execute(command)),
+        });
         let run = Callback::new(move |command| {
             let asked = match command {
                 BoardListCommand::ToggleExpansion => {
@@ -257,7 +260,10 @@ impl Plugin for BoardThreadPlugin {
             sessions,
             move |asked| ask.run(ThreadAsked::View(asked)),
         );
-        let view = horizon_ui::Component::view(thread::BoardThreadView { thread: shown });
+        let view = horizon_ui::Component::view(thread::BoardThreadView {
+            thread: shown,
+            on_command: Callback::new(move |command| shown.execute(command)),
+        });
         let run = Callback::new(move |command| {
             shown.execute(match command {
                 BoardThreadCommand::OpenTaskSession => ThreadCommand::OpenTaskSession,
