@@ -52,7 +52,7 @@ pub(super) fn view(shell: Shell) -> El {
         let Some(entry) = entries.get(index).filter(|entry| entry.enabled) else {
             return;
         };
-        shell.modal.set(None);
+        shell.set_modal.set(None);
         shell.run(entry);
         if shell.modal.get_untracked().is_none() {
             shell.change(Workspace::exit_workspace_mode);

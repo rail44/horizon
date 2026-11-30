@@ -12,7 +12,7 @@ use horizon_board::{BoardEvent, Comment, Item, Store, sample_envelopes};
 use horizon_theme_css::{Theme, themed};
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{BlitzImeEvent, BlitzKeyEvent, KeyState, UiEvent};
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::{WriteSignal, signal};
 use horizon_ui::reactive_graph::traits::{GetUntracked, Set};
 use horizon_ui::testing::click_at;
 use horizon_ui::{App, Component};
@@ -23,7 +23,7 @@ struct Opened {
     app: App,
     thread: BoardThread,
     /// The task the view is given: it follows it.
-    shown: RwSignal<u64>,
+    shown: WriteSignal<u64>,
     asked: Rc<RefCell<Vec<Asked>>>,
     /// The element the view returned: what the tests look under.
     root: NodeId,
@@ -91,8 +91,8 @@ fn open_at(items: Vec<Item>, task: u64, width: u32) -> Opened {
     // (Made on the page: a signal is its page's.)
     let mut given = None;
     let app = App::new(width, 600, "Test", horizon_theme_css::CSS, || {
-        let shown = RwSignal::new(task);
-        given = Some(shown);
+        let (shown, set_shown) = signal(task);
+        given = Some(set_shown);
         let state = BoardThread::new(
             source,
             Background::default(),

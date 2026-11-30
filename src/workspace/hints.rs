@@ -14,7 +14,7 @@ use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::keys::{self, Kept};
 use horizon_ui::reactive_graph::effect::Effect;
 use horizon_ui::reactive_graph::owner::Owner;
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::signal;
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, Update, WithUntracked};
 use horizon_ui::{El, each_layout};
 use horizon_workspace::Workspace;
@@ -23,7 +23,7 @@ use super::keymap::Bound;
 use super::keys::MODE;
 use super::{Shell, plugins};
 use crate::extension::Running;
-use crate::plugin_host::Asks;
+use crate::plugin_host::{Asks, Failure};
 
 /// The extension the status bar is.
 const STATUS_BAR: &str = "status-bar";
@@ -50,11 +50,11 @@ impl Shell {
     /// carried out or not as anything changes.
     pub(super) fn say_own_keys(&self, root: El) -> El {
         let shell = *self;
-        let said = RwSignal::new(String::new());
+        let (said, set_said) = signal(String::new());
         each_layout(move |_| {
             let now = keys::written(&shell.own_keys());
             if said.with_untracked(|was| *was != now) {
-                said.set(now);
+                set_said.set(now);
             }
         });
         root.attr_dyn(keys::ATTRIBUTE, move || said.get())
@@ -108,7 +108,7 @@ impl Shell {
     /// not change the document.)
     pub(super) fn remake_status_bar(&self, names: &[&str]) {
         if names.contains(&STATUS_BAR) {
-            self.status_asked
+            self.set_status_asked
                 .update(|asked| *asked = asked.wrapping_add(1));
         }
     }
@@ -142,7 +142,7 @@ impl Shell {
         };
         let owner = kept.owner.child();
         let shown = owner.with(|| {
-            let failed = RwSignal::new(None::<String>);
+            let failed = Failure::new();
             let shown = extension.show_status_bar(Asks::default(), kept.wake.clone(), failed);
             shown.map(|(running, node)| {
                 let running = Rc::new(running);

@@ -4,7 +4,7 @@
 use crate::board::model::{ListCommand, ThreadCommand};
 use horizon_ui::Accessor;
 use horizon_ui::reactive_graph::effect::Effect;
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::signal;
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked};
 use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{Callable, Callback};
@@ -22,11 +22,11 @@ fn sessions<A: 'static>(
     ask: Callback<A>,
     told: fn(Vec<SessionId>) -> A,
 ) -> Sessions {
-    let bound = RwSignal::new(Vec::new());
+    let (bound, set_bound) = signal(Vec::new());
     Effect::new(move |_| ask.run(told(bound.get())));
     Sessions {
         activity,
-        bound: bound.write_only(),
+        bound: set_bound,
     }
 }
 

@@ -18,7 +18,7 @@ use crate::plugin_host::ModalAsks;
 
 pub(super) fn view(shell: Shell, inside: impl Component) -> El {
     let close = move || {
-        shell.modal.set(None);
+        shell.set_modal.set(None);
         shell.focus_active();
     };
     let sheet = el("div")
@@ -108,7 +108,7 @@ impl Shell {
                 };
                 let there = (kept.over.borrow().as_ref()).is_some_and(|over| over.view.0 == node);
                 if there {
-                    shell.modal.set(None);
+                    shell.set_modal.set(None);
                     shell.focus_active();
                 }
             }),

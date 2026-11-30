@@ -38,7 +38,7 @@ pub(super) fn view(shell: Shell, plugin: &'static str, placement: Placement) -> 
     let finder = Finder {
         source: Source::under(root.clone(), types, shell.kept().wake.clone()),
         picked: Callback::new(move |path: String| {
-            shell.modal.set(None);
+            shell.set_modal.set(None);
             match extension.created_on(Some(root.join(path)), &root) {
                 Ok(state) => shell.create_plugin(
                     PluginPane {

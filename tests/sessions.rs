@@ -358,7 +358,7 @@ fn make(opened: &Opened, places: &Places) -> Made {
     let (letters, notes) = (places.letters.clone(), places.notes.clone());
     let now = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
         .map_or(0, |since| since.as_millis() as u64);
-    opened.shell.model.update(move |model| {
+    opened.shell.set_model.update(move |model| {
         model.set_session_derived_title(first, Some("shell"));
         model.set_session_directory(first, letters.clone());
         let mut add =
@@ -535,7 +535,7 @@ fn the_lists_cursor_follows_the_focus_and_the_modes_cursor() {
         model.pane_location_for_session(model.active_terminal_session_id().expect("the terminal"))
     });
     let first = first.expect("its pane");
-    let second = opened.shell.model.try_update(|model| {
+    let second = opened.shell.set_model.try_update(|model| {
         model.activate_pane(first);
         model.split_cursor_with_new_session(SessionKind::Terminal, Side::Right, true)
     });
@@ -552,7 +552,7 @@ fn the_lists_cursor_follows_the_focus_and_the_modes_cursor() {
     // cursor is on the session of the one with it.
     settle();
     assert_eq!(opened.chosen().as_deref(), Some("Terminal #2"));
-    opened.shell.model.update(|model| {
+    opened.shell.set_model.update(|model| {
         model.activate_pane(first);
     });
     settle();
@@ -560,11 +560,14 @@ fn the_lists_cursor_follows_the_focus_and_the_modes_cursor() {
 
     // In workspace mode, the list's cursor follows the mode's, and the
     // focus stays where it was.
-    opened.shell.model.update(Workspace::enter_workspace_mode);
+    opened
+        .shell
+        .set_model
+        .update(Workspace::enter_workspace_mode);
     settle();
     opened
         .shell
-        .model
+        .set_model
         .update(|model| model.move_cursor(Direction::Right));
     settle();
     assert_eq!(
@@ -580,13 +583,13 @@ fn the_lists_cursor_follows_the_focus_and_the_modes_cursor() {
     // session: the list's cursor stays where it was.
     opened
         .shell
-        .model
+        .set_model
         .update(|model| model.move_cursor(Direction::Left));
     settle();
     assert_eq!(opened.chosen().as_deref(), Some("Terminal #1"));
     opened
         .shell
-        .model
+        .set_model
         .update(|model| model.move_cursor(Direction::Left));
     settle();
     assert_eq!(opened.model(|model| model.cursor_session_id()), None);
@@ -630,7 +633,7 @@ fn the_chosen_sessions_tab_in_another_group_is_shown() {
         is_composing: false,
         state: KeyState::Pressed,
     }));
-    opened.shell.model.update(|model| {
+    opened.shell.set_model.update(|model| {
         model.commit_workspace_mode_to(terminal);
     });
     opened.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
@@ -672,7 +675,7 @@ fn the_chosen_sessions_tab_in_another_group_is_shown() {
     }));
     opened
         .shell
-        .model
+        .set_model
         .update(|model| model.commit_workspace_mode_to(list));
     opened.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
         text: None,
@@ -845,7 +848,7 @@ fn the_sessions_are_listed_by_project_with_what_waits_first() {
     // is at rest, and goes below what still works.
     opened
         .shell
-        .model
+        .set_model
         .update(|model| _ = model.mark_session_seen(made.finished));
     opened.until("the order", || {
         opened.titles() == ["build", "tests", "measure", "shell", "wiki"]
@@ -1357,7 +1360,7 @@ fn the_list_left_of_the_tab_group_is_not_cut_by_what_it_opens() {
     let places = Places::made("left");
     let made = make(&opened, &places);
     // The list on the left of the group, put there from the group's strip.
-    opened.shell.model.update(|model| {
+    opened.shell.set_model.update(|model| {
         model.enter_workspace_mode();
         model.move_cursor(horizon_workspace::Direction::Up);
     });

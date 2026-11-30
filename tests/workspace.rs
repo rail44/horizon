@@ -62,7 +62,7 @@ impl Opened {
     /// Closes a pane as `x` on it does.
     fn model_closing(&self, pane: PaneId) {
         self.chord();
-        self.shell.model.update(|model| {
+        self.shell.set_model.update(|model| {
             model.commit_workspace_mode_to(pane);
         });
         self.chord();
@@ -509,7 +509,7 @@ fn a_tab_dragged_onto_another_groups_strip_goes_into_it() {
     let left = left_of_the_group(&opened);
     opened
         .shell
-        .model
+        .set_model
         .update(|model| _ = model.activate_pane(left));
     opened.app.run_effects();
     opened.chord();
@@ -1658,7 +1658,7 @@ fn a_focused_panes_line_lies_on_the_line_beside_it_wherever_the_boundaries_are()
         for (index, pane) in opened.panes().into_iter().enumerate() {
             opened
                 .shell
-                .model
+                .set_model
                 .update(|model| _ = model.activate_pane(pane));
             settle(&opened);
             let element = opened.all("pane")[index];
@@ -2078,7 +2078,7 @@ fn left_of_the_group(opened: &Opened) -> PaneId {
     // (The strip is marked while the cursor is on it.)
     let strip = opened.all("tabs")[0];
     assert!(opened.all("cursor").contains(&strip));
-    opened.shell.model.update(|model| {
+    opened.shell.set_model.update(|model| {
         model.split_cursor_with_new_session(SessionKind::Terminal, Side::Left, true);
         model.exit_workspace_mode();
     });
@@ -2112,7 +2112,7 @@ fn a_pane_beside_the_tab_group_runs_the_full_height_and_stays_across_tabs() {
     // left stays, whichever tab is shown.
     opened
         .shell
-        .model
+        .set_model
         .update(|model| _ = model.activate_pane(first));
     opened.app.run_effects();
     opened.app.resolve();
@@ -2148,7 +2148,7 @@ fn paint_the_layout() {
     opened.prompt(left);
     opened
         .shell
-        .model
+        .set_model
         .update(|model| _ = model.activate_pane(first));
     opened.app.run_effects();
     opened.chord();
@@ -2157,7 +2157,7 @@ fn paint_the_layout() {
         // A tab opened from the pane under no group makes its place a group.
         opened
             .shell
-            .model
+            .set_model
             .update(|model| _ = model.activate_pane(left));
         opened.app.run_effects();
         opened.chord();
@@ -2213,7 +2213,7 @@ fn split_left_from_a_strip_puts_a_terminal_beside_the_whole_group() {
     // only: the terminal on the left stays.
     opened
         .shell
-        .model
+        .set_model
         .update(|model| _ = model.activate_pane(first));
     opened.app.run_effects();
     opened.app.resolve();

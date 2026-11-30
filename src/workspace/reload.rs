@@ -61,7 +61,7 @@ impl Shell {
                 view.element.remove();
             }
         }
-        self.rearranged
+        self.set_rearranged
             .update(|times| *times = times.wrapping_add(1));
     }
 
@@ -73,7 +73,7 @@ impl Shell {
             view.owner.cleanup();
             view.element.remove();
         }
-        self.rearranged
+        self.set_rearranged
             .update(|times| *times = times.wrapping_add(1));
     }
 
@@ -115,7 +115,7 @@ impl Shell {
         // The workspace goes by what the runtime runs now, as it does when
         // the shell opens. (The hosted sessions are as the workspace has
         // them: their hosts were not asked.)
-        self.model.update(|model| {
+        self.set_model.update(|model| {
             let hosted = hosted_sessions(model);
             let inventory =
                 SessionInventory::new(inventory_of::<TerminalPlugin>(&running).chain(hosted));
@@ -135,7 +135,7 @@ impl Shell {
         }
         kept.reloading.set(None);
         kept.refocus.set(true);
-        self.model.update(|model| {
+        self.set_model.update(|model| {
             if model.is_empty() {
                 model.open_tab_with_new_session_activated(SessionKind::Terminal, true);
             }

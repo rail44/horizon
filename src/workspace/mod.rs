@@ -31,7 +31,7 @@ use horizon_theme_css::{Theme, themed};
 use horizon_ui::reactive_graph::computed::Memo;
 use horizon_ui::reactive_graph::effect::Effect;
 use horizon_ui::reactive_graph::owner::{LocalStorage, Owner, StoredValue};
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::{ReadSignal, WriteSignal, signal};
 use horizon_ui::reactive_graph::traits::{
     Get, GetUntracked, Set, Track, Update, With, WithUntracked, WithValue,
 };
@@ -441,7 +441,7 @@ struct PaneView {
     plugin: Option<plugins::Shown>,
     /// The edges of its tab's card it is at, where it is a part of a split
     /// tab (`arrangement`): told the pane itself, as what it is drawn by.
-    place: RwSignal<Option<arrangement::Edges>>,
+    set_place: WriteSignal<Option<arrangement::Edges>>,
 }
 
 /// What the shell keeps beside the model.
@@ -520,7 +520,9 @@ struct Kept {
     commanded_count: Cell<u64>,
     /// What the sessions the board views name are doing: every board view
     /// is given it.
-    board_activity: RwSignal<HashMap<SessionId, crate::board::activity::BoardSessionActivity>>,
+    board_activity: ReadSignal<HashMap<SessionId, crate::board::activity::BoardSessionActivity>>,
+    set_board_activity:
+        WriteSignal<HashMap<SessionId, crate::board::activity::BoardSessionActivity>>,
     /// The next arranging gives the active pane the keys.
     refocus: Cell<bool>,
     board: Option<board::Source>,
@@ -538,32 +540,41 @@ struct Kept {
 
 #[derive(Clone, Copy)]
 pub struct Shell {
-    pub model: RwSignal<Workspace>,
+    pub model: ReadSignal<Workspace>,
+    pub set_model: WriteSignal<Workspace>,
     /// The colors, the font and its size, for every view.
-    pub theme: RwSignal<Theme>,
+    pub theme: ReadSignal<Theme>,
+    pub set_theme: WriteSignal<Theme>,
     /// Workspace mode: keys are the shell's, not the focused view's.
     mode: Memo<bool>,
     /// The pane commands act on: the mode's cursor, and outside the mode
     /// the pane with the focus.
     cursor: Memo<Option<PaneId>>,
-    modal: RwSignal<Option<Modal>>,
+    modal: ReadSignal<Option<Modal>>,
+    set_modal: WriteSignal<Option<Modal>>,
     /// What is typed into the list over the workspace, and which of its
     /// rows is chosen.
     search: picker::Search,
     /// The extensions' views that hold workspace mode's cursor, and the
     /// cursor of the one with the focus, shown (`lent_cursor`).
-    held: RwSignal<Vec<lent_cursor::Held>>,
-    lent: RwSignal<Option<lent_cursor::Lent>>,
+    held: ReadSignal<Vec<lent_cursor::Held>>,
+    set_held: WriteSignal<Vec<lent_cursor::Held>>,
+    lent: ReadSignal<Option<lent_cursor::Lent>>,
+    set_lent: WriteSignal<Option<lent_cursor::Lent>>,
     /// The boundary being dragged.
-    resizing: RwSignal<Option<arrangement::Resize>>,
+    resizing: ReadSignal<Option<arrangement::Resize>>,
+    set_resizing: WriteSignal<Option<arrangement::Resize>>,
     /// The view being moved with the pointer.
-    moving: RwSignal<Option<moving::Moving>>,
+    moving: ReadSignal<Option<moving::Moving>>,
+    set_moving: WriteSignal<Option<moving::Moving>>,
     /// Changed to have the panes arranged again though the tab's shape is
     /// the same: a pane's view was let go of, to be made again.
-    rearranged: RwSignal<u32>,
+    rearranged: ReadSignal<u32>,
+    set_rearranged: WriteSignal<u32>,
     /// How many times the status bar was asked to be shown again
     /// (`hints`).
-    status_asked: RwSignal<u32>,
+    status_asked: ReadSignal<u32>,
+    set_status_asked: WriteSignal<u32>,
     kept: StoredValue<Rc<Kept>, LocalStorage>,
     root: El,
 }
@@ -576,7 +587,7 @@ impl Shell {
     /// Changes the model, then brings the panes, the sessions and the
     /// focus to it.
     fn change(&self, change: impl FnOnce(&mut Workspace)) {
-        self.model.update(change);
+        self.set_model.update(change);
         self.reconcile();
         self.focus_active();
     }
@@ -584,14 +595,14 @@ impl Shell {
     /// [`change`](Self::change) that leaves the focus where it is: under
     /// an open list.
     fn model_changed(&self, change: impl FnOnce(&mut Workspace)) {
-        self.model.update(change);
+        self.set_model.update(change);
         self.reconcile();
     }
 
     /// Opens a list over everything, empty of what was typed before.
     fn open(&self, modal: Modal) {
         self.search.clear();
-        self.modal.set(Some(modal));
+        self.set_modal.set(Some(modal));
     }
 
     /// Makes a view for each pane the model has and the page does not,
@@ -639,7 +650,7 @@ impl Shell {
         let owner = kept.owner.child();
         let mut terminal = None;
         let mut shown_plugin = None;
-        let place = owner.with(|| RwSignal::new(None::<arrangement::Edges>));
+        let (place, set_place) = owner.with(|| signal(None::<arrangement::Edges>));
         let start = |session| {
             kept.starting
                 .borrow_mut()
@@ -696,7 +707,7 @@ impl Shell {
                 }
                 None => {
                     let shown = (self.model).with_untracked(|model| model.pane_plugin(id).cloned());
-                    let named = RwSignal::new(Vec::new());
+                    let (_, named) = signal(Vec::new());
                     let mounted = shown.and_then(|shown| self.mount_plugin(id, &shown, named));
                     match mounted {
                         Some((root, plugin)) => {
@@ -771,7 +782,7 @@ impl Shell {
             owner,
             terminal,
             plugin: shown_plugin,
-            place,
+            set_place,
         }
     }
 
@@ -782,12 +793,12 @@ impl Shell {
             .model
             .with_untracked(|model| (model.is_workspace_mode_active(), model.is_active_pane(id)));
         if mode {
-            self.model.update(|model| {
+            self.set_model.update(|model| {
                 model.commit_workspace_mode_to(id);
                 model.activate_pane(id);
             });
         } else if !active {
-            self.model.update(|model| {
+            self.set_model.update(|model| {
                 model.activate_pane(id);
             });
         }
@@ -896,7 +907,7 @@ impl Shell {
         let now_ms = (std::time::SystemTime::now())
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as u64);
-        self.model.update(|model| {
+        self.set_model.update(|model| {
             for (session, title) in titles {
                 model.set_session_derived_title(session, title.as_deref());
             }
@@ -1155,14 +1166,14 @@ impl Shell {
         *kept.config.borrow_mut() = config.clone();
         kept.configured_size.set(theme.font_size);
         *kept.keymap.borrow_mut() = Keymap::from_config(config);
-        self.theme.set(theme);
+        self.set_theme.set(theme);
         self.reload_extensions(config.extensions.clone());
     }
 
     /// The font size, `steps` away from what it is: every view's text and
     /// spacing scale with it.
     fn step_font_size(&self, steps: f32) {
-        self.theme.update(|theme| {
+        self.set_theme.update(|theme| {
             theme.font_size =
                 (theme.font_size + steps * FONT_SIZE_STEP).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
         });
@@ -1181,26 +1192,44 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
     // thread: reading one is compiling it.)
     plugins::take_in(Vec::new());
     let configured = opening.config.extensions.clone();
-    let model = RwSignal::new(opening.model);
+    let (model, set_model) = signal(opening.model);
     let theme = Theme::from_config(&opening.config);
     crate::window::set_animation_every_nth_refresh(opening.config.ui.animation_every_nth_refresh);
     let configured_size = Cell::new(theme.font_size);
     let sessions = Held::default();
     (sessions.borrow_mut())
         .extend((opening.sessions.into_iter()).map(|(id, session)| (id, Rc::new(session))));
+    let (theme, set_theme) = signal(theme);
+    let (modal, set_modal) = signal(None);
+    let (held, set_held) = signal(Vec::new());
+    let (lent, set_lent) = signal(None);
+    let (resizing, set_resizing) = signal(None);
+    let (moving, set_moving) = signal(None);
+    let (rearranged, set_rearranged) = signal(0);
+    let (status_asked, set_status_asked) = signal(0);
+    let (board_activity, set_board_activity) = signal(HashMap::new());
     let shell = Shell {
         model,
-        theme: RwSignal::new(theme),
+        set_model,
+        theme,
+        set_theme,
         mode: Memo::new(move |_| model.with(Workspace::is_workspace_mode_active)),
         cursor: Memo::new(move |_| model.with(Workspace::cursor_pane_id)),
-        modal: RwSignal::new(None),
+        modal,
+        set_modal,
         search: picker::Search::new(),
-        held: RwSignal::new(Vec::new()),
-        lent: RwSignal::new(None),
-        resizing: RwSignal::new(None),
-        moving: RwSignal::new(None),
-        rearranged: RwSignal::new(0),
-        status_asked: RwSignal::new(0),
+        held,
+        set_held,
+        lent,
+        set_lent,
+        resizing,
+        set_resizing,
+        moving,
+        set_moving,
+        rearranged,
+        set_rearranged,
+        status_asked,
+        set_status_asked,
         kept: StoredValue::new_local(Rc::new(Kept {
             panes: RefCell::default(),
             strip_elements: RefCell::default(),
@@ -1240,7 +1269,8 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
             hosted: RefCell::default(),
             hosting: RefCell::default(),
             commanded_count: Cell::new(0),
-            board_activity: RwSignal::new(HashMap::new()),
+            board_activity,
+            set_board_activity,
             refocus: Cell::new(false),
             board: opening.board,
             config: RefCell::new(opening.config.clone()),
@@ -1297,7 +1327,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
         })
         .on("pointerup", move |_| {
             if shell.resizing.with_untracked(Option::is_some) {
-                shell.resizing.update(|resizing| *resizing = None);
+                shell.set_resizing.update(|resizing| *resizing = None);
             }
             moving::released(shell);
         })

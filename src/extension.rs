@@ -17,21 +17,19 @@
 //! A pane's state is kept as the value's text in WAVE, the WIT values'
 //! text format, and given back to `mount` when the pane is made again.
 
+use horizon_ui::reactive_graph::traits::{Dispose, GetUntracked};
+use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-
-use horizon_ui::reactive_graph::signal::RwSignal;
-use horizon_ui::reactive_graph::traits::{Dispose, GetUntracked};
-use serde::Deserialize;
 use wasmtime::component::types::{ComponentItem, Type};
 use wasmtime::component::{Accessor, ResourceAny, Val};
 use wasmtime_wasi::{FsPerms, WasiCtxBuilder};
 
 use crate::plugin::Given;
 use crate::plugin_host::{
-    Asks, Compiled, Limits, Loaded, Plugin, State, Uses, compile, instantiate, offered,
+    Asks, Compiled, Failure, Limits, Loaded, Plugin, State, Uses, compile, instantiate, offered,
 };
 use crate::provided::PROVIDED;
 use crate::wake::Wake;
@@ -550,7 +548,7 @@ impl Extension {
         self: &Arc<Self>,
         asks: Asks,
         wake: Wake,
-        failed: RwSignal<Option<String>>,
+        failed: Failure,
     ) -> Result<Running, String> {
         self.instantiate_within(asks, Limits::default(), wake, failed)
     }
@@ -562,7 +560,7 @@ impl Extension {
         asks: Asks,
         limits: Limits,
         wake: Wake,
-        failed: RwSignal<Option<String>>,
+        failed: Failure,
     ) -> Result<Running, String> {
         let mut wasi = WasiCtxBuilder::new();
         let mut in_data = false;
@@ -684,7 +682,7 @@ impl Extension {
     /// What the extension's `create` makes of what it is `handed`, asked
     /// of an instance made for the question.
     fn create(self: &Arc<Self>, handed: Vec<Handed>) -> Result<String, String> {
-        let failed = RwSignal::new(None::<String>);
+        let failed = Failure::new();
         let state =
             (self.instantiate(Asks::default(), Wake::default(), failed)).and_then(|running| {
                 let state = running.loaded.call(|plugin, accessor| {
@@ -727,12 +725,13 @@ impl Extension {
                     }
                     other => other,
                 };
-                let said = failed.get_untracked();
+                let said = failed.said.get_untracked();
                 state
                     .and_then(|state| state.to_wave().ok())
                     .ok_or_else(|| said.unwrap_or_else(|| "`create` gave no state".to_string()))
             });
-        failed.dispose();
+        failed.said.dispose();
+        failed.set.dispose();
         state
     }
 }
@@ -756,7 +755,7 @@ impl Extension {
         args: &[String],
         asks: Asks,
         wake: Wake,
-        failed: RwSignal<Option<String>>,
+        failed: Failure,
     ) -> Result<Running, String> {
         let command = (self.commands.iter())
             .find(|command| command.name == name)
@@ -772,10 +771,8 @@ impl Extension {
         });
         match ran {
             Some(()) => Ok(running),
-            None => {
-                Err((failed.get_untracked())
-                    .unwrap_or_else(|| format!("`{name}` was not carried out")))
-            }
+            None => Err((failed.said.get_untracked())
+                .unwrap_or_else(|| format!("`{name}` was not carried out"))),
         }
     }
 }
@@ -790,7 +787,7 @@ impl Extension {
         args: &[String],
         asks: Asks,
         wake: Wake,
-        failed: RwSignal<Option<String>>,
+        failed: Failure,
     ) -> Result<Running, String> {
         let (_, parameters) = (self.calls.iter())
             .find(|(call, _)| call == name)
@@ -806,10 +803,8 @@ impl Extension {
         });
         match ran {
             Some(()) => Ok(running),
-            None => {
-                Err((failed.get_untracked())
-                    .unwrap_or_else(|| format!("`{name}` was not carried out")))
-            }
+            None => Err((failed.said.get_untracked())
+                .unwrap_or_else(|| format!("`{name}` was not carried out"))),
         }
     }
 }
@@ -827,7 +822,7 @@ impl Extension {
         path: &Path,
         asks: Asks,
         wake: Wake,
-        failed: RwSignal<Option<String>>,
+        failed: Failure,
     ) -> Result<Running, String> {
         if self.opens.is_empty() {
             return Err(format!("`{}` opens no file", self.name));
@@ -846,7 +841,7 @@ impl Extension {
         });
         match opened {
             Some(()) => Ok(running),
-            None => Err((failed.get_untracked())
+            None => Err((failed.said.get_untracked())
                 .unwrap_or_else(|| format!("`{}` did not open the file", self.name))),
         }
     }
@@ -859,7 +854,7 @@ impl Extension {
         self: &Arc<Self>,
         asks: Asks,
         wake: Wake,
-        failed: RwSignal<Option<String>>,
+        failed: Failure,
     ) -> Result<(Running, u64), String> {
         if !self.status_bar {
             return Err(format!("`{}` shows no status bar", self.name));
@@ -875,7 +870,7 @@ impl Extension {
         });
         match root {
             Some(Val::U64(root)) => Ok((running, root)),
-            _ => Err((failed.get_untracked())
+            _ => Err((failed.said.get_untracked())
                 .unwrap_or_else(|| "the status bar was not built".to_string())),
         }
     }

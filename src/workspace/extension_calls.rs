@@ -8,12 +8,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use horizon_ui::reactive_graph::owner::Owner;
-use horizon_ui::reactive_graph::signal::RwSignal;
 use horizon_ui::reactive_graph::traits::{GetUntracked, WithValue};
 
 use super::Shell;
 use crate::extension::{Extension, Running};
-use crate::plugin_host::{Asks, CallAsks, ProvidedAsks};
+use crate::plugin_host::{Asks, CallAsks, Failure, ProvidedAsks};
 use crate::provided::{ProvidedCall, ProvidedNow, Serving};
 
 /// An instance made for a call, kept until the function is done.
@@ -21,7 +20,7 @@ pub(super) struct Called {
     name: String,
     running: Rc<Running>,
     /// What it said if it trapped.
-    failed: RwSignal<Option<String>>,
+    failed: Failure,
     /// What the instance's work beside the page's is made under.
     owner: Owner,
 }
@@ -33,7 +32,7 @@ pub(super) struct Providing {
     name: &'static str,
     running: Rc<Running>,
     serving: Rc<Serving>,
-    failed: RwSignal<Option<String>>,
+    failed: Failure,
     owner: Owner,
 }
 
@@ -128,7 +127,7 @@ impl Shell {
         // (The shell's, not that of whatever called first: it outlives
         // that.)
         let owner = kept.owner.child();
-        let failed = owner.with(|| RwSignal::new(None::<String>));
+        let failed = owner.with(Failure::new);
         let running = match extension.instantiate(asks, kept.wake.clone(), failed) {
             Ok(running) => Rc::new(running),
             Err(error) => {
@@ -204,7 +203,7 @@ impl Shell {
         // (One made while these go is kept.)
         kept.providing.borrow_mut().splice(0..0, stay);
         for gone in go {
-            if let Some(error) = gone.failed.try_get_untracked().flatten() {
+            if let Some(error) = gone.failed.said.try_get_untracked().flatten() {
                 eprintln!("horizon: the provider `{}`: {error}", gone.name);
             }
             gone.owner.cleanup();
@@ -225,7 +224,7 @@ impl Shell {
         // (The shell's, not that of the pane that called: the call
         // outlives it.)
         let owner = kept.owner.child();
-        let failed = owner.with(|| RwSignal::new(None::<String>));
+        let failed = owner.with(Failure::new);
         match extension.run_call(name, args, asks, kept.wake.clone(), failed) {
             Ok(running) => {
                 let running = Rc::new(running);
@@ -253,7 +252,7 @@ impl Shell {
         // (One begun while these go is kept.)
         kept.called.borrow_mut().splice(0..0, stay);
         for gone in go {
-            if let Some(error) = gone.failed.try_get_untracked().flatten() {
+            if let Some(error) = gone.failed.said.try_get_untracked().flatten() {
                 eprintln!("horizon: the call `{}`: {error}", gone.name);
             }
             gone.owner.cleanup();

@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::keys::Key;
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::signal;
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, With, WithUntracked};
 use horizon_ui::{Callable, Callback, Component, El, dispatched, el, relayout};
 
@@ -91,13 +91,13 @@ fn row(found: &Found) -> El {
             .children(marked(&characters[..name], 0, &found.hits));
     // Whether the directories do not fit: they are then cut at the start,
     // and the row says so. Asked again when either box changes width.
-    let cut = RwSignal::new(false);
+    let (cut, set_cut) = signal(false);
     let widths = Rc::new(Cell::new((0f32, 0f32)));
     let fit = move |widths: (f32, f32)| {
         let (whole, room) = widths;
         let now = whole > room + 0.5;
         if cut.get_untracked() != now {
-            cut.set(now);
+            set_cut.set(now);
             relayout();
         }
     };
@@ -132,9 +132,9 @@ fn row(found: &Found) -> El {
 impl Component for Finder {
     fn view(self) -> El {
         let Finder { source, picked } = self;
-        let query = RwSignal::new(String::new());
-        let chosen = RwSignal::new(0usize);
-        let results = RwSignal::new(Results::default());
+        let (query, set_query) = signal(String::new());
+        let (chosen, set_chosen) = signal(0usize);
+        let (results, set_results) = signal(Results::default());
         // What the source has found is taken in when the page's effects
         // run, which the source wakes the page for; what was typed waits
         // a moment for it, so that the list changes with the field.
@@ -144,7 +144,7 @@ impl Component for Finder {
                 if source.look(wait) {
                     let now = source.results(LISTED);
                     if results.with_untracked(|results| *results != now) {
-                        results.set(now);
+                        set_results.set(now);
                     }
                 }
             }
@@ -166,7 +166,7 @@ impl Component for Finder {
             .attr("type", "text")
             .on("input", move |event| {
                 if let DomEventData::Input(input) = &event.data {
-                    chosen.set(0);
+                    set_chosen.set(0);
                     source.type_in(&input.value);
                     look(10);
                 }
@@ -184,7 +184,7 @@ impl Component for Finder {
         );
         // The row chosen with a key is kept in sight.
         let choose = move |index: usize| {
-            chosen.set(index);
+            set_chosen.set(index);
             dispatched(move |page| {
                 let (Some((scrolled, _)), Some((_, height))) =
                     (page.scrolled(items), page.size(items))
@@ -240,7 +240,7 @@ impl Component for Finder {
                                 shown: Accessor::from(move || query.get().is_empty()),
                             }),
                             value: Some(query.into()),
-                            on_input: Some(Callback::new(move |typed| query.set(typed))),
+                            on_input: Some(Callback::new(move |typed| set_query.set(typed))),
                         }
                         .class(styles::QUERY),
                     )

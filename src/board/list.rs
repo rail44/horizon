@@ -18,7 +18,7 @@ use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::reactive_graph::computed::Memo;
 use horizon_ui::reactive_graph::effect::Effect;
 use horizon_ui::reactive_graph::owner::{LocalStorage, StoredValue};
-use horizon_ui::reactive_graph::signal::{ReadSignal, RwSignal, WriteSignal, signal};
+use horizon_ui::reactive_graph::signal::{ReadSignal, WriteSignal, signal};
 use horizon_ui::reactive_graph::traits::{
     Get, GetUntracked, Set, Update, With, WithUntracked, WithValue,
 };
@@ -568,15 +568,15 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
     let field = el("input").attr("type", "text");
     let scroll = el("div").class(styles::ROWS);
     // The row being dragged, and the row and half it would land by.
-    let carried = RwSignal::new(None::<u64>);
-    let indicator = RwSignal::new(None::<(u64, DropHalf)>);
+    let (carried, set_carried) = signal(None::<u64>);
+    let (indicator, set_indicator) = signal(None::<(u64, DropHalf)>);
     // Each task's row on the page.
     let elements: Rc<RefCell<HashMap<u64, El>>> = Rc::default();
 
     // The row pressed and where, until the button comes up.
-    let pressed = RwSignal::new(None::<(u64, f32, f32)>);
+    let (pressed, set_pressed) = signal(None::<(u64, f32, f32)>);
     // Where the dragged row's copy is, in the view.
-    let ghost_at = RwSignal::new((0f32, 0f32));
+    let (ghost_at, set_ghost_at) = signal((0f32, 0f32));
 
     let marks = Marks {
         selected: OneOf::new(move || state.selected.get()),
@@ -626,7 +626,7 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
                 let id = task.item.id;
                 let element = row(state, execute, &marks, task).on("pointerdown", move |event| {
                     if let DomEventData::PointerDown(pointer) = &event.data {
-                        pressed.set(Some((id, pointer.page_x(), pointer.page_y())));
+                        set_pressed.set(Some((id, pointer.page_x(), pointer.page_y())));
                     }
                 });
                 known.borrow_mut().insert(id, element);
@@ -695,14 +695,14 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
                 if (x - from_x).abs().max((y - from_y).abs()) < SLOP {
                     return;
                 }
-                carried.set(Some(id));
+                set_carried.set(Some(id));
             }
             let dragged = dragged.clone();
             // What is under the pointer and where its box is, asked of the
             // page once the event is done with.
             dispatched(move |page| {
                 if let Some(origin) = page.bounds(root) {
-                    ghost_at.set((x - origin.x as f32 + 12., y - origin.y as f32 + 12.));
+                    set_ghost_at.set((x - origin.x as f32 + 12., y - origin.y as f32 + 12.));
                 }
                 let rows = dragged.borrow();
                 let over = page.under(x, y).into_iter().find_map(|element| {
@@ -721,7 +721,7 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
                         .map(|_| (target, half))
                 });
                 if indicator.get_untracked() != next {
-                    indicator.set(next);
+                    set_indicator.set(next);
                 }
             });
         })
@@ -729,7 +729,7 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
             let Some((id, ..)) = pressed.get_untracked() else {
                 return;
             };
-            pressed.set(None);
+            set_pressed.set(None);
             if carried.get_untracked().is_none() {
                 // A press and a release in place: a click on the row,
                 // which takes the keys.
@@ -738,8 +738,8 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
                 return;
             }
             let landing = indicator.get_untracked();
-            carried.set(None);
-            indicator.set(None);
+            set_carried.set(None);
+            set_indicator.set(None);
             let position = landing.and_then(|(target, half)| {
                 (state.items)
                     .with_untracked(|items| drop_position_from_half(id, items, target, half))

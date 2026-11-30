@@ -12,7 +12,7 @@
 //! (over the workspace, or over a view), and takes it away once answered.
 
 use horizon_ui::keys::Key;
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::signal;
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set};
 use horizon_ui::{Callable, Callback, Component, El, el};
 
@@ -74,7 +74,7 @@ impl Component for AlertDialog<'_> {
             on_action,
             on_cancel,
         } = self;
-        let at = RwSignal::new(At::Cancel);
+        let (at, set_at) = signal(At::Cancel);
         let typed = action_key.map(str::to_string);
         let answer =
             |label: &str, key: Option<&str>, which: At, kind: ButtonKind, press: Callback<()>| {
@@ -111,7 +111,7 @@ impl Component for AlertDialog<'_> {
                 .bind("enter", answered)
                 .bind("space", answered),
             Key::new("tab", "switch", move || {
-                at.set(match at.get_untracked() {
+                set_at.set(match at.get_untracked() {
                     At::Cancel => At::Action,
                     At::Action => At::Cancel,
                 })

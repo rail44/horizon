@@ -2,7 +2,7 @@
 
 use reactive_graph::computed::Memo;
 use reactive_graph::owner::LocalStorage;
-use reactive_graph::signal::{ReadSignal, RwSignal};
+use reactive_graph::signal::ReadSignal;
 use reactive_graph::traits::{Get, GetUntracked, With, WithUntracked};
 use reactive_graph::wrappers::read::Signal;
 
@@ -69,12 +69,6 @@ impl<T: Clone + Send + Sync + 'static> From<ReadSignal<T>> for Accessor<T> {
 impl<T: 'static> From<ReadSignal<T, LocalStorage>> for Accessor<T> {
     fn from(signal: ReadSignal<T, LocalStorage>) -> Self {
         Self(signal.into())
-    }
-}
-
-impl<T: Clone + Send + Sync + 'static> From<RwSignal<T>> for Accessor<T> {
-    fn from(signal: RwSignal<T>) -> Self {
-        Self(Signal::derive_local(move || signal.get()))
     }
 }
 

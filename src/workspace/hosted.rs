@@ -15,7 +15,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use horizon_ui::El;
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::signal;
 use horizon_workspace::types::{Attention, Doing, HostedActivity};
 use horizon_workspace::{PaneId, PluginPane, SessionId, SessionKind};
 
@@ -217,7 +217,7 @@ impl Shell {
                         .duration_since(std::time::UNIX_EPOCH)
                         .map_or(0, |since| since.as_millis() as u64);
                     let doing = Some(Doing::Hosted(HostedActivity::unavailable()));
-                    shell.model.update(|model| {
+                    shell.set_model.update(|model| {
                         model.set_session_activity(session, doing, Some(error), now_ms);
                     });
                     return;
@@ -345,7 +345,7 @@ impl Shell {
             .map_or(0, |since| since.as_millis() as u64);
         // What a board row says of a session bound to its task.
         let told = board_activity(&summary.doing);
-        (self.kept().board_activity).update(|known| _ = known.insert(session, told));
+        (self.kept().set_board_activity).update(|known| _ = known.insert(session, told));
         let doing = Some(Doing::Hosted(HostedActivity {
             state: summary.doing.clone(),
             attention: summary.attention,
@@ -353,7 +353,7 @@ impl Shell {
             present: summary.present,
             finished: summary.finished,
         }));
-        self.model.update(|model| {
+        self.set_model.update(|model| {
             let title = summary
                 .title
                 .as_deref()
@@ -460,7 +460,7 @@ impl Shell {
             let directory = (directory.or_else(|| std::env::current_dir().ok()))
                 .unwrap_or_else(|| PathBuf::from("/"));
             kept.unnamed.borrow_mut().entry(session).or_default();
-            self.model
+            self.set_model
                 .update(|model| model.set_session_directory(session, directory.clone()));
             self.start_hosted(
                 host,
@@ -484,7 +484,7 @@ impl Shell {
             title: String::new(),
             state: serde_json::Value::String(format!("{{session: \"{}\"}}", session.as_uuid())),
         };
-        self.mount_plugin(pane, &shown, RwSignal::new(Vec::new()))
+        self.mount_plugin(pane, &shown, signal(Vec::new()).1)
     }
 
     /// Keeps the workspace's hosted sessions, and ends those it no longer
@@ -545,7 +545,7 @@ impl Shell {
                 view.element.remove();
             }
         }
-        self.rearranged
+        self.set_rearranged
             .update(|times| *times = times.wrapping_add(1));
     }
 }

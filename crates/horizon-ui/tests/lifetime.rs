@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::signal;
 use horizon_ui::reactive_graph::traits::{Get, Set};
 use horizon_ui::windowed::windowed;
 use horizon_ui::{App, each_layout, el};
@@ -16,7 +16,7 @@ const CSS: &str = "
 
 #[test]
 fn a_dropped_rows_handlers_and_layout_work_go_with_it() {
-    let rows = RwSignal::new(vec![1u32, 2, 3]);
+    let (rows, set_rows) = signal(vec![1u32, 2, 3]);
     let layouts = Rc::new(Cell::new(0));
     let counted = layouts.clone();
     let app = App::new(400, 300, "Test", CSS, move || {
@@ -41,14 +41,14 @@ fn a_dropped_rows_handlers_and_layout_work_go_with_it() {
     assert_eq!(app.kept(), 12);
     assert_eq!(layouts.get(), 3);
 
-    rows.set(vec![2]);
+    set_rows.set(vec![2]);
     app.run_effects();
     assert_eq!(app.kept(), 4);
     layouts.set(0);
     app.resolve();
     assert_eq!(layouts.get(), 1);
 
-    rows.set(Vec::new());
+    set_rows.set(Vec::new());
     app.run_effects();
     app.resolve();
     assert_eq!(app.kept(), 0);
@@ -119,7 +119,7 @@ fn a_signal_made_after_a_page_has_gone_is_not_that_pages_to_take_along() {
     earlier.resolve();
     drop(earlier);
     // A signal made now, for the next page to follow.
-    let given = RwSignal::new(0);
+    let (given, set_given) = signal(0);
     let runs = Rc::new(Cell::new(0));
     let counted = runs.clone();
     let app = App::new(400, 300, "Test", "", move || {
@@ -132,7 +132,7 @@ fn a_signal_made_after_a_page_has_gone_is_not_that_pages_to_take_along() {
     app.run_effects();
     assert_eq!(given.try_get_untracked(), Some(0));
     let before = runs.get();
-    given.set(1);
+    set_given.set(1);
     app.run_effects();
     assert_eq!(runs.get(), before + 1);
 }

@@ -14,7 +14,7 @@ use horizon_board::{BoardEvent, Comment, Item, Store, sample_envelopes};
 use horizon_theme_css::{Theme, themed};
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::{ReadSignal, WriteSignal, signal};
 use horizon_ui::reactive_graph::traits::GetUntracked;
 use horizon_ui::testing::{Pointer, click_at, pointer};
 use horizon_ui::{App, Component};
@@ -26,8 +26,8 @@ struct Opened {
     list: BoardList,
     /// What the view is told sessions are doing, and the sessions it says
     /// its tasks are bound to.
-    activity: RwSignal<HashMap<SessionId, BoardSessionActivity>>,
-    bound: RwSignal<Vec<SessionId>>,
+    activity: WriteSignal<HashMap<SessionId, BoardSessionActivity>>,
+    bound: ReadSignal<Vec<SessionId>>,
     /// The element the view returned: what the tests look under.
     root: NodeId,
     asked: Rc<RefCell<Vec<Asked>>>,
@@ -76,11 +76,12 @@ fn open(items: Vec<Item>) -> Opened {
     let css = horizon_theme_css::CSS;
     let app = App::new(600, 500, "Test", css, || {
         // What the view is told of sessions, and what it says of them.
-        let (activity, bound) = (RwSignal::new(HashMap::new()), RwSignal::new(Vec::new()));
-        told = Some((activity, bound));
+        let ((activity, set_activity), (bound, set_bound)) =
+            (signal(HashMap::new()), signal(Vec::new()));
+        told = Some((set_activity, bound));
         let sessions = Sessions {
             activity: activity.into(),
-            bound: bound.write_only(),
+            bound: set_bound,
         };
         let state = BoardList::new(source, Background::default(), sessions, move |asked| {
             log.borrow_mut().push(asked)

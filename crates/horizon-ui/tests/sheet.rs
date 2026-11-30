@@ -2,7 +2,7 @@
 //! applies here gives its box a width, which is what is read.
 
 use horizon_ui::{App, El, el};
-use reactive_graph::signal::RwSignal;
+use reactive_graph::signal::signal;
 use reactive_graph::traits::{Get, Set};
 
 fn size(app: &App, element: El) -> (f32, f32) {
@@ -115,7 +115,7 @@ fn a_view_lays_out_what_it_holds_whatever_that_is() {
 
 #[test]
 fn a_class_that_changes_is_followed_and_the_other_classes_stay() {
-    let chosen = RwSignal::new(false);
+    let (chosen, set_chosen) = signal(false);
     let (app, row) = page("", || {
         let row = el("div")
             .class(outer::ROW)
@@ -123,7 +123,7 @@ fn a_class_that_changes_is_followed_and_the_other_classes_stay() {
         (el("div").class(outer::VIEW).child(row), row)
     });
     assert_eq!(width(&app, row), 100.);
-    chosen.set(true);
+    set_chosen.set(true);
     app.run_effects();
     app.resolve();
     assert_eq!(width(&app, row), 150.);
@@ -131,7 +131,7 @@ fn a_class_that_changes_is_followed_and_the_other_classes_stay() {
         classes(&app, row),
         format!("{} {}", outer::ROW.name(), outer::CHOSEN.name())
     );
-    chosen.set(false);
+    set_chosen.set(false);
     app.run_effects();
     app.resolve();
     assert_eq!(width(&app, row), 100.);
@@ -140,20 +140,20 @@ fn a_class_that_changes_is_followed_and_the_other_classes_stay() {
 
 #[test]
 fn a_view_put_on_the_page_later_has_its_sheet() {
-    let shown = RwSignal::new(false);
-    let late = RwSignal::new(None);
+    let (shown, set_shown) = signal(false);
+    let (late, set_late) = signal(None);
     let (app, ()) = page("", || {
         let root = el("div").when(
             move || shown.get(),
             move || {
                 let row = el("div").class(inner::STATUS_DOT);
-                late.set(Some(row));
+                set_late.set(Some(row));
                 row
             },
         );
         (root, ())
     });
-    shown.set(true);
+    set_shown.set(true);
     app.run_effects();
     app.resolve();
     assert_eq!(width(&app, late.get().unwrap()), 8.);

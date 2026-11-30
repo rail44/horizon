@@ -13,7 +13,7 @@
 
 use horizon_ui::guest::bindings::horizon::ui::keys as host;
 use horizon_ui::keys::{Kept, said};
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::signal;
 use horizon_ui::reactive_graph::traits::{Get, Set, WithUntracked};
 use horizon_ui::{El, each_layout, el};
 
@@ -49,14 +49,14 @@ mod status_bar {
 /// The bar, saying the keys of where the keys are after each layout: the
 /// focus moves with no signal of its own to follow.
 fn bar() -> El {
-    let shown = RwSignal::new(Vec::<Kept>::new());
+    let (shown, set_shown) = signal(Vec::<Kept>::new());
     each_layout(move |_| {
         let focused: Vec<(String, bool)> = (host::focused().into_iter())
             .map(|kept| (kept.keys, kept.alone))
             .collect();
         let now = said(&focused, host::typing());
         if shown.with_untracked(|was| *was != now) {
-            shown.set(now);
+            set_shown.set(now);
         }
     });
     el("div").class(styles::STATUS_BAR).each(

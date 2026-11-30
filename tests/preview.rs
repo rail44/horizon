@@ -22,7 +22,7 @@ use horizon_theme_css::{Theme, themed};
 use horizon_ui::App;
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::signal;
 use horizon_ui::reactive_graph::traits::Set;
 use horizon_ui::testing::{Pointer, click_at, pointer};
 use keyboard_types::{Key, Modifiers};
@@ -78,21 +78,21 @@ fn open_with(path: &Path, arguments: &[&str], read_first: bool, limits: Limits) 
     told.set(Waker::from(arrived.clone()));
     let mut made = None;
     let app = App::new(600, 500, "Test", horizon_theme_css::CSS, || {
-        let target = RwSignal::new(None);
+        let (target, set_target) = signal(None);
         let (root, preview) = view(
             target.into(),
             Background::new(told),
             limits,
             Wake::default(),
         );
-        made = Some((root, preview, target));
+        made = Some((root, preview, set_target));
         themed(Theme::built_in, root)
     });
-    let (root, preview, target) = made.unwrap();
+    let (root, preview, set_target) = made.unwrap();
     // The pane has the keys before its extension is read, as a pane of
     // the shell does: they go on to what the extension shows.
     root.focus();
-    target.set(Some(Target {
+    set_target.set(Some(Target {
         arguments: arguments
             .iter()
             .map(|argument| argument.to_string())
@@ -409,7 +409,7 @@ fn the_control_plane_shows_a_preview_in_a_pane_of_the_shell() {
         app,
         // (Not this test's: the panes' own are asked of the shell.)
         preview: view(
-            RwSignal::new(None).into(),
+            signal(None).0.into(),
             Background::default(),
             Limits::default(),
             Wake::default(),

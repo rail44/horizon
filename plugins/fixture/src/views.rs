@@ -1,7 +1,7 @@
 //! The views, by name.
 
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::{WriteSignal, signal};
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, Update};
 use horizon_ui::{El, dispatched, each_layout, el, relayout, stop_propagation};
 use keyboard_types::Key;
@@ -78,9 +78,9 @@ mod styles {
 /// the page for. Its sheet comes with it: a row is one line, its tail at
 /// the far end from its title.
 fn rows() -> El {
-    let selected = RwSignal::new(0usize);
-    let carried = RwSignal::new(None::<usize>);
-    let under = RwSignal::new(None::<usize>);
+    let (selected, set_selected) = signal(0usize);
+    let (carried, set_carried) = signal(None::<usize>);
+    let (under, set_under) = signal(None::<usize>);
     let root = el("div").class(styles::ROWS).attr("tabindex", "0");
     let mut elements = Vec::new();
     for (index, title) in ["first", "second", "third"].into_iter().enumerate() {
@@ -95,8 +95,8 @@ fn rows() -> El {
             })
             .child(el("span").class(styles::TITLE).text(title))
             .child(el("span").class(styles::TAIL).text("tail"))
-            .on("click", move |_| selected.set(index))
-            .on("pointerdown", move |_| carried.set(Some(index)));
+            .on("click", move |_| set_selected.set(index))
+            .on("pointerdown", move |_| set_carried.set(Some(index)));
         elements.push(row);
         root.child(row);
     }
@@ -107,10 +107,10 @@ fn rows() -> El {
         };
         match &key.key {
             Key::Character(character) if character == "j" => {
-                selected.update(|selected| *selected = (*selected + 1).min(last));
+                set_selected.update(|selected| *selected = (*selected + 1).min(last));
             }
             Key::Character(character) if character == "k" => {
-                selected.update(|selected| *selected = selected.saturating_sub(1));
+                set_selected.update(|selected| *selected = selected.saturating_sub(1));
             }
             _ => {}
         }
@@ -128,19 +128,19 @@ fn rows() -> El {
         // done with.
         dispatched(move |page| {
             let hit = page.under(x, y);
-            under.set(elements.iter().position(|row| hit.contains(row)));
+            set_under.set(elements.iter().position(|row| hit.contains(row)));
         });
     })
     .on("pointerup", move |_| {
-        carried.set(None);
-        under.set(None);
+        set_carried.set(None);
+        set_under.set(None);
     })
 }
 
 /// Words, and what is selected of them said back: what a guest hears of
 /// the page's selection.
 fn selection() -> El {
-    let said = RwSignal::new(String::new());
+    let (said, set_said) = signal(String::new());
     each_layout(move |page| {
         let selected: String = (page.selection().into_iter())
             .filter_map(|(element, start, end)| {
@@ -149,7 +149,7 @@ fn selection() -> El {
             })
             .collect();
         if selected != said.get_untracked() {
-            said.set(selected);
+            set_said.set(selected);
             relayout();
         }
     });
@@ -161,14 +161,14 @@ fn selection() -> El {
 thread_local! {
     /// How many times a view put over the workspace was let go of, as the
     /// pane's view says it.
-    static TAKEN: std::cell::Cell<Option<RwSignal<usize>>> = const { std::cell::Cell::new(None) };
+    static TAKEN: std::cell::Cell<Option<WriteSignal<usize>>> = const { std::cell::Cell::new(None) };
 }
 
 /// Says how many times the view its pane's command puts over the
 /// workspace ([`show_over`]) has been taken away.
 fn over() -> El {
-    let taken = RwSignal::new(0usize);
-    TAKEN.set(Some(taken));
+    let (taken, set_taken) = signal(0usize);
+    TAKEN.set(Some(set_taken));
     el("div")
         .attr("tabindex", "0")
         .text_dyn(move || match taken.get() {
@@ -220,24 +220,24 @@ use crate::fixture::horizon_ext::fixture_provider::counter;
 /// `tally` holds a tally it added 2 to, `tally-dropped` lets go of one and
 /// asks how many are held, and `added` waits for a tally to be added to.
 fn provided(name: &str) -> El {
-    let said = RwSignal::new(String::new());
+    let (said, set_said) = signal(String::new());
     match name {
         "tally" => {
             let tally = counter::open();
-            said.set(format!("tally {}", tally.add(2)));
+            set_said.set(format!("tally {}", tally.add(2)));
             TALLY.with_borrow_mut(|held| *held = Some(tally));
         }
         "tally-dropped" => {
             let tally = counter::open();
             tally.add(1);
             drop(tally);
-            said.set(format!("held {} after the drop", counter::held()));
+            set_said.set(format!("held {} after the drop", counter::held()));
         }
         _ => {
-            said.set("waiting".to_string());
+            set_said.set("waiting".to_string());
             horizon_ui::guest::spawn(async move {
                 let added = counter::added().await;
-                said.set(format!("added {added}"));
+                set_said.set(format!("added {added}"));
             });
         }
     }
@@ -248,16 +248,16 @@ fn provided(name: &str) -> El {
 /// back, as the test's program (`cat`) writes back what it is sent.
 fn program() -> El {
     use horizon_ui::guest::bindings::horizon::ui::agent_program;
-    let said = RwSignal::new("starting".to_string());
+    let (said, set_said) = signal("starting".to_string());
     match agent_program::start() {
         Ok(process) => {
             process.send("{\"jsonrpc\":\"2.0\",\"method\":\"hello\"}");
             horizon_ui::guest::spawn(async move {
                 let heard = process.receive().await;
-                said.set(format!("heard {}", heard.unwrap_or_default()));
+                set_said.set(format!("heard {}", heard.unwrap_or_default()));
             });
         }
-        Err(error) => said.set(error),
+        Err(error) => set_said.set(error),
     }
     el("div").text_dyn(move || said.get())
 }
@@ -272,7 +272,7 @@ thread_local! {
 /// many messages the agent has sent for it since it was prompted.
 fn agent() -> El {
     use crate::fixture::horizon_ext::agent::sessions;
-    let said = RwSignal::new("starting".to_string());
+    let (said, set_said) = signal("starting".to_string());
     horizon_ui::guest::spawn(async move {
         let start = sessions::SessionStart {
             directory: "/tmp".to_string(),
@@ -281,17 +281,17 @@ fn agent() -> El {
         };
         let session = match sessions::start(start).await {
             Ok(session) => session,
-            Err(error) => return said.set(format!("refused {error}")),
+            Err(error) => return set_said.set(format!("refused {error}")),
         };
         let id = session.id();
         let _ = session.messages();
         session.prompt("hello");
         let mut heard = 0;
-        said.set(format!("session {id} heard {heard}"));
+        set_said.set(format!("session {id} heard {heard}"));
         loop {
             session.changed().await;
             heard += session.messages().len();
-            said.set(format!("session {id} heard {heard}"));
+            set_said.set(format!("session {id} heard {heard}"));
             if heard > 0 {
                 break;
             }

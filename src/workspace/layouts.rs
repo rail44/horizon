@@ -35,7 +35,8 @@ impl Shell {
             // the workspace is arranged on the page next -- this may be
             // asked while the page is laid out, as the extensions arrive.
             Ok(arrangement) => {
-                self.model.update(|model| _ = model.arrange(&arrangement));
+                self.set_model
+                    .update(|model| _ = model.arrange(&arrangement));
                 self.kept().refocus.set(true);
             }
             Err(error) => eprintln!("horizon: {error}"),
@@ -119,7 +120,7 @@ pub(super) fn view(shell: Shell) -> El {
     let picked = move |index: usize| {
         let names = matching(&shell.search.query.get_untracked());
         if let Some(name) = names.get(index) {
-            shell.modal.set(None);
+            shell.set_modal.set(None);
             shell.apply_layout(name);
         }
     };

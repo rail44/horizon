@@ -11,7 +11,7 @@ use std::rc::Rc;
 use horizon_components::{Field, Prompt, ROW_SELECTED, list_row};
 use horizon_session_model::agent_model::{Choice, EffortSelection, ModelChoices};
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::signal;
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set};
 use horizon_ui::{el, prevent_default, stop_propagation};
 use keyboard_types::{Key, NamedKey};
@@ -143,12 +143,12 @@ pub fn open(at_effort: bool) {
         return;
     };
     horizon_ui::guest::modal(move |close| {
-        let stage = RwSignal::new(match (at_effort, effort.is_some()) {
+        let (stage, set_stage) = signal(match (at_effort, effort.is_some()) {
             (true, true) => Stage::Effort,
             _ => Stage::Providers,
         });
-        let query = RwSignal::new(String::new());
-        let chosen = RwSignal::new(0usize);
+        let (query, set_query) = signal(String::new());
+        let (chosen, set_chosen) = signal(0usize);
         let (models, effort) = (Rc::new(models), Rc::new(effort));
         let listed = {
             let (models, effort) = (models.clone(), effort.clone());
@@ -163,14 +163,14 @@ pub fn open(at_effort: bool) {
                 };
                 match row.pick {
                     Pick::Effort => {
-                        stage.set(Stage::Effort);
-                        query.set(String::new());
-                        chosen.set(0);
+                        set_stage.set(Stage::Effort);
+                        set_query.set(String::new());
+                        set_chosen.set(0);
                     }
                     Pick::Provider(group) => {
-                        stage.set(Stage::Models(group));
-                        query.set(String::new());
-                        chosen.set(0);
+                        set_stage.set(Stage::Models(group));
+                        set_query.set(String::new());
+                        set_chosen.set(0);
                     }
                     Pick::Set { option, value } => {
                         close.close();
@@ -194,7 +194,7 @@ pub fn open(at_effort: bool) {
                 shown: Accessor::from(move || query.get().is_empty()),
             }),
             value: Some(query.into()),
-            on_input: Some(horizon_ui::Callback::new(move |typed| query.set(typed))),
+            on_input: Some(horizon_ui::Callback::new(move |typed| set_query.set(typed))),
         };
         let list = {
             let (listed, empty) = (listed.clone(), listed.clone());
@@ -227,7 +227,7 @@ pub fn open(at_effort: bool) {
         input
             .on("input", move |event| {
                 if let DomEventData::Input(_) = &event.data {
-                    chosen.set(0);
+                    set_chosen.set(0);
                 }
             })
             .on("keydown", move |event| {
@@ -237,19 +237,19 @@ pub fn open(at_effort: bool) {
                 let count = listed().len();
                 match &key.key {
                     Key::Named(NamedKey::ArrowDown) => {
-                        chosen.set((chosen.get_untracked() + 1).min(count.saturating_sub(1)));
+                        set_chosen.set((chosen.get_untracked() + 1).min(count.saturating_sub(1)));
                     }
                     Key::Named(NamedKey::ArrowUp) => {
-                        chosen.set(chosen.get_untracked().saturating_sub(1));
+                        set_chosen.set(chosen.get_untracked().saturating_sub(1));
                     }
                     Key::Named(NamedKey::Enter) => pick(chosen.get_untracked()),
                     Key::Named(NamedKey::Escape) => {
                         if stage.get_untracked() == Stage::Providers {
                             close.close();
                         } else {
-                            stage.set(Stage::Providers);
-                            query.set(String::new());
-                            chosen.set(0);
+                            set_stage.set(Stage::Providers);
+                            set_query.set(String::new());
+                            set_chosen.set(0);
                         }
                     }
                     _ => return,

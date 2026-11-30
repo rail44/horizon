@@ -16,7 +16,7 @@ use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::reactive_graph::effect::Effect;
 use horizon_ui::reactive_graph::owner::{LocalStorage, StoredValue, on_cleanup};
-use horizon_ui::reactive_graph::signal::{ReadSignal, RwSignal, WriteSignal, signal};
+use horizon_ui::reactive_graph::signal::{ReadSignal, WriteSignal, signal};
 use horizon_ui::reactive_graph::traits::{
     Get, GetUntracked, Set, Update, With, WithUntracked, WithValue,
 };
@@ -650,7 +650,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
     let built_actions: Rc<Cell<Option<El>>> = Rc::default();
     // Whether the band is too narrow for its title and its actions on one
     // row, so that the actions are on the line under the title.
-    let stacked = RwSignal::new(false);
+    let (stacked, set_stacked) = signal(false);
     // The keys go where the thread says, as that changes; where they go
     // by a press is told it.
     Effect::new(move |was: Option<bool>| {
@@ -676,7 +676,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
     // The band: the title with the actions beside it, or, in a band too
     // narrow for both, at the end of the line under it; that line, of what
     // is said of the task and the field for a new status.
-    let stacked_now = stacked;
+    let (stacked_now, set_stacked_now) = (stacked, set_stacked);
     let slot = move |stacked: bool| {
         move || {
             let shown = (state.item).with(|item| {
@@ -830,7 +830,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
             },
         );
 
-    let rows = RwSignal::new(COMPOSER_MIN_ROWS);
+    let (rows, set_rows) = signal(COMPOSER_MIN_ROWS);
     let composer = el("div")
         .class(styles::COMPOSER)
         .child(Field {
@@ -843,7 +843,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
                     // As tall as its lines, within its bounds.
                     dispatched(move |page| {
                         if let Some(lines) = page.lines(reply) {
-                            rows.set(lines.clamp(COMPOSER_MIN_ROWS, COMPOSER_MAX_ROWS));
+                            set_rows.set(lines.clamp(COMPOSER_MIN_ROWS, COMPOSER_MAX_ROWS));
                         }
                     });
                 })
@@ -856,7 +856,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
                             if !key.modifiers.shift() && !key.is_composing =>
                         {
                             on_command.run(ThreadCommand::PostMessage);
-                            rows.set(COMPOSER_MIN_ROWS);
+                            set_rows.set(COMPOSER_MIN_ROWS);
                             prevent_default();
                         }
                         Key::Named(NamedKey::Escape) => {
@@ -900,7 +900,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
             let beside = built_actions.get().and_then(wide).unwrap_or(0.);
             let stacked = row < least + beside;
             if stacked_now.get_untracked() != stacked {
-                stacked_now.set(stacked);
+                set_stacked_now.set(stacked);
                 relayout();
             }
         }

@@ -85,7 +85,7 @@ pub(super) struct Moving {
 impl Shell {
     /// The pointer pressed on a pane's tag, or a tab's label, at `x`, `y`.
     pub(super) fn begin_moving(&self, taken: Taken, x: f32, y: f32) {
-        self.moving.set(Some(Moving {
+        self.set_moving.set(Some(Moving {
             taken,
             from: (x, y),
             at: (x, y),
@@ -257,7 +257,7 @@ pub(super) fn moved(shell: Shell, event: &DomEvent) {
     moving.at = (x, y);
     let (dx, dy) = (x - moving.from.0, y - moving.from.1);
     moving.going |= dx * dx + dy * dy >= FAR_ENOUGH * FAR_ENOUGH;
-    shell.moving.set(Some(moving));
+    shell.set_moving.set(Some(moving));
     if !moving.going {
         return;
     }
@@ -266,7 +266,7 @@ pub(super) fn moved(shell: Shell, event: &DomEvent) {
         let before = shell
             .moving
             .with_untracked(|now| now.and_then(|now| now.label));
-        shell.moving.update(|now| {
+        shell.set_moving.update(|now| {
             if let Some(now) = now {
                 now.over = over;
                 now.label = label;
@@ -288,7 +288,7 @@ pub(super) fn released(shell: Shell) {
     let Some(moving) = shell.moving.get_untracked() else {
         return;
     };
-    shell.moving.set(None);
+    shell.set_moving.set(None);
     if !moving.going {
         return;
     }

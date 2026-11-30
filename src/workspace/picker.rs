@@ -8,7 +8,7 @@ use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::keys::Key;
 use horizon_ui::reactive_graph::computed::Memo;
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::{ReadSignal, WriteSignal, signal};
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, WithUntracked};
 use horizon_ui::{Class, El, el};
 
@@ -20,23 +20,29 @@ use horizon_components::{Field, Prompt, ROW_SELECTED, list_row};
 /// over a workspace with no tab, whose own list is under it).
 #[derive(Clone, Copy)]
 pub(super) struct Search {
-    pub(super) query: RwSignal<String>,
+    pub(super) query: ReadSignal<String>,
+    pub(super) set_query: WriteSignal<String>,
     /// The row chosen, by its place among the rows.
-    pub(super) chosen: RwSignal<usize>,
+    pub(super) chosen: ReadSignal<usize>,
+    pub(super) set_chosen: WriteSignal<usize>,
 }
 
 impl Search {
     pub(super) fn new() -> Self {
+        let (query, set_query) = signal(String::new());
+        let (chosen, set_chosen) = signal(0);
         Self {
-            query: RwSignal::new(String::new()),
-            chosen: RwSignal::new(0),
+            query,
+            set_query,
+            chosen,
+            set_chosen,
         }
     }
 
     /// Nothing typed, the first row chosen.
     pub(super) fn clear(&self) {
-        self.query.set(String::new());
-        self.chosen.set(0);
+        self.set_query.set(String::new());
+        self.set_chosen.set(0);
     }
 }
 
@@ -76,7 +82,7 @@ fn list(
         .attr("type", "text")
         .on("input", move |event| {
             if let DomEventData::Input(_) = &event.data {
-                search.chosen.set(0);
+                search.set_chosen.set(0);
             }
         })
         .focus();
@@ -111,7 +117,7 @@ fn list(
     let step = move |by: isize| {
         let (at, count) = chosen();
         let to = (at as isize + by).clamp(0, count.saturating_sub(1) as isize);
-        search.chosen.set(to as usize);
+        search.set_chosen.set(to as usize);
     };
     el("div")
         .class(styles::PICKER)
@@ -140,7 +146,7 @@ fn list(
             // (Emptied by whoever takes a step.)
             value: Some(search.query.into()),
             on_input: Some(horizon_ui::Callback::new(move |typed| {
-                search.query.set(typed)
+                search.set_query.set(typed)
             })),
         }))
         .child(items)

@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::reactive_graph::effect::Effect;
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::{ReadSignal, WriteSignal, signal};
 use horizon_ui::reactive_graph::traits::{Get, Set, Update, With, WithUntracked};
 use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{El, each_layout, el, relayout};
@@ -28,7 +28,7 @@ use horizon_ui::{El, each_layout, el, relayout};
 use crate::background::Background;
 use crate::extension::Extension;
 use crate::plugin::{Command, Mounted, Plugin as PanePlugin};
-use crate::plugin_host::{Asks, Limits};
+use crate::plugin_host::{Asks, Failure, Limits};
 #[cfg(doc)]
 use crate::plugin_host::{CALL_LIMIT, MEMORY_LIMIT};
 use crate::wake::Wake;
@@ -80,26 +80,28 @@ pub struct Preview {
     /// What the pane is given to show: it follows it.
     target: Signal<Option<Target>>,
     /// Moves when the file is to be read again.
-    reads: RwSignal<u32>,
-    read: RwSignal<Option<Read>>,
+    reads: ReadSignal<u32>,
+    set_reads: WriteSignal<u32>,
+    read: ReadSignal<Option<Read>>,
+    set_read: WriteSignal<Option<Read>>,
 }
 
 impl Preview {
     /// Reads the file again.
     pub fn reload(&self) {
-        self.reads.update(|reads| *reads += 1);
+        self.set_reads.update(|reads| *reads += 1);
     }
 }
 
 /// Where what was read is shown, and what it said if it could not be.
-fn stage() -> (El, RwSignal<Option<String>>) {
-    let failed = RwSignal::new(None::<String>);
+fn stage() -> (El, Failure) {
+    let failed = Failure::new();
     let root = el("div").class(styles::SHOWN).when(
-        move || failed.get().is_some(),
+        move || failed.said.get().is_some(),
         move || {
             el("div")
                 .class(styles::FAILED)
-                .text_dyn(move || failed.get().unwrap_or_default())
+                .text_dyn(move || failed.said.get().unwrap_or_default())
         },
     );
     (root, failed)
@@ -125,7 +127,7 @@ fn shown(built: Result<Built, String>, target: &Target, limits: Limits, wake: Wa
     });
     match mounted {
         Ok(node) => _ = root.child(El(NodeId::from_u64(node))),
-        Err(error) => failed.update(|failed| _ = failed.get_or_insert(error)),
+        Err(error) => failed.set.update(|failed| _ = failed.get_or_insert(error)),
     }
     root
 }
@@ -140,10 +142,14 @@ pub fn view(
     limits: Limits,
     wake: Wake,
 ) -> (El, Preview) {
+    let (reads, set_reads) = signal(0);
+    let (read, set_read) = signal(None);
     let state = Preview {
         target,
-        reads: RwSignal::new(0),
-        read: RwSignal::new(None),
+        reads,
+        set_reads,
+        read,
+        set_read,
     };
     let compiling = background.clone();
     let shown_wake = wake.clone();
@@ -156,7 +162,7 @@ pub fn view(
             move || build(&path),
             move |built| {
                 // (The pane may be gone by now.)
-                state.read.try_set(Some((target, reads, built)));
+                state.set_read.try_set(Some((target, reads, built)));
             },
         );
     });

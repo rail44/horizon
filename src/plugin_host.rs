@@ -39,7 +39,7 @@ use std::time::{Duration, Instant};
 
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{DomEvent, DomEventData};
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::{ReadSignal, WriteSignal, signal};
 use horizon_ui::reactive_graph::traits::{GetUntracked, Set};
 use horizon_ui::{
     El, capture_pointer, dispatched, el, host, prevent_default, relayout, stop_propagation,
@@ -86,6 +86,27 @@ wasmtime::component::bindgen!({
 
 use self::exports::horizon::ui::events::{EventData, KeyEvent, PointerEvent};
 use self::horizon::ui::document::{Bounds, Host};
+
+/// What an extension's run has failed of, if it has: written where it
+/// fails, read by whoever shows the extension and whoever lets it go.
+#[derive(Clone, Copy)]
+pub struct Failure {
+    pub said: ReadSignal<Option<String>>,
+    pub set: WriteSignal<Option<String>>,
+}
+
+impl Failure {
+    pub fn new() -> Self {
+        let (said, set) = signal(None);
+        Self { said, set }
+    }
+}
+
+impl Default for Failure {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// A file the person chose, or the command line named, as a plugin holds
 /// it.
@@ -1331,7 +1352,7 @@ pub struct Loaded {
     /// When the poll under way began, for the store's epoch callback.
     began: Arc<Mutex<Option<Instant>>>,
     /// What the plugin said when it trapped; nothing is asked of it after.
-    failed: RwSignal<Option<String>>,
+    failed: Failure,
     /// Whether the future is being polled: it is not polled, and the
     /// plugin not called, from inside that.
     polling: Cell<bool>,
@@ -1381,7 +1402,7 @@ impl Loaded {
     /// for a call that said it is done.
     pub fn gone(&self) -> bool {
         // (The signal goes with the pane; a handler may outlast it a moment.)
-        self.failed.try_get_untracked().flatten().is_some()
+        self.failed.said.try_get_untracked().flatten().is_some()
             || self.driving.borrow().is_none()
             || self.done.get()
     }
@@ -1407,7 +1428,7 @@ impl Loaded {
                 Ok(()) => "the plugin ended".to_string(),
                 Err(error) => format!("{error:#}"),
             };
-            self.failed.try_set(Some(said));
+            self.failed.set.try_set(Some(said));
         }
     }
 
@@ -1919,7 +1940,7 @@ pub fn instantiate(
     asks: Asks,
     limits: Limits,
     wake: Wake,
-    failed: RwSignal<Option<String>>,
+    failed: Failure,
 ) -> wasmtime::Result<Rc<Loaded>> {
     let linker = linker(&compiled.engine, &compiled.component, |interface| {
         uses.provided(interface)
@@ -2018,7 +2039,7 @@ pub fn instantiate(
     match loaded.call(|_, _| Box::pin(async { Ok(()) })) {
         Some(()) => Ok(loaded),
         None => {
-            let said = failed.try_get_untracked().flatten();
+            let said = failed.said.try_get_untracked().flatten();
             Err(wasmtime::Error::msg(said.unwrap_or_else(|| {
                 "the plugin could not be made".to_string()
             })))

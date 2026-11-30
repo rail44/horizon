@@ -15,13 +15,13 @@ use std::hash::Hash;
 use std::rc::Rc;
 
 use reactive_graph::effect::Effect;
-use reactive_graph::signal::ArcRwSignal;
+use reactive_graph::signal::{ArcReadSignal, ArcWriteSignal, arc_signal};
 use reactive_graph::traits::{Get, Set};
 
 struct State<K> {
     now: Option<K>,
     /// A signal for each key asked about so far: whether it is the one.
-    asked: HashMap<K, ArcRwSignal<bool>>,
+    asked: HashMap<K, (ArcReadSignal<bool>, ArcWriteSignal<bool>)>,
 }
 
 pub struct OneOf<K>(Rc<RefCell<State<K>>>);
@@ -50,10 +50,10 @@ impl<K: Eq + Hash + Clone + 'static> OneOf<K> {
             let left = before.and_then(|before| state.asked.get(&before).cloned());
             let reached = state.asked.get(&next).cloned();
             drop(state);
-            if let Some(left) = left {
+            if let Some((_, left)) = left {
                 left.set(false);
             }
-            if let Some(reached) = reached {
+            if let Some((_, reached)) = reached {
                 reached.set(true);
             }
         });
@@ -64,11 +64,11 @@ impl<K: Eq + Hash + Clone + 'static> OneOf<K> {
     /// effect runs again when that changes, and not when the one moves
     /// between other keys.
     pub fn is(&self, key: &K) -> bool {
-        let signal = {
+        let (signal, _) = {
             let mut state = self.0.borrow_mut();
             let now = state.now.as_ref() == Some(key);
             (state.asked.entry(key.clone()))
-                .or_insert_with(|| ArcRwSignal::new(now))
+                .or_insert_with(|| arc_signal(now))
                 .clone()
         };
         signal.get()

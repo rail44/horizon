@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::reactive_graph::effect::Effect;
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::{WriteSignal, signal};
 use horizon_ui::reactive_graph::traits::GetUntracked;
 use horizon_ui::reactive_graph::traits::{Get, Set, Update, WithUntracked};
 use horizon_ui::{Callable, Callback, El, el};
@@ -32,7 +32,7 @@ use crate::board::plugin::{
 use crate::board::{list, thread};
 use crate::extension::Extension;
 use crate::plugin::{Given, Mounted, Plugin};
-use crate::plugin_host::{Asks, ThemeAsks};
+use crate::plugin_host::{Asks, Failure, ThemeAsks};
 use crate::preview::{PreviewPlugin, Target};
 use crate::terminal::plugin::TerminalPlugin;
 use horizon_theme::seed::{ResolvedFallback, Seed};
@@ -169,7 +169,7 @@ impl Shell {
         &self,
         pane: PaneId,
         shown: &PluginPane,
-        bound: RwSignal<Vec<SessionId>>,
+        bound: WriteSignal<Vec<SessionId>>,
     ) -> Option<(El, Shown)> {
         let shell = *self;
         let kept = self.kept();
@@ -294,7 +294,7 @@ impl Shell {
         let changed = (self.model)
             .with_untracked(|model| model.pane_plugin(pane).is_some_and(|kept| *kept != now));
         if changed {
-            self.model
+            self.set_model
                 .update(|model| _ = model.set_pane_plugin(pane, now));
         }
     }
@@ -331,7 +331,7 @@ impl Shell {
                 let mut theme = Theme::from_config(&config);
                 theme.font_size = size;
                 *kept.config.borrow_mut() = config;
-                shell.theme.set(theme);
+                shell.set_theme.set(theme);
             }),
             save: Rc::new(move |seed| match &save {
                 Some(save) => save(seed),
@@ -350,19 +350,19 @@ impl Shell {
         asks: Asks,
         state: Option<&str>,
     ) -> (El, Option<Rc<crate::extension::Running>>) {
-        let failed = RwSignal::new(None::<String>);
+        let failed = Failure::new();
         let root = el("div").class(styles::EXTENSION).when(
-            move || failed.get().is_some(),
+            move || failed.said.get().is_some(),
             move || {
                 el("div")
                     .class(styles::FAILED)
-                    .text_dyn(move || failed.get().unwrap_or_default())
+                    .text_dyn(move || failed.said.get().unwrap_or_default())
             },
         );
         let running = match extension.instantiate(asks, self.kept().wake.clone(), failed) {
             Ok(running) => Rc::new(running),
             Err(error) => {
-                failed.set(Some(error));
+                failed.set.set(Some(error));
                 return (root, None);
             }
         };
@@ -370,7 +370,7 @@ impl Shell {
             Ok(node) => {
                 root.child(El(NodeId::from_u64(node)));
             }
-            Err(error) => failed.update(|failed| {
+            Err(error) => failed.set.update(|failed| {
                 failed.get_or_insert(error);
             }),
         }
@@ -388,10 +388,10 @@ impl Shell {
     ) -> (El, Shown) {
         let shell = *self;
         let kept = self.kept();
-        let title = RwSignal::new(shown.title.clone());
+        let (title, set_title) = signal(shown.title.clone());
         let asks = Asks {
             open_url: Some(kept.open_url.clone()),
-            set_title: Some(Rc::new(move |text| title.set(text))),
+            set_title: Some(Rc::new(move |text| set_title.set(text))),
             theme: Some(self.theme_asks()),
             sessions: Some(self.session_asks()),
             modal: Some(self.modal_asks(None)),

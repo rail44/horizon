@@ -4,7 +4,7 @@
 
 use horizon_theme::spec::DEFAULT_FONT_FAMILY;
 use horizon_theme_css::{CSS, Theme, themed};
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::signal;
 use horizon_ui::reactive_graph::traits::{Get, Set};
 use horizon_ui::{App, el};
 
@@ -30,7 +30,7 @@ fn the_built_in_theme_is_the_default_scheme_and_the_scale_at_thirteen() {
 
 #[test]
 fn a_change_of_theme_reaches_a_view_through_its_variables() {
-    let look = RwSignal::new(Theme::built_in());
+    let (look, set_look) = signal(Theme::built_in());
     let mut line = None;
     let css = [CSS, ".line { height: var(--body-line); }"].concat();
     let app = App::new(400, 300, "Test", &css, || {
@@ -55,7 +55,7 @@ fn a_change_of_theme_reaches_a_view_through_its_variables() {
     // The font size doubled: every scaled length follows.
     let mut larger = Theme::built_in();
     larger.font_size = 26.;
-    look.set(larger);
+    set_look.set(larger);
     app.run_effects();
     assert_eq!(height(&app), 48.);
 }

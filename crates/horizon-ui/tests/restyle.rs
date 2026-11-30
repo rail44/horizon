@@ -4,7 +4,7 @@
 //! which is what is read.
 
 use horizon_ui::{App, El, el};
-use reactive_graph::signal::RwSignal;
+use reactive_graph::signal::{WriteSignal, signal};
 use reactive_graph::traits::Set;
 
 const SHEET: &str = "
@@ -33,8 +33,8 @@ struct Page {
     other: El,
     holder: El,
     leaf: El,
-    on: RwSignal<bool>,
-    lit: RwSignal<bool>,
+    on: WriteSignal<bool>,
+    lit: WriteSignal<bool>,
 }
 
 /// A page with `holder` (a `.box`, `.on` with `on`) holding `leaf` (`.lit`
@@ -42,8 +42,8 @@ struct Page {
 fn page() -> Page {
     let mut made = None;
     let app = App::new(600, 400, "Test", SHEET, || {
-        let on = RwSignal::new(false);
-        let lit = RwSignal::new(false);
+        let (on, set_on) = signal(false);
+        let (lit, set_lit) = signal(false);
         let leaf = el("div")
             .class("leaf")
             .class_dyn(move || reactive_graph::traits::Get::get(&lit).then_some("lit"));
@@ -53,7 +53,7 @@ fn page() -> Page {
             .child(leaf);
         let other = el("div").class("other");
         let root = el("div").child(holder).child(other);
-        made = Some((root, other, holder, leaf, on, lit));
+        made = Some((root, other, holder, leaf, set_on, set_lit));
         root
     });
     app.resolve();
@@ -195,7 +195,7 @@ struct Moving {
     frame: El,
     mid: El,
     leaf: El,
-    going: RwSignal<bool>,
+    going: WriteSignal<bool>,
 }
 
 /// `.frame` (`.going` with `going`) holding `.mid` holding `.leaf`, the
@@ -227,11 +227,11 @@ fn moving(sheet_rules: bool) -> Moving {
     }
 }
 
-fn build<C>(classes: [C; 3], going_class: C) -> (El, El, El, RwSignal<bool>)
+fn build<C>(classes: [C; 3], going_class: C) -> (El, El, El, WriteSignal<bool>)
 where
     C: horizon_ui::Classes + Copy + Send + Sync + 'static,
 {
-    let going = RwSignal::new(false);
+    let (going, set_going) = signal(false);
     let [frame_class, mid_class, leaf_class] = classes;
     let leaf = el("div").class(leaf_class);
     let mid = el("div").class(mid_class).child(leaf);
@@ -239,7 +239,7 @@ where
         .class(frame_class)
         .class_dyn(move || reactive_graph::traits::Get::get(&going).then_some(going_class))
         .child(mid);
-    (frame, mid, leaf, going)
+    (frame, mid, leaf, set_going)
 }
 
 fn each_way(check: impl Fn(&Moving)) {

@@ -66,7 +66,7 @@ pub(super) fn view(shell: Shell, search: Search, placement: Placement) -> El {
         let mut choices = matching(&search.query.get_untracked());
         if index < choices.len() {
             let (_, choice) = choices.swap_remove(index);
-            shell.modal.set(None);
+            shell.set_modal.set(None);
             match choice {
                 Choice::Session(kind) => shell.create(kind, placement),
                 Choice::Plugin(plugin) => shell.create_plugin(plugin, placement),

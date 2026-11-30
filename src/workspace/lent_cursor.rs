@@ -44,7 +44,7 @@ impl Shell {
             set_cursor: std::rc::Rc::new(move |node, session| {
                 let view = El(node);
                 let session = session.as_deref().and_then(named);
-                shell.held.update(|held| {
+                shell.set_held.update(|held| {
                     held.retain(|held| held.view != view);
                     if let Some(session) = session {
                         held.push(Held { view, session });
@@ -113,7 +113,7 @@ impl Shell {
                 })
             };
             if shell.lent.get_untracked() != lent {
-                shell.lent.set(lent);
+                shell.set_lent.set(lent);
             }
             // The tab the cursor's pane is in, shown, but in the view's own
             // group.
@@ -127,7 +127,9 @@ impl Shell {
                 });
                 if shown {
                     let mut changed = false;
-                    shell.model.update(|model| changed = model.show_tab_of(on));
+                    shell
+                        .set_model
+                        .update(|model| changed = model.show_tab_of(on));
                     // (The view's pane is put back in the boxes made again
                     // for the tab shown: it is given the keys again. A
                     // view over the workspace is in none of them.)

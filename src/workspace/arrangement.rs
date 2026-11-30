@@ -278,7 +278,7 @@ fn arrange(
             let (element, place) = {
                 let kept = shell.kept();
                 let panes = kept.panes.borrow();
-                (panes[id].element, panes[id].place)
+                (panes[id].element, panes[id].set_place)
             };
             place.set(in_tab);
             return element;
@@ -370,7 +370,9 @@ fn arrange(
                 "pointerdown",
                 move |_| {
                     let resize = resize.clone();
-                    shell.resizing.update(|resizing| *resizing = Some(resize));
+                    shell
+                        .set_resizing
+                        .update(|resizing| *resizing = Some(resize));
                     // The drag stays the divider's, and keeps its cursor,
                     // wherever the pointer goes.
                     capture_pointer(divider);
@@ -526,7 +528,7 @@ pub(super) fn dragged(shell: Shell, event: &DomEvent) {
         let mut sizes: Vec<f32> = extents.iter().map(|(_, extent)| *extent as f32).collect();
         sizes[resize.before] = first as f32;
         sizes[resize.before + 1] = (both - first) as f32;
-        shell.model.update(|model| {
+        shell.set_model.update(|model| {
             model.set_split_weights(resize.anchor, &resize.anchors, &sizes);
         });
     });

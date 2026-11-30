@@ -30,7 +30,7 @@ use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
 use reactive_graph::effect::Effect;
 use reactive_graph::graph::untrack;
 use reactive_graph::owner::{Owner, on_cleanup};
-use reactive_graph::signal::RwSignal;
+use reactive_graph::signal::signal;
 use reactive_graph::traits::{Get, Set};
 
 use crate::class::Classes;
@@ -947,7 +947,7 @@ pub fn modal(view: impl FnOnce(Close) -> El) {
     let shown = bindings::horizon::ui::modal::Modal::new(id(root));
     // (A task does not change the document: the view is let go of by an
     // effect, when the task says it is there no longer.)
-    let there = outer.with(|| RwSignal::new(true));
+    let (there, set_there) = outer.with(|| signal(true));
     outer.with(|| {
         Effect::new(move |_| {
             if !there.get() {
@@ -971,7 +971,7 @@ pub fn modal(view: impl FnOnce(Close) -> El) {
         }
         // (Dropped, it is taken away if it was there still.)
         drop(shown);
-        let _ = there.try_set(false);
+        let _ = set_there.try_set(false);
     });
     // (Kept until the next: what the effect and the signal are made under.)
     KEPT.with(|kept| *kept.over.borrow_mut() = Some(outer));

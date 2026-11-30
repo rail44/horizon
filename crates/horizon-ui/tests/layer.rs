@@ -5,7 +5,7 @@
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::testing::click_at;
 use horizon_ui::{App, El, el};
-use reactive_graph::signal::RwSignal;
+use reactive_graph::signal::signal;
 use reactive_graph::traits::{Get, Set, Update};
 
 const CSS: &str = "
@@ -39,12 +39,12 @@ fn children(app: &App, parent: El) -> Vec<NodeId> {
 
 #[test]
 fn a_click_writes_a_signal_and_one_text_node_follows() {
-    let count = RwSignal::new(0);
+    let (count, set_count) = signal(0);
     let app = App::new(800, 600, "Test", CSS, || {
         el("div").class("column").child(
             el("div")
                 .class("button")
-                .on("click", move |_| count.update(|count| *count += 1))
+                .on("click", move |_| set_count.update(|count| *count += 1))
                 .text_dyn(move || format!("{} clicks", count.get())),
         )
     });
@@ -64,7 +64,7 @@ fn a_click_writes_a_signal_and_one_text_node_follows() {
 
 #[test]
 fn a_keyed_list_keeps_the_nodes_of_the_items_that_stay() {
-    let items = RwSignal::new(vec![1u32, 2, 3]);
+    let (items, set_items) = signal(vec![1u32, 2, 3]);
     let mut list = None;
     let app = App::new(800, 600, "Test", CSS, || {
         let column = el("div")
@@ -87,7 +87,7 @@ fn a_keyed_list_keeps_the_nodes_of_the_items_that_stay() {
     let before = rows(&app);
 
     // One taken out of the middle, one added at the end.
-    items.set(vec![1, 3, 4]);
+    set_items.set(vec![1, 3, 4]);
     app.run_effects();
     app.resolve();
     assert_eq!(text(&app), "beforeitem 1item 3item 4after");
@@ -96,7 +96,7 @@ fn a_keyed_list_keeps_the_nodes_of_the_items_that_stay() {
     assert!(!before.contains(&after[2]));
 
     // Put in another order: the same nodes, moved.
-    items.set(vec![4, 1, 3]);
+    set_items.set(vec![4, 1, 3]);
     app.run_effects();
     app.resolve();
     assert_eq!(text(&app), "beforeitem 4item 1item 3after");
@@ -306,7 +306,7 @@ fn rows_scrolled_out_of_a_list_do_not_take_the_clicks_above_it() {
         .list { height: 100px; overflow-y: scroll; }
         .row { height: 20px; }
     ";
-    let (bar, row) = (RwSignal::new(0u32), RwSignal::new(0u32));
+    let ((bar, set_bar), (row, set_row)) = (signal(0u32), signal(0u32));
     let mut list = None;
     let app = App::new(400, 300, "Test", SCROLLING, || {
         let rows = el("div").class("list").each(
@@ -315,7 +315,7 @@ fn rows_scrolled_out_of_a_list_do_not_take_the_clicks_above_it() {
             move |_| {
                 el("div")
                     .class("row")
-                    .on("click", move |_| row.update(|count| *count += 1))
+                    .on("click", move |_| set_row.update(|count| *count += 1))
             },
         );
         list = Some(rows);
@@ -323,7 +323,7 @@ fn rows_scrolled_out_of_a_list_do_not_take_the_clicks_above_it() {
             .child(
                 el("div")
                     .class("bar")
-                    .on("click", move |_| bar.update(|count| *count += 1)),
+                    .on("click", move |_| set_bar.update(|count| *count += 1)),
             )
             .child(rows)
     });
@@ -370,7 +370,7 @@ fn an_element_taken_out_of_the_page_has_no_box_once_the_box_around_it_is_gone() 
 
 #[test]
 fn what_is_added_to_an_element_while_it_is_out_of_the_page_is_laid_out_when_it_is_back() {
-    let shown = RwSignal::new(false);
+    let (shown, set_shown) = signal(false);
     let mut parts = None;
     let app = App::new(400, 300, "Test", CSS, || {
         let kept = el("div")
@@ -390,7 +390,7 @@ fn what_is_added_to_an_element_while_it_is_out_of_the_page_is_laid_out_when_it_i
     kept.detach();
     app.run_effects();
     app.resolve();
-    shown.set(true);
+    set_shown.set(true);
     app.run_effects();
     app.resolve();
     // Back inside a box that is new.
@@ -415,7 +415,7 @@ fn only_the_rows_a_mark_leaves_and_reaches_are_told_of_it() {
 
     use horizon_ui::OneOf;
 
-    let chosen = RwSignal::new(0usize);
+    let (chosen, set_chosen) = signal(0usize);
     // How many times each row worked its class out.
     let runs = Rc::new(RefCell::new(vec![0usize; 5]));
     let counted = runs.clone();
@@ -450,7 +450,7 @@ fn only_the_rows_a_mark_leaves_and_reaches_are_told_of_it() {
     assert_eq!(class(rows[3]), "row");
     let before = runs.borrow().clone();
 
-    chosen.set(3);
+    set_chosen.set(3);
     app.run_effects();
     assert_eq!(class(rows[0]), "row");
     assert_eq!(class(rows[3]), "row chosen");

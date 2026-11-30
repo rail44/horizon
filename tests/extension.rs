@@ -1319,7 +1319,7 @@ fn the_workspace_keeps_a_session_an_extension_hosts() {
     let session = SessionId::new();
     opened
         .shell
-        .model
+        .set_model
         .update(|model| model.register_detached_session(SessionKind::Hosted("agent"), session));
     opened.shell.keep_hosted("fixture-provider", session);
     let short = &session.as_uuid().to_string()[..8];
@@ -1358,7 +1358,7 @@ fn the_workspace_keeps_a_session_an_extension_hosts() {
     let other = SessionId::new();
     opened
         .shell
-        .model
+        .set_model
         .update(|model| model.register_detached_session(SessionKind::Hosted("agent"), other));
     opened.shell.keep_hosted("fixture-provider", other);
     opened.until("kept", || opened.shell.keeps_hosted(other));
@@ -1503,7 +1503,7 @@ fn a_new_agent_session_is_the_agent_extensions() {
     // A session the agent has not is out of reach, and not asked for again.
     use horizon_ui::reactive_graph::traits::Update;
     let gone = horizon_workspace::SessionId::new();
-    opened.shell.model.update(|model| {
+    opened.shell.set_model.update(|model| {
         model.register_detached_session(horizon_workspace::SessionKind::Hosted("agent"), gone)
     });
     opened
@@ -1557,7 +1557,7 @@ fn the_agent_extension_starts_a_session_another_extension_prompts() {
     // extension's.
     opened
         .shell
-        .model
+        .set_model
         .update(|model| model.register_detached_session(SessionKind::Hosted("agent"), session));
     opened.shell.keep_hosted("agent", session);
     opened.until("the session's title", || {

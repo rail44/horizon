@@ -201,7 +201,7 @@ fn the_bar_says_the_modes_keys_on_a_pane_with_no_group_left() {
     let opened = open();
     // A terminal beside the whole group, then the group's one tab closed:
     // the terminal is all there is, under no group.
-    opened.shell.model.update(|model| {
+    opened.shell.set_model.update(|model| {
         let group = model.tab_groups()[0].id;
         model.enter_workspace_mode();
         model.move_cursor(Direction::Up);

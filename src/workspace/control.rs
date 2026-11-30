@@ -333,7 +333,7 @@ impl Shell {
         let pane = match showing(&path).or(empty) {
             Some((pane, _)) => {
                 let pane = *pane;
-                self.model
+                self.set_model
                     .update(|model| _ = model.set_pane_plugin(pane, shown));
                 self.remake_pane(pane);
                 pane

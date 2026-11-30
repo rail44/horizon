@@ -54,7 +54,7 @@ pub(super) fn view(shell: Shell) -> El {
         let Some((to, ..)) = places.get(index).cloned() else {
             return;
         };
-        shell.modal.set(None);
+        shell.set_modal.set(None);
         shell.change(|model| {
             _ = match to {
                 To::NewTab => model.move_cursor_pane_to_new_tab(),

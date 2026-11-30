@@ -6,14 +6,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use horizon_ui::reactive_graph::owner::Owner;
-use horizon_ui::reactive_graph::signal::RwSignal;
 use horizon_ui::reactive_graph::traits::{GetUntracked, Update, WithUntracked};
 use horizon_workspace::commands::{CommandCategory, CommandId, CommandState, command_entries};
 use horizon_workspace::{CloseCursorOutcome, Side, Workspace};
 
 use super::{Modal, Placement, Shell, plugins};
 use crate::extension::{Extension, Running};
-use crate::plugin_host::Asks;
+use crate::plugin_host::{Asks, Failure};
 use crate::wake::Wake;
 
 /// Says that an extension's own command was not carried out, or stopped.
@@ -54,7 +53,7 @@ pub(super) struct Commanded {
     command: &'static str,
     running: Rc<Running>,
     /// What it said if it trapped.
-    failed: RwSignal<Option<String>>,
+    failed: Failure,
     /// What the instance's work beside the page's is made under.
     owner: Owner,
 }
@@ -168,7 +167,7 @@ impl Shell {
         &self,
         command: &'static str,
         calls: Option<crate::plugin_host::CallAsks>,
-        start: impl FnOnce(Asks, Wake, RwSignal<Option<String>>) -> Result<Running, String>,
+        start: impl FnOnce(Asks, Wake, Failure) -> Result<Running, String>,
     ) {
         let kept = self.kept();
         let id = kept.commanded_count.get() + 1;
@@ -187,7 +186,7 @@ impl Shell {
         // (The shell's, not that of whatever asked for the command, such
         // as the palette: the instance outlives it.)
         let owner = kept.owner.child();
-        let failed = owner.with(|| RwSignal::new(None::<String>));
+        let failed = owner.with(Failure::new);
         match start(asks, kept.wake.clone(), failed) {
             Ok(running) => {
                 let running = Rc::new(running);
@@ -218,7 +217,7 @@ impl Shell {
         // (One begun while these go is kept.)
         kept.commanded.borrow_mut().splice(0..0, stay);
         for gone in go {
-            if let Some(error) = gone.failed.try_get_untracked().flatten() {
+            if let Some(error) = gone.failed.said.try_get_untracked().flatten() {
                 command_failed(gone.command, &error);
             }
             gone.owner.cleanup();
@@ -304,7 +303,7 @@ impl Shell {
             CommandId::DecreaseFontSize => self.step_font_size(-1.),
             CommandId::ResetFontSize => {
                 let size = kept.configured_size.get();
-                self.theme.update(|theme| theme.font_size = size);
+                self.set_theme.update(|theme| theme.font_size = size);
             }
             CommandId::OpenTerminalInSessionDirectory => {
                 let directory = self.model.with_untracked(|model| {

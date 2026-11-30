@@ -14,7 +14,7 @@ use std::pin::Pin;
 
 use activity::{BoardSessionActivity, task_session_state};
 use horizon_board::{Item, Store, StoreError};
-use horizon_ui::reactive_graph::signal::{RwSignal, WriteSignal};
+use horizon_ui::reactive_graph::signal::{WriteSignal, signal};
 use horizon_ui::reactive_graph::traits::With;
 use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{Component, El};
@@ -170,8 +170,8 @@ impl Sessions {
     /// that is known.
     pub fn untold() -> Self {
         Self {
-            activity: RwSignal::new(std::collections::HashMap::new()).into(),
-            bound: RwSignal::new(Vec::new()).write_only(),
+            activity: signal(std::collections::HashMap::new()).0.into(),
+            bound: signal(Vec::new()).1,
         }
     }
 }
