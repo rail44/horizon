@@ -13,9 +13,8 @@ use std::rc::Rc;
 
 use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::reactive_graph::effect::Effect;
-use horizon_ui::reactive_graph::owner::LocalStorage;
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::computed::Memo;
+use horizon_ui::reactive_graph::signal::{ReadSignal, WriteSignal, signal};
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, Update};
 use horizon_ui::windowed::windowed;
 use horizon_ui::{
@@ -124,21 +123,24 @@ pub enum Asked {
     SwitchModel,
 }
 
-/// The view's state: the session as last handed in, and what is the view's
-/// own (which receipts and call bodies are open, what is typed).
+/// The view's state: what it reads of the session it is given, and what
+/// is its own (which receipts and call bodies are open, what is typed).
 #[derive(Clone, Copy)]
 struct Agent {
-    units: RwSignal<Vec<Rc<Unit>>, LocalStorage>,
-    status: RwSignal<Status>,
-    model: RwSignal<String>,
-    tasks: RwSignal<Vec<Task>>,
-    composer: RwSignal<ComposerMode>,
+    units: Accessor<Vec<Rc<Unit>>>,
+    status: Memo<Status>,
+    model: Memo<String>,
+    tasks: Memo<Vec<Task>>,
+    composer: Memo<ComposerMode>,
     /// Receipts opened by a click, by their key.
-    expanded: RwSignal<HashSet<usize>>,
+    expanded: ReadSignal<HashSet<usize>>,
+    set_expanded: WriteSignal<HashSet<usize>>,
     /// Call bodies opened by a click, by receipt key and call index.
-    open_bodies: RwSignal<HashSet<(usize, usize)>>,
+    open_bodies: ReadSignal<HashSet<(usize, usize)>>,
+    set_open_bodies: WriteSignal<HashSet<(usize, usize)>>,
     /// What the composer holds.
-    typed: RwSignal<String>,
+    typed: ReadSignal<String>,
+    set_typed: WriteSignal<String>,
     ask: Callback<Asked>,
     /// The column, and the composer's field: what takes the focus when the
     /// view is given it.
@@ -147,38 +149,6 @@ struct Agent {
 }
 
 impl Agent {
-    /// Takes in what the view is given to show. A unit equal to the one
-    /// in its place stays the allocation it was, so its elements stay too.
-    fn take(&self, transcript: Transcript) {
-        let old = self.units.get_untracked();
-        let units: Vec<Rc<Unit>> = (transcript.units.into_iter().enumerate())
-            .map(|(index, unit)| match old.get(index) {
-                Some(before) if Rc::ptr_eq(before, &unit) || *before == unit => before.clone(),
-                _ => unit,
-            })
-            .collect();
-        let same = old.len() == units.len()
-            && old
-                .iter()
-                .zip(&units)
-                .all(|(before, after)| Rc::ptr_eq(before, after));
-        if !same {
-            self.units.set(units);
-        }
-        if self.status.get_untracked() != transcript.status {
-            self.status.set(transcript.status);
-        }
-        if self.model.get_untracked() != transcript.model {
-            self.model.set(transcript.model);
-        }
-        if self.tasks.get_untracked() != transcript.tasks {
-            self.tasks.set(transcript.tasks);
-        }
-        if self.composer.get_untracked() != transcript.composer {
-            self.composer.set(transcript.composer);
-        }
-    }
-
     fn ask(&self, asked: Asked) {
         self.ask.run(asked);
     }
@@ -193,7 +163,7 @@ impl Agent {
             }
             return;
         }
-        self.typed.set(String::new());
+        self.set_typed.set(String::new());
         self.ask(Asked::Send(text));
     }
 
@@ -231,24 +201,49 @@ impl Component for AgentView {
 /// Builds the view, empty until `shown` is. Only the units near what is
 /// in view are elements.
 fn build(shown: Shown, ask: Callback<Asked>) -> El {
+    // What the view reads of the session: each tells its readers only of
+    // a change of its own.
+    let (expanded, set_expanded) = signal(HashSet::new());
+    let (open_bodies, set_open_bodies) = signal(HashSet::new());
+    let (typed, set_typed) = signal(String::new());
     let state = Agent {
-        units: RwSignal::new_local(Vec::new()),
-        status: RwSignal::new(Status::Idle),
-        model: RwSignal::new(String::new()),
-        tasks: RwSignal::new(Vec::new()),
-        composer: RwSignal::new(ComposerMode::Idle),
-        expanded: RwSignal::new(HashSet::new()),
-        open_bodies: RwSignal::new(HashSet::new()),
-        typed: RwSignal::new(String::new()),
+        units: (move || {
+            shown.with(|shown| {
+                shown
+                    .as_ref()
+                    .map(|shown| shown.units.clone())
+                    .unwrap_or_default()
+            })
+        })
+        .into(),
+        status: Memo::new(move |_| {
+            shown.with(|shown| shown.as_ref().map_or(Status::Idle, |shown| shown.status))
+        }),
+        model: Memo::new(move |_| {
+            shown
+                .with(|shown| (shown.as_ref()).map(|shown| shown.model.clone()))
+                .unwrap_or_default()
+        }),
+        tasks: Memo::new(move |_| {
+            shown
+                .with(|shown| (shown.as_ref()).map(|shown| shown.tasks.clone()))
+                .unwrap_or_default()
+        }),
+        composer: Memo::new(move |_| {
+            shown.with(|shown| {
+                (shown.as_ref()).map_or(ComposerMode::Idle, |shown| shown.composer.clone())
+            })
+        }),
+        expanded,
+        set_expanded,
+        open_bodies,
+        set_open_bodies,
+        typed,
+        set_typed,
         ask,
         column: el("div").class(styles::COLUMN),
         field: el("textarea"),
     };
-    Effect::new(move |_| {
-        if let Some(transcript) = shown.get() {
-            state.take(transcript);
-        }
-    });
 
     let units = move || (state.units.get().into_iter().enumerate()).collect::<Vec<_>>();
     // A unit kept from the last update is the allocation it was.
@@ -301,7 +296,7 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
     // character key or Enter goes back into the field, and Escape in it
     // comes out again.
     let root = el("div").attr("tabindex", "0");
-    let rows = RwSignal::new(1usize);
+    let (rows, set_rows) = signal(1usize);
     state
         .field
         .attr("rows", "1")
@@ -314,7 +309,7 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
             let field = state.field;
             dispatched(move |page| {
                 if let Some(lines) = page.lines(field) {
-                    rows.set(lines.clamp(1, COMPOSER_MAX_ROWS));
+                    set_rows.set(lines.clamp(1, COMPOSER_MAX_ROWS));
                 }
             });
         })
@@ -329,7 +324,7 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
                 Key::Named(NamedKey::Enter) if !key.modifiers.shift() => {
                     prevent_default();
                     state.submit();
-                    rows.set(1);
+                    set_rows.set(1);
                 }
                 // Waiting on an approval with nothing typed, Escape denies
                 // it; otherwise it leaves the field for the view.
@@ -353,7 +348,7 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
                     shown: Accessor::from(move || state.typed.get().is_empty()),
                 }),
                 value: Some(state.typed.into()),
-                on_input: Some(Callback::new(move |typed| state.typed.set(typed))),
+                on_input: Some(Callback::new(move |typed| state.set_typed.set(typed))),
             }))
             .child(
                 el("div")
@@ -581,7 +576,7 @@ fn receipt_block(receipt: Rc<Receipt>, carries: bool, state: Agent) -> El {
     let line = el("div")
         .class(styles::RECEIPT_LINE)
         .on("click", move |_| {
-            state.expanded.update(|expanded| {
+            state.set_expanded.update(|expanded| {
                 if !expanded.remove(&key) {
                     expanded.insert(key);
                 }
@@ -644,7 +639,7 @@ fn call_row(receipt: usize, index: usize, call: &Call, state: Agent) -> El {
     let block = el("div").class(styles::CALL).child(row);
     if let Some(body) = call.body.clone() {
         row.on("click", move |_| {
-            state.open_bodies.update(|open| {
+            state.set_open_bodies.update(|open| {
                 if !open.remove(&(receipt, index)) {
                     open.insert((receipt, index));
                 }

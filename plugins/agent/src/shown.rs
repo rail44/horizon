@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use agent_client_protocol_schema::v2;
+use horizon_session_model::agent_display::Unit;
 use horizon_session_model::agent_model::{
     AgentEvent, AgentModel, Permission, PermissionDecision, ToolCallIdentity,
 };
@@ -127,6 +128,8 @@ pub fn live(id: String) -> AgentView {
         let own = v2::SessionId::new(id.clone());
         *session.borrow_mut() = Some(Rc::new(held));
         let mut settled = SettledUnits::default();
+        // The units last handed to the view.
+        let mut kept: Vec<Rc<Unit>> = Vec::new();
         loop {
             let held = session.borrow().clone();
             let Some(held) = held else {
@@ -146,7 +149,10 @@ pub fn live(id: String) -> AgentView {
                     adapted.approvals.into_iter().collect();
                 pending.sort_by(|a, b| a.0.cmp(&b.0));
                 *approvals.borrow_mut() = pending;
-                set_shown.set(Some(adapted.transcript));
+                let mut transcript = adapted.transcript;
+                transcript.units = keep_units(&kept, transcript.units);
+                kept = transcript.units.clone();
+                set_shown.set(Some(transcript));
                 horizon_ui::relayout();
             }
             held.changed().await;
@@ -156,4 +162,16 @@ pub fn live(id: String) -> AgentView {
         shown: shown.into(),
         ask,
     }
+}
+
+/// `units`, each one equal to the one in its place in `kept` being that
+/// allocation: the view tells an unchanged unit by its pointer, and keeps
+/// its elements.
+fn keep_units(kept: &[Rc<Unit>], units: Vec<Rc<Unit>>) -> Vec<Rc<Unit>> {
+    (units.into_iter().enumerate())
+        .map(|(index, unit)| match kept.get(index) {
+            Some(before) if Rc::ptr_eq(before, &unit) || *before == unit => before.clone(),
+            _ => unit,
+        })
+        .collect()
 }

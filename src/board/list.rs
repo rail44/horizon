@@ -15,6 +15,7 @@ use crate::board::model::{
 };
 use horizon_board::{Item, Position};
 use horizon_ui::blitz_traits::events::DomEventData;
+use horizon_ui::reactive_graph::computed::Memo;
 use horizon_ui::reactive_graph::effect::Effect;
 use horizon_ui::reactive_graph::owner::{LocalStorage, StoredValue};
 use horizon_ui::reactive_graph::signal::{ReadSignal, RwSignal, WriteSignal, signal};
@@ -122,15 +123,17 @@ struct Held {
 pub struct BoardList {
     items: ReadSignal<Vec<Item>>,
     set_items: WriteSignal<Vec<Item>>,
-    positions: ReadSignal<HashMap<u64, String>>,
     set_positions: WriteSignal<HashMap<u64, String>>,
-    rows: ReadSignal<Vec<Row>>,
-    set_rows: WriteSignal<Vec<Row>>,
+    /// The rows, as the tasks, the read positions and what is folded say.
+    rows: Memo<Vec<Row>>,
     /// The parents whose children are folded away.
     pub collapsed: ReadSignal<HashSet<u64>>,
     set_collapsed: WriteSignal<HashSet<u64>>,
-    pub selected: ReadSignal<Option<u64>>,
-    set_selected: WriteSignal<Option<u64>>,
+    /// Sets the task chosen, shown or not.
+    set_chosen: WriteSignal<Option<u64>>,
+    /// The task selected: the one chosen while its row is shown, and the
+    /// first shown when it is not.
+    pub selected: Memo<Option<u64>>,
     pub finished_expanded: ReadSignal<bool>,
     set_finished_expanded: WriteSignal<bool>,
     /// A line above the field: a write refused, a store that did not open.
@@ -163,6 +166,23 @@ enum Line {
     },
 }
 
+/// The tasks whose rows are shown, in order: read `tracked` or not.
+fn shown_tasks(rows: Memo<Vec<Row>>, finished: ReadSignal<bool>, tracked: bool) -> Vec<u64> {
+    let expanded = match tracked {
+        true => finished.get(),
+        false => finished.get_untracked(),
+    };
+    let shown = |rows: &Vec<Row>| {
+        (visible_rows(rows, expanded).into_iter())
+            .filter_map(|index| rows.get(index).map(|row| row.item.id))
+            .collect()
+    };
+    match tracked {
+        true => rows.with(shown),
+        false => rows.with_untracked(shown),
+    }
+}
+
 impl BoardList {
     fn held(&self) -> Rc<Held> {
         self.held.with_value(Rc::clone)
@@ -187,7 +207,6 @@ impl BoardList {
                 Ok((items, positions)) => {
                     this.set_items.set(items);
                     this.set_positions.set(positions);
-                    this.rebuild();
                 }
                 Err(error) => this.set_notice.set(Some(error.to_string())),
             },
@@ -212,23 +231,9 @@ impl BoardList {
         );
     }
 
-    fn rebuild(&self) {
-        let rows = self.items.with_untracked(|items| {
-            (self.positions).with_untracked(|positions| {
-                (self.collapsed).with_untracked(|collapsed| tree_rows(items, positions, collapsed))
-            })
-        });
-        self.set_rows.set(rows);
-        self.clamp_selection();
-    }
-
     /// The tasks whose rows are shown, in order.
     pub fn visible(&self) -> Vec<u64> {
-        self.rows.with_untracked(|rows| {
-            (visible_rows(rows, self.finished_expanded.get_untracked()).into_iter())
-                .filter_map(|index| rows.get(index).map(|row| row.item.id))
-                .collect()
-        })
+        shown_tasks(self.rows, self.finished_expanded, false)
     }
 
     fn selected_row(&self) -> Option<Row> {
@@ -236,21 +241,12 @@ impl BoardList {
         (self.rows).with_untracked(|rows| rows.iter().find(|row| row.item.id == id).cloned())
     }
 
-    /// The selection is a row that is shown: the first, if the one it was
-    /// on is not.
-    fn clamp_selection(&self) {
-        let visible = self.visible();
-        if !(self.selected.get_untracked()).is_some_and(|id| visible.contains(&id)) {
-            self.set_selected.set(visible.first().copied());
-        }
-    }
-
     fn step(&self, forward: bool) {
         let visible = self.visible();
         let selected = self.selected.get_untracked();
         let next = step_selection(&visible, selected, forward);
         if next != selected {
-            self.set_selected.set(next);
+            self.set_chosen.set(next);
             self.set_reveal.set(next);
         }
     }
@@ -259,13 +255,12 @@ impl BoardList {
         match command {
             ListCommand::SelectNext => self.step(true),
             ListCommand::SelectPrevious => self.step(false),
-            ListCommand::SelectTask(id) => self.set_selected.set(Some(id)),
+            ListCommand::SelectTask(id) => self.set_chosen.set(Some(id)),
             ListCommand::Expand => {
                 if let Some(row) = self.selected_row().filter(|row| row.collapsed) {
                     self.set_collapsed.update(|collapsed| {
                         collapsed.remove(&row.item.id);
                     });
-                    self.rebuild();
                 }
             }
             // A parent closes; a leaf, or a parent closed already, hands
@@ -278,9 +273,8 @@ impl BoardList {
                     self.set_collapsed.update(|collapsed| {
                         collapsed.insert(row.item.id);
                     });
-                    self.rebuild();
                 } else if let Some(parent) = row.item.parent {
-                    self.set_selected.set(Some(parent));
+                    self.set_chosen.set(Some(parent));
                     self.set_reveal.set(Some(parent));
                 }
             }
@@ -294,13 +288,11 @@ impl BoardList {
                             collapsed.insert(id);
                         }
                     });
-                    self.rebuild();
                 }
             }
             ListCommand::ToggleFinished => {
                 self.set_finished_expanded
                     .update(|expanded| *expanded = !*expanded);
-                self.clamp_selection();
             }
             ListCommand::OpenThread => {
                 if let Some(row) = self.selected_row() {
@@ -339,7 +331,7 @@ impl BoardList {
 
     /// The moved task stays the selected one.
     fn move_task(&self, id: u64, position: Position) {
-        self.set_selected.set(Some(id));
+        self.set_chosen.set(Some(id));
         self.mutate(move |store| {
             Box::pin(async move { store.move_item(id, position).await.map(|_| ()) })
         });
@@ -495,24 +487,35 @@ impl BoardList {
     ) -> Self {
         let (items, set_items) = signal(Vec::new());
         let (positions, set_positions) = signal(HashMap::new());
-        let (rows, set_rows) = signal(Vec::new());
         let (collapsed, set_collapsed) = signal(HashSet::new());
-        let (selected, set_selected) = signal(None);
+        let (chosen, set_chosen) = signal(None);
         let (finished_expanded, set_finished_expanded) = signal(false);
+        let rows = Memo::new(move |_| {
+            items.with(|items| {
+                positions.with(|positions| {
+                    collapsed.with(|collapsed| tree_rows(items, positions, collapsed))
+                })
+            })
+        });
+        let selected = Memo::new(move |_| {
+            let visible = shown_tasks(rows, finished_expanded, true);
+            match chosen.get() {
+                Some(id) if visible.contains(&id) => Some(id),
+                _ => visible.first().copied(),
+            }
+        });
         let (notice, set_notice) = signal(None);
         let (typed, set_typed) = signal(String::new());
         let (reveal, set_reveal) = signal(None);
         let list = BoardList {
             items,
             set_items,
-            positions,
             set_positions,
             rows,
-            set_rows,
             collapsed,
             set_collapsed,
+            set_chosen,
             selected,
-            set_selected,
             finished_expanded,
             set_finished_expanded,
             notice,

@@ -149,7 +149,7 @@ pub const LIST_KEYS: &[Keyed<ListCommand>] = &[
 // ---------------------------------------------------------------------------
 
 /// One list row: the task plus everything the row draws.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub item: Item,
     /// How deep under a top-level task the row sits.

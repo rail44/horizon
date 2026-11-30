@@ -15,7 +15,7 @@
 //! over the workspace ([`over`]), which going to a session leaves. The
 //! two are the same list ([`list`]) told what differs ([`Shown`]).
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -31,7 +31,7 @@ use horizon_ui::keys::Key;
 use horizon_ui::reactive_graph::computed::Memo;
 use horizon_ui::reactive_graph::effect::Effect;
 use horizon_ui::reactive_graph::owner::on_cleanup;
-use horizon_ui::reactive_graph::signal::{RwSignal, signal};
+use horizon_ui::reactive_graph::signal::{ReadSignal, WriteSignal, signal};
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, With, WithUntracked};
 use horizon_ui::{
     Callback, Class, Component, El, each_layout, el, prevent_default, stop_propagation,
@@ -227,16 +227,25 @@ impl Asked {
 
 #[derive(Clone, Copy)]
 struct State {
-    sessions: RwSignal<Vec<Session>>,
+    sessions: ReadSignal<Vec<Session>>,
+    set_sessions: WriteSignal<Vec<Session>>,
     /// What a search is for; nothing where none is made.
-    query: RwSignal<String>,
+    query: ReadSignal<String>,
+    set_query: WriteSignal<String>,
     /// Whether the search's field has the keys.
-    searching: RwSignal<bool>,
-    /// The chosen session, by what the host names it.
-    chosen: RwSignal<Option<String>>,
-    asked: RwSignal<Option<Asked>>,
+    searching: ReadSignal<bool>,
+    set_searching: WriteSignal<bool>,
+    /// Sets the session chosen, by what the host names it: by a key, a
+    /// press, or the workspace followed.
+    set_picked: WriteSignal<Option<String>>,
+    /// The chosen session: the one picked while the list shows it, and
+    /// where it has gone, what took its place.
+    chosen: Memo<Option<String>>,
+    asked: ReadSignal<Option<Asked>>,
+    set_asked: WriteSignal<Option<Asked>>,
     /// The time the rows' times are told from.
-    now: RwSignal<u64>,
+    now: ReadSignal<u64>,
+    set_now: WriteSignal<u64>,
 }
 
 fn now_ms() -> u64 {
@@ -313,7 +322,7 @@ fn row(state: State, order: Memo<Vec<Row>>, id: String, rows: &Rows, run: Run, w
     let opened = id.clone();
     let open_menu = move |to: bool| {
         if to {
-            state.chosen.set(Some(opened.clone()));
+            state.set_picked.set(Some(opened.clone()));
         }
         set_open.set(to);
     };
@@ -431,7 +440,7 @@ fn row(state: State, order: Memo<Vec<Row>>, id: String, rows: &Rows, run: Run, w
                 .child(time),
         )
         .on("click", move |_| {
-            state.chosen.set(Some(picked.clone()));
+            state.set_picked.set(Some(picked.clone()));
             run(Act::GoTo);
         })
         .on("contextmenu", move |_| {
@@ -458,32 +467,70 @@ fn followed() -> Option<String> {
 }
 
 fn list(shown: Shown) -> El {
+    let (sessions, set_sessions) = signal(host::all());
+    let (query, set_query) = signal(String::new());
+    let (searching, set_searching) = signal(false);
+    let (picked, set_picked) = signal(followed());
+    let (asked, set_asked) = signal(None);
+    let (now, set_now) = signal(now_ms());
+    let groups = Memo::new(move |_| sessions.with(|sessions| list::groups(sessions, &query.get())));
+    let order: Memo<Vec<Row>> = Memo::new(move |_| {
+        groups.with(|groups| groups.iter().flat_map(|group| group.rows.clone()).collect())
+    });
+    // Whether the list has the keys, as the last layout found.
+    let (has_keys, set_has_keys) = signal(false);
+    // The choice, with the sessions it was made among: it stays on a
+    // session there is -- where the chosen one has gone, on what took its
+    // place. Rows that change while the list does not have the keys are
+    // the workspace's to choose among, where it is on one of them (a
+    // session the workspace is on may be told of after it).
+    let choice = Memo::new(move |before: Option<&(Option<String>, Vec<String>)>| {
+        let rows: Vec<String> =
+            order.with(|order| order.iter().map(|row| row.session.id.clone()).collect());
+        let mut wanted = picked.get();
+        let changed = before.is_none_or(|(_, was)| *was != rows);
+        if changed
+            && !has_keys.get_untracked()
+            && let Some(followed) = followed().filter(|followed| rows.contains(followed))
+        {
+            wanted = Some(followed);
+        }
+        let chosen = match wanted {
+            Some(wanted) if rows.contains(&wanted) => Some(wanted),
+            wanted => {
+                let was = (before.zip(wanted)).and_then(|((_, was), wanted)| {
+                    was.iter().position(|session| *session == wanted)
+                });
+                rows.get(was.unwrap_or(0).min(rows.len().saturating_sub(1)))
+                    .cloned()
+            }
+        };
+        (chosen, rows)
+    });
     let state = State {
-        sessions: RwSignal::new(host::all()),
-        query: RwSignal::new(String::new()),
-        searching: RwSignal::new(false),
-        chosen: RwSignal::new(followed()),
-        asked: RwSignal::new(None),
-        now: RwSignal::new(now_ms()),
+        sessions,
+        set_sessions,
+        query,
+        set_query,
+        searching,
+        set_searching,
+        set_picked,
+        chosen: Memo::new(move |_| choice.with(|(chosen, _)| chosen.clone())),
+        asked,
+        set_asked,
+        now,
+        set_now,
     };
     // Watched for as long as the view is there: the effect holds the
     // watch. Read again now that they are watched, since a change between
     // the first reading and the watch would not be told.
     Effect::new(move |_| {
         let watching = watch_sessions(move || {
-            state.sessions.set(host::all());
-            state.now.set(now_ms());
+            state.set_sessions.set(host::all());
+            state.set_now.set(now_ms());
         });
-        state.sessions.set(host::all());
+        state.set_sessions.set(host::all());
         watching
-    });
-    let groups = Memo::new(move |_| {
-        state
-            .sessions
-            .with(|sessions| list::groups(sessions, &state.query.get()))
-    });
-    let order: Memo<Vec<Row>> = Memo::new(move |_| {
-        groups.with(|groups| groups.iter().flat_map(|group| group.rows.clone()).collect())
     });
     // The cursor follows the workspace's cursor and focus to a session the
     // list shows, but while the focus is in the list: its own cursor is the
@@ -498,42 +545,17 @@ fn list(shown: Shown) -> El {
         let shown =
             order.with_untracked(|order| order.iter().any(|row| row.session.id == followed));
         if shown && state.chosen.get_untracked().as_ref() != Some(&followed) {
-            state.chosen.set(Some(followed));
+            state.set_picked.set(Some(followed));
         }
     };
-    let has_keys = Rc::new(Cell::new(false));
-    // (A session the workspace is on may be told of after it: the list
-    // follows again when its rows change.)
-    let keyed = has_keys.clone();
+    // Watched for as long as the view is there: the effect holds the
+    // watch.
     Effect::new(move |_| {
-        order.with(|_| ());
-        if !keyed.get() {
-            follow();
-        }
-    });
-    let keyed = has_keys.clone();
-    Effect::new(move |_| {
-        let keyed = keyed.clone();
         watch_workspace(move || {
-            if !keyed.get() {
+            if !has_keys.get_untracked() {
                 follow();
             }
         })
-    });
-    // The choice stays on a session there is: where the chosen one has
-    // gone, on what took its place.
-    Effect::new(move |before: Option<Vec<String>>| {
-        let now: Vec<String> =
-            order.with(|order| order.iter().map(|row| row.session.id.clone()).collect());
-        let chosen = state.chosen.get_untracked();
-        if !chosen.as_ref().is_some_and(|chosen| now.contains(chosen)) {
-            let was = before
-                .zip(chosen)
-                .and_then(|(before, chosen)| before.iter().position(|session| *session == chosen));
-            let at = was.unwrap_or(0).min(now.len().saturating_sub(1));
-            state.chosen.set(now.get(at).cloned());
-        }
-        now
     });
 
     let step = move |by: isize, waiting: bool| {
@@ -553,7 +575,7 @@ fn list(shown: Shown) -> El {
             false => Some((at as isize + by).clamp(0, count - 1) as usize),
         };
         if let Some(next) = next {
-            state.chosen.set(Some(rows[next].session.id.clone()));
+            state.set_picked.set(Some(rows[next].session.id.clone()));
         }
     };
     let ask = move |derived: bool| {
@@ -561,7 +583,7 @@ fn list(shown: Shown) -> El {
             return;
         };
         let count = state.derived_from(&session.id);
-        state.asked.set(Some(Asked {
+        state.set_asked.set(Some(Asked {
             derived: (derived && count > 0).then_some(count),
             title: session.title,
             session: session.id,
@@ -577,7 +599,7 @@ fn list(shown: Shown) -> El {
                 None => control::terminate(&asked.session),
             }
         }
-        state.asked.set(None);
+        state.set_asked.set(None);
     };
     let gone = shown.gone.clone();
     let run: Run = Rc::new(move |act| match act {
@@ -596,7 +618,7 @@ fn list(shown: Shown) -> El {
         Act::Terminate => ask(false),
         Act::TerminateDerived => ask(true),
         Act::NextWaiting => step(0, true),
-        Act::Search => state.searching.set(true),
+        Act::Search => state.set_searching.set(true),
     });
 
     let elements: Rows = Rows::default();
@@ -671,8 +693,11 @@ fn list(shown: Shown) -> El {
     Effect::new(move |_| guest::set_cursor(root, state.chosen.get().as_deref()));
     each_layout(move |page| {
         let now = page.has_focus_within(root);
-        if has_keys.replace(now) && !now {
-            follow();
+        if has_keys.get_untracked() != now {
+            set_has_keys.set(now);
+            if !now {
+                follow();
+            }
         }
     });
     let takes_back = shown.escape_takes_a_search_back;
@@ -682,7 +707,7 @@ fn list(shown: Shown) -> El {
             .attr("placeholder", "Search")
             .keys(vec![
                 Key::new("enter", "done", move || {
-                    state.searching.set(false);
+                    state.set_searching.set(false);
                     root.focus();
                 }),
                 Key::when(
@@ -690,8 +715,8 @@ fn list(shown: Shown) -> El {
                     if takes_back { "clear" } else { "close" },
                     move || {
                         if takes_back {
-                            state.query.set(String::new());
-                            state.searching.set(false);
+                            state.set_query.set(String::new());
+                            state.set_searching.set(false);
                             root.focus();
                         }
                         takes_back
@@ -700,7 +725,7 @@ fn list(shown: Shown) -> El {
             ])
             .on("input", move |event| {
                 if let DomEventData::Input(input) = &event.data {
-                    state.query.set(input.value.clone());
+                    state.set_query.set(input.value.clone());
                 }
             })
             .set_value(&state.query.get_untracked());
@@ -732,7 +757,7 @@ fn list(shown: Shown) -> El {
                 let left = asked.clone();
                 on_cleanup(move || {
                     if state.asked.get_untracked().as_ref() == Some(&left) {
-                        state.asked.set(None);
+                        state.set_asked.set(None);
                     }
                 });
                 asked.dialog(move |end| {
@@ -799,11 +824,11 @@ fn list(shown: Shown) -> El {
         let DomEventData::KeyDown(key) = &event.data else {
             return;
         };
-        state.now.set(now_ms());
+        state.set_now.set(now_ms());
         // (A search that stands is taken back.)
         let escape = key.key == keyboard_types::Key::Named(NamedKey::Escape);
         if escape && takes_back && !state.query.get_untracked().is_empty() {
-            state.query.set(String::new());
+            state.set_query.set(String::new());
             prevent_default();
             stop_propagation();
         }
