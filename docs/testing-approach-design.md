@@ -495,12 +495,19 @@ The measures of §4 against §4.1:
 - The other two changes of §4.1 fail no example test, as before, and
   the model as in §4.4.
 
+The 8 were then rewritten (owner decision 2026-11-30): a saved pane is
+found by its id rather than its place in the layout, and the panes on
+screen are compared before and after, or counted. The same change now
+fails no example test, and the model as before; the mutants of the
+functions they reach that the rewritten tests miss, the old ones missed
+too.
+
 A mutant is run once, on one random seed, so a fact the model reaches
 only in a rare state (three groups, say) is caught in some runs and not
 others; both measures above are of one run each.
 
 ## 5. Open
 
-- Whether cargo-mutants runs in the gate (scoped by `--in-diff`) or by
-  hand, as `scripts/refactor-audit` does.
+Nothing yet. cargo-mutants is run by hand, not in the gate (owner
+decision 2026-11-30).
 
