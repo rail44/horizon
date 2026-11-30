@@ -353,7 +353,9 @@ mod agent {
         pub fn mount(state: Option<State>) -> u64 {
             let session = state.map(|state| state.session).unwrap_or_default();
             SHOWN.with_borrow_mut(|shown| *shown = session.clone());
-            let mounted = horizon_ui::guest::mount(|| Some(crate::shown::live(session).0));
+            let mounted = horizon_ui::guest::mount(|| {
+                Some(horizon_ui::Component::view(crate::shown::live(session)))
+            });
             mounted.unwrap_or_default()
         }
 

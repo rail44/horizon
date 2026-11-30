@@ -13,12 +13,14 @@ use std::rc::Rc;
 
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::reactive_graph::effect::Effect;
-use horizon_ui::reactive_graph::owner::{LocalStorage, StoredValue};
+use horizon_ui::reactive_graph::owner::LocalStorage;
 use horizon_ui::reactive_graph::signal::RwSignal;
-use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, Update, WithValue};
+use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, Update};
 use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::windowed::windowed;
-use horizon_ui::{Callback, Component, El, dispatched, el, prevent_default, stop_propagation};
+use horizon_ui::{
+    Callable, Callback, Component, El, dispatched, el, prevent_default, stop_propagation,
+};
 
 use horizon_components::{
     self as components, Button, ButtonKind, ButtonSize, Chip, Field, Notice as NoticeView, Prompt,
@@ -125,25 +127,25 @@ pub enum Asked {
 /// The view's state: the session as last handed in, and what is the view's
 /// own (which receipts and call bodies are open, what is typed).
 #[derive(Clone, Copy)]
-pub struct Agent {
+struct Agent {
     units: RwSignal<Vec<Rc<Unit>>, LocalStorage>,
     status: RwSignal<Status>,
     model: RwSignal<String>,
     tasks: RwSignal<Vec<Task>>,
     composer: RwSignal<ComposerMode>,
     /// Receipts opened by a click, by their key.
-    pub expanded: RwSignal<HashSet<usize>>,
+    expanded: RwSignal<HashSet<usize>>,
     /// Call bodies opened by a click, by receipt key and call index.
-    pub open_bodies: RwSignal<HashSet<(usize, usize)>>,
+    open_bodies: RwSignal<HashSet<(usize, usize)>>,
     /// What the composer holds.
-    pub typed: RwSignal<String>,
+    typed: RwSignal<String>,
     /// Which units are elements, by their places in the conversation.
-    pub built: RwSignal<(usize, usize)>,
-    ask: StoredValue<Rc<dyn Fn(Asked)>, LocalStorage>,
+    built: RwSignal<(usize, usize)>,
+    ask: Callback<Asked>,
     /// The column, and the composer's field: what takes the focus when the
     /// view is given it.
-    pub column: El,
-    pub field: El,
+    column: El,
+    field: El,
 }
 
 impl Agent {
@@ -180,7 +182,7 @@ impl Agent {
     }
 
     fn ask(&self, asked: Asked) {
-        self.ask.with_value(|ask| ask(asked));
+        self.ask.run(asked);
     }
 
     /// Enter in the composer: send what it holds, or, waiting on an
@@ -212,13 +214,27 @@ impl Agent {
     }
 }
 
-/// Builds the view, empty; `ask` hears what the owner asks for.
 /// The session as the view is given it: it follows it. (Of this thread:
 /// the units are shared, not sent.)
 pub type Shown = Signal<Option<Transcript>, LocalStorage>;
 
-/// Only the units near what is in view are elements.
-pub fn view(shown: Shown, ask: impl Fn(Asked) + 'static) -> (El, Agent) {
+/// The view of an agent session.
+pub struct AgentView {
+    /// The session as it is now: the view follows it.
+    pub shown: Shown,
+    /// Hears what the owner asks for.
+    pub ask: Callback<Asked>,
+}
+
+impl Component for AgentView {
+    fn view(self) -> El {
+        build(self.shown, self.ask)
+    }
+}
+
+/// Builds the view, empty until `shown` is. Only the units near what is
+/// in view are elements.
+fn build(shown: Shown, ask: Callback<Asked>) -> El {
     let state = Agent {
         units: RwSignal::new_local(Vec::new()),
         status: RwSignal::new(Status::Idle),
@@ -229,7 +245,7 @@ pub fn view(shown: Shown, ask: impl Fn(Asked) + 'static) -> (El, Agent) {
         open_bodies: RwSignal::new(HashSet::new()),
         typed: RwSignal::new(String::new()),
         built: RwSignal::new((0, 0)),
-        ask: StoredValue::new_local(Rc::new(ask)),
+        ask,
         column: el("div").class(styles::COLUMN),
         field: el("textarea"),
     };
@@ -360,8 +376,7 @@ pub fn view(shown: Shown, ask: impl Fn(Asked) + 'static) -> (El, Agent) {
             ),
     );
 
-    let root = root
-        .class(styles::AGENT)
+    root.class(styles::AGENT)
         .on("keydown", move |event| {
             let DomEventData::KeyDown(key) = &event.data else {
                 return;
@@ -387,8 +402,7 @@ pub fn view(shown: Shown, ask: impl Fn(Asked) + 'static) -> (El, Agent) {
             }
         })
         .child(state.column)
-        .child(composer);
-    (root, state)
+        .child(composer)
 }
 
 fn placeholder(status: Status) -> &'static str {

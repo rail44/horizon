@@ -11,13 +11,13 @@ use horizon_session_model::agent_model::{
     AgentEvent, AgentModel, Permission, PermissionDecision, ToolCallIdentity,
 };
 use horizon_session_model::agent_view::adapter::{SettledUnits, adapt, unix_epoch_ms};
-use horizon_ui::El;
+use horizon_ui::Callback;
 use horizon_ui::reactive_graph::signal::RwSignal;
 use horizon_ui::reactive_graph::traits::Set;
 use serde_json::Value;
 
 use crate::agent::horizon_ext::agent::sessions;
-use crate::view::{Agent, Asked, view};
+use crate::view::{AgentView, Asked};
 
 /// The session a pane shows, once it is held.
 pub struct Showing {
@@ -64,15 +64,15 @@ pub fn event_of(message: &str, own: &v2::SessionId) -> Option<AgentEvent> {
     }
 }
 
-/// The view of the session the agent names `id`, following it once it is
-/// held.
-pub fn live(id: String) -> (El, Agent) {
+/// The pane's state for the session the agent names `id`, which follows
+/// it once it is held: the view of it, given that.
+pub fn live(id: String) -> AgentView {
     let session: Rc<RefCell<Option<Rc<sessions::Session>>>> = Rc::default();
     let approvals: Rc<RefCell<Vec<(String, ToolCallIdentity)>>> = Rc::default();
     let model: Rc<RefCell<AgentModel>> = Rc::default();
     let shown = RwSignal::new_local(None);
     let (asking, known) = (session.clone(), approvals.clone());
-    let (root, agent) = view(shown.into(), move |asked| {
+    let ask = Callback::new(move |asked: Asked| {
         let held = asking.borrow();
         let Some(session) = held.as_ref() else {
             return;
@@ -152,5 +152,8 @@ pub fn live(id: String) -> (El, Agent) {
             held.changed().await;
         }
     });
-    (root, agent)
+    AgentView {
+        shown: shown.into(),
+        ask,
+    }
 }
