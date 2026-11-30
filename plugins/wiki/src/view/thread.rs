@@ -52,7 +52,7 @@ pub(super) fn composer(state: State) -> El {
                     // (What was typed so far, in it.)
                     value: Some(state.typed.into()),
                     on_input: Some(horizon_ui::Callback::new(move |typed| {
-                        state.typed.set(typed)
+                        state.set_typed.set(typed)
                     })),
                 }),
         )

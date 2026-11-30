@@ -1,7 +1,7 @@
 //! What the wiki view keeps, and what is done to it: the thread in focus
-//! and those open, what is being written, and the comment sent. The page
-//! shown and the way back are [`Navigation`], which whoever places the
-//! view makes and gives it.
+//! and those open, what is being written, and the comment sent. Which
+//! page is shown, and the way back, is whoever places the view's: the
+//! view shows it, and tells of a link followed and the way back taken.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -10,8 +10,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use horizon_ui::reactive_graph::owner::{LocalStorage, StoredValue};
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::{ReadSignal, WriteSignal, signal, signal_local};
 use horizon_ui::reactive_graph::traits::{GetUntracked, Set, Update, With, WithValue};
+use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{Callable, Callback, El, Page, el};
 use horizon_wiki::Store;
 
@@ -24,41 +25,6 @@ use super::{Wiki, styles};
 
 const NO_SELECTION: &str = "Select text in the page to comment on it";
 const UNSUPPORTED_LINK: &str = "Not a wiki page";
-
-/// The page shown, and the pages left by following links to it.
-#[derive(Clone, Copy)]
-pub struct Navigation {
-    pub path: RwSignal<Option<PathBuf>>,
-    /// The pages left by following links, most recent last.
-    pub history: RwSignal<Vec<PathBuf>>,
-}
-
-impl Navigation {
-    /// At `path`, with no way back.
-    pub fn new(path: Option<PathBuf>) -> Self {
-        Self {
-            path: RwSignal::new(path),
-            history: RwSignal::new(Vec::new()),
-        }
-    }
-
-    /// Goes to `path` from the page shown, which is the way back.
-    pub fn follow(&self, path: PathBuf) {
-        if let Some(current) = self.path.get_untracked() {
-            self.history.update(|history| history.push(current));
-        }
-        self.path.set(Some(path));
-    }
-
-    /// Goes back to the page a link was followed from, if there is one.
-    pub fn back(&self) {
-        let mut previous = None;
-        self.history.update(|history| previous = history.pop());
-        if let Some(previous) = previous {
-            self.path.set(Some(previous));
-        }
-    }
-}
 
 /// What the field is for: a new thread on a passage (its logical
 /// characters), or a reply in a thread (by its root's id).
@@ -98,25 +64,39 @@ pub(super) struct Held {
 /// What the view keeps.
 #[derive(Clone, Copy)]
 pub(super) struct State {
-    pub(super) navigation: Navigation,
+    pub(super) path: Signal<Option<PathBuf>>,
+    pub(super) on_follow: Callback<PathBuf>,
+    pub(super) on_back: Callback<()>,
     pub(super) open_url: Callback<String>,
-    pub(super) page: RwSignal<Option<Rc<WikiPage>>, LocalStorage>,
-    pub(super) error: RwSignal<Option<String>>,
+    pub(super) page: ReadSignal<Option<Rc<WikiPage>>, LocalStorage>,
+    pub(super) set_page: WriteSignal<Option<Rc<WikiPage>>, LocalStorage>,
+    pub(super) error: ReadSignal<Option<String>>,
+    pub(super) set_error: WriteSignal<Option<String>>,
     /// The thread in focus, and the threads open.
-    pub focused: RwSignal<Option<String>>,
-    pub expanded: RwSignal<HashSet<String>>,
-    pub target: RwSignal<Option<Target>>,
+    pub focused: ReadSignal<Option<String>>,
+    pub(super) set_focused: WriteSignal<Option<String>>,
+    pub expanded: ReadSignal<HashSet<String>>,
+    pub(super) set_expanded: WriteSignal<HashSet<String>>,
+    pub target: ReadSignal<Option<Target>>,
+    pub(super) set_target: WriteSignal<Option<Target>>,
     /// The logical characters selected in the page.
-    pub selection: RwSignal<Option<Range<usize>>>,
-    pub notice: RwSignal<Option<String>>,
-    pub(super) typed: RwSignal<String>,
-    pub layout: RwSignal<CommentLayout>,
+    pub selection: ReadSignal<Option<Range<usize>>>,
+    pub(super) set_selection: WriteSignal<Option<Range<usize>>>,
+    pub notice: ReadSignal<Option<String>>,
+    pub(super) set_notice: WriteSignal<Option<String>>,
+    pub(super) typed: ReadSignal<String>,
+    pub(super) set_typed: WriteSignal<String>,
+    pub layout: ReadSignal<CommentLayout>,
+    pub(super) set_layout: WriteSignal<CommentLayout>,
     /// The margin's width, on a pane wide enough for one.
-    pub margin: RwSignal<Option<f64>>,
+    pub margin: ReadSignal<Option<f64>>,
+    pub(super) set_margin: WriteSignal<Option<f64>>,
     /// Where each item of the margin is from the margin's top, by slot,
     /// and how far down the items reach.
-    pub(super) tops: RwSignal<HashMap<String, f64>>,
-    pub(super) reach: RwSignal<f64>,
+    pub(super) tops: ReadSignal<HashMap<String, f64>>,
+    pub(super) set_tops: WriteSignal<HashMap<String, f64>>,
+    pub(super) reach: ReadSignal<f64>,
+    pub(super) set_reach: WriteSignal<f64>,
     pub(super) held: StoredValue<Rc<Held>, LocalStorage>,
     pub element: El,
     pub(super) scroll: El,
@@ -128,24 +108,53 @@ impl State {
     /// elements the view is built around.
     pub(super) fn new(given: Wiki) -> Self {
         let Wiki {
-            navigation,
+            path,
+            on_follow,
+            on_back,
             open_url,
+            ..
         } = given;
+        let (page, set_page) = signal_local(None);
+        let (error, set_error) = signal(None);
+        let (focused, set_focused) = signal(None);
+        let (expanded, set_expanded) = signal(HashSet::new());
+        let (target, set_target) = signal(None);
+        let (selection, set_selection) = signal(None);
+        let (notice, set_notice) = signal(None);
+        let (typed, set_typed) = signal(String::new());
+        let (layout, set_layout) = signal(CommentLayout::Margin);
+        let (margin, set_margin) = signal(None);
+        let (tops, set_tops) = signal(HashMap::new());
+        let (reach, set_reach) = signal(0.);
         Self {
-            navigation,
+            path,
+            on_follow,
+            on_back,
             open_url,
-            page: RwSignal::new_local(None),
-            error: RwSignal::new(None),
-            focused: RwSignal::new(None),
-            expanded: RwSignal::new(HashSet::new()),
-            target: RwSignal::new(None),
-            selection: RwSignal::new(None),
-            notice: RwSignal::new(None),
-            typed: RwSignal::new(String::new()),
-            layout: RwSignal::new(CommentLayout::Margin),
-            margin: RwSignal::new(None),
-            tops: RwSignal::new(HashMap::new()),
-            reach: RwSignal::new(0.),
+            page,
+            set_page,
+            error,
+            set_error,
+            focused,
+            set_focused,
+            expanded,
+            set_expanded,
+            target,
+            set_target,
+            selection,
+            set_selection,
+            notice,
+            set_notice,
+            typed,
+            set_typed,
+            layout,
+            set_layout,
+            margin,
+            set_margin,
+            tops,
+            set_tops,
+            reach,
+            set_reach,
             held: StoredValue::new_local(Rc::new(Held {
                 watches: RefCell::default(),
                 pieces: RefCell::default(),
@@ -165,7 +174,7 @@ impl State {
     }
 
     pub(super) fn store(&self) -> Option<Store> {
-        (self.navigation.path.get_untracked().as_deref())
+        (self.path.get_untracked().as_deref())
             .and_then(Path::parent)
             .map(Store::at)
     }
@@ -177,13 +186,13 @@ impl State {
     /// The page at `path` is the one shown now: what was kept of the one
     /// before goes, and it is watched and read.
     pub(super) fn show(&self, path: PathBuf) {
-        self.page.set(None);
-        self.error.set(None);
-        self.focused.set(None);
-        self.expanded.set(HashSet::new());
-        self.target.set(None);
-        self.selection.set(None);
-        self.notice.set(None);
+        self.set_page.set(None);
+        self.set_error.set(None);
+        self.set_focused.set(None);
+        self.set_expanded.set(HashSet::new());
+        self.set_target.set(None);
+        self.set_selection.set(None);
+        self.set_notice.set(None);
         self.scroll.scroll_to(0., 0.);
         let owner = (path.parent().and_then(Path::parent))
             .and_then(|root| horizon_wiki::thread::owner_id(root).ok());
@@ -196,7 +205,7 @@ impl State {
     /// log and the list of comments being answered.
     pub(super) fn watch(&self) {
         let held = self.held();
-        let Some(path) = self.navigation.path.get_untracked() else {
+        let Some(path) = self.path.get_untracked() else {
             return;
         };
         let mut files = vec![path];
@@ -214,7 +223,7 @@ impl State {
 
     /// Reads the page and its threads again.
     pub fn reload(&self) {
-        let (Some(path), Some(store)) = (self.navigation.path.get_untracked(), self.store()) else {
+        let (Some(path), Some(store)) = (self.path.get_untracked(), self.store()) else {
             return;
         };
         let Some(name) = Self::page_name(&path) else {
@@ -222,7 +231,7 @@ impl State {
         };
         match WikiPage::load(&store, &name) {
             Ok(page) => self.loaded(page),
-            Err(error) => self.error.set(Some(error)),
+            Err(error) => self.set_error.set(Some(error)),
         }
     }
 
@@ -232,15 +241,15 @@ impl State {
             .map(|placed| placed.thread.root.id.clone())
             .collect();
         // What was open or in focus stays so only while its thread does.
-        self.expanded
+        self.set_expanded
             .update(|expanded| expanded.retain(|root| roots.contains(root)));
         if (self.focused.get_untracked()).is_some_and(|root| !roots.contains(&root)) {
-            self.focused.set(None);
+            self.set_focused.set(None);
         }
         if let Some(Target::Thread(root)) = self.target.get_untracked()
             && !roots.contains(&root)
         {
-            self.target.set(None);
+            self.set_target.set(None);
         }
         let id = page.id;
         // A page shown with comments nobody is answering hands them to
@@ -250,8 +259,8 @@ impl State {
             !horizon_wiki::agent::unanswered(&placed.thread).is_empty()
                 && !placed.replying(&page.replying)
         });
-        self.error.set(None);
-        self.page.set(Some(Rc::new(page)));
+        self.set_error.set(None);
+        self.set_page.set(Some(Rc::new(page)));
         // The log to watch is known once the page has an id.
         if id != had_id {
             self.watch();
@@ -275,27 +284,27 @@ impl State {
     /// Opens a thread, with the field for a reply in it and its passage
     /// in view.
     pub fn focus_thread(&self, root: String) {
-        self.expanded.update(|expanded| {
+        self.set_expanded.update(|expanded| {
             expanded.insert(root.clone());
         });
-        self.focused.set(Some(root.clone()));
+        self.set_focused.set(Some(root.clone()));
         self.held()
             .reveal
             .set(self.placed(&root).and_then(|placed| placed.block));
-        self.target.set(Some(Target::Thread(root)));
+        self.set_target.set(Some(Target::Thread(root)));
     }
 
     /// Goes to the other layout. A thread or form being worked on carries
     /// over: the dialog shows it, or it opens in the margin.
     pub fn switch_layout(&self) {
-        self.layout.update(|layout| {
+        self.set_layout.update(|layout| {
             *layout = match layout {
                 CommentLayout::Margin => CommentLayout::Dialog,
                 CommentLayout::Dialog => CommentLayout::Margin,
             }
         });
         match self.target.get_untracked() {
-            Some(Target::Thread(root)) => self.expanded.update(|expanded| {
+            Some(Target::Thread(root)) => self.set_expanded.update(|expanded| {
                 expanded.insert(root);
             }),
             Some(Target::Selection(_)) => {}
@@ -318,14 +327,14 @@ impl State {
             self.focus_thread(root);
             return;
         }
-        self.expanded.update(|expanded| {
+        self.set_expanded.update(|expanded| {
             expanded.remove(&root);
         });
         if self.focused.get_untracked().as_ref() == Some(&root) {
-            self.focused.set(None);
+            self.set_focused.set(None);
         }
         if self.target.get_untracked() == Some(Target::Thread(root)) {
-            self.target.set(None);
+            self.set_target.set(None);
             self.element.focus();
         }
     }
@@ -334,16 +343,16 @@ impl State {
     pub fn comment_on_selection(&self) {
         match self.selection.get_untracked() {
             Some(chars) => {
-                self.target.set(Some(Target::Selection(chars)));
-                self.notice.set(None);
+                self.set_target.set(Some(Target::Selection(chars)));
+                self.set_notice.set(None);
             }
-            None => self.notice.set(Some(NO_SELECTION.to_string())),
+            None => self.set_notice.set(Some(NO_SELECTION.to_string())),
         }
     }
 
     pub(super) fn cancel(&self) {
-        self.target.set(None);
-        self.typed.set(String::new());
+        self.set_target.set(None);
+        self.set_typed.set(String::new());
         self.element.focus();
     }
 
@@ -354,7 +363,7 @@ impl State {
         let (Some(target), Some(store), Some(path), Some(owner)) = (
             self.target.get_untracked(),
             self.store(),
-            self.navigation.path.get_untracked(),
+            self.path.get_untracked(),
             self.held().owner.get(),
         ) else {
             return;
@@ -387,53 +396,53 @@ impl State {
                     horizon_ui::guest::wave_string(&root),
                 ];
                 if let Err(error) = horizon_ui::guest::call("answer-thread", &args) {
-                    self.notice.set(Some(error));
+                    self.set_notice.set(Some(error));
                 }
-                self.notice.set(None);
-                self.typed.set(String::new());
+                self.set_notice.set(None);
+                self.set_typed.set(String::new());
                 // A new thread is open and in focus; the keys go back to
                 // the page. A reply leaves the field where it was.
                 if let Some(root) = new_root {
-                    self.expanded.update(|expanded| {
+                    self.set_expanded.update(|expanded| {
                         expanded.insert(root.clone());
                     });
-                    self.focused.set(Some(root.clone()));
+                    self.set_focused.set(Some(root.clone()));
                     if self.in_dialog() {
                         // The dialog stays open on the thread just made.
-                        self.target.set(Some(Target::Thread(root)));
+                        self.set_target.set(Some(Target::Thread(root)));
                     } else {
-                        self.target.set(None);
+                        self.set_target.set(None);
                         self.element.focus();
                     }
                 } else {
                     // (The field is built again, empty, with the thread.)
-                    self.target.update(|_| {});
+                    self.set_target.update(|_| {});
                 }
                 self.reload();
             }
-            Err(error) => self.notice.set(Some(error.to_string())),
+            Err(error) => self.set_notice.set(Some(error.to_string())),
         }
     }
 
     pub(super) fn follow_link(&self, target: &str) {
-        let Some(current) = self.navigation.path.get_untracked() else {
+        let Some(current) = self.path.get_untracked() else {
             return;
         };
         match resolve_link(&current, target) {
             LinkTarget::Document(path) if path.parent() == current.parent() => {
                 if path != current {
-                    self.navigation.follow(path);
+                    self.on_follow.run(path);
                 }
             }
             LinkTarget::External(url) => self.open_url.run(url),
             _ => self
-                .notice
+                .set_notice
                 .set(Some(format!("{UNSUPPORTED_LINK}: {target}"))),
         }
     }
 
     pub(super) fn back(&self) {
-        self.navigation.back();
+        self.on_back.run(());
     }
 
     /// The logical characters the page's selection covers, read through

@@ -7,6 +7,7 @@
 //! (`horizon_ui::plugin`).
 #![cfg(target_family = "wasm")]
 
+mod navigation;
 mod view;
 
 #[horizon_ui::plugin(name = "markdown", title = "Markdown", access(read = ["/"]))]
@@ -17,9 +18,11 @@ mod markdown {
 
         use horizon_ui::reactive_graph::effect::Effect;
         use horizon_ui::reactive_graph::traits::{Get, GetUntracked};
+        use horizon_ui::reactive_graph::wrappers::read::Signal;
         use horizon_ui::{Callback, Component};
 
-        use crate::view::{Markdown, Navigation};
+        use crate::navigation::Navigation;
+        use crate::view::Markdown;
 
         /// What a pane keeps: the file it shows.
         pub struct State {
@@ -47,7 +50,10 @@ mod markdown {
                 let open_url = Callback::new(|url: String| horizon_ui::guest::open_url(&url));
                 Some(
                     Markdown {
-                        navigation,
+                        path: navigation.path.into(),
+                        can_go_back: Signal::derive(move || navigation.can_go_back()),
+                        on_follow: Callback::new(move |path| navigation.follow(path)),
+                        on_back: Callback::new(move |()| navigation.back()),
                         open_url,
                     }
                     .view(),

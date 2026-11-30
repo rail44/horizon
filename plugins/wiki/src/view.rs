@@ -30,6 +30,7 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use horizon_ui::blitz_traits::events::DomEventData;
@@ -37,6 +38,7 @@ use horizon_ui::reactive_graph::computed::Memo;
 use horizon_ui::reactive_graph::effect::Effect;
 use horizon_ui::reactive_graph::graph::untrack;
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, With, WithUntracked};
+use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{
     Callback, Component, El, dispatched, each_layout, el, prevent_default, relayout,
     stop_propagation,
@@ -52,7 +54,7 @@ mod styles;
 mod thread;
 
 use state::State;
-pub use state::{CommentLayout, Navigation, Target};
+pub use state::{CommentLayout, Target};
 use thread::{composer, dialog, thread, thread_key};
 
 const NO_PAGE: &str = "No wiki page";
@@ -80,9 +82,14 @@ fn margin_for(available: f64, unit: f64) -> Option<f64> {
 /// A page of a project's wiki, with the owner's comment threads anchored
 /// in it. Links to other pages are followed in place, with a way back.
 pub struct Wiki {
-    /// Which page's file is shown, and the way back: the view follows it,
-    /// and moves it as a link is followed or the way back taken.
-    pub navigation: Navigation,
+    /// The page's file shown: the view follows it.
+    pub path: Signal<Option<PathBuf>>,
+    /// Whether there is a page to go back to.
+    pub can_go_back: Signal<bool>,
+    /// Told of a link to another page of the wiki followed.
+    pub on_follow: Callback<PathBuf>,
+    /// Told of the way back taken.
+    pub on_back: Callback<()>,
     /// Hands a URL to the desktop.
     pub open_url: Callback<String>,
 }
@@ -125,15 +132,16 @@ fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Builds the view on the page its navigation is at: a page's file in a
+/// Builds the view on the page whoever placed it shows: a page's file in a
 /// project's wiki.
 fn build(given: Wiki) -> El {
+    let can_go_back = given.can_go_back;
     let state = State::new(given);
     let (root, scroll) = (state.element, state.scroll);
     let held = state.held();
     // Each page shown is read and watched from when it is.
     Effect::new(move |_| {
-        let path = state.navigation.path.get();
+        let path = state.path.get();
         if let Some(path) = path {
             untrack(|| state.show(path));
         }
@@ -142,7 +150,7 @@ fn build(given: Wiki) -> El {
     let bar = el("div")
         .class(styles::BAR)
         .when(
-            move || !state.navigation.history.with(Vec::is_empty),
+            move || can_go_back.get(),
             move || {
                 el("div")
                     .class(styles::BACK)
@@ -438,14 +446,14 @@ fn build(given: Wiki) -> El {
         }
         let selected = state.selected(page);
         if selected != state.selection.get_untracked() {
-            state.selection.set(selected);
+            state.set_selection.set(selected);
             relayout();
         }
         // Whether there is a margin, from the width the text and it share.
         let scale = page.size(unit).map_or(1., |(width, _)| width / 16.);
         let fits = (page.size(row)).and_then(|(width, _)| margin_for(width, scale.max(0.1)));
         if fits != state.margin.get_untracked() {
-            state.margin.set(fits);
+            state.set_margin.set(fits);
             relayout();
             return;
         }
@@ -473,8 +481,8 @@ fn build(given: Wiki) -> El {
                     })
             });
             if moved || (state.reach.get_untracked() - cursor).abs() > 0.5 {
-                state.tops.set(tops);
-                state.reach.set(cursor);
+                state.set_tops.set(tops);
+                state.set_reach.set(cursor);
                 relayout();
             }
         }
@@ -593,11 +601,7 @@ fn build(given: Wiki) -> El {
     )
     .each(
         move || {
-            let stated = match (
-                state.navigation.path.get(),
-                state.error.get(),
-                state.page.get(),
-            ) {
+            let stated = match (state.path.get(), state.error.get(), state.page.get()) {
                 (None, ..) => Some((NO_PAGE.to_string(), false)),
                 (_, Some(error), _) => Some((error, true)),
                 (_, _, None) => Some((LOADING.to_string(), false)),

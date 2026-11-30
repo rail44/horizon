@@ -11,6 +11,7 @@
 #![cfg(target_family = "wasm")]
 
 mod answer;
+mod navigation;
 mod view;
 
 #[horizon_ui::plugin(
@@ -40,7 +41,10 @@ mod wiki {
         use horizon_ui::reactive_graph::traits::{Get, GetUntracked};
         use horizon_ui::{Callback, Component};
 
-        use crate::view::{Navigation, Wiki};
+        use horizon_ui::reactive_graph::wrappers::read::Signal;
+
+        use crate::navigation::Navigation;
+        use crate::view::Wiki;
 
         /// What a pane keeps: the file of the page it shows.
         pub struct State {
@@ -68,7 +72,10 @@ mod wiki {
                 let open_url = Callback::new(|url: String| horizon_ui::guest::open_url(&url));
                 Some(
                     Wiki {
-                        navigation,
+                        path: navigation.path.into(),
+                        can_go_back: Signal::derive(move || navigation.can_go_back()),
+                        on_follow: Callback::new(move |path| navigation.follow(path)),
+                        on_back: Callback::new(move |()| navigation.back()),
                         open_url,
                     }
                     .view(),
