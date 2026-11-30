@@ -28,14 +28,8 @@ use std::task::Waker;
 use horizon_config::RawConfig;
 use horizon_terminal_core::{TerminalNotification, TerminalUpdate};
 use horizon_theme_css::{Theme, themed};
-use horizon_ui::reactive_graph::computed::Memo;
-use horizon_ui::reactive_graph::effect::Effect;
-use horizon_ui::reactive_graph::owner::{LocalStorage, Owner, StoredValue};
-use horizon_ui::reactive_graph::signal::{ReadSignal, WriteSignal, signal};
-use horizon_ui::reactive_graph::traits::{
-    Get, GetUntracked, Set, Track, Update, With, WithUntracked, WithValue,
-};
 use horizon_ui::{El, each_layout, el, relayout};
+use horizon_ui::{Owner, Setter, Stored, effect, memo, signal};
 use horizon_workspace::title::derive_session_title;
 use horizon_workspace::{PaneId, SessionId, SessionKind, Side, SplitAxis, Workspace};
 
@@ -441,7 +435,7 @@ struct PaneView {
     plugin: Option<plugins::Shown>,
     /// The edges of its tab's card it is at, where it is a part of a split
     /// tab (`arrangement`): told the pane itself, as what it is drawn by.
-    set_place: WriteSignal<Option<arrangement::Edges>>,
+    set_place: Setter<Option<arrangement::Edges>>,
 }
 
 /// What the shell keeps beside the model.
@@ -520,9 +514,8 @@ struct Kept {
     commanded_count: Cell<u64>,
     /// What the sessions the board views name are doing: every board view
     /// is given it.
-    board_activity: ReadSignal<HashMap<SessionId, crate::board::activity::BoardSessionActivity>>,
-    set_board_activity:
-        WriteSignal<HashMap<SessionId, crate::board::activity::BoardSessionActivity>>,
+    board_activity: Accessor<HashMap<SessionId, crate::board::activity::BoardSessionActivity>>,
+    set_board_activity: Setter<HashMap<SessionId, crate::board::activity::BoardSessionActivity>>,
     /// The next arranging gives the active pane the keys.
     refocus: Cell<bool>,
     board: Option<board::Source>,
@@ -540,48 +533,48 @@ struct Kept {
 
 #[derive(Clone, Copy)]
 pub struct Shell {
-    pub model: ReadSignal<Workspace>,
-    pub set_model: WriteSignal<Workspace>,
+    pub model: Accessor<Workspace>,
+    pub set_model: Setter<Workspace>,
     /// The colors, the font and its size, for every view.
-    pub theme: ReadSignal<Theme>,
-    pub set_theme: WriteSignal<Theme>,
+    pub theme: Accessor<Theme>,
+    pub set_theme: Setter<Theme>,
     /// Workspace mode: keys are the shell's, not the focused view's.
-    mode: Memo<bool>,
+    mode: Accessor<bool>,
     /// The pane commands act on: the mode's cursor, and outside the mode
     /// the pane with the focus.
-    cursor: Memo<Option<PaneId>>,
-    modal: ReadSignal<Option<Modal>>,
-    set_modal: WriteSignal<Option<Modal>>,
+    cursor: Accessor<Option<PaneId>>,
+    modal: Accessor<Option<Modal>>,
+    set_modal: Setter<Option<Modal>>,
     /// What is typed into the list over the workspace, and which of its
     /// rows is chosen.
     search: picker::Search,
     /// The extensions' views that hold workspace mode's cursor, and the
     /// cursor of the one with the focus, shown (`lent_cursor`).
-    held: ReadSignal<Vec<lent_cursor::Held>>,
-    set_held: WriteSignal<Vec<lent_cursor::Held>>,
-    lent: ReadSignal<Option<lent_cursor::Lent>>,
-    set_lent: WriteSignal<Option<lent_cursor::Lent>>,
+    held: Accessor<Vec<lent_cursor::Held>>,
+    set_held: Setter<Vec<lent_cursor::Held>>,
+    lent: Accessor<Option<lent_cursor::Lent>>,
+    set_lent: Setter<Option<lent_cursor::Lent>>,
     /// The boundary being dragged.
-    resizing: ReadSignal<Option<arrangement::Resize>>,
-    set_resizing: WriteSignal<Option<arrangement::Resize>>,
+    resizing: Accessor<Option<arrangement::Resize>>,
+    set_resizing: Setter<Option<arrangement::Resize>>,
     /// The view being moved with the pointer.
-    moving: ReadSignal<Option<moving::Moving>>,
-    set_moving: WriteSignal<Option<moving::Moving>>,
+    moving: Accessor<Option<moving::Moving>>,
+    set_moving: Setter<Option<moving::Moving>>,
     /// Changed to have the panes arranged again though the tab's shape is
     /// the same: a pane's view was let go of, to be made again.
-    rearranged: ReadSignal<u32>,
-    set_rearranged: WriteSignal<u32>,
+    rearranged: Accessor<u32>,
+    set_rearranged: Setter<u32>,
     /// How many times the status bar was asked to be shown again
     /// (`hints`).
-    status_asked: ReadSignal<u32>,
-    set_status_asked: WriteSignal<u32>,
-    kept: StoredValue<Rc<Kept>, LocalStorage>,
+    status_asked: Accessor<u32>,
+    set_status_asked: Setter<u32>,
+    kept: Stored<Rc<Kept>>,
     root: El,
 }
 
 impl Shell {
     fn kept(&self) -> Rc<Kept> {
-        self.kept.with_value(Rc::clone)
+        self.kept.with(Rc::clone)
     }
 
     /// Changes the model, then brings the panes, the sessions and the
@@ -1213,8 +1206,8 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
         set_model,
         theme,
         set_theme,
-        mode: Memo::new(move |_| model.with(Workspace::is_workspace_mode_active)),
-        cursor: Memo::new(move |_| model.with(Workspace::cursor_pane_id)),
+        mode: memo(move |_| model.with(Workspace::is_workspace_mode_active)),
+        cursor: memo(move |_| model.with(Workspace::cursor_pane_id)),
         modal,
         set_modal,
         search: picker::Search::new(),
@@ -1230,7 +1223,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
         set_rearranged,
         status_asked,
         set_status_asked,
-        kept: StoredValue::new_local(Rc::new(Kept {
+        kept: Stored::new(Rc::new(Kept {
             panes: RefCell::default(),
             strip_elements: RefCell::default(),
             tab_labels: RefCell::default(),
@@ -1286,7 +1279,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
 
     // A change of the model that no handler made (a shell that has gone)
     // reaches the panes and the sessions too.
-    Effect::new(move |_| {
+    effect(move |_| {
         shell.model.track();
         shell.reconcile();
     });
@@ -1297,7 +1290,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
     // The model is kept as it changes, though not at every step of a
     // boundary being dragged.
     if let Some(mut save) = opening.save {
-        Effect::new(move |_| {
+        effect(move |_| {
             let dragging = shell.resizing.with(Option::is_some);
             shell.model.with(|model| {
                 if !dragging {

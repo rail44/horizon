@@ -39,11 +39,10 @@ use std::time::{Duration, Instant};
 
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{DomEvent, DomEventData};
-use horizon_ui::reactive_graph::signal::{ReadSignal, WriteSignal, signal};
-use horizon_ui::reactive_graph::traits::{GetUntracked, Set};
 use horizon_ui::{
     El, capture_pointer, dispatched, el, host, prevent_default, relayout, stop_propagation,
 };
+use horizon_ui::{Setter, signal};
 use keyboard_types::Key;
 use wasmtime::component::{
     Accessor, Component, HasSelf, Instance, Linker, Resource, ResourceDynamic, ResourceTable,
@@ -91,8 +90,8 @@ use self::horizon::ui::document::{Bounds, Host};
 /// fails, read by whoever shows the extension and whoever lets it go.
 #[derive(Clone, Copy)]
 pub struct Failure {
-    pub said: ReadSignal<Option<String>>,
-    pub set: WriteSignal<Option<String>>,
+    pub said: horizon_ui::Accessor<Option<String>>,
+    pub set: Setter<Option<String>>,
 }
 
 impl Failure {

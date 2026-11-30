@@ -14,11 +14,8 @@ use std::rc::Rc;
 
 use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::reactive_graph::effect::Effect;
-use horizon_ui::reactive_graph::graph::untrack;
-use horizon_ui::reactive_graph::signal::{ReadSignal, WriteSignal, signal};
-use horizon_ui::reactive_graph::traits::{Get, Set, With};
-use horizon_ui::{Callable, Callback, Component, El, dispatched, el};
+use horizon_ui::{Callback, Component, El, dispatched, el};
+use horizon_ui::{Setter, effect, signal, untrack};
 
 use horizon_components::markdown::{Headings, render};
 use horizon_components::{Chip, Notice, Tone};
@@ -83,11 +80,11 @@ struct Read {
 struct State {
     path: Accessor<Option<PathBuf>>,
     on_follow: Callback<PathBuf>,
-    read: ReadSignal<Read>,
-    set_read: WriteSignal<Read>,
+    read: Accessor<Read>,
+    set_read: Setter<Read>,
     /// A line under the header: a link the view did not follow.
-    notice: ReadSignal<Option<String>>,
-    set_notice: WriteSignal<Option<String>>,
+    notice: Accessor<Option<String>>,
+    set_notice: Setter<Option<String>>,
 }
 
 impl State {
@@ -220,7 +217,7 @@ fn build(
     // A new file starts at its top, with no notice of the one before, and
     // is the one watched from then on. (The watch is what the effect
     // keeps: the one before it ends when the next takes its place.)
-    Effect::new(move |_| {
+    effect(move |_| {
         let path = state.path.get();
         untrack(|| state.set_notice.set(None));
         scroll.scroll_to(0., 0.);

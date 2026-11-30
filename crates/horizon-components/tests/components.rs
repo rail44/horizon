@@ -13,8 +13,7 @@ use horizon_components::{
 use horizon_theme_css::{Theme, themed};
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{BlitzImeEvent, BlitzKeyEvent, KeyState, UiEvent};
-use horizon_ui::reactive_graph::signal::signal;
-use horizon_ui::reactive_graph::traits::{GetUntracked, Set};
+use horizon_ui::signal;
 use horizon_ui::testing::{Pointer, click_at, pointer};
 use horizon_ui::{App, Callback, Component, El, el};
 use keyboard_types::{Key, Modifiers, NamedKey};
@@ -158,7 +157,7 @@ fn a_slider_follows_a_press_a_drag_and_the_keys_in_its_steps() {
     };
     let app = open(|| {
         Slider {
-            value: value.into(),
+            value,
             range,
             on_change: Callback::new(move |to| {
                 log.borrow_mut().push(to);
@@ -216,7 +215,7 @@ fn a_select_opens_its_options_and_one_is_chosen_by_click_or_key() {
     let app = open(|| {
         Select {
             options,
-            chosen: chosen.into(),
+            chosen,
             on_change: Callback::new(move |index| {
                 log.borrow_mut().push(index);
                 set_chosen.set(index);
@@ -287,7 +286,7 @@ fn a_menu_button_opens_its_items_and_one_is_done_by_click_or_key() {
                         item("Terminal", "t"),
                         item("Terminate", "x"),
                     ],
-                    open: open.into(),
+                    open,
                     on_open_change: Callback::new(move |to| set_open.set(to)),
                     on_select: Callback::new(move |index| log.borrow_mut().push(index)),
                     within: None,
@@ -385,7 +384,7 @@ fn a_menu_button_opens_upward_where_below_would_pass_what_it_is_in() {
                         ..Default::default()
                     })
                     .to_vec(),
-                open: open.into(),
+                open,
                 on_open_change: Callback::new(move |to| set_open.set(to)),
                 on_select: Callback::new(|_| {}),
                 within: Some(within),
@@ -459,7 +458,7 @@ fn a_color_picker_chooses_on_its_area_and_its_bar_of_hues() {
     let log = heard.clone();
     let app = open(|| {
         ColorPicker {
-            value: value.into(),
+            value,
             on_change: Callback::new(move |color| {
                 log.borrow_mut().push(color);
                 set_value.set(color);
@@ -520,7 +519,7 @@ fn a_color_picker_is_worked_from_the_keyboard() {
     let log = heard.clone();
     let app = open(|| {
         ColorPicker {
-            value: value.into(),
+            value,
             on_change: Callback::new(move |color| {
                 log.borrow_mut().push(color);
                 set_value.set(color);
@@ -652,7 +651,7 @@ fn a_field_holds_its_value_and_sets_it_as_it_is_typed_in() {
         Field {
             input,
             prompt: None,
-            value: Some(value.into()),
+            value: Some(value),
             on_input: Some(Callback::new(move |typed| set_value.set(typed))),
         }
         .view()

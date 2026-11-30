@@ -24,7 +24,6 @@ use horizon_ui::blitz_traits::events::{
     BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, KeyState, MouseEventButton,
     MouseEventButtons, PointerCoords, UiEvent,
 };
-use horizon_ui::reactive_graph::traits::WithUntracked;
 use keyboard_types::{Key, Modifiers, NamedKey};
 
 mod support;

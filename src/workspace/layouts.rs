@@ -5,7 +5,6 @@
 
 use horizon_config::{Layout, LayoutAxis};
 use horizon_ui::El;
-use horizon_ui::reactive_graph::traits::{GetUntracked, Set, Update};
 use horizon_workspace::{Arrangement, SplitAxis};
 
 use super::picker::{self, Row};

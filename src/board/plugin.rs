@@ -3,10 +3,8 @@
 
 use crate::board::model::{ListCommand, ThreadCommand};
 use horizon_ui::Accessor;
-use horizon_ui::reactive_graph::effect::Effect;
-use horizon_ui::reactive_graph::signal::signal;
-use horizon_ui::reactive_graph::traits::{Get, GetUntracked};
-use horizon_ui::{Callable, Callback};
+use horizon_ui::Callback;
+use horizon_ui::{effect, signal};
 use horizon_workspace::SessionId;
 use serde::{Deserialize, Serialize};
 
@@ -22,7 +20,7 @@ fn sessions<A: 'static>(
     told: fn(Vec<SessionId>) -> A,
 ) -> Sessions {
     let (bound, set_bound) = signal(Vec::new());
-    Effect::new(move |_| ask.run(told(bound.get())));
+    effect(move |_| ask.run(told(bound.get())));
     Sessions {
         activity,
         bound: set_bound,

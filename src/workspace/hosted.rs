@@ -10,12 +10,11 @@
 //! own: a call's answer is taken in once the page's effects run after it
 //! has come.
 
-use horizon_ui::reactive_graph::traits::{Update, WithUntracked};
+use horizon_ui::signal;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
 use horizon_ui::El;
-use horizon_ui::reactive_graph::signal::signal;
 use horizon_workspace::types::{Attention, Doing, HostedActivity};
 use horizon_workspace::{PaneId, PluginPane, SessionId, SessionKind};
 

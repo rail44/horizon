@@ -12,9 +12,8 @@ use std::rc::Rc;
 
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::keys::Key;
-use horizon_ui::reactive_graph::signal::signal;
-use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, With, WithUntracked};
-use horizon_ui::{Callable, Callback, Component, El, dispatched, el, relayout};
+use horizon_ui::signal;
+use horizon_ui::{Callback, Component, El, dispatched, el, relayout};
 
 use horizon_components::{Field, Prompt, ROW_SELECTED, list_row};
 
@@ -239,7 +238,7 @@ impl Component for Finder {
                                 text: "Find a file...".into(),
                                 shown: Accessor::from(move || query.get().is_empty()),
                             }),
-                            value: Some(query.into()),
+                            value: Some(query),
                             on_input: Some(Callback::new(move |typed| set_query.set(typed))),
                         }
                         .class(styles::QUERY),

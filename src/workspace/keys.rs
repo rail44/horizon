@@ -4,7 +4,6 @@
 //! with Shift swaps what the cursor is on with what it would move to.
 
 use horizon_ui::blitz_traits::events::{DomEvent, DomEventData};
-use horizon_ui::reactive_graph::traits::{GetUntracked, WithUntracked};
 use horizon_ui::{prevent_default, stop_propagation};
 use horizon_workspace::commands::CommandId;
 use horizon_workspace::{Direction, RESIZE_STEP, SessionKind, SplitAxis, Workspace};

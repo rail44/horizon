@@ -13,13 +13,9 @@ use std::rc::Rc;
 
 use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::reactive_graph::computed::Memo;
-use horizon_ui::reactive_graph::signal::{ReadSignal, WriteSignal, signal};
-use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, Update};
 use horizon_ui::windowed::windowed;
-use horizon_ui::{
-    Callable, Callback, Component, El, dispatched, el, prevent_default, stop_propagation,
-};
+use horizon_ui::{Callback, Component, El, dispatched, el, prevent_default, stop_propagation};
+use horizon_ui::{Setter, memo, signal};
 
 use horizon_components::{
     self as components, Button, ButtonKind, ButtonSize, Chip, Field, Notice as NoticeView, Prompt,
@@ -128,19 +124,19 @@ pub enum Asked {
 #[derive(Clone, Copy)]
 struct Agent {
     units: Accessor<Vec<Rc<Unit>>>,
-    status: Memo<Status>,
-    model: Memo<String>,
-    tasks: Memo<Vec<Task>>,
-    composer: Memo<ComposerMode>,
+    status: Accessor<Status>,
+    model: Accessor<String>,
+    tasks: Accessor<Vec<Task>>,
+    composer: Accessor<ComposerMode>,
     /// Receipts opened by a click, by their key.
-    expanded: ReadSignal<HashSet<usize>>,
-    set_expanded: WriteSignal<HashSet<usize>>,
+    expanded: Accessor<HashSet<usize>>,
+    set_expanded: Setter<HashSet<usize>>,
     /// Call bodies opened by a click, by receipt key and call index.
-    open_bodies: ReadSignal<HashSet<(usize, usize)>>,
-    set_open_bodies: WriteSignal<HashSet<(usize, usize)>>,
+    open_bodies: Accessor<HashSet<(usize, usize)>>,
+    set_open_bodies: Setter<HashSet<(usize, usize)>>,
     /// What the composer holds.
-    typed: ReadSignal<String>,
-    set_typed: WriteSignal<String>,
+    typed: Accessor<String>,
+    set_typed: Setter<String>,
     ask: Callback<Asked>,
     /// The column, and the composer's field: what takes the focus when the
     /// view is given it.
@@ -216,20 +212,20 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
             })
         })
         .into(),
-        status: Memo::new(move |_| {
+        status: memo(move |_| {
             shown.with(|shown| shown.as_ref().map_or(Status::Idle, |shown| shown.status))
         }),
-        model: Memo::new(move |_| {
+        model: memo(move |_| {
             shown
                 .with(|shown| (shown.as_ref()).map(|shown| shown.model.clone()))
                 .unwrap_or_default()
         }),
-        tasks: Memo::new(move |_| {
+        tasks: memo(move |_| {
             shown
                 .with(|shown| (shown.as_ref()).map(|shown| shown.tasks.clone()))
                 .unwrap_or_default()
         }),
-        composer: Memo::new(move |_| {
+        composer: memo(move |_| {
             shown.with(|shown| {
                 (shown.as_ref()).map_or(ComposerMode::Idle, |shown| shown.composer.clone())
             })
@@ -347,7 +343,7 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
                     text: Accessor::from(move || placeholder(state.status.get()).to_string()),
                     shown: Accessor::from(move || state.typed.get().is_empty()),
                 }),
-                value: Some(state.typed.into()),
+                value: Some(state.typed),
                 on_input: Some(Callback::new(move |typed| state.set_typed.set(typed))),
             }))
             .child(

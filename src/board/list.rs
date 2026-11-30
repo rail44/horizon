@@ -15,17 +15,11 @@ use crate::board::model::{
 };
 use horizon_board::{Item, Position};
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::reactive_graph::computed::Memo;
-use horizon_ui::reactive_graph::effect::Effect;
-use horizon_ui::reactive_graph::owner::{LocalStorage, StoredValue};
-use horizon_ui::reactive_graph::signal::{ReadSignal, WriteSignal, signal};
-use horizon_ui::reactive_graph::traits::{
-    Get, GetUntracked, Set, Update, With, WithUntracked, WithValue,
-};
 use horizon_ui::{
-    Callable, Callback, Component, El, OneOf, dispatched, each_layout, el, prevent_default,
-    relayout, stop_propagation,
+    Callback, Component, El, OneOf, dispatched, each_layout, el, prevent_default, relayout,
+    stop_propagation,
 };
+use horizon_ui::{Setter, Stored, effect, memo, signal};
 use keyboard_types::{Key, NamedKey};
 
 use super::follow;
@@ -121,33 +115,33 @@ struct Held {
 /// change it; the view ([`BoardListView`]) is given it and follows it.
 #[derive(Clone, Copy)]
 pub struct BoardList {
-    items: ReadSignal<Vec<Item>>,
-    set_items: WriteSignal<Vec<Item>>,
-    set_positions: WriteSignal<HashMap<u64, String>>,
+    items: Accessor<Vec<Item>>,
+    set_items: Setter<Vec<Item>>,
+    set_positions: Setter<HashMap<u64, String>>,
     /// The rows, as the tasks, the read positions and what is folded say.
-    rows: Memo<Vec<Row>>,
+    rows: Accessor<Vec<Row>>,
     /// The parents whose children are folded away.
-    pub collapsed: ReadSignal<HashSet<u64>>,
-    set_collapsed: WriteSignal<HashSet<u64>>,
+    pub collapsed: Accessor<HashSet<u64>>,
+    set_collapsed: Setter<HashSet<u64>>,
     /// Sets the task chosen, shown or not.
-    set_chosen: WriteSignal<Option<u64>>,
+    set_chosen: Setter<Option<u64>>,
     /// The task selected: the one chosen while its row is shown, and the
     /// first shown when it is not.
-    pub selected: Memo<Option<u64>>,
-    pub finished_expanded: ReadSignal<bool>,
-    set_finished_expanded: WriteSignal<bool>,
+    pub selected: Accessor<Option<u64>>,
+    pub finished_expanded: Accessor<bool>,
+    set_finished_expanded: Setter<bool>,
     /// A line above the field: a write refused, a store that did not open.
-    pub notice: ReadSignal<Option<String>>,
-    set_notice: WriteSignal<Option<String>>,
+    pub notice: Accessor<Option<String>>,
+    set_notice: Setter<Option<String>>,
     /// What the sessions the tasks are bound to are doing.
     pub activity: Activity,
-    typed: ReadSignal<String>,
-    set_typed: WriteSignal<String>,
+    typed: Accessor<String>,
+    set_typed: Setter<String>,
     /// The task whose row is to be brought into view: the view does, and
     /// takes it.
-    reveal: ReadSignal<Option<u64>>,
-    set_reveal: WriteSignal<Option<u64>>,
-    held: StoredValue<Rc<Held>, LocalStorage>,
+    reveal: Accessor<Option<u64>>,
+    set_reveal: Setter<Option<u64>>,
+    held: Stored<Rc<Held>>,
 }
 
 /// The store as the list reads it: the tasks, and how far the owner has
@@ -167,7 +161,7 @@ enum Line {
 }
 
 /// The tasks whose rows are shown, in order: read `tracked` or not.
-fn shown_tasks(rows: Memo<Vec<Row>>, finished: ReadSignal<bool>, tracked: bool) -> Vec<u64> {
+fn shown_tasks(rows: Accessor<Vec<Row>>, finished: Accessor<bool>, tracked: bool) -> Vec<u64> {
     let expanded = match tracked {
         true => finished.get(),
         false => finished.get_untracked(),
@@ -185,7 +179,7 @@ fn shown_tasks(rows: Memo<Vec<Row>>, finished: ReadSignal<bool>, tracked: bool) 
 
 impl BoardList {
     fn held(&self) -> Rc<Held> {
-        self.held.with_value(Rc::clone)
+        self.held.with(Rc::clone)
     }
 
     /// Reads the store again.
@@ -490,14 +484,14 @@ impl BoardList {
         let (collapsed, set_collapsed) = signal(HashSet::new());
         let (chosen, set_chosen) = signal(None);
         let (finished_expanded, set_finished_expanded) = signal(false);
-        let rows = Memo::new(move |_| {
+        let rows = memo(move |_| {
             items.with(|items| {
                 positions.with(|positions| {
                     collapsed.with(|collapsed| tree_rows(items, positions, collapsed))
                 })
             })
         });
-        let selected = Memo::new(move |_| {
+        let selected = memo(move |_| {
             let visible = shown_tasks(rows, finished_expanded, true);
             match chosen.get() {
                 Some(id) if visible.contains(&id) => Some(id),
@@ -525,20 +519,20 @@ impl BoardList {
             set_typed,
             reveal,
             set_reveal,
-            held: StoredValue::new_local(Rc::new(Held {
+            held: Stored::new(Rc::new(Held {
                 source: source.clone(),
                 background: background.clone(),
                 ask: Box::new(ask),
             })),
         };
         // Whoever placed the list is told which sessions its tasks name.
-        Effect::new(move |_| {
+        effect(move |_| {
             (sessions.bound).set(list.items.with(|items| model::bound_sessions(items)));
         });
         list.load();
         if let Source::Root(root) = source {
             let stop = follow(root, background, move || list.load());
-            horizon_ui::reactive_graph::owner::on_cleanup(move || drop(stop));
+            horizon_ui::on_cleanup(move || drop(stop));
         }
         list
     }
@@ -789,7 +783,7 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
                     text: chrome::ADD_TASK.into(),
                     shown: Accessor::from(move || state.typed.with(String::is_empty)),
                 }),
-                value: Some(state.typed.into()),
+                value: Some(state.typed),
                 on_input: Some(horizon_ui::Callback::new(move |typed| {
                     execute(ListCommand::Type(typed))
                 })),

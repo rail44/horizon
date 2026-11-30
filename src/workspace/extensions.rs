@@ -14,7 +14,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use horizon_control::contract::{EnvelopeBody, ExtensionEntry, Extensions};
-use horizon_ui::reactive_graph::traits::WithUntracked;
 
 use super::{Shell, plugins};
 use crate::extension::Extension;

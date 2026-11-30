@@ -3,10 +3,9 @@
 //! items that stay.
 
 use horizon_ui::blitz_dom::NodeId;
+use horizon_ui::signal;
 use horizon_ui::testing::click_at;
 use horizon_ui::{App, El, el};
-use reactive_graph::signal::signal;
-use reactive_graph::traits::{Get, Set, Update};
 
 const CSS: &str = "
     body { margin: 0; font-size: 16px; }

@@ -18,9 +18,8 @@ use horizon_ui::blitz_traits::events::{
     UiEvent,
 };
 use horizon_ui::blitz_traits::shell::{ColorScheme, Viewport};
-use horizon_ui::reactive_graph::signal::{WriteSignal, signal};
-use horizon_ui::reactive_graph::traits::Set;
 use horizon_ui::testing::{Pointer, move_to, pointer};
+use horizon_ui::{Setter, signal};
 
 mod support;
 
@@ -30,7 +29,7 @@ struct Opened {
     /// What the view was given: the session, the look it follows, and
     /// where the links it opened went.
     session: Rc<Session>,
-    look: WriteSignal<TerminalLook>,
+    look: Setter<TerminalLook>,
     opened_urls: Rc<RefCell<Vec<String>>>,
 }
 
@@ -51,7 +50,7 @@ fn open_at(style: &str) -> Opened {
         followed = Some(set_look);
         let (root, state) = build(TerminalView {
             session: given,
-            look: look.into(),
+            look,
             open_link: Some(Rc::new(move |url| log.borrow_mut().push(url.to_string()))),
         });
         terminal = Some(state);

@@ -3,7 +3,6 @@
 
 use horizon::workspace::{Opening, Shell, Spawn, css, view};
 use horizon_terminal_core::TerminalSize;
-use horizon_ui::reactive_graph::traits::WithUntracked;
 use horizon_workspace::Workspace;
 use horizon_workspace::commands::CommandId;
 use keyboard_types::{Key, Modifiers, NamedKey};

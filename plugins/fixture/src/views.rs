@@ -1,9 +1,8 @@
 //! The views, by name.
 
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::reactive_graph::signal::{WriteSignal, signal};
-use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, Update};
 use horizon_ui::{El, dispatched, each_layout, el, relayout, stop_propagation};
+use horizon_ui::{Setter, signal};
 use keyboard_types::Key;
 
 pub const NAMES: [&str; 12] = [
@@ -161,7 +160,7 @@ fn selection() -> El {
 thread_local! {
     /// How many times a view put over the workspace was let go of, as the
     /// pane's view says it.
-    static TAKEN: std::cell::Cell<Option<WriteSignal<usize>>> = const { std::cell::Cell::new(None) };
+    static TAKEN: std::cell::Cell<Option<Setter<usize>>> = const { std::cell::Cell::new(None) };
 }
 
 /// Says how many times the view its pane's command puts over the
@@ -190,9 +189,7 @@ pub fn show_over() {
     let taken = TAKEN.get();
     horizon_ui::guest::modal(move |close| {
         if let Some(taken) = taken {
-            horizon_ui::reactive_graph::owner::on_cleanup(move || {
-                taken.update(|taken| *taken += 1)
-            });
+            horizon_ui::on_cleanup(move || taken.update(|taken| *taken += 1));
         }
         el("div")
             .attr("tabindex", "0")

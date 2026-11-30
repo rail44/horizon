@@ -21,7 +21,6 @@
 
 use horizon_components::Icon;
 use horizon_ui::blitz_traits::events::{DomEvent, DomEventData};
-use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, Update, With, WithUntracked};
 use horizon_ui::{Bounds, El, Page, dispatched, el, prevent_default, stop_propagation};
 use horizon_workspace::types::{TabGroupId, TabId};
 use horizon_workspace::{PaneId, Side};

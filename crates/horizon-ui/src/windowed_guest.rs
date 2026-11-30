@@ -17,8 +17,8 @@ use std::rc::Rc;
 use reactive_graph::signal::signal;
 use reactive_graph::traits::{Get, GetUntracked, Set};
 
+use crate::Callback;
 use crate::guest::{El, Page, each_layout, el, relayout};
-use crate::{Callable, Callback};
 
 /// How far past the box's edges items are kept built, so a scroll does not
 /// wait on them.

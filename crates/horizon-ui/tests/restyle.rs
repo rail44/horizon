@@ -4,8 +4,7 @@
 //! which is what is read.
 
 use horizon_ui::{App, El, el};
-use reactive_graph::signal::{WriteSignal, signal};
-use reactive_graph::traits::Set;
+use horizon_ui::{Setter, signal};
 
 const SHEET: &str = "
     .box { width: 300px; }
@@ -33,8 +32,8 @@ struct Page {
     other: El,
     holder: El,
     leaf: El,
-    on: WriteSignal<bool>,
-    lit: WriteSignal<bool>,
+    on: Setter<bool>,
+    lit: Setter<bool>,
 }
 
 /// A page with `holder` (a `.box`, `.on` with `on`) holding `leaf` (`.lit`
@@ -46,10 +45,10 @@ fn page() -> Page {
         let (lit, set_lit) = signal(false);
         let leaf = el("div")
             .class("leaf")
-            .class_dyn(move || reactive_graph::traits::Get::get(&lit).then_some("lit"));
+            .class_dyn(move || lit.get().then_some("lit"));
         let holder = el("div")
             .class("box")
-            .class_dyn(move || reactive_graph::traits::Get::get(&on).then_some("on"))
+            .class_dyn(move || on.get().then_some("on"))
             .child(leaf);
         let other = el("div").class("other");
         let root = el("div").child(holder).child(other);
@@ -195,7 +194,7 @@ struct Moving {
     frame: El,
     mid: El,
     leaf: El,
-    going: WriteSignal<bool>,
+    going: Setter<bool>,
 }
 
 /// `.frame` (`.going` with `going`) holding `.mid` holding `.leaf`, the
@@ -227,7 +226,7 @@ fn moving(sheet_rules: bool) -> Moving {
     }
 }
 
-fn build<C>(classes: [C; 3], going_class: C) -> (El, El, El, WriteSignal<bool>)
+fn build<C>(classes: [C; 3], going_class: C) -> (El, El, El, Setter<bool>)
 where
     C: horizon_ui::Classes + Copy + Send + Sync + 'static,
 {
@@ -237,7 +236,7 @@ where
     let mid = el("div").class(mid_class).child(leaf);
     let frame = el("div")
         .class(frame_class)
-        .class_dyn(move || reactive_graph::traits::Get::get(&going).then_some(going_class))
+        .class_dyn(move || going.get().then_some(going_class))
         .child(mid);
     (frame, mid, leaf, set_going)
 }

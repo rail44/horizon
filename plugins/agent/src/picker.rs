@@ -11,8 +11,7 @@ use std::rc::Rc;
 use horizon_components::{Field, Prompt, ROW_SELECTED, list_row};
 use horizon_session_model::agent_model::{Choice, EffortSelection, ModelChoices};
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::reactive_graph::signal::signal;
-use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set};
+use horizon_ui::signal;
 use horizon_ui::{el, prevent_default, stop_propagation};
 use keyboard_types::{Key, NamedKey};
 
@@ -193,7 +192,7 @@ pub fn open(at_effort: bool) {
                 text: Accessor::from(|| "choose".to_string()),
                 shown: Accessor::from(move || query.get().is_empty()),
             }),
-            value: Some(query.into()),
+            value: Some(query),
             on_input: Some(horizon_ui::Callback::new(move |typed| set_query.set(typed))),
         };
         let list = {

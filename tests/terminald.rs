@@ -21,7 +21,6 @@ use horizon_terminal_core::{
 use horizon_theme_css::Theme;
 use horizon_ui::App;
 use horizon_ui::blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
-use horizon_ui::reactive_graph::traits::WithUntracked;
 use horizon_workspace::store::WorkspaceStateStore;
 use horizon_workspace::{PaneId, SessionId};
 use keyboard_types::{Key, Modifiers, NamedKey};

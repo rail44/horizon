@@ -7,10 +7,8 @@
 use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::keys::Key;
-use horizon_ui::reactive_graph::computed::Memo;
-use horizon_ui::reactive_graph::signal::{ReadSignal, WriteSignal, signal};
-use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, WithUntracked};
 use horizon_ui::{Class, El, el};
+use horizon_ui::{Setter, memo, signal};
 
 use super::styles;
 use horizon_components::{Field, Prompt, ROW_SELECTED, list_row};
@@ -20,11 +18,11 @@ use horizon_components::{Field, Prompt, ROW_SELECTED, list_row};
 /// over a workspace with no tab, whose own list is under it).
 #[derive(Clone, Copy)]
 pub(super) struct Search {
-    pub(super) query: ReadSignal<String>,
-    pub(super) set_query: WriteSignal<String>,
+    pub(super) query: Accessor<String>,
+    pub(super) set_query: Setter<String>,
     /// The row chosen, by its place among the rows.
-    pub(super) chosen: ReadSignal<usize>,
-    pub(super) set_chosen: WriteSignal<usize>,
+    pub(super) chosen: Accessor<usize>,
+    pub(super) set_chosen: Setter<usize>,
 }
 
 impl Search {
@@ -86,7 +84,7 @@ fn list(
             }
         })
         .focus();
-    let rows = Memo::new(move |_| rows(&search.query.get()));
+    let rows = memo(move |_| rows(&search.query.get()));
     let clicked = picked.clone();
     let items = el("div").class(styles::ITEMS).each(
         move || rows.get().into_iter().enumerate().collect::<Vec<_>>(),
@@ -144,7 +142,7 @@ fn list(
                 shown: Accessor::from(move || search.query.get().is_empty()),
             }),
             // (Emptied by whoever takes a step.)
-            value: Some(search.query.into()),
+            value: Some(search.query),
             on_input: Some(horizon_ui::Callback::new(move |typed| {
                 search.set_query.set(typed)
             })),

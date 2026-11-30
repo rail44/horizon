@@ -16,7 +16,6 @@
 //! Built for wasm, the crate is that layer as a plugin has it
 //! ([`guest`]): the same names over the host's document.
 
-mod accessor;
 #[cfg(not(target_family = "wasm"))]
 mod app;
 mod chord;
@@ -42,6 +41,7 @@ pub mod keys;
 mod one_of;
 #[cfg(not(target_family = "wasm"))]
 mod page;
+mod reactive;
 #[cfg(not(target_family = "wasm"))]
 mod shared;
 #[cfg(not(target_family = "wasm"))]
@@ -72,14 +72,15 @@ pub use input_method::{InputPurpose, input_purpose};
 #[cfg(not(target_family = "wasm"))]
 pub use page::{Bounds, Page, dispatched, each_layout};
 
-pub use accessor::Accessor;
 pub use chord::Chord;
 pub use class::{Class, Classes, Sheet};
-pub use component::{Callable, Callback, Component};
+pub use component::Component;
 pub use horizon_ui_macros::{css_module, plugin};
 pub use one_of::OneOf;
+pub use reactive::{
+    Accessor, Callback, Owner, Setter, Stored, effect, memo, on_cleanup, signal, untrack,
+};
 
 #[cfg(not(target_family = "wasm"))]
 pub use blitz_dom;
 pub use blitz_traits;
-pub use reactive_graph;

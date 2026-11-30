@@ -3,7 +3,6 @@
 //! come first, then the shell's own.
 
 use horizon_ui::El;
-use horizon_ui::reactive_graph::traits::{GetUntracked, Set, Track};
 use horizon_workspace::Workspace;
 
 use super::commands::Listed;

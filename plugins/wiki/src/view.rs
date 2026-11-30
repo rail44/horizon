@@ -35,14 +35,11 @@ use std::rc::Rc;
 
 use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::reactive_graph::computed::Memo;
-use horizon_ui::reactive_graph::effect::Effect;
-use horizon_ui::reactive_graph::graph::untrack;
-use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, With, WithUntracked};
 use horizon_ui::{
     Callback, Component, El, dispatched, each_layout, el, prevent_default, relayout,
     stop_propagation,
 };
+use horizon_ui::{effect, memo, untrack};
 
 use horizon_components::{Button, Chip, Notice, Press, Tone};
 use horizon_wiki::view_model::{PlacedThread, WikiPage};
@@ -140,7 +137,7 @@ fn build(given: Wiki) -> El {
     let (root, scroll) = (state.element, state.scroll);
     let held = state.held();
     // Each page shown is read and watched from when it is.
-    Effect::new(move |_| {
+    effect(move |_| {
         let path = state.path.get();
         if let Some(path) = path {
             untrack(|| state.show(path));
@@ -245,7 +242,7 @@ fn build(given: Wiki) -> El {
         Line::Thread { key, .. } => format!("thread {key}"),
         Line::Orphans => "orphans".to_string(),
     };
-    let wide = Memo::new(move |_| {
+    let wide = memo(move |_| {
         state.layout.get() == CommentLayout::Margin && state.margin.with(Option::is_some)
     });
 
@@ -503,7 +500,7 @@ fn build(given: Wiki) -> El {
         }
     });
     // The pieces and elements of blocks that are gone are let go of.
-    Effect::new(move |_| {
+    effect(move |_| {
         let count = state.page.get().map_or(0, |page| page.blocks.len());
         held.pieces.borrow_mut().retain(|index, _| *index < count);
         held.blocks.borrow_mut().retain(|index, _| *index < count);

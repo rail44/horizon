@@ -4,7 +4,6 @@
 use std::rc::Rc;
 
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::reactive_graph::traits::{GetUntracked, Set, With};
 use horizon_ui::{El, el, prevent_default, stop_propagation};
 
 use horizon_components::{Chip, Tone};
@@ -50,7 +49,7 @@ pub(super) fn composer(state: State) -> El {
                     input: field,
                     prompt: None,
                     // (What was typed so far, in it.)
-                    value: Some(state.typed.into()),
+                    value: Some(state.typed),
                     on_input: Some(horizon_ui::Callback::new(move |typed| {
                         state.set_typed.set(typed)
                     })),

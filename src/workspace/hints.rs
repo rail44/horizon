@@ -12,11 +12,8 @@ use std::rc::Rc;
 
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::keys::{self, Kept};
-use horizon_ui::reactive_graph::effect::Effect;
-use horizon_ui::reactive_graph::owner::Owner;
-use horizon_ui::reactive_graph::signal::signal;
-use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, Update, WithUntracked};
 use horizon_ui::{El, each_layout};
+use horizon_ui::{Owner, effect, signal};
 use horizon_workspace::Workspace;
 
 use super::keymap::Bound;
@@ -116,7 +113,7 @@ impl Shell {
     /// Shows the status bar each time it is asked to be shown again.
     pub(super) fn follow_status_bar(&self) {
         let shell = *self;
-        Effect::new(move |_| {
+        effect(move |_| {
             if shell.status_asked.get() > 0 {
                 shell.show_status_bar();
             }

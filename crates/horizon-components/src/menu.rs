@@ -14,12 +14,10 @@ use std::rc::Rc;
 
 use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::reactive_graph::effect::Effect;
-use horizon_ui::reactive_graph::signal::signal;
-use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set};
 use horizon_ui::{
-    Callable, Callback, Component, El, each_layout, el, prevent_default, relayout, stop_propagation,
+    Callback, Component, El, each_layout, el, prevent_default, relayout, stop_propagation,
 };
+use horizon_ui::{effect, signal};
 use keyboard_types::{Key, NamedKey};
 
 use super::Icon;
@@ -116,7 +114,7 @@ impl Component for MenuButton<'_> {
             .class(styles::MENU)
             .class_dyn(move || open.get().then_some(styles::OPEN))
             .attr("tabindex", "0");
-        Effect::new(move |_| {
+        effect(move |_| {
             if open.get() {
                 set_active.set(0);
                 set_above.set(false);

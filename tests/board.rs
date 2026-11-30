@@ -14,9 +14,8 @@ use horizon_board::{BoardEvent, Comment, Item, Store, sample_envelopes};
 use horizon_theme_css::{Theme, themed};
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
-use horizon_ui::reactive_graph::signal::{ReadSignal, WriteSignal, signal};
-use horizon_ui::reactive_graph::traits::GetUntracked;
 use horizon_ui::testing::{Pointer, click_at, pointer};
+use horizon_ui::{Accessor, Setter, signal};
 use horizon_ui::{App, Component};
 use horizon_workspace::SessionId;
 use keyboard_types::{Key, Modifiers, NamedKey};
@@ -26,8 +25,8 @@ struct Opened {
     list: BoardList,
     /// What the view is told sessions are doing, and the sessions it says
     /// its tasks are bound to.
-    activity: WriteSignal<HashMap<SessionId, BoardSessionActivity>>,
-    bound: ReadSignal<Vec<SessionId>>,
+    activity: Setter<HashMap<SessionId, BoardSessionActivity>>,
+    bound: Accessor<Vec<SessionId>>,
     /// The element the view returned: what the tests look under.
     root: NodeId,
     asked: Rc<RefCell<Vec<Asked>>>,
@@ -80,7 +79,7 @@ fn open(items: Vec<Item>) -> Opened {
             (signal(HashMap::new()), signal(Vec::new()));
         told = Some((set_activity, bound));
         let sessions = Sessions {
-            activity: activity.into(),
+            activity,
             bound: set_bound,
         };
         let state = BoardList::new(source, Background::default(), sessions, move |asked| {
@@ -283,7 +282,6 @@ fn a_dragged_row_shows_where_it_would_land_among_its_siblings() {
 #[test]
 fn a_task_bound_to_a_session_says_what_the_session_is_doing() {
     use horizon::board::activity::BoardSessionActivity;
-    use horizon_ui::reactive_graph::traits::Set;
     use horizon_workspace::SessionId;
 
     let session = SessionId::new();

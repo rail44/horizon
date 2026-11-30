@@ -14,16 +14,11 @@ use crate::board::model::{
 use horizon_board::{Comment, Item, read_position_advances};
 use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::reactive_graph::effect::Effect;
-use horizon_ui::reactive_graph::owner::{LocalStorage, StoredValue, on_cleanup};
-use horizon_ui::reactive_graph::signal::{ReadSignal, WriteSignal, signal};
-use horizon_ui::reactive_graph::traits::{
-    Get, GetUntracked, Set, Update, With, WithUntracked, WithValue,
-};
 use horizon_ui::{
-    Callable, Callback, Component, El, OneOf, dispatched, each_layout, el, prevent_default,
-    relayout, stop_propagation,
+    Callback, Component, El, OneOf, dispatched, each_layout, el, prevent_default, relayout,
+    stop_propagation,
 };
+use horizon_ui::{Setter, Stored, effect, on_cleanup, signal};
 use horizon_workspace::SessionId;
 use keyboard_types::{Key, NamedKey};
 
@@ -160,42 +155,42 @@ struct Held {
 /// ([`BoardThreadView`]) is given it and follows it.
 #[derive(Clone, Copy)]
 pub struct BoardThread {
-    pub task: ReadSignal<u64>,
-    set_task: WriteSignal<u64>,
-    item: ReadSignal<Option<Item>>,
-    set_item: WriteSignal<Option<Item>>,
-    positions: ReadSignal<HashMap<u64, String>>,
-    set_positions: WriteSignal<HashMap<u64, String>>,
+    pub task: Accessor<u64>,
+    set_task: Setter<u64>,
+    item: Accessor<Option<Item>>,
+    set_item: Setter<Option<Item>>,
+    positions: Accessor<HashMap<u64, String>>,
+    set_positions: Setter<HashMap<u64, String>>,
     /// The post the keyboard is on.
-    pub cursor: ReadSignal<Option<usize>>,
-    set_cursor: WriteSignal<Option<usize>>,
+    pub cursor: Accessor<Option<usize>>,
+    set_cursor: Setter<Option<usize>>,
     /// The long posts opened in full.
-    expanded: ReadSignal<HashSet<String>>,
-    set_expanded: WriteSignal<HashSet<String>>,
-    pub notice: ReadSignal<Option<String>>,
-    set_notice: WriteSignal<Option<String>>,
+    expanded: Accessor<HashSet<String>>,
+    set_expanded: Setter<HashSet<String>>,
+    pub notice: Accessor<Option<String>>,
+    set_notice: Setter<Option<String>>,
     /// What the sessions the task is bound to are doing.
     pub activity: Activity,
-    typed: ReadSignal<String>,
-    set_typed: WriteSignal<String>,
-    status_typed: ReadSignal<String>,
-    set_status_typed: WriteSignal<String>,
+    typed: Accessor<String>,
+    set_typed: Setter<String>,
+    status_typed: Accessor<String>,
+    set_status_typed: Setter<String>,
     /// The post to bring into view: the view does, and takes it.
-    reveal: ReadSignal<Option<usize>>,
-    set_reveal: WriteSignal<Option<usize>>,
+    reveal: Accessor<Option<usize>>,
+    set_reveal: Setter<Option<usize>>,
     /// Whether the keys are in the reply's field: the view puts them
     /// there or back in the thread as this changes, and tells it where
     /// they went.
-    composing: ReadSignal<bool>,
-    set_composing: WriteSignal<bool>,
-    held: StoredValue<Rc<Held>, LocalStorage>,
+    composing: Accessor<bool>,
+    set_composing: Setter<bool>,
+    held: Stored<Rc<Held>>,
 }
 
 type Read = (Option<Item>, HashMap<u64, String>);
 
 impl BoardThread {
     fn held(&self) -> Rc<Held> {
-        self.held.with_value(Rc::clone)
+        self.held.with(Rc::clone)
     }
 
     /// Says what went wrong with something asked for, on the notice line.
@@ -596,14 +591,14 @@ impl BoardThread {
             set_reveal,
             composing,
             set_composing,
-            held: StoredValue::new_local(Rc::new(Held {
+            held: Stored::new(Rc::new(Held {
                 source: source.clone(),
                 background: background.clone(),
                 ask: Box::new(ask),
             })),
         };
         // Whoever placed the thread is told which sessions its task names.
-        Effect::new(move |_| {
+        effect(move |_| {
             (sessions.bound).set(thread.item.with(|item| {
                 (item.as_ref()).map_or_else(Vec::new, |item| {
                     crate::board::model::bound_sessions(std::slice::from_ref(item))
@@ -611,7 +606,7 @@ impl BoardThread {
             }));
         });
         // Another task given from outside is shown in the same thread.
-        Effect::new(move |_| thread.show_task(given.get()));
+        effect(move |_| thread.show_task(given.get()));
         thread.load();
         if let Source::Root(root) = source {
             let stop = follow(root, background, move || thread.load());
@@ -653,7 +648,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
     let (stacked, set_stacked) = signal(false);
     // The keys go where the thread says, as that changes; where they go
     // by a press is told it.
-    Effect::new(move |was: Option<bool>| {
+    effect(move |was: Option<bool>| {
         let composing = state.composing.get();
         if was.is_some() {
             match composing {
@@ -725,7 +720,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
             text: chrome::CHANGE_STATUS.into(),
             shown: Accessor::from(move || state.status_typed.with(String::is_empty)),
         }),
-        value: Some(state.status_typed.into()),
+        value: Some(state.status_typed),
         on_input: Some(Callback::new(move |typed| {
             on_command.run(ThreadCommand::TypeStatus(typed))
         })),
@@ -870,7 +865,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
                 text: chrome::WRITE_REPLY.into(),
                 shown: Accessor::from(move || state.typed.with(String::is_empty)),
             }),
-            value: Some(state.typed.into()),
+            value: Some(state.typed),
             on_input: Some(Callback::new(move |typed| {
                 on_command.run(ThreadCommand::Type(typed))
             })),

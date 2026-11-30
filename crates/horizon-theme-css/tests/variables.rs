@@ -4,8 +4,7 @@
 
 use horizon_theme::spec::DEFAULT_FONT_FAMILY;
 use horizon_theme_css::{CSS, Theme, themed};
-use horizon_ui::reactive_graph::signal::signal;
-use horizon_ui::reactive_graph::traits::{Get, Set};
+use horizon_ui::signal;
 use horizon_ui::{App, el};
 
 #[test]

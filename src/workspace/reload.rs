@@ -7,7 +7,6 @@
 use std::rc::Rc;
 
 use horizon_shell_runtime::TerminalSessionHandle;
-use horizon_ui::reactive_graph::traits::{Update, WithUntracked};
 use horizon_workspace::{SessionId, SessionInventory, SessionKind, Workspace};
 use uuid::Uuid;
 

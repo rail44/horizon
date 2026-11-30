@@ -4,16 +4,15 @@
 
 use std::path::PathBuf;
 
-use horizon_ui::reactive_graph::signal::{ReadSignal, WriteSignal, signal};
-use horizon_ui::reactive_graph::traits::{GetUntracked, Set, Update, With};
+use horizon_ui::{Accessor, Setter, signal};
 
 #[derive(Clone, Copy)]
 pub struct Navigation {
-    pub path: ReadSignal<Option<PathBuf>>,
-    set_path: WriteSignal<Option<PathBuf>>,
+    pub path: Accessor<Option<PathBuf>>,
+    set_path: Setter<Option<PathBuf>>,
     /// The files left by following links, most recent last.
-    history: ReadSignal<Vec<PathBuf>>,
-    set_history: WriteSignal<Vec<PathBuf>>,
+    history: Accessor<Vec<PathBuf>>,
+    set_history: Setter<Vec<PathBuf>>,
 }
 
 impl Navigation {

@@ -1,9 +1,8 @@
 //! A view's CSS as a CSS module, beside the page's own sheet. A rule that
 //! applies here gives its box a width, which is what is read.
 
+use horizon_ui::signal;
 use horizon_ui::{App, El, el};
-use reactive_graph::signal::signal;
-use reactive_graph::traits::{Get, Set};
 
 fn size(app: &App, element: El) -> (f32, f32) {
     let document = app.document();

@@ -3,7 +3,7 @@
 
 use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::{Callable, Callback, Component, El, dispatched, el, prevent_default};
+use horizon_ui::{Callback, Component, El, dispatched, el, prevent_default};
 use keyboard_types::{Key, NamedKey};
 
 use super::Drag;

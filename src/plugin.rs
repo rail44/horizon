@@ -117,7 +117,7 @@ pub struct Mounted<S: 'static, C: 'static> {
 }
 
 /// Says whether a command can be carried out now.
-pub type Enabled<C> = horizon_ui::reactive_graph::callback::UnsyncCallback<C, bool>;
+pub type Enabled<C> = horizon_ui::Callback<C, bool>;
 
 /// A plugin whose panes show sessions of one kind, which run in a runtime
 /// of their own: what the host asks of it to list the sessions the

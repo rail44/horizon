@@ -28,11 +28,7 @@ use horizon_ui::guest::bindings::horizon::ui::session_control as control;
 use horizon_ui::guest::bindings::horizon::ui::sessions::{self as host, Attention, Session};
 use horizon_ui::guest::{self, Close, CursorTarget, modal, watch_sessions, watch_workspace};
 use horizon_ui::keys::Key;
-use horizon_ui::reactive_graph::computed::Memo;
-use horizon_ui::reactive_graph::effect::Effect;
-use horizon_ui::reactive_graph::owner::on_cleanup;
-use horizon_ui::reactive_graph::signal::{ReadSignal, WriteSignal, signal};
-use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, With, WithUntracked};
+use horizon_ui::{Accessor, Setter, effect, memo, on_cleanup, signal};
 use horizon_ui::{
     Callback, Class, Component, El, each_layout, el, prevent_default, stop_propagation,
 };
@@ -227,25 +223,25 @@ impl Asked {
 
 #[derive(Clone, Copy)]
 struct State {
-    sessions: ReadSignal<Vec<Session>>,
-    set_sessions: WriteSignal<Vec<Session>>,
+    sessions: Accessor<Vec<Session>>,
+    set_sessions: Setter<Vec<Session>>,
     /// What a search is for; nothing where none is made.
-    query: ReadSignal<String>,
-    set_query: WriteSignal<String>,
+    query: Accessor<String>,
+    set_query: Setter<String>,
     /// Whether the search's field has the keys.
-    searching: ReadSignal<bool>,
-    set_searching: WriteSignal<bool>,
+    searching: Accessor<bool>,
+    set_searching: Setter<bool>,
     /// Sets the session chosen, by what the host names it: by a key, a
     /// press, or the workspace followed.
-    set_picked: WriteSignal<Option<String>>,
+    set_picked: Setter<Option<String>>,
     /// The chosen session: the one picked while the list shows it, and
     /// where it has gone, what took its place.
-    chosen: Memo<Option<String>>,
-    asked: ReadSignal<Option<Asked>>,
-    set_asked: WriteSignal<Option<Asked>>,
+    chosen: Accessor<Option<String>>,
+    asked: Accessor<Option<Asked>>,
+    set_asked: Setter<Option<Asked>>,
     /// The time the rows' times are told from.
-    now: ReadSignal<u64>,
-    set_now: WriteSignal<u64>,
+    now: Accessor<u64>,
+    set_now: Setter<u64>,
 }
 
 fn now_ms() -> u64 {
@@ -294,9 +290,16 @@ fn tone(session: &Session) -> Class {
 /// session comes to be. A click goes to the session; its menu, on its `⋯`
 /// or a right-click, does the rest to it. `within` is the list's scrolled
 /// element, which the menu stays inside.
-fn row(state: State, order: Memo<Vec<Row>>, id: String, rows: &Rows, run: Run, within: El) -> El {
+fn row(
+    state: State,
+    order: Accessor<Vec<Row>>,
+    id: String,
+    rows: &Rows,
+    run: Run,
+    within: El,
+) -> El {
     let named = id.clone();
-    let this = Memo::new(move |_| {
+    let this = memo(move |_| {
         order.with(|order| order.iter().find(|row| row.session.id == named).cloned())
     });
     let said = move |say: fn(&Session) -> String| {
@@ -349,7 +352,7 @@ fn row(state: State, order: Memo<Vec<Row>>, id: String, rows: &Rows, run: Run, w
         MenuButton {
             label: MenuLabel::More,
             items,
-            open: open.into(),
+            open,
             on_open_change: Callback::new(open_menu.clone()),
             on_select: Callback::new(move |index: usize| run(acts[index])),
             within: Some(within),
@@ -473,8 +476,8 @@ fn list(shown: Shown) -> El {
     let (picked, set_picked) = signal(followed());
     let (asked, set_asked) = signal(None);
     let (now, set_now) = signal(now_ms());
-    let groups = Memo::new(move |_| sessions.with(|sessions| list::groups(sessions, &query.get())));
-    let order: Memo<Vec<Row>> = Memo::new(move |_| {
+    let groups = memo(move |_| sessions.with(|sessions| list::groups(sessions, &query.get())));
+    let order: Accessor<Vec<Row>> = memo(move |_| {
         groups.with(|groups| groups.iter().flat_map(|group| group.rows.clone()).collect())
     });
     // Whether the list has the keys, as the last layout found.
@@ -484,7 +487,7 @@ fn list(shown: Shown) -> El {
     // place. Rows that change while the list does not have the keys are
     // the workspace's to choose among, where it is on one of them (a
     // session the workspace is on may be told of after it).
-    let choice = Memo::new(move |before: Option<&(Option<String>, Vec<String>)>| {
+    let choice = memo(move |before: Option<&(Option<String>, Vec<String>)>| {
         let rows: Vec<String> =
             order.with(|order| order.iter().map(|row| row.session.id.clone()).collect());
         let mut wanted = picked.get();
@@ -515,7 +518,7 @@ fn list(shown: Shown) -> El {
         searching,
         set_searching,
         set_picked,
-        chosen: Memo::new(move |_| choice.with(|(chosen, _)| chosen.clone())),
+        chosen: memo(move |_| choice.with(|(chosen, _)| chosen.clone())),
         asked,
         set_asked,
         now,
@@ -524,7 +527,7 @@ fn list(shown: Shown) -> El {
     // Watched for as long as the view is there: the effect holds the
     // watch. Read again now that they are watched, since a change between
     // the first reading and the watch would not be told.
-    Effect::new(move |_| {
+    effect(move |_| {
         let watching = watch_sessions(move || {
             state.set_sessions.set(host::all());
             state.set_now.set(now_ms());
@@ -550,7 +553,7 @@ fn list(shown: Shown) -> El {
     };
     // Watched for as long as the view is there: the effect holds the
     // watch.
-    Effect::new(move |_| {
+    effect(move |_| {
         watch_workspace(move || {
             if !has_keys.get_untracked() {
                 follow();
@@ -690,7 +693,7 @@ fn list(shown: Shown) -> El {
     let root = el("div").class(styles::SESSIONS).attr("tabindex", "0");
     // Where the chosen session is, the workspace shows as workspace mode
     // does, while the focus is in the list.
-    Effect::new(move |_| guest::set_cursor(root, state.chosen.get().as_deref()));
+    effect(move |_| guest::set_cursor(root, state.chosen.get().as_deref()));
     each_layout(move |page| {
         let now = page.has_focus_within(root);
         if has_keys.get_untracked() != now {
@@ -742,7 +745,7 @@ fn list(shown: Shown) -> El {
     let over_the_workspace = shown.asks_over_the_workspace;
     if over_the_workspace {
         let opened: Rc<RefCell<Option<Asked>>> = Rc::default();
-        Effect::new(move |_| {
+        effect(move |_| {
             let Some(asked) = state.asked.get() else {
                 *opened.borrow_mut() = None;
                 return;

@@ -18,7 +18,6 @@ use horizon_terminal_core::TerminalSize;
 use horizon_ui::App;
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
-use horizon_ui::reactive_graph::traits::WithUntracked;
 use horizon_ui::testing::click_at;
 use horizon_workspace::commands::CommandId;
 use horizon_workspace::{PluginPane, Workspace};
@@ -1295,7 +1294,6 @@ fn an_extension_starts_the_agents_program_and_speaks_with_it() {
 /// what the workspace keeps keeps the extension's instance.
 #[test]
 fn the_workspace_keeps_a_session_an_extension_hosts() {
-    use horizon_ui::reactive_graph::traits::Update;
     use horizon_workspace::{SessionId, SessionKind};
 
     let opened = open_with(Opening {
@@ -1501,7 +1499,6 @@ fn a_new_agent_session_is_the_agent_extensions() {
     });
 
     // A session the agent has not is out of reach, and not asked for again.
-    use horizon_ui::reactive_graph::traits::Update;
     let gone = horizon_workspace::SessionId::new();
     opened.shell.set_model.update(|model| {
         model.register_detached_session(horizon_workspace::SessionKind::Hosted("agent"), gone)
@@ -1524,7 +1521,6 @@ fn a_new_agent_session_is_the_agent_extensions() {
 /// keeps the session, its title what it was first sent.
 #[test]
 fn the_agent_extension_starts_a_session_another_extension_prompts() {
-    use horizon_ui::reactive_graph::traits::Update;
     use horizon_workspace::{SessionId, SessionKind};
 
     let (dir, program) = offline_agent();

@@ -12,9 +12,8 @@
 //! (over the workspace, or over a view), and takes it away once answered.
 
 use horizon_ui::keys::Key;
-use horizon_ui::reactive_graph::signal::signal;
-use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set};
-use horizon_ui::{Callable, Callback, Component, El, el};
+use horizon_ui::signal;
+use horizon_ui::{Callback, Component, El, el};
 
 use super::{Button, ButtonKind};
 

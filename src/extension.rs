@@ -17,7 +17,6 @@
 //! A pane's state is kept as the value's text in WAVE, the WIT values'
 //! text format, and given back to `mount` when the pane is made again.
 
-use horizon_ui::reactive_graph::traits::{Dispose, GetUntracked};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -682,7 +681,10 @@ impl Extension {
     /// What the extension's `create` makes of what it is `handed`, asked
     /// of an instance made for the question.
     fn create(self: &Arc<Self>, handed: Vec<Handed>) -> Result<String, String> {
-        let failed = Failure::new();
+        // (What it says is made under an owner of the question's, let go
+        // of with it.)
+        let owner = horizon_ui::Owner::new();
+        let failed = owner.with(Failure::new);
         let state =
             (self.instantiate(Asks::default(), Wake::default(), failed)).and_then(|running| {
                 let state = running.loaded.call(|plugin, accessor| {
@@ -730,8 +732,7 @@ impl Extension {
                     .and_then(|state| state.to_wave().ok())
                     .ok_or_else(|| said.unwrap_or_else(|| "`create` gave no state".to_string()))
             });
-        failed.said.dispose();
-        failed.set.dispose();
+        owner.cleanup();
         state
     }
 }

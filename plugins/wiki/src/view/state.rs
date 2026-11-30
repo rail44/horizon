@@ -10,10 +10,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use horizon_ui::Accessor;
-use horizon_ui::reactive_graph::owner::{LocalStorage, StoredValue};
-use horizon_ui::reactive_graph::signal::{ReadSignal, WriteSignal, signal, signal_local};
-use horizon_ui::reactive_graph::traits::{GetUntracked, Set, Update, With, WithValue};
-use horizon_ui::{Callable, Callback, El, Page, el};
+use horizon_ui::{Callback, El, Page, el};
+use horizon_ui::{Setter, Stored, signal};
 use horizon_wiki::Store;
 
 use horizon_markdown::{LinkTarget, resolve_link};
@@ -68,36 +66,36 @@ pub(super) struct State {
     pub(super) on_follow: Callback<PathBuf>,
     pub(super) on_back: Callback<()>,
     pub(super) open_url: Callback<String>,
-    pub(super) page: ReadSignal<Option<Rc<WikiPage>>, LocalStorage>,
-    pub(super) set_page: WriteSignal<Option<Rc<WikiPage>>, LocalStorage>,
-    pub(super) error: ReadSignal<Option<String>>,
-    pub(super) set_error: WriteSignal<Option<String>>,
+    pub(super) page: Accessor<Option<Rc<WikiPage>>>,
+    pub(super) set_page: Setter<Option<Rc<WikiPage>>>,
+    pub(super) error: Accessor<Option<String>>,
+    pub(super) set_error: Setter<Option<String>>,
     /// The thread in focus, and the threads open.
-    pub focused: ReadSignal<Option<String>>,
-    pub(super) set_focused: WriteSignal<Option<String>>,
-    pub expanded: ReadSignal<HashSet<String>>,
-    pub(super) set_expanded: WriteSignal<HashSet<String>>,
-    pub target: ReadSignal<Option<Target>>,
-    pub(super) set_target: WriteSignal<Option<Target>>,
+    pub focused: Accessor<Option<String>>,
+    pub(super) set_focused: Setter<Option<String>>,
+    pub expanded: Accessor<HashSet<String>>,
+    pub(super) set_expanded: Setter<HashSet<String>>,
+    pub target: Accessor<Option<Target>>,
+    pub(super) set_target: Setter<Option<Target>>,
     /// The logical characters selected in the page.
-    pub selection: ReadSignal<Option<Range<usize>>>,
-    pub(super) set_selection: WriteSignal<Option<Range<usize>>>,
-    pub notice: ReadSignal<Option<String>>,
-    pub(super) set_notice: WriteSignal<Option<String>>,
-    pub(super) typed: ReadSignal<String>,
-    pub(super) set_typed: WriteSignal<String>,
-    pub layout: ReadSignal<CommentLayout>,
-    pub(super) set_layout: WriteSignal<CommentLayout>,
+    pub selection: Accessor<Option<Range<usize>>>,
+    pub(super) set_selection: Setter<Option<Range<usize>>>,
+    pub notice: Accessor<Option<String>>,
+    pub(super) set_notice: Setter<Option<String>>,
+    pub(super) typed: Accessor<String>,
+    pub(super) set_typed: Setter<String>,
+    pub layout: Accessor<CommentLayout>,
+    pub(super) set_layout: Setter<CommentLayout>,
     /// The margin's width, on a pane wide enough for one.
-    pub margin: ReadSignal<Option<f64>>,
-    pub(super) set_margin: WriteSignal<Option<f64>>,
+    pub margin: Accessor<Option<f64>>,
+    pub(super) set_margin: Setter<Option<f64>>,
     /// Where each item of the margin is from the margin's top, by slot,
     /// and how far down the items reach.
-    pub(super) tops: ReadSignal<HashMap<String, f64>>,
-    pub(super) set_tops: WriteSignal<HashMap<String, f64>>,
-    pub(super) reach: ReadSignal<f64>,
-    pub(super) set_reach: WriteSignal<f64>,
-    pub(super) held: StoredValue<Rc<Held>, LocalStorage>,
+    pub(super) tops: Accessor<HashMap<String, f64>>,
+    pub(super) set_tops: Setter<HashMap<String, f64>>,
+    pub(super) reach: Accessor<f64>,
+    pub(super) set_reach: Setter<f64>,
+    pub(super) held: Stored<Rc<Held>>,
     pub element: El,
     pub(super) scroll: El,
 }
@@ -114,7 +112,7 @@ impl State {
             open_url,
             ..
         } = given;
-        let (page, set_page) = signal_local(None);
+        let (page, set_page) = signal(None);
         let (error, set_error) = signal(None);
         let (focused, set_focused) = signal(None);
         let (expanded, set_expanded) = signal(HashSet::new());
@@ -155,7 +153,7 @@ impl State {
             set_tops,
             reach,
             set_reach,
-            held: StoredValue::new_local(Rc::new(Held {
+            held: Stored::new(Rc::new(Held {
                 watches: RefCell::default(),
                 pieces: RefCell::default(),
                 blocks: RefCell::default(),
@@ -170,7 +168,7 @@ impl State {
     }
 
     pub(super) fn held(&self) -> Rc<Held> {
-        self.held.with_value(Rc::clone)
+        self.held.with(Rc::clone)
     }
 
     pub(super) fn store(&self) -> Option<Store> {

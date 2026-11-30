@@ -5,7 +5,6 @@
 //! makes its pane on a file has the file found next.
 
 use horizon_ui::El;
-use horizon_ui::reactive_graph::traits::{GetUntracked, Set};
 use horizon_workspace::{PluginPane, SessionKind};
 
 use super::picker::{self, Row, Search};

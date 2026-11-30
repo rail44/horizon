@@ -8,8 +8,7 @@
 //! is not shown -- the view would go with the tab it is in -- and its
 //! label is the cursor's in its place.
 
-use horizon_ui::reactive_graph::effect::Effect;
-use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, Update, With, WithUntracked};
+use horizon_ui::effect;
 use horizon_ui::{El, each_layout};
 use horizon_workspace::types::TabGroupId;
 use horizon_workspace::{Cursor, PaneId, SessionId, Workspace};
@@ -58,7 +57,7 @@ impl Shell {
     /// the workspace.
     pub(super) fn feed_workspace(&self) {
         let shell = *self;
-        Effect::new(move |_| {
+        effect(move |_| {
             let over = shell.modal.with(Option::is_some);
             let lent = shell.lent.get();
             let mode = shell.mode.get();

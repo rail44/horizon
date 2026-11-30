@@ -20,10 +20,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use horizon_ui::blitz_dom::NodeId;
-use horizon_ui::reactive_graph::effect::Effect;
-use horizon_ui::reactive_graph::signal::{ReadSignal, WriteSignal, signal};
-use horizon_ui::reactive_graph::traits::{Get, Set, Update, With, WithUntracked};
 use horizon_ui::{El, each_layout, el, relayout};
+use horizon_ui::{Setter, effect, signal};
 
 use crate::background::Background;
 use crate::extension::Extension;
@@ -80,10 +78,10 @@ pub struct Preview {
     /// What the pane is given to show: it follows it.
     target: Accessor<Option<Target>>,
     /// Moves when the file is to be read again.
-    reads: ReadSignal<u32>,
-    set_reads: WriteSignal<u32>,
-    read: ReadSignal<Option<Read>>,
-    set_read: WriteSignal<Option<Read>>,
+    reads: Accessor<u32>,
+    set_reads: Setter<u32>,
+    read: Accessor<Option<Read>>,
+    set_read: Setter<Option<Read>>,
 }
 
 impl Preview {
@@ -153,7 +151,7 @@ pub fn view(
     };
     let compiling = background.clone();
     let shown_wake = wake.clone();
-    Effect::new(move |_| {
+    effect(move |_| {
         let (Some(target), reads) = (state.target.get(), state.reads.get()) else {
             return;
         };
@@ -221,7 +219,7 @@ pub fn view(
     // The file is watched: a build that replaces it is shown.
     let changed = watch::Changed::default();
     let noted = changed.clone();
-    Effect::new(move |_| {
+    effect(move |_| {
         let path = state.target.get().map(|target| target.path);
         path.and_then(|path| watch::on(path, noted.clone(), wake.clone()))
     });

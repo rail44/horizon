@@ -4,7 +4,6 @@
 //! (`docs/workspace-layout-design.md`).
 
 use horizon_ui::El;
-use horizon_ui::reactive_graph::traits::{GetUntracked, Set, WithUntracked};
 use horizon_workspace::types::TabId;
 
 use super::picker::{self, Row};

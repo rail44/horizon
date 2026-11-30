@@ -7,7 +7,6 @@ use horizon_control::contract::{
 };
 use horizon_control::host::executor::{ControlRequest, error_body};
 use horizon_shell_runtime::control_invoke::{self, Command};
-use horizon_ui::reactive_graph::traits::{Update, WithUntracked};
 use horizon_workspace::commands::{CommandId, core_commands};
 use horizon_workspace::{PaneId, PluginPane, SessionId, SessionKind, Workspace};
 

@@ -22,7 +22,6 @@ use horizon_ui::blitz_traits::events::{
     BlitzImeEvent, BlitzKeyEvent, BlitzWheelDelta, BlitzWheelEvent, KeyState, PointerCoords,
     UiEvent,
 };
-use horizon_ui::reactive_graph::traits::WithUntracked;
 use horizon_ui::testing::{click_at, move_to};
 use horizon_workspace::Workspace;
 use keyboard_types::{Code, Key, Modifiers, NamedKey};

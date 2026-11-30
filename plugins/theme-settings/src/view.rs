@@ -14,8 +14,7 @@ use horizon_components::{ColorPicker, Range, Select, Slider};
 use horizon_theme::scheme::{Scheme, TEXT_CONTRAST_FLOOR, scheme_from};
 use horizon_theme::seed::{AccentValue, HueSlot, Seed};
 use horizon_ui::guest::bindings::horizon::ui::theme as host;
-use horizon_ui::reactive_graph::signal::signal;
-use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, Update};
+use horizon_ui::signal;
 use horizon_ui::{Callback, Component, El, el};
 
 mod styles {

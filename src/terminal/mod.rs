@@ -35,7 +35,7 @@ use horizon_components::Drag;
 use horizon_shell_runtime::terminal_glyphs::{self as drawn_glyphs, GlyphShape};
 use horizon_shell_runtime::terminal_links::url_from_lines;
 use horizon_theme_css::TerminalLook;
-use horizon_ui::reactive_graph::effect::Effect;
+use horizon_ui::effect;
 use horizon_ui::{Component, El, InputPurpose, copy, each_layout, el, prevent_default};
 
 pub mod plugin;
@@ -457,15 +457,14 @@ pub fn build(given: TerminalView) -> (El, Terminal) {
     // page: from here until whoever placed the view says it is off it
     // (`Terminal::shown`), or the view ends.
     state.session.show();
-    let shown = horizon_ui::reactive_graph::owner::StoredValue::new_local(state.clone());
-    horizon_ui::reactive_graph::owner::on_cleanup(move || {
-        use horizon_ui::reactive_graph::traits::WithValue as _;
-        shown.try_with_value(|state| state.shown(false));
+    let shown = horizon_ui::Stored::new(state.clone());
+    horizon_ui::on_cleanup(move || {
+        shown.try_with(|state| state.shown(false));
     });
     // The colors a program is told when it asks (OSC 4, 10, 11, 12) are
     // the ones it is drawn in, whenever they change.
     let restyled = state.clone();
-    Effect::new(move |_| {
+    effect(move |_| {
         let look = look.get();
         (restyled.session).send(TerminalCommand::SetColorScheme(color_scheme(&look)));
         *restyled.look.borrow_mut() = look;

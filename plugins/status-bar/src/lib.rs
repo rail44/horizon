@@ -13,8 +13,7 @@
 
 use horizon_ui::guest::bindings::horizon::ui::keys as host;
 use horizon_ui::keys::{Kept, said};
-use horizon_ui::reactive_graph::signal::signal;
-use horizon_ui::reactive_graph::traits::{Get, Set, WithUntracked};
+use horizon_ui::signal;
 use horizon_ui::{El, each_layout, el};
 
 mod styles {

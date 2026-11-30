@@ -12,7 +12,6 @@ use horizon_terminal_core::TerminalSize;
 use horizon_ui::App;
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
-use horizon_ui::reactive_graph::traits::{Update, WithUntracked};
 use horizon_workspace::{Direction, SessionKind, Side, Workspace};
 use keyboard_types::{Key, Modifiers, NamedKey};
 

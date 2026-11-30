@@ -8,11 +8,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use horizon_ui::blitz_traits::events::{DomEvent, DomEventData};
-use horizon_ui::reactive_graph::computed::Memo;
-use horizon_ui::reactive_graph::effect::Effect;
-use horizon_ui::reactive_graph::owner::{Owner, on_cleanup};
-use horizon_ui::reactive_graph::traits::{Get, Set, Update, With, WithUntracked, WithValue};
 use horizon_ui::{El, capture_pointer, dispatched, el, prevent_default, stop_propagation};
+use horizon_ui::{Owner, effect, memo, on_cleanup};
 use horizon_workspace::types::{LayoutNode, NodeKey, TabGroupId, TabId, TabSummary};
 use horizon_workspace::{Cursor, PaneId, SplitAxis, Workspace};
 
@@ -184,7 +181,7 @@ impl Strips {
 }
 
 pub(super) fn view(shell: Shell) -> El {
-    let shape = Memo::new(move |_| (shell.model).with(|model| Shape::of(model.layout())));
+    let shape = memo(move |_| (shell.model).with(|model| Shape::of(model.layout())));
     let root = el("div").class(styles::TAB);
     let strips = Strips {
         owner: Owner::current().expect("an owner"),
@@ -192,7 +189,7 @@ pub(super) fn view(shell: Shell) -> El {
     };
     // The outermost box of the last arrangement, when it was not a pane,
     // and the panes that were in it.
-    Effect::new(move |previous: Option<(Option<El>, Vec<El>)>| {
+    effect(move |previous: Option<(Option<El>, Vec<El>)>| {
         let shape = shape.get();
         shell.rearranged.get();
         shell.reconcile();
@@ -390,7 +387,7 @@ fn arrange(
 /// with its button and shown with a click. Marked too while the
 /// workspace-mode cursor is on it.
 fn strip(shell: Shell, group: TabGroupId) -> El {
-    let tabs = Memo::new(move |_| shell.model.with(|model| model.group_tab_summaries(group)));
+    let tabs = memo(move |_| shell.model.with(|model| model.group_tab_summaries(group)));
     let tab = move |index: usize| tabs.with(|tabs: &Vec<TabSummary>| tabs.get(index).cloned());
     el("div")
         .class(styles::TABS)
@@ -416,7 +413,7 @@ fn strip(shell: Shell, group: TabGroupId) -> El {
                     .borrow_mut()
                     .push((label, group, index));
                 on_cleanup(move || {
-                    if let Some(kept) = shell.kept.try_with_value(Rc::clone) {
+                    if let Some(kept) = shell.kept.try_with(Rc::clone) {
                         kept.tab_labels.borrow_mut().retain(|(of, ..)| *of != label);
                     }
                 });

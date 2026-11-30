@@ -8,8 +8,7 @@
 use std::rc::Rc;
 
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::reactive_graph::effect::Effect;
-use horizon_ui::reactive_graph::traits::{Get, Set, WithValue};
+use horizon_ui::effect;
 use horizon_ui::{Component, El, el, prevent_default, stop_propagation};
 use keyboard_types::{Key, NamedKey};
 
@@ -52,7 +51,7 @@ pub(super) fn view(shell: Shell, inside: impl Component) -> El {
 /// around it and removed from around it, and the view itself is neither
 /// made nor removed here.
 pub(super) fn follow_extensions(shell: Shell) {
-    Effect::new(move |_| {
+    effect(move |_| {
         let now = shell.modal.get();
         let kept = shell.kept();
         let mut over = kept.over.borrow_mut();
@@ -103,7 +102,7 @@ impl Shell {
             close: Rc::new(move |node| {
                 // (An extension let go of as the shell itself goes asks
                 // this of a shell that is gone.)
-                let Some(kept) = shell.kept.try_with_value(Rc::clone) else {
+                let Some(kept) = shell.kept.try_with(Rc::clone) else {
                     return;
                 };
                 let there = (kept.over.borrow().as_ref()).is_some_and(|over| over.view.0 == node);

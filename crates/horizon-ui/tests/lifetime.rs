@@ -4,10 +4,9 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use horizon_ui::reactive_graph::signal::signal;
-use horizon_ui::reactive_graph::traits::{Get, Set};
 use horizon_ui::windowed::windowed;
 use horizon_ui::{App, each_layout, el};
+use horizon_ui::{Owner, effect, signal};
 
 const CSS: &str = "
     .list { height: 300px; overflow-y: scroll; }
@@ -59,7 +58,7 @@ fn a_dropped_rows_handlers_and_layout_work_go_with_it() {
 
 #[test]
 fn a_long_list_builds_the_rows_near_the_view_and_lays_out_again_within_a_frame() {
-    let (built, set_built) = horizon_ui::reactive_graph::signal::signal((0, 0));
+    let (built, set_built) = horizon_ui::signal((0, 0));
     let mut list = None;
     let app = App::new(400, 300, "Test", CSS, || {
         let scroller = el("div").class("list");
@@ -69,9 +68,7 @@ fn a_long_list_builds_the_rows_near_the_view_and_lays_out_again_within_a_frame()
             |row| *row,
             |row| el("div").class("row").text(&format!("row {row}")),
             false,
-            Some(horizon_ui::Callback::new(move |range| {
-                horizon_ui::reactive_graph::traits::Set::set(&set_built, range)
-            })),
+            Some(horizon_ui::Callback::new(move |range| set_built.set(range))),
         );
         list = Some(scroller);
         scroller
@@ -80,7 +77,7 @@ fn a_long_list_builds_the_rows_near_the_view_and_lays_out_again_within_a_frame()
     // One call lays out as many times as the range needs to settle: the
     // rows in view and the 600 px kept built past each edge.
     app.resolve();
-    let (start, end) = horizon_ui::reactive_graph::traits::GetUntracked::get_untracked(&built);
+    let (start, end) = built.get_untracked();
     assert_eq!(start, 0);
     assert!((22..=24).contains(&end), "{end}");
     let rows = |app: &App| {
@@ -96,7 +93,7 @@ fn a_long_list_builds_the_rows_near_the_view_and_lays_out_again_within_a_frame()
     list.scroll_to(0., 40_000.);
     app.run_effects();
     app.resolve();
-    let (start, end) = horizon_ui::reactive_graph::traits::GetUntracked::get_untracked(&built);
+    let (start, end) = built.get_untracked();
     assert!((984..=986).contains(&start), "{start}");
     assert!((1022..=1024).contains(&end), "{end}");
     assert_eq!(rows(&app), end - start);
@@ -104,13 +101,10 @@ fn a_long_list_builds_the_rows_near_the_view_and_lays_out_again_within_a_frame()
 
 #[test]
 fn a_signal_made_after_a_page_has_gone_is_not_that_pages_to_take_along() {
-    use horizon_ui::reactive_graph::effect::Effect;
-    use horizon_ui::reactive_graph::traits::GetUntracked;
-
     // A page that has gone, with something of it still holding its owner
     // (work kept for after a layout, as a list keeps its rows' owner).
     let earlier = App::new(400, 300, "Test", "", || {
-        let held = horizon_ui::reactive_graph::owner::Owner::current();
+        let held = Owner::current();
         each_layout(move |_| {
             let _ = &held;
         });
@@ -123,7 +117,7 @@ fn a_signal_made_after_a_page_has_gone_is_not_that_pages_to_take_along() {
     let runs = Rc::new(Cell::new(0));
     let counted = runs.clone();
     let app = App::new(400, 300, "Test", "", move || {
-        Effect::new(move |_| {
+        effect(move |_| {
             given.get();
             counted.set(counted.get() + 1);
         });

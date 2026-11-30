@@ -5,11 +5,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use horizon_ui::blitz_dom::NodeId;
-use horizon_ui::reactive_graph::effect::Effect;
-use horizon_ui::reactive_graph::signal::{WriteSignal, signal};
-use horizon_ui::reactive_graph::traits::GetUntracked;
-use horizon_ui::reactive_graph::traits::{Get, Set, Update, WithUntracked};
-use horizon_ui::{Callable, Callback, El, el};
+use horizon_ui::{Callback, El, el};
+use horizon_ui::{Setter, effect, signal};
 
 mod styles {
     horizon_ui::css_module! {"
@@ -169,12 +166,12 @@ impl Shell {
         &self,
         pane: PaneId,
         shown: &PluginPane,
-        bound: WriteSignal<Vec<SessionId>>,
+        bound: Setter<Vec<SessionId>>,
     ) -> Option<(El, Shown)> {
         let shell = *self;
         let kept = self.kept();
         let background = || Background::new(kept.wake.clone());
-        let activity = kept.board_activity.into();
+        let activity = kept.board_activity;
         let state = &shown.state;
         match shown.name.as_str() {
             BoardListPlugin::NAME => {
@@ -286,7 +283,7 @@ impl Shell {
     /// whenever that differs from what the model has.
     fn keep(&self, pane: PaneId, now: impl Fn() -> PluginPane + 'static) {
         let shell = *self;
-        Effect::new(move |_| shell.kept_in_model(pane, now()));
+        effect(move |_| shell.kept_in_model(pane, now()));
     }
 
     /// Keeps `now` in the model for `pane`, if the model says otherwise.

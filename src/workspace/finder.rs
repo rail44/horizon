@@ -3,11 +3,9 @@
 //! shell was started in, when its pane has no session or there is no
 //! pane), and handed to the extension, whose answer is the pane's state.
 
-use std::path::{Path, PathBuf};
-
-use horizon_ui::reactive_graph::traits::{Set, WithUntracked};
 use horizon_ui::{Callback, Component, El, el};
 use horizon_workspace::PluginPane;
+use std::path::{Path, PathBuf};
 
 use super::{Placement, Shell, plugins};
 use crate::finder::{Finder, Source};

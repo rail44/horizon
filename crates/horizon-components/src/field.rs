@@ -17,8 +17,8 @@ use std::rc::Rc;
 
 use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::reactive_graph::effect::Effect;
-use horizon_ui::{Callable, Callback, Component, El, el};
+use horizon_ui::effect;
+use horizon_ui::{Callback, Component, El, el};
 
 mod styles {
     horizon_ui::css_module! {"
@@ -69,7 +69,7 @@ impl Component for Field {
             }
         });
         if let Some(value) = self.value {
-            Effect::new(move |_| {
+            effect(move |_| {
                 let now = value.get();
                 if *typed.borrow() != now {
                     *typed.borrow_mut() = now.clone();

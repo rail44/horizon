@@ -7,8 +7,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use horizon_ui::reactive_graph::owner::Owner;
-use horizon_ui::reactive_graph::traits::{GetUntracked, WithValue};
+use horizon_ui::Owner;
 
 use super::Shell;
 use crate::extension::{Extension, Running};
@@ -167,7 +166,7 @@ impl Shell {
     /// then when `now`.
     fn release_provided(&self, interface: &str, id: u32, now: bool) {
         // (A plugin let go of as the shell goes has nothing to tell.)
-        let Some(kept) = self.kept.try_with_value(Rc::clone) else {
+        let Some(kept) = self.kept.try_with(Rc::clone) else {
             return;
         };
         let providing = (kept.providing.borrow().iter())
@@ -183,7 +182,7 @@ impl Shell {
     /// The resource of `extension`'s held under `id` by the host is let go
     /// of.
     pub(super) fn release_held(&self, extension: &str, id: u32) {
-        let Some(kept) = self.kept.try_with_value(Rc::clone) else {
+        let Some(kept) = self.kept.try_with(Rc::clone) else {
             return;
         };
         let providing = (kept.providing.borrow().iter())

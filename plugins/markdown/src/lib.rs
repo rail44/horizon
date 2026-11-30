@@ -17,8 +17,7 @@ mod markdown {
         use std::cell::Cell;
         use std::path::PathBuf;
 
-        use horizon_ui::reactive_graph::effect::Effect;
-        use horizon_ui::reactive_graph::traits::{Get, GetUntracked};
+        use horizon_ui::effect;
         use horizon_ui::{Callback, Component};
 
         use crate::navigation::Navigation;
@@ -41,7 +40,7 @@ mod markdown {
                 let navigation = Navigation::new(path);
                 NAVIGATION.set(Some(navigation));
                 // The pane is titled for the file shown.
-                Effect::new(move |_| {
+                effect(move |_| {
                     let path = navigation.path.get();
                     if let Some(name) = path.as_deref().and_then(|path| path.file_name()) {
                         horizon_ui::guest::set_title(&name.to_string_lossy());
@@ -50,7 +49,7 @@ mod markdown {
                 let open_url = Callback::new(|url: String| horizon_ui::guest::open_url(&url));
                 Some(
                     Markdown {
-                        path: navigation.path.into(),
+                        path: navigation.path,
                         can_go_back: Accessor::from(move || navigation.can_go_back()),
                         on_follow: Callback::new(move |path| navigation.follow(path)),
                         on_back: Callback::new(move |()| navigation.back()),

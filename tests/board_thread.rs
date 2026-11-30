@@ -12,10 +12,9 @@ use horizon_board::{BoardEvent, Comment, Item, Store, sample_envelopes};
 use horizon_theme_css::{Theme, themed};
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{BlitzImeEvent, BlitzKeyEvent, KeyState, UiEvent};
-use horizon_ui::reactive_graph::signal::{WriteSignal, signal};
-use horizon_ui::reactive_graph::traits::{GetUntracked, Set};
 use horizon_ui::testing::click_at;
 use horizon_ui::{App, Component};
+use horizon_ui::{Setter, signal};
 use horizon_workspace::SessionId;
 use keyboard_types::{Key, Modifiers, NamedKey};
 
@@ -23,7 +22,7 @@ struct Opened {
     app: App,
     thread: BoardThread,
     /// The task the view is given: it follows it.
-    shown: WriteSignal<u64>,
+    shown: Setter<u64>,
     asked: Rc<RefCell<Vec<Asked>>>,
     /// The element the view returned: what the tests look under.
     root: NodeId,
@@ -96,7 +95,7 @@ fn open_at(items: Vec<Item>, task: u64, width: u32) -> Opened {
         let state = BoardThread::new(
             source,
             Background::default(),
-            shown.into(),
+            shown,
             horizon::board::Sessions::untold(),
             move |asked| log.borrow_mut().push(asked),
         );

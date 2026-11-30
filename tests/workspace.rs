@@ -11,7 +11,6 @@ use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{
     BlitzImeEvent, BlitzKeyEvent, BlitzPointerId, KeyState, UiEvent,
 };
-use horizon_ui::reactive_graph::traits::{Update, WithUntracked};
 use horizon_ui::testing::{Pointer, click_at, pointer};
 use horizon_workspace::{Cursor, PaneId, SessionId, SessionKind, Side, Workspace};
 use keyboard_types::{Key, Modifiers, NamedKey};

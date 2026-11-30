@@ -22,10 +22,10 @@ use blitz_dom::{BaseDocument, NodeId, ScrollBehavior};
 use reactive_graph::signal::signal;
 use reactive_graph::traits::{Get, GetUntracked, Set};
 
+use crate::Callback;
 use crate::el::{El, el};
 use crate::frame::relayout;
 use crate::page::each_layout_raw;
-use crate::{Callable, Callback};
 
 /// How far past the box's edges items are kept built, so a scroll does not
 /// wait on them.

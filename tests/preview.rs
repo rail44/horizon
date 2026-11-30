@@ -22,8 +22,7 @@ use horizon_theme_css::{Theme, themed};
 use horizon_ui::App;
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
-use horizon_ui::reactive_graph::signal::signal;
-use horizon_ui::reactive_graph::traits::Set;
+use horizon_ui::signal;
 use horizon_ui::testing::{Pointer, click_at, pointer};
 use keyboard_types::{Key, Modifiers};
 
@@ -79,12 +78,7 @@ fn open_with(path: &Path, arguments: &[&str], read_first: bool, limits: Limits) 
     let mut made = None;
     let app = App::new(600, 500, "Test", horizon_theme_css::CSS, || {
         let (target, set_target) = signal(None);
-        let (root, preview) = view(
-            target.into(),
-            Background::new(told),
-            limits,
-            Wake::default(),
-        );
+        let (root, preview) = view(target, Background::new(told), limits, Wake::default());
         made = Some((root, preview, set_target));
         themed(Theme::built_in, root)
     });
@@ -393,7 +387,6 @@ fn the_control_plane_shows_a_preview_in_a_pane_of_the_shell() {
     use horizon_control::contract::{EnvelopeBody, Invoke};
     use horizon_control::host::executor::ControlRequest;
     use horizon_terminal_core::TerminalSize;
-    use horizon_ui::reactive_graph::traits::WithUntracked;
     use horizon_workspace::Workspace;
 
     let (mut shell, mut top): (Option<Shell>, _) = (None, None);
@@ -409,7 +402,7 @@ fn the_control_plane_shows_a_preview_in_a_pane_of_the_shell() {
         app,
         // (Not this test's: the panes' own are asked of the shell.)
         preview: view(
-            signal(None).0.into(),
+            signal(None).0,
             Background::default(),
             Limits::default(),
             Wake::default(),

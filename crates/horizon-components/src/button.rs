@@ -8,7 +8,7 @@
 //! were.
 
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::{Callable, Callback, Component, El, el, prevent_default, stop_propagation};
+use horizon_ui::{Callback, Component, El, el, prevent_default, stop_propagation};
 use keyboard_types::{Key, NamedKey};
 
 mod styles {

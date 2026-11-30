@@ -7,8 +7,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use horizon_ui::reactive_graph::effect::Effect;
-use horizon_ui::reactive_graph::traits::{With, WithUntracked};
+use horizon_ui::effect;
 use horizon_workspace::lineage::{abbreviate_directory, project_root};
 use horizon_workspace::types::{Attention, Doing, SessionActivity, SessionSummary};
 use horizon_workspace::{SessionId, Workspace};
@@ -84,7 +83,7 @@ impl Shell {
     pub(super) fn feed_sessions(&self) {
         let shell = *self;
         let projects = RefCell::new(HashMap::new());
-        Effect::new(move |_| {
+        effect(move |_| {
             let sessions = shell.model.with(Workspace::session_summaries);
             let mut projects = projects.borrow_mut();
             let sessions = (sessions.into_iter())
