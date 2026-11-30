@@ -809,13 +809,11 @@ mod tests {
         let view_pane = workspace.split_active_tab_with_view(view(), SplitAxis::Horizontal);
 
         let json = workspace.to_persisted_json().expect("serialize");
-        let value: Value = serde_json::from_str(&json).expect("json");
-        let pane = &value["root"]["tabs"][0]["root"]["children"][1]["node"]["pane"];
+        let mut value: Value = serde_json::from_str(&json).expect("json");
+        let pane = saved_pane(&mut value, view_pane);
         assert_eq!(pane["plugin"]["name"], json!("preview"));
         assert!(pane.get("kind").is_none());
-        assert!(
-            value["root"]["tabs"][0]["root"]["children"][1]["node"]["pane"]["session_id"].is_null()
-        );
+        assert!(pane["session_id"].is_null());
 
         let restored = Workspace::from_persisted_json(&json).expect("restore");
 
@@ -846,6 +844,7 @@ mod tests {
     #[test]
     fn state_round_trip_preserves_a_plugin_pane_and_its_state() {
         let mut workspace = Workspace::mvp();
+        let terminal_pane = workspace.visible_pane_id(0).expect("terminal pane");
         let view_pane = workspace.split_active_tab_with_view(view(), SplitAxis::Horizontal);
         let plugin = PluginPane {
             name: "board-thread".to_string(),
@@ -855,8 +854,8 @@ mod tests {
         assert!(workspace.set_pane_plugin(view_pane, plugin.clone()));
 
         let json = workspace.to_persisted_json().expect("serialize");
-        let value: Value = serde_json::from_str(&json).expect("json");
-        let pane = &value["root"]["tabs"][0]["root"]["children"][1]["node"]["pane"];
+        let mut value: Value = serde_json::from_str(&json).expect("json");
+        let pane = saved_pane(&mut value, view_pane);
         assert!(pane.get("kind").is_none());
         assert_eq!(
             pane["plugin"],
@@ -864,7 +863,7 @@ mod tests {
         );
         assert!(pane["session_id"].is_null());
         // A session's pane shows its kind's plugin.
-        let terminal = &value["root"]["tabs"][0]["root"]["children"][0]["node"]["pane"];
+        let terminal = saved_pane(&mut value, terminal_pane);
         assert_eq!(terminal["plugin"]["name"], json!("terminal"));
 
         let restored = Workspace::from_persisted_json(&json).expect("restore");
@@ -881,7 +880,8 @@ mod tests {
     #[test]
     fn only_a_plugin_view_restores_with_a_plugin() {
         let mut workspace = Workspace::mvp();
-        workspace.split_active_tab_with_view(view(), SplitAxis::Horizontal);
+        let terminal_pane = workspace.visible_pane_id(0).expect("terminal pane");
+        let view_pane = workspace.split_active_tab_with_view(view(), SplitAxis::Horizontal);
         let json = workspace.to_persisted_json().expect("serialize");
         let value: Value = serde_json::from_str(&json).expect("json");
         let edited = |edit: &dyn Fn(&mut Value)| {
@@ -890,12 +890,12 @@ mod tests {
             serde_json::to_string(&value).expect("serialize the edit")
         };
         let view_without = edited(&|value| {
-            let pane = &mut value["root"]["tabs"][0]["root"]["children"][1]["node"]["pane"];
+            let pane = saved_pane(value, view_pane);
             pane.as_object_mut().expect("a pane").remove("plugin");
         });
         assert!(Workspace::from_persisted_json(&view_without).is_err());
         let terminal_with = edited(&|value| {
-            value["root"]["tabs"][0]["root"]["children"][0]["node"]["pane"]["plugin"] =
+            saved_pane(value, terminal_pane)["plugin"] =
                 json!({"name": "board-list", "title": "Board", "state": null});
         });
         assert!(Workspace::from_persisted_json(&terminal_with).is_err());
@@ -1007,13 +1007,12 @@ mod tests {
     #[test]
     fn validation_rejects_a_view_pane_with_a_session_attachment() {
         let mut workspace = Workspace::mvp();
-        workspace.split_active_tab_with_view(view(), SplitAxis::Horizontal);
+        let view_pane = workspace.split_active_tab_with_view(view(), SplitAxis::Horizontal);
         let mut value = json_value(&workspace);
         // Any session id is rejected here regardless of whether it's
         // known -- a view pane must have none at all.
         let borrowed_session_id = value["sessions"][0]["id"].clone();
-        value["root"]["tabs"][0]["root"]["children"][1]["node"]["pane"]["session_id"] =
-            borrowed_session_id;
+        saved_pane(&mut value, view_pane)["session_id"] = borrowed_session_id;
         assert_invalid(value, "shows preview but its session");
     }
 
@@ -1098,6 +1097,22 @@ mod tests {
 
     fn json_value(workspace: &Workspace) -> Value {
         serde_json::from_str(&workspace.to_persisted_json().expect("serialize")).expect("json")
+    }
+
+    /// The saved pane `id`, wherever in the layout it is.
+    fn saved_pane(value: &mut Value, id: PaneId) -> &mut Value {
+        fn find<'a>(value: &'a mut Value, id: &Value) -> Option<&'a mut Value> {
+            if value.get("pane").and_then(|pane| pane.get("id")) == Some(id) {
+                return value.get_mut("pane");
+            }
+            match value {
+                Value::Object(fields) => fields.values_mut().find_map(|field| find(field, id)),
+                Value::Array(items) => items.iter_mut().find_map(|item| find(item, id)),
+                _ => None,
+            }
+        }
+        let id = serde_json::to_value(id).expect("an id");
+        find(value, &id).expect("the pane is saved")
     }
 
     fn assert_invalid(value: Value, expected: &str) {

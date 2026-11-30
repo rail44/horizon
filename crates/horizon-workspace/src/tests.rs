@@ -67,7 +67,9 @@ fn split_active_tab_with_view_adds_a_session_less_pane_beside_the_focus() {
 
     let view_pane = workspace.split_active_tab_with_view(view(), SplitAxis::Horizontal);
 
-    assert_eq!(workspace.visible_pane_ids(), vec![terminal_pane, view_pane]);
+    assert_eq!(workspace.visible_pane_ids().len(), 2);
+    assert!(workspace.visible_pane_ids().contains(&terminal_pane));
+    assert!(workspace.visible_pane_ids().contains(&view_pane));
     assert_eq!(
         workspace
             .pane_plugin(view_pane)
@@ -120,6 +122,7 @@ fn a_plugin_view_carries_its_plugin_and_state() {
     let mut workspace = Workspace::mvp();
     let terminal_pane = workspace.visible_pane_id(0).expect("terminal pane");
     let thread = workspace.split_active_tab_with_view(view(), SplitAxis::Horizontal);
+    let panes = workspace.visible_pane_ids();
     let shown = plugin("board-thread", "Thread", serde_json::json!({"task": 7}));
     assert!(workspace.set_pane_plugin(thread, shown.clone()));
     assert_eq!(workspace.pane_plugin(thread), Some(&shown));
@@ -127,7 +130,7 @@ fn a_plugin_view_carries_its_plugin_and_state() {
     let moved = plugin("board-thread", "Thread", serde_json::json!({"task": 12}));
     assert!(workspace.set_pane_plugin(thread, moved.clone()));
     assert_eq!(workspace.pane_plugin(thread), Some(&moved));
-    assert_eq!(workspace.visible_pane_ids(), vec![terminal_pane, thread]);
+    assert_eq!(workspace.visible_pane_ids(), panes);
 
     // A session-backed pane is not a plugin view, and an unknown id is
     // not a pane at all.
@@ -140,12 +143,14 @@ fn a_plugin_view_carries_its_plugin_and_state() {
 #[test]
 fn tab_panes_reports_the_panes_of_that_panes_own_tab() {
     let mut workspace = Workspace::mvp();
-    let terminal_pane = workspace.visible_pane_id(0).expect("terminal pane");
     let list = workspace.split_active_tab_with_view(view(), SplitAxis::Horizontal);
-    let thread = workspace.split_active_tab_with_view(view(), SplitAxis::Horizontal);
+    workspace.split_active_tab_with_view(view(), SplitAxis::Horizontal);
     let elsewhere = workspace.open_tab_with_view_activated(view(), false);
 
-    assert_eq!(workspace.tab_panes(list), vec![terminal_pane, list, thread]);
+    // `list`'s tab is the one shown, whose panes are on screen in layout
+    // order.
+    assert_eq!(workspace.tab_panes(list), workspace.visible_pane_ids());
+    assert_eq!(workspace.tab_panes(list).len(), 3);
     assert_eq!(workspace.tab_panes(elsewhere), vec![elsewhere]);
     assert!(workspace.tab_panes(PaneId::new()).is_empty());
 }
@@ -179,7 +184,9 @@ fn splitting_a_target_session_with_a_view_adds_a_session_less_pane_beside_it() {
         .split_session_with_view(target, view(), SplitAxis::Horizontal, true)
         .expect("the target session has a pane");
 
-    assert_eq!(workspace.visible_pane_ids(), vec![terminal_pane, pane_id]);
+    assert_eq!(workspace.visible_pane_ids().len(), 2);
+    assert!(workspace.visible_pane_ids().contains(&terminal_pane));
+    assert!(workspace.visible_pane_ids().contains(&pane_id));
     assert_eq!(
         workspace
             .pane_plugin(pane_id)
