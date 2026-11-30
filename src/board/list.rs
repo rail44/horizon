@@ -748,7 +748,10 @@ fn view(state: BoardList) -> El {
                     text: chrome::ADD_TASK.into(),
                     shown: Signal::derive(move || state.typed.with(String::is_empty)),
                 }),
-                value: Some(state.typed),
+                value: Some(state.typed.into()),
+                on_input: Some(horizon_ui::Callback::new(move |typed| {
+                    state.typed.set(typed)
+                })),
             }),
         )
         .when(

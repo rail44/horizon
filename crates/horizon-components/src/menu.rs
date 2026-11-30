@@ -14,8 +14,9 @@ use std::rc::Rc;
 
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::reactive_graph::effect::Effect;
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::signal;
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set};
+use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{
     Callable, Callback, Component, El, each_layout, el, prevent_default, relayout, stop_propagation,
 };
@@ -77,9 +78,11 @@ pub enum MenuLabel<'a> {
 pub struct MenuButton<'a> {
     pub label: MenuLabel<'a>,
     pub items: Vec<MenuItem>,
-    /// Whether the list is open. Set to open it from elsewhere; the keys
-    /// come to it as it opens.
-    pub open: RwSignal<bool>,
+    /// Whether the list is open: the keys come to it as it opens.
+    pub open: Signal<bool>,
+    /// Told the list is to open or shut: a press on the button, a key, a
+    /// press outside the list, an item chosen.
+    pub on_open_change: Callback<bool>,
     /// Told of each item chosen, by its place among the items.
     pub on_select: Callback<usize>,
     /// What the list stays inside, where the button is in a scrolled
@@ -94,13 +97,15 @@ impl Component for MenuButton<'_> {
             label,
             items,
             open,
+            on_open_change,
             on_select,
             within,
         } = self;
         let count = items.len();
+        let set_open = move |to: bool| on_open_change.run(to);
         // The item the keyboard is on while the list is open.
-        let active = RwSignal::new(0usize);
-        let above = RwSignal::new(false);
+        let (active, set_active) = signal(0usize);
+        let (above, set_above) = signal(false);
         let listed: Rc<Cell<Option<El>>> = Rc::default();
         // Whether it has opened and the keys it was given have not come to
         // it yet: they come only before the page is painted, after however
@@ -113,14 +118,14 @@ impl Component for MenuButton<'_> {
             .attr("tabindex", "0");
         Effect::new(move |_| {
             if open.get() {
-                active.set(0);
-                above.set(false);
+                set_active.set(0);
+                set_above.set(false);
                 opened.set(true);
                 root.focus();
             }
         });
         let choose = move |index: usize| {
-            open.set(false);
+            set_open(false);
             on_select.run(index);
         };
         // The list shuts when the keys go elsewhere: a press outside it.
@@ -136,7 +141,7 @@ impl Component for MenuButton<'_> {
                 opening.set(false);
             }
             if !focused && !opening.get() {
-                open.set(false);
+                set_open(false);
                 relayout();
                 return;
             }
@@ -146,7 +151,7 @@ impl Component for MenuButton<'_> {
                 && !above.get_untracked()
                 && list.y + list.height > within.y + within.height
             {
-                above.set(true);
+                set_above.set(true);
                 relayout();
             }
         });
@@ -158,18 +163,18 @@ impl Component for MenuButton<'_> {
             let space = matches!(&key.key, Key::Character(character) if character == " ");
             let at = active.get_untracked();
             match (&key.key, open.get_untracked()) {
-                (Key::Named(NamedKey::Enter | NamedKey::ArrowDown), false) => open.set(true),
-                (_, false) if space => open.set(true),
-                (Key::Named(NamedKey::ArrowDown), true) => active.set((at + 1).min(count - 1)),
-                (Key::Named(NamedKey::ArrowUp), true) => active.set(at.saturating_sub(1)),
-                (Key::Named(NamedKey::Home), true) => active.set(0),
-                (Key::Named(NamedKey::End), true) => active.set(count - 1),
+                (Key::Named(NamedKey::Enter | NamedKey::ArrowDown), false) => set_open(true),
+                (_, false) if space => set_open(true),
+                (Key::Named(NamedKey::ArrowDown), true) => set_active.set((at + 1).min(count - 1)),
+                (Key::Named(NamedKey::ArrowUp), true) => set_active.set(at.saturating_sub(1)),
+                (Key::Named(NamedKey::Home), true) => set_active.set(0),
+                (Key::Named(NamedKey::End), true) => set_active.set(count - 1),
                 (Key::Named(NamedKey::Enter), true) => chosen_by_key(at),
                 (_, true) if space => chosen_by_key(at),
-                (Key::Named(NamedKey::Escape), true) => open.set(false),
+                (Key::Named(NamedKey::Escape), true) => set_open(false),
                 // (Another key shuts it, and is the view's.)
                 (_, true) => {
-                    open.set(false);
+                    set_open(false);
                     return;
                 }
                 _ => return,
@@ -187,7 +192,7 @@ impl Component for MenuButton<'_> {
             }
             // (A press on the button is not one on what it is in.)
             .on("click", move |_| {
-                open.set(!open.get_untracked());
+                set_open(!open.get_untracked());
                 stop_propagation();
             }),
         )
@@ -207,7 +212,7 @@ impl Component for MenuButton<'_> {
                                     .class(styles::KEY)
                                     .text(item.key.as_deref().unwrap_or_default()),
                             )
-                            .on("pointermove", move |_| active.set(index))
+                            .on("pointermove", move |_| set_active.set(index))
                             .on("click", move |_| {
                                 choose(index);
                                 stop_propagation();

@@ -355,7 +355,8 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
                     text: Signal::derive(move || placeholder(state.status.get()).to_string()),
                     shown: Signal::derive(move || state.typed.get().is_empty()),
                 }),
-                value: Some(state.typed),
+                value: Some(state.typed.into()),
+                on_input: Some(Callback::new(move |typed| state.typed.set(typed))),
             }))
             .child(
                 el("div")

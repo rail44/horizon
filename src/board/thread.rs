@@ -684,7 +684,8 @@ fn view(state: BoardThread) -> El {
             text: chrome::CHANGE_STATUS.into(),
             shown: Signal::derive(move || state.status_typed.with(String::is_empty)),
         }),
-        value: Some(state.status_typed),
+        value: Some(state.status_typed.into()),
+        on_input: Some(Callback::new(move |typed| state.status_typed.set(typed))),
     });
     let line = el("div")
         .class(styles::STATE)
@@ -826,7 +827,8 @@ fn view(state: BoardThread) -> El {
                 text: chrome::WRITE_REPLY.into(),
                 shown: Signal::derive(move || state.typed.with(String::is_empty)),
             }),
-            value: Some(state.typed),
+            value: Some(state.typed.into()),
+            on_input: Some(Callback::new(move |typed| state.typed.set(typed))),
         })
         .child(
             el("div")

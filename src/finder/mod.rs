@@ -239,7 +239,8 @@ impl Component for Finder {
                                 text: "Find a file...".into(),
                                 shown: Signal::derive(move || query.get().is_empty()),
                             }),
-                            value: Some(query),
+                            value: Some(query.into()),
+                            on_input: Some(Callback::new(move |typed| query.set(typed))),
                         }
                         .class(styles::QUERY),
                     )

@@ -2,8 +2,9 @@
 //! the list of them.
 
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::signal;
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set};
+use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{
     Callable, Callback, Component, El, each_layout, el, prevent_default, relayout, stop_propagation,
 };
@@ -30,109 +31,102 @@ mod styles {
 "}
 }
 
-/// Builds a select over `chosen`, the place of the chosen one among
-/// `options`. `changed` hears each option a person chose.
+/// A select over `chosen`, the place of the chosen one among `options`.
 pub struct Select {
     pub options: Vec<String>,
     /// The place of the chosen one among the options: the select follows
-    /// it, and sets it as one is chosen.
-    pub chosen: RwSignal<usize>,
+    /// it.
+    pub chosen: Signal<usize>,
     /// Told of each option a person chose.
     pub on_change: Callback<usize>,
 }
 
 impl Component for Select {
     fn view(self) -> El {
-        let on_change = self.on_change;
-        select(self.options, self.chosen, move |index| on_change.run(index))
-    }
-}
-
-fn select(
-    options: Vec<String>,
-    chosen: RwSignal<usize>,
-    changed: impl Fn(usize) + Clone + 'static,
-) -> El {
-    let open = RwSignal::new(false);
-    // The option the keyboard is on while the list is open.
-    let active = RwSignal::new(0usize);
-    let count = options.len();
-    let root = el("div").class(styles::SELECT).attr("tabindex", "0");
-    let choose = move |index: usize| {
-        open.set(false);
-        if index != chosen.get_untracked() {
-            chosen.set(index);
-            changed(index);
-        }
-    };
-    let shown = options.clone();
-    let listed = options.clone();
-    let (chosen_by_key, chosen_by_click) = (choose.clone(), choose);
-    // The list shuts when the keys go elsewhere: a press outside it.
-    each_layout(move |page| {
-        if open.get_untracked() && !page.has_focus_within(root) {
-            open.set(false);
-            relayout();
-        }
-    });
-    root.on("keydown", move |event| {
-        let DomEventData::KeyDown(key) = &event.data else {
-            return;
+        let Select {
+            options,
+            chosen,
+            on_change,
+        } = self;
+        let (open, set_open) = signal(false);
+        // The option the keyboard is on while the list is open.
+        let (active, set_active) = signal(0usize);
+        let count = options.len();
+        let root = el("div").class(styles::SELECT).attr("tabindex", "0");
+        let choose = move |index: usize| {
+            set_open.set(false);
+            if index != chosen.get_untracked() {
+                on_change.run(index);
+            }
         };
-        let space = matches!(&key.key, Key::Character(character) if character == " ");
-        let at = active.get_untracked();
-        match (&key.key, open.get_untracked()) {
-            (Key::Named(NamedKey::Enter | NamedKey::ArrowDown), false) => {
-                active.set(chosen.get_untracked());
-                open.set(true);
+        let shown = options.clone();
+        let listed = options.clone();
+        // The list shuts when the keys go elsewhere: a press outside it.
+        each_layout(move |page| {
+            if open.get_untracked() && !page.has_focus_within(root) {
+                set_open.set(false);
+                relayout();
             }
-            (_, false) if space => {
-                active.set(chosen.get_untracked());
-                open.set(true);
+        });
+        root.on("keydown", move |event| {
+            let DomEventData::KeyDown(key) = &event.data else {
+                return;
+            };
+            let space = matches!(&key.key, Key::Character(character) if character == " ");
+            let at = active.get_untracked();
+            match (&key.key, open.get_untracked()) {
+                (Key::Named(NamedKey::Enter | NamedKey::ArrowDown), false) => {
+                    set_active.set(chosen.get_untracked());
+                    set_open.set(true);
+                }
+                (_, false) if space => {
+                    set_active.set(chosen.get_untracked());
+                    set_open.set(true);
+                }
+                (Key::Named(NamedKey::ArrowDown), true) => set_active.set((at + 1).min(count - 1)),
+                (Key::Named(NamedKey::ArrowUp), true) => set_active.set(at.saturating_sub(1)),
+                (Key::Named(NamedKey::Home), true) => set_active.set(0),
+                (Key::Named(NamedKey::End), true) => set_active.set(count - 1),
+                (Key::Named(NamedKey::Enter), true) => choose(at),
+                (_, true) if space => choose(at),
+                (Key::Named(NamedKey::Escape), true) => set_open.set(false),
+                _ => return,
             }
-            (Key::Named(NamedKey::ArrowDown), true) => active.set((at + 1).min(count - 1)),
-            (Key::Named(NamedKey::ArrowUp), true) => active.set(at.saturating_sub(1)),
-            (Key::Named(NamedKey::Home), true) => active.set(0),
-            (Key::Named(NamedKey::End), true) => active.set(count - 1),
-            (Key::Named(NamedKey::Enter), true) => chosen_by_key(at),
-            (_, true) if space => chosen_by_key(at),
-            (Key::Named(NamedKey::Escape), true) => open.set(false),
-            _ => return,
-        }
-        prevent_default();
-        // (An Escape that shut the list is not the view's to act on.)
-        stop_propagation();
-    })
-    .child(
-        el("div")
-            .class(styles::TRIGGER)
-            .child(
-                el("span").text_dyn(move || shown.get(chosen.get()).cloned().unwrap_or_default()),
-            )
-            .child(el("span").class(styles::CHEVRON).text("▾"))
-            .on("click", move |_| {
-                active.set(chosen.get_untracked());
-                open.set(!open.get_untracked());
-            }),
-    )
-    .when(
-        move || open.get(),
-        move || {
+            prevent_default();
+            // (An Escape that shut the list is not the view's to act on.)
+            stop_propagation();
+        })
+        .child(
             el("div")
-                .class(styles::OPTIONS)
-                .children((listed.iter().enumerate()).map(|(index, option)| {
-                    let choose = chosen_by_click.clone();
-                    el("div")
-                        .class(styles::OPTION)
-                        .class_dyn(move || {
-                            (
-                                (active.get() == index).then_some(styles::ACTIVE),
-                                (chosen.get() == index).then_some(styles::CHOSEN),
-                            )
-                        })
-                        .text(option)
-                        .on("click", move |_| choose(index))
-                }))
-        },
-    )
+                .class(styles::TRIGGER)
+                .child(
+                    el("span")
+                        .text_dyn(move || shown.get(chosen.get()).cloned().unwrap_or_default()),
+                )
+                .child(el("span").class(styles::CHEVRON).text("▾"))
+                .on("click", move |_| {
+                    set_active.set(chosen.get_untracked());
+                    set_open.set(!open.get_untracked());
+                }),
+        )
+        .when(
+            move || open.get(),
+            move || {
+                el("div")
+                    .class(styles::OPTIONS)
+                    .children((listed.iter().enumerate()).map(|(index, option)| {
+                        el("div")
+                            .class(styles::OPTION)
+                            .class_dyn(move || {
+                                (
+                                    (active.get() == index).then_some(styles::ACTIVE),
+                                    (chosen.get() == index).then_some(styles::CHOSEN),
+                                )
+                            })
+                            .text(option)
+                            .on("click", move |_| choose(index))
+                    }))
+            },
+        )
+    }
 }

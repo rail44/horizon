@@ -2,11 +2,13 @@
 //!
 //! A component is a struct of what it is given (its props) that builds
 //! its element once, by value: `view` takes the props and they are gone.
-//! A prop is a plain value, or a signal where it changes. Which way a
-//! signal goes is its type: one the component reads is a `Signal`, one it
-//! writes for whoever placed it to read is a `SignalSetter`, and one both
-//! write is an `RwSignal`. What happens once (a press, a notification) is
-//! told through a [`Callback`] prop.
+//! A prop is a plain value, or a `Signal` where it changes, which the
+//! component reads and never writes. What the component would change --
+//! a value chosen, a field typed in, a menu opened -- it tells through a
+//! [`Callback`] prop, as it does what happens once (a press); whoever
+//! placed it changes what it holds, and the component follows. What
+//! holds a value makes it as a pair (`signal()`): the half that reads is
+//! what it hands down, the half that writes it keeps.
 //!
 //! ```ignore
 //! parent.child(Button { label: "Save", kind: ButtonKind::Primary, ..Default::default() })

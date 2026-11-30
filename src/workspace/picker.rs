@@ -138,7 +138,10 @@ fn list(
                 shown: Signal::derive(move || search.query.get().is_empty()),
             }),
             // (Emptied by whoever takes a step.)
-            value: Some(search.query),
+            value: Some(search.query.into()),
+            on_input: Some(horizon_ui::Callback::new(move |typed| {
+                search.query.set(typed)
+            })),
         }))
         .child(items)
 }

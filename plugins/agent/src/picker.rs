@@ -193,7 +193,8 @@ pub fn open(at_effort: bool) {
                 text: Signal::derive(|| "choose".to_string()),
                 shown: Signal::derive(move || query.get().is_empty()),
             }),
-            value: Some(query),
+            value: Some(query.into()),
+            on_input: Some(horizon_ui::Callback::new(move |typed| query.set(typed))),
         };
         let list = {
             let (listed, empty) = (listed.clone(), listed.clone());

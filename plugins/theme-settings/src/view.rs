@@ -13,8 +13,9 @@ use horizon_components::{ColorPicker, Range, Select, Slider};
 use horizon_theme::scheme::{Scheme, TEXT_CONTRAST_FLOOR, scheme_from};
 use horizon_theme::seed::{AccentValue, HueSlot, Seed};
 use horizon_ui::guest::bindings::horizon::ui::theme as host;
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::signal;
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, Update};
+use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{Callback, Component, El, el};
 
 mod styles {
@@ -175,24 +176,23 @@ fn labeled(label: &str, control: El) -> El {
 
 /// Builds the view over the theme's seed as it is now.
 pub fn view() -> El {
-    let seed = RwSignal::new(current());
-    let dirty = RwSignal::new(false);
-    let status = RwSignal::new(None::<String>);
+    let (seed, set_seed) = signal(current());
+    let (dirty, set_dirty) = signal(false);
+    let (status, set_status) = signal(None::<String>);
     // A change of any control: the seed changed, and the theme of it
-    // applied.
+    // applied. Each control shows what the seed says.
     let change = move |change: &dyn Fn(&mut Seed)| {
-        seed.update(|seed| change(seed));
-        dirty.set(true);
-        status.set(None);
+        set_seed.update(|seed| change(seed));
+        set_dirty.set(true);
+        set_status.set(None);
         host::apply(&carried(&seed.get_untracked()));
     };
     let change = Rc::new(change);
 
     let surface = {
-        let value = RwSignal::new(rgb(seed.get_untracked().surface_base));
         let change = change.clone();
         ColorPicker {
-            value,
+            value: Signal::derive(move || rgb(seed.get().surface_base)),
             on_change: Callback::new(move |color| {
                 change(&|seed| seed.surface_base = packed(color));
             }),
@@ -201,10 +201,9 @@ pub fn view() -> El {
     };
     let hues = el("div").class(styles::ROW);
     for slot in HueSlot::ALL {
-        let value = RwSignal::new(rgb(seed.get_untracked().hue(slot)));
         let change = change.clone();
         let control = ColorPicker {
-            value,
+            value: Signal::derive(move || rgb(seed.get().hue(slot))),
             on_change: Callback::new(move |color| {
                 change(&|seed| *seed = seed.with_hue(slot, packed(color)));
             }),
@@ -215,18 +214,19 @@ pub fn view() -> El {
 
     // The accent: one of the hues by name, or a color of its own, which
     // has its picker only while it is the choice.
-    let initial = seed.get_untracked();
-    let accent_at = match initial.accent {
+    let chosen = Signal::derive(move || match seed.get().accent {
         AccentValue::Slot(slot) => {
             (HueSlot::ALL.iter().position(|other| *other == slot)).unwrap_or(0)
         }
         AccentValue::Hex(_) => ACCENT_OPTIONS.len() - 1,
-    };
-    let chosen = RwSignal::new(accent_at);
-    let custom = RwSignal::new(rgb(match initial.accent {
-        AccentValue::Hex(color) => color,
-        AccentValue::Slot(slot) => initial.hue(slot),
-    }));
+    });
+    let custom = Signal::derive(move || {
+        let seed = seed.get();
+        rgb(match seed.accent {
+            AccentValue::Hex(color) => color,
+            AccentValue::Slot(slot) => seed.hue(slot),
+        })
+    });
     let options = ACCENT_OPTIONS.map(String::from).to_vec();
     let by_name = change.clone();
     let accent_select = Select {
@@ -258,7 +258,7 @@ pub fn view() -> El {
             },
         );
 
-    let contrast = RwSignal::new(initial.text_contrast);
+    let contrast = Signal::derive(move || seed.get().text_contrast);
     let range = Range {
         min: TEXT_CONTRAST_FLOOR,
         max: CONTRAST_MAX,
@@ -302,12 +302,11 @@ pub fn view() -> El {
                                     horizon_ui::guest::spawn(async move {
                                         match host::save(saving).await {
                                             Ok(path) => {
-                                                dirty.set(false);
-                                                status.set(Some(format!("Saved to {path}")));
+                                                set_dirty.set(false);
+                                                set_status.set(Some(format!("Saved to {path}")));
                                             }
-                                            Err(error) => {
-                                                status.set(Some(format!("Save failed: {error}")))
-                                            }
+                                            Err(error) => set_status
+                                                .set(Some(format!("Save failed: {error}"))),
                                         }
                                     });
                                 },

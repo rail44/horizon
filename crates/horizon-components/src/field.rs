@@ -7,19 +7,19 @@
 //! field's `placeholder`, so the prompt is an element in the same place,
 //! there while whoever placed it says the field is empty.
 //!
-//! What the field holds can be a signal of whoever placed it ([`Field::
-//! value`]): typing sets it, and what is set on it is what the field
-//! holds -- emptied once what was typed is sent, say.
+//! What the field holds can be whoever placed it's ([`Field::value`]):
+//! the field holds what it says, and tells what is typed
+//! ([`Field::on_input`]), for whoever placed it to hold -- or to empty
+//! once what was typed is sent, say.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::reactive_graph::effect::Effect;
-use horizon_ui::reactive_graph::signal::RwSignal;
-use horizon_ui::reactive_graph::traits::{Get, Set};
+use horizon_ui::reactive_graph::traits::Get;
 use horizon_ui::reactive_graph::wrappers::read::Signal;
-use horizon_ui::{Component, El, el};
+use horizon_ui::{Callable, Callback, Component, El, el};
 
 mod styles {
     horizon_ui::css_module! {"
@@ -38,9 +38,11 @@ pub struct Field {
     /// The `input` or `textarea`.
     pub input: El,
     pub prompt: Option<Prompt>,
-    /// What the field holds: what is typed is set on it, and what is set
-    /// on it the field holds. `None` leaves the field's text to the field.
-    pub value: Option<RwSignal<String>>,
+    /// What the field holds: it follows it. `None` leaves the field's
+    /// text to the field.
+    pub value: Option<Signal<String>>,
+    /// Told what the field holds as it is typed in.
+    pub on_input: Option<Callback<String>>,
 }
 
 /// What a field says while it is empty.
@@ -53,18 +55,21 @@ pub struct Prompt {
 impl Component for Field {
     fn view(self) -> El {
         let input = self.input;
-        if let Some(value) = self.value {
-            // What the field holds as last typed: a value set that is not
-            // it is put in the field (setting what was typed again would
-            // move the caret).
-            let typed = Rc::new(RefCell::new(String::new()));
-            let heard = typed.clone();
-            input.on("input", move |event| {
-                if let DomEventData::Input(input) = &event.data {
-                    *heard.borrow_mut() = input.value.clone();
-                    value.set(input.value.clone());
+        // What the field holds as last typed: a value that is not it is put
+        // in the field (putting what was typed in again would move the
+        // caret).
+        let typed = Rc::new(RefCell::new(String::new()));
+        let heard = typed.clone();
+        let on_input = self.on_input;
+        input.on("input", move |event| {
+            if let DomEventData::Input(input) = &event.data {
+                *heard.borrow_mut() = input.value.clone();
+                if let Some(on_input) = on_input {
+                    on_input.run(input.value.clone());
                 }
-            });
+            }
+        });
+        if let Some(value) = self.value {
             Effect::new(move |_| {
                 let now = value.get();
                 if *typed.borrow() != now {

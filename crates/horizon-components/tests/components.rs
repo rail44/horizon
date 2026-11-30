@@ -12,8 +12,9 @@ use horizon_components::{
 use horizon_theme_css::{Theme, themed};
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{BlitzImeEvent, BlitzKeyEvent, KeyState, UiEvent};
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::signal;
 use horizon_ui::reactive_graph::traits::{GetUntracked, Set};
+use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::testing::{Pointer, click_at, pointer};
 use horizon_ui::{App, Callback, Component, El, el};
 use keyboard_types::{Key, Modifiers, NamedKey};
@@ -147,7 +148,7 @@ fn list_rows_draw_an_accent_border_for_selection_and_a_band_on_hover() {
 
 #[test]
 fn a_slider_follows_a_press_a_drag_and_the_keys_in_its_steps() {
-    let value = RwSignal::new(5.);
+    let (value, set_value) = signal(5.);
     let heard = Rc::new(RefCell::new(Vec::new()));
     let log = heard.clone();
     let range = Range {
@@ -157,9 +158,12 @@ fn a_slider_follows_a_press_a_drag_and_the_keys_in_its_steps() {
     };
     let app = open(|| {
         Slider {
-            value,
+            value: value.into(),
             range,
-            on_change: Callback::new(move |to| log.borrow_mut().push(to)),
+            on_change: Callback::new(move |to| {
+                log.borrow_mut().push(to);
+                set_value.set(to);
+            }),
         }
         .view()
     });
@@ -205,15 +209,18 @@ fn a_slider_follows_a_press_a_drag_and_the_keys_in_its_steps() {
 
 #[test]
 fn a_select_opens_its_options_and_one_is_chosen_by_click_or_key() {
-    let chosen = RwSignal::new(0usize);
+    let (chosen, set_chosen) = signal(0usize);
     let heard = Rc::new(RefCell::new(Vec::new()));
     let log = heard.clone();
     let options = ["red", "green", "custom"].map(String::from).to_vec();
     let app = open(|| {
         Select {
             options,
-            chosen,
-            on_change: Callback::new(move |index| log.borrow_mut().push(index)),
+            chosen: chosen.into(),
+            on_change: Callback::new(move |index| {
+                log.borrow_mut().push(index);
+                set_chosen.set(index);
+            }),
         }
         .view()
     });
@@ -258,7 +265,7 @@ fn a_select_opens_its_options_and_one_is_chosen_by_click_or_key() {
 
 #[test]
 fn a_menu_button_opens_its_items_and_one_is_done_by_click_or_key() {
-    let open = RwSignal::new(false);
+    let (open, set_open) = signal(false);
     let heard = Rc::new(RefCell::new(Vec::new()));
     let log = heard.clone();
     let clicked = Rc::new(RefCell::new(0));
@@ -280,7 +287,8 @@ fn a_menu_button_opens_its_items_and_one_is_done_by_click_or_key() {
                         item("Terminal", "t"),
                         item("Terminate", "x"),
                     ],
-                    open,
+                    open: open.into(),
+                    on_open_change: Callback::new(move |to| set_open.set(to)),
                     on_select: Callback::new(move |index| log.borrow_mut().push(index)),
                     within: None,
                 }
@@ -312,7 +320,7 @@ fn a_menu_button_opens_its_items_and_one_is_done_by_click_or_key() {
 
     // Opened from elsewhere, it takes the keys.
     click(&app, all(&app, "other")[0], 0.5, 0.5);
-    open.set(true);
+    set_open.set(true);
     app.run_effects();
     app.resolve();
     named(&app, NamedKey::ArrowDown);
@@ -334,7 +342,8 @@ fn a_menu_button_s_three_dots_are_drawn_in_the_middle_of_its_box() {
         MenuButton {
             label: MenuLabel::More,
             items: Vec::new(),
-            open: RwSignal::new(false),
+            open: Signal::stored(false),
+            on_open_change: Callback::new(|_| {}),
             on_select: Callback::new(|_| {}),
             within: None,
         }
@@ -364,7 +373,7 @@ fn a_menu_button_s_three_dots_are_drawn_in_the_middle_of_its_box() {
 
 #[test]
 fn a_menu_button_opens_upward_where_below_would_pass_what_it_is_in() {
-    let open = RwSignal::new(false);
+    let (open, set_open) = signal(false);
     let app = open_with(|| {
         let within = el("div").class("within");
         within.child(el("div").class("filler")).child(
@@ -376,7 +385,8 @@ fn a_menu_button_opens_upward_where_below_would_pass_what_it_is_in() {
                         ..Default::default()
                     })
                     .to_vec(),
-                open,
+                open: open.into(),
+                on_open_change: Callback::new(move |to| set_open.set(to)),
                 on_select: Callback::new(|_| {}),
                 within: Some(within),
             }
@@ -444,13 +454,16 @@ fn an_alert_dialog_is_answered_by_its_buttons_and_its_keys() {
 
 #[test]
 fn a_color_picker_chooses_on_its_area_and_its_bar_of_hues() {
-    let value = RwSignal::new([255, 0, 0]);
+    let (value, set_value) = signal([255, 0, 0]);
     let heard = Rc::new(RefCell::new(Vec::new()));
     let log = heard.clone();
     let app = open(|| {
         ColorPicker {
-            value,
-            on_change: Callback::new(move |color| log.borrow_mut().push(color)),
+            value: value.into(),
+            on_change: Callback::new(move |color| {
+                log.borrow_mut().push(color);
+                set_value.set(color);
+            }),
         }
         .view()
     });
@@ -502,13 +515,16 @@ fn a_color_picker_chooses_on_its_area_and_its_bar_of_hues() {
 
 #[test]
 fn a_color_picker_is_worked_from_the_keyboard() {
-    let value = RwSignal::new([255, 0, 0]);
+    let (value, set_value) = signal([255, 0, 0]);
     let heard = Rc::new(RefCell::new(Vec::new()));
     let log = heard.clone();
     let app = open(|| {
         ColorPicker {
-            value,
-            on_change: Callback::new(move |color| log.borrow_mut().push(color)),
+            value: value.into(),
+            on_change: Callback::new(move |color| {
+                log.borrow_mut().push(color);
+                set_value.set(color);
+            }),
         }
         .view()
     });
@@ -623,24 +639,25 @@ fn paint_the_gallery() {
     std::fs::write(out, picture).expect("the picture written");
 }
 
-/// A field over a value: what is typed is set on it, and what is set on
-/// it is what the field holds.
+/// A field over a value: it holds what the value says, and tells what is
+/// typed, which whoever placed it holds.
 #[test]
 fn a_field_holds_its_value_and_sets_it_as_it_is_typed_in() {
     let made = Rc::new(RefCell::new(None));
     let kept = made.clone();
     let app = open(move || {
-        let value = RwSignal::new("draft".to_string());
+        let (value, set_value) = signal("draft".to_string());
         let input = el("input").attr("type", "text");
-        *kept.borrow_mut() = Some((value, input));
+        *kept.borrow_mut() = Some((value, set_value, input));
         Field {
             input,
             prompt: None,
-            value: Some(value),
+            value: Some(value.into()),
+            on_input: Some(Callback::new(move |typed| set_value.set(typed))),
         }
         .view()
     });
-    let (value, input) = made.borrow().unwrap();
+    let (value, set_value, input) = made.borrow().unwrap();
     let held = || {
         let document = app.document();
         let document = document.borrow();
@@ -661,7 +678,7 @@ fn a_field_holds_its_value_and_sets_it_as_it_is_typed_in() {
     assert_eq!(held(), "draft!");
 
     // Emptied by whoever placed it, so is the field.
-    value.set(String::new());
+    set_value.set(String::new());
     app.run_effects();
     app.resolve();
     assert_eq!(held(), "");

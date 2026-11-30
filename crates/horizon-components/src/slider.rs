@@ -2,8 +2,8 @@
 //! its track, or from the keyboard.
 
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::reactive_graph::signal::RwSignal;
-use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set};
+use horizon_ui::reactive_graph::traits::{Get, GetUntracked};
+use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{Callable, Callback, Component, El, dispatched, el, prevent_default};
 use keyboard_types::{Key, NamedKey};
 
@@ -46,11 +46,10 @@ impl Range {
     }
 }
 
-/// Builds a slider over `value`. `changed` hears each value a person
-/// moved it to.
+/// A slider over `value`.
 pub struct Slider {
-    /// The value: the slider follows it, and sets it as it is dragged.
-    pub value: RwSignal<f64>,
+    /// The value: the slider follows it.
+    pub value: Signal<f64>,
     pub range: Range,
     /// Told of each value a person set.
     pub on_change: Callback<f64>,
@@ -58,28 +57,20 @@ pub struct Slider {
 
 impl Component for Slider {
     fn view(self) -> El {
-        let on_change = self.on_change;
-        slider(self.value, self.range, move |value| on_change.run(value))
-    }
-}
-
-fn slider(value: RwSignal<f64>, range: Range, changed: impl Fn(f64) + Clone + 'static) -> El {
-    let track = el("div").class(styles::TRACK);
-    let moved = {
-        let changed = changed.clone();
-        move |to: f64| {
+        let Slider {
+            value,
+            range,
+            on_change,
+        } = self;
+        let track = el("div").class(styles::TRACK);
+        let moved = move |to: f64| {
             let to = range.snapped(to);
             if to != value.get_untracked() {
-                value.set(to);
-                changed(to);
+                on_change.run(to);
             }
-        }
-    };
-    // The value under a point of the page, along the track.
-    let toward = {
-        let moved = moved.clone();
-        move |x: f32| {
-            let moved = moved.clone();
+        };
+        // The value under a point of the page, along the track.
+        let toward = move |x: f32| {
             dispatched(move |page| {
                 let Some(bounds) = page.bounds(track) else {
                     return;
@@ -87,49 +78,52 @@ fn slider(value: RwSignal<f64>, range: Range, changed: impl Fn(f64) + Clone + 's
                 let share = ((x as f64 - bounds.x) / bounds.width).clamp(0., 1.);
                 moved(range.min + share * (range.max - range.min));
             });
-        }
-    };
-    let percent = move || format!("{}%", range.share(value.get()) * 100.);
-    let slider = el("div");
-    let drag = Drag::on(slider);
-    slider
-        .class(styles::SLIDER)
-        .attr("tabindex", "0")
-        .on("pointerdown", move |event| {
-            let DomEventData::PointerDown(pointer) = &event.data else {
-                return;
-            };
-            toward(pointer.page_x());
-            let toward = toward.clone();
-            drag.begin(move |x, _| toward(x));
-            // Not the start of a selection in the text around it, which
-            // keeps the focus where it was too: the press gives it the keys.
-            prevent_default();
-            slider.focus();
-        })
-        // An arrow is a step, and ten with Shift; Page Up and Down are
-        // ten; Home and End are the ends.
-        .on("keydown", move |event| {
-            let DomEventData::KeyDown(key) = &event.data else {
-                return;
-            };
-            let steps = if key.modifiers.shift() { 10. } else { 1. };
-            let now = value.get_untracked();
-            let to = match &key.key {
-                Key::Named(NamedKey::ArrowRight | NamedKey::ArrowUp) => now + range.step * steps,
-                Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowDown) => now - range.step * steps,
-                Key::Named(NamedKey::PageUp) => now + range.step * 10.,
-                Key::Named(NamedKey::PageDown) => now - range.step * 10.,
-                Key::Named(NamedKey::Home) => range.min,
-                Key::Named(NamedKey::End) => range.max,
-                _ => return,
-            };
-            moved(to);
-            prevent_default();
-        })
-        .child(
-            track
-                .child(el("div").class(styles::RANGE).style_dyn("width", percent))
-                .child(el("div").class(styles::THUMB).style_dyn("left", percent)),
-        )
+        };
+        let percent = move || format!("{}%", range.share(value.get()) * 100.);
+        let slider = el("div");
+        let drag = Drag::on(slider);
+        slider
+            .class(styles::SLIDER)
+            .attr("tabindex", "0")
+            .on("pointerdown", move |event| {
+                let DomEventData::PointerDown(pointer) = &event.data else {
+                    return;
+                };
+                toward(pointer.page_x());
+                drag.begin(move |x, _| toward(x));
+                // Not the start of a selection in the text around it, which
+                // keeps the focus where it was too: the press gives it the keys.
+                prevent_default();
+                slider.focus();
+            })
+            // An arrow is a step, and ten with Shift; Page Up and Down are
+            // ten; Home and End are the ends.
+            .on("keydown", move |event| {
+                let DomEventData::KeyDown(key) = &event.data else {
+                    return;
+                };
+                let steps = if key.modifiers.shift() { 10. } else { 1. };
+                let now = value.get_untracked();
+                let to = match &key.key {
+                    Key::Named(NamedKey::ArrowRight | NamedKey::ArrowUp) => {
+                        now + range.step * steps
+                    }
+                    Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowDown) => {
+                        now - range.step * steps
+                    }
+                    Key::Named(NamedKey::PageUp) => now + range.step * 10.,
+                    Key::Named(NamedKey::PageDown) => now - range.step * 10.,
+                    Key::Named(NamedKey::Home) => range.min,
+                    Key::Named(NamedKey::End) => range.max,
+                    _ => return,
+                };
+                moved(to);
+                prevent_default();
+            })
+            .child(
+                track
+                    .child(el("div").class(styles::RANGE).style_dyn("width", percent))
+                    .child(el("div").class(styles::THUMB).style_dyn("left", percent)),
+            )
+    }
 }

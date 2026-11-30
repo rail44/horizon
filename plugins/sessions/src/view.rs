@@ -31,7 +31,7 @@ use horizon_ui::keys::Key;
 use horizon_ui::reactive_graph::computed::Memo;
 use horizon_ui::reactive_graph::effect::Effect;
 use horizon_ui::reactive_graph::owner::on_cleanup;
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::{RwSignal, signal};
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, With, WithUntracked};
 use horizon_ui::{
     Callback, Class, Component, El, each_layout, el, prevent_default, stop_propagation,
@@ -308,14 +308,16 @@ fn row(state: State, order: Memo<Vec<Row>>, id: String, rows: &Rows, run: Run, w
         })
     };
     let picked = id.clone();
-    // The menu is open on the chosen session.
-    let open = RwSignal::new(false);
+    // The menu opens on the chosen session.
+    let (open, set_open) = signal(false);
     let opened = id.clone();
-    Effect::new(move |_| {
-        if open.get() {
+    let open_menu = move |to: bool| {
+        if to {
             state.chosen.set(Some(opened.clone()));
         }
-    });
+        set_open.set(to);
+    };
+    let opening = open_menu.clone();
     // "With derived" is offered where some are derived from the session.
     let derived = id.clone();
     let has_derived = move || {
@@ -338,7 +340,8 @@ fn row(state: State, order: Memo<Vec<Row>>, id: String, rows: &Rows, run: Run, w
         MenuButton {
             label: MenuLabel::More,
             items,
-            open,
+            open: open.into(),
+            on_open_change: Callback::new(open_menu.clone()),
             on_select: Callback::new(move |index: usize| run(acts[index])),
             within: Some(within),
         }
@@ -432,7 +435,7 @@ fn row(state: State, order: Memo<Vec<Row>>, id: String, rows: &Rows, run: Run, w
             run(Act::GoTo);
         })
         .on("contextmenu", move |_| {
-            open.set(true);
+            opening(true);
             prevent_default();
         });
     rows.borrow_mut().insert(id, element);
