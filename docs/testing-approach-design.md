@@ -175,9 +175,10 @@ Steps:
    operations behind the `close_*`, `terminate_session_*` and
    `activate_*` tests of `src/tests.rs` (done: §4.4), grown before any
    replacement (done: §4.5).
-4. Replacement of the example tests the model covers, by §3.
+4. Replacement of the example tests the model covers, by §3 (done:
+   §4.6).
 5. The measures again, and the specification change of step 1 made on
-   the new tests.
+   the new tests (done: §4.6).
 
 ### 4.1 Baseline (2026-11-29)
 
@@ -450,6 +451,53 @@ test's time; at `-j 6` the generation alone outran it (killed at 14 s),
 and 42 mutants of an earlier run were counted as timeouts with the code
 never run. A run that includes the model test passes a fixed
 `--timeout` (120 s here).
+
+### 4.6 Replacement and the measures again (2026-11-30)
+
+A test of `src/tests.rs` or `src/tests/groups.rs` was a candidate when
+it called only operations the model calls (or the test-only
+`split_active` and `open_tab` over them, and `activate_tab_in` /
+`activate_visible_pane` to set up), and every assertion was on what the
+replay compares: the layout, the focus, the last focused group, the
+sessions and their numbers, the session each pane shows, and what the
+operation returned. A test that also asserts a title, a kind, a plugin,
+a summary, a query of its own (`visible_index_of`,
+`pane_location_for_session`, ...), the cursor or persistence was kept.
+
+22 were candidates. cargo-mutants over the whole crate, every test
+included, `--timeout 120`:
+
+| | caught | missed | unviable |
+|---|---|---|---|
+| before the deletion (204 tests) | 606 | 119 | 89 |
+| without the 22 | 605 | 120 | 89 |
+
+The one new miss was `is_active_pane` returning `true`: one candidate,
+`is_active_pane_reflects_the_tabs_own_active_pane_by_id`, held that
+query's own answer, which the replay does not call. It was put back,
+and catches it; the other 21 are deleted, and the missed set is the one
+before. Before the model (§4.1) 125 were missed and 5 timed out.
+
+The measures of §4 against §4.1:
+
+- Tests: 183 (182 examples and the model test), against 203. The two
+  test files are 361 lines shorter; the model is 752 lines of Quint
+  and 445 of Driver.
+- Missed mutants: 119, against 125.
+- The change of §4.4's table (a split puts the new pane on the left),
+  made in the code: the model fails 5 runs of 5, and 8 example tests
+  fail, against 9. Adopting it is the one edit to the model, and the
+  8: tests of view panes, plugins and persistence
+  (`split_active_tab_with_view_*`, `a_plugin_view_carries_*`,
+  `tab_panes_reports_*`, `splitting_a_target_session_with_a_view_*`,
+  and four of `persistence::tests`) that split to set up and then hold
+  the panes' order beside the fact they are about.
+- The other two changes of §4.1 fail no example test, as before, and
+  the model as in §4.4.
+
+A mutant is run once, on one random seed, so a fact the model reaches
+only in a rare state (three groups, say) is caught in some runs and not
+others; both measures above are of one run each.
 
 ## 5. Open
 
