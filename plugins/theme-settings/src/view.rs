@@ -349,26 +349,27 @@ pub fn view() -> El {
     let preview = el("div")
         .class(styles::SECTION)
         .child(el("div").class(styles::SECTION_TITLE).text("Preview"))
-        .each(
-            move || swatches(&scheme_from(&seed.get().to_written())),
-            |(title, rows)| (*title, rows.clone()),
-            |(title, rows)| {
-                let chip = |(name, color): &(&str, u32)| {
-                    let color = format!("background: #{color:06x}");
-                    el("div")
-                        .class(styles::CHIP)
-                        .child(el("div").class(styles::COLOR_OF).attr("style", &color))
-                        .child(el("div").class(styles::SMALL).text(name))
-                };
-                el("div")
-                    .class(styles::GROUP)
-                    .child(el("div").class(styles::SECTION_TITLE).text(title))
-                    .children((rows.iter()).map(|row| {
+        .children(
+            Accessor::from(move || swatches(&scheme_from(&seed.get().to_written()))).el_each(
+                |item| {
+                    let (title, rows) = &item.get();
+                    let chip = |(name, color): &(&str, u32)| {
+                        let color = format!("background: #{color:06x}");
                         el("div")
-                            .class(styles::CHIPS)
-                            .children(row.iter().map(chip))
-                    }))
-            },
+                            .class(styles::CHIP)
+                            .child(el("div").class(styles::COLOR_OF).attr("style", &color))
+                            .child(el("div").class(styles::SMALL).text(name))
+                    };
+                    el("div")
+                        .class(styles::GROUP)
+                        .child(el("div").class(styles::SECTION_TITLE).text(title))
+                        .children((rows.iter()).map(|row| {
+                            el("div")
+                                .class(styles::CHIPS)
+                                .children(row.iter().map(chip))
+                        }))
+                },
+            ),
         );
 
     el("div")

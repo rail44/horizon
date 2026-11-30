@@ -3,8 +3,8 @@
 //! items that stay.
 
 use horizon_ui::blitz_dom::NodeId;
-use horizon_ui::signal;
 use horizon_ui::testing::click_at;
+use horizon_ui::{Accessor, signal};
 use horizon_ui::{App, El, el};
 
 const CSS: &str = "
@@ -69,10 +69,8 @@ fn a_keyed_list_keeps_the_nodes_of_the_items_that_stay() {
         let column = el("div")
             .class("column")
             .child(el("div").text("before"))
-            .each(
-                move || items.get(),
-                |item| *item,
-                |item| el("div").class("row").text(&format!("item {item}")),
+            .children(
+                items.el_each(|item| el("div").class("row").text(&format!("item {}", item.get()))),
             )
             .child(el("div").text("after"));
         list = Some(column);
@@ -308,15 +306,14 @@ fn rows_scrolled_out_of_a_list_do_not_take_the_clicks_above_it() {
     let ((bar, set_bar), (row, set_row)) = (signal(0u32), signal(0u32));
     let mut list = None;
     let app = App::new(400, 300, "Test", SCROLLING, || {
-        let rows = el("div").class("list").each(
-            || (0..100u32).collect::<Vec<_>>(),
-            |index| *index,
-            move |_| {
-                el("div")
-                    .class("row")
-                    .on("click", move |_| set_row.update(|count| *count += 1))
-            },
-        );
+        let rows =
+            el("div")
+                .class("list")
+                .children(Accessor::value((0..100u32).collect()).el_each(move |_| {
+                    el("div")
+                        .class("row")
+                        .on("click", move |_| set_row.update(|count| *count += 1))
+                }));
         list = Some(rows);
         el("div")
             .child(

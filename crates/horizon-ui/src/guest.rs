@@ -28,13 +28,14 @@ use blitz_traits::events::{
 use blitz_traits::node_id::NodeId;
 use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
 use reactive_graph::effect::Effect;
-use reactive_graph::graph::untrack;
 use reactive_graph::owner::{Owner, on_cleanup};
 use reactive_graph::signal::signal;
 use reactive_graph::traits::{Get, Set};
 
 use crate::class::Classes;
 use crate::component::Component;
+use crate::list::{Children, Each, Keyed};
+use crate::reactive::Accessor;
 
 #[doc(hidden)]
 pub mod bindings {
@@ -216,12 +217,10 @@ impl El {
         self
     }
 
-    /// Puts each component's element at the end of this one's, in order:
-    /// a list that is built once. (One that changes is [`El::each`].)
-    pub fn children<C: Component>(self, children: impl IntoIterator<Item = C>) -> Self {
-        for child in children {
-            self.child(child);
-        }
+    /// Puts children at the end of this element's, in order: components
+    /// built once, or children that follow a list ([`Accessor::el_each`](crate::Accessor::el_each)).
+    pub fn children(self, children: impl Children) -> Self {
+        children.put(self);
         self
     }
 
@@ -294,16 +293,13 @@ impl El {
 
     /// A child that is there while `shown` says so, built by `view` each
     /// time it appears.
-    pub fn when<C: Component>(
+    pub fn when<C: Component + 'static>(
         self,
         shown: impl Fn() -> bool + 'static,
         view: impl Fn() -> C + 'static,
     ) -> Self {
-        self.each(
-            move || if shown() { vec![()] } else { Vec::new() },
-            |_| (),
-            move |_| view().view(),
-        )
+        let shown = Accessor::from(move || if shown() { vec![()] } else { Vec::new() });
+        self.children(shown.el_each(move |_| view()))
     }
 
     /// Moves keyboard focus here once the document is next laid out.
@@ -318,66 +314,32 @@ impl El {
         host::focus(id(self), true);
         self
     }
+}
 
-    /// Children that follow a list: one per item of `items`, told apart by
-    /// `key`. An item whose key stays keeps its node; `view` runs once for
-    /// each key that is new.
-    pub fn each<T, K, C>(
-        self,
-        items: impl Fn() -> Vec<T> + 'static,
-        key: impl Fn(&T) -> K + 'static,
-        view: impl Fn(&T) -> C + 'static,
-    ) -> Self
-    where
-        T: 'static,
-        K: Eq + Hash + Clone + 'static,
-        C: Component,
-    {
+/// A list's rows, put just before a marker of the list's place among its
+/// parent's children, whatever else the parent holds.
+impl<T, C> Children for Each<T, C>
+where
+    T: Keyed + PartialEq + Clone + 'static,
+    C: Component + 'static,
+{
+    fn put(self, parent: El) {
         let marker = host::create_comment("each");
-        host::append(id(self), marker);
-        let outer = Owner::current().expect("an owner");
-        Effect::new(move |previous: Option<Vec<(K, NodeId, Owner)>>| {
-            let items = items();
-            let previous = previous.unwrap_or_default();
-            let kept_before: Vec<NodeId> = previous.iter().map(|(_, node, _)| *node).collect();
-            let mut old: HashMap<K, (NodeId, Owner)> = (previous.into_iter())
-                .map(|(key, node, owner)| (key, (node, owner)))
-                .collect();
-            let mut next = Vec::with_capacity(items.len());
-            let mut created = Vec::new();
-            for item in &items {
-                let key = key(item);
-                let (node, owner) = old.remove(&key).unwrap_or_else(|| {
-                    let owner = outer.child();
-                    let node = owner.with(|| untrack(|| view(item).view())).0;
-                    created.push(node);
-                    (node, owner)
-                });
-                next.push((key, node, owner));
-            }
-            let order: Vec<NodeId> = next.iter().map(|(_, node, _)| *node).collect();
-            let stayed = |nodes: &[NodeId], other: &[NodeId]| -> Vec<NodeId> {
-                let other: HashSet<NodeId> = other.iter().copied().collect();
-                (nodes.iter().copied())
-                    .filter(|node| other.contains(node))
-                    .collect()
+        host::append(id(parent), marker);
+        self.follow(move |ran| {
+            let numbers = |elements: &[El]| -> Vec<u64> {
+                elements.iter().map(|element| id(*element)).collect()
             };
-            let moved = stayed(&kept_before, &order) != stayed(&order, &kept_before);
-            let appended = order.ends_with(&created);
-            for (node, owner) in old.into_values() {
-                owner.cleanup();
-                drop_node(node);
+            let (order, built) = (numbers(&ran.order), numbers(&ran.built));
+            for gone in ran.gone {
+                drop_node(gone.0);
             }
-            let numbers =
-                |nodes: &[NodeId]| -> Vec<u64> { nodes.iter().map(|node| node.as_u64()).collect() };
-            if moved || !appended {
-                host::insert_before(marker, &numbers(&order));
-            } else if !created.is_empty() {
-                host::insert_before(marker, &numbers(&created));
+            if ran.moved || !order.ends_with(&built) {
+                host::insert_before(marker, &order);
+            } else if !built.is_empty() {
+                host::insert_before(marker, &built);
             }
-            next
         });
-        self
     }
 }
 

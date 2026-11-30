@@ -412,6 +412,15 @@ pub enum Modal {
     MoveTo,
 }
 
+/// A list over everything is what it is: another is another list.
+impl horizon_ui::Keyed for Modal {
+    type Key = Self;
+
+    fn key(&self) -> Self {
+        *self
+    }
+}
+
 /// A view an extension has over the workspace.
 struct Over {
     /// Which of those asked for it is.
@@ -1326,20 +1335,22 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
         })
         .child(arrangement::view(shell))
         .child(moving::carried(shell))
-        .each(
-            // (An extension's view is put in a sheet made around it when it
-            // is asked for: the view is the extension's to remove.)
-            move || {
-                let own = |modal: &Modal| !matches!(modal, Modal::Extension(_));
-                shell
-                    .modal
-                    .get()
-                    .into_iter()
-                    .filter(own)
-                    .collect::<Vec<_>>()
-            },
-            |modal| *modal,
-            move |modal| {
+        .children(
+            Accessor::from(
+                // (An extension's view is put in a sheet made around it when it
+                // is asked for: the view is the extension's to remove.)
+                move || {
+                    let own = |modal: &Modal| !matches!(modal, Modal::Extension(_));
+                    shell
+                        .modal
+                        .get()
+                        .into_iter()
+                        .filter(own)
+                        .collect::<Vec<_>>()
+                },
+            )
+            .el_each(move |item| {
+                let modal = &item.get();
                 let inside = match modal {
                     Modal::Palette => palette::view(shell),
                     Modal::Chooser(placement) => chooser::view(shell, shell.search, *placement),
@@ -1349,7 +1360,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
                     Modal::MoveTo => move_to::view(shell),
                 };
                 over::view(shell, inside)
-            },
+            }),
         );
     over::follow_extensions(shell);
     shell.follow_lent_cursor();

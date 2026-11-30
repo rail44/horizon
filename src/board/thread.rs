@@ -12,14 +12,16 @@ use crate::board::model::{
     task_session_id, unread_count, voice,
 };
 use horizon_board::{Comment, Item, read_position_advances};
-use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
+use horizon_ui::{Accessor, Keyed, memo, untrack};
 use horizon_ui::{
     Callback, Component, El, OneOf, dispatched, each_layout, el, prevent_default, relayout,
     stop_propagation,
 };
 use horizon_ui::{Setter, Stored, effect, on_cleanup, signal};
 use horizon_workspace::SessionId;
+
+use super::activity::task_session_state;
 use keyboard_types::{Key, NamedKey};
 
 use super::{Activity, Job, Sessions, Source, activity_chip, follow, run, tone, write_refusal};
@@ -433,6 +435,38 @@ fn actions(on_command: Callback<ThreadCommand>, closed: bool, has_session: bool)
 /// What the band says of the task under its title: its status, what its
 /// session is doing, how much of it is unread and when it was last
 /// written to. Built again when the task changes.
+/// What the line under the title says of the task: another when any of
+/// what it shows changes, and built again.
+#[derive(Clone, PartialEq)]
+struct Said {
+    item: Item,
+    unread: usize,
+}
+
+impl Keyed for Said {
+    type Key = (
+        String,
+        bool,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        usize,
+    );
+
+    fn key(&self) -> Self::Key {
+        let item = &self.item;
+        let updated = item.comments.last().map(|comment| comment.id.clone());
+        (
+            item.status.clone(),
+            item.is_closed,
+            item.session_id.clone(),
+            item.review_session_id.clone(),
+            updated,
+            self.unread,
+        )
+    }
+}
+
 fn chips(state: BoardThread, item: &Item, unread: usize) -> El {
     let line = el("div").class(styles::CHIPS);
     let status = status_text(item);
@@ -442,7 +476,10 @@ fn chips(state: BoardThread, item: &Item, unread: usize) -> El {
             text: &status,
         });
     }
-    activity_chip(line, item, state.activity);
+    let (bound, activity) = (item.clone(), state.activity);
+    activity_chip(line, move || {
+        activity.with(|states| task_session_state(&bound, states))
+    });
     if unread > 0 {
         line.child(Chip {
             tone: Tone::Accent,
@@ -456,40 +493,66 @@ fn chips(state: BoardThread, item: &Item, unread: usize) -> El {
     line
 }
 
-/// One post. What it shows of its own state (unread, folded) is fixed
-/// when it is built: a post is built again when that changes.
+/// A post as the thread shows it, told apart by its comment.
+#[derive(Clone, PartialEq)]
+struct Post {
+    index: usize,
+    comment: Comment,
+    unread: bool,
+    expanded: bool,
+}
+
+impl Keyed for Post {
+    type Key = String;
+
+    fn key(&self) -> String {
+        self.comment.id.clone()
+    }
+}
+
+/// One post: what it shows follows the post as it is read, folded and
+/// unfolded.
 fn post(
     on_command: Callback<ThreadCommand>,
     current: &OneOf<Option<usize>>,
-    index: usize,
-    comment: &Comment,
-    unread: bool,
-    expanded: bool,
+    post: Accessor<Post>,
 ) -> El {
     let current = current.clone();
-    let spoken = voice(&comment.author);
+    let (id, author, at) = post.with_untracked(|post| {
+        let comment = &post.comment;
+        (comment.id.clone(), comment.author.clone(), comment.at)
+    });
+    let spoken = voice(&author);
     let cells = match spoken {
         Voice::Owner => OWNER_MEASURE_CELLS,
         _ => MEASURE_CELLS,
     };
-    // A long post that has been read is folded to its opening lines.
-    let preview = (!unread)
-        .then(|| fold_preview(&comment.text, cells))
-        .flatten();
-    let foldable = preview.is_some();
-    let fold = preview.filter(|_| !expanded);
-    let shown = fold
-        .as_ref()
-        .map_or(comment.text.as_str(), |fold| fold.head.as_str());
+    // A long post that has been read is foldable to its opening lines.
+    let preview = memo(move |_| {
+        post.with(|post| {
+            (!post.unread)
+                .then(|| fold_preview(&post.comment.text, cells))
+                .flatten()
+        })
+    });
+    let expanded = move || post.with(|post| post.expanded);
+    let fold = move || preview.get().filter(|_| !expanded());
+    let shown = move || {
+        fold().map_or_else(
+            || post.with(|post| post.comment.text.clone()),
+            |fold| fold.head,
+        )
+    };
     // An agent's post is Markdown; a person's, and the system's, is the
     // text as it was written.
     let text = match spoken {
-        Voice::Agent => {
-            el("div")
-                .class(styles::TEXT)
-                .child(render(shown, Headings::AsText, Rc::new(|_| {})))
-        }
-        _ => el("div").class((styles::TEXT, styles::PLAIN)).text(shown),
+        Voice::Agent => el("div").class(styles::TEXT).children(
+            Accessor::from(move || vec![shown()])
+                .el_each(|shown| render(&shown.get(), Headings::AsText, Rc::new(|_| {}))),
+        ),
+        _ => el("div")
+            .class((styles::TEXT, styles::PLAIN))
+            .text_dyn(shown),
     };
     let voice = match spoken {
         Voice::Owner => Some(styles::OWNER),
@@ -499,53 +562,60 @@ fn post(
     let head = el("div").class(styles::HEAD).child(
         el("span")
             .class(styles::AUTHOR)
-            .text(&author_label(&comment.author)),
+            .text(&author_label(&author)),
     );
-    if let Some(at) = comment.at {
+    if let Some(at) = at {
         let age = chrome::relative_time(at, model::now_ms());
         head.child(el("span").class(styles::TIME).text(&age));
     }
     head.child(el("div").class(styles::SPACER));
-    let on_hover = el("div").class(styles::ON_HOVER).child(
-        el("span").text(chrome::REPLY).on("click", move |_| {
+    let collapse = id.clone();
+    let on_hover = el("div")
+        .class(styles::ON_HOVER)
+        .child(el("span").text(chrome::REPLY).on("click", move |_| {
             on_command.run(ThreadCommand::FocusComposer)
-        }),
-    );
-    if foldable && expanded {
-        let id = comment.id.clone();
-        on_hover.child(el("span").text(chrome::COLLAPSE).on("click", move |_| {
-            on_command.run(ThreadCommand::TogglePost(id.clone()));
-        }));
-    }
-    head.child(on_hover);
-    if unread {
-        head.child(Chip {
+        }))
+        .when(
+            move || preview.with(Option::is_some) && expanded(),
+            move || {
+                let id = collapse.clone();
+                el("span").text(chrome::COLLAPSE).on("click", move |_| {
+                    on_command.run(ThreadCommand::TogglePost(id.clone()));
+                })
+            },
+        );
+    head.child(on_hover).when(
+        move || post.with(|post| post.unread),
+        || Chip {
             tone: Tone::Accent,
             text: chrome::UNREAD,
-        });
-    }
-    let element = el("div")
+        },
+    );
+    let index = move || post.with(|post| post.index);
+    el("div")
         .class((styles::POST, voice))
-        .class_dyn(move || current.is(&Some(index)).then_some(styles::CURRENT))
+        .class_dyn(move || current.is(&Some(index())).then_some(styles::CURRENT))
         .child(el("div").class(styles::BAR))
         .child(head)
         .child(text)
         .on("click", move |_| {
-            on_command.run(ThreadCommand::SelectPost(index))
-        });
-    if let Some(fold) = fold {
-        let id = comment.id.clone();
-        element.child(
-            el("div")
-                .class(styles::MORE)
-                .text(&chrome::more_lines(fold.hidden_lines))
-                .on("click", move |_| {
-                    on_command.run(ThreadCommand::TogglePost(id.clone()));
-                    stop_propagation();
-                }),
-        );
-    }
-    element
+            on_command.run(ThreadCommand::SelectPost(untrack(index)))
+        })
+        .when(
+            move || fold().is_some(),
+            move || {
+                let id = id.clone();
+                el("div")
+                    .class(styles::MORE)
+                    .text_dyn(move || {
+                        chrome::more_lines(fold().map_or(0, |fold| fold.hidden_lines))
+                    })
+                    .on("click", move |_| {
+                        on_command.run(ThreadCommand::TogglePost(id.clone()));
+                        stop_propagation();
+                    })
+            },
+        )
 }
 
 impl BoardThread {
@@ -689,15 +759,16 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
         })
     });
     let (kept_actions, kept_again) = (built_actions.clone(), built_actions.clone());
-    let top = el("div").class(styles::TOP).child(title).each(
-        slot(false),
-        |shown| *shown,
-        move |(closed, has_session)| {
-            let built = actions(on_command, *closed, *has_session);
-            kept_actions.set(Some(built));
-            built
-        },
-    );
+    let top =
+        el("div")
+            .class(styles::TOP)
+            .child(title)
+            .children(Accessor::from(slot(false)).el_each(move |item| {
+                let (closed, has_session) = &item.get();
+                let built = actions(on_command, *closed, *has_session);
+                kept_actions.set(Some(built));
+                built
+            }));
     let status_field = el("div").class(styles::STATUS).child(Field {
         input: status.on("keydown", move |event| {
             let DomEventData::KeyDown(key) = &event.data else {
@@ -727,42 +798,31 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
     });
     let line = el("div")
         .class(styles::STATE)
-        .each(
-            move || {
+        .children(
+            Accessor::from(move || {
                 let item = state.item.get();
                 let unread = item.as_ref().map_or(0, |item| {
                     state
                         .positions
                         .with(|positions| unread_count(item, positions))
                 });
-                item.map(|item| (item, unread))
+                item.map(|item| Said { item, unread })
                     .into_iter()
                     .collect::<Vec<_>>()
-            },
-            |(item, unread)| {
-                let updated = item.comments.last().map(|comment| comment.id.clone());
-                (
-                    item.status.clone(),
-                    item.is_closed,
-                    item.session_id.clone(),
-                    item.review_session_id.clone(),
-                    updated,
-                    *unread,
-                )
-            },
-            move |(item, unread)| chips(state, item, *unread),
+            })
+            .el_each(move |said| {
+                let Said { item, unread } = said.get();
+                chips(state, &item, unread)
+            }),
         )
         .child(el("div").class(styles::SPACER))
         .child(status_field)
-        .each(
-            slot(true),
-            |shown| *shown,
-            move |(closed, has_session)| {
-                let built = actions(on_command, *closed, *has_session);
-                kept_again.set(Some(built));
-                built
-            },
-        );
+        .children(Accessor::from(slot(true)).el_each(move |item| {
+            let (closed, has_session) = &item.get();
+            let built = actions(on_command, *closed, *has_session);
+            kept_again.set(Some(built));
+            built
+        }));
     // (As wide as the title is let get before the band stacks, with the
     // gap to the actions: what the stacking is decided by.)
     let floor = el("div").class(styles::FLOOR);
@@ -778,23 +838,23 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
     // it reaches.
     let current = OneOf::new(move || state.cursor.get());
     column
-        .each(
-            move || {
+        .children(
+            Accessor::from(move || {
                 let body = state.item.with(|item| {
                     let body = item.as_ref().map(|item| item.body.clone())?;
                     (!body.trim().is_empty()).then_some(body)
                 });
                 body.into_iter().collect::<Vec<_>>()
-            },
-            |body| body.clone(),
-            |body| {
+            })
+            .el_each(|item| {
+                let body = &item.get();
                 el("div")
                     .class(styles::TEXT)
                     .child(render(body, Headings::AsText, Rc::new(|_| {})))
-            },
+            }),
         )
-        .each(
-            move || {
+        .children(
+            Accessor::from(move || {
                 let Some(item) = state.item.get() else {
                     return Vec::new();
                 };
@@ -803,26 +863,20 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
                     .with(|positions| read_through(&item, positions));
                 let expanded = state.expanded.get();
                 (item.comments.into_iter().enumerate())
-                    .map(|(index, comment)| {
-                        let open = expanded.contains(&comment.id);
-                        (index, comment, index >= read, open)
+                    .map(|(index, comment)| Post {
+                        index,
+                        unread: index >= read,
+                        expanded: expanded.contains(&comment.id),
+                        comment,
                     })
                     .collect::<Vec<_>>()
-            },
-            |(index, comment, unread, expanded)| {
-                (
-                    *index,
-                    comment.id.clone(),
-                    comment.text.clone(),
-                    *unread,
-                    *expanded,
-                )
-            },
-            move |(index, comment, unread, expanded)| {
-                let element = post(on_command, &current, *index, comment, *unread, *expanded);
-                known.borrow_mut().insert(comment.id.clone(), element);
+            })
+            .el_each(move |shown| {
+                let element = post(on_command, &current, shown);
+                let id = shown.with_untracked(Keyed::key);
+                known.borrow_mut().insert(id, element);
                 element
-            },
+            }),
         );
 
     let (rows, set_rows) = signal(COMPOSER_MIN_ROWS);

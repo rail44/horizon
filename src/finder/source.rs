@@ -31,6 +31,16 @@ pub struct Found {
     pub hits: Vec<u32>,
 }
 
+/// A path found is the path, with what was typed of it: another is
+/// another row.
+impl horizon_ui::Keyed for Found {
+    type Key = (String, Vec<u32>);
+
+    fn key(&self) -> Self::Key {
+        (self.path.clone(), self.hits.clone())
+    }
+}
+
 /// The best of what was found, and how many there are.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Results {

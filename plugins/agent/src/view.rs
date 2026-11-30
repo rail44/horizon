@@ -196,6 +196,44 @@ impl Component for AgentView {
 
 /// Builds the view, empty until `shown` is. Only the units near what is
 /// in view are elements.
+/// A task's line, told apart by what it says and the approval it carries:
+/// a line whose approval comes or goes is built again.
+#[derive(Clone, PartialEq)]
+struct TaskLine(Task);
+
+impl horizon_ui::Keyed for TaskLine {
+    type Key = (String, Option<String>);
+
+    fn key(&self) -> Self::Key {
+        let approval = self.0.approval.as_ref().map(|approval| approval.id.clone());
+        (chrome::task_line(&self.0), approval)
+    }
+}
+
+/// A unit where it is in the conversation. A unit kept from the last
+/// update is the allocation it was: one that changed is another, built
+/// again.
+#[derive(Clone)]
+struct Placed {
+    index: usize,
+    unit: Rc<Unit>,
+}
+
+impl horizon_ui::Keyed for Placed {
+    type Key = (usize, usize);
+
+    fn key(&self) -> Self::Key {
+        (self.index, Rc::as_ptr(&self.unit) as usize)
+    }
+}
+
+/// (As it is told apart.)
+impl PartialEq for Placed {
+    fn eq(&self, other: &Self) -> bool {
+        self.index == other.index && Rc::ptr_eq(&self.unit, &other.unit)
+    }
+}
+
 fn build(shown: Shown, ask: Callback<Asked>) -> El {
     // What the view reads of the session: each tells its readers only of
     // a change of its own.
@@ -241,17 +279,20 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
         field: el("textarea"),
     };
 
-    let units = move || (state.units.get().into_iter().enumerate()).collect::<Vec<_>>();
-    // A unit kept from the last update is the allocation it was.
-    let key = |(index, unit): &(usize, Rc<Unit>)| (*index, Rc::as_ptr(unit) as usize);
-    let unit = move |(_, unit): &(usize, Rc<Unit>)| {
+    let units = move || {
+        (state.units.get().into_iter().enumerate())
+            .map(|(index, unit)| Placed { index, unit })
+            .collect::<Vec<_>>()
+    };
+    let unit = move |placed: Accessor<Placed>| {
+        let unit = placed.with_untracked(|placed| placed.unit.clone());
         el("div").class(styles::UNIT).child(match unit.as_ref() {
             Unit::User(message) => el("div").class(styles::USER).text(&message.text),
             Unit::Notice(notice) => notice_line(notice),
             Unit::Turn(turn) => turn_card(turn, state),
         })
     };
-    windowed(state.column, units, key, unit, true, None);
+    windowed(state.column, units, unit, true, None);
     state.column.child(
         el("div")
             .class(styles::FOOTER)
@@ -262,28 +303,20 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
                     None => el("div"),
                 },
             )
-            .each(
-                move || state.tasks.get(),
-                // A line whose approval comes or goes is built again.
-                |task| {
-                    let approval = task.approval.as_ref().map(|approval| approval.id.as_str());
-                    format!(
-                        "{}\u{0}{}",
-                        chrome::task_line(task),
-                        approval.unwrap_or_default()
-                    )
-                },
-                move |task| {
-                    let line = el("div")
-                        .class(styles::TASK)
-                        .child(el("div").text(&chrome::task_line(task)));
-                    // A child's approval, shown here and answered to the
-                    // child (`docs/agent-subagent-design.md` decision 4).
-                    if let Some(approval) = &task.approval {
-                        line.child(approval_block(approval, state));
-                    }
-                    line
-                },
+            .children(
+                Accessor::from(move || state.tasks.get().into_iter().map(TaskLine).collect())
+                    .el_each(move |line| {
+                        let TaskLine(task) = &line.get();
+                        let line = el("div")
+                            .class(styles::TASK)
+                            .child(el("div").text(&chrome::task_line(task)));
+                        // A child's approval, shown here and answered to the
+                        // child (`docs/agent-subagent-design.md` decision 4).
+                        if let Some(approval) = &task.approval {
+                            line.child(approval_block(approval, state));
+                        }
+                        line
+                    }),
             ),
     );
 
@@ -596,16 +629,14 @@ fn receipt_block(receipt: Rc<Receipt>, carries: bool, state: Agent) -> El {
         .filter_map(|(index, call)| Some((index, call.approval.clone()?)))
         .collect();
     if !approvals.is_empty() {
-        block.each(
-            move || {
-                if expanded() {
-                    Vec::new()
-                } else {
-                    approvals.clone()
-                }
-            },
-            |(index, _)| *index,
-            move |(_, approval)| approval_block(approval, state),
+        let count = approvals.len();
+        let shown = move || match expanded() {
+            true => Vec::new(),
+            false => (0..count).collect::<Vec<_>>(),
+        };
+        block.children(
+            Accessor::from(shown)
+                .el_each(move |index| approval_block(&approvals[index.get()].1, state)),
         );
     }
     block.when(expanded, move || {

@@ -19,7 +19,7 @@ mod styles {
 }
 
 /// What a chip, or a status's dot, is drawn in.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Tone {
     #[default]
     Muted,
@@ -28,6 +28,15 @@ pub enum Tone {
     Info,
     Warning,
     Danger,
+}
+
+/// A tone is what it is: another is another chip.
+impl horizon_ui::Keyed for Tone {
+    type Key = Self;
+
+    fn key(&self) -> Self {
+        *self
+    }
 }
 
 /// A chip saying `text`, in `tone`. With no text, its words are whoever

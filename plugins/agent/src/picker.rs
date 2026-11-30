@@ -47,14 +47,23 @@ fn holds(text: &str, query: &str) -> bool {
 }
 
 /// One row: what is picked, its name, and what is said beside it.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Row {
     pick: Pick,
     name: String,
     about: String,
 }
 
-#[derive(Clone)]
+/// A row is told apart by what it says.
+impl horizon_ui::Keyed for Row {
+    type Key = (String, String);
+
+    fn key(&self) -> Self::Key {
+        (self.name.clone(), self.about.clone())
+    }
+}
+
+#[derive(Clone, PartialEq)]
 enum Pick {
     Effort,
     Provider(usize),
@@ -200,18 +209,18 @@ pub fn open(at_effort: bool) {
             let pick = pick.clone();
             el("div")
                 .class(styles::ROWS)
-                .each(
-                    move || listed().into_iter().enumerate().collect::<Vec<_>>(),
-                    |(index, row): &(usize, Row)| format!("{}-{index}-{}", row.name, row.about),
-                    move |(index, row): &(usize, Row)| {
-                        let (index, pick) = (*index, pick.clone());
-                        list_row()
-                            .class(styles::ROW)
-                            .class_dyn(move || (chosen.get() == index).then_some(ROW_SELECTED))
-                            .child(el("span").class(styles::NAME).text(&row.name))
-                            .child(el("span").class(styles::ABOUT).text(&row.about))
-                            .on("click", move |_| pick(index))
-                    },
+                .children(
+                    Accessor::from(move || listed().into_iter().enumerate().collect::<Vec<_>>())
+                        .el_each(move |item| {
+                            let (index, row) = &item.get();
+                            let (index, pick) = (*index, pick.clone());
+                            list_row()
+                                .class(styles::ROW)
+                                .class_dyn(move || (chosen.get() == index).then_some(ROW_SELECTED))
+                                .child(el("span").class(styles::NAME).text(&row.name))
+                                .child(el("span").class(styles::ABOUT).text(&row.about))
+                                .on("click", move |_| pick(index))
+                        }),
                 )
                 .when(
                     move || empty().is_empty(),

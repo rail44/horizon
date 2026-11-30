@@ -186,33 +186,36 @@ fn build(
         .when(
             move || state.read.with(|read| !read.fields.is_empty()),
             move || {
-                el("div").class(styles::CHIPS).each(
-                    move || state.read.with(|read| read.fields.clone()),
-                    |field| field.clone(),
-                    |(key, value)| {
-                        Chip {
-                            tone: Tone::Muted,
-                            text: &format!("{key} {value}"),
-                        }
-                        .view()
-                    },
+                el("div").class(styles::CHIPS).children(
+                    Accessor::from(move || state.read.with(|read| read.fields.clone())).el_each(
+                        |item| {
+                            let (key, value) = &item.get();
+                            Chip {
+                                tone: Tone::Muted,
+                                text: &format!("{key} {value}"),
+                            }
+                            .view()
+                        },
+                    ),
                 )
             },
         );
 
     let link_state = state;
-    let scroll = el("div").class(styles::SCROLL).each(
-        // The whole body again when the text changes: Markdown has no
-        // parts that stay the same from one text to the next.
-        move || vec![state.read.with(|read| read.body.clone())],
-        |body| body.clone(),
-        move |body| {
+    let scroll = el("div").class(styles::SCROLL).children(
+        Accessor::from(
+            // The whole body again when the text changes: Markdown has no
+            // parts that stay the same from one text to the next.
+            move || vec![state.read.with(|read| read.body.clone())],
+        )
+        .el_each(move |item| {
+            let body = &item.get();
             render(
                 body,
                 Headings::Scaled,
                 Rc::new(move |target: &str| link_state.follow_link(target, open_url)),
             )
-        },
+        }),
     );
     // A new file starts at its top, with no notice of the one before, and
     // is the one watched from then on. (The watch is what the effect

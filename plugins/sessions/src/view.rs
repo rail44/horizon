@@ -191,6 +191,15 @@ struct Asked {
     derived: Option<usize>,
 }
 
+/// A question is what it asks: another is another dialog.
+impl horizon_ui::Keyed for Asked {
+    type Key = Self;
+
+    fn key(&self) -> Self {
+        self.clone()
+    }
+}
+
 impl Asked {
     /// The dialog that asks it: `answered` hears whether the session is
     /// to end, once it is answered.
@@ -286,39 +295,16 @@ fn tone(session: &Session) -> Class {
     }
 }
 
-/// A session's row. It is made once for a session and follows what the
-/// session comes to be. A click goes to the session; its menu, on its `⋯`
+/// A session's row (`this`). It is made once for a session and follows
+/// what the session comes to be. A click goes to the session; its menu, on its `⋯`
 /// or a right-click, does the rest to it. `within` is the list's scrolled
 /// element, which the menu stays inside.
-fn row(
-    state: State,
-    order: Accessor<Vec<Row>>,
-    id: String,
-    rows: &Rows,
-    run: Run,
-    within: El,
-) -> El {
-    let named = id.clone();
-    let this = memo(move |_| {
-        order.with(|order| order.iter().find(|row| row.session.id == named).cloned())
-    });
-    let said = move |say: fn(&Session) -> String| {
-        move || {
-            this.with(|row| {
-                row.as_ref()
-                    .map(|row| say(&row.session))
-                    .unwrap_or_default()
-            })
-        }
-    };
+fn row(state: State, this: Accessor<Row>, rows: &Rows, run: Run, within: El) -> El {
+    let id = this.with_untracked(|row| row.session.id.clone());
+    let said = move |say: fn(&Session) -> String| move || this.with(|row| say(&row.session));
     let chosen = id.clone();
     let is_chosen = move || state.chosen.get().as_deref() == Some(chosen.as_str());
-    let detail = move || {
-        this.with(|row| {
-            let activity = row.as_ref()?.session.activity.as_ref()?;
-            activity.detail.clone()
-        })
-    };
+    let detail = move || this.with(|row| row.session.activity.as_ref()?.detail.clone());
     let picked = id.clone();
     // The menu opens on the chosen session.
     let (open, set_open) = signal(false);
@@ -337,9 +323,10 @@ fn row(
         state.derived_from(&derived) > 0
     };
     let by_menu = run.clone();
-    let menu = move |has_derived: &bool| {
+    let menu = move |has_derived: Accessor<bool>| {
+        let has_derived = has_derived.get();
         let acts: Vec<Act> = (ON_A_ROW.into_iter())
-            .filter(|act| *act != Act::TerminateDerived || *has_derived)
+            .filter(|act| *act != Act::TerminateDerived || has_derived)
             .collect();
         let items = (acts.iter())
             .map(|act| MenuItem {
@@ -363,48 +350,36 @@ fn row(
     // the place of its kind's; under it its kind, the state's word and its
     // words. At the row's end its menu, and since when under it. A session
     // no pane shows has its title muted.
-    let tone_of = move || {
-        this.with(|row| {
-            let session = &row.as_ref()?.session;
-            list::chip(session).map(|_| tone(session))
-        })
-    };
-    let word = move || this.with(|row| list::chip(&row.as_ref()?.session).map(str::to_string));
-    let terminal = move || {
-        this.with(|row| {
-            row.as_ref()
-                .is_some_and(|row| row.session.kind == "terminal")
-        })
-    };
-    let lead = el("span").class(styles::LEAD).class_dyn(tone_of).each(
-        move || vec![(word(), terminal())],
-        |(word, terminal)| (word.clone(), *terminal),
-        |(word, terminal)| match (word.as_deref(), terminal) {
-            (Some("working"), _) => Icon::CircleNotch.view().class(styles::TURNING),
-            (Some("failed"), _) => Icon::XCircle.view(),
-            (Some("unseen"), _) => Icon::Circle.view(),
-            (Some(_), _) => Icon::Warning.view(),
-            (None, true) => Icon::TerminalWindow.view(),
-            (None, false) => Icon::Robot.view(),
-        },
+    let tone_of = move || this.with(|row| list::chip(&row.session).map(|_| tone(&row.session)));
+    let word = move || this.with(|row| list::chip(&row.session).map(str::to_string));
+    let terminal = move || this.with(|row| row.session.kind == "terminal");
+    let lead = el("span").class(styles::LEAD).class_dyn(tone_of).children(
+        Accessor::from(move || vec![(word(), terminal())]).el_each(|item| {
+            let (word, terminal) = &item.get();
+            match (word.as_deref(), terminal) {
+                (Some("working"), _) => Icon::CircleNotch.view().class(styles::TURNING),
+                (Some("failed"), _) => Icon::XCircle.view(),
+                (Some("unseen"), _) => Icon::Circle.view(),
+                (Some(_), _) => Icon::Warning.view(),
+                (None, true) => Icon::TerminalWindow.view(),
+                (None, false) => Icon::Robot.view(),
+            }
+        }),
     );
     let title = el("span")
         .class(styles::TITLE)
-        .class_dyn(move || {
-            (this.with(|row| row.as_ref().is_some_and(|row| !row.session.attached)))
-                .then_some(styles::AWAY)
-        })
+        .class_dyn(move || (this.with(|row| !row.session.attached)).then_some(styles::AWAY))
         .text_dyn(said(|session| session.title.clone()));
     let time = el("span").class(styles::TIME).text_dyn(move || {
         let now = state.now.get();
         this.with(|row| {
-            let activity = row.as_ref()?.session.activity.as_ref()?;
+            let activity = row.session.activity.as_ref()?;
             Some(list::ago(activity.since_ms, now))
         })
         .unwrap_or_default()
     });
     let said_under = move || {
-        let kind = this.with(|row| row.as_ref().map(|row| list::kind(&row.session).to_string()));
+        let kind = this.with(|row| Some(list::kind(&row.session).to_string()));
         let parts: Vec<String> = [kind, word(), detail()].into_iter().flatten().collect();
         parts.join(" · ")
     };
@@ -426,7 +401,7 @@ fn row(
             el("div")
                 .class(styles::LABEL)
                 .style_dyn("margin-left", move || {
-                    let depth = this.with(|row| row.as_ref().map_or(0, |row| row.depth));
+                    let depth = this.with(|row| row.depth);
                     format!("{}px", 8 + depth * 16)
                 })
                 .child(first)
@@ -435,11 +410,11 @@ fn row(
         .child(
             el("div")
                 .class(styles::SIDE)
-                .child(el("div").class(styles::ACTIONS).each(
-                    move || vec![has_derived()],
-                    |has| *has,
-                    menu,
-                ))
+                .child(
+                    el("div")
+                        .class(styles::ACTIONS)
+                        .children(Accessor::from(move || vec![has_derived()]).el_each(menu)),
+                )
                 .child(time),
         )
         .on("click", move |_| {
@@ -628,36 +603,23 @@ fn list(shown: Shown) -> El {
     let made = elements.clone();
     let by_rows = run.clone();
     let scrolled = el("div").class(styles::ROWS);
-    let list = scrolled.each(
-        move || groups.get(),
-        |group: &Group| group.root.clone(),
-        move |group: &Group| {
-            let (root, made, run) = (group.root.clone(), made.clone(), by_rows.clone());
-            let (named, counted) = (root.clone(), root.clone());
-            let of = move |root: &str| {
-                groups.with(|groups| groups.iter().find(|group| group.root == root).cloned())
-            };
-            el("div")
-                .child(
-                    el("div")
-                        .class(styles::BAND)
-                        .child(el("span").text_dyn(move || {
-                            of(&named).map(|group| group.name).unwrap_or_default()
-                        }))
-                        .child(el("span").text_dyn(move || {
-                            of(&counted).map_or(0, |group| group.rows.len()).to_string()
-                        })),
-                )
-                .each(
-                    move || of(&root).map(|group| group.rows).unwrap_or_default(),
-                    |row: &Row| row.session.id.clone(),
-                    move |row: &Row| {
-                        let id = row.session.id.clone();
-                        self::row(state, order, id, &made, run.clone(), scrolled)
-                    },
-                )
-        },
-    );
+    let list = scrolled.children(groups.el_each(move |group: Accessor<Group>| {
+        let (made, run) = (made.clone(), by_rows.clone());
+        el("div")
+            .child(
+                el("div")
+                    .class(styles::BAND)
+                    .child(el("span").text_dyn(move || group.with(|group| group.name.clone())))
+                    .child(
+                        el("span")
+                            .text_dyn(move || group.with(|group| group.rows.len()).to_string()),
+                    ),
+            )
+            .children(
+                Accessor::from(move || group.with(|group| group.rows.clone()))
+                    .el_each(move |row| self::row(state, row, &made, run.clone(), scrolled)),
+            )
+    }));
     let list = list.when(
         move || groups.with(Vec::is_empty),
         move || {
@@ -775,7 +737,8 @@ fn list(shown: Shown) -> El {
             .filter(|_| !over_the_workspace)
             .collect::<Vec<_>>()
     };
-    let over_the_list = move |asked: &Asked| {
+    let over_the_list = move |asked: Accessor<Asked>| {
+        let asked = asked.get();
         let dialog = asked.dialog(move |end| {
             answer(end);
             root.focus();
@@ -798,7 +761,7 @@ fn list(shown: Shown) -> El {
             field,
         )
         .child(list)
-        .each(asking_over_the_list, Clone::clone, over_the_list);
+        .children(Accessor::from(asking_over_the_list).el_each(over_the_list));
 
     // The list's keys, in the order they are wanted.
     let mut keys = vec![

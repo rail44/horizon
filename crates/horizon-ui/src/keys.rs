@@ -90,6 +90,15 @@ pub struct Kept {
     pub typed: bool,
 }
 
+/// A key kept is what it is: another is another hint.
+impl crate::Keyed for Kept {
+    type Key = Self;
+
+    fn key(&self) -> Self {
+        self.clone()
+    }
+}
+
 /// What a bar says of the keys of the elements the focus is in, kept as
 /// they keep them (`focused`, from the one with the focus outwards: each
 /// one's [`ATTRIBUTE`], and whether it takes every key), where the focus

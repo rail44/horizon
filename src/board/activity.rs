@@ -30,6 +30,15 @@ pub enum BoardSessionActivity {
     Terminated,
 }
 
+/// An activity is what it is: another is another chip.
+impl horizon_ui::Keyed for BoardSessionActivity {
+    type Key = Self;
+
+    fn key(&self) -> Self {
+        *self
+    }
+}
+
 impl BoardSessionActivity {
     /// Which of an item's two bound sessions the row shows when both are
     /// bound: the higher number wins.

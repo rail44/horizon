@@ -30,7 +30,7 @@ pub(super) fn view(shell: Shell) -> El {
         shell.model.track();
         (matching(shell, query).into_iter())
             .map(|entry| Row {
-                key: format!("{} {}", entry.name, entry.enabled),
+                key: entry.name.to_string(),
                 class: match (entry.enabled, entry.destructive) {
                     (false, _) => (styles::COMMAND, Some(styles::DISABLED)),
                     (true, true) => (styles::COMMAND, Some(styles::DESTRUCTIVE)),

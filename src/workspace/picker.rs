@@ -8,7 +8,7 @@ use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::keys::Key;
 use horizon_ui::{Class, El, el};
-use horizon_ui::{Setter, memo, signal};
+use horizon_ui::{Keyed, Setter, memo, signal, untrack};
 
 use super::styles;
 use horizon_components::{Field, Prompt, ROW_SELECTED, list_row};
@@ -47,13 +47,29 @@ impl Search {
 /// One row: its parts as text, each under a class of its own.
 #[derive(Clone, PartialEq)]
 pub(super) struct Row {
-    /// What tells the row from the others, and from itself changed.
+    /// What tells the row from the others: a row with the same key is
+    /// that row, changed or not.
     pub(super) key: String,
     /// What kind of row it is, and what state it is in.
     pub(super) class: (Class, Option<Class>),
     pub(super) parts: Vec<(Class, String)>,
     /// How far in the row starts, in CSS pixels.
     pub(super) indent: f32,
+}
+
+/// A row where it is among the rows.
+#[derive(Clone, PartialEq)]
+struct Listed {
+    index: usize,
+    row: Row,
+}
+
+impl Keyed for Listed {
+    type Key = String;
+
+    fn key(&self) -> String {
+        self.row.key.clone()
+    }
 }
 
 /// Builds the list: `rows` gives the rows for what is typed, and `picked`
@@ -86,24 +102,31 @@ fn list(
         .focus();
     let rows = memo(move |_| rows(&search.query.get()));
     let clicked = picked.clone();
-    let items = el("div").class(styles::ITEMS).each(
-        move || rows.get().into_iter().enumerate().collect::<Vec<_>>(),
-        |(index, row)| (*index, row.key.clone()),
-        move |(index, row)| {
-            let (index, class, clicked) = (*index, row.class, clicked.clone());
-            let item = list_row()
-                .class((styles::ITEM, class))
-                .class_dyn(move || (search.chosen.get() == index).then_some(ROW_SELECTED))
-                .attr(
-                    "style",
-                    &format!("padding-left: calc({}px - var(--line))", 12. + row.indent),
-                )
-                .on("click", move |_| clicked(index));
-            item.children(
-                (row.parts.iter()).map(|(class, text)| el("div").class(*class).text(text)),
-            )
-        },
-    );
+    let listed = Accessor::from(move || {
+        (rows.get().into_iter().enumerate())
+            .map(|(index, row)| Listed { index, row })
+            .collect::<Vec<_>>()
+    });
+    let items = el("div")
+        .class(styles::ITEMS)
+        .children(listed.el_each(move |listed| {
+            let clicked = clicked.clone();
+            let index = move || listed.with(|listed| listed.index);
+            let parts = Accessor::from(move || listed.with(|listed| listed.row.parts.clone()));
+            list_row()
+                .class(styles::ITEM)
+                .class_dyn(move || listed.with(|listed| listed.row.class))
+                .class_dyn(move || (search.chosen.get() == index()).then_some(ROW_SELECTED))
+                .attr_dyn("style", move || {
+                    let indent = listed.with(|listed| listed.row.indent);
+                    format!("padding-left: calc({}px - var(--line))", 12. + indent)
+                })
+                .on("click", move |_| clicked(untrack(index)))
+                .children(parts.el_each(|part| {
+                    let (class, text) = part.get();
+                    el("div").class(class).text(&text)
+                }))
+        }));
     // The choice, among the rows there are now.
     let chosen = move || {
         let count = rows.with_untracked(Vec::len);

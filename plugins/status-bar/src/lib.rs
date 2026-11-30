@@ -14,7 +14,7 @@
 use horizon_ui::guest::bindings::horizon::ui::keys as host;
 use horizon_ui::keys::{Kept, said};
 use horizon_ui::signal;
-use horizon_ui::{El, each_layout, el};
+use horizon_ui::{Accessor, El, each_layout, el};
 
 mod styles {
     horizon_ui::css_module! {"
@@ -58,14 +58,15 @@ fn bar() -> El {
             set_shown.set(now);
         }
     });
-    el("div").class(styles::STATUS_BAR).each(
-        move || shown.get().into_iter().enumerate().collect::<Vec<_>>(),
-        |(index, kept)| (*index, kept.clone()),
-        |(_, kept)| {
-            el("span")
-                .class(styles::STATUS_HINT)
-                .child(el("span").class(styles::STATUS_KEYS).text(&kept.spelled))
-                .child(el("span").text(&kept.label))
-        },
+    el("div").class(styles::STATUS_BAR).children(
+        Accessor::from(move || shown.get().into_iter().enumerate().collect::<Vec<_>>()).el_each(
+            |item| {
+                let (_, kept) = &item.get();
+                el("span")
+                    .class(styles::STATUS_HINT)
+                    .child(el("span").class(styles::STATUS_KEYS).text(&kept.spelled))
+                    .child(el("span").text(&kept.label))
+            },
+        ),
     )
 }

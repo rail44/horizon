@@ -22,10 +22,11 @@ use blitz_dom::{BaseDocument, NodeId, ScrollBehavior};
 use reactive_graph::signal::signal;
 use reactive_graph::traits::{Get, GetUntracked, Set};
 
-use crate::Callback;
 use crate::el::{El, el};
 use crate::frame::relayout;
+use crate::list::Keyed;
 use crate::page::each_layout_raw;
+use crate::{Accessor, Callback};
 
 /// How far past the box's edges items are kept built, so a scroll does not
 /// wait on them.
@@ -81,16 +82,14 @@ impl<K: Eq + Hash + Clone> State<K> {
 /// to the end takes it up again.
 ///
 /// `on_built` is told the range of items built whenever that changes.
-pub fn windowed<T, K>(
+pub fn windowed<T>(
     scroller: El,
     items: impl Fn() -> Vec<T> + 'static,
-    key: impl Fn(&T) -> K + Clone + 'static,
-    view: impl Fn(&T) -> El + 'static,
+    view: impl Fn(Accessor<T>) -> El + 'static,
     follow_tail: bool,
     on_built: Option<Callback<(usize, usize)>>,
 ) where
-    T: Clone + 'static,
-    K: Eq + Hash + Clone + 'static,
+    T: Keyed + PartialEq + Clone + 'static,
 {
     // The range of items built: the list is built again as it changes.
     let (built, set_built) = signal((0usize, 0usize));
@@ -100,7 +99,7 @@ pub fn windowed<T, K>(
             on_built.run(range);
         }
     };
-    let state = Rc::new(RefCell::new(State::<K> {
+    let state = Rc::new(RefCell::new(State::<T::Key> {
         order: Vec::new(),
         range: (0, 0),
         nodes: HashMap::new(),
@@ -116,43 +115,41 @@ pub fn windowed<T, K>(
     let above = el("div");
     let below = el("div");
     scroller.child(above);
-    let (shared, key_of, key_built) = (state.clone(), key.clone(), key.clone());
+    let shared = state.clone();
     let recorded = state.clone();
-    scroller.each(
-        move || {
-            built.get();
-            let all = items();
-            let mut state = shared.borrow_mut();
-            let count = all.len();
-            let grown = count > state.order.len();
-            let first = state.order.is_empty();
-            state.order = all.iter().map(&key_of).collect();
-            let (mut start, mut end) = state.range;
-            if first {
-                (start, end) = match state.following {
-                    true => (count.saturating_sub(FIRST_RANGE), count),
-                    false => (0, count.min(FIRST_RANGE)),
-                };
-            }
-            // What is added at the end of a list being followed is in
-            // view at once, not a layout later.
-            if state.following && grown {
-                end = count;
-            }
-            (start, end) = (start.min(count), end.min(count));
-            state.range = (start, end);
-            // Only the built items' elements are known.
-            let kept: Vec<K> = state.order[start..end].to_vec();
-            state.nodes.retain(|key, _| kept.contains(key));
-            all[start..end].to_vec()
-        },
-        key,
-        move |item| {
-            let element = view(item);
-            (recorded.borrow_mut().nodes).insert(key_built(item), element.0);
-            element
-        },
-    );
+    let items = Accessor::from(move || {
+        built.get();
+        let all = items();
+        let mut state = shared.borrow_mut();
+        let count = all.len();
+        let grown = count > state.order.len();
+        let first = state.order.is_empty();
+        state.order = all.iter().map(Keyed::key).collect();
+        let (mut start, mut end) = state.range;
+        if first {
+            (start, end) = match state.following {
+                true => (count.saturating_sub(FIRST_RANGE), count),
+                false => (0, count.min(FIRST_RANGE)),
+            };
+        }
+        // What is added at the end of a list being followed is in
+        // view at once, not a layout later.
+        if state.following && grown {
+            end = count;
+        }
+        (start, end) = (start.min(count), end.min(count));
+        state.range = (start, end);
+        // Only the built items' elements are known.
+        let kept: Vec<T::Key> = state.order[start..end].to_vec();
+        state.nodes.retain(|key, _| kept.contains(key));
+        all[start..end].to_vec()
+    });
+    scroller.children(items.el_each(move |item: Accessor<T>| {
+        let key = item.with_untracked(Keyed::key);
+        let element = view(item);
+        (recorded.borrow_mut().nodes).insert(key, element.0);
+        element
+    }));
     scroller.child(below);
 
     each_layout_raw(move |document| {

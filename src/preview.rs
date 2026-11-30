@@ -61,6 +61,15 @@ pub struct Target {
     pub directory: PathBuf,
 }
 
+/// A target is what it is: another is another preview.
+impl horizon_ui::Keyed for Target {
+    type Key = Self;
+
+    fn key(&self) -> Self {
+        self.clone()
+    }
+}
+
 /// What a target's path was read as.
 type Built = Arc<Extension>;
 
@@ -192,8 +201,8 @@ pub fn view(
             })
         })
         // What was read last stays until the next is ready.
-        .each(
-            move || {
+        .children(
+            Accessor::from(move || {
                 (state.read)
                     .with(|read| {
                         read.as_ref()
@@ -201,9 +210,9 @@ pub fn view(
                     })
                     .into_iter()
                     .collect::<Vec<_>>()
-            },
-            Clone::clone,
-            move |(target, _)| {
+            })
+            .el_each(move |item| {
+                let (target, _) = &item.get();
                 let built = (state.read)
                     .with_untracked(|read| read.as_ref().map(|(_, _, built)| built.clone()));
                 let shown = shown(
@@ -214,7 +223,7 @@ pub fn view(
                 );
                 arrived.set(Some(shown));
                 shown
-            },
+            }),
         );
     // The file is watched: a build that replaces it is shown.
     let changed = watch::Changed::default();

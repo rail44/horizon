@@ -14,6 +14,15 @@ pub struct Row {
     pub depth: usize,
 }
 
+/// A row is its session's, whatever the session comes to be.
+impl horizon_ui::Keyed for Row {
+    type Key = String;
+
+    fn key(&self) -> String {
+        self.session.id.clone()
+    }
+}
+
 /// A project's sessions.
 #[derive(Clone, PartialEq)]
 pub struct Group {
@@ -21,6 +30,14 @@ pub struct Group {
     pub root: String,
     pub name: String,
     pub rows: Vec<Row>,
+}
+
+impl horizon_ui::Keyed for Group {
+    type Key = String;
+
+    fn key(&self) -> String {
+        self.root.clone()
+    }
 }
 
 /// How soon a session is to be looked at: what waits on its owner first,

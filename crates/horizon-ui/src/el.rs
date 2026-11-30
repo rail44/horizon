@@ -1,18 +1,16 @@
 //! Building and changing elements.
 
-use std::collections::{HashMap, HashSet};
-use std::hash::Hash;
 use std::rc::Rc;
 
 use blitz_dom::{BaseDocument, LocalName, NodeId, QualName, RestyleHint, ns};
 use blitz_traits::events::{DomEvent, DomEventData};
 use reactive_graph::effect::Effect;
-use reactive_graph::graph::untrack;
-use reactive_graph::owner::Owner;
 
 use crate::class::Classes;
 use crate::component::Component;
 use crate::input_method::InputPurpose;
+use crate::list::{Children, Each, Keyed};
+use crate::reactive::Accessor;
 use crate::shared::{Focus, drop_node, name, shared, with_document, write};
 
 /// An element being built: a node of the document already.
@@ -173,12 +171,10 @@ impl El {
         self
     }
 
-    /// Puts each component's element at the end of this one's, in order:
-    /// a list that is built once. (One that changes is [`El::each`].)
-    pub fn children<C: Component>(self, children: impl IntoIterator<Item = C>) -> Self {
-        for child in children {
-            self.child(child);
-        }
+    /// Puts children at the end of this element's, in order: components
+    /// built once, or children that follow a list ([`Accessor::el_each`](crate::Accessor::el_each)).
+    pub fn children(self, children: impl Children) -> Self {
+        children.put(self);
         self
     }
 
@@ -334,16 +330,13 @@ impl El {
 
     /// A child that is there while `shown` says so, built by `view` each
     /// time it appears.
-    pub fn when<C: Component>(
+    pub fn when<C: Component + 'static>(
         self,
         shown: impl Fn() -> bool + 'static,
         view: impl Fn() -> C + 'static,
     ) -> Self {
-        self.each(
-            move || if shown() { vec![()] } else { Vec::new() },
-            |_| (),
-            move |_| view().view(),
-        )
+        let shown = Accessor::from(move || if shown() { vec![()] } else { Vec::new() });
+        self.children(shown.el_each(move |_| view()))
     }
 
     /// Moves keyboard focus here, so that keys reach this element's
@@ -374,83 +367,46 @@ impl El {
         }));
         self
     }
+}
 
-    /// Children that follow a list: one per item of `items`, told apart by
-    /// `key`. An item whose key stays keeps its node; `view` runs once for
-    /// each key that is new.
-    pub fn each<T, K, C>(
-        self,
-        items: impl Fn() -> Vec<T> + 'static,
-        key: impl Fn(&T) -> K + 'static,
-        view: impl Fn(&T) -> C + 'static,
-    ) -> Self
-    where
-        T: 'static,
-        K: Eq + Hash + Clone + 'static,
-        C: Component,
-    {
-        // The list's place among its parent's children: its nodes go just
-        // before this marker, whatever else the parent holds.
+/// A list's rows, put just before a marker of the list's place among its
+/// parent's children, whatever else the parent holds.
+impl<T, C> Children for Each<T, C>
+where
+    T: Keyed + PartialEq + Clone + 'static,
+    C: Component + 'static,
+{
+    fn put(self, parent: El) {
         let marker = with_document(|document| {
             let mut mutator = document.mutate();
             let marker = mutator.create_comment_node("each");
-            mutator.append_children(self.0, &[marker]);
+            mutator.append_children(parent.0, &[marker]);
             marker
         });
-        let outer = Owner::current().expect("an owner");
-        Effect::new(move |previous: Option<Vec<(K, NodeId, Owner)>>| {
-            let items = items();
-            let previous = previous.unwrap_or_default();
-            let kept_before: Vec<NodeId> = previous.iter().map(|(_, node, _)| *node).collect();
-            let mut old: HashMap<K, (NodeId, Owner)> = (previous.into_iter())
-                .map(|(key, node, owner)| (key, (node, owner)))
-                .collect();
-            let mut next = Vec::with_capacity(items.len());
-            let mut created = Vec::new();
-            for item in &items {
-                let key = key(item);
-                let (node, owner) = old.remove(&key).unwrap_or_else(|| {
-                    // The row's own effects belong to the row, and what
-                    // `view` reads is not what the list depends on.
-                    let owner = outer.child();
-                    let node = owner.with(|| untrack(|| view(item).view())).0;
-                    created.push(node);
-                    (node, owner)
-                });
-                next.push((key, node, owner));
-            }
-            let order: Vec<NodeId> = next.iter().map(|(_, node, _)| *node).collect();
-            // The nodes that stay, in the order they were in and are in now.
-            let stayed = |nodes: &[NodeId], other: &[NodeId]| -> Vec<NodeId> {
-                let other: HashSet<NodeId> = other.iter().copied().collect();
-                (nodes.iter().copied())
-                    .filter(|node| other.contains(node))
-                    .collect()
-            };
-            let moved = stayed(&kept_before, &order) != stayed(&order, &kept_before);
-            let appended = order.ends_with(&created);
+        self.follow(move |ran| {
+            let ids =
+                |elements: &[El]| elements.iter().map(|element| element.0).collect::<Vec<_>>();
+            let (order, built) = (ids(&ran.order), ids(&ran.built));
+            let appended = order.ends_with(&built);
             with_document(|document| {
-                for (node, owner) in old.into_values() {
-                    owner.cleanup();
-                    drop_node(&shared(), document, node);
+                for gone in ran.gone {
+                    drop_node(&shared(), document, gone.0);
                 }
                 let mut mutator = document.mutate();
-                let put = if moved || !appended {
+                let put = if ran.moved || !appended {
                     // Put in order again, each before the marker.
                     mutator.insert_nodes_before(marker, &order);
                     &order
                 } else {
-                    if !created.is_empty() {
-                        mutator.insert_nodes_before(marker, &created);
+                    if !built.is_empty() {
+                        mutator.insert_nodes_before(marker, &built);
                     }
-                    &created
+                    &built
                 };
                 drop(mutator);
                 put_on_page(document, put);
             });
-            next
         });
-        self
     }
 }
 

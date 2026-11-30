@@ -171,15 +171,17 @@ impl Component for Finder {
                 }
             })
             .focus();
-        let items = el("div").class(styles::ITEMS).each(
-            move || results.with(|results| results.found.iter().cloned().enumerate().collect()),
-            |(index, found): &(usize, Found)| (*index, found.path.clone(), found.hits.clone()),
-            move |(index, found)| {
+        let items = el("div").class(styles::ITEMS).children(
+            Accessor::from(move || {
+                results.with(|results| results.found.iter().cloned().enumerate().collect())
+            })
+            .el_each(move |item| {
+                let (index, found) = &item.get();
                 let index = *index;
                 row(found)
                     .class_dyn(move || (chosen.get() == index).then_some(ROW_SELECTED))
                     .on("click", move |_| take(index))
-            },
+            }),
         );
         // The row chosen with a key is kept in sight.
         let choose = move |index: usize| {

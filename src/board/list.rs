@@ -19,9 +19,10 @@ use horizon_ui::{
     Callback, Component, El, OneOf, dispatched, each_layout, el, prevent_default, relayout,
     stop_propagation,
 };
-use horizon_ui::{Setter, Stored, effect, memo, signal};
+use horizon_ui::{Setter, Stored, effect, memo, signal, untrack};
 use keyboard_types::{Key, NamedKey};
 
+use super::activity::task_session_state;
 use super::follow;
 use super::{Activity, Job, Sessions, Source, activity_chip, run, tone, write_refusal};
 use crate::background::Background;
@@ -148,16 +149,13 @@ pub struct BoardList {
 /// read each one's posts.
 type Read = (Vec<Item>, HashMap<u64, String>);
 
-/// One line of the list: a task's row, or the row the finished tasks are
-/// gathered behind.
-#[derive(Clone)]
-enum Line {
-    Task(Box<Row>, String),
-    Band {
-        count: usize,
-        unread: usize,
-        expanded: bool,
-    },
+/// A task's row is the task's, whatever the row shows of it.
+impl horizon_ui::Keyed for Row {
+    type Key = u64;
+
+    fn key(&self) -> u64 {
+        self.item.id
+    }
 }
 
 /// The tasks whose rows are shown, in order: read `tracked` or not.
@@ -356,27 +354,6 @@ pub(super) fn keyed<C: Clone + 'static>(
         .collect()
 }
 
-/// What a row shows of its task, as text: a row is built again when any
-/// of it changes.
-fn shown(row: &Row, now: u64) -> String {
-    let item = &row.item;
-    let last = item.comments.last().and_then(|comment| comment.at);
-    let age = last.map(|at| chrome::relative_time(at, now));
-    format!(
-        "{} {} {} {:?} {} {} {} {} {} {}",
-        row.depth,
-        item.title,
-        status_text(item),
-        super::tone(item),
-        row.unread,
-        row.subtree_unread,
-        row.has_children,
-        row.collapsed,
-        row.finished,
-        chrome::row_meta(age.as_deref(), item.comments.len()),
-    )
-}
-
 /// Which row each of a list's marks is on. A row asks whether it is the
 /// one, and is told when that changes: a mark that moves is the business
 /// of the row it leaves and the row it reaches, not of every row.
@@ -391,52 +368,88 @@ fn row(
     state: BoardList,
     execute: impl Fn(ListCommand) + Copy + 'static,
     marks: &Marks,
-    row: &Row,
+    row: Accessor<Row>,
 ) -> El {
     let (marked, above, below) = (marks.clone(), marks.clone(), marks.clone());
-    let (id, item) = (row.item.id, &row.item);
-    let now = model::now_ms();
-    let last = item.comments.last().and_then(|comment| comment.at);
-    let age = last.map(|at| chrome::relative_time(at, now));
-    let status = status_text(item);
-    let read = match (row.unread > 0, row.finished) {
-        (true, _) => Some(styles::UNREAD),
-        (false, true) => Some(styles::FINISHED),
-        (false, false) => None,
-    };
-    let disclosure = el("div").class(styles::DISCLOSURE);
-    if row.has_children {
-        disclosure
-            .text(if row.collapsed { "▸" } else { "▾" })
-            // The fold alone: not a press that selects or drags the row.
-            .on("pointerdown", |_| stop_propagation())
-            .on("click", move |_| execute(ListCommand::ToggleExpansion(id)));
-    }
-    let tail = el("div").class(styles::TAIL);
-    // The unread posts folded away under the row, beside its own.
-    if row.subtree_unread > row.unread {
-        let unread = chrome::unread_count(row.subtree_unread);
-        tail.child(Chip {
-            tone: Tone::Accent,
-            text: &unread,
+    let id = row.with_untracked(|row| row.item.id);
+    let has_children = move || row.with(|row| row.has_children);
+    let disclosure = el("div")
+        .class(styles::DISCLOSURE)
+        .text_dyn(move || {
+            row.with(|row| match (row.has_children, row.collapsed) {
+                (false, _) => "",
+                (true, true) => "▸",
+                (true, false) => "▾",
+            })
+            .to_string()
+        })
+        // The fold alone: not a press that selects or drags the row.
+        .on("pointerdown", move |_| {
+            if untrack(has_children) {
+                stop_propagation();
+            }
+        })
+        .on("click", move |_| {
+            if untrack(has_children) {
+                execute(ListCommand::ToggleExpansion(id));
+            }
         });
-    }
-    activity_chip(tail, item, state.activity);
-    let tone = tone(item);
-    tail.child(match row.finished || status.is_empty() {
-        true => el("div").class((styles::STATUS_DOT, dot(tone))),
-        false => Chip {
-            tone,
-            text: &status,
-        }
-        .view(),
+    // The unread posts folded away under the row, beside its own.
+    let folded_unread =
+        move || row.with(|row| (row.subtree_unread > row.unread).then_some(row.subtree_unread));
+    let tail = el("div").class(styles::TAIL).children(
+        Accessor::from(move || folded_unread().into_iter().collect::<Vec<_>>()).el_each(|count| {
+            Chip {
+                tone: Tone::Accent,
+                text: &chrome::unread_count(count.get()),
+            }
+            .view()
+        }),
+    );
+    let activity = state.activity;
+    activity_chip(tail, move || {
+        row.with(|row| activity.with(|states| task_session_state(&row.item, states)))
     });
-    let gutter = el("div").class(styles::GUTTER);
-    if row.subtree_unread > 0 {
-        gutter.child(el("div").class(styles::UNREAD_DOT));
-    }
+    // The status: a dot for a finished task or one with none, a chip
+    // saying it otherwise.
+    let status = move || {
+        row.with(|row| {
+            let status = status_text(&row.item);
+            (row.finished || status.is_empty(), status, tone(&row.item))
+        })
+    };
+    tail.children(Accessor::from(move || vec![status()]).el_each(|status| {
+        let (dot_only, status, tone) = status.get();
+        match dot_only {
+            true => el("div").class((styles::STATUS_DOT, dot(tone))),
+            false => Chip {
+                tone,
+                text: &status,
+            }
+            .view(),
+        }
+    }));
+    let gutter = el("div").class(styles::GUTTER).when(
+        move || row.with(|row| row.subtree_unread > 0),
+        || el("div").class(styles::UNREAD_DOT),
+    );
+    let meta = move || {
+        row.with(|row| {
+            let item = &row.item;
+            let last = item.comments.last().and_then(|comment| comment.at);
+            let age = last.map(|at| chrome::relative_time(at, model::now_ms()));
+            chrome::row_meta(age.as_deref(), item.comments.len())
+        })
+    };
     list_row()
-        .class((styles::ROW, read))
+        .class(styles::ROW)
+        .class_dyn(move || {
+            row.with(|row| match (row.unread > 0, row.finished) {
+                (true, _) => Some(styles::UNREAD),
+                (false, true) => Some(styles::FINISHED),
+                (false, false) => None,
+            })
+        })
         .class_dyn(move || {
             (
                 (marked.selected.is(&Some(id))).then_some(ROW_SELECTED),
@@ -444,20 +457,20 @@ fn row(
             )
         })
         .child(gutter)
-        .child(el("div").attr(
-            "style",
-            &format!("flex: none; width: calc(var(--u16) * {})", row.depth),
-        ))
+        .child(el("div").attr_dyn("style", move || {
+            let depth = row.with(|row| row.depth);
+            format!("flex: none; width: calc(var(--u16) * {depth})")
+        }))
         .child(disclosure)
         .child(
             el("div")
                 .class(styles::LABEL)
-                .child(el("div").class(styles::TITLE).text(&item.title))
                 .child(
                     el("div")
-                        .class(styles::META)
-                        .text(&chrome::row_meta(age.as_deref(), item.comments.len())),
-                ),
+                        .class(styles::TITLE)
+                        .text_dyn(move || row.with(|row| row.item.title.clone())),
+                )
+                .child(el("div").class(styles::META).text_dyn(meta)),
         )
         .child(tail)
         .when(
@@ -577,76 +590,66 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
         carried: OneOf::new(move || carried.get()),
         indicator: OneOf::new(move || indicator.get()),
     };
-    let known = elements.clone();
-    scroll.each(
-        move || {
-            let (count, unread) = state.rows.with(|rows| finished_summary(rows));
+    // The tasks' rows, those of the finished band after the row they are
+    // gathered behind.
+    let rows_of = move |in_band: bool| {
+        Accessor::from(move || {
             let expanded = state.finished_expanded.get();
-            let now = model::now_ms();
-            let band = Line::Band {
-                count,
-                unread,
-                expanded,
-            };
-            let mut lines = Vec::new();
-            let mut band_placed = false;
             state.rows.with(|rows| {
-                for index in visible_rows(rows, expanded) {
-                    let Some(row) = rows.get(index) else {
-                        continue;
-                    };
-                    if row.in_finished_band && !band_placed {
-                        band_placed = true;
-                        lines.push(band.clone());
-                    }
-                    lines.push(Line::Task(Box::new(row.clone()), shown(row, now)));
+                (visible_rows(rows, expanded).into_iter())
+                    .filter_map(|index| rows.get(index))
+                    .filter(|row| row.in_finished_band == in_band)
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+        })
+    };
+    let (known, known_in_band) = (elements.clone(), elements.clone());
+    let task_row = move |known: Rc<RefCell<HashMap<u64, El>>>, marks: Marks| {
+        move |task: Accessor<Row>| {
+            let id = task.with_untracked(|task| task.item.id);
+            let element = row(state, execute, &marks, task).on("pointerdown", move |event| {
+                if let DomEventData::PointerDown(pointer) = &event.data {
+                    set_pressed.set(Some((id, pointer.page_x(), pointer.page_y())));
                 }
             });
-            if count > 0 && !band_placed {
-                lines.push(band);
-            }
-            lines
-        },
-        |line| match line {
-            Line::Task(row, shown) => format!("task {} {shown}", row.item.id),
-            Line::Band {
-                count,
-                unread,
-                expanded,
-            } => format!("band {count} {unread} {expanded}"),
-        },
-        move |line| match line {
-            Line::Task(task, _) => {
-                let id = task.item.id;
-                let element = row(state, execute, &marks, task).on("pointerdown", move |event| {
-                    if let DomEventData::PointerDown(pointer) = &event.data {
-                        set_pressed.set(Some((id, pointer.page_x(), pointer.page_y())));
-                    }
-                });
-                known.borrow_mut().insert(id, element);
-                element
-            }
-            Line::Band {
-                count,
-                unread,
-                expanded,
-            } => {
-                let band = el("div")
+            known.borrow_mut().insert(id, element);
+            element
+        }
+    };
+    let summary = move || state.rows.with(|rows| finished_summary(rows));
+    scroll
+        .children(rows_of(false).el_each(task_row(known, marks.clone())))
+        .when(
+            move || summary().0 > 0,
+            move || {
+                let unread = move || summary().1;
+                el("div")
                     .class(styles::BAND)
-                    .child(el("span").text(if *expanded { "▾" } else { "▸" }))
-                    .child(el("span").text(&chrome::done_band(*count)))
-                    .on("click", move |_| execute(ListCommand::ToggleFinished));
-                if *unread > 0 {
-                    let unread = chrome::unread_count(*unread);
-                    band.child(Chip {
-                        tone: Tone::Accent,
-                        text: &unread,
-                    });
-                }
-                band
-            }
-        },
-    );
+                    .child(el("span").text_dyn(move || {
+                        let expanded = state.finished_expanded.get();
+                        (if expanded { "▾" } else { "▸" }).to_string()
+                    }))
+                    .child(el("span").text_dyn(move || chrome::done_band(summary().0)))
+                    .on("click", move |_| execute(ListCommand::ToggleFinished))
+                    .children(
+                        Accessor::from(move || {
+                            (unread() > 0)
+                                .then_some(unread())
+                                .into_iter()
+                                .collect::<Vec<_>>()
+                        })
+                        .el_each(|unread| {
+                            Chip {
+                                tone: Tone::Accent,
+                                text: &chrome::unread_count(unread.get()),
+                            }
+                            .view()
+                        }),
+                    )
+            },
+        )
+        .children(rows_of(true).el_each(task_row(known_in_band, marks)));
 
     // The selection is kept in view: a step from the keyboard scrolls the
     // rows as far as its row needs.

@@ -33,8 +33,8 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
+use horizon_ui::{Accessor, Keyed};
 use horizon_ui::{
     Callback, Component, El, dispatched, each_layout, el, prevent_default, relayout,
     stop_propagation,
@@ -113,6 +113,28 @@ enum Line {
     Orphans,
 }
 
+/// A line is told apart by what it shows: another is built again.
+impl Keyed for Line {
+    type Key = String;
+
+    fn key(&self) -> String {
+        match self {
+            Line::Block { key, .. } => format!("block {key}"),
+            Line::Offer => "offer".to_string(),
+            Line::New(chars) => format!("new {chars:?}"),
+            Line::Thread { key, .. } => format!("thread {key}"),
+            Line::Orphans => "orphans".to_string(),
+        }
+    }
+}
+
+/// (As it is told apart.)
+impl PartialEq for Line {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
 impl Line {
     /// What names the line's place in the margin, whatever it shows there
     /// just now.
@@ -171,17 +193,19 @@ fn build(given: Wiki) -> El {
     let header = el("div")
         .class(styles::HEADER)
         .child(bar)
-        .each(
-            move || {
+        .children(
+            Accessor::from(move || {
                 let page = state.page.get();
                 let title = page.as_ref().and_then(|page| page.document.title.clone());
                 title.into_iter().collect::<Vec<_>>()
-            },
-            |title| title.clone(),
-            |title| el("div").class(styles::HEADING).text(title),
+            })
+            .el_each(|item| {
+                let title = &item.get();
+                el("div").class(styles::HEADING).text(title)
+            }),
         )
-        .each(
-            move || {
+        .children(
+            Accessor::from(move || {
                 let page = state.page.get();
                 let fields: Vec<(String, String)> = page
                     .iter()
@@ -192,9 +216,9 @@ fn build(given: Wiki) -> El {
                     .then_some(fields)
                     .into_iter()
                     .collect::<Vec<_>>()
-            },
-            |fields| fields.clone(),
-            |fields| {
+            })
+            .el_each(|item| {
+                let fields = &item.get();
                 let row = el("div").class(styles::FIELDS);
                 for (key, value) in fields {
                     row.child(Chip {
@@ -203,7 +227,7 @@ fn build(given: Wiki) -> El {
                     });
                 }
                 row
-            },
+            }),
         );
 
     // A thread's card as a line, and what starts a comment: both tracked.
@@ -234,13 +258,6 @@ fn build(given: Wiki) -> El {
         None => (state.selection.get())
             .and_then(|chars| page.block_of(chars))
             .map(|block| (block, Line::Offer)),
-    };
-    let key_of = |line: &Line| match line {
-        Line::Block { key, .. } => format!("block {key}"),
-        Line::Offer => "offer".to_string(),
-        Line::New(chars) => format!("new {chars:?}"),
-        Line::Thread { key, .. } => format!("thread {key}"),
-        Line::Orphans => "orphans".to_string(),
     };
     let wide = memo(move |_| {
         state.layout.get() == CommentLayout::Margin && state.margin.with(Option::is_some)
@@ -306,50 +323,47 @@ fn build(given: Wiki) -> El {
 
     // The page's text: its blocks in order, each followed, when there is
     // no margin, by what is set after it.
-    let text = el("div").class(styles::TEXT).each(
-        move || {
-            let Some(page) = state.page.get() else {
-                return Vec::new();
-            };
-            let focused = state.focused.get();
-            let starting = (!wide.get()).then(|| starting(&page)).flatten();
-            let mut lines = Vec::new();
-            for (index, block) in page.blocks.iter().enumerate() {
-                // The block is drawn again when its text is another, or
-                // the passages marked in it are.
-                let within = page.logical_range(block.clone());
-                let marks: Vec<String> = (page.threads.iter())
-                    .filter_map(|placed| {
-                        let chars = placed.anchor.range()?;
-                        let within = within.as_ref()?;
-                        (chars.start < within.end && within.start < chars.end).then(|| {
-                            let lit = focused.as_ref() == Some(&placed.thread.root.id);
-                            format!("{chars:?}{lit}")
-                        })
+    let lines = Accessor::from(move || {
+        let Some(page) = state.page.get() else {
+            return Vec::new();
+        };
+        let focused = state.focused.get();
+        let starting = (!wide.get()).then(|| starting(&page)).flatten();
+        let mut lines = Vec::new();
+        for (index, block) in page.blocks.iter().enumerate() {
+            // The block is drawn again when its text is another, or
+            // the passages marked in it are.
+            let within = page.logical_range(block.clone());
+            let marks: Vec<String> = (page.threads.iter())
+                .filter_map(|placed| {
+                    let chars = placed.anchor.range()?;
+                    let within = within.as_ref()?;
+                    (chars.start < within.end && within.start < chars.end).then(|| {
+                        let lit = focused.as_ref() == Some(&placed.thread.root.id);
+                        format!("{chars:?}{lit}")
                     })
-                    .collect();
-                let key = format!("{index} {} {marks:?}", &page.document.body[block.clone()]);
-                lines.push(Line::Block { index, key });
-                if wide.get() {
-                    continue;
-                }
-                if let Some((_, line)) = starting.as_ref().filter(|(at, _)| *at == index) {
-                    lines.push(line.clone());
-                }
-                for placed in &page.threads {
-                    if placed.block == Some(index) {
-                        lines.push(card(&page, placed));
-                    }
+                })
+                .collect();
+            let key = format!("{index} {} {marks:?}", &page.document.body[block.clone()]);
+            lines.push(Line::Block { index, key });
+            if wide.get() {
+                continue;
+            }
+            if let Some((_, line)) = starting.as_ref().filter(|(at, _)| *at == index) {
+                lines.push(line.clone());
+            }
+            for placed in &page.threads {
+                if placed.block == Some(index) {
+                    lines.push(card(&page, placed));
                 }
             }
-            lines
-        },
-        key_of,
-        {
-            let draw = draw.clone();
-            move |line| draw(line)
-        },
-    );
+        }
+        lines
+    });
+    let drawn = draw.clone();
+    let text = el("div")
+        .class(styles::TEXT)
+        .children(lines.el_each(move |line| drawn(&line.get())));
 
     // The margin: what starts a comment and the threads, in the order of
     // their blocks. Each is placed after layout, by its slot.
@@ -369,8 +383,8 @@ fn build(given: Wiki) -> El {
             let reach = if wide.get() { state.reach.get() } else { 0. };
             format!("{reach}px")
         })
-        .each(
-            move || {
+        .children(
+            Accessor::from(move || {
                 let page = state.page.get().filter(|_| wide.get());
                 let mut lines: Vec<(usize, Line)> = (page.iter())
                     .flat_map(|page| {
@@ -392,11 +406,11 @@ fn build(given: Wiki) -> El {
                     .retain(|slot, _| beside.iter().any(|(_, kept)| kept == slot));
                 *listing.beside.borrow_mut() = beside;
                 lines.into_iter().map(|(_, line)| line).collect::<Vec<_>>()
-            },
-            key_of,
-            {
+            })
+            .el_each({
                 let draw = draw.clone();
                 move |line| {
+                    let line = line.get();
                     let slot = line.slot();
                     let at = slot.clone();
                     let item = el("div")
@@ -405,11 +419,11 @@ fn build(given: Wiki) -> El {
                             let top = state.tops.with(|tops| tops.get(&at).copied());
                             format!("{}px", top.unwrap_or(0.))
                         })
-                        .child(draw(line));
+                        .child(draw(&line));
                     placing.asides.borrow_mut().insert(slot, item);
                     item
                 }
-            },
+            }),
         );
 
     let unit = el("div").class(styles::UNIT);
@@ -419,8 +433,8 @@ fn build(given: Wiki) -> El {
         .child(text)
         .child(margin);
     // After them, the threads whose passage has gone.
-    scroll.child(unit).child(row).each(
-        move || {
+    scroll.child(unit).child(row).children(
+        Accessor::from(move || {
             let Some(page) = state.page.get() else {
                 return Vec::new();
             };
@@ -429,9 +443,11 @@ fn build(given: Wiki) -> El {
                 .collect();
             let heading = (!orphans.is_empty()).then_some(Line::Orphans);
             heading.into_iter().chain(orphans).collect::<Vec<_>>()
-        },
-        key_of,
-        move |line| draw(line),
+        })
+        .el_each(move |item| {
+            let line = &item.get();
+            draw(line)
+        }),
     );
 
     // After each layout: the selection as it is now, and the passage to
@@ -561,8 +577,8 @@ fn build(given: Wiki) -> El {
         prevent_default();
     })
     // The dialog, built again when what it shows is other.
-    .each(
-        move || {
+    .children(
+        Accessor::from(move || {
             let shown = (state.layout.get() == CommentLayout::Dialog)
                 .then(|| state.target.get())
                 .flatten()
@@ -582,9 +598,8 @@ fn build(given: Wiki) -> El {
                 }
             });
             key.into_iter().collect::<Vec<_>>()
-        },
-        |key| key.clone(),
-        move |_| dialog(state),
+        })
+        .el_each(move |_| dialog(state)),
     )
     .child(header)
     .when(
@@ -596,8 +611,8 @@ fn build(given: Wiki) -> El {
                 .text_dyn(move || state.notice.get().unwrap_or_default())
         },
     )
-    .each(
-        move || {
+    .children(
+        Accessor::from(move || {
             let stated = match (state.path.get(), state.error.get(), state.page.get()) {
                 (None, ..) => Some((NO_PAGE.to_string(), false)),
                 (_, Some(error), _) => Some((error, true)),
@@ -605,13 +620,13 @@ fn build(given: Wiki) -> El {
                 _ => None,
             };
             stated.into_iter().collect::<Vec<_>>()
-        },
-        |stated| stated.clone(),
-        |(text, error)| {
+        })
+        .el_each(|item| {
+            let (text, error) = &item.get();
             el("div")
                 .class((styles::STATE, error.then_some(styles::ERROR)))
                 .text(text)
-        },
+        }),
     )
     .child(scroll)
 }

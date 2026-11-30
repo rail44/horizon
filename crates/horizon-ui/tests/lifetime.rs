@@ -19,22 +19,18 @@ fn a_dropped_rows_handlers_and_layout_work_go_with_it() {
     let layouts = Rc::new(Cell::new(0));
     let counted = layouts.clone();
     let app = App::new(400, 300, "Test", CSS, move || {
-        el("div").each(
-            move || rows.get(),
-            |row| *row,
-            move |_| {
-                let counted = counted.clone();
-                // Work a row asks for after each layout, as a view of its
-                // own would.
-                each_layout(move |_| counted.set(counted.get() + 1));
-                el("div")
-                    .class("row")
-                    .on("click", |_| {})
-                    .on_capture("keydown", |_| {})
-                    .on_paste(|_| {})
-                    .takes_text(horizon_ui::InputPurpose::Normal, || None)
-            },
-        )
+        el("div").children(rows.el_each(move |_| {
+            let counted = counted.clone();
+            // Work a row asks for after each layout, as a view of its
+            // own would.
+            each_layout(move |_| counted.set(counted.get() + 1));
+            el("div")
+                .class("row")
+                .on("click", |_| {})
+                .on_capture("keydown", |_| {})
+                .on_paste(|_| {})
+                .takes_text(horizon_ui::InputPurpose::Normal, || None)
+        }))
     });
     app.resolve();
     assert_eq!(app.kept(), 12);
@@ -65,8 +61,7 @@ fn a_long_list_builds_the_rows_near_the_view_and_lays_out_again_within_a_frame()
         windowed(
             scroller,
             || (0..2000u32).collect::<Vec<_>>(),
-            |row| *row,
-            |row| el("div").class("row").text(&format!("row {row}")),
+            |row| el("div").class("row").text(&format!("row {}", row.get())),
             false,
             Some(horizon_ui::Callback::new(move |range| set_built.set(range))),
         );
@@ -163,4 +158,69 @@ fn an_element_removed_after_a_layout_is_in_no_list_painted_from() {
         }
         pending.extend(node.children.iter().copied());
     }
+}
+
+/// An item of a list, told apart by its id.
+#[derive(Clone, PartialEq)]
+struct Task {
+    id: u32,
+    title: String,
+}
+
+impl horizon_ui::Keyed for Task {
+    type Key = u32;
+
+    fn key(&self) -> u32 {
+        self.id
+    }
+}
+
+#[test]
+fn a_row_whose_item_changes_keeps_its_element_and_follows_it() {
+    let task = |id, title: &str| Task {
+        id,
+        title: title.to_string(),
+    };
+    let (tasks, set_tasks) = signal(vec![task(1, "one"), task(2, "two")]);
+    let (built, reads) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let (counted, read) = (built.clone(), reads.clone());
+    let mut list = None;
+    let app = App::new(400, 300, "Test", CSS, || {
+        let rows = el("div").children(tasks.el_each(move |task| {
+            counted.set(counted.get() + 1);
+            let read = read.clone();
+            el("div").class("row").text_dyn(move || {
+                read.set(read.get() + 1);
+                task.with(|task| task.title.clone())
+            })
+        }));
+        list = Some(rows);
+        rows
+    });
+    app.resolve();
+    let list = list.unwrap();
+    let texts = |app: &App| {
+        let document = app.document();
+        let document = document.borrow();
+        let node = document.get_node(list.0).unwrap();
+        (node.children.iter())
+            .filter_map(|child| {
+                let child = document.get_node(*child)?;
+                child
+                    .element_data()
+                    .map(|_| (child.id, child.text_content()))
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = texts(&app);
+    assert_eq!((built.get(), reads.get()), (2, 2));
+
+    // The second task's title changes, and the first stays as it was.
+    set_tasks.set(vec![task(1, "one"), task(2, "deux")]);
+    app.run_effects();
+    let after = texts(&app);
+    assert_eq!(built.get(), 2, "no row is built again");
+    assert_eq!(reads.get(), 3, "only the changed row reads again");
+    assert_eq!(after[0], before[0]);
+    assert_eq!((after[1].0, after[1].1.as_str()), (before[1].0, "deux"));
 }

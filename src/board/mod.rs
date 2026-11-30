@@ -13,7 +13,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 
-use activity::{BoardSessionActivity, task_session_state};
+use activity::BoardSessionActivity;
 use horizon_board::{Item, Store, StoreError};
 use horizon_ui::{Component, El};
 use horizon_ui::{Setter, signal};
@@ -175,17 +175,12 @@ impl Sessions {
     }
 }
 
-/// A chip in `into` for what the session `item` is bound to is doing,
-/// there while the task is bound to one.
-fn activity_chip(into: El, item: &Item, states: Activity) {
-    let item = item.clone();
-    into.each(
-        move || {
-            let state = states.with(|states| task_session_state(&item, states));
-            state.into_iter().collect::<Vec<_>>()
-        },
-        |state| *state,
-        |state| {
+/// A chip in `into` for what the session a task is bound to is doing
+/// (`activity`), there while the task is bound to one.
+fn activity_chip(into: El, activity: impl Fn() -> Option<BoardSessionActivity> + 'static) {
+    into.children(
+        Accessor::from(move || activity().into_iter().collect::<Vec<_>>()).el_each(|state| {
+            let state = state.get();
             let tone = match state {
                 BoardSessionActivity::Failed => Tone::Danger,
                 BoardSessionActivity::Running
@@ -199,7 +194,7 @@ fn activity_chip(into: El, item: &Item, states: Activity) {
                 text: state.label(),
             }
             .class("activity")
-        },
+        }),
     );
 }
 

@@ -8,7 +8,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use horizon_ui::blitz_traits::events::{DomEvent, DomEventData};
-use horizon_ui::{El, capture_pointer, dispatched, el, prevent_default, stop_propagation};
+use horizon_ui::{
+    Accessor, El, capture_pointer, dispatched, el, prevent_default, stop_propagation,
+};
 use horizon_ui::{Owner, effect, memo, on_cleanup};
 use horizon_workspace::types::{LayoutNode, NodeKey, TabGroupId, TabId, TabSummary};
 use horizon_workspace::{Cursor, PaneId, SplitAxis, Workspace};
@@ -400,94 +402,96 @@ fn strip(shell: Shell, group: TabGroupId) -> El {
                     .then_some(styles::DROP),
             )
         })
-        .each(
-            move || (0..tabs.with(Vec::len)).collect::<Vec<_>>(),
-            |index| *index,
-            move |index| {
-                let index = *index;
-                let label = el("div");
-                // (Where a view moving can go, while it is on the page.)
-                shell
-                    .kept()
-                    .tab_labels
-                    .borrow_mut()
-                    .push((label, group, index));
-                on_cleanup(move || {
-                    if let Some(kept) = shell.kept.try_with(Rc::clone) {
-                        kept.tab_labels.borrow_mut().retain(|(of, ..)| *of != label);
-                    }
-                });
-                // Where a view moving would go between the tabs: a line
-                // before this label, or after it when it is the last.
-                let line = move || {
-                    let last = tabs.with(Vec::len) == index + 1;
-                    match shell.drop_between(group) {
-                        Some(at) if at == index => Some(styles::TO_LEFT),
-                        Some(at) if at == index + 1 && last => Some(styles::TO_RIGHT),
-                        _ => None,
-                    }
-                };
-                label
-                    .class(styles::TAB_LABEL)
-                    .when(
-                        move || line().is_some(),
-                        move || el("div").class(styles::LANDING).class_dyn(line),
-                    )
-                    .class_dyn(move || {
-                        tab(index)
-                            .is_some_and(|tab| tab.active)
-                            .then_some(styles::ACTIVE)
-                    })
-                    // (A view's cursor, on a pane of this tab, not shown.)
-                    .class_dyn(move || {
-                        shell
-                            .lent_cursor_on_tab(group, index)
-                            .then_some(styles::CURSOR)
-                    })
-                    // (The group with the focus, or the cursor in the mode.)
-                    .class_dyn(move || {
-                        (shell.model.with(Workspace::cursor_group) == Some(group))
-                            .then_some(styles::FOCUSED)
-                    })
-                    .child(el("div").class(styles::TITLE).text_dyn(move || {
-                        tab(index).map_or_default(|tab| {
-                            activity::marked(tab.activity.as_ref(), tab.title)
-                        })
-                    }))
-                    // Closing a tab detaches the sessions in it.
-                    .child(
-                        el("div")
-                            .class(styles::CLOSE)
-                            .text("×")
-                            .on("click", move |_| {
-                                shell.change(|model| {
-                                    model.exit_workspace_mode();
-                                    model.close_tab_in(group, index);
-                                });
-                                stop_propagation();
-                            }),
-                    )
-                    .on("click", move |_| {
-                        shell.change(|model| {
-                            model.exit_workspace_mode();
-                            model.activate_tab_in(group, index);
-                        });
-                    })
-                    // (Taken by its label, the tab moves, every view in it.)
-                    .on("pointerdown", move |event| {
-                        let DomEventData::PointerDown(pointer) = &event.data else {
-                            return;
-                        };
-                        let tab = (shell.model).with_untracked(|model| model.tab_in(group, index));
-                        if let Some(tab) = tab {
-                            let taken = super::moving::Taken::Tab(tab);
-                            shell.begin_moving(taken, pointer.page_x(), pointer.page_y());
+        .children(
+            Accessor::from(move || (0..tabs.with(Vec::len)).collect::<Vec<_>>()).el_each(
+                move |item| {
+                    let index = &item.get();
+                    let index = *index;
+                    let label = el("div");
+                    // (Where a view moving can go, while it is on the page.)
+                    shell
+                        .kept()
+                        .tab_labels
+                        .borrow_mut()
+                        .push((label, group, index));
+                    on_cleanup(move || {
+                        if let Some(kept) = shell.kept.try_with(Rc::clone) {
+                            kept.tab_labels.borrow_mut().retain(|(of, ..)| *of != label);
                         }
-                        // (Not the start of a selection of its title; a
-                        // click on it still shows the tab.)
-                        prevent_default();
-                    })
-            },
+                    });
+                    // Where a view moving would go between the tabs: a line
+                    // before this label, or after it when it is the last.
+                    let line = move || {
+                        let last = tabs.with(Vec::len) == index + 1;
+                        match shell.drop_between(group) {
+                            Some(at) if at == index => Some(styles::TO_LEFT),
+                            Some(at) if at == index + 1 && last => Some(styles::TO_RIGHT),
+                            _ => None,
+                        }
+                    };
+                    label
+                        .class(styles::TAB_LABEL)
+                        .when(
+                            move || line().is_some(),
+                            move || el("div").class(styles::LANDING).class_dyn(line),
+                        )
+                        .class_dyn(move || {
+                            tab(index)
+                                .is_some_and(|tab| tab.active)
+                                .then_some(styles::ACTIVE)
+                        })
+                        // (A view's cursor, on a pane of this tab, not shown.)
+                        .class_dyn(move || {
+                            shell
+                                .lent_cursor_on_tab(group, index)
+                                .then_some(styles::CURSOR)
+                        })
+                        // (The group with the focus, or the cursor in the mode.)
+                        .class_dyn(move || {
+                            (shell.model.with(Workspace::cursor_group) == Some(group))
+                                .then_some(styles::FOCUSED)
+                        })
+                        .child(el("div").class(styles::TITLE).text_dyn(move || {
+                            tab(index).map_or_default(|tab| {
+                                activity::marked(tab.activity.as_ref(), tab.title)
+                            })
+                        }))
+                        // Closing a tab detaches the sessions in it.
+                        .child(
+                            el("div")
+                                .class(styles::CLOSE)
+                                .text("×")
+                                .on("click", move |_| {
+                                    shell.change(|model| {
+                                        model.exit_workspace_mode();
+                                        model.close_tab_in(group, index);
+                                    });
+                                    stop_propagation();
+                                }),
+                        )
+                        .on("click", move |_| {
+                            shell.change(|model| {
+                                model.exit_workspace_mode();
+                                model.activate_tab_in(group, index);
+                            });
+                        })
+                        // (Taken by its label, the tab moves, every view in it.)
+                        .on("pointerdown", move |event| {
+                            let DomEventData::PointerDown(pointer) = &event.data else {
+                                return;
+                            };
+                            let tab =
+                                (shell.model).with_untracked(|model| model.tab_in(group, index));
+                            if let Some(tab) = tab {
+                                let taken = super::moving::Taken::Tab(tab);
+                                shell.begin_moving(taken, pointer.page_x(), pointer.page_y());
+                            }
+                            // (Not the start of a selection of its title; a
+                            // click on it still shows the tab.)
+                            prevent_default();
+                        })
+                },
+            ),
         )
 }
 
