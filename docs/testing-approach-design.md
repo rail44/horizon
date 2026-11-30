@@ -561,8 +561,43 @@ and `tab_title`, which the deleted `tab_summaries` test had held; a test
 of a group's strip summaries now holds them. Tests: 147 (146 examples
 and the model test).
 
-Facts written as one example that are invariants over many inputs (the
-rectangles of `nav.rs`, swapping and resizing) are §2.2's candidates.
+### 4.8 Properties for the invariants (2026-12-01)
+
+Four facts that were written as one example each are properties now
+(ephyra, §2.2), over inputs built by the crate's own operations, so a
+generated tree or workspace is one the workspace makes:
+
+- `nav.rs`: the panes' rectangles tile the viewport in the tree's
+  order; a move goes nowhere exactly from a pane at that edge, and
+  otherwise to a pane touching that side and overlapping across. Trees
+  are made by `split_beside` and `flatten`, with weights 1 to 9.
+- `resize.rs`: a step moves share between the part and its neighbor
+  alone, never leaving either under its least, the step asked where it
+  fits.
+- `reorder.rs`: two views swapped trade places (their paths down the
+  tree), the panes, the focus and the canonical form are kept, a tab
+  one of two panes left has the other active, and views that are one,
+  one inside the other, or not in the tree are not swapped. Workspaces
+  are made by splitting, opening tabs, splitting beside a strip, a new
+  tab at a pane, and focusing. A group with what is in another group
+  is left to the examples: that rule (the outer group is swapped)
+  would be restated in the property.
+
+7 examples were deleted and one shortened. cargo-mutants over the
+crate: 104 missed against 117 before, none new; of the 13, 9 are the
+properties' (`collect_rects` and `overlap_span`, `swap_nodes` and
+`representative`, `give`) and 4 the strip summaries' test of §4.7.
+Tests: 144 (143 and the model test).
+
+The first measure of it was wrong. The move property failed on a pane
+0.001 wide, whose overlap across it held to the property's tolerance
+(1e-3) rather than to the code's (1e-4). ephyra keeps a failing input
+in the crate's `.ephyra/` and replays it first, and cargo-mutants runs
+every mutant in the same copy of the tree: once kept, the input failed
+every later mutant's run, which counted as caught (87 missed, a third
+of them in code no property reaches). A property is run many times
+(seeds vary) before a mutants run, and a fall in misses where no test
+changed is read as this.
 
 ## 5. Open
 

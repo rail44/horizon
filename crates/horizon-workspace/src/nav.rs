@@ -187,7 +187,149 @@ fn overlap_span(a_start: f32, a_end: f32, b_start: f32, b_end: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{LayoutChild, PaneId};
+    use crate::types::{LayoutChild, NodeKey, PaneId};
+    use ephyra::gens;
+
+    const EPS: f32 = 1e-3;
+
+    /// A tree of panes made as the workspace makes one: each split
+    /// `(target, vertical, before)` puts a new pane beside the `target`-th
+    /// pane (counted round), then the splits' children take `weights` in
+    /// turn.
+    fn tree(splits: &[(u8, bool, bool)], weights: &[u8]) -> LayoutNode {
+        let mut root = LayoutNode::Pane(PaneId::new());
+        for &(target, vertical, before) in splits {
+            let panes = root.pane_ids();
+            let target = panes[usize::from(target) % panes.len()];
+            let axis = match vertical {
+                true => SplitAxis::Vertical,
+                false => SplitAxis::Horizontal,
+            };
+            let new = LayoutNode::Pane(PaneId::new());
+            root.split_beside(NodeKey::Pane(target), new, axis, before);
+            root.flatten();
+        }
+        let mut weights = weights.iter().map(|weight| f32::from(*weight));
+        weigh(&mut root, &mut weights);
+        root
+    }
+
+    fn weigh(node: &mut LayoutNode, weights: &mut dyn Iterator<Item = f32>) {
+        if let LayoutNode::Split { children, .. } = node {
+            for child in children {
+                child.weight = weights.next().unwrap_or(1.0);
+                weigh(&mut child.node, weights);
+            }
+        }
+    }
+
+    /// The splits and weights a tree is made of.
+    fn trees() -> impl ephyra::Gen<Value = (Vec<(u8, bool, bool)>, Vec<u8>)> {
+        let split = (
+            gens::int(0u8..=15),
+            gens::pick_from(vec![false, true]),
+            gens::pick_from(vec![false, true]),
+        );
+        (
+            gens::vec(split).len(0..=8),
+            gens::vec(gens::int(1u8..=9)).len(0..=16),
+        )
+    }
+
+    /// The panes' rectangles fill the viewport, none over another, in the
+    /// tree's order.
+    #[ephyra::test(gen = trees(), tests = 2_000)]
+    fn the_panes_tile_the_viewport_in_the_trees_order(
+        input: (Vec<(u8, bool, bool)>, Vec<u8>),
+    ) -> Result<(), String> {
+        let root = tree(&input.0, &input.1);
+        let rects = pane_rects(&root);
+        let ids: Vec<PaneId> = rects.iter().map(|(id, _)| *id).collect();
+        if ids != root.pane_ids() {
+            return Err(format!("out of the tree's order: {root:?}"));
+        }
+        let area: f32 = rects.iter().map(|(_, rect)| rect.w * rect.h).sum();
+        if (area - 1.0).abs() > EPS {
+            return Err(format!("covers {area} of the viewport: {rects:?}"));
+        }
+        for (index, (_, a)) in rects.iter().enumerate() {
+            let inside =
+                a.x >= -EPS && a.y >= -EPS && a.right() <= 1.0 + EPS && a.bottom() <= 1.0 + EPS;
+            if !inside || a.w <= 0.0 || a.h <= 0.0 {
+                return Err(format!("{a:?} is not in the viewport"));
+            }
+            for (_, b) in &rects[index + 1..] {
+                let across = overlap_span(a.x, a.right(), b.x, b.right());
+                let down = overlap_span(a.y, a.bottom(), b.y, b.bottom());
+                if across * down > EPS * EPS {
+                    return Err(format!("{a:?} and {b:?} overlap"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A move goes nowhere exactly from a pane at that edge of the
+    /// viewport; anywhere else it goes to a pane touching this one on
+    /// that side, beside it across.
+    #[ephyra::test(gen = trees(), tests = 2_000)]
+    fn a_move_goes_to_a_pane_touching_that_side_or_nowhere_at_the_edge(
+        input: (Vec<(u8, bool, bool)>, Vec<u8>),
+    ) -> Result<(), String> {
+        let root = tree(&input.0, &input.1);
+        let rects = pane_rects(&root);
+        let directions = [
+            Direction::Left,
+            Direction::Right,
+            Direction::Up,
+            Direction::Down,
+        ];
+        for &(id, rect) in &rects {
+            for direction in directions {
+                let at_edge = match direction {
+                    Direction::Left => rect.x <= EPS,
+                    Direction::Right => rect.right() >= 1.0 - EPS,
+                    Direction::Up => rect.y <= EPS,
+                    Direction::Down => rect.bottom() >= 1.0 - EPS,
+                };
+                let to = nearest_in_direction(&rects, id, direction);
+                let Some(to) = to else {
+                    if at_edge {
+                        continue;
+                    }
+                    return Err(format!("nowhere {direction:?} of {rect:?}: {rects:?}"));
+                };
+                if at_edge {
+                    return Err(format!("{direction:?} past the edge from {rect:?}"));
+                }
+                let other = rect_of(&rects, to);
+                let (gap, across) = match direction {
+                    Direction::Right => (
+                        other.x - rect.right(),
+                        overlap_span(other.y, other.bottom(), rect.y, rect.bottom()),
+                    ),
+                    Direction::Left => (
+                        rect.x - other.right(),
+                        overlap_span(other.y, other.bottom(), rect.y, rect.bottom()),
+                    ),
+                    Direction::Down => (
+                        other.y - rect.bottom(),
+                        overlap_span(other.x, other.right(), rect.x, rect.right()),
+                    ),
+                    Direction::Up => (
+                        rect.y - other.bottom(),
+                        overlap_span(other.x, other.right(), rect.x, rect.right()),
+                    ),
+                };
+                if gap.abs() > EPS || across <= 0.0 {
+                    return Err(format!(
+                        "{direction:?} of {rect:?} to {other:?}, not touching"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
 
     fn rect_of(rects: &[(PaneId, Rect)], id: PaneId) -> Rect {
         rects
@@ -198,14 +340,6 @@ mod tests {
     }
 
     // --- `pane_rects` -----------------------------------------------------
-
-    #[test]
-    fn a_bare_pane_occupies_the_full_unit_viewport() {
-        let a = PaneId::new();
-        let root = LayoutNode::Pane(a);
-
-        assert_eq!(pane_rects(&root), vec![(a, Rect::UNIT)]);
-    }
 
     #[test]
     fn a_horizontal_split_divides_width_by_weight() {
@@ -287,133 +421,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_nested_split_subdivides_only_its_own_slot() {
-        let (root, [a_top, a_bottom, b_top, b_bottom]) = grid_2x2();
-
-        let rects = pane_rects(&root);
-
-        assert_eq!(
-            rect_of(&rects, a_top),
-            Rect {
-                x: 0.0,
-                y: 0.0,
-                w: 0.5,
-                h: 0.5
-            }
-        );
-        assert_eq!(
-            rect_of(&rects, a_bottom),
-            Rect {
-                x: 0.0,
-                y: 0.5,
-                w: 0.5,
-                h: 0.5
-            }
-        );
-        assert_eq!(
-            rect_of(&rects, b_top),
-            Rect {
-                x: 0.5,
-                y: 0.0,
-                w: 0.5,
-                h: 0.5
-            }
-        );
-        assert_eq!(
-            rect_of(&rects, b_bottom),
-            Rect {
-                x: 0.5,
-                y: 0.5,
-                w: 0.5,
-                h: 0.5
-            }
-        );
-    }
-
     // --- `nearest_in_direction` --------------------------------------------
-
-    /// A 2x2 grid: two Horizontal-split columns, each itself Vertical-split
-    /// into a top/bottom pane. Pre-order (and hence `pane_rects` order) is
-    /// `[a_top, a_bottom, b_top, b_bottom]`.
-    fn grid_2x2() -> (LayoutNode, [PaneId; 4]) {
-        let a_top = PaneId::new();
-        let a_bottom = PaneId::new();
-        let b_top = PaneId::new();
-        let b_bottom = PaneId::new();
-        let root = LayoutNode::Split {
-            axis: SplitAxis::Horizontal,
-            children: vec![
-                LayoutChild {
-                    node: LayoutNode::Split {
-                        axis: SplitAxis::Vertical,
-                        children: vec![
-                            LayoutChild {
-                                node: LayoutNode::Pane(a_top),
-                                weight: 1.0,
-                            },
-                            LayoutChild {
-                                node: LayoutNode::Pane(a_bottom),
-                                weight: 1.0,
-                            },
-                        ],
-                    },
-                    weight: 1.0,
-                },
-                LayoutChild {
-                    node: LayoutNode::Split {
-                        axis: SplitAxis::Vertical,
-                        children: vec![
-                            LayoutChild {
-                                node: LayoutNode::Pane(b_top),
-                                weight: 1.0,
-                            },
-                            LayoutChild {
-                                node: LayoutNode::Pane(b_bottom),
-                                weight: 1.0,
-                            },
-                        ],
-                    },
-                    weight: 1.0,
-                },
-            ],
-        };
-        (root, [a_top, a_bottom, b_top, b_bottom])
-    }
-
-    #[test]
-    fn a_2x2_grid_resolves_all_four_directions_to_the_adjacent_pane() {
-        let (root, [a_top, a_bottom, b_top, b_bottom]) = grid_2x2();
-        let rects = pane_rects(&root);
-
-        assert_eq!(
-            nearest_in_direction(&rects, a_top, Direction::Right),
-            Some(b_top)
-        );
-        assert_eq!(
-            nearest_in_direction(&rects, a_top, Direction::Down),
-            Some(a_bottom)
-        );
-        assert_eq!(nearest_in_direction(&rects, a_top, Direction::Left), None);
-        assert_eq!(nearest_in_direction(&rects, a_top, Direction::Up), None);
-
-        assert_eq!(
-            nearest_in_direction(&rects, b_bottom, Direction::Left),
-            Some(a_bottom)
-        );
-        assert_eq!(
-            nearest_in_direction(&rects, b_bottom, Direction::Up),
-            Some(b_top)
-        );
-        assert_eq!(
-            nearest_in_direction(&rects, b_bottom, Direction::Right),
-            None
-        );
-        assert_eq!(
-            nearest_in_direction(&rects, b_bottom, Direction::Down),
-            None
-        );
-    }
 
     /// A wide left pane spanning the full height, beside a right column
     /// split top/bottom -- an asymmetric layout where moving right from the
@@ -464,39 +472,6 @@ mod tests {
         assert_eq!(
             nearest_in_direction(&rects, left, Direction::Right),
             Some(r_top)
-        );
-    }
-
-    #[test]
-    fn moving_left_from_either_right_pane_reaches_the_tall_left_pane() {
-        let (root, left, r_top, r_bottom) = l_shape();
-        let rects = pane_rects(&root);
-
-        assert_eq!(
-            nearest_in_direction(&rects, r_top, Direction::Left),
-            Some(left)
-        );
-        assert_eq!(
-            nearest_in_direction(&rects, r_bottom, Direction::Left),
-            Some(left)
-        );
-    }
-
-    #[test]
-    fn edges_of_the_l_shape_stay_put() {
-        let (root, left, r_top, r_bottom) = l_shape();
-        let rects = pane_rects(&root);
-
-        // `left` is already the leftmost pane.
-        assert_eq!(nearest_in_direction(&rects, left, Direction::Left), None);
-        // `r_top`/`r_bottom` are already the rightmost column: nothing
-        // further right, and `Up`/`Down` don't overlap `left` on the x
-        // axis at all, only each other.
-        assert_eq!(nearest_in_direction(&rects, r_top, Direction::Right), None);
-        assert_eq!(nearest_in_direction(&rects, r_top, Direction::Up), None);
-        assert_eq!(
-            nearest_in_direction(&rects, r_bottom, Direction::Down),
-            None
         );
     }
 

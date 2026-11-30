@@ -3227,6 +3227,7 @@ name = "horizon-workspace"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "ephyra",
  "horizon-session-model",
  "horizon-wire",
  "quint-connect",

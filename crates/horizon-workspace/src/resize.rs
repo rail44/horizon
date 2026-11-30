@@ -206,6 +206,72 @@ mod tests {
         (of(children), of(inner))
     }
 
+    /// A step moves share between the part and its neighbor alone, never
+    /// leaving either less than its least of what the two have; the rest
+    /// keep theirs, and the shares still make the whole.
+    #[ephyra::test(
+        gen = (
+            ephyra::gens::vec(ephyra::gens::int(1u8..=9)).len(2..=5),
+            ephyra::gens::int(0usize..=4),
+            ephyra::gens::int(-20i8..=20),
+        ),
+        tests = 5_000
+    )]
+    fn a_step_moves_share_between_neighbors_within_their_least(
+        input: (Vec<u8>, usize, i8),
+    ) -> Result<(), String> {
+        const EPS: f32 = 1e-4;
+        let (weights, index, steps) = input;
+        let index = index % weights.len();
+        let step = f32::from(steps) * RESIZE_STEP;
+        let mut children: Vec<LayoutChild> = (weights.iter())
+            .map(|weight| LayoutChild {
+                node: LayoutNode::Pane(PaneId::new()),
+                weight: f32::from(*weight),
+            })
+            .collect();
+        let shares = |children: &[LayoutChild]| -> Vec<f32> {
+            let total: f32 = children.iter().map(|child| child.weight).sum();
+            children.iter().map(|child| child.weight / total).collect()
+        };
+        let before = shares(&children);
+        let changed = give(&mut children, index, step);
+        let after = shares(&children);
+        let other = if index + 1 < before.len() {
+            index + 1
+        } else {
+            index - 1
+        };
+        let both = before[index] + before[other];
+        let moved = (after[index] - before[index]).abs() > EPS;
+        let failure = |what: &str| {
+            Err(format!(
+                "{what}: {before:?} -> {after:?}, {index} by {step}"
+            ))
+        };
+        if changed != moved {
+            return failure("said it changed when it did not, or not when it did");
+        }
+        if (after[index] + after[other] - both).abs() > EPS {
+            return failure("the two share another amount");
+        }
+        let rest_kept = (0..before.len())
+            .filter(|&i| i != index && i != other)
+            .all(|i| (after[i] - before[i]).abs() < EPS);
+        if !rest_kept {
+            return failure("another part changed");
+        }
+        let least = both * LEAST;
+        if after[index] < least - EPS || after[other] < least - EPS {
+            return failure("a part under its least");
+        }
+        let wanted = before[index] + step;
+        if wanted >= least && wanted <= both - least && (after[index] - wanted).abs() > EPS {
+            return failure("not the step asked");
+        }
+        Ok(())
+    }
+
     #[test]
     fn a_step_goes_to_the_innermost_split_along_the_axis() {
         let (mut workspace, left, top, _) = workspace();
@@ -225,13 +291,12 @@ mod tests {
     }
 
     #[test]
-    fn a_part_keeps_its_least_and_equal_parts_are_made_again() {
+    fn a_part_at_its_least_takes_no_more_and_equal_parts_are_made_again() {
         let (mut workspace, left, ..) = workspace();
         on(&mut workspace, left);
         for _ in 0..20 {
             workspace.resize_cursor(SplitAxis::Horizontal, -RESIZE_STEP);
         }
-        assert_eq!(shares(&workspace).0, [0.1, 0.9]);
         assert!(!workspace.resize_cursor(SplitAxis::Horizontal, -RESIZE_STEP));
         assert!(workspace.equalize_cursor());
         assert_eq!(shares(&workspace).0, [0.5, 0.5]);

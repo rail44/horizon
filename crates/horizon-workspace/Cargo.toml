@@ -20,6 +20,7 @@ uuid = { version = "1.18", features = ["v4", "serde"] }
 
 [dev-dependencies]
 anyhow = "1"
+ephyra = "0.0.1"
 # The model of `src/tests/workspace.qnt` is replayed on the workspace; it
 # runs the `quint` CLI, which the machine has installed.
 quint-connect = "0.1.2"

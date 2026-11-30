@@ -440,7 +440,12 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
+    use ephyra::Arbitrary;
+
     use super::*;
+    use crate::SessionKind;
     use crate::mode::WorkspaceMode;
     use crate::types::{LayoutChild, Pane, PluginPane, SplitAxis, TabGroup};
 
@@ -566,55 +571,186 @@ mod tests {
         assert!(!workspace.move_pane_beside(right, right, Side::Left));
     }
 
-    #[test]
-    fn two_panes_swap_places_and_the_tree_keeps_its_shape() {
-        let (mut workspace, left, right, group, ..) = row();
-        assert!(workspace.swap_nodes(NodeKey::Pane(left), NodeKey::Pane(right)));
-        assert_eq!(
-            order(&workspace),
-            [
-                NodeKey::Pane(right),
-                NodeKey::Group(group),
-                NodeKey::Pane(left)
-            ]
-        );
-        assert!(workspace.root.is_canonical());
-        // Focus stays on what it was on, which has moved.
-        assert!(workspace.is_active_pane(left));
+    /// What a workspace is made by, each picking its pane or group by a
+    /// number counted round.
+    #[derive(Clone, Debug, PartialEq, ephyra::Arbitrary)]
+    enum Made {
+        Split { pane: u8, vertical: bool },
+        Tab,
+        BesideStrip { group: u8, left: bool },
+        TabHere { pane: u8 },
+        Focus { pane: u8 },
     }
 
-    #[test]
-    fn a_group_swaps_as_a_whole_and_a_pane_swaps_into_a_tab() {
-        let (mut workspace, left, right, group, first, _) = row();
-        assert!(workspace.swap_nodes(NodeKey::Group(group), NodeKey::Pane(right)));
-        assert_eq!(
-            order(&workspace),
-            [
-                NodeKey::Pane(left),
-                NodeKey::Pane(right),
-                NodeKey::Group(group)
-            ]
-        );
-        // A pane swapped with one in a tab is in that tab, and is its
-        // active pane; the other is where the pane was.
-        assert!(workspace.swap_nodes(NodeKey::Pane(left), NodeKey::Pane(first)));
-        assert_eq!(
-            order(&workspace),
-            [
-                NodeKey::Pane(first),
-                NodeKey::Pane(right),
-                NodeKey::Group(group)
-            ]
-        );
-        let shown = workspace
+    fn made(steps: &[Made]) -> Workspace {
+        let mut workspace = Workspace::mvp();
+        let pick = |all: Vec<PaneId>, at: u8| all[usize::from(at) % all.len()];
+        for step in steps {
+            let panes = workspace.root.pane_ids();
+            match *step {
+                Made::Split { pane, vertical } => {
+                    let pane = pick(panes, pane);
+                    let Some(session) = workspace.pane_session_id(pane) else {
+                        continue;
+                    };
+                    let axis = match vertical {
+                        true => SplitAxis::Vertical,
+                        false => SplitAxis::Horizontal,
+                    };
+                    workspace.split_session_with_new_session(
+                        session,
+                        SessionKind::Terminal,
+                        axis,
+                        true,
+                    );
+                }
+                Made::Tab => {
+                    workspace.open_tab_with_new_session_activated(SessionKind::Terminal, true);
+                }
+                Made::BesideStrip { group, left } => {
+                    let groups: Vec<TabGroupId> = (workspace.root.groups().into_iter())
+                        .filter(|group| !group.tabs.is_empty())
+                        .map(|group| group.id)
+                        .collect();
+                    let Some(&group) = groups.get(usize::from(group) % groups.len().max(1)) else {
+                        continue;
+                    };
+                    workspace.workspace_mode = WorkspaceMode::Commands {
+                        cursor: Some(Cursor::Strip(group)),
+                    };
+                    let side = if left { Side::Left } else { Side::Right };
+                    workspace.split_cursor_with_new_session(SessionKind::Terminal, side, true);
+                    workspace.exit_workspace_mode();
+                }
+                Made::TabHere { pane } if !panes.is_empty() => {
+                    workspace.activate_pane(pick(panes, pane));
+                    workspace.new_tab_at_cursor_with_new_session(SessionKind::Terminal);
+                }
+                Made::Focus { pane } if !panes.is_empty() => {
+                    workspace.activate_pane(pick(panes, pane));
+                }
+                Made::TabHere { .. } | Made::Focus { .. } => {}
+            }
+        }
+        workspace
+    }
+
+    /// Where the node `key` names is: the place of each child, or tab, on
+    /// the way down to it.
+    fn path(node: &LayoutNode, key: NodeKey) -> Option<Vec<usize>> {
+        if node.is(key) {
+            return Some(Vec::new());
+        }
+        let below: Vec<&LayoutNode> = match node {
+            LayoutNode::Pane(_) => Vec::new(),
+            LayoutNode::Split { children, .. } => {
+                children.iter().map(|child| &child.node).collect()
+            }
+            LayoutNode::Tabs(group) => group.tabs.iter().map(|tab| &tab.root).collect(),
+        };
+        below.into_iter().enumerate().find_map(|(at, node)| {
+            let mut path = path(node, key)?;
+            path.insert(0, at);
+            Some(path)
+        })
+    }
+
+    /// Two views swapped trade places, and nothing else changes but the
+    /// active pane of a tab one of them left, which is then the other;
+    /// views that are one, where one is in the other or one is not in the
+    /// tree are not swapped. (A group swapped with what is in another
+    /// group is swapped with that group: the examples below.)
+    #[ephyra::test(
+        gen = (ephyra::gens::vec(Made::arbitrary()).len(0..=12), (ephyra::gens::int(0u8..=40), ephyra::gens::int(0u8..=40))),
+        tests = 2_000
+    )]
+    fn swapped_views_trade_places_and_nothing_else_moves(
+        input: (Vec<Made>, (u8, u8)),
+    ) -> Result<(), String> {
+        let (steps, (a, b)) = input;
+        let mut workspace = made(&steps);
+        let mut keys: Vec<NodeKey> = workspace
             .root
-            .group(group)
-            .and_then(TabGroup::shown_tab)
-            .cloned();
-        assert_eq!(
-            shown.map(|tab| (tab.root, tab.active)),
-            Some((LayoutNode::Pane(left), left))
+            .pane_ids()
+            .into_iter()
+            .map(NodeKey::Pane)
+            .collect();
+        keys.extend(
+            workspace
+                .root
+                .groups()
+                .into_iter()
+                .map(|group| NodeKey::Group(group.id)),
         );
+        keys.push(NodeKey::Pane(PaneId::new()));
+        let (a, b) = (
+            keys[usize::from(a) % keys.len()],
+            keys[usize::from(b) % keys.len()],
+        );
+        let in_a_group = |key: NodeKey| match key {
+            NodeKey::Pane(pane) => !workspace.root.tabs_around(pane).is_empty(),
+            NodeKey::Group(_) => false,
+        };
+        let group = |key: NodeKey| matches!(key, NodeKey::Group(_));
+        if (group(a) && in_a_group(b)) || (group(b) && in_a_group(a)) {
+            return Ok(());
+        }
+        let before = workspace.clone();
+        let swaps = a != b
+            && (before.root.node(a))
+                .zip(before.root.node(b))
+                .is_some_and(|(first, second)| !first.contains(b) && !second.contains(a));
+        let swapped = workspace.swap_nodes(a, b);
+        let failure = |what: &str| Err(format!("{what}: {a:?} with {b:?} in {:?}", before.root));
+        if swapped != swaps {
+            return failure("swapped where it may not, or not where it may");
+        }
+        if !swapped {
+            if workspace.root != before.root || workspace.focus != before.focus {
+                return failure("changed without a swap");
+            }
+            return Ok(());
+        }
+        if path(&workspace.root, a) != path(&before.root, b)
+            || path(&workspace.root, b) != path(&before.root, a)
+        {
+            return failure("not in each other's place");
+        }
+        let panes: HashSet<PaneId> = workspace.root.pane_ids().into_iter().collect();
+        let were: HashSet<PaneId> = before.root.pane_ids().into_iter().collect();
+        if panes != were || workspace.focus != before.focus || !workspace.root.is_canonical() {
+            return failure("panes, focus or the tree's form changed");
+        }
+        let mut tabs = Vec::new();
+        workspace
+            .root
+            .each_tab_mut(&mut |tab| tabs.push(tab.clone()));
+        let mut tabs_before = Vec::new();
+        before
+            .clone()
+            .root
+            .each_tab_mut(&mut |tab| tabs_before.push(tab.clone()));
+        for tab in &tabs {
+            if !tab.root.pane_ids().contains(&tab.active) {
+                return failure("a tab's active pane is not in it");
+            }
+            if !tab.root.groups().is_empty() {
+                return failure("a group in a tab");
+            }
+            let Some(was) = tabs_before.iter().find(|was| was.id == tab.id) else {
+                continue;
+            };
+            let (NodeKey::Pane(a), NodeKey::Pane(b)) = (a, b) else {
+                continue;
+            };
+            for (left, took) in [(a, b), (b, a)] {
+                if was.active == left && !tab.root.pane_ids().contains(&left) && tab.active != took
+                {
+                    return failure("a tab one left has not the other active");
+                }
+            }
+        }
+        Ok(())
     }
 
     #[test]
