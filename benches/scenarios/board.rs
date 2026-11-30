@@ -143,7 +143,7 @@ fn thread(posts: usize) -> Stage {
         let thread = BoardThread::new(
             source,
             Background::default(),
-            1.into(),
+            horizon_ui::Accessor::value(1),
             horizon::board::Sessions::untold(),
             |_| {},
         );

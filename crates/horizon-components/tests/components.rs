@@ -2,6 +2,7 @@
 //! driven with the document's own events, and looked at as pixels where
 //! what matters is what is painted.
 
+use horizon_ui::Accessor;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -14,7 +15,6 @@ use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{BlitzImeEvent, BlitzKeyEvent, KeyState, UiEvent};
 use horizon_ui::reactive_graph::signal::signal;
 use horizon_ui::reactive_graph::traits::{GetUntracked, Set};
-use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::testing::{Pointer, click_at, pointer};
 use horizon_ui::{App, Callback, Component, El, el};
 use keyboard_types::{Key, Modifiers, NamedKey};
@@ -342,7 +342,7 @@ fn a_menu_button_s_three_dots_are_drawn_in_the_middle_of_its_box() {
         MenuButton {
             label: MenuLabel::More,
             items: Vec::new(),
-            open: Signal::stored(false),
+            open: Accessor::value(false),
             on_open_change: Callback::new(|_| {}),
             on_select: Callback::new(|_| {}),
             within: None,

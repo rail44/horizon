@@ -13,12 +13,12 @@ mod view;
 #[horizon_ui::plugin(name = "markdown", title = "Markdown", access(read = ["/"]))]
 mod markdown {
     pub mod pane {
+        use horizon_ui::Accessor;
         use std::cell::Cell;
         use std::path::PathBuf;
 
         use horizon_ui::reactive_graph::effect::Effect;
         use horizon_ui::reactive_graph::traits::{Get, GetUntracked};
-        use horizon_ui::reactive_graph::wrappers::read::Signal;
         use horizon_ui::{Callback, Component};
 
         use crate::navigation::Navigation;
@@ -51,7 +51,7 @@ mod markdown {
                 Some(
                     Markdown {
                         path: navigation.path.into(),
-                        can_go_back: Signal::derive(move || navigation.can_go_back()),
+                        can_go_back: Accessor::from(move || navigation.can_go_back()),
                         on_follow: Callback::new(move |path| navigation.follow(path)),
                         on_back: Callback::new(move |()| navigation.back()),
                         open_url,

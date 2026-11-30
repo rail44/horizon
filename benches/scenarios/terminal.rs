@@ -66,7 +66,7 @@ fn open(cells: usize) -> Opened {
     let stage = Stage::new(columns as u32 * 8, rows as u32 * 18, "", || {
         let (root, state) = build(TerminalView {
             session: session.into(),
-            look: Theme::built_in().terminal().into(),
+            look: horizon_ui::Accessor::value(Theme::built_in().terminal()),
             open_link: None,
         });
         terminal = Some(state);

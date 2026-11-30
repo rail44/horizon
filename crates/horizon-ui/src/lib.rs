@@ -16,6 +16,7 @@
 //! Built for wasm, the crate is that layer as a plugin has it
 //! ([`guest`]): the same names over the host's document.
 
+mod accessor;
 #[cfg(not(target_family = "wasm"))]
 mod app;
 mod chord;
@@ -71,6 +72,7 @@ pub use input_method::{InputPurpose, input_purpose};
 #[cfg(not(target_family = "wasm"))]
 pub use page::{Bounds, Page, dispatched, each_layout};
 
+pub use accessor::Accessor;
 pub use chord::Chord;
 pub use class::{Class, Classes, Sheet};
 pub use component::{Callable, Callback, Component};

@@ -3,6 +3,7 @@
 //! with a field to add one. Rows are selected, folded and opened from the
 //! keyboard, and reordered among their siblings by dragging.
 
+use horizon_ui::Accessor;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -20,7 +21,6 @@ use horizon_ui::reactive_graph::signal::{ReadSignal, RwSignal, WriteSignal, sign
 use horizon_ui::reactive_graph::traits::{
     Get, GetUntracked, Set, Update, With, WithUntracked, WithValue,
 };
-use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{
     Callable, Callback, Component, El, OneOf, dispatched, each_layout, el, prevent_default,
     relayout, stop_propagation,
@@ -784,7 +784,7 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
                     }),
                 prompt: Some(Prompt {
                     text: chrome::ADD_TASK.into(),
-                    shown: Signal::derive(move || state.typed.with(String::is_empty)),
+                    shown: Accessor::from(move || state.typed.with(String::is_empty)),
                 }),
                 value: Some(state.typed.into()),
                 on_input: Some(horizon_ui::Callback::new(move |typed| {

@@ -4,12 +4,12 @@
 //! else they are read from; the arrows and Tab move the choice, and Enter
 //! confirms it.
 
+use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::keys::Key;
 use horizon_ui::reactive_graph::computed::Memo;
 use horizon_ui::reactive_graph::signal::RwSignal;
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, WithUntracked};
-use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{Class, El, el};
 
 use super::styles;
@@ -135,7 +135,7 @@ fn list(
             input,
             prompt: Some(Prompt {
                 text: "Search...".into(),
-                shown: Signal::derive(move || search.query.get().is_empty()),
+                shown: Accessor::from(move || search.query.get().is_empty()),
             }),
             // (Emptied by whoever takes a step.)
             value: Some(search.query.into()),

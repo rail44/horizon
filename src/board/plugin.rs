@@ -2,6 +2,7 @@
 //! the pane it is in, and the state a pane of each keeps.
 
 use crate::board::model::{ListCommand, ThreadCommand};
+use horizon_ui::Accessor;
 use horizon_ui::reactive_graph::effect::Effect;
 use horizon_ui::reactive_graph::signal::RwSignal;
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked};
@@ -256,7 +257,7 @@ impl Plugin for BoardThreadPlugin {
         let shown = thread::BoardThread::new(
             self.source,
             self.background,
-            Signal::stored(state.task),
+            Accessor::value(state.task),
             sessions,
             move |asked| ask.run(ThreadAsked::View(asked)),
         );

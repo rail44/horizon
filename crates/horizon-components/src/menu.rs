@@ -12,11 +12,11 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::reactive_graph::effect::Effect;
 use horizon_ui::reactive_graph::signal::signal;
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set};
-use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{
     Callable, Callback, Component, El, each_layout, el, prevent_default, relayout, stop_propagation,
 };
@@ -79,7 +79,7 @@ pub struct MenuButton<'a> {
     pub label: MenuLabel<'a>,
     pub items: Vec<MenuItem>,
     /// Whether the list is open: the keys come to it as it opens.
-    pub open: Signal<bool>,
+    pub open: Accessor<bool>,
     /// Told the list is to open or shut: a press on the button, a key, a
     /// press outside the list, an item chosen.
     pub on_open_change: Callback<bool>,

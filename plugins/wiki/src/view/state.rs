@@ -9,10 +9,10 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use horizon_ui::Accessor;
 use horizon_ui::reactive_graph::owner::{LocalStorage, StoredValue};
 use horizon_ui::reactive_graph::signal::{ReadSignal, WriteSignal, signal, signal_local};
 use horizon_ui::reactive_graph::traits::{GetUntracked, Set, Update, With, WithValue};
-use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{Callable, Callback, El, Page, el};
 use horizon_wiki::Store;
 
@@ -64,7 +64,7 @@ pub(super) struct Held {
 /// What the view keeps.
 #[derive(Clone, Copy)]
 pub(super) struct State {
-    pub(super) path: Signal<Option<PathBuf>>,
+    pub(super) path: Accessor<Option<PathBuf>>,
     pub(super) on_follow: Callback<PathBuf>,
     pub(super) on_back: Callback<()>,
     pub(super) open_url: Callback<String>,

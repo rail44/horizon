@@ -5,6 +5,7 @@
 //! step of its own listing its entries. Typing narrows the rows; Enter or
 //! a click picks one, Escape steps back or leaves.
 
+use horizon_ui::Accessor;
 use std::rc::Rc;
 
 use horizon_components::{Field, Prompt, ROW_SELECTED, list_row};
@@ -12,7 +13,6 @@ use horizon_session_model::agent_model::{Choice, EffortSelection, ModelChoices};
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::reactive_graph::signal::RwSignal;
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set};
-use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{el, prevent_default, stop_propagation};
 use keyboard_types::{Key, NamedKey};
 
@@ -190,8 +190,8 @@ pub fn open(at_effort: bool) {
         let field = Field {
             input,
             prompt: Some(Prompt {
-                text: Signal::derive(|| "choose".to_string()),
-                shown: Signal::derive(move || query.get().is_empty()),
+                text: Accessor::from(|| "choose".to_string()),
+                shown: Accessor::from(move || query.get().is_empty()),
             }),
             value: Some(query.into()),
             on_input: Some(horizon_ui::Callback::new(move |typed| query.set(typed))),

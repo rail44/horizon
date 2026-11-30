@@ -11,10 +11,10 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::reactive_graph::signal::signal;
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set};
-use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{
     Callable, Callback, Component, El, dispatched, each_layout, el, prevent_default, relayout,
     stop_propagation,
@@ -115,7 +115,7 @@ fn from_hsv((hue, saturation, value): Hsv) -> [u8; 3] {
 /// A color picker over `value`.
 pub struct ColorPicker {
     /// The color: the picker follows it.
-    pub value: Signal<[u8; 3]>,
+    pub value: Accessor<[u8; 3]>,
     /// Told of each color a person picked.
     pub on_change: Callback<[u8; 3]>,
 }

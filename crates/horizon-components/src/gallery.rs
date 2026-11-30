@@ -2,7 +2,7 @@
 //! are looked at on (the `components` preview, `tests/components.rs`'s
 //! picture).
 
-use horizon_ui::reactive_graph::wrappers::read::Signal;
+use horizon_ui::Accessor;
 use horizon_ui::{Callback, Component, El, el};
 
 use super::{
@@ -132,7 +132,7 @@ fn menus() -> El {
                     danger: true,
                 },
             ],
-            open: Signal::stored(open),
+            open: Accessor::value(open),
             on_open_change: Callback::new(|_| {}),
             on_select: Callback::new(|_| {}),
             within: None,

@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use horizon_terminal_core::TerminalCommand;
 use horizon_theme_css::TerminalLook;
+use horizon_ui::Accessor;
 use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{Callback, request_paste};
 
@@ -15,7 +16,7 @@ use crate::terminald::Terminald;
 pub struct TerminalPlugin {
     /// The session the pane shows, which the shell keeps.
     pub session: Rc<Session>,
-    pub look: Signal<TerminalLook>,
+    pub look: Accessor<TerminalLook>,
     pub open_link: Option<OpenLink>,
 }
 

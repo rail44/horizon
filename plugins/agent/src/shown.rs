@@ -12,7 +12,7 @@ use horizon_session_model::agent_model::{
 };
 use horizon_session_model::agent_view::adapter::{SettledUnits, adapt, unix_epoch_ms};
 use horizon_ui::Callback;
-use horizon_ui::reactive_graph::signal::RwSignal;
+use horizon_ui::reactive_graph::signal::signal_local;
 use horizon_ui::reactive_graph::traits::Set;
 use serde_json::Value;
 
@@ -70,7 +70,7 @@ pub fn live(id: String) -> AgentView {
     let session: Rc<RefCell<Option<Rc<sessions::Session>>>> = Rc::default();
     let approvals: Rc<RefCell<Vec<(String, ToolCallIdentity)>>> = Rc::default();
     let model: Rc<RefCell<AgentModel>> = Rc::default();
-    let shown = RwSignal::new_local(None);
+    let (shown, set_shown) = signal_local(None);
     let (asking, known) = (session.clone(), approvals.clone());
     let ask = Callback::new(move |asked: Asked| {
         let held = asking.borrow();
@@ -119,7 +119,7 @@ pub fn live(id: String) -> AgentView {
                         unix_epoch_ms(),
                         &mut SettledUnits::default(),
                     );
-                    shown.set(Some(adapted.transcript));
+                    set_shown.set(Some(adapted.transcript));
                     horizon_ui::relayout();
                     return;
                 }
@@ -146,7 +146,7 @@ pub fn live(id: String) -> AgentView {
                     adapted.approvals.into_iter().collect();
                 pending.sort_by(|a, b| a.0.cmp(&b.0));
                 *approvals.borrow_mut() = pending;
-                shown.set(Some(adapted.transcript));
+                set_shown.set(Some(adapted.transcript));
                 horizon_ui::relayout();
             }
             held.changed().await;

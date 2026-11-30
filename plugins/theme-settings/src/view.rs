@@ -7,6 +7,7 @@
 //! (`horizon:ui/theme`). What a seed is, and the colors one comes to, are
 //! `horizon-theme`'s.
 
+use horizon_ui::Accessor;
 use std::rc::Rc;
 
 use horizon_components::{ColorPicker, Range, Select, Slider};
@@ -15,7 +16,6 @@ use horizon_theme::seed::{AccentValue, HueSlot, Seed};
 use horizon_ui::guest::bindings::horizon::ui::theme as host;
 use horizon_ui::reactive_graph::signal::signal;
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, Update};
-use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{Callback, Component, El, el};
 
 mod styles {
@@ -192,7 +192,7 @@ pub fn view() -> El {
     let surface = {
         let change = change.clone();
         ColorPicker {
-            value: Signal::derive(move || rgb(seed.get().surface_base)),
+            value: Accessor::from(move || rgb(seed.get().surface_base)),
             on_change: Callback::new(move |color| {
                 change(&|seed| seed.surface_base = packed(color));
             }),
@@ -203,7 +203,7 @@ pub fn view() -> El {
     for slot in HueSlot::ALL {
         let change = change.clone();
         let control = ColorPicker {
-            value: Signal::derive(move || rgb(seed.get().hue(slot))),
+            value: Accessor::from(move || rgb(seed.get().hue(slot))),
             on_change: Callback::new(move |color| {
                 change(&|seed| *seed = seed.with_hue(slot, packed(color)));
             }),
@@ -214,13 +214,13 @@ pub fn view() -> El {
 
     // The accent: one of the hues by name, or a color of its own, which
     // has its picker only while it is the choice.
-    let chosen = Signal::derive(move || match seed.get().accent {
+    let chosen = Accessor::from(move || match seed.get().accent {
         AccentValue::Slot(slot) => {
             (HueSlot::ALL.iter().position(|other| *other == slot)).unwrap_or(0)
         }
         AccentValue::Hex(_) => ACCENT_OPTIONS.len() - 1,
     });
-    let custom = Signal::derive(move || {
+    let custom = Accessor::from(move || {
         let seed = seed.get();
         rgb(match seed.accent {
             AccentValue::Hex(color) => color,
@@ -258,7 +258,7 @@ pub fn view() -> El {
             },
         );
 
-    let contrast = Signal::derive(move || seed.get().text_contrast);
+    let contrast = Accessor::from(move || seed.get().text_contrast);
     let range = Range {
         min: TEXT_CONTRAST_FLOOR,
         max: CONTRAST_MAX,

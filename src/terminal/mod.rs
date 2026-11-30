@@ -21,6 +21,7 @@ use horizon_terminal_core::{
     TerminalScroll, TerminalSelection, TerminalSelectionKind, TerminalSelectionPoint, TerminalSize,
     TerminalStyle, TerminalUnderline, TerminalUpdate, fixed_palette_rgb,
 };
+use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::{
     BlitzImeEvent, BlitzKeyEvent, BlitzWheelDelta, DomEventData, MouseEventButton,
 };
@@ -35,8 +36,6 @@ use horizon_shell_runtime::terminal_glyphs::{self as drawn_glyphs, GlyphShape};
 use horizon_shell_runtime::terminal_links::url_from_lines;
 use horizon_theme_css::TerminalLook;
 use horizon_ui::reactive_graph::effect::Effect;
-use horizon_ui::reactive_graph::traits::{Get, GetUntracked};
-use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{Component, El, InputPurpose, copy, each_layout, el, prevent_default};
 
 pub mod plugin;
@@ -231,7 +230,7 @@ pub struct TerminalView {
     pub session: Rc<Session>,
     /// The theme's colors, font and row height: the view follows it, and
     /// has the program that asks what the colors are answered with its.
-    pub look: Signal<TerminalLook>,
+    pub look: Accessor<TerminalLook>,
     /// Follows a link clicked with Ctrl held (Cmd on macOS).
     pub open_link: Option<OpenLink>,
 }

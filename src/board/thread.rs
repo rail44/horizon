@@ -12,6 +12,7 @@ use crate::board::model::{
     task_session_id, unread_count, voice,
 };
 use horizon_board::{Comment, Item, read_position_advances};
+use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::reactive_graph::effect::Effect;
 use horizon_ui::reactive_graph::owner::{LocalStorage, StoredValue, on_cleanup};
@@ -19,7 +20,6 @@ use horizon_ui::reactive_graph::signal::{ReadSignal, RwSignal, WriteSignal, sign
 use horizon_ui::reactive_graph::traits::{
     Get, GetUntracked, Set, Update, With, WithUntracked, WithValue,
 };
-use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{
     Callable, Callback, Component, El, OneOf, dispatched, each_layout, el, prevent_default,
     relayout, stop_propagation,
@@ -560,7 +560,7 @@ impl BoardThread {
         source: Source,
         background: Background,
         // The task the thread is of: it follows it.
-        given: Signal<u64>,
+        given: Accessor<u64>,
         sessions: Sessions,
         ask: impl Fn(Asked) + 'static,
     ) -> Self {
@@ -723,7 +723,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
         }),
         prompt: Some(Prompt {
             text: chrome::CHANGE_STATUS.into(),
-            shown: Signal::derive(move || state.status_typed.with(String::is_empty)),
+            shown: Accessor::from(move || state.status_typed.with(String::is_empty)),
         }),
         value: Some(state.status_typed.into()),
         on_input: Some(Callback::new(move |typed| {
@@ -868,7 +868,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
                 }),
             prompt: Some(Prompt {
                 text: chrome::WRITE_REPLY.into(),
-                shown: Signal::derive(move || state.typed.with(String::is_empty)),
+                shown: Accessor::from(move || state.typed.with(String::is_empty)),
             }),
             value: Some(state.typed.into()),
             on_input: Some(Callback::new(move |typed| {

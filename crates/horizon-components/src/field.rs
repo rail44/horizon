@@ -15,10 +15,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::reactive_graph::effect::Effect;
-use horizon_ui::reactive_graph::traits::Get;
-use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{Callable, Callback, Component, El, el};
 
 mod styles {
@@ -40,16 +39,16 @@ pub struct Field {
     pub prompt: Option<Prompt>,
     /// What the field holds: it follows it. `None` leaves the field's
     /// text to the field.
-    pub value: Option<Signal<String>>,
+    pub value: Option<Accessor<String>>,
     /// Told what the field holds as it is typed in.
     pub on_input: Option<Callback<String>>,
 }
 
 /// What a field says while it is empty.
 pub struct Prompt {
-    pub text: Signal<String>,
+    pub text: Accessor<String>,
     /// Whether the field is empty: the prompt is there while it is.
-    pub shown: Signal<bool>,
+    pub shown: Accessor<bool>,
 }
 
 impl Component for Field {

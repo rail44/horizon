@@ -1,10 +1,10 @@
 //! A select: one of a few named options, shown on a button that opens
 //! the list of them.
 
+use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::reactive_graph::signal::signal;
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set};
-use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{
     Callable, Callback, Component, El, each_layout, el, prevent_default, relayout, stop_propagation,
 };
@@ -36,7 +36,7 @@ pub struct Select {
     pub options: Vec<String>,
     /// The place of the chosen one among the options: the select follows
     /// it.
-    pub chosen: Signal<usize>,
+    pub chosen: Accessor<usize>,
     /// Told of each option a person chose.
     pub on_change: Callback<usize>,
 }

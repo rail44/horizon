@@ -1,9 +1,8 @@
 //! A slider: one value in a range, moved by pressing or dragging along
 //! its track, or from the keyboard.
 
+use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::reactive_graph::traits::{Get, GetUntracked};
-use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{Callable, Callback, Component, El, dispatched, el, prevent_default};
 use keyboard_types::{Key, NamedKey};
 
@@ -49,7 +48,7 @@ impl Range {
 /// A slider over `value`.
 pub struct Slider {
     /// The value: the slider follows it.
-    pub value: Signal<f64>,
+    pub value: Accessor<f64>,
     pub range: Range,
     /// Told of each value a person set.
     pub on_change: Callback<f64>,

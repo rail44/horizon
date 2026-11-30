@@ -17,6 +17,7 @@
 //! session manager lists and puts back in a pane; a session ends when it
 //! is terminated, or when the shell in it goes.
 
+use horizon_ui::Accessor;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -34,7 +35,6 @@ use horizon_ui::reactive_graph::signal::RwSignal;
 use horizon_ui::reactive_graph::traits::{
     Get, GetUntracked, Set, Track, Update, With, WithUntracked, WithValue,
 };
-use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{El, each_layout, el, relayout};
 use horizon_workspace::title::derive_session_title;
 use horizon_workspace::{PaneId, SessionId, SessionKind, Side, SplitAxis, Workspace};
@@ -670,7 +670,7 @@ impl Shell {
                     }
                     let (mounted, view) = TerminalPlugin {
                         session,
-                        look: Signal::derive(move || shell.theme.with(Theme::terminal)),
+                        look: Accessor::from(move || shell.theme.with(Theme::terminal)),
                         open_link: Some(Rc::new(move |link: &str| shell.follow_link(link))),
                     }
                     .mount_keeping();

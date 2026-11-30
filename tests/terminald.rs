@@ -143,7 +143,7 @@ fn a_session_of_a_real_terminald_runs_what_is_typed_into_the_view() {
     let app = App::new(900, 540, "Test", "", || {
         let (root, state) = build(TerminalView {
             session: Session::attached(handle).into(),
-            look: Theme::built_in().terminal().into(),
+            look: horizon_ui::Accessor::value(Theme::built_in().terminal()),
             open_link: None,
         });
         terminal = Some(state);

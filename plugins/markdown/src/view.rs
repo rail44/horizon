@@ -12,12 +12,12 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::reactive_graph::effect::Effect;
 use horizon_ui::reactive_graph::graph::untrack;
 use horizon_ui::reactive_graph::signal::{ReadSignal, WriteSignal, signal};
-use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, With};
-use horizon_ui::reactive_graph::wrappers::read::Signal;
+use horizon_ui::reactive_graph::traits::{Get, Set, With};
 use horizon_ui::{Callable, Callback, Component, El, dispatched, el};
 
 use horizon_components::markdown::{Headings, render};
@@ -58,9 +58,9 @@ mod styles {
 /// to other Markdown files are followed in place, with a way back.
 pub struct Markdown {
     /// The file shown: the view follows it.
-    pub path: Signal<Option<PathBuf>>,
+    pub path: Accessor<Option<PathBuf>>,
     /// Whether there is a file to go back to.
-    pub can_go_back: Signal<bool>,
+    pub can_go_back: Accessor<bool>,
     /// Told of a link to another Markdown file followed.
     pub on_follow: Callback<PathBuf>,
     /// Told of the way back taken.
@@ -81,7 +81,7 @@ struct Read {
 /// What the view keeps: what it read of the file shown, and a notice.
 #[derive(Clone, Copy)]
 struct State {
-    path: Signal<Option<PathBuf>>,
+    path: Accessor<Option<PathBuf>>,
     on_follow: Callback<PathBuf>,
     read: ReadSignal<Read>,
     set_read: WriteSignal<Read>,
@@ -159,7 +159,7 @@ impl Component for Markdown {
 
 fn build(
     state: State,
-    can_go_back: Signal<bool>,
+    can_go_back: Accessor<bool>,
     on_back: Callback<()>,
     open_url: Callback<String>,
 ) -> El {

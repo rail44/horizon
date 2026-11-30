@@ -2,8 +2,10 @@
 //!
 //! A component is a struct of what it is given (its props) that builds
 //! its element once, by value: `view` takes the props and they are gone.
-//! A prop is a plain value, or a `Signal` where it changes, which the
-//! component reads and never writes. What the component would change --
+//! A prop is a plain value, or an [`Accessor`](crate::Accessor) where it
+//! changes, which the component reads and never writes -- made with
+//! `.into()` from a signal's reading half, a memo or a closure that reads
+//! signals. What the component would change --
 //! a value chosen, a field typed in, a menu opened -- it tells through a
 //! [`Callback`] prop, as it does what happens once (a press); whoever
 //! placed it changes what it holds, and the component follows. What

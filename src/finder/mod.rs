@@ -6,6 +6,7 @@
 //! A row is the file's path as it is written, its directories muted. A
 //! path too long for the row loses its start, so the file's name stays.
 
+use horizon_ui::Accessor;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -13,7 +14,6 @@ use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::keys::Key;
 use horizon_ui::reactive_graph::signal::RwSignal;
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, With, WithUntracked};
-use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{Callable, Callback, Component, El, dispatched, el, relayout};
 
 use horizon_components::{Field, Prompt, ROW_SELECTED, list_row};
@@ -237,7 +237,7 @@ impl Component for Finder {
                             input,
                             prompt: Some(Prompt {
                                 text: "Find a file...".into(),
-                                shown: Signal::derive(move || query.get().is_empty()),
+                                shown: Accessor::from(move || query.get().is_empty()),
                             }),
                             value: Some(query.into()),
                             on_input: Some(Callback::new(move |typed| query.set(typed))),

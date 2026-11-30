@@ -11,12 +11,12 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::reactive_graph::effect::Effect;
 use horizon_ui::reactive_graph::owner::LocalStorage;
 use horizon_ui::reactive_graph::signal::RwSignal;
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, Update};
-use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::windowed::windowed;
 use horizon_ui::{
     Callable, Callback, Component, El, dispatched, el, prevent_default, stop_propagation,
@@ -212,7 +212,7 @@ impl Agent {
 
 /// The session as the view is given it: it follows it. (Of this thread:
 /// the units are shared, not sent.)
-pub type Shown = Signal<Option<Transcript>, LocalStorage>;
+pub type Shown = Accessor<Option<Transcript>>;
 
 /// The view of an agent session.
 pub struct AgentView {
@@ -349,8 +349,8 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
             .child(el("div").class(styles::FIELD).child(Field {
                 input: state.field,
                 prompt: Some(Prompt {
-                    text: Signal::derive(move || placeholder(state.status.get()).to_string()),
-                    shown: Signal::derive(move || state.typed.get().is_empty()),
+                    text: Accessor::from(move || placeholder(state.status.get()).to_string()),
+                    shown: Accessor::from(move || state.typed.get().is_empty()),
                 }),
                 value: Some(state.typed.into()),
                 on_input: Some(Callback::new(move |typed| state.typed.set(typed))),
