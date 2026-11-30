@@ -114,6 +114,15 @@ path>`, in a target directory of its own built with `KACHE_DISABLED=1`
 (§4.3 says why). ephyra is 0.0.1 and its API is not frozen: its version
 is kept as it is, and the properties are mended when it is raised.
 
+A failing input is kept in the crate's `.ephyra/regressions/` and
+replayed first on every later run. That directory is committed, as
+ephyra's own documentation says to (`src/regressions.rs`: "Commit the
+directory to keep that guarantee for the whole team"; owner decision
+2026-12-01). An entry whose generator has changed is skipped with a
+warning, not failed, so one is deleted when its generator changes. The
+rest of `.ephyra/` (observation traces, coverage targets) is written
+only when asked for and is not committed.
+
 ### 2.3 Views and processes: scenarios over shared harness
 
 The root package's tests that build a view or the shell into a
