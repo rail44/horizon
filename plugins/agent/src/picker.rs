@@ -193,6 +193,7 @@ pub fn open(at_effort: bool) {
                 text: Signal::derive(|| "choose".to_string()),
                 shown: Signal::derive(move || query.get().is_empty()),
             }),
+            value: Some(query),
         };
         let list = {
             let (listed, empty) = (listed.clone(), listed.clone());
@@ -224,8 +225,7 @@ pub fn open(at_effort: bool) {
             .child(list);
         input
             .on("input", move |event| {
-                if let DomEventData::Input(typed) = &event.data {
-                    query.set(typed.value.clone());
+                if let DomEventData::Input(_) = &event.data {
                     chosen.set(0);
                 }
             })
@@ -248,7 +248,6 @@ pub fn open(at_effort: bool) {
                         } else {
                             stage.set(Stage::Providers);
                             query.set(String::new());
-                            input.set_value("");
                             chosen.set(0);
                         }
                     }

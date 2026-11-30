@@ -6,12 +6,12 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use horizon_components::{
-    AlertDialog, ColorPicker, MenuButton, MenuItem, MenuLabel, ROW_SELECTED, Range, Select, Slider,
-    list_row,
+    AlertDialog, ColorPicker, Field, MenuButton, MenuItem, MenuLabel, ROW_SELECTED, Range, Select,
+    Slider, list_row,
 };
 use horizon_theme_css::{Theme, themed};
 use horizon_ui::blitz_dom::NodeId;
-use horizon_ui::blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
+use horizon_ui::blitz_traits::events::{BlitzImeEvent, BlitzKeyEvent, KeyState, UiEvent};
 use horizon_ui::reactive_graph::signal::RwSignal;
 use horizon_ui::reactive_graph::traits::{GetUntracked, Set};
 use horizon_ui::testing::{Pointer, click_at, pointer};
@@ -621,4 +621,48 @@ fn paint_the_gallery() {
         picture.extend_from_slice(&[*red, *green, *blue]);
     }
     std::fs::write(out, picture).expect("the picture written");
+}
+
+/// A field over a value: what is typed is set on it, and what is set on
+/// it is what the field holds.
+#[test]
+fn a_field_holds_its_value_and_sets_it_as_it_is_typed_in() {
+    let made = Rc::new(RefCell::new(None));
+    let kept = made.clone();
+    let app = open(move || {
+        let value = RwSignal::new("draft".to_string());
+        let input = el("input").attr("type", "text");
+        *kept.borrow_mut() = Some((value, input));
+        Field {
+            input,
+            prompt: None,
+            value: Some(value),
+        }
+        .view()
+    });
+    let (value, input) = made.borrow().unwrap();
+    let held = || {
+        let document = app.document();
+        let document = document.borrow();
+        let node = document.get_node(input.0).unwrap();
+        let data = node.element_data().unwrap().text_input_data().unwrap();
+        data.editor.raw_text().to_string()
+    };
+    app.run_effects();
+    app.resolve();
+    assert_eq!(held(), "draft");
+
+    // Typed in, the value follows.
+    click(&app, input.0, 0.9, 0.5);
+    app.dispatch(UiEvent::Ime(BlitzImeEvent::Commit("!".to_string())));
+    app.run_effects();
+    app.resolve();
+    assert_eq!(value.get_untracked(), "draft!");
+    assert_eq!(held(), "draft!");
+
+    // Emptied by whoever placed it, so is the field.
+    value.set(String::new());
+    app.run_effects();
+    app.resolve();
+    assert_eq!(held(), "");
 }

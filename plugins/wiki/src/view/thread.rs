@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::reactive_graph::traits::{GetUntracked, Set, With};
+use horizon_ui::reactive_graph::traits::{GetUntracked, With};
 use horizon_ui::{El, el, prevent_default, stop_propagation};
 
 use horizon_components::{Chip, Tone};
@@ -24,16 +24,7 @@ const CLOSE: &str = "Close";
 /// The field for a comment, with what was typed so far in it.
 pub(super) fn composer(state: State) -> El {
     let field = el("textarea").attr("rows", "2");
-    let typed = state.typed.get_untracked();
-    if !typed.is_empty() {
-        field.set_value(&typed);
-    }
     field
-        .on("input", move |event| {
-            if let DomEventData::Input(input) = &event.data {
-                state.typed.set(input.value.clone());
-            }
-        })
         .on("keydown", move |event| {
             let DomEventData::KeyDown(key) = &event.data else {
                 return;
@@ -58,6 +49,8 @@ pub(super) fn composer(state: State) -> El {
                 .child(horizon_components::Field {
                     input: field,
                     prompt: None,
+                    // (What was typed so far, in it.)
+                    value: Some(state.typed),
                 }),
         )
         .child(

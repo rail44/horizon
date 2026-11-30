@@ -7,7 +7,6 @@
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::keys::Key;
 use horizon_ui::reactive_graph::computed::Memo;
-use horizon_ui::reactive_graph::effect::Effect;
 use horizon_ui::reactive_graph::signal::RwSignal;
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, WithUntracked};
 use horizon_ui::reactive_graph::wrappers::read::Signal;
@@ -76,18 +75,11 @@ fn list(
     let input = el("input")
         .attr("type", "text")
         .on("input", move |event| {
-            if let DomEventData::Input(input) = &event.data {
-                search.query.set(input.value.clone());
+            if let DomEventData::Input(_) = &event.data {
                 search.chosen.set(0);
             }
         })
         .focus();
-    // What was typed is taken back by whoever empties it: a step taken.
-    Effect::new(move |_| {
-        if search.query.get().is_empty() {
-            input.set_value("");
-        }
-    });
     let rows = Memo::new(move |_| rows(&search.query.get()));
     let clicked = picked.clone();
     let items = el("div").class(styles::ITEMS).each(
@@ -145,6 +137,8 @@ fn list(
                 text: "Search...".into(),
                 shown: Signal::derive(move || search.query.get().is_empty()),
             }),
+            // (Emptied by whoever takes a step.)
+            value: Some(search.query),
         }))
         .child(items)
 }

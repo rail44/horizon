@@ -342,7 +342,6 @@ impl BoardThread {
                     return;
                 }
                 self.status_typed.set(String::new());
-                self.status.set_value("");
                 self.mutate(move |store| {
                     Box::pin(async move { store.set_status(id, &status).await })
                 });
@@ -362,7 +361,6 @@ impl BoardThread {
                     return;
                 }
                 self.typed.set(String::new());
-                self.reply.set_value("");
                 let consulted = text.clone();
                 self.mutate(move |store| {
                     Box::pin(async move { store.comment(id, "owner", &text).await })
@@ -626,33 +624,28 @@ pub fn view(
         move |(closed, has_session)| actions(state, *closed, *has_session),
     );
     let status_field = el("div").class(styles::STATUS).child(Field {
-        input: status
-            .on("input", move |event| {
-                if let DomEventData::Input(input) = &event.data {
-                    state.status_typed.set(input.value.clone());
+        input: status.on("keydown", move |event| {
+            let DomEventData::KeyDown(key) = &event.data else {
+                return;
+            };
+            match &key.key {
+                Key::Named(NamedKey::Enter) => {
+                    state.execute(ThreadCommand::SaveStatus);
+                    prevent_default();
                 }
-            })
-            .on("keydown", move |event| {
-                let DomEventData::KeyDown(key) = &event.data else {
-                    return;
-                };
-                match &key.key {
-                    Key::Named(NamedKey::Enter) => {
-                        state.execute(ThreadCommand::SaveStatus);
-                        prevent_default();
-                    }
-                    Key::Named(NamedKey::Escape) => {
-                        state.execute(ThreadCommand::LeaveComposer);
-                    }
-                    _ => {}
+                Key::Named(NamedKey::Escape) => {
+                    state.execute(ThreadCommand::LeaveComposer);
                 }
-                // The field's keys are its own.
-                stop_propagation();
-            }),
+                _ => {}
+            }
+            // The field's keys are its own.
+            stop_propagation();
+        }),
         prompt: Some(Prompt {
             text: chrome::CHANGE_STATUS.into(),
             shown: Signal::derive(move || state.status_typed.with(String::is_empty)),
         }),
+        value: Some(state.status_typed),
     });
     let line = el("div")
         .class(styles::STATE)
@@ -759,10 +752,7 @@ pub fn view(
                 .attr_dyn("style", move || {
                     format!("height: calc(var(--body-line) * {})", rows.get())
                 })
-                .on("input", move |event| {
-                    if let DomEventData::Input(input) = &event.data {
-                        state.typed.set(input.value.clone());
-                    }
+                .on("input", move |_| {
                     // As tall as its lines, within its bounds.
                     dispatched(move |page| {
                         if let Some(lines) = page.lines(reply) {
@@ -793,6 +783,7 @@ pub fn view(
                 text: chrome::WRITE_REPLY.into(),
                 shown: Signal::derive(move || state.typed.with(String::is_empty)),
             }),
+            value: Some(state.typed),
         })
         .child(
             el("div")

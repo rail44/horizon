@@ -198,6 +198,7 @@ fn fields() -> El {
                             text: "Add a task...".into(),
                             shown: true.into(),
                         }),
+                        value: None,
                     }
                     .view(),
                 ),
@@ -205,6 +206,7 @@ fn fields() -> El {
                     Field {
                         input: typed,
                         prompt: None,
+                        value: None,
                     }
                     .view(),
                 ),

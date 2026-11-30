@@ -196,8 +196,6 @@ impl Agent {
             return;
         }
         self.typed.set(String::new());
-        let field = self.field;
-        field.set_value("");
         self.ask(Asked::Send(text));
     }
 
@@ -313,10 +311,7 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
         .attr_dyn("style", move || {
             format!("height: calc(var(--body-line) * {})", rows.get())
         })
-        .on("input", move |event| {
-            if let DomEventData::Input(input) = &event.data {
-                state.typed.set(input.value.clone());
-            }
+        .on("input", move |_| {
             // The field is as tall as its lines, up to a bound; the lines
             // are the editor's own, so a wrapped line counts.
             let field = state.field;
@@ -360,6 +355,7 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
                     text: Signal::derive(move || placeholder(state.status.get()).to_string()),
                     shown: Signal::derive(move || state.typed.get().is_empty()),
                 }),
+                value: Some(state.typed),
             }))
             .child(
                 el("div")

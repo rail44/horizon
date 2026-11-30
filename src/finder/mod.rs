@@ -166,7 +166,6 @@ impl Component for Finder {
             .attr("type", "text")
             .on("input", move |event| {
                 if let DomEventData::Input(input) = &event.data {
-                    query.set(input.value.clone());
                     chosen.set(0);
                     source.type_in(&input.value);
                     look(10);
@@ -240,6 +239,7 @@ impl Component for Finder {
                                 text: "Find a file...".into(),
                                 shown: Signal::derive(move || query.get().is_empty()),
                             }),
+                            value: Some(query),
                         }
                         .class(styles::QUERY),
                     )

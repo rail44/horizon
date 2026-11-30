@@ -322,7 +322,6 @@ impl BoardList {
                     return;
                 };
                 self.typed.set(String::new());
-                self.field.set_value("");
                 self.mutate(move |store| {
                     Box::pin(async move {
                         (store.add(&title, "", None, Position::Bottom).await).map(|_| ())
@@ -710,11 +709,6 @@ pub fn view(
         .child(
             el("div").class(styles::ADD).child(Field {
                 input: field
-                    .on("input", move |event| {
-                        if let DomEventData::Input(input) = &event.data {
-                            state.typed.set(input.value.clone());
-                        }
-                    })
                     // The field's keys are its own: Enter adds the task,
                     // Escape goes back to the rows.
                     .on("keydown", move |event| {
@@ -737,6 +731,7 @@ pub fn view(
                     text: chrome::ADD_TASK.into(),
                     shown: Signal::derive(move || state.typed.with(String::is_empty)),
                 }),
+                value: Some(state.typed),
             }),
         )
         .when(
