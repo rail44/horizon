@@ -506,8 +506,60 @@ A mutant is run once, on one random seed, so a fact the model reaches
 only in a rare state (three groups, say) is caught in some runs and not
 others; both measures above are of one run each.
 
+### 4.7 The remaining tests reviewed (2026-11-30)
+
+Each of the 182 remaining example tests was read for the fact it
+checks. Most hold a fact of their own the model does not: moving and
+swapping, navigation, resizing, arranging, the mode's cursor, the saved
+state and its validation, sessions' activity, the commands' enablement.
+The rest:
+
+- held only what the model or another test holds;
+- built a state validation refuses (an agent's plugin on a pane of no
+  session) and asserted the title it gave;
+- restated the code (the destructive flag computed with the product's
+  own `matches!`; the command list's order, count and titles), or held
+  less than their name (a strip's close never said which tab closed);
+- named code that is gone in their comments, or had a name their body
+  does not check.
+
+What was done (owner decision 2026-11-30, in this order):
+
+1. The replay checks, beside what the model compares, that every state
+   it reaches is in its canonical form and reads back from its saved
+   state as itself. It catches no mutant the examples miss; it holds
+   both for states no example builds.
+2. 18 tests were deleted and 4 changed: the command list is checked for
+   what a key binding relies on (a kebab-case `name` of its own), the
+   strip's close for the tab it closed, the snapshot for each pane's
+   own title and the focused one's (`active_title`), and the two tests
+   on a refused state use a view's plugin. The title format
+   (`Terminal #n`) is asserted in one place, `session_summaries`'.
+
+cargo-mutants over the crate: 117 missed before the deletions, and the
+same set after (the first run after them missed `active_title` and the
+snapshot's pane lookup, which deleted tests had held through titles;
+the snapshot test now holds both). Tests: 165 (164 examples and the
+model test).
+
+Left as they are: tests of product code nothing outside the tests calls
+(`close_cursor_pane`, `close_active_pane`, `terminate_active_session`,
+`tab_summaries`, `lineage::order_as_lineage_tree`,
+`commands::filter_command_entries`, `split_render_plan`) and of
+`abbreviate_directory`'s `repo_root` branch, which no caller reaches;
+whether that code goes is §5's question. Facts written as one example
+that are invariants over many inputs (the rectangles of `nav.rs`,
+swapping and resizing) are §2.2's candidates.
+
 ## 5. Open
 
-Nothing yet. cargo-mutants is run by hand, not in the gate (owner
-decision 2026-11-30).
+- Whether the product code nothing outside the tests calls (§4.7) is
+  deleted with its tests. That a close acts on the cursor's pane when
+  it is not the focused one is held only by `close_cursor_pane`'s
+  tests: no test of `close_cursor_pane_or_tab`, the path the shell
+  takes, moves the cursor off the focus to another pane (those of
+  `groups.rs` put it on a strip).
+
+cargo-mutants is run by hand, not in the gate (owner decision
+2026-11-30).
 
