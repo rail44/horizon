@@ -1,6 +1,7 @@
 //! `workspace.qnt`'s runs replayed on `Workspace`: after every step, the
-//! tabs, the shown tab, the focus, the sessions and what the operation
-//! returned must be the model's.
+//! row of groups and panes, the groups' tabs, the focus, the group that
+//! last had focus, the sessions and what the operation returned must be
+//! the model's.
 
 use std::collections::BTreeMap;
 
@@ -8,6 +9,7 @@ use quint_connect::{Driver, Result, State, Step, quint_run, switch};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
+use super::super::mode::{Cursor, WorkspaceMode};
 use super::super::types::{LayoutNode, TabGroupId};
 use super::super::*;
 use crate::SessionId;
@@ -19,6 +21,21 @@ struct Tab {
     axis: String,
     cols: Vec<Vec<i64>>,
     active: i64,
+}
+
+/// Tabs, and the index of the one shown (-1 with none).
+#[derive(Debug, Deserialize, PartialEq)]
+struct Group {
+    tabs: Vec<Tab>,
+    shown: i64,
+}
+
+/// A child of the workspace's row: a group, or a pane under no group.
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(tag = "tag", content = "value")]
+enum Cell {
+    G(i64),
+    P(i64),
 }
 
 /// What an operation returned, panes and sessions by their number, -1 for
@@ -40,10 +57,12 @@ enum Answer {
 /// What the model holds of the workspace, panes and sessions by their
 /// number; a pane of a view shows session -1.
 #[derive(Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 struct Seen {
-    tabs: Vec<Tab>,
-    shown: i64,
+    cells: Vec<Cell>,
+    groups: BTreeMap<i64, Group>,
     focus: i64,
+    last_group: i64,
     sessions: BTreeMap<i64, i64>,
     shows: BTreeMap<i64, i64>,
     answer: Answer,
@@ -62,13 +81,14 @@ enum Returned {
     Closed(CloseCursorOutcome),
 }
 
-/// The workspace under test, the panes and sessions it has made in the
-/// order it made them (the model's numbers), and what the last operation
-/// returned.
+/// The workspace under test, the panes, groups and sessions it has made
+/// in the order it made them (the model's numbers), and what the last
+/// operation returned.
 #[derive(Default)]
 struct Replay {
     workspace: Option<Workspace>,
     panes: Vec<PaneId>,
+    groups: Vec<TabGroupId>,
     sessions: Vec<SessionId>,
     returned: Returned,
 }
@@ -78,6 +98,13 @@ fn view() -> PluginPane {
         name: "view".to_string(),
         title: "View".to_string(),
         state: serde_json::Value::Null,
+    }
+}
+
+fn side(name: &str) -> Side {
+    match name {
+        "L" => Side::Left,
+        _ => Side::Right,
     }
 }
 
@@ -111,6 +138,14 @@ impl Replay {
         number(&self.panes, pane)
     }
 
+    fn group(&self, number: i64) -> TabGroupId {
+        self.groups[usize::try_from(number).expect("a group's number")]
+    }
+
+    fn group_number(&self, group: TabGroupId) -> Result<i64> {
+        number(&self.groups, group)
+    }
+
     fn session_number(&self, session: SessionId) -> Result<i64> {
         number(&self.sessions, session)
     }
@@ -129,12 +164,17 @@ impl Replay {
             .collect()
     }
 
-    /// Numbers the panes and sessions the last step made.
+    /// Numbers the panes, groups and sessions the last step made.
     fn number_new(&mut self) {
         let workspace = self.workspace.as_ref().expect("init comes first");
         for pane in &workspace.panes {
             if !self.panes.contains(&pane.id) {
                 self.panes.push(pane.id);
+            }
+        }
+        for group in workspace.root.groups() {
+            if !self.groups.contains(&group.id) {
+                self.groups.push(group.id);
             }
         }
         for session in &workspace.sessions {
@@ -144,11 +184,34 @@ impl Replay {
         }
     }
 
-    fn group(&mut self) -> TabGroupId {
-        match self.workspace().layout() {
-            LayoutNode::Tabs(group) => group.id,
-            other => panic!("the model's workspace is one group, not {other:?}"),
+    /// Puts a new pane beside group `number`'s strip, as the cursor on the
+    /// strip does in workspace mode.
+    fn split_group<T>(&mut self, number: i64, split: impl FnOnce(&mut Workspace) -> T) -> T {
+        let group = self.group(number);
+        let workspace = self.workspace();
+        workspace.workspace_mode = WorkspaceMode::Commands {
+            cursor: Some(Cursor::Strip(group)),
+        };
+        let made = split(workspace);
+        workspace.exit_workspace_mode();
+        made
+    }
+
+    fn cell(&self, node: &LayoutNode) -> Result<Cell> {
+        match node {
+            LayoutNode::Tabs(group) => Ok(Cell::G(self.group_number(group.id)?)),
+            LayoutNode::Pane(pane) => Ok(Cell::P(self.pane_number(*pane)?)),
+            LayoutNode::Split { .. } => anyhow::bail!("a split in the row"),
         }
+    }
+
+    fn group_of(&self, group: &super::super::types::TabGroup) -> Result<Group> {
+        Ok(Group {
+            tabs: (group.tabs.iter())
+                .map(|tab| self.tab(tab))
+                .collect::<Result<_>>()?,
+            shown: group.shown_index().map_or(Ok(-1), i64::try_from)?,
+        })
     }
 
     /// The session the pane of `number` shows.
@@ -253,6 +316,11 @@ impl Replay {
                 let pane = self.workspace().open_tab_with_view_activated(view(), activate);
                 *returned = Returned::Pane(Some(pane));
             },
+            NewTabHere => {
+                let session = (self.workspace())
+                    .new_tab_at_cursor_with_new_session(SessionKind::Terminal);
+                *returned = Returned::NewSession(session);
+            },
             Split(target: i64, axis: String, activate: bool) => {
                 let target = self.session_of(target);
                 let session = self.workspace().split_session_with_new_session(
@@ -273,6 +341,18 @@ impl Replay {
                 );
                 *returned = Returned::Pane(pane);
             },
+            SplitGroup(group: i64, side: String, activate: bool) => {
+                let session = self.split_group(group, |workspace| {
+                    workspace.split_cursor_with_new_session(SessionKind::Terminal, self::side(&side), activate)
+                });
+                *returned = Returned::NewSession(session);
+            },
+            SplitGroupView(group: i64, side: String) => {
+                let pane = self.split_group(group, |workspace| {
+                    workspace.split_cursor_with_view(view(), self::side(&side))
+                });
+                *returned = Returned::Pane(Some(pane));
+            },
             ClosePaneOrTab(pane: i64) => {
                 let pane = self.pane(pane);
                 *returned = Returned::Closed(self.workspace().close_pane_or_tab(pane));
@@ -281,12 +361,12 @@ impl Replay {
                 let pane = self.pane(pane);
                 *returned = Returned::Session(self.workspace().close_pane(pane));
             },
-            CloseTab(index: usize) => {
-                let group = self.group();
+            CloseTab(group: i64, index: usize) => {
+                let group = self.group(group);
                 *returned = Returned::Sessions(self.workspace().close_tab_in(group, index));
             },
-            ActivateTab(index: usize) => {
-                let group = self.group();
+            ActivateTab(group: i64, index: usize) => {
+                let group = self.group(group);
                 *returned = Returned::Flag(self.workspace().activate_tab_in(group, index));
             },
             ActivatePane(pane: i64) => {
@@ -314,13 +394,21 @@ impl Replay {
 impl State<Replay> for Seen {
     fn from_driver(replay: &Replay) -> Result<Self> {
         let workspace = replay.workspace.as_ref().expect("init comes first");
-        let LayoutNode::Tabs(group) = workspace.layout() else {
-            anyhow::bail!("the model's workspace is one group");
+        let cells = match workspace.layout() {
+            LayoutNode::Split {
+                axis: SplitAxis::Horizontal,
+                children,
+            } => (children.iter())
+                .map(|child| replay.cell(&child.node))
+                .collect::<Result<_>>()?,
+            LayoutNode::Split { .. } => anyhow::bail!("a vertical row"),
+            node => vec![replay.cell(node)?],
         };
-        let tabs = (group.tabs.iter())
-            .map(|tab| replay.tab(tab))
+        let groups = (workspace.root.groups().into_iter())
+            .map(|group| Ok((replay.group_number(group.id)?, replay.group_of(group)?)))
             .collect::<Result<_>>()?;
-        let shown = group.shown_index().map_or(Ok(-1), i64::try_from)?;
+        let last_group =
+            (workspace.last_group).map_or(Ok(-1), |group| replay.group_number(group))?;
         let focus = replay.maybe_pane(workspace.focus)?;
         let sessions = (workspace.sessions.iter())
             .map(|session| {
@@ -337,9 +425,10 @@ impl State<Replay> for Seen {
             })
             .collect::<Result<_>>()?;
         Ok(Self {
-            tabs,
-            shown,
+            cells,
+            groups,
             focus,
+            last_group,
             sessions,
             shows,
             answer: replay.answer()?,
