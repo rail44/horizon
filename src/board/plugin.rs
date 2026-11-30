@@ -123,9 +123,10 @@ impl Plugin for BoardListPlugin {
 
     fn mount(self, _: (), ask: Callback<ListAsked>) -> Mounted<(), BoardListCommand> {
         let sessions = sessions(self.activity, ask, ListAsked::Bound);
-        let (view, list) = list::view(self.source, self.background, sessions, move |asked| {
+        let list = list::BoardList::new(self.source, self.background, sessions, move |asked| {
             ask.run(ListAsked::View(asked))
         });
+        let view = horizon_ui::Component::view(list::BoardListView { list });
         let run = Callback::new(move |command| {
             let asked = match command {
                 BoardListCommand::ToggleExpansion => {

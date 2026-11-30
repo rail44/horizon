@@ -3,7 +3,7 @@
 //! with a field to add one. Rows are selected, folded and opened from the
 //! keyboard, and reordered among their siblings by dragging.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -107,18 +107,16 @@ pub enum Asked {
     OpenThread(u64),
 }
 
-/// What the view keeps that is not a signal.
+/// What the list keeps that is not a signal.
 struct Held {
     source: Source,
     background: Background,
     ask: Box<dyn Fn(Asked)>,
-    /// Each task's row on the page.
-    rows: RefCell<HashMap<u64, El>>,
-    /// The task whose row is to be brought into view at the next layout.
-    reveal: Cell<Option<u64>>,
 }
 
-/// The view's state, for whoever placed it to read or drive.
+/// The list as a pane keeps it: the tasks read from the store, which are
+/// shown and which selected, what is typed for a new one. Its commands
+/// change it; the view ([`BoardListView`]) is given it and follows it.
 #[derive(Clone, Copy)]
 pub struct BoardList {
     items: RwSignal<Vec<Item>>,
@@ -132,14 +130,11 @@ pub struct BoardList {
     pub notice: RwSignal<Option<String>>,
     /// What the sessions the tasks are bound to are doing.
     pub activity: Activity,
-    /// The row being dragged, and the row and half it would land by.
-    carried: RwSignal<Option<u64>>,
-    indicator: RwSignal<Option<(u64, DropHalf)>>,
     typed: RwSignal<String>,
+    /// The task whose row is to be brought into view: the view does, and
+    /// takes it.
+    reveal: RwSignal<Option<u64>>,
     held: StoredValue<Rc<Held>, LocalStorage>,
-    pub element: El,
-    field: El,
-    scroll: El,
 }
 
 /// The store as the list reads it: the tasks, and how far the owner has
@@ -246,7 +241,7 @@ impl BoardList {
         let next = step_selection(&visible, selected, forward);
         if next != selected {
             self.selected.set(next);
-            self.held().reveal.set(next);
+            self.reveal.set(next);
         }
     }
 
@@ -254,10 +249,7 @@ impl BoardList {
         match command {
             ListCommand::SelectNext => self.step(true),
             ListCommand::SelectPrevious => self.step(false),
-            ListCommand::SelectTask(id) => {
-                self.selected.set(Some(id));
-                self.element.focus();
-            }
+            ListCommand::SelectTask(id) => self.selected.set(Some(id)),
             ListCommand::Expand => {
                 if let Some(row) = self.selected_row().filter(|row| row.collapsed) {
                     self.collapsed.update(|collapsed| {
@@ -279,7 +271,7 @@ impl BoardList {
                     self.rebuild();
                 } else if let Some(parent) = row.item.parent {
                     self.selected.set(Some(parent));
-                    self.held().reveal.set(Some(parent));
+                    self.reveal.set(Some(parent));
                 }
             }
             ListCommand::ToggleExpansion(id) => {
@@ -477,48 +469,70 @@ fn row(state: BoardList, marks: &Marks, row: &Row) -> El {
         )
 }
 
-/// Builds the list over `source`'s store, read at once and again whenever
-/// its log takes a write; `ask` hears what the list asks for.
-pub fn view(
-    source: Source,
-    background: Background,
-    sessions: Sessions,
-    ask: impl Fn(Asked) + 'static,
-) -> (El, BoardList) {
-    let state = BoardList {
-        items: RwSignal::new(Vec::new()),
-        positions: RwSignal::new(HashMap::new()),
-        rows: RwSignal::new(Vec::new()),
-        collapsed: RwSignal::new(HashSet::new()),
-        selected: RwSignal::new(None),
-        finished_expanded: RwSignal::new(false),
-        notice: RwSignal::new(None),
-        activity: sessions.activity,
-        carried: RwSignal::new(None),
-        indicator: RwSignal::new(None),
-        typed: RwSignal::new(String::new()),
-        held: StoredValue::new_local(Rc::new(Held {
-            source: source.clone(),
-            background: background.clone(),
-            ask: Box::new(ask),
-            rows: RefCell::default(),
-            reveal: Cell::new(None),
-        })),
-        element: el("div").class(styles::BOARD_LIST).attr("tabindex", "0"),
-        field: el("input").attr("type", "text"),
-        scroll: el("div").class(styles::ROWS),
-    };
-    // Whoever placed the view is told which sessions its tasks name.
-    Effect::new(move |_| {
-        (sessions.bound).set(state.items.with(|items| model::bound_sessions(items)));
-    });
-    let (root, scroll, field) = (state.element, state.scroll, state.field);
-    let held = state.held();
-    state.load();
-    if let Source::Root(root) = source {
-        let stop = follow(root, background.clone(), move || state.load());
-        horizon_ui::reactive_graph::owner::on_cleanup(move || drop(stop));
+impl BoardList {
+    /// The list over `source`'s store, read at once and again whenever
+    /// its log takes a write; `ask` hears what the list asks for.
+    pub fn new(
+        source: Source,
+        background: Background,
+        sessions: Sessions,
+        ask: impl Fn(Asked) + 'static,
+    ) -> Self {
+        let list = BoardList {
+            items: RwSignal::new(Vec::new()),
+            positions: RwSignal::new(HashMap::new()),
+            rows: RwSignal::new(Vec::new()),
+            collapsed: RwSignal::new(HashSet::new()),
+            selected: RwSignal::new(None),
+            finished_expanded: RwSignal::new(false),
+            notice: RwSignal::new(None),
+            activity: sessions.activity,
+            typed: RwSignal::new(String::new()),
+            reveal: RwSignal::new(None),
+            held: StoredValue::new_local(Rc::new(Held {
+                source: source.clone(),
+                background: background.clone(),
+                ask: Box::new(ask),
+            })),
+        };
+        // Whoever placed the list is told which sessions its tasks name.
+        Effect::new(move |_| {
+            (sessions.bound).set(list.items.with(|items| model::bound_sessions(items)));
+        });
+        list.load();
+        if let Source::Root(root) = source {
+            let stop = follow(root, background, move || list.load());
+            horizon_ui::reactive_graph::owner::on_cleanup(move || drop(stop));
+        }
+        list
     }
+
+    /// Takes in what the background has finished: whether there was any.
+    fn take_in(&self) -> bool {
+        self.held().background.take_in()
+    }
+}
+
+/// The list's view, over the list a pane keeps.
+pub struct BoardListView {
+    pub list: BoardList,
+}
+
+impl Component for BoardListView {
+    fn view(self) -> El {
+        view(self.list)
+    }
+}
+
+fn view(state: BoardList) -> El {
+    let root = el("div").class(styles::BOARD_LIST).attr("tabindex", "0");
+    let field = el("input").attr("type", "text");
+    let scroll = el("div").class(styles::ROWS);
+    // The row being dragged, and the row and half it would land by.
+    let carried = RwSignal::new(None::<u64>);
+    let indicator = RwSignal::new(None::<(u64, DropHalf)>);
+    // Each task's row on the page.
+    let elements: Rc<RefCell<HashMap<u64, El>>> = Rc::default();
 
     // The row pressed and where, until the button comes up.
     let pressed = RwSignal::new(None::<(u64, f32, f32)>);
@@ -527,10 +541,10 @@ pub fn view(
 
     let marks = Marks {
         selected: OneOf::new(move || state.selected.get()),
-        carried: OneOf::new(move || state.carried.get()),
-        indicator: OneOf::new(move || state.indicator.get()),
+        carried: OneOf::new(move || carried.get()),
+        indicator: OneOf::new(move || indicator.get()),
     };
-    let known = held.clone();
+    let known = elements.clone();
     scroll.each(
         move || {
             let (count, unread) = state.rows.with(|rows| finished_summary(rows));
@@ -576,7 +590,7 @@ pub fn view(
                         pressed.set(Some((id, pointer.page_x(), pointer.page_y())));
                     }
                 });
-                known.rows.borrow_mut().insert(id, element);
+                known.borrow_mut().insert(id, element);
                 element
             }
             Line::Band {
@@ -603,15 +617,16 @@ pub fn view(
 
     // The selection is kept in view: a step from the keyboard scrolls the
     // rows as far as its row needs.
-    let revealing = held.clone();
+    let revealing = elements.clone();
     each_layout(move |page| {
-        if revealing.background.take_in() {
+        if state.take_in() {
             relayout();
         }
-        let Some(id) = revealing.reveal.take() else {
+        let Some(id) = state.reveal.get_untracked() else {
             return;
         };
-        let row = revealing.rows.borrow().get(&id).copied();
+        state.reveal.set(None);
+        let row = revealing.borrow().get(&id).copied();
         let (Some(row), Some(view)) = (row.and_then(|row| page.bounds(row)), page.bounds(scroll))
         else {
             return;
@@ -625,7 +640,7 @@ pub fn view(
         }
     });
 
-    let dragged = held.clone();
+    let dragged = elements.clone();
     root.keys(keyed(LIST_KEYS, move |command| state.execute(command)))
         .on("pointermove", move |event| {
             let DomEventData::PointerMove(pointer) = &event.data else {
@@ -635,11 +650,11 @@ pub fn view(
                 return;
             };
             let (x, y) = (pointer.page_x(), pointer.page_y());
-            if state.carried.get_untracked().is_none() {
+            if carried.get_untracked().is_none() {
                 if (x - from_x).abs().max((y - from_y).abs()) < SLOP {
                     return;
                 }
-                state.carried.set(Some(id));
+                carried.set(Some(id));
             }
             let dragged = dragged.clone();
             // What is under the pointer and where its box is, asked of the
@@ -648,7 +663,7 @@ pub fn view(
                 if let Some(origin) = page.bounds(root) {
                     ghost_at.set((x - origin.x as f32 + 12., y - origin.y as f32 + 12.));
                 }
-                let rows = dragged.rows.borrow();
+                let rows = dragged.borrow();
                 let over = page.under(x, y).into_iter().find_map(|element| {
                     let (target, _) = rows.iter().find(|(_, row)| **row == element)?;
                     Some((element, *target))
@@ -664,8 +679,8 @@ pub fn view(
                         .with_untracked(|items| drop_position_from_half(id, items, target, half))
                         .map(|_| (target, half))
                 });
-                if state.indicator.get_untracked() != next {
-                    state.indicator.set(next);
+                if indicator.get_untracked() != next {
+                    indicator.set(next);
                 }
             });
         })
@@ -674,15 +689,17 @@ pub fn view(
                 return;
             };
             pressed.set(None);
-            if state.carried.get_untracked().is_none() {
-                // A press and a release in place: a click on the row.
+            if carried.get_untracked().is_none() {
+                // A press and a release in place: a click on the row,
+                // which takes the keys.
                 state.execute(ListCommand::SelectTask(id));
+                root.focus();
                 return;
             }
-            let indicator = state.indicator.get_untracked();
-            state.carried.set(None);
-            state.indicator.set(None);
-            let position = indicator.and_then(|(target, half)| {
+            let landing = indicator.get_untracked();
+            carried.set(None);
+            indicator.set(None);
+            let position = landing.and_then(|(target, half)| {
                 (state.items)
                     .with_untracked(|items| drop_position_from_half(id, items, target, half))
             });
@@ -735,14 +752,14 @@ pub fn view(
             }),
         )
         .when(
-            move || state.carried.get().is_some(),
+            move || carried.get().is_some(),
             move || {
                 el("div")
                     .class(styles::GHOST)
                     .style_dyn("left", move || format!("{}px", ghost_at.get().0))
                     .style_dyn("top", move || format!("{}px", ghost_at.get().1))
                     .text_dyn(move || {
-                        let carried = state.carried.get();
+                        let carried = carried.get();
                         state.items.with(|items| {
                             (items.iter().find(|item| Some(item.id) == carried))
                                 .map(|item| item.title.clone())
@@ -750,6 +767,5 @@ pub fn view(
                         })
                     })
             },
-        );
-    (root, state)
+        )
 }

@@ -8,16 +8,16 @@ use std::time::{Duration, Instant};
 
 use horizon::background::Background;
 use horizon::board::activity::BoardSessionActivity;
-use horizon::board::list::{Asked, view};
-use horizon::board::{BoardList, Sessions, Source};
+use horizon::board::list::Asked;
+use horizon::board::{BoardList, BoardListView, Sessions, Source};
 use horizon_board::{BoardEvent, Comment, Item, Store, sample_envelopes};
 use horizon_theme_css::{Theme, themed};
-use horizon_ui::App;
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
 use horizon_ui::reactive_graph::signal::RwSignal;
 use horizon_ui::reactive_graph::traits::GetUntracked;
 use horizon_ui::testing::{Pointer, click_at, pointer};
+use horizon_ui::{App, Component};
 use horizon_workspace::SessionId;
 use keyboard_types::{Key, Modifiers, NamedKey};
 
@@ -82,9 +82,10 @@ fn open(items: Vec<Item>) -> Opened {
             activity: activity.into(),
             bound: bound.write_only(),
         };
-        let (root, state) = view(source, Background::default(), sessions, move |asked| {
+        let state = BoardList::new(source, Background::default(), sessions, move |asked| {
             log.borrow_mut().push(asked)
         });
+        let root = BoardListView { list: state }.view();
         list = Some(state);
         top = Some(root.0);
         themed(Theme::built_in, root.focus())

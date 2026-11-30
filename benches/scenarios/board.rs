@@ -73,17 +73,19 @@ fn tasks(count: usize) -> Vec<Item> {
 }
 
 fn list(count: usize) -> Stage {
-    use horizon::board::list::view;
+    use horizon::board::{BoardList, BoardListView};
+    use horizon_ui::Component;
     let source = source(tasks(count));
     let mut list = None;
     let css = horizon_theme_css::CSS;
     let mut stage = Stage::new(600, 800, css, || {
-        let (root, state) = view(
+        let state = BoardList::new(
             source,
             Background::default(),
             horizon::board::Sessions::untold(),
             |_| {},
         );
+        let root = BoardListView { list: state }.view();
         list = Some(state);
         themed(Theme::built_in, root.focus())
     });

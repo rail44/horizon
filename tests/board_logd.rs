@@ -10,15 +10,14 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use horizon::background::Background;
-use horizon::board::list::view;
 use horizon::board::model::ListCommand;
-use horizon::board::{BoardList, Source};
+use horizon::board::{BoardList, BoardListView, Source};
 use horizon_board::{Position, Store};
 use horizon_theme_css::{Theme, themed};
-use horizon_ui::App;
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{BlitzImeEvent, BlitzKeyEvent, KeyState, UiEvent};
 use horizon_ui::testing::click_at;
+use horizon_ui::{App, Component};
 use keyboard_types::{Key, Modifiers, NamedKey};
 
 /// The test's directory; the log daemon started on a socket in it is
@@ -130,12 +129,13 @@ fn a_task_added_in_the_list_is_written_and_one_written_elsewhere_arrives() {
     let css = horizon_theme_css::CSS;
     let app = App::new(600, 500, "Test", css, || {
         let source = Source::Root(project.clone());
-        let (root, state) = view(
+        let state = BoardList::new(
             source,
             Background::default(),
             horizon::board::Sessions::untold(),
             |_| {},
         );
+        let root = BoardListView { list: state }.view();
         (list, top) = (Some(state), Some(root.0));
         themed(Theme::built_in, root.focus())
     });

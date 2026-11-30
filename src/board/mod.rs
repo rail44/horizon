@@ -31,7 +31,7 @@ pub mod model;
 pub mod plugin;
 pub mod thread;
 
-pub use list::BoardList;
+pub use list::{BoardList, BoardListView};
 pub use thread::BoardThread;
 
 /// Where a view's store is: a project's, by a directory in it, or one
