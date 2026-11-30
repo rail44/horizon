@@ -30,12 +30,12 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::reactive_graph::computed::Memo;
 use horizon_ui::reactive_graph::effect::Effect;
+use horizon_ui::reactive_graph::graph::untrack;
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked, Set, With, WithUntracked};
 use horizon_ui::{
     Callback, Component, El, dispatched, each_layout, el, prevent_default, relayout,
@@ -51,7 +51,8 @@ mod state;
 mod styles;
 mod thread;
 
-pub use state::{CommentLayout, OpenUrl, State, Target};
+use state::State;
+pub use state::{CommentLayout, Navigation, Target};
 use thread::{composer, dialog, thread, thread_key};
 
 const NO_PAGE: &str = "No wiki page";
@@ -78,21 +79,17 @@ fn margin_for(available: f64, unit: f64) -> Option<f64> {
 
 /// A page of a project's wiki, with the owner's comment threads anchored
 /// in it. Links to other pages are followed in place, with a way back.
-///
-/// The page it opens on is a value: to show another from outside,
-/// another is placed.
 pub struct Wiki {
-    /// The page's file it opens on.
-    pub path: Option<PathBuf>,
+    /// Which page's file is shown, and the way back: the view follows it,
+    /// and moves it as a link is followed or the way back taken.
+    pub navigation: Navigation,
     /// Hands a URL to the desktop.
-    pub open_url: OpenUrl,
-    /// Told of the page a link, or the way back, took the view to.
-    pub on_navigate: Option<Callback<PathBuf>>,
+    pub open_url: Callback<String>,
 }
 
 impl Component for Wiki {
     fn view(self) -> El {
-        build(self).0
+        build(self)
     }
 }
 
@@ -128,20 +125,24 @@ fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Builds the view, opened on `path`: a page's file in a project's wiki.
-pub fn build(given: Wiki) -> (El, State) {
-    let path = given.path.clone();
+/// Builds the view on the page its navigation is at: a page's file in a
+/// project's wiki.
+fn build(given: Wiki) -> El {
     let state = State::new(given);
     let (root, scroll) = (state.element, state.scroll);
     let held = state.held();
-    if let Some(path) = path {
-        state.show(path);
-    }
+    // Each page shown is read and watched from when it is.
+    Effect::new(move |_| {
+        let path = state.navigation.path.get();
+        if let Some(path) = path {
+            untrack(|| state.show(path));
+        }
+    });
 
     let bar = el("div")
         .class(styles::BAR)
         .when(
-            move || !state.history.with(Vec::is_empty),
+            move || !state.navigation.history.with(Vec::is_empty),
             move || {
                 el("div")
                     .class(styles::BACK)
@@ -592,7 +593,11 @@ pub fn build(given: Wiki) -> (El, State) {
     )
     .each(
         move || {
-            let stated = match (state.path.get(), state.error.get(), state.page.get()) {
+            let stated = match (
+                state.navigation.path.get(),
+                state.error.get(),
+                state.page.get(),
+            ) {
                 (None, ..) => Some((NO_PAGE.to_string(), false)),
                 (_, Some(error), _) => Some((error, true)),
                 (_, _, None) => Some((LOADING.to_string(), false)),
@@ -607,6 +612,5 @@ pub fn build(given: Wiki) -> (El, State) {
                 .text(text)
         },
     )
-    .child(scroll);
-    (root, state)
+    .child(scroll)
 }

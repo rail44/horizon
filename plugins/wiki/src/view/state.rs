@@ -1,6 +1,7 @@
-//! What the wiki view keeps, and what is done to it: the page shown and
-//! the way back, the thread in focus and those open, what is being
-//! written, and the comment sent.
+//! What the wiki view keeps, and what is done to it: the thread in focus
+//! and those open, what is being written, and the comment sent. The page
+//! shown and the way back are [`Navigation`], which whoever places the
+//! view makes and gives it.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -24,8 +25,40 @@ use super::{Wiki, styles};
 const NO_SELECTION: &str = "Select text in the page to comment on it";
 const UNSUPPORTED_LINK: &str = "Not a wiki page";
 
-/// What is outside the view: a URL handed to the desktop.
-pub type OpenUrl = Rc<dyn Fn(&str)>;
+/// The page shown, and the pages left by following links to it.
+#[derive(Clone, Copy)]
+pub struct Navigation {
+    pub path: RwSignal<Option<PathBuf>>,
+    /// The pages left by following links, most recent last.
+    pub history: RwSignal<Vec<PathBuf>>,
+}
+
+impl Navigation {
+    /// At `path`, with no way back.
+    pub fn new(path: Option<PathBuf>) -> Self {
+        Self {
+            path: RwSignal::new(path),
+            history: RwSignal::new(Vec::new()),
+        }
+    }
+
+    /// Goes to `path` from the page shown, which is the way back.
+    pub fn follow(&self, path: PathBuf) {
+        if let Some(current) = self.path.get_untracked() {
+            self.history.update(|history| history.push(current));
+        }
+        self.path.set(Some(path));
+    }
+
+    /// Goes back to the page a link was followed from, if there is one.
+    pub fn back(&self) {
+        let mut previous = None;
+        self.history.update(|history| previous = history.pop());
+        if let Some(previous) = previous {
+            self.path.set(Some(previous));
+        }
+    }
+}
 
 /// What the field is for: a new thread on a passage (its logical
 /// characters), or a reply in a thread (by its root's id).
@@ -46,8 +79,6 @@ pub enum CommentLayout {
 
 /// What the view keeps that is not a signal.
 pub(super) struct Held {
-    pub(super) open_url: OpenUrl,
-    pub(super) on_navigate: Option<Callback<PathBuf>>,
     /// The watches on the files drawn from: a change of one reads the
     /// page again.
     pub(super) watches: RefCell<Vec<horizon_ui::guest::Watch>>,
@@ -66,8 +97,9 @@ pub(super) struct Held {
 
 /// What the view keeps.
 #[derive(Clone, Copy)]
-pub struct State {
-    pub path: RwSignal<Option<PathBuf>>,
+pub(super) struct State {
+    pub(super) navigation: Navigation,
+    pub(super) open_url: Callback<String>,
     pub(super) page: RwSignal<Option<Rc<WikiPage>>, LocalStorage>,
     pub(super) error: RwSignal<Option<String>>,
     /// The thread in focus, and the threads open.
@@ -77,8 +109,6 @@ pub struct State {
     /// The logical characters selected in the page.
     pub selection: RwSignal<Option<Range<usize>>>,
     pub notice: RwSignal<Option<String>>,
-    /// The pages left by following links, most recent last.
-    pub history: RwSignal<Vec<PathBuf>>,
     pub(super) typed: RwSignal<String>,
     pub layout: RwSignal<CommentLayout>,
     /// The margin's width, on a pane wide enough for one.
@@ -98,12 +128,12 @@ impl State {
     /// elements the view is built around.
     pub(super) fn new(given: Wiki) -> Self {
         let Wiki {
+            navigation,
             open_url,
-            on_navigate,
-            ..
         } = given;
         Self {
-            path: RwSignal::new(None),
+            navigation,
+            open_url,
             page: RwSignal::new_local(None),
             error: RwSignal::new(None),
             focused: RwSignal::new(None),
@@ -111,15 +141,12 @@ impl State {
             target: RwSignal::new(None),
             selection: RwSignal::new(None),
             notice: RwSignal::new(None),
-            history: RwSignal::new(Vec::new()),
             typed: RwSignal::new(String::new()),
             layout: RwSignal::new(CommentLayout::Margin),
             margin: RwSignal::new(None),
             tops: RwSignal::new(HashMap::new()),
             reach: RwSignal::new(0.),
             held: StoredValue::new_local(Rc::new(Held {
-                on_navigate,
-                open_url,
                 watches: RefCell::default(),
                 pieces: RefCell::default(),
                 blocks: RefCell::default(),
@@ -138,7 +165,7 @@ impl State {
     }
 
     pub(super) fn store(&self) -> Option<Store> {
-        (self.path.get_untracked().as_deref())
+        (self.navigation.path.get_untracked().as_deref())
             .and_then(Path::parent)
             .map(Store::at)
     }
@@ -147,14 +174,8 @@ impl State {
         (path.file_stem()).map(|stem| stem.to_string_lossy().into_owned())
     }
 
-    /// Goes to `path` from here: whoever placed the view is told.
-    pub(super) fn go(&self, path: PathBuf) {
-        self.show(path.clone());
-        if let Some(on_navigate) = self.held().on_navigate {
-            on_navigate.run(path);
-        }
-    }
-
+    /// The page at `path` is the one shown now: what was kept of the one
+    /// before goes, and it is watched and read.
     pub(super) fn show(&self, path: PathBuf) {
         self.page.set(None);
         self.error.set(None);
@@ -167,7 +188,6 @@ impl State {
         let owner = (path.parent().and_then(Path::parent))
             .and_then(|root| horizon_wiki::thread::owner_id(root).ok());
         self.held().owner.set(owner);
-        self.path.set(Some(path));
         self.watch();
         self.reload();
     }
@@ -176,7 +196,7 @@ impl State {
     /// log and the list of comments being answered.
     pub(super) fn watch(&self) {
         let held = self.held();
-        let Some(path) = self.path.get_untracked() else {
+        let Some(path) = self.navigation.path.get_untracked() else {
             return;
         };
         let mut files = vec![path];
@@ -194,7 +214,7 @@ impl State {
 
     /// Reads the page and its threads again.
     pub fn reload(&self) {
-        let (Some(path), Some(store)) = (self.path.get_untracked(), self.store()) else {
+        let (Some(path), Some(store)) = (self.navigation.path.get_untracked(), self.store()) else {
             return;
         };
         let Some(name) = Self::page_name(&path) else {
@@ -334,7 +354,7 @@ impl State {
         let (Some(target), Some(store), Some(path), Some(owner)) = (
             self.target.get_untracked(),
             self.store(),
-            self.path.get_untracked(),
+            self.navigation.path.get_untracked(),
             self.held().owner.get(),
         ) else {
             return;
@@ -396,17 +416,16 @@ impl State {
     }
 
     pub(super) fn follow_link(&self, target: &str) {
-        let Some(current) = self.path.get_untracked() else {
+        let Some(current) = self.navigation.path.get_untracked() else {
             return;
         };
         match resolve_link(&current, target) {
             LinkTarget::Document(path) if path.parent() == current.parent() => {
                 if path != current {
-                    self.history.update(|history| history.push(current));
-                    self.go(path);
+                    self.navigation.follow(path);
                 }
             }
-            LinkTarget::External(url) => (self.held().open_url)(&url),
+            LinkTarget::External(url) => self.open_url.run(url),
             _ => self
                 .notice
                 .set(Some(format!("{UNSUPPORTED_LINK}: {target}"))),
@@ -414,11 +433,7 @@ impl State {
     }
 
     pub(super) fn back(&self) {
-        let mut previous = None;
-        self.history.update(|history| previous = history.pop());
-        if let Some(previous) = previous {
-            self.go(previous);
-        }
+        self.navigation.back();
     }
 
     /// The logical characters the page's selection covers, read through
