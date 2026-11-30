@@ -1,17 +1,20 @@
 //! What a component reads of a prop ([`Accessor`]).
 
 use reactive_graph::computed::Memo;
-use reactive_graph::owner::LocalStorage;
+use reactive_graph::graph::untrack;
+use reactive_graph::owner::{LocalStorage, StoredValue};
 use reactive_graph::signal::ReadSignal;
-use reactive_graph::traits::{Get, GetUntracked, With, WithUntracked};
-use reactive_graph::wrappers::read::Signal;
+use reactive_graph::traits::{Get, WithValue};
 
-/// What a component reads of a prop: a value, or one that changes -- a
-/// signal's reading half, a memo, or a closure that reads signals, which
-/// is read again as they change. It is made from any of them with
-/// `.into()`, and read as a signal is (`get`, `with`, and the same
-/// untracked). The name is Solid's.
-pub struct Accessor<T: 'static>(Signal<T, LocalStorage>);
+/// What a component reads of a prop: a function that gives the value as
+/// it is now -- one that reads a signal, a memo or other signals, and so
+/// gives what they give as they change, or one that gives a value that
+/// does not change. It is made from any of them with `.into()`, and read
+/// with `get` and `with` (tracked: whatever reads it runs again as what
+/// it reads changes) and the same untracked. Nothing is kept of a value
+/// read: each read calls the function again. The name is Solid's, whose
+/// accessor is such a function.
+pub struct Accessor<T: 'static>(StoredValue<Box<dyn Fn() -> T>, LocalStorage>);
 
 impl<T: 'static> Clone for Accessor<T> {
     fn clone(&self) -> Self {
@@ -23,64 +26,55 @@ impl<T: 'static> Copy for Accessor<T> {}
 
 impl<T: 'static> Accessor<T> {
     /// A value that does not change.
-    pub fn value(value: T) -> Self {
-        Self(Signal::stored_local(value))
+    pub fn value(value: T) -> Self
+    where
+        T: Clone,
+    {
+        Self::from(move || value.clone())
     }
 
     /// The value, tracked.
-    pub fn get(&self) -> T
-    where
-        T: Clone,
-    {
-        self.0.get()
+    pub fn get(&self) -> T {
+        self.0.with_value(|read| read())
     }
 
     /// The value, not tracked.
-    pub fn get_untracked(&self) -> T
-    where
-        T: Clone,
-    {
-        self.0.get_untracked()
+    pub fn get_untracked(&self) -> T {
+        untrack(|| self.get())
     }
 
     /// What `read` makes of the value, tracked.
     pub fn with<R>(&self, read: impl FnOnce(&T) -> R) -> R {
-        self.0.with(read)
+        read(&self.get())
     }
 
     /// What `read` makes of the value, not tracked.
     pub fn with_untracked<R>(&self, read: impl FnOnce(&T) -> R) -> R {
-        self.0.with_untracked(read)
+        read(&self.get_untracked())
     }
 }
 
 impl<T: 'static, F: Fn() -> T + 'static> From<F> for Accessor<T> {
     fn from(read: F) -> Self {
-        Self(Signal::derive_local(read))
+        Self(StoredValue::new_local(Box::new(read)))
     }
 }
 
 impl<T: Clone + Send + Sync + 'static> From<ReadSignal<T>> for Accessor<T> {
     fn from(signal: ReadSignal<T>) -> Self {
-        Self(Signal::derive_local(move || signal.get()))
+        Self::from(move || signal.get())
     }
 }
 
-impl<T: 'static> From<ReadSignal<T, LocalStorage>> for Accessor<T> {
+impl<T: Clone + 'static> From<ReadSignal<T, LocalStorage>> for Accessor<T> {
     fn from(signal: ReadSignal<T, LocalStorage>) -> Self {
-        Self(signal.into())
+        Self::from(move || signal.get())
     }
 }
 
 impl<T: Clone + Send + Sync + 'static> From<Memo<T>> for Accessor<T> {
     fn from(memo: Memo<T>) -> Self {
-        Self(Signal::derive_local(move || memo.get()))
-    }
-}
-
-impl<T: Clone + Send + Sync + 'static> From<Signal<T>> for Accessor<T> {
-    fn from(signal: Signal<T>) -> Self {
-        Self(Signal::derive_local(move || signal.get()))
+        Self::from(move || memo.get())
     }
 }
 

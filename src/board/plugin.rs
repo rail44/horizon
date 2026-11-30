@@ -6,7 +6,6 @@ use horizon_ui::Accessor;
 use horizon_ui::reactive_graph::effect::Effect;
 use horizon_ui::reactive_graph::signal::signal;
 use horizon_ui::reactive_graph::traits::{Get, GetUntracked};
-use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{Callable, Callback};
 use horizon_workspace::SessionId;
 use serde::{Deserialize, Serialize};
@@ -153,7 +152,7 @@ impl Plugin for BoardListPlugin {
             view,
             run,
             enabled: None,
-            state: Signal::stored_local(()),
+            state: Accessor::value(()),
         }
     }
 }
@@ -278,7 +277,7 @@ impl Plugin for BoardThreadPlugin {
             view,
             run,
             enabled: None,
-            state: Signal::stored_local(state),
+            state: Accessor::value(state),
         }
     }
 }

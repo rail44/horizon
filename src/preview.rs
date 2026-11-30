@@ -13,6 +13,7 @@
 //! It traps when it takes more memory than [`MEMORY_LIMIT`], or a call
 //! into it goes on for longer than [`CALL_LIMIT`].
 
+use horizon_ui::Accessor;
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -22,7 +23,6 @@ use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::reactive_graph::effect::Effect;
 use horizon_ui::reactive_graph::signal::{ReadSignal, WriteSignal, signal};
 use horizon_ui::reactive_graph::traits::{Get, Set, Update, With, WithUntracked};
-use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{El, each_layout, el, relayout};
 
 use crate::background::Background;
@@ -78,7 +78,7 @@ type Read = (Target, u32, Result<Built, String>);
 #[derive(Clone, Copy)]
 pub struct Preview {
     /// What the pane is given to show: it follows it.
-    target: Signal<Option<Target>>,
+    target: Accessor<Option<Target>>,
     /// Moves when the file is to be read again.
     reads: ReadSignal<u32>,
     set_reads: WriteSignal<u32>,
@@ -137,7 +137,7 @@ fn shown(built: Result<Built, String>, target: &Target, limits: Limits, wake: Wa
 /// before it is ended, and `wake` what a change of the file wakes.
 pub fn view(
     // What to show: the pane follows it.
-    target: Signal<Option<Target>>,
+    target: Accessor<Option<Target>>,
     background: Background,
     limits: Limits,
     wake: Wake,
@@ -297,7 +297,7 @@ impl PanePlugin for PreviewPlugin {
         _: horizon_ui::Callback<std::convert::Infallible>,
     ) -> Mounted<Option<Target>, PreviewCommand> {
         let (view, preview) = view(
-            Signal::stored(target.clone()),
+            Accessor::value(target.clone()),
             self.background,
             Limits::default(),
             self.wake,
@@ -306,7 +306,7 @@ impl PanePlugin for PreviewPlugin {
             view,
             run: horizon_ui::Callback::new(move |PreviewCommand::Reload| preview.reload()),
             enabled: None,
-            state: Signal::stored_local(target),
+            state: Accessor::value(target),
         }
     }
 }

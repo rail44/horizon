@@ -6,12 +6,11 @@
 //! exports (`docs/extension-boundary-design.md`): `mount` and the state,
 //! `create`, and a function per command.
 
+use horizon_ui::Accessor;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use horizon_ui::El;
-use horizon_ui::reactive_graph::owner::LocalStorage;
-use horizon_ui::reactive_graph::wrappers::read::Signal;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -114,7 +113,7 @@ pub struct Mounted<S: 'static, C: 'static> {
     /// Whether a command can be carried out now; every one can when
     /// `None`.
     pub enabled: Option<Enabled<C>>,
-    pub state: Signal<S, LocalStorage>,
+    pub state: Accessor<S>,
 }
 
 /// Says whether a command can be carried out now.

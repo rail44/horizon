@@ -8,6 +8,7 @@
 //! and takes the answers in at the page's next poll, and reads again when
 //! the store's log says something was written.
 
+use horizon_ui::Accessor;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -15,8 +16,6 @@ use std::pin::Pin;
 use activity::{BoardSessionActivity, task_session_state};
 use horizon_board::{Item, Store, StoreError};
 use horizon_ui::reactive_graph::signal::{WriteSignal, signal};
-use horizon_ui::reactive_graph::traits::With;
-use horizon_ui::reactive_graph::wrappers::read::Signal;
 use horizon_ui::{Component, El};
 use horizon_workspace::SessionId;
 
@@ -153,7 +152,7 @@ fn tone(item: &Item) -> Tone {
 
 /// What the sessions a board's tasks are bound to are doing, as whoever
 /// placed the view says: a view draws it and does not find it out.
-pub type Activity = Signal<std::collections::HashMap<SessionId, BoardSessionActivity>>;
+pub type Activity = Accessor<std::collections::HashMap<SessionId, BoardSessionActivity>>;
 
 /// What a board view and whoever placed it say to each other of the
 /// sessions its tasks are bound to.
