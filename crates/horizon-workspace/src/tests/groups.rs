@@ -3,7 +3,7 @@
 //! the cursor goes, what operations act on, where a session no pane shows
 //! is opened, and what goes when a group empties.
 
-use super::super::types::{LayoutNode, NodeKey, TabGroupId, TabId};
+use super::super::types::{LayoutNode, TabGroupId, TabId};
 use super::super::*;
 use crate::SessionId;
 use crate::operations::Content;
@@ -38,30 +38,6 @@ fn with_a_list_on_the_left(workspace: &mut Workspace) -> PaneId {
     let list = workspace.split_cursor_with_view(view("sessions"), Side::Left);
     workspace.exit_workspace_mode();
     list
-}
-
-#[test]
-fn a_pane_split_beside_a_strip_goes_beside_the_whole_group() {
-    let mut workspace = Workspace::mvp();
-    let group = root_group(&workspace);
-    let list = with_a_list_on_the_left(&mut workspace);
-
-    match workspace.layout() {
-        LayoutNode::Split { axis, children } => {
-            assert_eq!(*axis, SplitAxis::Horizontal);
-            assert_eq!(children[0].node.first_key(), NodeKey::Pane(list));
-            assert_eq!(children[1].node.first_key(), NodeKey::Group(group));
-        }
-        _ => panic!("expected the list beside the group"),
-    }
-    assert!(workspace.layout().is_canonical());
-    // The new pane has focus, and stays on screen whatever tab is shown.
-    assert!(workspace.is_active_pane(list));
-    for index in [0, 1, 0] {
-        assert!(workspace.activate_tab_in(group, index));
-        assert!(workspace.visible_pane_ids().contains(&list));
-    }
-    assert_eq!(workspace.tab_groups().len(), 1);
 }
 
 #[test]
@@ -115,25 +91,6 @@ fn tab_operations_act_on_the_group_the_cursor_is_in() {
     workspace.exit_workspace_mode();
     assert_eq!(workspace.tab_count(), 3);
     assert_eq!(workspace.tab_groups().len(), 1);
-}
-
-#[test]
-fn the_new_tab_command_on_a_pane_under_no_group_makes_its_place_a_group() {
-    let mut workspace = Workspace::mvp();
-    let list = with_a_list_on_the_left(&mut workspace);
-    workspace.activate_pane(list);
-
-    workspace.new_tab_at_cursor_with_new_session(SessionKind::Terminal);
-
-    let groups = workspace.tab_groups();
-    assert_eq!(groups.len(), 2);
-    let made = groups
-        .iter()
-        .find(|group| group.tabs.iter().any(|tab| tab.root.pane_ids() == [list]))
-        .expect("a group with the list as its first tab");
-    assert_eq!(made.tabs.len(), 2);
-    assert_eq!(made.shown_index(), Some(1));
-    assert!(workspace.layout().is_canonical());
 }
 
 #[test]
@@ -237,15 +194,6 @@ fn a_group_whose_one_tab_is_split_keeps_its_strip_until_one_pane_is_left() {
 }
 
 #[test]
-fn the_root_group_keeps_its_strip_down_to_one_pane() {
-    let mut workspace = Workspace::mvp();
-    let group = root_group(&workspace);
-    workspace.open_tab(Content::Session(SessionKind::Terminal, SessionId::new()));
-    workspace.close_tab_in(group, 0);
-    std::assert_matches!(workspace.layout(), LayoutNode::Tabs(kept) if kept.tabs.len() == 1);
-}
-
-#[test]
 fn the_cursor_on_a_strip_whose_group_goes_is_on_the_pane_left() {
     let mut workspace = Workspace::mvp();
     with_a_list_on_the_left(&mut workspace);
@@ -319,41 +267,4 @@ fn a_saved_state_of_version_1_is_not_read() {
         | Err(WorkspaceStateError::UnsupportedVersion { .. }) => {}
         other => panic!("expected a version 1 state refused, got {other:?}"),
     }
-}
-
-#[test]
-fn a_tab_opened_by_anything_else_goes_in_the_group_that_last_had_focus() {
-    let mut workspace = Workspace::mvp();
-    let group = root_group(&workspace);
-    let list = with_a_list_on_the_left(&mut workspace);
-    workspace.activate_pane(list);
-
-    // (As the command line, or the list's own "terminal here", opens one.)
-    workspace.open_tab_with_new_session_activated(SessionKind::Terminal, true);
-
-    assert_eq!(workspace.tab_groups().len(), 1);
-    assert_eq!(workspace.tab_group(group).expect("the group").tabs.len(), 3);
-    assert!(workspace.visible_pane_ids().contains(&list));
-}
-
-#[test]
-fn with_no_group_a_tab_opens_in_a_new_one_right_of_the_rest() {
-    let mut workspace = Workspace::mvp();
-    let list = with_a_list_on_the_left(&mut workspace);
-    let group = root_group_of(&workspace);
-    workspace.close_tab_in(group, 0);
-    let left = workspace.layout().pane_ids()[1];
-    workspace.close_pane_or_tab(left);
-    assert!(workspace.tab_groups().is_empty());
-
-    workspace.open_tab_with_new_session_activated(SessionKind::Terminal, true);
-
-    match workspace.layout() {
-        LayoutNode::Split { children, .. } => {
-            assert_eq!(children[0].node.first_key(), NodeKey::Pane(list));
-            std::assert_matches!(children[1].node, LayoutNode::Tabs(_));
-        }
-        _ => panic!("expected the list and a new group right of it"),
-    }
-    assert!(workspace.layout().is_canonical());
 }

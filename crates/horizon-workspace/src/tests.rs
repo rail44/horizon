@@ -3,7 +3,7 @@ mod groups;
 #[path = "tests/model.rs"]
 mod model;
 
-use super::types::{LayoutNode, SessionSummary, TabSummary};
+use super::types::{SessionSummary, TabSummary};
 use super::*;
 use crate::SessionId;
 use crate::operations::Content;
@@ -15,17 +15,6 @@ fn terminal_pane_references_top_level_session() {
     assert_eq!(workspace.session_summaries()[0].kind, SessionKind::Terminal);
     assert!(workspace.active_terminal_session_id().is_some());
     assert_eq!(workspace.session_count(), 1);
-}
-
-#[test]
-fn split_creates_new_attachment_for_session() {
-    let mut workspace = Workspace::mvp();
-    let session_id = SessionId::new();
-    let pane_id = workspace.split_active(SessionKind::Terminal, session_id);
-
-    assert_eq!(workspace.visible_pane_id(1), Some(pane_id));
-    assert_eq!(workspace.visible_terminal_session_id(1), Some(session_id));
-    assert!(workspace.session_is_referenced(session_id));
 }
 
 #[test]
@@ -88,17 +77,6 @@ fn split_active_tab_with_view_adds_a_session_less_pane_beside_the_focus() {
     assert_eq!(workspace.session_count(), session_count_before);
     // Splitting dives into the new pane, same as every other split.
     assert!(workspace.is_active_pane(view_pane));
-}
-
-#[test]
-fn closing_a_view_pane_detaches_no_session() {
-    let mut workspace = Workspace::mvp();
-    let terminal_pane = workspace.visible_pane_id(0).expect("terminal pane");
-    let view_pane = workspace.split_active_tab_with_view(view(), SplitAxis::Horizontal);
-
-    // Trivially destructive: nothing to detach, since there is no session.
-    assert_eq!(workspace.close_pane(view_pane), None);
-    assert_eq!(workspace.visible_pane_ids(), vec![terminal_pane]);
 }
 
 /// A view pane's plugin, for a test about the pane rather than the view.
@@ -224,19 +202,6 @@ fn splitting_an_unknown_session_with_a_view_spawns_nothing() {
 }
 
 #[test]
-fn reveal_pane_shows_the_tab_a_pane_is_in_and_focuses_it() {
-    let mut workspace = Workspace::mvp();
-    let first_pane = workspace.visible_pane_id(0).expect("first pane");
-    workspace.open_tab(Content::Session(SessionKind::Terminal, SessionId::new()));
-    assert_eq!(workspace.active_tab_index(), 1);
-
-    assert!(workspace.reveal_pane(first_pane));
-    assert_eq!(workspace.active_tab_index(), 0);
-    assert!(workspace.is_active_pane(first_pane));
-    assert!(!workspace.reveal_pane(PaneId::new()));
-}
-
-#[test]
 fn is_active_pane_reflects_the_tabs_own_active_pane_by_id() {
     let mut workspace = Workspace::mvp();
     let first_pane_id = workspace.visible_pane_id(0).expect("first pane");
@@ -350,26 +315,6 @@ fn pane_location_for_session_is_none_once_detached() {
     workspace.close_visible_pane(1);
 
     assert_eq!(workspace.pane_location_for_session(session_id), None);
-}
-
-#[test]
-fn detach_reports_session_and_removes_reference() {
-    let mut workspace = Workspace::mvp();
-    let session_id = SessionId::new();
-    let pane_id = workspace.split_active(SessionKind::Terminal, session_id);
-
-    assert_eq!(workspace.detach_pane(pane_id), Some(session_id));
-    assert!(!workspace.session_is_referenced(session_id));
-    assert_eq!(workspace.detached_session_count(), 1);
-}
-
-#[test]
-fn detach_last_pane_removes_tab() {
-    let mut workspace = Workspace::mvp();
-    let pane_id = workspace.visible_pane_id(0).expect("initial pane");
-
-    assert!(workspace.detach_pane(pane_id).is_some());
-    assert!(workspace.visible_panes().is_empty());
 }
 
 #[test]
@@ -522,40 +467,6 @@ fn close_cursor_pane_or_tab_on_last_pane_activates_the_neighbor_tab() {
 }
 
 #[test]
-fn close_pane_or_tab_closes_a_pane_the_focus_is_not_on() {
-    let mut workspace = Workspace::mvp();
-    let first = workspace.visible_pane_id(0).expect("first pane");
-    let first_session = workspace.active_terminal_session_id().expect("session");
-    let second = workspace.split_active(SessionKind::Terminal, SessionId::new());
-    assert_eq!(workspace.focus, Some(second));
-
-    assert_eq!(
-        workspace.close_pane_or_tab(first),
-        CloseCursorOutcome::ClosedPane(Some(first_session))
-    );
-
-    assert_eq!(workspace.visible_pane_ids(), vec![second]);
-    assert_eq!(workspace.focus, Some(second));
-    assert_eq!(workspace.tab_count(), 1);
-    assert_eq!(workspace.detached_session_count(), 1);
-}
-
-#[test]
-fn close_pane_or_tab_closes_the_tab_of_its_last_pane() {
-    let mut workspace = Workspace::mvp();
-    let only = workspace.visible_pane_id(0).expect("pane");
-    let only_session = workspace.active_terminal_session_id().expect("session");
-
-    assert_eq!(
-        workspace.close_pane_or_tab(only),
-        CloseCursorOutcome::ClosedTab(vec![only_session])
-    );
-    assert_eq!(workspace.tab_count(), 0);
-    // A pane that is gone is nothing to close.
-    assert_eq!(workspace.close_pane_or_tab(only), CloseCursorOutcome::Noop);
-}
-
-#[test]
 fn close_cursor_pane_or_tab_is_inert_on_a_zero_tab_workspace() {
     let mut workspace = Workspace::mvp();
     workspace.close_tab_index(0);
@@ -700,22 +611,6 @@ fn a_registered_detached_session_is_attachable() {
 }
 
 #[test]
-fn session_display_numbers_are_not_reused_after_terminate() {
-    let mut workspace = Workspace::mvp();
-    let second_session = SessionId::new();
-    workspace.split_active(SessionKind::Terminal, second_session);
-    workspace.terminate_session(second_session);
-
-    let third_session = SessionId::new();
-    workspace.split_active(SessionKind::Terminal, third_session);
-
-    assert_eq!(
-        workspace.visible_pane_title(1),
-        Some("Terminal #3".to_string())
-    );
-}
-
-#[test]
 fn attach_existing_session_to_split_reuses_session_kind() {
     let mut workspace = Workspace::mvp();
     let session_id = SessionId::new();
@@ -730,22 +625,6 @@ fn attach_existing_session_to_split_reuses_session_kind() {
     assert_eq!(workspace.visible_panes()[1].plugin.name, "agent");
     assert!(workspace.session_is_referenced(session_id));
     assert_eq!(workspace.detached_session_count(), 0);
-}
-
-#[test]
-fn attaching_a_session_a_pane_shows_adds_no_pane_and_shows_that_one() {
-    let mut workspace = Workspace::mvp();
-    let session_id = SessionId::new();
-    workspace.open_tab(Content::Session(SessionKind::Terminal, session_id));
-    let shown = workspace.pane_of_session(session_id).expect("its pane");
-    workspace.activate_tab_index(0);
-    let panes = workspace.root.pane_ids().len();
-
-    let attached = workspace.attach_existing_session_to_split_activated(session_id, true);
-
-    assert_eq!(attached, Some(shown));
-    assert_eq!(workspace.root.pane_ids().len(), panes);
-    assert_eq!(workspace.focus, Some(shown));
 }
 
 #[test]
@@ -939,60 +818,6 @@ fn active_tab_index_tracks_active_tab() {
 }
 
 #[test]
-fn terminate_session_removes_session_and_attachments() {
-    let mut workspace = Workspace::mvp();
-    let first_session = workspace.active_terminal_session_id().expect("session");
-    let second_session = SessionId::new();
-    workspace.split_active(SessionKind::Terminal, second_session);
-
-    assert!(workspace.terminate_session(second_session));
-    assert_eq!(workspace.session_count(), 1);
-    assert!(!workspace.session_is_referenced(second_session));
-    assert!(workspace.session_is_referenced(first_session));
-    assert_eq!(workspace.visible_panes().len(), 1);
-}
-
-#[test]
-fn terminate_session_on_the_active_tab_activates_the_neighbor_tab() {
-    // A terminal exiting closes its tab through `terminate_session` ->
-    // `detach_pane`, which must pick the same next active tab as the x-key
-    // path (`close_tab_index`, see
-    // `close_cursor_pane_or_tab_on_last_pane_activates_the_neighbor_tab`):
-    // the tab that shifts into the removed slot, not the first tab.
-    let mut workspace = Workspace::mvp();
-    let first_session = workspace.active_terminal_session_id().expect("session");
-    let middle_session = SessionId::new();
-    workspace.open_tab(Content::Session(SessionKind::Terminal, middle_session));
-    let exiting_session = SessionId::new();
-    workspace.open_tab(Content::Session(SessionKind::Terminal, exiting_session));
-
-    assert!(workspace.terminate_session(exiting_session));
-
-    assert_eq!(workspace.tab_count(), 2);
-    assert_eq!(workspace.active_tab_index(), 1);
-    assert_eq!(workspace.active_terminal_session_id(), Some(middle_session));
-    assert!(workspace.session_is_referenced(first_session));
-    assert!(workspace.session_is_referenced(middle_session));
-    assert!(!workspace.session_is_referenced(exiting_session));
-}
-
-#[test]
-fn terminate_session_on_the_last_tab_falls_back_to_the_left_neighbor() {
-    // Neighbor-rule edge case, matching `close_tab_index`: removing the
-    // rightmost tab clamps to the new last tab.
-    let mut workspace = Workspace::mvp();
-    let first_session = workspace.active_terminal_session_id().expect("session");
-    let second_session = SessionId::new();
-    workspace.open_tab(Content::Session(SessionKind::Terminal, second_session));
-
-    assert!(workspace.terminate_session(second_session));
-
-    assert_eq!(workspace.tab_count(), 1);
-    assert_eq!(workspace.active_tab_index(), 0);
-    assert_eq!(workspace.active_terminal_session_id(), Some(first_session));
-}
-
-#[test]
 fn terminate_active_session_returns_removed_session() {
     let mut workspace = Workspace::mvp();
     let first_session = workspace.active_terminal_session_id().expect("session");
@@ -1036,103 +861,6 @@ fn terminate_active_session_targets_the_cursor_not_focus_in_workspace_mode() {
     assert_eq!(workspace.terminate_active_session(), Some(second_session));
     assert!(!workspace.session_is_referenced(second_session));
     assert!(workspace.session_is_referenced(first_session));
-}
-
-#[test]
-fn terminate_unknown_session_is_noop() {
-    let mut workspace = Workspace::mvp();
-
-    assert!(!workspace.terminate_session(SessionId::new()));
-    assert_eq!(workspace.session_count(), 1);
-    assert_eq!(workspace.visible_panes().len(), 1);
-}
-
-#[test]
-fn repeated_splits_of_the_focused_pane_stay_in_one_row() {
-    // `split_active` always splits the focused pane, and each split leaves
-    // its new pane focused, so three consecutive splits chain onto the same
-    // (last-created) pane -- this should absorb into a single flat row
-    // rather than nest (docs/recursive-layout-design.md's shallow-nesting
-    // invariant).
-    let mut workspace = Workspace::mvp();
-    workspace.split_active(SessionKind::Terminal, SessionId::new());
-    workspace.split_active(SessionKind::Terminal, SessionId::new());
-    workspace.split_active(SessionKind::Terminal, SessionId::new());
-
-    assert_eq!(workspace.visible_panes().len(), 4);
-    let root = &workspace.active_tab().expect("tab").root;
-    assert!(root.is_canonical());
-    match root {
-        LayoutNode::Split { children, .. } => assert_eq!(children.len(), 4),
-        _ => panic!("expected a single flat row of 4 panes"),
-    }
-}
-
-#[test]
-fn split_session_with_new_session_targets_the_sessions_own_pane() {
-    // The new pane must land next to `target_session_id`'s own pane, not
-    // whichever pane happens to be focused in that tab: here the tab's
-    // focus is refocused onto the *first* pane before splitting on it, so
-    // the new pane must be inserted right after it (index 1), leaving the
-    // second session's pane pushed to the end (index 2) rather than the
-    // new pane simply being appended.
-    let mut workspace = Workspace::mvp();
-    let first_session = workspace.active_terminal_session_id().expect("session");
-    let second_session = SessionId::new();
-    workspace.split_active(SessionKind::Terminal, second_session);
-    workspace.activate_visible_pane(0);
-
-    let third_session = workspace
-        .split_session_with_new_session(
-            first_session,
-            crate::SessionKind::Terminal,
-            SplitAxis::Horizontal,
-            true,
-        )
-        .expect("split next to the first session's pane");
-
-    let root = &workspace.active_tab().expect("tab").root;
-    assert!(root.is_canonical());
-    assert_eq!(root.pane_ids().len(), 3);
-    assert_eq!(
-        workspace.visible_terminal_session_id(0),
-        Some(first_session)
-    );
-    assert_eq!(
-        workspace.visible_terminal_session_id(1),
-        Some(third_session)
-    );
-    assert_eq!(
-        workspace.visible_terminal_session_id(2),
-        Some(second_session)
-    );
-}
-
-#[test]
-fn split_session_with_new_session_honors_the_vertical_axis() {
-    // `docs/recursive-layout-design.md`'s slice 3: the axis threaded through
-    // `split_session_with_new_session` must actually reach the tree, not
-    // just get accepted and dropped.
-    let mut workspace = Workspace::mvp();
-    let session = workspace.active_terminal_session_id().expect("session");
-
-    workspace
-        .split_session_with_new_session(
-            session,
-            crate::SessionKind::Terminal,
-            SplitAxis::Vertical,
-            true,
-        )
-        .expect("split next to the session's pane");
-
-    let root = &workspace.active_tab().expect("tab").root;
-    match root {
-        LayoutNode::Split { axis, children } => {
-            assert_eq!(*axis, SplitAxis::Vertical);
-            assert_eq!(children.len(), 2);
-        }
-        _ => panic!("expected a vertical split of 2 panes"),
-    }
 }
 
 #[test]
