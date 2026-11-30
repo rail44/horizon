@@ -6,16 +6,16 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use horizon::background::Background;
-use horizon::board::thread::{Asked, view};
-use horizon::board::{BoardThread, Source};
+use horizon::board::thread::Asked;
+use horizon::board::{BoardThread, BoardThreadView, Source};
 use horizon_board::{BoardEvent, Comment, Item, Store, sample_envelopes};
 use horizon_theme_css::{Theme, themed};
-use horizon_ui::App;
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{BlitzImeEvent, BlitzKeyEvent, KeyState, UiEvent};
 use horizon_ui::reactive_graph::signal::RwSignal;
 use horizon_ui::reactive_graph::traits::{GetUntracked, Set};
 use horizon_ui::testing::click_at;
+use horizon_ui::{App, Component};
 use horizon_workspace::SessionId;
 use keyboard_types::{Key, Modifiers, NamedKey};
 
@@ -93,13 +93,14 @@ fn open_at(items: Vec<Item>, task: u64, width: u32) -> Opened {
     let app = App::new(width, 600, "Test", horizon_theme_css::CSS, || {
         let shown = RwSignal::new(task);
         given = Some(shown);
-        let (root, state) = view(
+        let state = BoardThread::new(
             source,
             Background::default(),
             shown.into(),
             horizon::board::Sessions::untold(),
             move |asked| log.borrow_mut().push(asked),
         );
+        let root = BoardThreadView { thread: state }.view();
         thread = Some(state);
         top = Some(root.0);
         themed(Theme::built_in, root.focus())
@@ -257,6 +258,37 @@ fn the_keys_move_the_post_cursor_fold_a_post_and_reach_the_fields() {
     opened.key(Key::Named(NamedKey::Escape));
     opened.character("j");
     assert_eq!(opened.thread.cursor.get_untracked(), Some(1));
+
+    // A press in the reply field takes the keys there too, and Escape
+    // takes them back to the posts; the band's Reply puts them in the
+    // field again.
+    let field = horizon_ui::testing::find(&opened.app, opened.all("composer")[0], "input")[0];
+    opened.click(field);
+    opened.key(Key::Named(NamedKey::Escape));
+    opened.character("k");
+    assert_eq!(opened.thread.cursor.get_untracked(), Some(0));
+    let reply = opened.all("actions")[0];
+    let reply = horizon_ui::testing::find(&opened.app, reply, "button")[0];
+    opened.click(reply);
+    opened.commit("x");
+    opened.character("j");
+    assert_eq!(
+        opened.thread.cursor.get_untracked(),
+        Some(0),
+        "typed, not moved"
+    );
+    // A press on the band takes the keys back to the thread, and Enter
+    // puts them in the field again.
+    opened.click(opened.all("title")[0]);
+    opened.character("j");
+    assert_eq!(opened.thread.cursor.get_untracked(), Some(1));
+    opened.key(Key::Named(NamedKey::Enter));
+    opened.character("k");
+    assert_eq!(
+        opened.thread.cursor.get_untracked(),
+        Some(1),
+        "typed, not moved"
+    );
 }
 
 #[test]
@@ -286,7 +318,6 @@ fn the_actions_are_beside_the_title_or_in_a_narrow_band_under_it() {
     // it, and the field for a status at the end of the line under them.
     let opened = open(sample(SessionId::new()), 7);
     opened.app.resolve();
-    assert!(!opened.thread.stacked.get_untracked());
     let (title, actions) = (bounds(&opened, "title"), bounds(&opened, "actions"));
     assert!(actions.0 >= title.0 + title.2, "{title:?} {actions:?}");
     assert!((actions.1 - title.1).abs() < 2., "{title:?} {actions:?}");
@@ -298,7 +329,10 @@ fn the_actions_are_beside_the_title_or_in_a_narrow_band_under_it() {
     // Too narrow: the title has the row, and the actions are at the end
     // of the line under it, after the field.
     let opened = open_at(sample(SessionId::new()), 7, 420);
-    opened.until("the band stacked", || opened.thread.stacked.get_untracked());
+    opened.until("the band stacked", || {
+        let (title, actions) = (bounds(&opened, "title"), bounds(&opened, "actions"));
+        actions.1 >= title.1 + title.3
+    });
     opened.app.resolve();
     let (title, actions) = (bounds(&opened, "title"), bounds(&opened, "actions"));
     assert!(actions.1 >= title.1 + title.3, "{title:?} {actions:?}");

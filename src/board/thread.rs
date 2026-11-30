@@ -147,20 +147,17 @@ impl PartialEq for Asked {
     }
 }
 
-/// What the view keeps that is not a signal.
+/// What the thread keeps that is not a signal.
 struct Held {
     source: Source,
     background: Background,
     ask: Box<dyn Fn(Asked)>,
-    /// Each post's element on the page, by the post's id.
-    posts: RefCell<HashMap<String, El>>,
-    /// The post to bring into view at the next layout.
-    reveal: Cell<Option<usize>>,
-    /// The actions as last built.
-    actions: Cell<Option<El>>,
 }
 
-/// The view's state, for whoever placed it to read or drive.
+/// A task's thread as a pane keeps it: the task read from the store,
+/// the post the keyboard is on and the posts opened, what is typed, and
+/// where the keys are. Its commands change it; the view
+/// ([`BoardThreadView`]) is given it and follows it.
 #[derive(Clone, Copy)]
 pub struct BoardThread {
     pub task: RwSignal<u64>,
@@ -175,14 +172,13 @@ pub struct BoardThread {
     pub activity: Activity,
     typed: RwSignal<String>,
     status_typed: RwSignal<String>,
-    /// Whether the band is too narrow for its title and its actions on
-    /// one row, so that the actions are on the line under the title.
-    pub stacked: RwSignal<bool>,
+    /// The post to bring into view: the view does, and takes it.
+    reveal: RwSignal<Option<usize>>,
+    /// Whether the keys are in the reply's field: the view puts them
+    /// there or back in the thread as this changes, and tells it where
+    /// they went.
+    composing: RwSignal<bool>,
     held: StoredValue<Rc<Held>, LocalStorage>,
-    pub element: El,
-    reply: El,
-    status: El,
-    column: El,
 }
 
 type Read = (Option<Item>, HashMap<u64, String>);
@@ -297,7 +293,7 @@ impl BoardThread {
                 let next = step_post(self.posts(), cursor, forward);
                 if next != cursor {
                     self.cursor.set(next);
-                    self.held().reveal.set(next);
+                    self.reveal.set(next);
                 }
             }
             ThreadCommand::ToggleCurrentPost => {
@@ -317,15 +313,11 @@ impl BoardThread {
             ThreadCommand::SelectPost(index) => {
                 if index < self.posts() {
                     self.cursor.set(Some(index));
-                    self.element.focus();
+                    self.composing.set(false);
                 }
             }
-            ThreadCommand::FocusComposer => {
-                self.reply.focus();
-            }
-            ThreadCommand::LeaveComposer => {
-                self.element.focus();
-            }
+            ThreadCommand::FocusComposer => self.composing.set(true),
+            ThreadCommand::LeaveComposer => self.composing.set(false),
             ThreadCommand::ToggleClosed => {
                 let state = (self.item)
                     .with_untracked(|item| item.as_ref().map(|item| (item.id, !item.is_closed)));
@@ -423,7 +415,6 @@ fn actions(state: BoardThread, closed: bool, has_session: bool) -> El {
             ThreadCommand::OpenTaskSession,
         ));
     }
-    state.held().actions.set(Some(actions));
     actions
 }
 
@@ -545,69 +536,112 @@ fn post(
     element
 }
 
-/// Builds the thread of `task` over `source`'s store, read at once and
-/// again whenever its log takes a write; `ask` hears what it asks for.
-pub fn view(
-    source: Source,
-    background: Background,
-    // The task the view is on: it follows it.
-    task: Signal<u64>,
-    sessions: Sessions,
-    ask: impl Fn(Asked) + 'static,
-) -> (El, BoardThread) {
-    let shown = task;
-    let state = BoardThread {
-        task: RwSignal::new(shown.get_untracked()),
-        item: RwSignal::new(None),
-        positions: RwSignal::new(HashMap::new()),
-        cursor: RwSignal::new(None),
-        expanded: RwSignal::new(HashSet::new()),
-        notice: RwSignal::new(None),
-        activity: sessions.activity,
-        stacked: RwSignal::new(false),
-        typed: RwSignal::new(String::new()),
-        status_typed: RwSignal::new(String::new()),
-        held: StoredValue::new_local(Rc::new(Held {
-            source: source.clone(),
-            background: background.clone(),
-            ask: Box::new(ask),
-            posts: RefCell::default(),
-            reveal: Cell::new(None),
-            actions: Cell::new(None),
-        })),
-        element: el("div").attr("tabindex", "0"),
-        reply: el("textarea"),
-        status: el("input").attr("type", "text"),
-        column: el("div").class(styles::COLUMN),
-    };
-    // Whoever placed the view is told which sessions its task names.
-    Effect::new(move |_| {
-        (sessions.bound).set(state.item.with(|item| {
-            (item.as_ref()).map_or_else(Vec::new, |item| {
-                crate::board::model::bound_sessions(std::slice::from_ref(item))
-            })
-        }));
-    });
-    // Another task given from outside is shown in the same view.
-    Effect::new(move |_| state.show_task(shown.get()));
-    let (root, column, reply, status) = (state.element, state.column, state.reply, state.status);
-    let held = state.held();
-    state.load();
-    if let Source::Root(root) = source {
-        let stop = follow(root, background, move || state.load());
-        on_cleanup(move || drop(stop));
+impl BoardThread {
+    /// The thread of `task` over `source`'s store, read at once and again
+    /// whenever its log takes a write; `ask` hears what it asks for.
+    pub fn new(
+        source: Source,
+        background: Background,
+        // The task the thread is of: it follows it.
+        task: Signal<u64>,
+        sessions: Sessions,
+        ask: impl Fn(Asked) + 'static,
+    ) -> Self {
+        let thread = BoardThread {
+            task: RwSignal::new(task.get_untracked()),
+            item: RwSignal::new(None),
+            positions: RwSignal::new(HashMap::new()),
+            cursor: RwSignal::new(None),
+            expanded: RwSignal::new(HashSet::new()),
+            notice: RwSignal::new(None),
+            activity: sessions.activity,
+            typed: RwSignal::new(String::new()),
+            status_typed: RwSignal::new(String::new()),
+            reveal: RwSignal::new(None),
+            composing: RwSignal::new(false),
+            held: StoredValue::new_local(Rc::new(Held {
+                source: source.clone(),
+                background: background.clone(),
+                ask: Box::new(ask),
+            })),
+        };
+        // Whoever placed the thread is told which sessions its task names.
+        Effect::new(move |_| {
+            (sessions.bound).set(thread.item.with(|item| {
+                (item.as_ref()).map_or_else(Vec::new, |item| {
+                    crate::board::model::bound_sessions(std::slice::from_ref(item))
+                })
+            }));
+        });
+        // Another task given from outside is shown in the same thread.
+        Effect::new(move |_| thread.show_task(task.get()));
+        thread.load();
+        if let Source::Root(root) = source {
+            let stop = follow(root, background, move || thread.load());
+            on_cleanup(move || drop(stop));
+        }
+        thread
     }
+
+    /// Takes in what the background has finished: whether there was any.
+    fn take_in(&self) -> bool {
+        self.held().background.take_in()
+    }
+}
+
+/// The thread's view, over the thread a pane keeps.
+pub struct BoardThreadView {
+    pub thread: BoardThread,
+}
+
+impl Component for BoardThreadView {
+    fn view(self) -> El {
+        view(self.thread)
+    }
+}
+
+fn view(state: BoardThread) -> El {
+    let root = el("div").attr("tabindex", "0");
+    let reply = el("textarea");
+    let status = el("input").attr("type", "text");
+    let column = el("div").class(styles::COLUMN);
+    // Each post's element on the page, by the post's id, and the actions
+    // as last built.
+    let elements: Rc<RefCell<HashMap<String, El>>> = Rc::default();
+    let built_actions: Rc<Cell<Option<El>>> = Rc::default();
+    // Whether the band is too narrow for its title and its actions on one
+    // row, so that the actions are on the line under the title.
+    let stacked = RwSignal::new(false);
+    // The keys go where the thread says, as that changes; where they go
+    // by a press is told it.
+    Effect::new(move |was: Option<bool>| {
+        let composing = state.composing.get();
+        if was.is_some() {
+            match composing {
+                true => reply.focus(),
+                false => root.focus(),
+            };
+        }
+        composing
+    });
+    reply.on("focusin", move |_| state.composing.set(true));
+    root.on("focusin", move |event| {
+        if event.target == root.0 {
+            state.composing.set(false);
+        }
+    });
     let found = move || state.item.with(Option::is_some);
 
     // The band: the title with the actions beside it, or, in a band too
     // narrow for both, at the end of the line under it; that line, of what
     // is said of the task and the field for a new status.
+    let stacked_now = stacked;
     let slot = move |stacked: bool| {
         move || {
             let shown = (state.item).with(|item| {
                 (item.as_ref()).map(|item| (item.is_closed, item.session_id.is_some()))
             });
-            (shown.filter(|_| state.stacked.get() == stacked))
+            (shown.filter(|_| stacked_now.get() == stacked))
                 .into_iter()
                 .collect::<Vec<_>>()
         }
@@ -618,10 +652,15 @@ pub fn view(
                 .map_or_else(String::new, |item| item.title.clone())
         })
     });
+    let (kept_actions, kept_again) = (built_actions.clone(), built_actions.clone());
     let top = el("div").class(styles::TOP).child(title).each(
         slot(false),
         |shown| *shown,
-        move |(closed, has_session)| actions(state, *closed, *has_session),
+        move |(closed, has_session)| {
+            let built = actions(state, *closed, *has_session);
+            kept_actions.set(Some(built));
+            built
+        },
     );
     let status_field = el("div").class(styles::STATUS).child(Field {
         input: status.on("keydown", move |event| {
@@ -679,7 +718,11 @@ pub fn view(
         .each(
             slot(true),
             |shown| *shown,
-            move |(closed, has_session)| actions(state, *closed, *has_session),
+            move |(closed, has_session)| {
+                let built = actions(state, *closed, *has_session);
+                kept_again.set(Some(built));
+                built
+            },
         );
     // (As wide as the title is let get before the band stacks, with the
     // gap to the actions: what the stacking is decided by.)
@@ -691,7 +734,7 @@ pub fn view(
         .child(floor);
 
     // The column: the task's body, then its posts.
-    let known = held.clone();
+    let known = elements.clone();
     // Which post the cursor is on, told to the post it leaves and the one
     // it reaches.
     let current = OneOf::new(move || state.cursor.get());
@@ -738,7 +781,7 @@ pub fn view(
             },
             move |(index, comment, unread, expanded)| {
                 let element = post(state, &current, *index, comment, *unread, *expanded);
-                (known.posts.borrow_mut()).insert(comment.id.clone(), element);
+                known.borrow_mut().insert(comment.id.clone(), element);
                 element
             },
         );
@@ -794,9 +837,9 @@ pub fn view(
 
     // After each layout: the answers the store gave, the post the
     // keyboard moved to brought into view, and the posts in view read.
-    let laid = held.clone();
+    let laid = elements.clone();
     each_layout(move |page| {
-        if laid.background.take_in() {
+        if state.take_in() {
             relayout();
         }
         // (Not drawn, the column's box is whatever it last was.)
@@ -807,10 +850,10 @@ pub fn view(
         // floor beside the actions.
         let wide = |element: El| page.size(element).map(|(width, _)| width);
         if let (Some(row), Some(least)) = (wide(top), wide(floor)) {
-            let beside = laid.actions.get().and_then(wide).unwrap_or(0.);
+            let beside = built_actions.get().and_then(wide).unwrap_or(0.);
             let stacked = row < least + beside;
-            if stacked != state.stacked.get_untracked() {
-                state.stacked.set(stacked);
+            if stacked_now.get_untracked() != stacked {
+                stacked_now.set(stacked);
                 relayout();
             }
         }
@@ -819,11 +862,15 @@ pub fn view(
         };
         let posts: Vec<(String, El)> = state.item.with_untracked(|item| {
             let ids = item.iter().flat_map(|item| &item.comments);
-            let known = laid.posts.borrow();
+            let known = laid.borrow();
             ids.filter_map(|comment| Some((comment.id.clone(), *known.get(&comment.id)?)))
                 .collect()
         });
-        if let Some(index) = laid.reveal.take()
+        let reveal = state.reveal.get_untracked();
+        if reveal.is_some() {
+            state.reveal.set(None);
+        }
+        if let Some(index) = reveal
             && let Some(bounds) = posts.get(index).and_then(|(_, post)| page.bounds(*post))
         {
             let above = bounds.y - view.y;
@@ -883,6 +930,5 @@ pub fn view(
         },
     )
     .child(column)
-    .child(composer);
-    (root, state)
+    .child(composer)
 }

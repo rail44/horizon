@@ -250,13 +250,14 @@ impl Plugin for BoardThreadPlugin {
         ask: Callback<ThreadAsked>,
     ) -> Mounted<ThreadState, BoardThreadCommand> {
         let sessions = sessions(self.activity, ask, ThreadAsked::Bound);
-        let (view, shown) = thread::view(
+        let shown = thread::BoardThread::new(
             self.source,
             self.background,
             Signal::stored(state.task),
             sessions,
             move |asked| ask.run(ThreadAsked::View(asked)),
         );
+        let view = horizon_ui::Component::view(thread::BoardThreadView { thread: shown });
         let run = Callback::new(move |command| {
             shown.execute(match command {
                 BoardThreadCommand::OpenTaskSession => ThreadCommand::OpenTaskSession,

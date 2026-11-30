@@ -32,7 +32,7 @@ pub mod plugin;
 pub mod thread;
 
 pub use list::{BoardList, BoardListView};
-pub use thread::BoardThread;
+pub use thread::{BoardThread, BoardThreadView};
 
 /// Where a view's store is: a project's, by a directory in it, or one
 /// handed in whole (a test's, which refuses writes).

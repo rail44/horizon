@@ -114,7 +114,8 @@ fn list_scroll(count: usize) -> Vec<Frame> {
 
 /// A task's thread of `posts` posts, laid out.
 fn thread(posts: usize) -> Stage {
-    use horizon::board::thread::view;
+    use horizon::board::{BoardThread, BoardThreadView};
+    use horizon_ui::Component;
     let mut task = Item {
         id: 1,
         title: "投稿の多いタスク".to_string(),
@@ -135,13 +136,14 @@ fn thread(posts: usize) -> Stage {
     }
     let source = source(vec![task]);
     let mut stage = Stage::new(700, 800, horizon_theme_css::CSS, || {
-        let (root, _) = view(
+        let thread = BoardThread::new(
             source,
             Background::default(),
             1.into(),
             horizon::board::Sessions::untold(),
             |_| {},
         );
+        let root = BoardThreadView { thread }.view();
         themed(Theme::built_in, root.focus())
     });
     stage.until_text("the page", "投稿の多いタスク");
