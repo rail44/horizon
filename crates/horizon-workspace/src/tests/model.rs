@@ -243,9 +243,12 @@ impl Replay {
 
     /// The tab's tree as the model has it.
     fn tab(&self, tab: &super::super::types::Tab) -> Result<Tab> {
-        let numbers = |node: &LayoutNode| -> Result<Vec<i64>> {
+        let numbers = |node: &LayoutNode, along: SplitAxis| -> Result<Vec<i64>> {
             match node {
                 LayoutNode::Pane(pane) => Ok(vec![self.pane_number(*pane)?]),
+                LayoutNode::Split { axis, .. } if *axis == along => {
+                    anyhow::bail!("a split in a split along its own axis")
+                }
                 LayoutNode::Split { children, .. } => (children.iter())
                     .map(|child| match child.node {
                         LayoutNode::Pane(pane) => self.pane_number(pane),
@@ -263,7 +266,7 @@ impl Replay {
                     SplitAxis::Vertical => "V",
                 },
                 (children.iter())
-                    .map(|child| numbers(&child.node))
+                    .map(|child| numbers(&child.node, *axis))
                     .collect::<Result<_>>()?,
             ),
             LayoutNode::Tabs(_) => anyhow::bail!("a group in a tab"),
