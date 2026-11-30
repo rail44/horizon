@@ -784,7 +784,7 @@ mod tests {
         // leave the workspace unpersistable (the root cause `704657b`
         // originally worked around by auto-reseeding a terminal instead).
         let mut workspace = Workspace::mvp();
-        workspace.terminate_active_session();
+        workspace.terminate_session(workspace.active_session_id().expect("the terminal"));
         assert_eq!(workspace.tab_count(), 0);
 
         let json = workspace

@@ -3,37 +3,6 @@ use super::types::{
     Workspace,
 };
 
-/// One child in a `Split`'s rendering plan (see [`split_render_plan`]):
-/// `anchor` is the stable identity a recursive renderer would key that
-/// child's own nested view by across re-renders. Test-only: a description
-/// of the tree's rendering shape, decoupled from any UI framework.
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct RenderChild {
-    pub(crate) anchor: NodeKey,
-    pub(crate) weight: f32,
-}
-
-/// The immediate rendering plan for one `Split` level -- its axis and, per
-/// child, the identity/weight pair a renderer would need to key and size
-/// that child's slot. `None` for anything but a split.
-#[cfg(test)]
-pub(crate) fn split_render_plan(node: &LayoutNode) -> Option<(SplitAxis, Vec<RenderChild>)> {
-    match node {
-        LayoutNode::Split { axis, children } => Some((
-            *axis,
-            children
-                .iter()
-                .map(|child| RenderChild {
-                    anchor: child.node.first_key(),
-                    weight: child.weight,
-                })
-                .collect(),
-        )),
-        _ => None,
-    }
-}
-
 impl Workspace {
     /// Updates one rendered split from pixel sizes reported by the view.
     /// `split_anchor` plus the immediate child anchors identifies the split:
@@ -1008,66 +977,6 @@ mod tests {
         };
 
         assert!(!root.is_canonical());
-    }
-
-    #[test]
-    fn split_render_plan_is_none_for_a_bare_leaf() {
-        let a = PaneId::new();
-        let root = LayoutNode::Pane(a);
-
-        assert_eq!(split_render_plan(&root), None);
-    }
-
-    #[test]
-    fn split_render_plan_reports_axis_and_leaf_anchors_with_weights() {
-        let a = PaneId::new();
-        let b = PaneId::new();
-        let mut root = LayoutNode::Pane(a);
-        root.split_pane(a, b, SplitAxis::Horizontal);
-        if let LayoutNode::Split { children, .. } = &mut root {
-            children[0].weight = 3.0;
-        }
-
-        let (axis, plan) = split_render_plan(&root).expect("root is a Split");
-
-        assert_eq!(axis, SplitAxis::Horizontal);
-        assert_eq!(
-            plan,
-            vec![
-                RenderChild {
-                    anchor: NodeKey::Pane(a),
-                    weight: 3.0
-                },
-                RenderChild {
-                    anchor: NodeKey::Pane(b),
-                    weight: 1.0
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn split_render_plan_anchors_a_nested_subtree_by_its_leftmost_leaf() {
-        let a = PaneId::new();
-        let b = PaneId::new();
-        let c = PaneId::new();
-        let mut root = LayoutNode::Pane(a);
-        root.split_pane(a, b, SplitAxis::Horizontal);
-        root.split_pane(b, c, SplitAxis::Horizontal);
-        // Wrap `b` in a Vertical split with a new pane `d` -- `b`'s slot in
-        // the top-level row becomes a subtree, anchored by its own leftmost
-        // leaf (still `b`, since it's the wrapped pair's first child).
-        let d = PaneId::new();
-        root.split_pane(b, d, SplitAxis::Vertical);
-
-        let (axis, plan) = split_render_plan(&root).expect("root is a Split");
-
-        assert_eq!(axis, SplitAxis::Horizontal);
-        assert_eq!(
-            plan.iter().map(|child| child.anchor).collect::<Vec<_>>(),
-            [a, b, c].map(NodeKey::Pane).to_vec(),
-            "the nested subtree's anchor is its own leftmost leaf (b), not d"
-        );
     }
 
     #[test]

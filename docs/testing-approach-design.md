@@ -542,24 +542,29 @@ snapshot's pane lookup, which deleted tests had held through titles;
 the snapshot test now holds both). Tests: 165 (164 examples and the
 model test).
 
-Left as they are: tests of product code nothing outside the tests calls
-(`close_cursor_pane`, `close_active_pane`, `terminate_active_session`,
-`tab_summaries`, `lineage::order_as_lineage_tree`,
-`commands::filter_command_entries`, `split_render_plan`) and of
-`abbreviate_directory`'s `repo_root` branch, which no caller reaches;
-whether that code goes is §5's question. Facts written as one example
-that are invariants over many inputs (the rectangles of `nav.rs`,
-swapping and resizing) are §2.2's candidates.
+3. The product code nothing outside the tests called was deleted with
+   its tests (owner decision 2026-11-30): `close_cursor_pane`,
+   `close_active_pane` and `close_visible_pane`,
+   `terminate_active_session`, `tab_summaries`,
+   `lineage::order_as_lineage_tree` and `enclosing_repo_root`,
+   `commands::filter_command_entries`, `split_render_plan`, and
+   `abbreviate_directory`'s repository branch, which its one caller never
+   took. Two facts their tests held move to the paths the shell takes:
+   that `x` closes the cursor's pane when it is not the focused one, to
+   `close_cursor_pane_or_tab`, and that "the active session" is the
+   cursor's, to `cursor_session_id`. `visible_pane_id` and
+   `active_visible_index` became test-only.
+
+cargo-mutants over the crate after it: 117 missed, the set before but
+for the 5 of the deleted code. The first run missed `group_tab_summaries`
+and `tab_title`, which the deleted `tab_summaries` test had held; a test
+of a group's strip summaries now holds them. Tests: 147 (146 examples
+and the model test).
+
+Facts written as one example that are invariants over many inputs (the
+rectangles of `nav.rs`, swapping and resizing) are §2.2's candidates.
 
 ## 5. Open
 
-- Whether the product code nothing outside the tests calls (§4.7) is
-  deleted with its tests. That a close acts on the cursor's pane when
-  it is not the focused one is held only by `close_cursor_pane`'s
-  tests: no test of `close_cursor_pane_or_tab`, the path the shell
-  takes, moves the cursor off the focus to another pane (those of
-  `groups.rs` put it on a strip).
-
 cargo-mutants is run by hand, not in the gate (owner decision
 2026-11-30).
-

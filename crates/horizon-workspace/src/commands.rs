@@ -327,27 +327,6 @@ pub fn command_entries(state: CommandState) -> Vec<CommandEntry> {
         .collect()
 }
 
-pub fn filter_command_entries(entries: Vec<CommandEntry>, query: &str) -> Vec<CommandEntry> {
-    let query = normalize_query(query);
-    entries
-        .into_iter()
-        .filter(|entry| {
-            if query.is_empty() {
-                return true;
-            }
-            normalize_query(entry.spec.title).contains(&query)
-                || normalize_query(entry.spec.description).contains(&query)
-                || format!("{:?}", entry.spec.category)
-                    .to_ascii_lowercase()
-                    .contains(&query)
-        })
-        .collect()
-}
-
-fn normalize_query(value: &str) -> String {
-    value.trim().to_ascii_lowercase()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -541,26 +520,6 @@ mod tests {
                 has_active_session_directory: false,
             }
         ));
-    }
-
-    #[test]
-    fn filter_command_entries_matches_title_and_description() {
-        let entries = command_entries(CommandState {
-            tab_count: 2,
-            visible_pane_count: 2,
-            has_active_session: true,
-            detached_session_count: 0,
-            has_active_session_directory: false,
-        });
-
-        let split = filter_command_entries(entries.clone(), "split right");
-        assert_eq!(split.len(), 1);
-        assert_eq!(split[0].spec.id, CommandId::SplitRight);
-
-        // (New Tab first: what Enter takes, with Move to Tab after it.)
-        let new_tab = filter_command_entries(entries, "new tab");
-        let ids: Vec<CommandId> = new_tab.iter().map(|entry| entry.spec.id).collect();
-        assert_eq!(ids, [CommandId::NewTab, CommandId::MoveToTab]);
     }
 
     #[test]

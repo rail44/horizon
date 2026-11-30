@@ -15,6 +15,8 @@ impl Workspace {
             .map(|pane| pane.id)
     }
 
+    /// Test-only: the shell names panes by id, not by place.
+    #[cfg(test)]
     pub(crate) fn visible_pane_id(&self, index: usize) -> Option<PaneId> {
         self.visible_pane_ids().get(index).copied()
     }
@@ -209,8 +211,9 @@ impl Workspace {
     /// -- the free-floating cursor while the mode is active, or simply the
     /// focused pane otherwise (see [`cursor_pane_id`]). This is the
     /// kind-agnostic "operation target" counterpart of
-    /// [`active_session_id`]: `terminate_active_session` resolves through
-    /// it so that terminating inside workspace mode hits the pane under the
+    /// [`active_session_id`]: the shell's `Terminate Active Session`
+    /// resolves through it so that terminating inside workspace mode hits
+    /// the pane under the
     /// cursor rather than whichever pane still holds keyboard focus,
     /// mirroring how the agent commands (`active_agent_session`) already
     /// resolve through [`cursor_pane_id`] instead of the focused pane.
@@ -295,13 +298,6 @@ impl Workspace {
             .collect()
     }
 
-    pub fn tab_summaries(&self) -> Vec<TabSummary> {
-        match self.current_group() {
-            Some(group) => self.group_tab_summaries(group),
-            None => Vec::new(),
-        }
-    }
-
     /// The tabs of `group`, as its strip shows them.
     pub fn group_tab_summaries(&self, group: TabGroupId) -> Vec<TabSummary> {
         let Some(group) = self.root.group(group) else {
@@ -338,6 +334,8 @@ impl Workspace {
             .collect()
     }
 
+    /// Test-only: the shell names panes by id, not by place.
+    #[cfg(test)]
     pub(crate) fn active_visible_index(&self) -> usize {
         self.visible_pane_ids()
             .iter()

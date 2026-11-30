@@ -3,7 +3,7 @@ mod groups;
 #[path = "tests/model.rs"]
 mod model;
 
-use super::types::{SessionSummary, TabSummary};
+use super::types::{SessionSummary, TabGroupId};
 use super::*;
 use crate::SessionId;
 use crate::operations::Content;
@@ -246,99 +246,32 @@ fn pane_location_for_session_resolves_the_hosting_pane() {
 fn pane_location_for_session_is_none_once_detached() {
     let mut workspace = Workspace::mvp();
     let session_id = SessionId::new();
-    workspace.split_active(SessionKind::Terminal, session_id);
-    workspace.close_visible_pane(1);
+    let pane = workspace.split_active(SessionKind::Terminal, session_id);
+    workspace.close_pane(pane);
 
     assert_eq!(workspace.pane_location_for_session(session_id), None);
 }
 
+/// `x` closes the cursor's pane, which in workspace mode is not the
+/// focused one; the focus stays where it was.
 #[test]
-fn close_visible_pane_keeps_last_pane() {
-    let mut workspace = Workspace::mvp();
-
-    assert_eq!(workspace.close_visible_pane(0), None);
-    assert_eq!(workspace.visible_panes().len(), 1);
-}
-
-#[test]
-fn close_visible_pane_detaches_when_another_pane_remains() {
-    let mut workspace = Workspace::mvp();
-    let session_id = SessionId::new();
-    workspace.split_active(SessionKind::Terminal, session_id);
-
-    assert_eq!(workspace.close_visible_pane(1), Some(session_id));
-    assert_eq!(workspace.visible_panes().len(), 1);
-    assert!(!workspace.session_is_referenced(session_id));
-    assert_eq!(workspace.session_count(), 2);
-    assert_eq!(workspace.detached_session_count(), 1);
-}
-
-#[test]
-fn close_cursor_pane_closes_the_cursor_pane_not_the_focus() {
+fn close_cursor_pane_or_tab_closes_the_cursor_pane_not_the_focus() {
     let mut workspace = Workspace::mvp();
     let first = workspace.visible_pane_id(0).expect("first pane");
-    let second = workspace.split_active(SessionKind::Terminal, SessionId::new());
-    // `split_active` dives into the new pane; reset focus to the first so
-    // the cursor and focus start on different panes.
-    workspace.activate_visible_pane(0);
+    let second_session = SessionId::new();
+    let second = workspace.split_active(SessionKind::Terminal, second_session);
+    workspace.activate_pane(first);
     workspace.enter_workspace_mode();
     workspace.move_cursor(Direction::Right);
     assert_eq!(workspace.cursor_pane_id(), Some(second));
 
-    assert!(workspace.close_cursor_pane());
+    assert_eq!(
+        workspace.close_cursor_pane_or_tab(),
+        CloseCursorOutcome::ClosedPane(Some(second_session))
+    );
 
     assert_eq!(workspace.visible_pane_ids(), vec![first]);
-    assert!(
-        workspace.is_active_pane(first),
-        "the focused pane must survive a cursor-targeted close"
-    );
-}
-
-#[test]
-fn close_cursor_pane_targets_the_focused_pane_outside_the_mode() {
-    let mut workspace = Workspace::mvp();
-    let session_id = SessionId::new();
-    let second = workspace.split_active(SessionKind::Terminal, session_id);
-    assert!(workspace.is_active_pane(second));
-
-    assert!(workspace.close_cursor_pane());
-
-    assert_eq!(workspace.visible_panes().len(), 1);
-    assert!(!workspace.session_is_referenced(session_id));
-    assert_eq!(workspace.detached_session_count(), 1);
-}
-
-#[test]
-fn close_cursor_pane_keeps_the_last_pane_and_the_mode_untouched() {
-    let mut workspace = Workspace::mvp();
-    let only = workspace.visible_pane_id(0).expect("initial pane");
-    workspace.enter_workspace_mode();
-    workspace.move_cursor(Direction::Right);
-
-    assert!(!workspace.close_cursor_pane());
-
-    assert_eq!(workspace.visible_pane_ids(), vec![only]);
-    assert!(
-        workspace.is_workspace_mode_active(),
-        "an inert close must not cancel workspace mode"
-    );
-    assert_eq!(workspace.cursor_pane_id(), Some(only));
-}
-
-#[test]
-fn close_cursor_pane_reports_a_closed_session_less_pane() {
-    let mut workspace = Workspace::mvp();
-    let view_pane = workspace.split_active_tab_with_view(view(), SplitAxis::Horizontal);
-    // The split dives into the view pane, so the cursor seeds there.
-    workspace.enter_workspace_mode();
-    assert_eq!(workspace.cursor_pane_id(), Some(view_pane));
-
-    assert!(
-        workspace.close_cursor_pane(),
-        "a session-less pane still counts as closed -- the no-op signal \
-         must stay reserved for the last-pane guard"
-    );
-    assert_eq!(workspace.visible_panes().len(), 1);
+    assert!(workspace.is_active_pane(first));
 }
 
 #[test]
@@ -412,12 +345,41 @@ fn close_cursor_pane_or_tab_is_inert_on_a_zero_tab_workspace() {
     );
 }
 
+/// A group's strip: each tab titled after its active pane, with how many
+/// panes it has and whether it is the one shown.
+#[test]
+fn a_groups_tabs_are_summarized_after_their_active_panes() {
+    let mut workspace = Workspace::mvp();
+    let group = workspace.current_group().expect("the group");
+    let second_session = SessionId::new();
+    let second = workspace.split_active(SessionKind::Terminal, second_session);
+    let third_session = SessionId::new();
+    let third = workspace.open_tab(Content::Session(
+        SessionKind::Hosted("agent"),
+        third_session,
+    ));
+
+    let tabs = workspace.group_tab_summaries(group);
+
+    let seen: Vec<_> = (tabs.iter())
+        .map(|tab| (tab.index, tab.title.clone(), tab.active, tab.pane_count))
+        .collect();
+    let title = |pane| workspace.pane_title_for(pane).expect("a title");
+    assert_eq!(
+        seen,
+        vec![(0, title(second), false, 2), (1, title(third), true, 1)]
+    );
+    assert_eq!(tabs[0].active_session_id, Some(second_session));
+    assert_eq!(tabs[1].active_session_id, Some(third_session));
+    assert!(workspace.group_tab_summaries(TabGroupId::new()).is_empty());
+}
+
 #[test]
 fn detached_session_summaries_list_unattached_sessions() {
     let mut workspace = Workspace::mvp();
     let session_id = SessionId::new();
-    workspace.split_active(SessionKind::Terminal, session_id);
-    workspace.close_visible_pane(1);
+    let pane = workspace.split_active(SessionKind::Terminal, session_id);
+    workspace.close_pane(pane);
 
     let detached = workspace.detached_session_summaries();
     assert_eq!(
@@ -433,8 +395,8 @@ fn session_summaries_include_attached_and_detached_sessions() {
     let mut workspace = Workspace::mvp();
     let attached_session = workspace.active_terminal_session_id().expect("session");
     let detached_session = SessionId::new();
-    workspace.split_active(SessionKind::Terminal, detached_session);
-    workspace.close_visible_pane(1);
+    let pane = workspace.split_active(SessionKind::Terminal, detached_session);
+    workspace.close_pane(pane);
 
     assert_eq!(
         workspace.session_summaries(),
@@ -543,40 +505,6 @@ fn open_tab_with_new_session_attaches_requested_kind() {
 }
 
 #[test]
-fn opening_tab_is_reflected_in_tab_summaries() {
-    let mut workspace = Workspace::mvp();
-    let first_session = workspace.active_terminal_session_id().expect("session");
-    let agent_session = SessionId::new();
-
-    workspace.open_tab(Content::Session(
-        SessionKind::Hosted("agent"),
-        agent_session,
-    ));
-
-    assert_eq!(
-        workspace.tab_summaries(),
-        vec![
-            TabSummary {
-                index: 0,
-                title: "Terminal #1".to_string(),
-                active: false,
-                pane_count: 1,
-                active_session_id: Some(first_session),
-                activity: None,
-            },
-            TabSummary {
-                index: 1,
-                title: "Agent #1".to_string(),
-                active: true,
-                pane_count: 1,
-                active_session_id: Some(agent_session),
-                activity: None,
-            },
-        ]
-    );
-}
-
-#[test]
 fn close_tab_index_removes_tab_panes_and_returns_sessions() {
     let mut workspace = Workspace::mvp();
     let first_session = workspace.active_terminal_session_id().expect("session");
@@ -590,17 +518,6 @@ fn close_tab_index_removes_tab_panes_and_returns_sessions() {
     assert_eq!(workspace.session_count(), 2);
     assert_eq!(workspace.detached_session_count(), 1);
     assert_eq!(workspace.active_terminal_session_id(), Some(first_session));
-}
-
-#[test]
-fn close_active_pane_detaches_active_session() {
-    let mut workspace = Workspace::mvp();
-    let second_session = SessionId::new();
-    workspace.split_active(SessionKind::Terminal, second_session);
-
-    assert_eq!(workspace.close_active_pane(), Some(second_session));
-    assert_eq!(workspace.visible_panes().len(), 1);
-    assert_eq!(workspace.detached_session_count(), 1);
 }
 
 #[test]
@@ -657,50 +574,23 @@ fn show_tab_of_shows_a_panes_tab_and_leaves_the_focus() {
     assert!(!workspace.show_tab_of(first));
 }
 
+/// What a command run on "the active session" acts on: the session of
+/// the cursor's pane, which in workspace mode is not the focused one.
 #[test]
-fn terminate_active_session_returns_removed_session() {
+fn the_cursor_session_is_the_cursor_pane_s_not_the_focused_one() {
     let mut workspace = Workspace::mvp();
-    let first_session = workspace.active_terminal_session_id().expect("session");
-    let second_session = SessionId::new();
-    workspace.split_active(SessionKind::Terminal, second_session);
-
-    assert_eq!(workspace.terminate_active_session(), Some(second_session));
-    assert_eq!(workspace.session_count(), 1);
-    assert!(!workspace.session_is_referenced(second_session));
-    assert!(workspace.session_is_referenced(first_session));
-}
-
-#[test]
-fn terminate_active_session_targets_the_cursor_not_focus_in_workspace_mode() {
-    // Inside workspace mode the cursor and focus diverge: `hjkl` moves the
-    // cursor (the operation target) without touching focus (where keyboard
-    // input flows). `terminate_active_session` must follow the cursor, so
-    // the session under it is the one that gets killed -- not the focused
-    // pane's session. Outside the mode the two coincide by construction
-    // (`cursor_pane_id` falls back to `tab.active`), so the non-mode case
-    // is already covered by `terminate_active_session_returns_removed_session`.
-    let mut workspace = Workspace::mvp();
-    let first_session = workspace.active_terminal_session_id().expect("session");
+    let first_session = workspace.active_session_id().expect("session");
+    assert_eq!(workspace.cursor_session_id(), Some(first_session));
     let second_session = SessionId::new();
     let second = workspace.split_active(SessionKind::Terminal, second_session);
     let first = workspace.visible_pane_id(0).expect("first pane");
-
-    // Focus the first pane, then move the workspace-mode cursor onto the
-    // second so the two diverge.
-    workspace.activate_visible_pane(0);
+    workspace.activate_pane(first);
     workspace.enter_workspace_mode();
     workspace.move_cursor(Direction::Right);
     assert_eq!(workspace.cursor_pane_id(), Some(second));
-    assert!(
-        workspace.is_active_pane(first),
-        "focus must stay on the first pane while the cursor roams"
-    );
 
-    // The cursor sits on `second`; terminate must hit that session, not the
-    // focused (first) pane's.
-    assert_eq!(workspace.terminate_active_session(), Some(second_session));
-    assert!(!workspace.session_is_referenced(second_session));
-    assert!(workspace.session_is_referenced(first_session));
+    assert_eq!(workspace.cursor_session_id(), Some(second_session));
+    assert!(workspace.is_active_pane(first));
 }
 
 #[test]
@@ -753,7 +643,11 @@ fn what_a_session_does_is_news_until_the_session_is_looked_at() {
     assert!(!workspace.set_session_activity(session, Some(done.clone()), None, 0));
     assert_eq!(attention(&workspace), Some(Attention::Unseen));
     // The tab is titled after the session, and says the same of it.
-    assert_eq!(workspace.tab_summaries()[0].activity, activity(&workspace));
+    let group = workspace.current_group().expect("a group");
+    assert_eq!(
+        workspace.group_tab_summaries(group)[0].activity,
+        activity(&workspace)
+    );
 
     assert!(workspace.mark_session_seen(session));
     assert!(!workspace.mark_session_seen(session));

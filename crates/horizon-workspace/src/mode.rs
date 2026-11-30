@@ -366,7 +366,7 @@ mod tests {
         let mut workspace = Workspace::mvp();
         assert!(!workspace.is_workspace_mode_active());
 
-        workspace.terminate_active_session();
+        workspace.terminate_session(workspace.active_session_id().expect("the terminal"));
 
         assert_eq!(workspace.tab_count(), 0);
         assert!(workspace.is_workspace_mode_active());
@@ -386,7 +386,7 @@ mod tests {
         // true no-op (nothing observable changes, and the workspace stays
         // exactly as implicitly active as before).
         let mut workspace = Workspace::mvp();
-        workspace.terminate_active_session();
+        workspace.terminate_session(workspace.active_session_id().expect("the terminal"));
 
         workspace.cancel_workspace_mode();
 
@@ -402,7 +402,7 @@ mod tests {
         // nothing to act on, even though the mode reads as active
         // throughout (the empty-workspace bypass, not a real cursor).
         let mut workspace = Workspace::mvp();
-        workspace.terminate_active_session();
+        workspace.terminate_session(workspace.active_session_id().expect("the terminal"));
         assert!(workspace.is_workspace_mode_active());
 
         workspace.move_cursor(Direction::Right);
@@ -423,7 +423,7 @@ mod tests {
         // mode: the workspace stays in it only while it is empty, and a
         // tab opened afterwards has the keys.
         let mut workspace = Workspace::mvp();
-        workspace.terminate_active_session();
+        workspace.terminate_session(workspace.active_session_id().expect("the terminal"));
         workspace.enter_workspace_mode();
 
         workspace.commit_workspace_mode();

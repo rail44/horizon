@@ -278,6 +278,13 @@ linked worktree's own `.git` is a *file*, so this walks past a session's
 own worktree to the *main* checkout it branched from, matching
 the example above); cheap enough to run on every visible row's render.
 
+2026-11-30: `order_as_lineage_tree`, `enclosing_repo_root` and
+`abbreviate_directory`'s repository branch had no caller left outside
+their tests (the one caller of `abbreviate_directory`,
+`src/workspace/session_feed.rs`, passed no repository root) and were
+deleted with those tests (`docs/testing-approach-design.md` §4.7).
+`subtree_session_ids` stays, behind `terminate_session_with_derived`.
+
 Remaining is a roadmap item under shared-foundation 4: parent/child navigation from the session
 manager (jumping directly to an ancestor/descendant row). Messaging/
 supervision layer onto the same tree in shared-foundation 4's own

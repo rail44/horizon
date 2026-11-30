@@ -30,7 +30,7 @@ fn project(directory: &Path) -> SessionProject {
             root: root.to_string_lossy().into_owned(),
         },
         None => SessionProject {
-            name: abbreviate_directory(directory, None, home.as_deref()),
+            name: abbreviate_directory(directory, home.as_deref()),
             root: directory.to_string_lossy().into_owned(),
         },
     }

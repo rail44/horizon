@@ -670,11 +670,6 @@ impl Workspace {
         session_id
     }
 
-    pub(crate) fn close_visible_pane(&mut self, index: usize) -> Option<SessionId> {
-        let pane_id = self.visible_pane_id(index)?;
-        self.close_pane(pane_id)
-    }
-
     /// Closes `pane_id`, unless it is the last pane of its tab: closing that
     /// pane is closing the tab, which a pane command does not do.
     pub fn close_pane(&mut self, pane_id: PaneId) -> Option<SessionId> {
@@ -689,24 +684,6 @@ impl Workspace {
         (self.root.tabs_around(pane_id).last())
             .and_then(|(_, tab)| self.root.tab(*tab))
             .is_some_and(|tab| tab.root.pane_ids().len() == 1)
-    }
-
-    pub fn close_active_pane(&mut self) -> Option<SessionId> {
-        self.close_visible_pane(self.active_visible_index())
-    }
-
-    /// Closes the pane the workspace-mode cursor points at (the focused
-    /// pane outside the mode). Returns whether a pane was detached: the
-    /// last pane of a tab is not, as [`Self::close_pane`].
-    pub fn close_cursor_pane(&mut self) -> bool {
-        let Some(pane_id) = self.cursor_pane_id() else {
-            return false;
-        };
-        if self.is_last_of_its_tab(pane_id) || self.visible_pane_ids().len() <= 1 {
-            return false;
-        }
-        self.detach_pane(pane_id);
-        true
     }
 
     /// `x`'s model operation (`docs/workspace-mode-design.md`'s "commands
