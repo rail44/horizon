@@ -243,12 +243,9 @@ impl Replay {
 
     /// The tab's tree as the model has it.
     fn tab(&self, tab: &super::super::types::Tab) -> Result<Tab> {
-        let numbers = |node: &LayoutNode, along: SplitAxis| -> Result<Vec<i64>> {
+        let numbers = |node: &LayoutNode| -> Result<Vec<i64>> {
             match node {
                 LayoutNode::Pane(pane) => Ok(vec![self.pane_number(*pane)?]),
-                LayoutNode::Split { axis, .. } if *axis == along => {
-                    anyhow::bail!("a split in a split along its own axis")
-                }
                 LayoutNode::Split { children, .. } => (children.iter())
                     .map(|child| match child.node {
                         LayoutNode::Pane(pane) => self.pane_number(pane),
@@ -266,7 +263,7 @@ impl Replay {
                     SplitAxis::Vertical => "V",
                 },
                 (children.iter())
-                    .map(|child| numbers(&child.node, *axis))
+                    .map(|child| numbers(&child.node))
                     .collect::<Result<_>>()?,
             ),
             LayoutNode::Tabs(_) => anyhow::bail!("a group in a tab"),
@@ -397,6 +394,19 @@ impl Replay {
 impl State<Replay> for Seen {
     fn from_driver(replay: &Replay) -> Result<Self> {
         let workspace = replay.workspace.as_ref().expect("init comes first");
+        // What every state holds beside what the model compares: the tree
+        // in its canonical form, and a saved state that reads back as
+        // itself.
+        anyhow::ensure!(
+            workspace.layout().is_canonical(),
+            "a tree out of its canonical form"
+        );
+        let saved = workspace.to_persisted_json()?;
+        let restored = Workspace::from_persisted_json(&saved)?;
+        anyhow::ensure!(
+            restored.to_persisted_json()? == saved,
+            "a saved state reads back as another"
+        );
         let cells = match workspace.layout() {
             LayoutNode::Split {
                 axis: SplitAxis::Horizontal,
