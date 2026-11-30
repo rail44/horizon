@@ -14,10 +14,11 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::rc::Rc;
 
-use reactive_graph::signal::RwSignal;
+use reactive_graph::signal::signal;
 use reactive_graph::traits::{Get, GetUntracked, Set};
 
 use crate::guest::{El, Page, each_layout, el, relayout};
+use crate::{Callable, Callback};
 
 /// How far past the box's edges items are kept built, so a scroll does not
 /// wait on them.
@@ -64,18 +65,26 @@ fn top_in(page: &Page, scroller: El, element: El) -> Option<f64> {
 /// as the list grows, until a scroll away from the end; a scroll back down
 /// to the end takes it up again.
 ///
-/// `built` is written with the range of items built whenever that changes.
+/// `on_built` is told the range of items built whenever that changes.
 pub fn windowed<T, K>(
     scroller: El,
     items: impl Fn() -> Vec<T> + 'static,
     key: impl Fn(&T) -> K + Clone + 'static,
     view: impl Fn(&T) -> El + 'static,
     follow_tail: bool,
-    built: RwSignal<(usize, usize)>,
+    on_built: Option<Callback<(usize, usize)>>,
 ) where
     T: Clone + 'static,
     K: Eq + Hash + Clone + 'static,
 {
+    // The range of items built: the list is built again as it changes.
+    let (built, set_built) = signal((0usize, 0usize));
+    let tell = move |range: (usize, usize)| {
+        set_built.set(range);
+        if let Some(on_built) = on_built {
+            on_built.run(range);
+        }
+    };
     let state = Rc::new(RefCell::new(State::<K> {
         order: Vec::new(),
         range: (0, 0),
@@ -87,7 +96,7 @@ pub fn windowed<T, K>(
         seen: (0., 0.),
         anchor: None,
     }));
-    let blanks = RwSignal::new((0f64, 0f64));
+    let (blanks, set_blanks) = signal((0f64, 0f64));
     let above = el("div").style_dyn("height", move || format!("{}px", blanks.get().0));
     let below = el("div").style_dyn("height", move || format!("{}px", blanks.get().1));
     scroller.child(above);
@@ -166,7 +175,7 @@ pub fn windowed<T, K>(
         let wanted_blanks = (sum(0, start), sum(end, count));
         if wanted_blanks != state.blanks {
             state.blanks = wanted_blanks;
-            blanks.set(wanted_blanks);
+            set_blanks.set(wanted_blanks);
             if kept_in_range {
                 state.seen = (at, end_of_scroll);
             }
@@ -220,10 +229,10 @@ pub fn windowed<T, K>(
         wanted.0 = wanted.0.min(wanted.1);
         if wanted != (start, end) {
             state.range = wanted;
-            built.set(wanted);
+            tell(wanted);
             relayout();
         } else if built.get_untracked() != wanted {
-            built.set(wanted);
+            tell(wanted);
         }
     });
 }

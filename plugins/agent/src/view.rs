@@ -139,8 +139,6 @@ struct Agent {
     open_bodies: RwSignal<HashSet<(usize, usize)>>,
     /// What the composer holds.
     typed: RwSignal<String>,
-    /// Which units are elements, by their places in the conversation.
-    built: RwSignal<(usize, usize)>,
     ask: Callback<Asked>,
     /// The column, and the composer's field: what takes the focus when the
     /// view is given it.
@@ -242,7 +240,6 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
         expanded: RwSignal::new(HashSet::new()),
         open_bodies: RwSignal::new(HashSet::new()),
         typed: RwSignal::new(String::new()),
-        built: RwSignal::new((0, 0)),
         ask,
         column: el("div").class(styles::COLUMN),
         field: el("textarea"),
@@ -263,7 +260,7 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
             Unit::Turn(turn) => turn_card(turn, state),
         })
     };
-    windowed(state.column, units, key, unit, true, state.built);
+    windowed(state.column, units, key, unit, true, None);
     state.column.child(
         el("div")
             .class(styles::FOOTER)

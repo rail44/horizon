@@ -59,7 +59,7 @@ fn a_dropped_rows_handlers_and_layout_work_go_with_it() {
 
 #[test]
 fn a_long_list_builds_the_rows_near_the_view_and_lays_out_again_within_a_frame() {
-    let built = RwSignal::new((0, 0));
+    let (built, set_built) = horizon_ui::reactive_graph::signal::signal((0, 0));
     let mut list = None;
     let app = App::new(400, 300, "Test", CSS, || {
         let scroller = el("div").class("list");
@@ -69,7 +69,9 @@ fn a_long_list_builds_the_rows_near_the_view_and_lays_out_again_within_a_frame()
             |row| *row,
             |row| el("div").class("row").text(&format!("row {row}")),
             false,
-            built,
+            Some(horizon_ui::Callback::new(move |range| {
+                horizon_ui::reactive_graph::traits::Set::set(&set_built, range)
+            })),
         );
         list = Some(scroller);
         scroller

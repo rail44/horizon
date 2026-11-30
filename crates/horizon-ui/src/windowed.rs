@@ -19,12 +19,13 @@ use std::hash::Hash;
 use std::rc::Rc;
 
 use blitz_dom::{BaseDocument, NodeId, ScrollBehavior};
-use reactive_graph::signal::RwSignal;
+use reactive_graph::signal::signal;
 use reactive_graph::traits::{Get, GetUntracked, Set};
 
 use crate::el::{El, el};
 use crate::frame::relayout;
 use crate::page::each_layout_raw;
+use crate::{Callable, Callback};
 
 /// How far past the box's edges items are kept built, so a scroll does not
 /// wait on them.
@@ -79,19 +80,26 @@ impl<K: Eq + Hash + Clone> State<K> {
 /// as the list grows, until a scroll away from the end; a scroll back down
 /// to the end takes it up again.
 ///
-/// `built` is written with the range of items built whenever that changes:
-/// the list is built again for it, and whoever placed the list can read it.
+/// `on_built` is told the range of items built whenever that changes.
 pub fn windowed<T, K>(
     scroller: El,
     items: impl Fn() -> Vec<T> + 'static,
     key: impl Fn(&T) -> K + Clone + 'static,
     view: impl Fn(&T) -> El + 'static,
     follow_tail: bool,
-    built: RwSignal<(usize, usize)>,
+    on_built: Option<Callback<(usize, usize)>>,
 ) where
     T: Clone + 'static,
     K: Eq + Hash + Clone + 'static,
 {
+    // The range of items built: the list is built again as it changes.
+    let (built, set_built) = signal((0usize, 0usize));
+    let tell = move |range: (usize, usize)| {
+        set_built.set(range);
+        if let Some(on_built) = on_built {
+            on_built.run(range);
+        }
+    };
     let state = Rc::new(RefCell::new(State::<K> {
         order: Vec::new(),
         range: (0, 0),
@@ -251,10 +259,10 @@ pub fn windowed<T, K>(
         wanted.0 = wanted.0.min(wanted.1);
         if wanted != (start, end) {
             state.range = wanted;
-            built.set(wanted);
+            tell(wanted);
             relayout();
         } else if built.get_untracked() != wanted {
-            built.set(wanted);
+            tell(wanted);
         }
     });
 }
