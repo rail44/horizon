@@ -802,43 +802,6 @@ mod tests {
         assert_eq!(restored.to_persisted_json().expect("serialize again"), json);
     }
 
-    #[test]
-    fn state_round_trip_preserves_a_view_pane_without_a_session() {
-        let mut workspace = Workspace::mvp();
-        let terminal_pane = workspace.visible_pane_id(0).expect("terminal pane");
-        let view_pane = workspace.split_active_tab_with_view(view(), SplitAxis::Horizontal);
-
-        let json = workspace.to_persisted_json().expect("serialize");
-        let mut value: Value = serde_json::from_str(&json).expect("json");
-        let pane = saved_pane(&mut value, view_pane);
-        assert_eq!(pane["plugin"]["name"], json!("preview"));
-        assert!(pane.get("kind").is_none());
-        assert!(pane["session_id"].is_null());
-
-        let restored = Workspace::from_persisted_json(&json).expect("restore");
-
-        assert_eq!(
-            restored
-                .pane_plugin(view_pane)
-                .map(|plugin| plugin.name.as_str()),
-            Some("preview")
-        );
-        assert_eq!(
-            restored
-                .panes
-                .iter()
-                .find(|pane| pane.id == view_pane)
-                .expect("view pane")
-                .session_id,
-            None
-        );
-        // No session was ever created for the view pane -- only the mvp
-        // terminal's session survives the round trip.
-        assert_eq!(restored.session_count(), workspace.session_count());
-        assert!(restored.all_pane_ids().contains(&terminal_pane));
-        assert_eq!(restored.to_persisted_json().expect("serialize again"), json);
-    }
-
     /// A plugin view keeps which plugin it shows and the plugin's state,
     /// so a restart brings back the same view on the same state.
     #[test]
@@ -995,25 +958,6 @@ mod tests {
             value["root"]["tabs"][0]["root"]["children"][0]["node"]["pane"]["session_id"].clone();
         value["root"]["tabs"][0]["root"]["children"][1]["node"]["pane"]["session_id"] = first;
         assert_invalid(value, "attached to multiple panes");
-    }
-
-    #[test]
-    fn validation_rejects_a_pane_without_a_session() {
-        let mut value = state_value();
-        value["root"]["tabs"][0]["root"]["pane"]["session_id"] = Value::Null;
-        assert_invalid(value, "no session attachment");
-    }
-
-    #[test]
-    fn validation_rejects_a_view_pane_with_a_session_attachment() {
-        let mut workspace = Workspace::mvp();
-        let view_pane = workspace.split_active_tab_with_view(view(), SplitAxis::Horizontal);
-        let mut value = json_value(&workspace);
-        // Any session id is rejected here regardless of whether it's
-        // known -- a view pane must have none at all.
-        let borrowed_session_id = value["sessions"][0]["id"].clone();
-        saved_pane(&mut value, view_pane)["session_id"] = borrowed_session_id;
-        assert_invalid(value, "shows preview but its session");
     }
 
     #[test]

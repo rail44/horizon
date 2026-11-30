@@ -3,9 +3,9 @@
 //! to the *nearest pane in that direction by rectangle geometry* (bspwm
 //! style), not by walking the layout tree's structure (i3's tree-structural
 //! resolution is the source of its well-known "focus direction depends on
-//! split history" wart). Both halves here are pure functions of the tree --
-//! no floem/view dependency -- so they're fully unit-testable without
-//! mounting a window; `workspace::mode::move_cursor` is the only caller.
+//! split history" wart). Both halves here are pure functions of the tree,
+//! testable without a window; `workspace::mode::move_cursor` is the only
+//! caller.
 
 use super::mode::{Cursor, Direction};
 use super::types::{LayoutNode, SplitAxis};
@@ -54,10 +54,8 @@ impl Rect {
 }
 
 /// Every pane's rectangle in `node`, recursively subdividing `Rect::UNIT`
-/// by each `Split`'s axis and child weights (mirroring `render_node`'s
-/// `LayoutNode::Split` branch in `src/workspace/render.rs`, which lays children
-/// out on gpui-component's `h_resizable`/`v_resizable` panel groups --
-/// `Horizontal` divides width, `Vertical` divides height). Order matches
+/// by each `Split`'s axis and child weights (`Horizontal` divides width,
+/// `Vertical` divides height). Order matches
 /// `LayoutNode::pane_ids`'s pre-order, which `nearest_in_direction` relies
 /// on as its final, deterministic tie-break.
 #[cfg(test)]
@@ -455,7 +453,7 @@ mod tests {
     }
 
     #[test]
-    fn moving_right_from_a_tall_pane_reaches_an_overlapping_candidate() {
+    fn a_tie_between_equally_near_panes_goes_to_the_first_in_pre_order() {
         let (root, left, r_top, _r_bottom) = l_shape();
         let rects = pane_rects(&root);
 

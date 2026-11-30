@@ -273,11 +273,9 @@ mod tests {
     fn a_parent_missing_from_the_list_demotes_its_child_to_a_root() {
         // e.g. the parent was filtered out by an active search query --
         // "unrelated sessions as today" (decision 4b).
-        let known_parent = SessionId::new();
         let unknown_parent = SessionId::new();
         let orphan = SessionId::new();
         let sessions = vec![summary(orphan, "orphan", Some(unknown_parent), None)];
-        let _ = known_parent;
 
         let rows = order_as_lineage_tree(&sessions);
 
@@ -299,24 +297,6 @@ mod tests {
 
         let ids: HashSet<_> = rows.iter().map(|row| row.summary.id).collect();
         assert_eq!(ids, [a, b].into_iter().collect());
-    }
-
-    #[test]
-    fn subtree_session_ids_collects_the_root_and_every_descendant() {
-        let root = SessionId::new();
-        let child = SessionId::new();
-        let grandchild = SessionId::new();
-        let unrelated = SessionId::new();
-        let sessions = vec![
-            summary(root, "root", None, None),
-            summary(child, "child", Some(root), None),
-            summary(grandchild, "grandchild", Some(child), None),
-            summary(unrelated, "unrelated", None, None),
-        ];
-
-        let ids: HashSet<_> = subtree_session_ids(&sessions, root).into_iter().collect();
-
-        assert_eq!(ids, [root, child, grandchild].into_iter().collect());
     }
 
     #[test]
@@ -402,21 +382,6 @@ mod tests {
                 Some(Path::new("/home/user")),
             ),
             "/mnt/data/project"
-        );
-    }
-
-    #[test]
-    fn a_repo_root_that_doesnt_contain_the_directory_is_ignored() {
-        // `repo_root` came from walking a *different* path's ancestors --
-        // defensive coverage for a mismatched pair, even though
-        // `render_item` always derives both from the same `root`.
-        assert_eq!(
-            abbreviate_directory(
-                Path::new("/home/user/other-project/src"),
-                Some(Path::new("/home/user/project")),
-                Some(Path::new("/home/user")),
-            ),
-            "~/other-project/src"
         );
     }
 

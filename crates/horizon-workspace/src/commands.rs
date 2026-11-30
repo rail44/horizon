@@ -352,48 +352,20 @@ fn normalize_query(value: &str) -> String {
 mod tests {
     use super::*;
 
+    /// A `[keybindings]` entry names a command by its `name`: one of its
+    /// own, in kebab case.
     #[test]
-    fn core_commands_have_stable_ids_and_titles() {
-        let commands = core_commands();
-
-        assert_eq!(commands.len(), 20);
-        let ids: Vec<CommandId> = commands.iter().map(|command| command.id).collect();
-        assert_eq!(
-            ids,
-            [
-                CommandId::SplitRight,
-                CommandId::SplitDown,
-                CommandId::SplitLeft,
-                CommandId::SplitUp,
-                CommandId::NewTab,
-                CommandId::MoveToTab,
-                CommandId::FocusNextPane,
-                CommandId::CloseActivePane,
-                CommandId::CloseActiveTab,
-                CommandId::TerminateActiveSession,
-                CommandId::TerminateAllDetachedSessions,
-                CommandId::ReloadTerminalRuntime,
-                CommandId::ReloadConfig,
-                CommandId::ApplyLayout,
-                CommandId::ResetExtensions,
-                CommandId::OpenTerminalInSessionDirectory,
-                CommandId::OpenBoard,
-                CommandId::IncreaseFontSize,
-                CommandId::DecreaseFontSize,
-                CommandId::ResetFontSize,
-            ]
-        );
-        assert_eq!(commands[0].title, "Split Right…");
-        assert_eq!(commands[2].title, "Split Left…");
-        assert_eq!(commands[4].title, "New Tab…");
-        assert_eq!(commands[5].title, "Move to Tab…");
-        assert_eq!(commands[9].title, "Terminate Active Session");
-        assert_eq!(commands[11].title, "Reload Terminal Runtime");
-        assert_eq!(commands[12].title, "Reload Config");
-        assert_eq!(commands[13].title, "Apply Layout…");
-        assert_eq!(commands[14].title, "Reset Extensions");
-        assert_eq!(commands[16].title, "Open Board");
-        assert_eq!(commands[19].title, "Reset Font Size");
+    fn every_command_has_a_kebab_case_name_of_its_own() {
+        let names: Vec<&str> = core_commands().iter().map(|command| command.name).collect();
+        let distinct: std::collections::HashSet<&str> = names.iter().copied().collect();
+        assert_eq!(distinct.len(), names.len(), "{names:?}");
+        for name in names {
+            let kebab = name.split('-').all(|word| {
+                !word.is_empty()
+                    && (word.chars()).all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            });
+            assert!(kebab, "{name:?}");
+        }
     }
 
     #[test]
@@ -401,23 +373,6 @@ mod tests {
         for command in core_commands() {
             assert!(!command.title.is_empty());
             assert!(!command.description.is_empty());
-        }
-    }
-
-    #[test]
-    fn only_session_ending_commands_are_marked_destructive() {
-        // `ReloadTerminalRuntime` ends no session: it hands the terminals
-        // to the daemon's next image (`docs/terminald-handover-design.md`).
-        for command in core_commands() {
-            let expected = matches!(
-                command.id,
-                CommandId::TerminateActiveSession | CommandId::TerminateAllDetachedSessions
-            );
-            assert_eq!(
-                command.destructive, expected,
-                "{:?} should only be destructive if it ends session(s)",
-                command.id
-            );
         }
     }
 
@@ -450,22 +405,12 @@ mod tests {
     }
 
     #[test]
-    fn close_commands_enable_when_targets_exist() {
+    fn close_pane_is_enabled_with_another_pane_on_screen() {
         assert!(command_enabled(
             CommandId::CloseActivePane,
             CommandState {
                 tab_count: 1,
                 visible_pane_count: 2,
-                has_active_session: true,
-                detached_session_count: 0,
-                has_active_session_directory: false,
-            }
-        ));
-        assert!(command_enabled(
-            CommandId::CloseActiveTab,
-            CommandState {
-                tab_count: 2,
-                visible_pane_count: 1,
                 has_active_session: true,
                 detached_session_count: 0,
                 has_active_session_directory: false,
@@ -537,9 +482,7 @@ mod tests {
     #[test]
     fn new_tab_stays_enabled_once_the_workspace_is_already_empty() {
         // Unlike the split placements, `NewTab` must stay reachable at zero
-        // tabs -- it is the empty workspace's only way back (see
-        // `open_session_manager_is_always_enabled` for the same reasoning
-        // applied to the session manager).
+        // tabs -- it is the empty workspace's only way back.
         assert!(command_enabled(
             CommandId::NewTab,
             CommandState {

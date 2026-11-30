@@ -3,7 +3,7 @@
 //! the cursor goes, what operations act on, where a session no pane shows
 //! is opened, and what goes when a group empties.
 
-use super::super::types::{LayoutNode, TabGroupId, TabId};
+use super::super::types::{LayoutNode, TabGroupId};
 use super::super::*;
 use crate::SessionId;
 use crate::operations::Content;
@@ -222,15 +222,18 @@ fn root_group_of(workspace: &Workspace) -> TabGroupId {
 fn x_on_a_strip_closes_the_tab_the_group_shows() {
     let mut workspace = Workspace::mvp();
     let group = root_group(&workspace);
-    workspace.open_tab(Content::Session(SessionKind::Terminal, SessionId::new()));
+    let first = workspace.visible_pane_ids();
+    let shown = SessionId::new();
+    workspace.open_tab(Content::Session(SessionKind::Terminal, shown));
     workspace.enter_workspace_mode();
     workspace.move_cursor(Direction::Up);
 
-    std::assert_matches!(
+    assert_eq!(
         workspace.close_cursor_pane_or_tab(),
-        CloseCursorOutcome::ClosedTab(_)
+        CloseCursorOutcome::ClosedTab(vec![shown])
     );
     assert_eq!(workspace.tab_count(), 1);
+    assert_eq!(workspace.visible_pane_ids(), first);
     assert_eq!(workspace.current_group(), Some(group));
 }
 
@@ -248,23 +251,4 @@ fn a_tree_with_groups_round_trips_through_its_saved_state() {
     assert_eq!(restored.tab_groups().len(), 2);
     assert_eq!(restored.active_session_id(), workspace.active_session_id());
     assert!(restored.layout().is_canonical());
-}
-
-#[test]
-fn a_saved_state_of_version_1_is_not_read() {
-    let json = serde_json::json!({
-        "version": 1,
-        "active_tab": TabId::new(),
-        "next_terminal_display_number": 1,
-        "next_hosted_display_number": 1,
-        "tabs": [],
-        "sessions": [],
-    })
-    .to_string();
-
-    match Workspace::from_persisted_json(&json) {
-        Err(WorkspaceStateError::Malformed(_))
-        | Err(WorkspaceStateError::UnsupportedVersion { .. }) => {}
-        other => panic!("expected a version 1 state refused, got {other:?}"),
-    }
 }

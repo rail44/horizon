@@ -87,12 +87,19 @@ fn layout_of(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{SessionId, SessionKind};
+    use crate::SessionKind;
 
     #[test]
     fn the_snapshot_gives_the_tree_and_names_a_tab_by_its_group_and_index() {
         let mut workspace = Workspace::mvp();
-        workspace.split_active(SessionKind::Terminal, SessionId::new());
+        let first = workspace.visible_pane_id(0).expect("the first pane");
+        let session = workspace.active_session_id().expect("its session");
+        workspace.split_session_with_new_session(
+            session,
+            SessionKind::Terminal,
+            SplitAxis::Horizontal,
+            true,
+        );
         workspace.open_tab_with_new_session_activated(SessionKind::Hosted("agent"), true);
 
         let snapshot = workspace_snapshot(&workspace);
@@ -103,7 +110,19 @@ mod tests {
         assert_eq!(tabs["tabs"][1]["shown"], true);
         let split = &tabs["tabs"][0]["layout"]["split"];
         assert_eq!(split["axis"], "horizontal");
-        assert_eq!(split["children"][0]["node"]["pane"]["title"], "Terminal #1");
+        // Each pane by its own title, in the tab's order.
+        let titles: Vec<&Value> = (split["children"].as_array().expect("children").iter())
+            .map(|child| &child["node"]["pane"]["title"])
+            .collect();
+        let own: Vec<Value> = (workspace.tab_panes(first).into_iter())
+            .map(|pane| Value::from(workspace.pane_title_for(pane)))
+            .collect();
+        assert_eq!(titles, own.iter().collect::<Vec<_>>());
+        let focused = workspace.focus.expect("a focused pane");
+        assert_eq!(
+            snapshot["active_title"],
+            Value::from(workspace.pane_title_for(focused))
+        );
         assert_eq!(tabs["tabs"][1]["layout"]["pane"]["focused"], true);
     }
 }

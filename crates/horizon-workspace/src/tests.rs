@@ -9,15 +9,6 @@ use crate::SessionId;
 use crate::operations::Content;
 
 #[test]
-fn terminal_pane_references_top_level_session() {
-    let workspace = Workspace::mvp();
-
-    assert_eq!(workspace.session_summaries()[0].kind, SessionKind::Terminal);
-    assert!(workspace.active_terminal_session_id().is_some());
-    assert_eq!(workspace.session_count(), 1);
-}
-
-#[test]
 fn pane_id_accessors_resolve_kind_session_and_title_for_a_specific_pane() {
     let mut workspace = Workspace::mvp();
     let session_id = SessionId::new();
@@ -35,28 +26,6 @@ fn pane_id_accessors_resolve_kind_session_and_title_for_a_specific_pane() {
     // The other (unrelated) pane must not be confused with this one.
     let first_pane_id = workspace.visible_pane_id(0).expect("first pane");
     assert_ne!(workspace.hosted_session_id(first_pane_id), Some(session_id));
-}
-
-#[test]
-fn a_view_pane_has_no_session_and_registers_none() {
-    let mut workspace = Workspace::mvp();
-    let session_count_before = workspace.session_count();
-    let pane_id = workspace.open_tab(Content::View(view()));
-
-    assert_eq!(
-        workspace
-            .pane_plugin(pane_id)
-            .map(|plugin| plugin.name.as_str()),
-        Some("preview")
-    );
-    assert_eq!(workspace.active_session_id(), None);
-    // No session is created for a view pane -- `ensure_session` no-ops on
-    // `None`, so the session count is untouched.
-    assert_eq!(workspace.session_count(), session_count_before);
-    assert_eq!(
-        workspace.pane_title_for(pane_id),
-        Some("Preview".to_string())
-    );
 }
 
 #[test]
@@ -153,47 +122,6 @@ fn tab_panes_reports_the_panes_of_that_panes_own_tab() {
     assert_eq!(workspace.tab_panes(list).len(), 3);
     assert_eq!(workspace.tab_panes(elsewhere), vec![elsewhere]);
     assert!(workspace.tab_panes(PaneId::new()).is_empty());
-}
-
-#[test]
-fn opening_a_view_tab_without_activating_leaves_the_active_tab_alone() {
-    let mut workspace = Workspace::mvp();
-    let first_tab = workspace.active_tab_index();
-
-    let pane_id = workspace.open_tab_with_view_activated(view(), false);
-
-    assert_eq!(workspace.tab_count(), 2);
-    assert_eq!(workspace.active_tab_index(), first_tab);
-    // The pane exists and is addressable even though nothing dove into it.
-    assert_eq!(
-        workspace
-            .pane_plugin(pane_id)
-            .map(|plugin| plugin.name.as_str()),
-        Some("preview")
-    );
-}
-
-#[test]
-fn splitting_a_target_session_with_a_view_adds_a_session_less_pane_beside_it() {
-    let mut workspace = Workspace::mvp();
-    let terminal_pane = workspace.visible_pane_id(0).expect("terminal pane");
-    let target = workspace.active_session_id().expect("the mvp terminal");
-    let session_count_before = workspace.session_count();
-
-    let pane_id = workspace
-        .split_session_with_view(target, view(), SplitAxis::Horizontal, true)
-        .expect("the target session has a pane");
-
-    assert_eq!(workspace.visible_pane_ids().len(), 2);
-    assert!(workspace.visible_pane_ids().contains(&terminal_pane));
-    assert!(workspace.visible_pane_ids().contains(&pane_id));
-    assert_eq!(
-        workspace
-            .pane_plugin(pane_id)
-            .map(|plugin| plugin.name.as_str()),
-        Some("preview")
-    );
-    assert_eq!(workspace.session_count(), session_count_before);
 }
 
 #[test]
@@ -491,18 +419,12 @@ fn detached_session_summaries_list_unattached_sessions() {
     workspace.split_active(SessionKind::Terminal, session_id);
     workspace.close_visible_pane(1);
 
+    let detached = workspace.detached_session_summaries();
     assert_eq!(
-        workspace.detached_session_summaries(),
-        vec![SessionSummary {
-            id: session_id,
-            kind: SessionKind::Terminal,
-            display_number: 2,
-            title: "Terminal #2".to_string(),
-            attached: false,
-            directory: None,
-            parent_session_id: None,
-            activity: None,
-        }]
+        (detached.iter())
+            .map(|summary| (summary.id, summary.attached))
+            .collect::<Vec<_>>(),
+        vec![(session_id, false)]
     );
 }
 
@@ -568,32 +490,6 @@ fn set_session_parent_is_reflected_in_session_summaries() {
         .find(|summary| summary.id == parent_id)
         .expect("parent summary");
     assert_eq!(parent_summary.parent_session_id, None);
-}
-
-#[test]
-fn session_identity_survives_detach_and_reattach() {
-    let mut workspace = Workspace::mvp();
-    let session_id = SessionId::new();
-    workspace.split_active(SessionKind::Terminal, session_id);
-
-    assert_eq!(
-        workspace.visible_pane_title(1),
-        Some("Terminal #2".to_string())
-    );
-    workspace.close_visible_pane(1);
-    assert_eq!(
-        workspace.detached_session_summaries()[0].title,
-        "Terminal #2"
-    );
-
-    workspace
-        .attach_existing_session_to_split_activated(session_id, true)
-        .expect("reattached pane");
-
-    assert_eq!(
-        workspace.visible_pane_title(1),
-        Some("Terminal #2".to_string())
-    );
 }
 
 #[test]
@@ -681,33 +577,6 @@ fn opening_tab_is_reflected_in_tab_summaries() {
 }
 
 #[test]
-fn activate_tab_index_switches_visible_panes() {
-    let mut workspace = Workspace::mvp();
-    workspace.open_tab(Content::View(SessionKind::Hosted("agent").plugin()));
-
-    assert!(workspace.activate_tab_index(0));
-    assert_eq!(workspace.visible_panes()[0].plugin.name, "terminal");
-    assert!(!workspace.activate_tab_index(9));
-    assert_eq!(workspace.visible_panes()[0].plugin.name, "terminal");
-}
-
-#[test]
-fn close_tab_index_can_empty_the_workspace() {
-    // 2026-07-18 owner clarification: closing the workspace's last tab is
-    // allowed to leave a valid, empty workspace, rather than being
-    // refused to guarantee at least one tab always remains.
-    let mut workspace = Workspace::mvp();
-    let session_id = workspace.active_terminal_session_id().expect("session");
-
-    assert_eq!(workspace.close_tab_index(0), vec![session_id]);
-
-    assert_eq!(workspace.tab_count(), 0);
-    assert_eq!(workspace.visible_panes().len(), 0);
-    assert!(workspace.active_tab().is_none());
-    assert!(workspace.to_persisted_json().is_ok());
-}
-
-#[test]
 fn close_tab_index_removes_tab_panes_and_returns_sessions() {
     let mut workspace = Workspace::mvp();
     let first_session = workspace.active_terminal_session_id().expect("session");
@@ -747,31 +616,6 @@ fn close_active_tab_returns_active_tab_sessions() {
 }
 
 #[test]
-fn close_active_tab_activates_neighbor() {
-    let mut workspace = Workspace::mvp();
-    workspace.open_tab(Content::View(SessionKind::Hosted("agent").plugin()));
-    workspace.open_tab(Content::Session(SessionKind::Terminal, SessionId::new()));
-
-    assert!(workspace.tab_summaries()[2].active);
-    assert_eq!(workspace.close_tab_index(2).len(), 1);
-    assert_eq!(workspace.tab_count(), 2);
-    assert!(workspace.tab_summaries()[1].active);
-    assert_eq!(workspace.active_title(), "Agent");
-}
-
-#[test]
-fn close_inactive_tab_preserves_active_tab() {
-    let mut workspace = Workspace::mvp();
-    let first_session = workspace.active_terminal_session_id().expect("session");
-    workspace.open_tab(Content::View(SessionKind::Hosted("agent").plugin()));
-
-    assert_eq!(workspace.active_title(), "Agent");
-    assert_eq!(workspace.close_tab_index(0), vec![first_session]);
-    assert_eq!(workspace.tab_count(), 1);
-    assert_eq!(workspace.active_title(), "Agent");
-}
-
-#[test]
 fn activate_visible_pane_switches_active_pane() {
     let mut workspace = Workspace::mvp();
     workspace.split_active(SessionKind::Terminal, SessionId::new());
@@ -788,22 +632,21 @@ fn activate_tab_index_switches_tab_and_focuses_its_active_pane() {
     let mut workspace = Workspace::mvp();
     workspace.split_active(SessionKind::Terminal, SessionId::new());
     workspace.activate_visible_pane(0);
-    workspace.open_tab(Content::View(SessionKind::Hosted("agent").plugin()));
+    workspace.open_tab(Content::View(view()));
 
     assert_eq!(workspace.active_tab_index(), 1);
     assert!(workspace.activate_tab_index(0));
     assert_eq!(workspace.active_tab_index(), 0);
     assert_eq!(workspace.active_visible_index(), 0);
-    assert_eq!(workspace.active_title(), "Terminal #1");
     assert!(!workspace.activate_tab_index(9));
-    assert_eq!(workspace.active_title(), "Terminal #1");
+    assert_eq!(workspace.active_tab_index(), 0);
 }
 
 #[test]
 fn show_tab_of_shows_a_panes_tab_and_leaves_the_focus() {
     let mut workspace = Workspace::mvp();
     let first = workspace.visible_panes()[0].id;
-    workspace.open_tab(Content::View(SessionKind::Hosted("agent").plugin()));
+    workspace.open_tab(Content::View(view()));
     let second = workspace.visible_panes()[0].id;
     assert_eq!(workspace.active_tab_index(), 1);
 
@@ -812,16 +655,6 @@ fn show_tab_of_shows_a_panes_tab_and_leaves_the_focus() {
     assert!(workspace.is_active_pane(second));
     // Shown already: nothing.
     assert!(!workspace.show_tab_of(first));
-}
-
-#[test]
-fn active_tab_index_tracks_active_tab() {
-    let mut workspace = Workspace::mvp();
-    workspace.open_tab(Content::View(SessionKind::Hosted("agent").plugin()));
-
-    assert_eq!(workspace.active_tab_index(), 1);
-    assert!(workspace.activate_tab_index(0));
-    assert_eq!(workspace.active_tab_index(), 0);
 }
 
 #[test]

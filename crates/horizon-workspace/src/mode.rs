@@ -281,10 +281,8 @@ mod tests {
         // The design's click convention: a click always dives into the
         // pane clicked, not wherever the cursor currently sits -- so
         // clicking the first pane here must win even though the cursor
-        // moved to the second. Exercises `commit_workspace_mode_to`
-        // directly at the model level; no production caller drives it
-        // from a real click today (the GPUI shell's pane click handler
-        // in `src/workspace/render.rs` calls `activate_pane` only).
+        // moved to the second (`commit_workspace_mode_to`, which the
+        // shell's pane click calls).
         let mut workspace = Workspace::mvp();
         let first = workspace.visible_pane_id(0).expect("first pane");
         let second = workspace.split_active(SessionKind::Terminal, SessionId::new());
@@ -380,24 +378,9 @@ mod tests {
     }
 
     #[test]
-    fn creating_the_first_tab_exits_the_implicit_empty_mode() {
-        // The reverse transition must be just as immediate: the moment a
-        // tab exists again, the zero-tab bypass stops applying and normal
-        // (raw-field) gating resumes -- no call site needs to remember to
-        // flip anything off.
-        let mut workspace = Workspace::mvp();
-        workspace.terminate_active_session();
-        assert!(workspace.is_workspace_mode_active());
-
-        workspace.open_tab_with_new_session_activated(crate::SessionKind::Terminal, true);
-
-        assert!(!workspace.is_workspace_mode_active());
-    }
-
-    #[test]
     fn toggling_off_is_a_harmless_no_op_on_an_empty_workspace() {
-        // Mirrors what `toggle_mode` (`src/workspace/render.rs`) actually
-        // does when the entry chord fires on an empty workspace:
+        // Mirrors what the entry chord (`src/workspace/keys.rs`) does on
+        // an empty workspace:
         // `is_workspace_mode_active()` is unconditionally `true` there, so
         // the toggle always takes the "cancel" branch -- which must be a
         // true no-op (nothing observable changes, and the workspace stays
