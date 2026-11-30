@@ -661,6 +661,8 @@ fn the_shell_s_own_markdown_view_is_the_extension() {
     opened.until("the page", || opened.text().contains("Page A"));
     opened.until("the state", || opened.kept().1.contains("a.md"));
     assert_eq!(opened.kept().0, "a.md");
+    // (The notice was of the file before.)
+    assert!(!opened.text().contains("Not a Markdown file"));
     opened.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
         key: Key::Named(NamedKey::Backspace),
         code: keyboard_types::Code::Backspace,
@@ -675,6 +677,21 @@ fn the_shell_s_own_markdown_view_is_the_extension() {
         opened.text().contains("written 2026-11-08")
     });
     opened.until("the state again", || opened.kept().1.contains("index.md"));
+
+    // The pane's `back` goes back as the key does.
+    opened.until("the title again", || opened.kept().0 == "index.md");
+    // (The page's links, laid out again.)
+    opened.until("the links", || {
+        opened.middle(opened.all("link")[0]) != (0., 0.)
+    });
+    let (x, y) = opened.middle(opened.all("link")[0]);
+    click_at(&opened.app, x, y);
+    opened.until("the page once more", || opened.kept().1.contains("a.md"));
+    assert!(opened.shell.execute_plugin("back"));
+    opened.until("back by the command", || {
+        opened.kept().1.contains("index.md")
+    });
+    assert_eq!(opened.kept().0, "index.md");
 
     // Asked for a file a pane shows already, that pane is the one.
     let answer = opened.new_markdown(&directory, "index.md");

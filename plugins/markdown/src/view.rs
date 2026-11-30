@@ -2,8 +2,11 @@
 //! with links to other Markdown files followed in place, and read again
 //! when it changes on disk.
 //!
-//! What the view holds is a handful of signals (the file, the way back,
-//! the parts of the document, a notice). The elements are built once; each
+//! Which file is shown, and the way back, is [`Navigation`]: whoever
+//! places the view makes it and gives it, and reads and changes it too
+//! (the pane titles itself for the file and keeps it, its `back` goes
+//! back). What the view holds besides is what it reads of the file (the
+//! parts of the document) and a notice. The elements are built once; each
 //! reads the signals it shows. Reading the front matter and resolving
 //! links is `horizon-markdown`'s.
 
@@ -51,56 +54,67 @@ mod styles {
 "}
 }
 
-/// What is outside the view: a URL handed to the desktop.
-pub type OpenUrl = Rc<dyn Fn(&str)>;
+/// The file shown, and the files left by following links to it.
+#[derive(Clone, Copy)]
+pub struct Navigation {
+    pub path: RwSignal<Option<PathBuf>>,
+    /// The files left by following links, most recent last.
+    pub history: RwSignal<Vec<PathBuf>>,
+}
+
+impl Navigation {
+    /// At `path`, with no way back.
+    pub fn new(path: Option<PathBuf>) -> Self {
+        Self {
+            path: RwSignal::new(path),
+            history: RwSignal::new(Vec::new()),
+        }
+    }
+
+    /// Goes to `path` from the file shown, which is the way back.
+    pub fn follow(&self, path: PathBuf) {
+        if let Some(current) = self.path.get_untracked() {
+            self.history.update(|history| history.push(current));
+        }
+        self.path.set(Some(path));
+    }
+
+    /// Goes back to the file a link was followed from, if there is one.
+    pub fn back(&self) {
+        let mut previous = None;
+        self.history.update(|history| previous = history.pop());
+        if let Some(previous) = previous {
+            self.path.set(Some(previous));
+        }
+    }
+}
 
 /// A Markdown file, read from disk and read again when it changes. Links
 /// to other Markdown files are followed in place, with a way back.
-///
-/// The file it opens on is a value: to show another from outside, another
-/// is placed.
 pub struct Markdown {
-    /// The file it opens on.
-    pub path: Option<PathBuf>,
+    /// Which file is shown, and the way back: the view follows it, and
+    /// moves it as a link is followed or the way back taken.
+    pub navigation: Navigation,
     /// Hands a URL to the desktop.
-    pub open_url: OpenUrl,
-    /// Told of the file a link, or the way back, took the view to.
-    pub on_navigate: Option<Callback<PathBuf>>,
+    pub open_url: Callback<String>,
 }
 
-/// What the view keeps.
+/// What the view keeps: what it read of the file shown.
 #[derive(Clone, Copy)]
 struct State {
-    path: RwSignal<Option<PathBuf>>,
-    /// The files left by following links, most recent last.
-    history: RwSignal<Vec<PathBuf>>,
+    navigation: Navigation,
     title: RwSignal<Option<String>>,
     fields: RwSignal<Vec<(String, String)>>,
     body: RwSignal<String>,
     error: RwSignal<Option<String>>,
     /// A line under the header: a link the view did not follow.
     notice: RwSignal<Option<String>>,
-    on_navigate: Option<Callback<PathBuf>>,
 }
 
 impl State {
-    /// Goes to `path` from here: whoever placed the view is told.
-    fn go(&self, path: PathBuf) {
-        self.show(path.clone());
-        if let Some(on_navigate) = self.on_navigate {
-            on_navigate.run(path);
-        }
-    }
-
-    fn show(&self, path: PathBuf) {
-        self.notice.set(None);
-        self.path.set(Some(path));
-        self.reload();
-    }
-
     /// Reads the file again.
     fn reload(&self) {
-        let Some(path) = self.path.get_untracked() else {
+        let Some(path) = self.navigation.path.get_untracked() else {
             return;
         };
         match std::fs::read_to_string(&path) {
@@ -120,85 +134,56 @@ impl State {
         }
     }
 
-    fn follow_link(&self, target: &str, open_url: &OpenUrl) {
-        let Some(current) = self.path.get_untracked() else {
+    fn follow_link(&self, target: &str, open_url: Callback<String>) {
+        let Some(current) = self.navigation.path.get_untracked() else {
             return;
         };
         match resolve_link(&current, target) {
             LinkTarget::Document(path) => {
                 if path != current {
-                    self.history.update(|history| history.push(current));
-                    self.go(path);
+                    self.navigation.follow(path);
                 }
             }
-            LinkTarget::External(url) => open_url(&url),
+            LinkTarget::External(url) => open_url.run(url),
             LinkTarget::Unsupported => {
                 self.notice
                     .set(Some(format!("{UNSUPPORTED_LINK}: {target}")));
             }
         }
     }
+}
 
-    fn back(&self) {
-        let mut previous = None;
-        self.history.update(|history| previous = history.pop());
-        if let Some(previous) = previous {
-            self.go(previous);
-        }
+impl Component for Markdown {
+    /// A change of the file the view shows is read in when the host, which
+    /// watches it, says it changed (`files.watch`).
+    fn view(self) -> El {
+        let Markdown {
+            navigation,
+            open_url,
+        } = self;
+        build(navigation, open_url)
     }
 }
 
-/// What a plugin showing the view carries its commands out on.
-#[derive(Clone, Copy)]
-pub struct Controls {
-    state: State,
-}
-
-impl Controls {
-    /// Goes back to the file a link was followed from, if there is one.
-    pub fn back(&self) {
-        self.state.back();
-    }
-}
-
-impl Markdown {
-    /// The view, and what its commands are carried out on.
-    pub fn view_with_controls(self) -> (El, Controls) {
-        build(self)
-    }
-}
-
-/// A change of the file the view shows is read in when the host, which
-/// watches it, says it changed (`files.watch`).
-fn build(given: Markdown) -> (El, Controls) {
-    let Markdown {
-        path,
-        open_url,
-        on_navigate,
-    } = given;
+fn build(navigation: Navigation, open_url: Callback<String>) -> El {
     let state = State {
-        on_navigate,
-        path: RwSignal::new(None),
-        history: RwSignal::new(Vec::new()),
+        navigation,
         title: RwSignal::new(None),
         fields: RwSignal::new(Vec::new()),
         body: RwSignal::new(String::new()),
         error: RwSignal::new(None),
         notice: RwSignal::new(None),
     };
-    if let Some(path) = path {
-        state.show(path);
-    }
 
     let header = el("div")
         .class(styles::HEADER)
         .when(
-            move || !state.history.get().is_empty(),
+            move || !navigation.history.get().is_empty(),
             move || {
                 el("div")
                     .class(styles::BACK)
                     .text(BACK)
-                    .on("click", move |_| state.back())
+                    .on("click", move |_| navigation.back())
             },
         )
         .when(
@@ -233,19 +218,19 @@ fn build(given: Markdown) -> (El, Controls) {
         move || vec![state.body.get()],
         |body| body.clone(),
         move |body| {
-            let open_url = open_url.clone();
             render(
                 body,
                 Headings::Scaled,
-                Rc::new(move |target: &str| link_state.follow_link(target, &open_url)),
+                Rc::new(move |target: &str| link_state.follow_link(target, open_url)),
             )
         },
     );
-    // A new file starts at its top, and is the one watched from then on.
-    // (The watch is what the effect keeps: the one before it ends when
-    // the next takes its place.)
+    // A new file starts at its top, with no notice of the one before, and
+    // is the one watched from then on. (The watch is what the effect
+    // keeps: the one before it ends when the next takes its place.)
     Effect::new(move |_| {
-        let path = state.path.get();
+        let path = navigation.path.get();
+        untrack(|| state.notice.set(None));
         scroll.scroll_to(0., 0.);
         let watch = path
             .map(|path| horizon_ui::guest::watch(&path.to_string_lossy(), move || state.reload()));
@@ -276,12 +261,12 @@ fn build(given: Markdown) -> (El, Controls) {
             Key::Character(character) if character == "j" => scroll_by(1., 0.),
             Key::Character(character) if character == "k" => scroll_by(-1., 0.),
             Key::Character(character) if character == " " => scroll_by(0., 1.),
-            Key::Character(character) if character == "h" => state.back(),
+            Key::Character(character) if character == "h" => navigation.back(),
             Key::Named(NamedKey::ArrowDown) => scroll_by(1., 0.),
             Key::Named(NamedKey::ArrowUp) => scroll_by(-1., 0.),
             Key::Named(NamedKey::PageDown) => scroll_by(0., 1.),
             Key::Named(NamedKey::PageUp) => scroll_by(0., -1.),
-            Key::Named(NamedKey::Backspace | NamedKey::ArrowLeft) => state.back(),
+            Key::Named(NamedKey::Backspace | NamedKey::ArrowLeft) => navigation.back(),
             _ => {}
         }
     })
@@ -296,7 +281,7 @@ fn build(given: Markdown) -> (El, Controls) {
         },
     )
     .when(
-        move || state.path.get().is_none(),
+        move || navigation.path.get().is_none(),
         || el("div").class(styles::EMPTY).text(NO_DOCUMENT),
     )
     .when(
@@ -307,6 +292,5 @@ fn build(given: Markdown) -> (El, Controls) {
                 .text_dyn(move || state.error.get().unwrap_or_default())
         },
     )
-    .child(scroll);
-    (root, Controls { state })
+    .child(scroll)
 }
