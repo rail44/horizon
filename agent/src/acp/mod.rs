@@ -10,6 +10,7 @@ mod updates;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use agent_client_protocol_schema::v2;
@@ -52,6 +53,7 @@ pub async fn serve(
         places,
         out,
         sessions: Mutex::default(),
+        ending: AtomicBool::new(false),
     });
     let mut lines = input.lines();
     while let Some(line) = lines.next_line().await? {
@@ -77,6 +79,9 @@ struct Agent {
     places: Places,
     out: Out,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
+    /// Whether the client is gone: a turn it stops leaves what waits for a
+    /// person in the record, to be asked again when the session is resumed.
+    ending: AtomicBool,
 }
 
 /// A session this client has started or resumed.
@@ -290,6 +295,7 @@ impl Agent {
 
     /// The client is gone: every turn stops.
     fn end(&self) {
+        self.ending.store(true, Ordering::SeqCst);
         for session in (self.sessions.lock().unwrap_or_else(PoisonError::into_inner)).values() {
             session.cancel();
         }

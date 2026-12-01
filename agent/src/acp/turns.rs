@@ -112,7 +112,9 @@ impl Agent {
                 self.update(id, updates::requires_action());
                 for confirmation in pending {
                     let Some(permission) = self.ask(id, &confirmation, cancel).await else {
-                        self.close_unanswered(id, session);
+                        if !self.ending.load(std::sync::atomic::Ordering::SeqCst) {
+                            self.close_unanswered(id, session);
+                        }
                         return Stop::Cancelled;
                     };
                     let answer =

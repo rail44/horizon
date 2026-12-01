@@ -92,13 +92,16 @@ impl RpcError {
     }
 }
 
+/// Where the answer to one request the agent sent goes.
+type Answer = oneshot::Sender<Result<Value, RpcError>>;
+
 /// Where messages to the client go: one writer puts them out in the order
 /// they are sent.
 #[derive(Clone)]
 pub(crate) struct Out {
     sender: mpsc::UnboundedSender<Value>,
     /// The requests this agent sent that wait for their answer.
-    waiting: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, RpcError>>>>>,
+    waiting: Arc<Mutex<HashMap<u64, Answer>>>,
     next_id: Arc<AtomicU64>,
 }
 

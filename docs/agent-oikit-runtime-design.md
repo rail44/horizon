@@ -1,6 +1,6 @@
 # エージェントランタイムを oi-kit の上に組む
 
-Status: 「最初の形」を実装した(`agent/`)。ほかは移植の途中で、未決は末尾。読んだのは goose のリポジトリ(`github.com/aaif-goose/goose`)の commit 8c075f5(2026-12-01)にある `crates/oi-kit-agent`(crates.io では 0.1.0-alpha.16)と、その周りの `oi-kit-provider-types`・`oi-kit-providers`・`goose`。ビルドと実行はしていない。
+Status: 「最初の形」と、移植の「ファイルのツール・bash・封じ込めの承認」を実装した(`agent/`)。ほかは移植の途中で、未決は末尾。読んだのは goose のリポジトリ(`github.com/aaif-goose/goose`)の commit 8c075f5(2026-12-01)にある `crates/oi-kit-agent`(crates.io では 0.1.0-alpha.16)と、その周りの `oi-kit-provider-types`・`oi-kit-providers`・`goose`。ビルドと実行はしていない。
 
 ## 目的
 

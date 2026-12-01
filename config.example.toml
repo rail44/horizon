@@ -299,8 +299,9 @@ cyan = "#56b6c2"
 #           started from a desktop entry may not have Homebrew's directory
 #           on. A leading "~/" is expanded against $HOME.
 #
-# Not read by the agent on oi-kit until the part of it that uses this is
-# carried over (docs/agent-oikit-runtime-design.md, "移植").
+# Read when the agent's process (horizon-agent) starts: Horizon starts it
+# again when it ends, which picks a change up. Without a working runtime
+# every `bash` call asks to run outside a sandbox.
 # [sandbox]
 # fence = "/opt/homebrew/bin/fence"
 
@@ -360,8 +361,10 @@ cyan = "#56b6c2"
 # any tool configuration living inside it, which can influence later runs of
 # that tool.
 #
-# Not read by the agent on oi-kit until the part of it that uses this is
-# carried over (docs/agent-oikit-runtime-design.md, "移植").
+# Read when the agent's process starts, for the sessions whose working
+# directory is the entry's root: the trees are readable without asking and
+# writable by `bash` in the sandbox, the hosts reachable from it. Hosts
+# given as `ip:port` are not used by the agent on oi-kit yet.
 #
 # Commented out: there is no built-in default, and an active entry here
 # would grant real access to anyone who copied this file verbatim.

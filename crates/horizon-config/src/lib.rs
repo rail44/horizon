@@ -124,8 +124,7 @@ impl RawConfig {
 }
 
 /// `[sandbox]`: the runtime the agent's `bash` calls are contained by
-/// (`docs/sandbox-runtime-design.md`). The agent on oi-kit does not read
-/// it yet (`docs/agent-oikit-runtime-design.md`).
+/// (`docs/sandbox-runtime-design.md`). Read when the agent starts.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct RawAgentConfig {
@@ -666,8 +665,8 @@ fn home_dir() -> Option<PathBuf> {
 }
 
 /// Every validated `[[grants.project]]` entry -- what decides which trees
-/// a session's project may write to (`grants::trees_for_project`); the
-/// agent on oi-kit does not consult it yet. Entries this crate refused
+/// a session's project may write to (`grants::trees_for_project`), read
+/// when the agent starts. Entries this crate refused
 /// (over-broad, unexpandable) are already dropped, having warned on stderr
 /// when the file was read.
 pub fn project_grants(config: &RawConfig) -> Vec<ProjectGrant> {

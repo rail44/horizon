@@ -20,9 +20,8 @@
 //! else shaped like `ip:port` (IPv6, a non-loopback IPv4 address, port `0`)
 //! is refused with a warning suggesting a domain name instead. Everything
 //! that does NOT parse as a `SocketAddr` is treated as a domain name and
-//! for the session's network policy, so a project-trusted domain needs no
-//! judge/approval round trip (the agent on oi-kit does not read the
-//! grants yet). Validation there is a light syntax check only (non-empty,
+//! for the session's sandbox, so a project-trusted domain needs no
+//! approval round trip. Validation there is a light syntax check only (non-empty,
 //! no URL scheme, no `/`, no whitespace); the proxy itself is the real gate
 //! at connect time.
 //!

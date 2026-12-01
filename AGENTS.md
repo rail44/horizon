@@ -182,10 +182,11 @@ The agent's `bash` calls run contained by Fence
 a machine-level install like the ones below: Homebrew on macOS (`brew tap
 fencesandbox/tap && brew install fencesandbox/tap/fence`), the release
 binary or `go install github.com/fencesandbox/fence/cmd/fence@latest` on
-Linux, which also needs `bwrap` and `socat`. The agent on oi-kit has no
-`bash` yet (`docs/agent-oikit-runtime-design.md`, "移植"); the tests that
-start Fence (`crates/horizon-sandbox/tests/fence.rs`) fail without it with
-a message saying so.
+Linux, which also needs `bwrap` and `socat`. Without it Horizon runs and
+every `bash` call asks to run outside a sandbox; the tests that start
+Fence (`crates/horizon-sandbox/tests/fence.rs`) fail without it with a
+message saying so. `config.toml`'s `[sandbox] fence` names the binary
+when it is not on the agent's `PATH`.
 
 `crates/horizon-terminal-core` builds its terminal engine, libghostty-vt,
 from source with Zig 0.17 (the `libghostty-vt-sys` crate's build script

@@ -108,6 +108,15 @@ fn is_idle(message: &Value) -> bool {
     kind(message) == "state_update" && update(message)["state"] == "idle"
 }
 
+/// One answer of the endpoint a test serves.
+#[derive(Clone)]
+enum Reply {
+    /// A text answer, streamed in these pieces.
+    Text(&'static [&'static str]),
+    /// A call of one tool, with its arguments.
+    Call(&'static str, &'static str, Value),
+}
+
 /// Serves one chat completion on OpenAI's wire, streamed as `pieces`, to
 /// each request; the URL to reach it at.
 fn serve_completions(pieces: &'static [&'static str]) -> String {
@@ -116,11 +125,17 @@ fn serve_completions(pieces: &'static [&'static str]) -> String {
 
 /// [`serve_completions`], and the body of each request it is sent.
 fn serve_completions_telling(pieces: &'static [&'static str]) -> (String, mpsc::Receiver<Value>) {
+    serve_script(vec![Reply::Text(pieces)])
+}
+
+/// Serves `replies` one a request, in order, the last to every request
+/// after; the URL to reach it at, and the body of each request.
+fn serve_script(replies: Vec<Reply>) -> (String, mpsc::Receiver<Value>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let (bodies, sent) = mpsc::channel();
     std::thread::spawn(move || {
-        for stream in listener.incoming() {
+        for (served, stream) in listener.incoming().enumerate() {
             let Ok(mut stream) = stream else { return };
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut length = 0;
@@ -137,22 +152,37 @@ fn serve_completions_telling(pieces: &'static [&'static str]) -> (String, mpsc::
             let mut body = vec![0; length];
             reader.read_exact(&mut body).unwrap();
             let _ = bodies.send(serde_json::from_slice(&body).unwrap_or(Value::Null));
+            let reply = replies[served.min(replies.len() - 1)].clone();
             let mut response = String::from(
                 "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
             );
-            for piece in pieces {
-                let chunk = json!({
-                    "id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "m",
-                    "choices": [{ "index": 0, "delta": { "role": "assistant", "content": piece },
-                                  "finish_reason": null }],
-                });
-                response.push_str(&format!("data: {chunk}\n\n"));
-            }
-            let last = json!({
-                "id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "m",
-                "choices": [{ "index": 0, "delta": {}, "finish_reason": "stop" }],
-                "usage": { "prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7 },
-            });
+            let chunk = |delta: Value, finish: Value| {
+                json!({
+                    "id": format!("chatcmpl-{served}"), "object": "chat.completion.chunk",
+                    "model": "m",
+                    "choices": [{ "index": 0, "delta": delta, "finish_reason": finish }],
+                })
+            };
+            let finish = match reply {
+                Reply::Text(pieces) => {
+                    for piece in pieces {
+                        let delta = json!({ "role": "assistant", "content": piece });
+                        response.push_str(&format!("data: {}\n\n", chunk(delta, Value::Null)));
+                    }
+                    "stop"
+                }
+                Reply::Call(id, name, arguments) => {
+                    let delta = json!({ "role": "assistant", "tool_calls": [{
+                        "index": 0, "id": id, "type": "function",
+                        "function": { "name": name, "arguments": arguments.to_string() },
+                    }] });
+                    response.push_str(&format!("data: {}\n\n", chunk(delta, Value::Null)));
+                    "tool_calls"
+                }
+            };
+            let mut last = chunk(json!({}), json!(finish));
+            last["usage"] =
+                json!({ "prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7 });
             response.push_str(&format!("data: {last}\n\ndata: [DONE]\n\n"));
             stream.write_all(response.as_bytes()).unwrap();
         }
@@ -365,4 +395,220 @@ fn a_clients_system_prompt_is_appended_to_the_agents_and_reaches_the_model() {
     let listed = agent.ask("session/list", json!({}), &mut heard);
     assert_eq!(listed["sessions"].as_array().unwrap().len(), 1);
     assert!(agent.end().success());
+}
+
+/// What a session that reads a file, then asks to run `bash` outside the
+/// sandbox, says when its `bash` call is answered with `option`.
+fn run_with_an_approval(option: &str) -> (Vec<Value>, Vec<Value>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("a.txt"), "hello from the file\n").unwrap();
+    let (url, bodies) = serve_script(vec![
+        Reply::Call("call_read", "fs_read", json!({ "path": "a.txt" })),
+        Reply::Call(
+            "call_bash",
+            "bash",
+            json!({ "command": "echo approved-run", "outside_sandbox": true }),
+        ),
+        Reply::Text(&["done"]),
+    ]);
+    configure(dir.path(), &url);
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": work, "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "go" }] }),
+        &mut heard,
+    );
+    // The client is asked about `bash`, and answers.
+    agent.updates_until(&mut heard, |message| {
+        message["method"] == json!("session/request_permission")
+    });
+    let asked = heard.last().unwrap().clone();
+    agent.send(json!({ "jsonrpc": "2.0", "id": asked["id"],
+                       "result": { "outcome": { "outcome": "selected", "optionId": option } } }));
+    agent.updates_until(&mut heard, is_idle);
+    assert!(agent.end().success());
+    let bodies: Vec<Value> = bodies.try_iter().collect();
+    (heard, bodies, dir)
+}
+
+fn tool_call<'a>(heard: &'a [Value], id: &str, status: &str) -> Option<&'a Value> {
+    (heard.iter())
+        .filter(|message| kind(message) == "tool_call_update")
+        .map(update)
+        .find(|update| update["toolCallId"] == json!(id) && update["status"] == json!(status))
+}
+
+#[test]
+fn a_read_inside_runs_unasked_and_bash_outside_the_sandbox_runs_once_approved() {
+    let (heard, bodies, _dir) = run_with_an_approval("allow_once");
+
+    let read = tool_call(&heard, "call_read", "completed").expect("the read ran unasked");
+    assert_eq!(read["rawOutput"]["total_lines"], json!(1), "{read}");
+    assert!(
+        tool_call(&heard, "call_read", "pending").is_some_and(|pending| {
+            pending["name"] == json!("fs_read") && pending["title"] == json!("Read a.txt")
+        })
+    );
+
+    let asked = (heard.iter())
+        .find(|message| message["method"] == json!("session/request_permission"))
+        .unwrap();
+    let subject = &asked["params"]["subject"];
+    assert_eq!(subject["toolCall"]["name"], json!("bash"), "{asked}");
+    assert!(
+        asked["params"]["title"]
+            .as_str()
+            .unwrap()
+            .contains("outside the sandbox")
+    );
+    let ran = tool_call(&heard, "call_bash", "completed").expect("bash ran once approved");
+    assert!(
+        ran["rawOutput"]["output"]
+            .as_str()
+            .unwrap()
+            .contains("approved-run"),
+        "{ran}"
+    );
+    assert_eq!(ran["rawOutput"]["sandboxed"], json!(false));
+
+    let answer = (heard.iter())
+        .rfind(|message| kind(message) == "agent_message")
+        .unwrap();
+    assert_eq!(update(answer)["content"][0]["text"], json!("done"));
+    assert_eq!(
+        update(heard.last().unwrap())["stopReason"],
+        json!("end_turn")
+    );
+    // The model was sent what the read answered.
+    assert!(
+        bodies[1].to_string().contains("hello from the file"),
+        "{}",
+        bodies[1]
+    );
+}
+
+#[test]
+fn a_rejected_bash_call_does_not_run_and_the_turn_goes_on() {
+    let (heard, bodies, _dir) = run_with_an_approval("reject_once");
+    let declined = tool_call(&heard, "call_bash", "failed").expect("bash was declined");
+    assert!(!declined.to_string().contains("approved-run"), "{declined}");
+    assert_eq!(
+        update(heard.last().unwrap())["stopReason"],
+        json!("end_turn")
+    );
+    assert!(bodies[2].to_string().contains("declined"), "{}", bodies[2]);
+}
+
+/// A session in `dir` whose model asks once to run `bash` outside the
+/// sandbox, prompted until the client is asked about it; the agent, the
+/// session and what it said.
+fn asked_about_bash(dir: &Path) -> (Agent, String, Vec<Value>) {
+    let work = dir.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let (url, _bodies) = serve_script(vec![
+        Reply::Call(
+            "call_bash",
+            "bash",
+            json!({ "command": "echo resumed-run", "outside_sandbox": true }),
+        ),
+        Reply::Text(&["done"]),
+    ]);
+    configure(dir, &url);
+    let mut agent = Agent::start(dir, Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": work, "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "go" }] }),
+        &mut heard,
+    );
+    agent.updates_until(&mut heard, |message| {
+        message["method"] == json!("session/request_permission")
+    });
+    (agent, session, heard)
+}
+
+#[test]
+fn a_turn_cancelled_while_it_waits_for_a_person_ends_and_closes_the_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, session, mut heard) = asked_about_bash(dir.path());
+    agent.send(json!({ "jsonrpc": "2.0", "method": "session/cancel",
+                       "params": { "sessionId": session } }));
+    agent.updates_until(&mut heard, is_idle);
+    assert_eq!(
+        update(heard.last().unwrap())["stopReason"],
+        json!("cancelled")
+    );
+    let closed = tool_call(&heard, "call_bash", "failed").expect("the call was closed");
+    assert!(!closed.to_string().contains("resumed-run"), "{closed}");
+    assert!(agent.end().success());
+}
+
+#[test]
+fn a_call_left_waiting_for_a_person_is_asked_again_when_the_session_is_resumed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (agent, session, _heard) = asked_about_bash(dir.path());
+    // The process goes with the question unanswered.
+    assert!(agent.end().success());
+
+    let mut again = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    again.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    again.ask(
+        "session/resume",
+        json!({ "sessionId": session, "cwd": dir.path().join("work"), "mcpServers": [] }),
+        &mut heard,
+    );
+    again.updates_until(&mut heard, |message| {
+        message["method"] == json!("session/request_permission")
+    });
+    let asked = heard.last().unwrap().clone();
+    assert_eq!(
+        asked["params"]["subject"]["toolCall"]["toolCallId"],
+        json!("call_bash")
+    );
+    again.send(json!({ "jsonrpc": "2.0", "id": asked["id"],
+                       "result": { "outcome": { "outcome": "selected", "optionId": "allow_once" } } }));
+    again.updates_until(&mut heard, is_idle);
+    let ran = tool_call(&heard, "call_bash", "completed").expect("bash ran once approved");
+    assert!(
+        ran["rawOutput"]["output"]
+            .as_str()
+            .unwrap()
+            .contains("resumed-run"),
+        "{ran}"
+    );
+    assert_eq!(
+        update(heard.last().unwrap())["stopReason"],
+        json!("end_turn")
+    );
+    assert!(again.end().success());
 }
