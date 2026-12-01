@@ -37,13 +37,58 @@ Status: 方針。実装は未着手。未決は末尾。読んだのは goose �
 
 goose 本体(`goose` crate)にある hooks(Open Plugins の形式のコマンド)・plugin の読み込み・承認のモード(Approve・SmartApprove)・LLM による権限の判定・検査器(`security/`)は oi-kit の外にあり、oi-kit を使っても付いてこない。
 
+## 記録
+
+セッションの記録は、セッションごとの JSONL のファイル一つで、追記だけで書き換えない。形は pi のセッションのファイル(`github.com/earendil-works/pi` の `packages/coding-agent/docs/session-format.md`、v3)にそろえる。
+
+### 外枠
+
+- 先頭の行はヘッダー: `{"type":"session","version":…,"id":…,"timestamp":…,"cwd":…,"parentSession":…,"oiKit":…}`。`version` はこの記録の形の版、`oiKit` は中に入れる oi-kit の `Message` の版。読み込むときに両方を見て、今の形へ移す。
+- 以降の行: `{"type":…,"id":…,"parentId":…,"timestamp":…, 種類ごとの欄}`。行は `id` で指し、`parentId` で木になる。葉はファイルの最後の行。
+
+### コアが意味を決める種類
+
+| type | 中身 | 書くもの |
+|---|---|---|
+| `message` | oi-kit の `Message`。1 メッセージ 1 行 | `ConversationEffect::AppendMessage` |
+| `message_edit` | `targetId` と、表示の可否・operation のメモ・tool call の meta の書き換えのどれか | `SetMessageVisibility`・`SetMessageOperationNote`・`PatchToolRequestMeta` |
+| `compaction` | 要約のメッセージと、残す範囲の先頭の `id` | 圧縮。`oi_kit_agent::compaction::CompactionEffect::compact` をランタイムの効果の型で差し替え、会話を丸ごと書かずにこの形で書く |
+| `replace` | 会話を丸ごと | 上以外の `ReplaceConversation` |
+| `prompt` | system prompt の節(名前ごと、`null` で外す)と、足したツール・外したツール。最初の要求で全部、以降は変わった分 | ランタイムの `InferenceRequestPreparer` |
+| `model_change`・`thinking_level_change` | モデル、reasoning effort | ACP の `session/set_config_option` |
+| `usage` | 一回の要求の usage | `InferenceEffect::record_usage` |
+
+### 拡張の記録
+
+コアの行の型は `Entry<X>` で、上の種類のほかに拡張の記録を入れる `Ext(X)` を持つ。`X` はランタイムが組み込む拡張の記録の型を並べた enum で、記録の型ごとに `type` の名前を持つ。記録を書く operation は効果の型に `E: From<その記録の型>` を求めるので、ランタイムの `X` と効果の型に足していない記録は、コンパイルが通らない。このビルドが知らない `type` の行は、`X` の `Unknown`(中身は JSON のまま)として読む。
+
+セッションをまたぐ状態(長く覚えるメモリなど)は記録に入れず、その拡張が自分の保存先を持つ。承認の確認の要求と答えは oi-kit のメッセージとして `message` に入る。
+
+### 読み方
+
+会話を組み立てるのは一か所だけで、ほかの読み手(ACP への写しなど)もその結果か、同じ枝を読む。
+
+1. 葉から `parentId` をたどって枝を得る。
+2. 枝の上の最新の `compaction` から、要約と、残す範囲の先頭以降に絞る。
+3. `message_edit` をそれぞれの対象のメッセージに当て、oi-kit の `Conversation` にする。
+
+`prompt` は同じ枝を順に当てて、今の system prompt とツールの一覧にする。`model_change`・`thinking_level_change` は枝の上の最後のものを使う。
+
+巻き戻しは、次の行の `parentId` を過去の行に向けて書く。元の枝は残る。fork は、枝を新しいファイルに写して自己完結させ、ヘッダーの `parentSession` に元のファイルを書く。
+
+### 実装の最初に確かめること
+
+- ストリーミングの断片が同じメッセージの `id` を持つか。oi-kit の inference は受け取った断片ごとに `AppendMessage` を出す。同じ `id` なら、一ステップの効果を書くときに一行にまとめる。
+- oi-kit の圧縮(`standalone`・`complete`)が `compact` に渡す会話から、要約と残す範囲を取り出せるか。取り出せなければ `replace` になる。
+
+セッションをまたいだ索引(recall、一覧)は記録に持たない。要るときは、記録から作り直せる読み手として足す。
+
 ## 今の設計との関係
 
-`docs/agent-core-extension-design.md` の「段」(`modules::SessionModule`)と「ツール」(`tools::tool::Tool`)は、ここの operation・`ToolProvider`・`ToolApproval` に置き換わる。同じ文書の「会話とセッション」(会話の木、分岐、ファイルの記録)をどう載せるかは、下の未決に含む。
+`docs/agent-core-extension-design.md` の「段」(`modules::SessionModule`)と「ツール」(`tools::tool::Tool`)は、ここの operation・`ToolProvider`・`ToolApproval` に置き換わる。同じ文書の「会話」(entry の木)は上の「記録」で表す。分岐の操作(ACP の fork と cursor)とファイルの記録(checkpoint)をどう載せるかは、下の未決に含む。
 
 ## 未決
 
 - **移行の進め方**: 今の `horizon-agent`・`horizon-agent-host` を oi-kit の上へ順に移すか、新しく組んで置き換えるか。
-- **保存の形**: JSONL の event log・会話の木・DuckDB の projection を残して `SessionLoader`・`EffectHandler` として実装するか、oi-kit のメッセージを中心にした形に寄せるか。
-- **Horizon 固有の機能の移し先**: judge、継続の判断(decision model)、clearing、Fence の `bash`、`worktree_enter`、fork と cursor、`task` の子、クライアントが渡すツール、先頭部分の固定を、どの operation・ツール・承認にするか。
+- **Horizon 固有の機能の移し先**: judge、継続の判断(decision model)、clearing、Fence の `bash`、`worktree_enter`、ACP の fork と cursor、ファイルの記録(checkpoint)、`task` の子、クライアントが渡すツール、先頭部分の固定を、どの operation・ツール・承認・記録の型にするか。
 - **実行時の切り替えの形**: どの機構を config option として出すか。
