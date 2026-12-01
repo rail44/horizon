@@ -1,10 +1,10 @@
 //! The board's task list over a store handed in whole (which refuses
 //! writes), driven the way an owner drives it.
 
+use horizon_ui::testing::Driven;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
 
 use horizon::background::Background;
 use horizon::board::activity::BoardSessionActivity;
@@ -13,12 +13,11 @@ use horizon::board::{BoardList, BoardListView, Sessions, Source};
 use horizon_board::{BoardEvent, Comment, Item, Store, sample_envelopes};
 use horizon_theme_css::{Theme, themed};
 use horizon_ui::blitz_dom::NodeId;
-use horizon_ui::blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
 use horizon_ui::testing::{Pointer, click_at, pointer};
 use horizon_ui::{Accessor, Setter, signal};
 use horizon_ui::{App, Component};
 use horizon_workspace::SessionId;
-use keyboard_types::{Key, Modifiers, NamedKey};
+use keyboard_types::{Key, NamedKey};
 
 struct Opened {
     app: App,
@@ -108,29 +107,14 @@ fn open(items: Vec<Item>) -> Opened {
     opened
 }
 
-impl Opened {
-    /// Lays out (which takes in what the store answered) until `met`.
-    fn until(&self, what: &str, met: impl Fn() -> bool) {
-        let started = Instant::now();
-        loop {
-            self.app.run_effects();
-            self.app.resolve();
-            if met() {
-                return;
-            }
-            assert!(started.elapsed() < Duration::from_secs(10), "no {what}");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+impl horizon_ui::testing::Driven for Opened {
+    fn app(&self) -> &App {
+        &self.app
     }
-
+}
+impl Opened {
     fn all(&self, class: &str) -> Vec<NodeId> {
         horizon_ui::testing::find(&self.app, self.root, class)
-    }
-
-    fn text_of(&self, node: NodeId) -> String {
-        let document = self.app.document();
-        let document = document.borrow();
-        document.get_node(node).unwrap().text_content()
     }
 
     /// The titles of the rows on the page, in order.
@@ -148,24 +132,6 @@ impl Opened {
             (bounds.x + bounds.width / 2.) as f32,
             (bounds.y + bounds.height / 2.) as f32,
         )
-    }
-
-    fn key(&self, key: Key) {
-        self.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
-            key,
-            code: keyboard_types::Code::Unidentified,
-            modifiers: Modifiers::default(),
-            location: keyboard_types::Location::Standard,
-            is_auto_repeating: false,
-            is_composing: false,
-            state: KeyState::Pressed,
-            text: None,
-        }));
-        self.app.resolve();
-    }
-
-    fn character(&self, character: &str) {
-        self.key(Key::Character(character.into()));
     }
 
     fn selected(&self) -> Option<u64> {

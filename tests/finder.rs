@@ -2,17 +2,16 @@
 //! Enter takes the file chosen. The files found come from threads of the
 //! finder's own, so what is shown is waited for.
 
+use horizon_ui::testing::Driven;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
 
 use horizon::finder::{Finder, Source};
 use horizon::wake::Wake;
 use horizon_theme_css::{Theme, themed};
 use horizon_ui::blitz_dom::local_name;
-use horizon_ui::blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
 use horizon_ui::{App, Callback, Component};
-use keyboard_types::{Key, Modifiers, NamedKey};
+use keyboard_types::{Key, NamedKey};
 
 struct Opened {
     app: App,
@@ -33,48 +32,14 @@ fn open(files: Vec<String>, theme: fn() -> Theme, size: (u32, u32)) -> Opened {
     Opened { app, picked }
 }
 
+impl horizon_ui::testing::Driven for Opened {
+    fn app(&self) -> &App {
+        &self.app
+    }
+}
 impl Opened {
-    fn key(&self, key: Key) {
-        let text = match &key {
-            Key::Character(text) => Some(text.as_str().into()),
-            _ => None,
-        };
-        self.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
-            text,
-            key,
-            code: keyboard_types::Code::Unidentified,
-            modifiers: Modifiers::default(),
-            location: keyboard_types::Location::Standard,
-            is_auto_repeating: false,
-            is_composing: false,
-            state: KeyState::Pressed,
-        }));
-        self.app.resolve();
-    }
-
-    fn type_text(&self, text: &str) {
-        for character in text.chars() {
-            self.key(Key::Character(character.to_string()));
-        }
-    }
-
     fn text(&self) -> String {
         horizon_ui::testing::text(&self.app)
-    }
-
-    /// Waits until the finder shows what `met` asks of its text.
-    fn until(&self, what: &str, met: impl Fn(&str) -> bool) {
-        let started = Instant::now();
-        while !met(&self.text()) {
-            assert!(
-                started.elapsed() < Duration::from_secs(10),
-                "no {what}: {}",
-                self.text()
-            );
-            std::thread::sleep(Duration::from_millis(2));
-            self.app.run_effects();
-            self.app.resolve();
-        }
     }
 
     /// Where `path` is in what is shown.
@@ -94,9 +59,9 @@ fn files() -> Vec<String> {
 #[test]
 fn typing_narrows_the_list_and_enter_takes_the_file_chosen() {
     let opened = open(files(), Theme::built_in, (800, 600));
-    opened.until("every file", |text| text.contains("3/3"));
+    opened.until("every file", || opened.text().contains("3/3"));
     opened.type_text("road");
-    opened.until("the files found", |text| text.contains("2/3"));
+    opened.until("the files found", || opened.text().contains("2/3"));
     assert!(!opened.text().contains("README"), "{}", opened.text());
     // The shorter path is first; the arrow moves to the other.
     opened.key(Key::Named(NamedKey::ArrowDown));
@@ -108,7 +73,7 @@ fn typing_narrows_the_list_and_enter_takes_the_file_chosen() {
 fn nothing_typed_lists_every_file_in_the_order_they_were_handed_over() {
     let files = ["docs/roadmap.md", "README.md", "docs/a.md"].map(String::from);
     let opened = open(files.to_vec(), Theme::built_in, (800, 600));
-    opened.until("every file", |text| text.contains("3/3"));
+    opened.until("every file", || opened.text().contains("3/3"));
     assert!(opened.at("docs/roadmap.md") < opened.at("README.md"));
     assert!(opened.at("README.md") < opened.at("docs/a.md"));
 }
@@ -118,7 +83,7 @@ fn among_equals_the_shorter_path_comes_first() {
     let files = ["docs/research/roads.md", "docs/roads.md"].map(String::from);
     let opened = open(files.to_vec(), Theme::built_in, (800, 600));
     opened.type_text("roads");
-    opened.until("the files found", |text| text.contains("2/2"));
+    opened.until("the files found", || opened.text().contains("2/2"));
     assert!(opened.at("docs/roads.md") < opened.at("docs/research/roads.md"));
 }
 
@@ -127,7 +92,7 @@ fn a_letter_after_a_slash_counts_for_more_than_one_inside_a_word() {
     let files = ["docs/architecture.md", "docs/research/map.md"].map(String::from);
     let opened = open(files.to_vec(), Theme::built_in, (800, 600));
     opened.type_text("rm");
-    opened.until("the files found", |text| text.contains("2/2"));
+    opened.until("the files found", || opened.text().contains("2/2"));
     assert!(opened.at("research") < opened.at("architecture"));
 }
 
@@ -135,7 +100,7 @@ fn a_letter_after_a_slash_counts_for_more_than_one_inside_a_word() {
 fn every_word_typed_has_to_be_found() {
     let opened = open(files(), Theme::built_in, (800, 600));
     opened.type_text("road research");
-    opened.until("the one file", |text| text.contains("1/3"));
+    opened.until("the one file", || opened.text().contains("1/3"));
     assert!(!opened.text().contains("roadmap"), "{}", opened.text());
 }
 
@@ -144,10 +109,10 @@ fn case_matters_once_a_capital_is_typed() {
     let files = ["README.md", "docs/readme-notes.md"].map(String::from);
     let opened = open(files.to_vec(), Theme::built_in, (800, 600));
     opened.type_text("readme");
-    opened.until("both files", |text| text.contains("2/2"));
+    opened.until("both files", || opened.text().contains("2/2"));
     let opened = open(files.to_vec(), Theme::built_in, (800, 600));
     opened.type_text("README");
-    opened.until("the one file", |text| text.contains("1/2"));
+    opened.until("the one file", || opened.text().contains("1/2"));
 }
 
 /// A row's directories that do not fit are cut at the start and the row
@@ -157,7 +122,7 @@ fn directories_that_do_not_fit_are_cut_and_the_row_says_so() {
     let cut = |path: &str| {
         let opened = open(vec![path.to_string()], Theme::built_in, (900, 300));
         let name = path.rsplit('/').next().expect("a name");
-        opened.until("the file", |text| text.contains(name));
+        opened.until("the file", || opened.text().contains(name));
         let document = opened.app.document();
         let root = document.borrow().root_element().id;
         let marks = horizon_ui::testing::find(&opened.app, root, "cut");
@@ -201,7 +166,7 @@ fn paint_the_finder() {
     let opened = open(files, Theme::of_this_machine, (width, height));
     opened.type_text(&query);
     // (Until the matching has come to rest.)
-    opened.until("the files found", |text| !text.contains('+'));
+    opened.until("the files found", || !opened.text().contains('+'));
     let mut renderer = anyrender_vello_cpu::VelloCpuImageRenderer::new(width, height);
     let mut pixels = Vec::new();
     let document = opened.app.document();

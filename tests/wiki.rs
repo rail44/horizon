@@ -6,20 +6,20 @@
 //! The component is built before these run (`scripts/gate.sh`):
 //! `scripts/extensions.sh build`.
 
+use horizon_ui::testing::Driven;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
 use horizon::workspace::{Opening, Shell, Spawn, css, view};
 use horizon_control::contract::{EnvelopeBody, Invoke};
 use horizon_control::host::executor::ControlRequest;
 use horizon_terminal_core::TerminalSize;
 use horizon_ui::blitz_dom::NodeId;
-use horizon_ui::blitz_traits::events::{BlitzImeEvent, BlitzKeyEvent, KeyState, UiEvent};
+use horizon_ui::blitz_traits::events::{BlitzImeEvent, UiEvent};
 use horizon_ui::testing::{click_at, select};
 use horizon_ui::{App, El};
 use horizon_wiki::Store;
 use horizon_workspace::Workspace;
-use keyboard_types::{Key, Modifiers, NamedKey};
+use keyboard_types::{Key, NamedKey};
 
 mod support;
 
@@ -127,6 +127,11 @@ fn open_with(name: &str, width: u32, agent: Option<PathBuf>) -> Opened {
     opened
 }
 
+impl horizon_ui::testing::Driven for Opened {
+    fn app(&self) -> &App {
+        &self.app
+    }
+}
 impl Opened {
     /// `horizon new wiki <arguments>`, from the project.
     fn new_wiki(&self, arguments: &[&str]) -> EnvelopeBody {
@@ -161,20 +166,6 @@ impl Opened {
         })
     }
 
-    fn until(&self, what: &str, met: impl Fn() -> bool) {
-        let started = Instant::now();
-        while !met() {
-            assert!(
-                started.elapsed() < Duration::from_secs(20),
-                "no {what} in:\n{}",
-                self.text()
-            );
-            std::thread::sleep(Duration::from_millis(5));
-            self.app.run_effects();
-            self.app.resolve();
-        }
-    }
-
     fn text(&self) -> String {
         horizon_ui::testing::text(&self.app)
     }
@@ -186,12 +177,6 @@ impl Opened {
             .and_then(|pane| self.shell.pane_element(pane))
             .expect("the cursor's pane, drawn");
         horizon_ui::testing::find(&self.app, pane, class)
-    }
-
-    fn text_of(&self, node: NodeId) -> String {
-        let document = self.app.document();
-        let document = document.borrow();
-        document.get_node(node).unwrap().text_content()
     }
 
     /// The element a block's own text is in: its first child.
@@ -230,21 +215,6 @@ impl Opened {
     fn click(&self, node: NodeId) {
         let (x, y, width, height) = self.bounds(node);
         click_at(&self.app, (x + width / 2.) as f32, (y + height / 2.) as f32);
-        self.app.run_effects();
-        self.app.resolve();
-    }
-
-    fn key(&self, key: Key) {
-        self.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
-            key,
-            code: keyboard_types::Code::Unidentified,
-            modifiers: Modifiers::default(),
-            location: keyboard_types::Location::Standard,
-            is_auto_repeating: false,
-            is_composing: false,
-            state: KeyState::Pressed,
-            text: None,
-        }));
         self.app.run_effects();
         self.app.resolve();
     }

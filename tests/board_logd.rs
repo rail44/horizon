@@ -7,7 +7,6 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
 
 use horizon::background::Background;
 use horizon::board::model::ListCommand;
@@ -15,10 +14,10 @@ use horizon::board::{BoardList, BoardListView, Source};
 use horizon_board::{Position, Store};
 use horizon_theme_css::{Theme, themed};
 use horizon_ui::blitz_dom::NodeId;
-use horizon_ui::blitz_traits::events::{BlitzImeEvent, BlitzKeyEvent, KeyState, UiEvent};
+use horizon_ui::blitz_traits::events::{BlitzImeEvent, UiEvent};
 use horizon_ui::testing::click_at;
 use horizon_ui::{App, Component};
-use keyboard_types::{Key, Modifiers, NamedKey};
+use keyboard_types::{Key, NamedKey};
 
 /// The test's directory; the log daemon started on a socket in it is
 /// ended with it.
@@ -53,37 +52,6 @@ fn titles(app: &App, root: NodeId) -> Vec<String> {
     (rows.into_iter())
         .map(|row| document.get_node(row).unwrap().text_content())
         .collect()
-}
-
-fn until(app: &App, what: &str, met: impl Fn() -> bool) {
-    let started = Instant::now();
-    loop {
-        app.run_effects();
-        app.resolve();
-        if met() {
-            return;
-        }
-        assert!(
-            started.elapsed() < Duration::from_secs(20),
-            "no {what} in {}",
-            horizon_ui::testing::text(app)
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
-}
-
-fn press(app: &App, key: Key) {
-    app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
-        key,
-        code: keyboard_types::Code::Unidentified,
-        modifiers: Modifiers::default(),
-        location: keyboard_types::Location::Standard,
-        is_auto_repeating: false,
-        is_composing: false,
-        state: KeyState::Pressed,
-        text: None,
-    }));
-    app.resolve();
 }
 
 #[test]
@@ -165,8 +133,8 @@ fn a_task_added_in_the_list_is_written_and_one_written_elsewhere_arrives() {
         "first task".to_string(),
     )));
     app.resolve();
-    press(&app, Key::Named(NamedKey::Enter));
-    until(&app, "the task added", || {
+    horizon_ui::testing::key(&app, Key::Named(NamedKey::Enter));
+    horizon_ui::testing::until(&app, "the task added", || {
         titles(&app, root) == ["first task"]
     });
 
@@ -177,14 +145,14 @@ fn a_task_added_in_the_list_is_written_and_one_written_elsewhere_arrives() {
         .unwrap();
     let elsewhere = Store::from_dir(&project).unwrap();
     (runtime.block_on(elsewhere.add("second task", "", None, Position::Bottom))).unwrap();
-    until(&app, "the task written elsewhere", || {
+    horizon_ui::testing::until(&app, "the task written elsewhere", || {
         titles(&app, root) == ["first task", "second task"]
     });
 
     // Moved up among its siblings, it is written where it went.
     list.execute(ListCommand::SelectNext);
     list.execute(ListCommand::MoveUp);
-    until(&app, "the task moved", || {
+    horizon_ui::testing::until(&app, "the task moved", || {
         titles(&app, root) == ["second task", "first task"]
     });
     let stored = elsewhere.list(None, true).unwrap().items;

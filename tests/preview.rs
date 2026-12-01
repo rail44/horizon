@@ -8,6 +8,7 @@
 //! components' gallery (`plugins/gallery`). Both are built before these
 //! run (`scripts/gate.sh`): `scripts/extensions.sh build`.
 
+use horizon_ui::testing::Driven;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,10 +22,8 @@ use horizon::wake::Wake;
 use horizon_theme_css::{Theme, themed};
 use horizon_ui::App;
 use horizon_ui::blitz_dom::NodeId;
-use horizon_ui::blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
 use horizon_ui::signal;
 use horizon_ui::testing::{Pointer, click_at, pointer};
-use keyboard_types::{Key, Modifiers};
 
 /// The component of the extension in `plugins/<name>`, where cargo builds
 /// it.
@@ -121,24 +120,12 @@ fn open(name: &str) -> Opened {
     open_at(&fixture(), &[name])
 }
 
-impl Opened {
-    fn until(&self, what: &str, met: impl Fn() -> bool) {
-        let started = Instant::now();
-        loop {
-            self.app.run_effects();
-            self.app.resolve();
-            if met() {
-                return;
-            }
-            assert!(
-                started.elapsed() < Duration::from_secs(10),
-                "no {what} in:\n{}",
-                self.text()
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
+impl horizon_ui::testing::Driven for Opened {
+    fn app(&self) -> &App {
+        &self.app
     }
-
+}
+impl Opened {
     fn text(&self) -> String {
         let document = self.app.document();
         let document = document.borrow();
@@ -147,12 +134,6 @@ impl Opened {
 
     fn all(&self, class: &str) -> Vec<NodeId> {
         horizon_ui::testing::find(&self.app, self.root, class)
-    }
-
-    fn text_of(&self, node: NodeId) -> String {
-        let document = self.app.document();
-        let document = document.borrow();
-        document.get_node(node).unwrap().text_content()
     }
 
     /// The titles of the rows the preview shows (a shell around it has
@@ -186,20 +167,6 @@ impl Opened {
     fn middle(&self, node: NodeId) -> (f32, f32) {
         let (x, y, width, height) = self.bounds(node);
         ((x + width / 2.) as f32, (y + height / 2.) as f32)
-    }
-
-    fn character(&self, character: &str) {
-        self.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
-            key: Key::Character(character.into()),
-            code: keyboard_types::Code::Unidentified,
-            modifiers: Modifiers::default(),
-            location: keyboard_types::Location::Standard,
-            is_auto_repeating: false,
-            is_composing: false,
-            state: KeyState::Pressed,
-            text: None,
-        }));
-        self.app.resolve();
     }
 }
 

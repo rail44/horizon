@@ -2,8 +2,8 @@
 //! window: what it says where the keys are, and what it leaves out where
 //! they do not fit.
 
+use horizon_ui::testing::Driven;
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 use horizon::workspace::{Opening, Shell, Spawn, css, view};
 use horizon_control::contract::{EnvelopeBody, Invoke};
@@ -11,7 +11,6 @@ use horizon_control::host::executor::ControlRequest;
 use horizon_terminal_core::TerminalSize;
 use horizon_ui::App;
 use horizon_ui::blitz_dom::NodeId;
-use horizon_ui::blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
 use horizon_workspace::{Direction, SessionKind, Side, Workspace};
 use keyboard_types::{Key, Modifiers, NamedKey};
 
@@ -51,6 +50,15 @@ fn open() -> Opened {
     opened
 }
 
+impl horizon_ui::testing::Driven for Opened {
+    fn app(&self) -> &App {
+        &self.app
+    }
+
+    fn shown(&self) -> String {
+        self.bar()
+    }
+}
 impl Opened {
     fn all(&self, class: &str) -> Vec<NodeId> {
         horizon_ui::testing::find(&self.app, self.root, class)
@@ -78,50 +86,9 @@ impl Opened {
             .collect()
     }
 
-    /// Runs the effects and lays out until `met` holds: what the bar says
-    /// is drawn by the effects of a layout.
-    fn until(&self, what: &str, met: impl Fn() -> bool) {
-        let started = Instant::now();
-        while !met() {
-            assert!(
-                started.elapsed() < Duration::from_secs(10),
-                "no {what} in {:?}",
-                self.bar()
-            );
-            std::thread::sleep(Duration::from_millis(5));
-            self.app.run_effects();
-            self.app.resolve();
-        }
-    }
-
-    fn key(&self, key: Key, modifiers: Modifiers) {
-        let text = match &key {
-            Key::Character(text) if (modifiers - Modifiers::SHIFT).is_empty() => {
-                Some(text.as_str().into())
-            }
-            _ => None,
-        };
-        self.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
-            text,
-            key,
-            code: keyboard_types::Code::Unidentified,
-            modifiers,
-            location: keyboard_types::Location::Standard,
-            is_auto_repeating: false,
-            is_composing: false,
-            state: KeyState::Pressed,
-        }));
-        self.app.run_effects();
-        self.app.resolve();
-    }
-
-    fn character(&self, character: &str) {
-        self.key(Key::Character(character.into()), Modifiers::default());
-    }
-
     /// The chord that turns workspace mode on and off.
     fn chord(&self) {
-        self.key(Key::Character("'".into()), Modifiers::CONTROL);
+        self.key_with(Key::Character("'".into()), Modifiers::CONTROL);
     }
 
     fn mode(&self) -> bool {
@@ -189,7 +156,7 @@ fn the_bar_says_the_keys_of_where_the_keys_are() {
     opened.until("the palette's keys", || {
         opened.bar() == "↑/↓moveenterrunescclose"
     });
-    opened.key(Key::Named(NamedKey::Escape), Modifiers::default());
+    opened.key_with(Key::Named(NamedKey::Escape), Modifiers::default());
     opened.until("the mode's keys again", || {
         opened.bar().starts_with("hjklmove")
     });

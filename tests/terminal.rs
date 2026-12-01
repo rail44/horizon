@@ -2,6 +2,7 @@
 //! pasted, dragged and scrolled reaches the shell, and what the shell
 //! prints is the view's frame.
 
+use horizon_ui::testing::Driven;
 use std::time::{Duration, Instant};
 
 use std::cell::RefCell;
@@ -14,8 +15,7 @@ use horizon_theme_css::TerminalLook;
 use horizon_theme_css::Theme;
 use horizon_ui::App;
 use horizon_ui::blitz_traits::events::{
-    BlitzImeEvent, BlitzKeyEvent, BlitzWheelDelta, BlitzWheelEvent, KeyState, PointerCoords,
-    UiEvent,
+    BlitzImeEvent, BlitzWheelDelta, BlitzWheelEvent, PointerCoords, UiEvent,
 };
 use horizon_ui::blitz_traits::shell::{ColorScheme, Viewport};
 use horizon_ui::testing::{Pointer, move_to, pointer};
@@ -80,6 +80,20 @@ fn open_at(style: &str) -> Opened {
     opened
 }
 
+impl horizon_ui::testing::Driven for Opened {
+    fn app(&self) -> &App {
+        &self.app
+    }
+
+    /// The page laid out alone, which takes the sessions' frames in.
+    fn settle(&self) {
+        self.app.resolve();
+    }
+
+    fn shown(&self) -> String {
+        self.terminal.text()
+    }
+}
 impl Opened {
     /// Lays out (which takes the session's frames in) until `met` holds of
     /// the screen's text.
@@ -107,62 +121,8 @@ impl Opened {
         self.wait(what, |text| met(text) && text.trim_end().ends_with('$'))
     }
 
-    /// Lays out until `met` holds.
-    fn until(&self, what: &str, met: impl Fn() -> bool) {
-        let started = Instant::now();
-        loop {
-            self.app.resolve();
-            if met() {
-                return;
-            }
-            assert!(
-                started.elapsed() < Duration::from_secs(10),
-                "no {what} in:\n{}",
-                self.terminal.text()
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-
-    fn key(&self, key: keyboard_types::Key, modifiers: keyboard_types::Modifiers) {
-        let text = match &key {
-            keyboard_types::Key::Character(text) if modifiers.is_empty() => Some(text.as_str()),
-            keyboard_types::Key::Character(text)
-                if modifiers == keyboard_types::Modifiers::SHIFT =>
-            {
-                Some(text.as_str())
-            }
-            _ => None,
-        };
-        self.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
-            text: text.map(Into::into),
-            key,
-            code: keyboard_types::Code::Unidentified,
-            modifiers,
-            location: keyboard_types::Location::Standard,
-            is_auto_repeating: false,
-            is_composing: false,
-            state: KeyState::Pressed,
-        }));
-    }
-
-    /// Types `text` a key at a time, as a US keyboard would produce it.
-    fn type_text(&self, text: &str) {
-        for character in text.chars() {
-            let shifted = character.is_ascii_uppercase() || "$()*|\"_:~{}<>?!&".contains(character);
-            let modifiers = match shifted {
-                true => keyboard_types::Modifiers::SHIFT,
-                false => keyboard_types::Modifiers::default(),
-            };
-            self.key(
-                keyboard_types::Key::Character(character.to_string()),
-                modifiers,
-            );
-        }
-    }
-
     fn enter(&self) {
-        self.key(
+        self.key_with(
             keyboard_types::Key::Named(keyboard_types::NamedKey::Enter),
             Default::default(),
         );
@@ -229,12 +189,12 @@ fn what_is_typed_runs_and_a_chord_interrupts() {
     opened.wait("cat's copy", |text| text.matches("again").count() == 2);
     // An arrow reaches the PTY as its escape sequence, which the PTY,
     // reading a line for `cat`, echoes as it came.
-    opened.key(
+    opened.key_with(
         keyboard_types::Key::Named(keyboard_types::NamedKey::ArrowLeft),
         Default::default(),
     );
     opened.wait("the arrow's sequence", |text| text.contains("^[[D"));
-    opened.key(
+    opened.key_with(
         keyboard_types::Key::Character("c".into()),
         keyboard_types::Modifiers::CONTROL,
     );
@@ -245,7 +205,7 @@ fn what_is_typed_runs_and_a_chord_interrupts() {
 
     // Backspace takes out what is before the cursor.
     opened.type_text("echo abX");
-    opened.key(
+    opened.key_with(
         keyboard_types::Key::Named(keyboard_types::NamedKey::Backspace),
         Default::default(),
     );

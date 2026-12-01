@@ -8,9 +8,10 @@
 //! (`scripts/gate.sh`): `scripts/extensions.sh build` and
 //! `cargo build --workspace`.
 
+use horizon_ui::testing::Driven;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use horizon::workspace::{Opening, Shell, Spawn, css, view};
 use horizon_control::contract::{EnvelopeBody, Invoke};
@@ -114,21 +115,12 @@ fn open_shell(program: std::path::PathBuf, model: Workspace) -> Opened {
     opened
 }
 
-impl Opened {
-    fn until(&self, what: &str, met: impl Fn() -> bool) {
-        let started = Instant::now();
-        while !met() {
-            assert!(
-                started.elapsed() < Duration::from_secs(20),
-                "no {what} in:\n{}",
-                self.text()
-            );
-            std::thread::sleep(Duration::from_millis(5));
-            self.app.run_effects();
-            self.app.resolve();
-        }
+impl horizon_ui::testing::Driven for Opened {
+    fn app(&self) -> &App {
+        &self.app
     }
-
+}
+impl Opened {
     /// Lets what came take effect, for a while.
     fn settle(&self) {
         for _ in 0..20 {

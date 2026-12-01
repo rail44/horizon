@@ -6,8 +6,8 @@
 //! The extension is the one cargo builds
 //! (`./scripts/extensions.sh build`).
 
+use horizon_ui::testing::Driven;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
 use horizon::workspace::{Opening, Shell, Spawn, css, view};
 use horizon_control::contract::{EnvelopeBody, Invoke};
@@ -65,6 +65,11 @@ fn open_with(opening: Opening) -> Opened {
     opened
 }
 
+impl horizon_ui::testing::Driven for Opened {
+    fn app(&self) -> &App {
+        &self.app
+    }
+}
 impl Opened {
     fn model<R>(&self, read: impl FnOnce(&Workspace) -> R) -> R {
         self.shell.model.with_untracked(read)
@@ -79,48 +84,6 @@ impl Opened {
         (found.into_iter())
             .map(|node| document.get_node(node).unwrap().text_content())
             .collect()
-    }
-
-    fn until(&self, what: &str, met: impl Fn() -> bool) {
-        let started = Instant::now();
-        while !met() {
-            assert!(
-                started.elapsed() < Duration::from_secs(20),
-                "no {what} in:\n{}",
-                horizon_ui::testing::text(&self.app)
-            );
-            std::thread::sleep(Duration::from_millis(5));
-            self.app.run_effects();
-            self.app.resolve();
-        }
-    }
-
-    fn key(&self, key: Key) {
-        let text = match &key {
-            Key::Character(text) => Some(text.as_str().into()),
-            _ => None,
-        };
-        // (A capital is typed with Shift, as a keyboard has it.)
-        let shifted = matches!(&key, Key::Character(text) if text.chars().any(char::is_uppercase));
-        self.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
-            text,
-            key,
-            code: keyboard_types::Code::Unidentified,
-            modifiers: match shifted {
-                true => Modifiers::SHIFT,
-                false => Modifiers::default(),
-            },
-            location: keyboard_types::Location::Standard,
-            is_auto_repeating: false,
-            is_composing: false,
-            state: KeyState::Pressed,
-        }));
-        self.app.run_effects();
-        self.app.resolve();
-    }
-
-    fn character(&self, character: &str) {
-        self.key(Key::Character(character.into()));
     }
 
     /// Text as an input method commits it into the focused field.

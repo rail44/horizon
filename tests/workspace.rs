@@ -2,6 +2,7 @@
 //! real shell in each terminal pane: splits, the mode's cursor, tabs, the
 //! palette, a boundary dragged, and what closing and exiting leave.
 
+use horizon_ui::testing::Driven;
 use std::time::{Duration, Instant};
 
 use horizon::workspace::{Modal, Opening, Shell, Spawn, css, view};
@@ -44,6 +45,17 @@ fn open_with(opening: Opening) -> Opened {
     }
 }
 
+impl horizon_ui::testing::Driven for Opened {
+    fn app(&self) -> &App {
+        &self.app
+    }
+
+    /// The page laid out alone: these tests run its effects where they
+    /// wait on a read (`until_read`), not at every step.
+    fn settle(&self) {
+        self.app.resolve();
+    }
+}
 impl Opened {
     fn model<R>(&self, read: impl FnOnce(&Workspace) -> R) -> R {
         self.shell.model.with_untracked(read)
@@ -95,37 +107,13 @@ impl Opened {
         (x + width / 2., y + height / 2.)
     }
 
-    fn key(&self, key: Key, modifiers: Modifiers) {
-        let text = match &key {
-            Key::Character(text) if (modifiers - Modifiers::SHIFT).is_empty() => {
-                Some(text.as_str().into())
-            }
-            _ => None,
-        };
-        self.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
-            text,
-            key,
-            code: keyboard_types::Code::Unidentified,
-            modifiers,
-            location: keyboard_types::Location::Standard,
-            is_auto_repeating: false,
-            is_composing: false,
-            state: KeyState::Pressed,
-        }));
-        self.app.resolve();
-    }
-
-    fn character(&self, character: &str) {
-        self.key(Key::Character(character.into()), Modifiers::default());
-    }
-
     fn named(&self, key: NamedKey) {
-        self.key(Key::Named(key), Modifiers::default());
+        self.key_with(Key::Named(key), Modifiers::default());
     }
 
     /// The chord that turns workspace mode on and off.
     fn chord(&self) {
-        self.key(Key::Character("'".into()), Modifiers::CONTROL);
+        self.key_with(Key::Character("'".into()), Modifiers::CONTROL);
     }
 
     /// Text as an input method commits it into the focused field.
@@ -145,16 +133,6 @@ impl Opened {
 
     fn text(&self, pane: PaneId) -> String {
         self.shell.terminal(pane).expect("a terminal").text()
-    }
-
-    /// Lays out (which takes the sessions' frames in) until `met` holds.
-    fn until(&self, what: &str, met: impl Fn() -> bool) {
-        let started = Instant::now();
-        while !met() {
-            assert!(started.elapsed() < Duration::from_secs(10), "no {what}");
-            std::thread::sleep(Duration::from_millis(5));
-            self.app.resolve();
-        }
     }
 
     /// [`until`](Self::until), with what the page waits on (a store read
@@ -258,7 +236,7 @@ fn shift_and_a_direction_swap_panes_and_m_moves_a_pane_to_another_tab() {
     // In the mode, Shift and a direction swap what the cursor is on with
     // what it would move to; the cursor goes with it, and the mode stays.
     opened.chord();
-    opened.key(Key::Character("H".into()), Modifiers::SHIFT);
+    opened.key_with(Key::Character("H".into()), Modifiers::SHIFT);
     assert!(opened.mode());
     assert_eq!(opened.panes(), vec![panes[1], panes[0]]);
     let elements = opened.all("pane");
@@ -267,10 +245,10 @@ fn shift_and_a_direction_swap_panes_and_m_moves_a_pane_to_another_tab() {
         opened.bounds(opened.all("cursor")[0]),
         opened.bounds(elements[0])
     );
-    opened.key(Key::Named(NamedKey::ArrowRight), Modifiers::SHIFT);
+    opened.key_with(Key::Named(NamedKey::ArrowRight), Modifiers::SHIFT);
     assert_eq!(opened.panes(), panes);
     // At the edge, nothing.
-    opened.key(Key::Character("L".into()), Modifiers::SHIFT);
+    opened.key_with(Key::Character("L".into()), Modifiers::SHIFT);
     assert_eq!(opened.panes(), panes);
     opened.named(NamedKey::Escape);
 
@@ -616,7 +594,7 @@ fn tabs_open_cycle_and_are_picked_from_the_strip() {
     opened.named(NamedKey::Tab);
     assert_eq!(opened.model(Workspace::active_tab_index), 0);
     assert_eq!(opened.all("pane"), first);
-    opened.key(Key::Named(NamedKey::Tab), Modifiers::SHIFT);
+    opened.key_with(Key::Named(NamedKey::Tab), Modifiers::SHIFT);
     assert_eq!(opened.model(Workspace::active_tab_index), 1);
     assert!(opened.mode());
     opened.named(NamedKey::Escape);
@@ -860,7 +838,7 @@ fn the_configurations_chords_run_commands_and_replace_the_modes() {
     // into the terminal.
     let pane = opened.panes()[0];
     opened.prompt(pane);
-    opened.key(
+    opened.key_with(
         Key::Character("D".into()),
         Modifiers::CONTROL | Modifiers::SHIFT,
     );
@@ -870,7 +848,7 @@ fn the_configurations_chords_run_commands_and_replace_the_modes() {
     assert_eq!(boxes.len(), 2);
     assert!(boxes[0].1 + boxes[0].3 <= boxes[1].1, "{boxes:?}");
 
-    opened.key(
+    opened.key_with(
         Key::Character("P".into()),
         Modifiers::CONTROL | Modifiers::SHIFT,
     );
@@ -880,7 +858,7 @@ fn the_configurations_chords_run_commands_and_replace_the_modes() {
     // The mode's chord is the configured one, and no longer the built-in.
     opened.chord();
     assert!(!opened.mode());
-    opened.key(Key::Character("m".into()), Modifiers::ALT);
+    opened.key_with(Key::Character("m".into()), Modifiers::ALT);
     assert!(opened.mode());
 }
 
@@ -907,14 +885,14 @@ fn the_font_size_moves_and_a_reload_takes_the_configuration_in() {
     let at_thirteen = columns();
 
     // A step up: larger cells, so fewer of them across the same pane.
-    opened.key(Key::Character("=".into()), Modifiers::CONTROL);
+    opened.key_with(Key::Character("=".into()), Modifiers::CONTROL);
     assert_eq!(font_size(), 14.);
     opened.until("fewer columns", || columns() < at_thirteen);
-    opened.key(Key::Character("-".into()), Modifiers::CONTROL);
-    opened.key(Key::Character("-".into()), Modifiers::CONTROL);
+    opened.key_with(Key::Character("-".into()), Modifiers::CONTROL);
+    opened.key_with(Key::Character("-".into()), Modifiers::CONTROL);
     assert_eq!(font_size(), 12.);
     opened.until("more columns", || columns() > at_thirteen);
-    opened.key(Key::Character("0".into()), Modifiers::CONTROL);
+    opened.key_with(Key::Character("0".into()), Modifiers::CONTROL);
     assert_eq!(font_size(), 13.);
     opened.until("the columns it had", || columns() == at_thirteen);
 
@@ -929,12 +907,12 @@ fn the_font_size_moves_and_a_reload_takes_the_configuration_in() {
     opened.until("fewer columns", || columns() < at_thirteen);
     opened.chord();
     assert!(!opened.mode());
-    opened.key(Key::Character("m".into()), Modifiers::ALT);
+    opened.key_with(Key::Character("m".into()), Modifiers::ALT);
     assert!(opened.mode());
     opened.named(NamedKey::Escape);
     // What Reset goes back to is the file's size now.
-    opened.key(Key::Character("=".into()), Modifiers::CONTROL);
-    opened.key(Key::Character("0".into()), Modifiers::CONTROL);
+    opened.key_with(Key::Character("=".into()), Modifiers::CONTROL);
+    opened.key_with(Key::Character("0".into()), Modifiers::CONTROL);
     assert_eq!(font_size(), 16.);
 }
 
@@ -1825,7 +1803,7 @@ fn a_terminals_copy_chord_is_not_typed_into_it() {
     for character in "echo cop".chars() {
         opened.character(&character.to_string());
     }
-    opened.key(
+    opened.key_with(
         Key::Character("C".into()),
         Modifiers::CONTROL | Modifiers::SHIFT,
     );

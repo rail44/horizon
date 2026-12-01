@@ -1,5 +1,6 @@
-//! The mouse, for tests: steps that go through the document's own hit
-//! testing and dispatch.
+//! A page driven by a test as a person drives it: the mouse and the keys
+//! go through the document's own hit testing and dispatch, and a test
+//! waits for what follows them as the page does, running its effects.
 
 use blitz_traits::events::UiEvent;
 
@@ -151,5 +152,136 @@ pub fn text(app: &App) -> String {
         words(&elsewhere)
     } else {
         words(&in_body)
+    }
+}
+
+/// How long a test waits for what it expects before it fails.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Settles the page with `settle` until `met`, failing with `what` and
+/// what `shown` says after [`PATIENCE`].
+fn wait(what: &str, mut met: impl FnMut() -> bool, settle: impl Fn(), shown: impl Fn() -> String) {
+    let started = std::time::Instant::now();
+    loop {
+        settle();
+        if met() {
+            return;
+        }
+        assert!(started.elapsed() < PATIENCE, "no {what} in:\n{}", shown());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// Runs `app`'s effects and resolves it.
+pub fn settle(app: &App) {
+    app.run_effects();
+    app.resolve();
+}
+
+/// Waits for `met` on `app`'s page, settling it ([`settle`]) as it waits.
+pub fn until(app: &App, what: &str, met: impl FnMut() -> bool) {
+    wait(what, met, || settle(app), || text(app));
+}
+
+/// A key pressed as a keyboard presses it, with `modifiers` held, and the
+/// page settled after ([`settle`]).
+pub fn key_with(app: &App, key: keyboard_types::Key, modifiers: keyboard_types::Modifiers) {
+    press(app, key, modifiers);
+    settle(app);
+}
+
+/// A key pressed as a keyboard presses it, with `modifiers` held: a
+/// character key types its character unless a modifier but Shift is held.
+fn press(app: &App, key: keyboard_types::Key, modifiers: keyboard_types::Modifiers) {
+    use blitz_traits::events::{BlitzKeyEvent, KeyState};
+    use keyboard_types::{Key, Modifiers};
+    let typing = modifiers.is_empty() || modifiers == Modifiers::SHIFT;
+    let text = match &key {
+        Key::Character(text) if typing => Some(text.as_str().into()),
+        _ => None,
+    };
+    app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
+        text,
+        key,
+        code: keyboard_types::Code::Unidentified,
+        modifiers,
+        location: keyboard_types::Location::Standard,
+        is_auto_repeating: false,
+        is_composing: false,
+        state: KeyState::Pressed,
+    }));
+}
+
+/// A key pressed alone, the page settled after; a capital, or a sign a
+/// US keyboard types with Shift, with Shift, as a keyboard types it.
+pub fn key(app: &App, key: keyboard_types::Key) {
+    key_with(app, key.clone(), alone(&key));
+}
+
+/// The modifiers a keyboard holds for `key` pressed alone.
+fn alone(key: &keyboard_types::Key) -> keyboard_types::Modifiers {
+    let shifted = matches!(&key, keyboard_types::Key::Character(text)
+        if text.chars().any(|c| c.is_uppercase() || "~!@#$%^&*()_+{}|:\"<>?".contains(c)));
+    match shifted {
+        true => keyboard_types::Modifiers::SHIFT,
+        false => keyboard_types::Modifiers::default(),
+    }
+}
+
+/// A view opened in a test, driven as a person drives it. A test's own
+/// opened view implements [`Self::app`] (and [`Self::shown`], when what it
+/// shows is not the page's words), and has the rest.
+pub trait Driven {
+    /// The page the view is on.
+    fn app(&self) -> &App;
+
+    /// What the view shows, for a failure to say.
+    fn shown(&self) -> String {
+        text(self.app())
+    }
+
+    /// What the page is given after a key and at each turn of a wait: its
+    /// effects run and it resolved ([`settle`]). A view whose tests hold
+    /// the effects back resolves only.
+    fn settle(&self) {
+        settle(self.app());
+    }
+
+    /// Settles the page until `met`, failing with `what` and what is shown
+    /// if that does not come in time.
+    fn until(&self, what: &str, met: impl FnMut() -> bool) {
+        wait(what, met, || self.settle(), || self.shown());
+    }
+
+    /// A key pressed alone, as a keyboard presses it ([`key`]).
+    fn key(&self, pressed: keyboard_types::Key) {
+        let modifiers = alone(&pressed);
+        self.key_with(pressed, modifiers);
+    }
+
+    /// A key pressed with `modifiers` held ([`key_with`]).
+    fn key_with(&self, key: keyboard_types::Key, modifiers: keyboard_types::Modifiers) {
+        press(self.app(), key, modifiers);
+        self.settle();
+    }
+
+    /// One character typed.
+    fn character(&self, character: &str) {
+        self.key(keyboard_types::Key::Character(character.into()));
+    }
+
+    /// Each character of `text` typed in turn.
+    fn type_text(&self, text: &str) {
+        for character in text.chars() {
+            self.character(&character.to_string());
+        }
+    }
+
+    /// The text of the element `node`.
+    fn text_of(&self, node: blitz_dom::NodeId) -> String {
+        let document = self.app().document();
+        let document = document.borrow();
+        let node = document.get_node(node).expect("the node is on the page");
+        node.text_content()
     }
 }

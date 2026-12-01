@@ -11,18 +11,17 @@
 //! The extension is the one cargo builds (`./scripts/extensions.sh
 //! build`).
 
+use horizon_ui::testing::Driven;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
 
 use horizon::workspace::{Opening, Shell, Spawn, css, view};
 use horizon_terminal_core::TerminalSize;
 use horizon_ui::App;
 use horizon_ui::blitz_dom::{NodeId, local_name};
 use horizon_ui::blitz_traits::events::{
-    BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, KeyState, MouseEventButton,
-    MouseEventButtons, PointerCoords, UiEvent,
+    BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, PointerCoords, UiEvent,
 };
 use keyboard_types::{Key, Modifiers, NamedKey};
 
@@ -82,21 +81,16 @@ fn open() -> Opened {
     opened
 }
 
-impl Opened {
-    fn until(&self, what: &str, met: impl Fn() -> bool) {
-        let started = Instant::now();
-        while !met() {
-            assert!(
-                started.elapsed() < Duration::from_secs(20),
-                "no {what} in:\n{}",
-                self.screen()
-            );
-            std::thread::sleep(Duration::from_millis(5));
-            self.app.run_effects();
-            self.app.resolve();
-        }
+impl horizon_ui::testing::Driven for Opened {
+    fn app(&self) -> &App {
+        &self.app
     }
 
+    fn shown(&self) -> String {
+        self.screen()
+    }
+}
+impl Opened {
     fn all(&self, class: &str) -> Vec<NodeId> {
         horizon_ui::testing::find(&self.app, self.root, class)
     }
@@ -119,25 +113,6 @@ impl Opened {
         let pane = (self.shell.model).with_untracked(|model| model.cursor_pane_id());
         (pane.and_then(|pane| self.shell.terminal(pane)))
             .map_or_else(String::new, |terminal| terminal.text())
-    }
-
-    fn key(&self, key: Key) {
-        let text = match &key {
-            Key::Character(text) => Some(text.as_str().into()),
-            _ => None,
-        };
-        self.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
-            text,
-            key,
-            code: keyboard_types::Code::Unidentified,
-            modifiers: Modifiers::default(),
-            location: keyboard_types::Location::Standard,
-            is_auto_repeating: false,
-            is_composing: false,
-            state: KeyState::Pressed,
-        }));
-        self.app.run_effects();
-        self.app.resolve();
     }
 
     /// Follows `uri` as a terminal pane does a link clicked in it.

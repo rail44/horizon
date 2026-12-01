@@ -20,7 +20,6 @@ use horizon_terminal_core::{
 };
 use horizon_theme_css::Theme;
 use horizon_ui::App;
-use horizon_ui::blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
 use horizon_workspace::store::WorkspaceStateStore;
 use horizon_workspace::{PaneId, SessionId};
 use keyboard_types::{Key, Modifiers, NamedKey};
@@ -92,44 +91,16 @@ impl Drop for Daemon {
     }
 }
 
-fn press(app: &App, key: Key, modifiers: Modifiers) {
-    let text = match &key {
-        Key::Character(text) if modifiers.is_empty() => Some(text.as_str().into()),
-        _ => None,
-    };
-    app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
-        key,
-        code: keyboard_types::Code::Unidentified,
-        modifiers,
-        location: keyboard_types::Location::Standard,
-        is_auto_repeating: false,
-        is_composing: false,
-        state: KeyState::Pressed,
-        text,
-    }));
-    app.resolve();
-}
-
 /// Types a command into whatever has the focus, and Enter.
 fn run(app: &App, command: &str) {
     for character in command.chars() {
-        press(
+        horizon_ui::testing::key_with(
             app,
             Key::Character(character.to_string()),
             Modifiers::default(),
         );
     }
-    press(app, Key::Named(NamedKey::Enter), Modifiers::default());
-}
-
-/// Lays out (which takes the sessions' frames in) until `met` holds.
-fn until(app: &App, what: &str, met: impl Fn() -> bool) {
-    let started = Instant::now();
-    while !met() {
-        assert!(started.elapsed() < Duration::from_secs(20), "no {what}");
-        std::thread::sleep(Duration::from_millis(5));
-        app.resolve();
-    }
+    horizon_ui::testing::key_with(app, Key::Named(NamedKey::Enter), Modifiers::default());
 }
 
 #[test]
@@ -150,7 +121,7 @@ fn a_session_of_a_real_terminald_runs_what_is_typed_into_the_view() {
     });
     let terminal = terminal.unwrap();
     let wait = |what: &str, met: &dyn Fn(&str) -> bool| {
-        until(&app, what, || met(&terminal.text()));
+        horizon_ui::testing::until(&app, what, || met(&terminal.text()));
     };
     wait("a prompt", &|text| text.trim_end().ends_with('$'));
 
@@ -214,19 +185,19 @@ fn the_workspace_comes_back_with_its_sessions_after_the_shell_is_closed() {
     let first = panes(&shell);
     assert_eq!(first.len(), 1);
     let text = |shell: &Shell, pane: PaneId| shell.terminal(pane).expect("a terminal").text();
-    until(&app, "a prompt", || {
+    horizon_ui::testing::until(&app, "a prompt", || {
         text(&shell, first[0].0).trim_end().ends_with('$')
     });
     run(&app, "echo first-$((3*3))");
-    until(&app, "the output", || {
+    horizon_ui::testing::until(&app, "the output", || {
         text(&shell, first[0].0).contains("first-9")
     });
-    press(&app, Key::Character("'".into()), Modifiers::CONTROL);
-    press(&app, Key::Character("s".into()), Modifiers::default());
+    horizon_ui::testing::key_with(&app, Key::Character("'".into()), Modifiers::CONTROL);
+    horizon_ui::testing::key_with(&app, Key::Character("s".into()), Modifiers::default());
     let kept = panes(&shell);
     assert_eq!(kept.len(), 2);
     assert!(state.is_file());
-    until(&app, "the second pane's prompt", || {
+    horizon_ui::testing::until(&app, "the second pane's prompt", || {
         text(&shell, kept[1].0).trim_end().ends_with('$')
     });
     // The shell closes; the daemon and the sessions go on.
@@ -238,15 +209,15 @@ fn the_workspace_comes_back_with_its_sessions_after_the_shell_is_closed() {
     let terminald = daemon.runtime();
     let (app, shell) = open(&daemon, &terminald, &state);
     assert_eq!(panes(&shell), kept);
-    until(&app, "what the session showed", || {
+    horizon_ui::testing::until(&app, "what the session showed", || {
         text(&shell, kept[0].0).contains("first-9")
     });
     // The pane that was active has the keys.
-    until(&app, "a prompt", || {
+    horizon_ui::testing::until(&app, "a prompt", || {
         text(&shell, kept[1].0).trim_end().ends_with('$')
     });
     run(&app, "echo second-$((4*4))");
-    until(&app, "the output", || {
+    horizon_ui::testing::until(&app, "the output", || {
         text(&shell, kept[1].0).contains("second-16")
     });
     assert!(!text(&shell, kept[0].0).contains("second-16"));
@@ -268,30 +239,30 @@ fn reloading_the_terminal_runtime_hands_its_terminals_over() {
     let (app, shell) = open(&daemon, &terminald, &state);
     let first = panes(&shell);
     let text = |pane: PaneId| shell.terminal(pane).expect("a terminal").text();
-    until(&app, "a prompt", || {
+    horizon_ui::testing::until(&app, "a prompt", || {
         text(first[0].0).trim_end().ends_with('$')
     });
     run(&app, "KEPT=kept-$((3*3)); echo before-$((2*2))");
-    until(&app, "the output", || text(first[0].0).contains("before-4"));
+    horizon_ui::testing::until(&app, "the output", || text(first[0].0).contains("before-4"));
 
     let before = terminald.handle();
     shell.execute(CommandId::ReloadTerminalRuntime);
     assert!(shell.reloading_a_runtime());
     // (Asked again while it goes on, nothing more happens.)
     shell.execute(CommandId::ReloadTerminalRuntime);
-    until(&app, "the reload done", || !shell.reloading_a_runtime());
+    horizon_ui::testing::until(&app, "the reload done", || !shell.reloading_a_runtime());
     assert!(!terminald.handle().same_runtime(&before));
     // The same pane on the same session, with what it showed, and the
     // same shell in it.
     assert_eq!(panes(&shell), first);
-    until(&app, "the pane drawn again", || {
+    horizon_ui::testing::until(&app, "the pane drawn again", || {
         shell.terminal(first[0].0).is_some()
     });
-    until(&app, "the screen from before", || {
+    horizon_ui::testing::until(&app, "the screen from before", || {
         text(first[0].0).contains("before-4")
     });
     run(&app, "echo after-$KEPT");
-    until(&app, "the output", || {
+    horizon_ui::testing::until(&app, "the output", || {
         text(first[0].0).contains("after-kept-9")
     });
 

@@ -7,6 +7,7 @@
 //! `cargo build -p horizon-markdown-plugin -p horizon-theme-settings-plugin
 //! --target wasm32-wasip2`.
 
+use horizon_ui::testing::Driven;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -103,6 +104,11 @@ struct Opened {
     shell: Shell,
 }
 
+impl horizon_ui::testing::Driven for Opened {
+    fn app(&self) -> &App {
+        &self.app
+    }
+}
 impl Opened {
     fn model<R>(&self, read: impl FnOnce(&Workspace) -> R) -> R {
         self.shell.model.with_untracked(read)
@@ -127,40 +133,8 @@ impl Opened {
         )
     }
 
-    fn until(&self, what: &str, met: impl Fn() -> bool) {
-        let started = Instant::now();
-        while !met() {
-            assert!(
-                started.elapsed() < Duration::from_secs(20),
-                "no {what} in:\n{}",
-                self.text()
-            );
-            std::thread::sleep(Duration::from_millis(5));
-            self.app.run_effects();
-            self.app.resolve();
-        }
-    }
-
     fn text(&self) -> String {
         horizon_ui::testing::text(&self.app)
-    }
-
-    fn key(&self, key: Key) {
-        let text = match &key {
-            Key::Character(text) => Some(text.as_str().into()),
-            _ => None,
-        };
-        self.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
-            text,
-            key,
-            code: keyboard_types::Code::Unidentified,
-            modifiers: Modifiers::default(),
-            location: keyboard_types::Location::Standard,
-            is_auto_repeating: false,
-            is_composing: false,
-            state: KeyState::Pressed,
-        }));
-        self.app.resolve();
     }
 
     /// Asks the shell as the command line does, and lets what that
@@ -228,12 +202,6 @@ impl Opened {
                 plugin.state.as_str().unwrap_or_default().to_string(),
             )
         })
-    }
-
-    fn type_text(&self, text: &str) {
-        for character in text.chars() {
-            self.key(Key::Character(character.to_string()));
-        }
     }
 }
 

@@ -134,9 +134,27 @@ things keep a change of them in one place:
 
 - they drive the shell through its commands and the document's own
   input events, not through the views' internals;
-- their harness lives once in `tests/support/`. Today each file has its
-  own: 14 copies of the `until` poll loop, 12 `struct Opened`, 4
-  `text_of`, 2 `Scratch`, 2 `Woken`.
+- what drives a page lives once, in `horizon_ui::testing` beside the
+  mouse it already held (owner decision 2026-12-02, rather than
+  `tests/support/`, so the components' and the extensions' tests can
+  use it too): a key pressed as a keyboard presses it (a character key
+  types its character, a capital and a sign a US keyboard shifts with
+  Shift), and a wait that settles the page until what is expected, or
+  fails after 20 s saying what is shown. A test's opened view
+  implements `Driven` (its `App`, and what it shows when that is not the
+  page's words) and has `until`, `key`, `key_with`, `character`,
+  `type_text` and `text_of`; what opening a view takes stays each
+  file's own `Opened` and `open`.
+
+Before (2026-12-02), 14 files had their own wait, 10 their own key, in
+11 and 8 ways: 10 s or 20 s, the effects run or not, the condition read
+before or after settling, a character key with its character or
+without. Moving them, a test of the control plane failed once every
+wait ran the page's effects: closing a pane with `x` did not close it.
+The workspace's tests run the effects only where they wait on a read
+(`until_read`, from e90fc48d), and so, for now, do the terminal's:
+`Driven::settle` lets a view resolve only. Why the effects keep that
+`x` from closing the pane was not found.
 
 ## 3. Replacing tests: cargo-mutants as the check
 
