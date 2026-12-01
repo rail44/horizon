@@ -33,7 +33,6 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::{Accessor, Keyed};
 use horizon_ui::{
     Callback, Component, El, dispatched, each_layout, el, prevent_default, relayout,
@@ -42,8 +41,8 @@ use horizon_ui::{
 use horizon_ui::{effect, memo, untrack};
 
 use horizon_components::{Button, Chip, Notice, NoticeTone, Press, Tone};
+use horizon_ui::keys::Key;
 use horizon_wiki::view_model::{PlacedThread, WikiPage};
-use keyboard_types::{Key, NamedKey};
 
 mod render;
 mod state;
@@ -518,60 +517,62 @@ fn build(given: Wiki) -> El {
         held.blocks.borrow_mut().retain(|index, _| *index < count);
     });
 
-    root.on("keydown", move |event| {
-        let DomEventData::KeyDown(key) = &event.data else {
-            return;
-        };
-        if key.key == Key::Named(NamedKey::Escape) && state.target.get_untracked().is_some() {
-            state.cancel();
-            stop_propagation();
-            return;
-        }
-        if key.modifiers.ctrl() || key.modifiers.alt() || key.modifiers.meta() {
-            return;
-        }
-        // A line is three of the body's lines; a page most of the box.
-        let scroll_by = move |lines: f64, pages: f64| {
+    // A line is three of the body's lines; a page most of the box.
+    let scroll_by = move |lines: f64, pages: f64| {
+        move || {
             dispatched(move |page| {
                 let height = page.size(scroll).map_or(0., |(_, height)| height);
                 scroll.scroll_by(0., lines * 26. * 3. + pages * height * 0.8);
             });
-        };
-        let character = match &key.key {
-            Key::Character(character) => character.as_str(),
-            _ => "",
-        };
-        match (&key.key, character) {
-            (_, "j") | (Key::Named(NamedKey::ArrowDown), _) => scroll_by(1., 0.),
-            (_, "k") | (Key::Named(NamedKey::ArrowUp), _) => scroll_by(-1., 0.),
-            (_, " ") | (Key::Named(NamedKey::PageDown), _) => scroll_by(0., 1.),
-            (Key::Named(NamedKey::PageUp), _) => scroll_by(0., -1.),
-            (_, "h") | (Key::Named(NamedKey::Backspace | NamedKey::ArrowLeft), _) => state.back(),
-            (_, "c") => state.comment_on_selection(),
-            // The next thread, or the one before, around the page's.
-            (_, "n" | "p") => {
-                let roots: Vec<String> = state.page.get_untracked().map_or_else(Vec::new, |page| {
-                    (page.threads.iter())
-                        .map(|placed| placed.thread.root.id.clone())
-                        .collect()
-                });
-                if roots.is_empty() {
-                    return;
-                }
-                let at = (state.focused.get_untracked())
-                    .and_then(|root| roots.iter().position(|known| *known == root));
-                let next = match (at, character) {
-                    (None, "n") => 0,
-                    (None, _) => roots.len() - 1,
-                    (Some(index), "n") => (index + 1) % roots.len(),
-                    (Some(index), _) => (index + roots.len() - 1) % roots.len(),
-                };
-                state.focus_thread(roots[next].clone());
-            }
-            _ => return,
         }
-        prevent_default();
-    })
+    };
+    // The next thread, or the one before, around the page's.
+    let step = move |forward: bool| {
+        move || {
+            let roots: Vec<String> = state.page.get_untracked().map_or_else(Vec::new, |page| {
+                (page.threads.iter())
+                    .map(|placed| placed.thread.root.id.clone())
+                    .collect()
+            });
+            if roots.is_empty() {
+                return;
+            }
+            let at = (state.focused.get_untracked())
+                .and_then(|root| roots.iter().position(|known| *known == root));
+            let next = match (at, forward) {
+                (None, true) => 0,
+                (None, false) => roots.len() - 1,
+                (Some(index), true) => (index + 1) % roots.len(),
+                (Some(index), false) => (index + roots.len() - 1) % roots.len(),
+            };
+            state.focus_thread(roots[next].clone());
+        }
+    };
+    root.keys(vec![
+        Key::when("esc", "cancel", move || {
+            state.target.get_untracked().is_some() && {
+                state.cancel();
+                true
+            }
+        }),
+        Key::new("c", "comment", move || state.comment_on_selection()),
+        Key::group("n/p", "next thread")
+            .bind("n", step(true))
+            .bind("p", step(false)),
+        Key::group("j/k", "scroll")
+            .bind("j", scroll_by(1., 0.))
+            .bind("k", scroll_by(-1., 0.))
+            .bind("down", scroll_by(1., 0.))
+            .bind("up", scroll_by(-1., 0.)),
+        Key::group("space", "a page")
+            .bind("space", scroll_by(0., 1.))
+            .bind("pagedown", scroll_by(0., 1.))
+            .bind("pageup", scroll_by(0., -1.)),
+        Key::group("h", "back")
+            .bind("h", move || state.back())
+            .bind("backspace", move || state.back())
+            .bind("left", move || state.back()),
+    ])
     // The dialog, built again when what it shows is other.
     .children(
         Accessor::from(move || {

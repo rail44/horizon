@@ -2012,11 +2012,11 @@ fn a_tab_with_a_tasks_thread_open_is_left_and_come_back_to() {
     opened.character(":");
     opened.commit("open board");
     opened.named(NamedKey::Enter);
-    opened.until("the tasks", || {
+    opened.until_read("the tasks", || {
         horizon_ui::testing::text(&opened.app).contains("second")
     });
     opened.named(NamedKey::Enter);
-    opened.until("the task", || opened.all("actions").len() == 1);
+    opened.until_read("the task", || opened.all("actions").len() == 1);
 
     // Away from it: the thread, off the page in a split whose boxes are
     // gone, goes on being laid out after.

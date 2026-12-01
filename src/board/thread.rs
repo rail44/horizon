@@ -12,17 +12,15 @@ use crate::board::model::{
     task_session_id, unread_count, voice,
 };
 use horizon_board::{Comment, Item, read_position_advances};
-use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::{Accessor, Keyed, memo, untrack};
 use horizon_ui::{
-    Callback, Component, El, OneOf, dispatched, each_layout, el, prevent_default, relayout,
-    stop_propagation,
+    Callback, Component, El, OneOf, dispatched, each_layout, el, relayout, stop_propagation,
 };
 use horizon_ui::{Resource, Setter, Stored, effect, on_cleanup, signal};
 use horizon_workspace::SessionId;
 
 use super::activity::task_session_state;
-use keyboard_types::{Key, NamedKey};
+use horizon_ui::keys::Key;
 
 use super::{Activity, Job, Sessions, Source, activity_chip, follow, run, tone, write_refusal};
 use crate::background::Background;
@@ -811,23 +809,16 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
             built
         }));
     let status_field = el("div").class(styles::STATUS).child(Field {
-        input: status.on("keydown", move |event| {
-            let DomEventData::KeyDown(key) = &event.data else {
-                return;
-            };
-            match &key.key {
-                Key::Named(NamedKey::Enter) => {
-                    on_command.run(ThreadCommand::SaveStatus);
-                    prevent_default();
-                }
-                Key::Named(NamedKey::Escape) => {
-                    on_command.run(ThreadCommand::LeaveComposer);
-                }
-                _ => {}
-            }
-            // The field's keys are its own.
-            stop_propagation();
-        }),
+        // The field's keys are its own.
+        input: status.keys_alone(vec![
+            Key::new("enter", "save", move || {
+                on_command.run(ThreadCommand::SaveStatus)
+            }),
+            Key::when("esc", "leave", move || {
+                on_command.run(ThreadCommand::LeaveComposer);
+                false
+            }),
+        ]),
         prompt: Some(Prompt {
             text: chrome::CHANGE_STATUS.into(),
             shown: Accessor::from(move || state.status_typed.with(String::is_empty)),
@@ -934,25 +925,17 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
                         }
                     });
                 })
-                .on("keydown", move |event| {
-                    let DomEventData::KeyDown(key) = &event.data else {
-                        return;
-                    };
-                    match &key.key {
-                        Key::Named(NamedKey::Enter)
-                            if !key.modifiers.shift() && !key.is_composing =>
-                        {
-                            on_command.run(ThreadCommand::PostMessage);
-                            set_rows.set(COMPOSER_MIN_ROWS);
-                            prevent_default();
-                        }
-                        Key::Named(NamedKey::Escape) => {
-                            on_command.run(ThreadCommand::LeaveComposer);
-                        }
-                        _ => {}
-                    }
-                    stop_propagation();
-                }),
+                // The field's keys are its own; Shift+Enter is a line.
+                .keys_alone(vec![
+                    Key::new("enter", "send", move || {
+                        on_command.run(ThreadCommand::PostMessage);
+                        set_rows.set(COMPOSER_MIN_ROWS);
+                    }),
+                    Key::when("esc", "leave", move || {
+                        on_command.run(ThreadCommand::LeaveComposer);
+                        false
+                    }),
+                ]),
             prompt: Some(Prompt {
                 text: chrome::WRITE_REPLY.into(),
                 shown: Accessor::from(move || state.typed.with(String::is_empty)),

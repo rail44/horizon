@@ -11,9 +11,9 @@ use std::rc::Rc;
 use horizon_components::{Field, LIST_ROW, Prompt, ROW_SELECTED};
 use horizon_session_model::agent_model::{Choice, EffortSelection, ModelChoices};
 use horizon_ui::blitz_traits::events::DomEventData;
+use horizon_ui::el;
+use horizon_ui::keys::Key;
 use horizon_ui::signal;
-use horizon_ui::{el, prevent_default, stop_propagation};
-use keyboard_types::{Key, NamedKey};
 
 use crate::shown::SHOWING;
 
@@ -239,33 +239,26 @@ pub fn open(at_effort: bool) {
                     set_chosen.set(0);
                 }
             })
-            .on("keydown", move |event| {
-                let DomEventData::KeyDown(key) = &event.data else {
-                    return;
-                };
-                let count = listed().len();
-                match &key.key {
-                    Key::Named(NamedKey::ArrowDown) => {
+            .keys(vec![
+                Key::group("↑/↓", "move")
+                    .bind("down", move || {
+                        let count = listed().len();
                         set_chosen.set((chosen.get_untracked() + 1).min(count.saturating_sub(1)));
+                    })
+                    .bind("up", move || {
+                        set_chosen.set(chosen.get_untracked().saturating_sub(1))
+                    }),
+                Key::new("enter", "pick", move || pick(chosen.get_untracked())),
+                Key::new("esc", "back", move || {
+                    if stage.get_untracked() == Stage::Providers {
+                        close.close();
+                    } else {
+                        set_stage.set(Stage::Providers);
+                        set_query.set(String::new());
+                        set_chosen.set(0);
                     }
-                    Key::Named(NamedKey::ArrowUp) => {
-                        set_chosen.set(chosen.get_untracked().saturating_sub(1));
-                    }
-                    Key::Named(NamedKey::Enter) => pick(chosen.get_untracked()),
-                    Key::Named(NamedKey::Escape) => {
-                        if stage.get_untracked() == Stage::Providers {
-                            close.close();
-                        } else {
-                            set_stage.set(Stage::Providers);
-                            set_query.set(String::new());
-                            set_chosen.set(0);
-                        }
-                    }
-                    _ => return,
-                }
-                prevent_default();
-                stop_propagation();
-            })
+                }),
+            ])
             .focus();
         root
     });

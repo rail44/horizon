@@ -15,11 +15,9 @@ use crate::board::model::{
 };
 use horizon_board::{Item, Position};
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::{
-    Callback, Component, El, OneOf, dispatched, el, prevent_default, stop_propagation,
-};
+use horizon_ui::keys::Key;
+use horizon_ui::{Callback, Component, El, OneOf, dispatched, el, stop_propagation};
 use horizon_ui::{Resource, Setter, Stored, effect, memo, signal, untrack};
-use keyboard_types::{Key, NamedKey};
 
 use super::activity::task_session_state;
 use super::follow;
@@ -731,22 +729,13 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
                 input: field
                     // The field's keys are its own: Enter adds the task,
                     // Escape goes back to the rows.
-                    .on("keydown", move |event| {
-                        let DomEventData::KeyDown(key) = &event.data else {
-                            return;
-                        };
-                        match &key.key {
-                            Key::Named(NamedKey::Enter) => {
-                                on_command.run(ListCommand::AddTask);
-                                prevent_default();
-                            }
-                            Key::Named(NamedKey::Escape) => {
-                                root.focus();
-                            }
-                            _ => {}
-                        }
-                        stop_propagation();
-                    }),
+                    .keys_alone(vec![
+                        Key::new("enter", "add", move || on_command.run(ListCommand::AddTask)),
+                        Key::when("esc", "leave", move || {
+                            root.focus();
+                            false
+                        }),
+                    ]),
                 prompt: Some(Prompt {
                     text: chrome::ADD_TASK.into(),
                     shown: Accessor::from(move || state.typed.with(String::is_empty)),

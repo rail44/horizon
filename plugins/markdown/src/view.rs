@@ -12,14 +12,13 @@
 use std::path::PathBuf;
 
 use horizon_ui::Accessor;
-use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::{Callback, Component, El, Resource, dispatched, el};
 use horizon_ui::{Setter, effect, memo, signal, untrack};
 
 use horizon_components::markdown::{Headings, render};
 use horizon_components::{Chip, Notice, NoticeTone, Tone};
 use horizon_markdown::{LinkTarget, parse, resolve_link};
-use keyboard_types::{Key, NamedKey};
+use horizon_ui::keys::Key;
 
 const BACK: &str = "Back";
 const NO_DOCUMENT: &str = "No document";
@@ -243,33 +242,30 @@ fn build(
     });
 
     let root = el("div").class(styles::MARKDOWN).attr("tabindex", "0");
-    root.on("keydown", move |event| {
-        let DomEventData::KeyDown(key) = &event.data else {
-            return;
-        };
-        if key.modifiers.ctrl() || key.modifiers.alt() || key.modifiers.meta() {
-            return;
-        }
-        // A line is three of the body's lines; a page most of the box.
-        let scroll_by = move |lines: f64, pages: f64| {
+    // A line is three of the body's lines; a page most of the box.
+    let scroll_by = move |lines: f64, pages: f64| {
+        move || {
             dispatched(move |page| {
                 let height = page.size(scroll).map_or(0., |(_, height)| height);
                 scroll.scroll_by(0., lines * 26. * 3. + pages * height * 0.8);
             });
-        };
-        match &key.key {
-            Key::Character(character) if character == "j" => scroll_by(1., 0.),
-            Key::Character(character) if character == "k" => scroll_by(-1., 0.),
-            Key::Character(character) if character == " " => scroll_by(0., 1.),
-            Key::Character(character) if character == "h" => back(),
-            Key::Named(NamedKey::ArrowDown) => scroll_by(1., 0.),
-            Key::Named(NamedKey::ArrowUp) => scroll_by(-1., 0.),
-            Key::Named(NamedKey::PageDown) => scroll_by(0., 1.),
-            Key::Named(NamedKey::PageUp) => scroll_by(0., -1.),
-            Key::Named(NamedKey::Backspace | NamedKey::ArrowLeft) => back(),
-            _ => {}
         }
-    })
+    };
+    root.keys(vec![
+        Key::group("j/k", "scroll")
+            .bind("j", scroll_by(1., 0.))
+            .bind("k", scroll_by(-1., 0.))
+            .bind("down", scroll_by(1., 0.))
+            .bind("up", scroll_by(-1., 0.)),
+        Key::group("space", "a page")
+            .bind("space", scroll_by(0., 1.))
+            .bind("pagedown", scroll_by(0., 1.))
+            .bind("pageup", scroll_by(0., -1.)),
+        Key::group("h", "back")
+            .bind("h", back)
+            .bind("backspace", back)
+            .bind("left", back),
+    ])
     .child(header)
     .when(
         move || state.notice.get().is_some(),

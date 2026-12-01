@@ -1,14 +1,13 @@
 //! A comment thread as the wiki view draws it: its card, closed or open,
 //! the field for a comment, and the dialog a thread is read in.
 
-use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::{El, el, prevent_default, stop_propagation};
+use horizon_ui::{El, el, stop_propagation};
 
 use horizon_components::{Chip, Tone};
+use horizon_ui::keys::Key;
 use horizon_wiki::anchor::Anchor;
 use horizon_wiki::annotation::{AgentType, Annotation};
 use horizon_wiki::view_model::PlacedThread;
-use keyboard_types::{Key, NamedKey};
 
 use super::state::{State, Target};
 use super::{COMMENT_ON, one_line, styles};
@@ -21,22 +20,15 @@ const CLOSE: &str = "Close";
 /// The field for a comment, with what was typed so far in it.
 pub(super) fn composer(state: State) -> El {
     let field = el("textarea").attr("rows", "2");
+    // The field's keys are its own; Shift+Enter is a line.
     field
-        .on("keydown", move |event| {
-            let DomEventData::KeyDown(key) = &event.data else {
-                return;
-            };
-            match &key.key {
-                Key::Named(NamedKey::Enter) if !key.modifiers.shift() && !key.is_composing => {
-                    state.send();
-                    prevent_default();
-                }
-                Key::Named(NamedKey::Escape) => state.cancel(),
-                _ => {}
-            }
-            // The field's keys are its own.
-            stop_propagation();
-        })
+        .keys_alone(vec![
+            Key::new("enter", "send", move || state.send()),
+            Key::when("esc", "cancel", move || {
+                state.cancel();
+                false
+            }),
+        ])
         .focus();
     el("div")
         .class(styles::COMPOSER)

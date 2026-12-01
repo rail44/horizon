@@ -7,10 +7,9 @@
 
 use std::rc::Rc;
 
-use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::effect;
-use horizon_ui::{Component, El, el, prevent_default, stop_propagation};
-use keyboard_types::{Key, NamedKey};
+use horizon_ui::keys::Key;
+use horizon_ui::{Component, El, el, stop_propagation};
 
 use super::{Modal, Over, Shell, styles};
 use crate::plugin_host::ModalAsks;
@@ -24,19 +23,9 @@ pub(super) fn view(shell: Shell, inside: impl Component) -> El {
         .class(styles::SHEET)
         // (Every key is the sheet's: the status bar says none of what is
         // under it.)
-        .attr(horizon_ui::keys::ALONE, "")
+        .keys_alone(vec![Key::new("esc", "close", close)])
         // A press in the sheet is not one outside it.
         .on("pointerdown", |_| stop_propagation())
-        .on("keydown", move |event| {
-            let DomEventData::KeyDown(key) = &event.data else {
-                return;
-            };
-            if key.key == Key::Named(NamedKey::Escape) {
-                close();
-                prevent_default();
-                stop_propagation();
-            }
-        })
         .child(inside);
     el("div")
         .class(styles::SCRIM)

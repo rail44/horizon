@@ -29,7 +29,6 @@ use horizon_ui::guest::{self, Close, CursorTarget, modal, watch_sessions, watch_
 use horizon_ui::keys::Key;
 use horizon_ui::{Accessor, Setter, effect, memo, on_cleanup, signal};
 use horizon_ui::{Callback, Class, Component, El, el, prevent_default, stop_propagation};
-use keyboard_types::NamedKey;
 
 use crate::list::{self, Group, Row};
 
@@ -751,22 +750,19 @@ fn list(shown: Shown) -> El {
     ] {
         keys.push(Key::group(spelled, label).bind(chord, move || run.run(act)));
     }
-    // (Over the workspace, Escape is the sheet's, which leaves the list.)
-    if !takes_back {
-        keys.push(Key::when("esc", "close", || false));
-    }
-    root.keys(keys).on("keydown", move |event| {
-        let DomEventData::KeyDown(key) = &event.data else {
-            return;
-        };
-        state.set_now.set(now_ms());
-        // (A search that stands is taken back.)
-        let escape = key.key == keyboard_types::Key::Named(NamedKey::Escape);
-        if escape && takes_back && !state.query.get_untracked().is_empty() {
-            state.set_query.set(String::new());
-            prevent_default();
-            stop_propagation();
-        }
+    // A search that stands is taken back. (Over the workspace, Escape is
+    // the sheet's, which leaves the list.)
+    keys.push(match takes_back {
+        true => Key::when("esc", "clear the search", move || {
+            !state.query.get_untracked().is_empty() && {
+                state.set_query.set(String::new());
+                true
+            }
+        }),
+        false => Key::when("esc", "close", || false),
     });
+    // Any key reads the clock again, for what is said of when.
+    root.keys(keys)
+        .on("keydown", move |_| state.set_now.set(now_ms()));
     root.focus()
 }

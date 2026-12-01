@@ -166,8 +166,10 @@ impl El {
     }
 
     /// [`El::keys`] for an element that takes every key while the focus is
-    /// in it, as a dialog does: what is behind it hears none, and the bar
-    /// says none of what is behind it takes.
+    /// in it, as a dialog does, or a field whose keys are its own: what is
+    /// behind it hears none, and the bar says none of what is behind it
+    /// takes. A key it does not take does what it would (a character
+    /// typed into a field).
     pub fn keys_alone(self, keys: Vec<Key>) -> Self {
         self.attr(ALONE, "").keys_with(keys, true)
     }
@@ -194,8 +196,10 @@ impl El {
                     .filter(|(chord, _)| chord.matches(pressed))
                     .find(|(chord, _)| !(chord.typed() && crate::is_text_field(event.target)));
                 let taken = found.is_some_and(|(_, run)| run());
-                if taken || alone {
+                if taken {
                     prevent_default();
+                }
+                if taken || alone {
                     stop_propagation();
                 }
             })

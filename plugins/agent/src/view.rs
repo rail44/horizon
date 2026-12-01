@@ -21,7 +21,8 @@ use horizon_components::{
     self as components, Button, ButtonKind, ButtonSize, Chip, Field, Notice as NoticeView,
     NoticeTone, Prompt,
 };
-use keyboard_types::{Key, NamedKey};
+use horizon_ui::keys::Key;
+use keyboard_types::Key as Pressed;
 
 use horizon_session_model::agent_display::chrome;
 use horizon_session_model::agent_display::{
@@ -343,30 +344,20 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
                 }
             });
         })
-        .on("keydown", move |event| {
-            let DomEventData::KeyDown(key) = &event.data else {
-                return;
-            };
-            if key.is_composing {
-                return;
-            }
-            match &key.key {
-                Key::Named(NamedKey::Enter) if !key.modifiers.shift() => {
-                    prevent_default();
-                    state.submit();
-                    set_rows.set(1);
+        .keys(vec![
+            // (Shift+Enter is a line.)
+            Key::new("enter", "send", move || {
+                state.submit();
+                set_rows.set(1);
+            }),
+            // Waiting on an approval with nothing typed, Escape denies it;
+            // otherwise it leaves the field for the view.
+            Key::new("esc", "deny or leave", move || {
+                if !state.deny_pending() {
+                    root.focus();
                 }
-                // Waiting on an approval with nothing typed, Escape denies
-                // it; otherwise it leaves the field for the view.
-                Key::Named(NamedKey::Escape) => {
-                    if !state.deny_pending() {
-                        root.focus();
-                    }
-                    stop_propagation();
-                }
-                _ => {}
-            }
-        });
+            }),
+        ]);
 
     let composer = el("div").class(styles::COMPOSER).child(
         el("div")
@@ -396,28 +387,24 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
     );
 
     root.class(styles::AGENT)
+        .keys(vec![
+            Key::new("enter", "write", move || _ = state.field.focus()),
+            Key::when("esc", "deny", move || state.deny_pending()).hidden(),
+        ])
+        // Any character key moves into the field, for the typing that
+        // follows.
         .on("keydown", move |event| {
             let DomEventData::KeyDown(key) = &event.data else {
                 return;
             };
-            // The view's own keys, not the field's on their way out.
-            if event.target != root.0 || key.is_composing {
-                return;
-            }
             let chord = key.modifiers.ctrl() || key.modifiers.alt() || key.modifiers.meta();
-            match &key.key {
-                Key::Named(NamedKey::Enter) if key.modifiers.is_empty() => {
-                    prevent_default();
-                    state.field.focus();
-                }
-                Key::Named(NamedKey::Escape) if state.deny_pending() => stop_propagation(),
-                // A character key moves into the field, for the typing
-                // that follows.
-                Key::Character(_) if !chord => {
-                    prevent_default();
-                    state.field.focus();
-                }
-                _ => {}
+            if event.target == root.0
+                && !key.is_composing
+                && !chord
+                && matches!(key.key, Pressed::Character(_))
+            {
+                prevent_default();
+                state.field.focus();
             }
         })
         .child(state.column)
