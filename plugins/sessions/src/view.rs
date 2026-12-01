@@ -462,6 +462,13 @@ fn list(shown: Shown) -> El {
     // place. Rows that change while the list does not have the keys are
     // the workspace's to choose among, where it is on one of them (a
     // session the workspace is on may be told of after it).
+    //
+    // Where the workspace is, and whether the list has the keys, are read
+    // as they are when the rows change, not followed: the host's
+    // workspace is asked as the memo is worked out, since what it tells a
+    // plugin (`watch_workspace`) comes later than it is so, and a signal
+    // kept from that would be behind it. Where only the workspace moves,
+    // the watch moves the choice (`follow`).
     let choice = memo(move |before: Option<&(Option<String>, Vec<String>)>| {
         let rows: Vec<String> =
             order.with(|order| order.iter().map(|row| row.session.id.clone()).collect());
