@@ -1035,10 +1035,10 @@ fn an_extension_puts_a_view_over_the_workspace_and_hears_it_taken_away() {
     );
 }
 
-/// A function an extension runs apart from its view goes on in an
-/// instance of its own until it is done, and that instance goes then.
+/// A job an extension starts goes on after the view that started it is
+/// gone, and holds the extension's instance until it is done.
 #[test]
-fn an_extensions_call_runs_apart_from_its_view_until_it_is_done() {
+fn an_extensions_job_runs_apart_from_its_view_until_it_is_done() {
     let opened = open_with(Opening {
         extensions: vec![fixture()],
         ..Opening::default()
@@ -1046,23 +1046,28 @@ fn an_extensions_call_runs_apart_from_its_view_until_it_is_done() {
     let answer = opened.ask(
         "new",
         serde_json::json!({
-            "plugin": "fixture", "arguments": ["calls"], "directory": "/", "activate": true,
+            "plugin": "fixture", "arguments": ["job"], "directory": "/", "activate": true,
         }),
     );
     std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
-    opened.until("the pane's view", || opened.text().contains("called"));
-    opened.until("the call's instance", || opened.shell.called() == 1);
+    opened.until("the pane's view", || opened.text().contains("job started"));
+
+    // The pane goes, and the keys to the terminal's session: the job waits
+    // for another, and holds the instance.
+    opened.shell.execute(CommandId::CloseActivePane);
+    opened.until("the pane gone", || !opened.text().contains("job started"));
     opened.app.run_effects();
     opened.app.resolve();
-    assert_eq!(opened.shell.called(), 1, "it waits for the focus to change");
+    assert!(opened.shell.running("fixture"), "the job holds it");
 
-    // The focus moves to a new terminal: the call is done, and let go of.
+    // The keys go to a new terminal: the job is done, and the instance let
+    // go of.
     let answer = opened.ask(
         "new",
         serde_json::json!({ "plugin": "terminal", "directory": "/", "activate": true }),
     );
     std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
-    opened.until("let go of", || opened.shell.called() == 0);
+    opened.until("let go of", || !opened.shell.running("fixture"));
 }
 
 #[test]
@@ -1200,31 +1205,6 @@ fn an_interface_one_extension_provides_is_used_by_another_while_it_keeps_it() {
     opened.until("the provider", || opened.shell.providing() == 1);
     opened.shell.execute(CommandId::CloseActiveTab);
     opened.until("the provider let go of", || opened.shell.providing() == 0);
-}
-
-/// A function an extension runs apart from its view goes on once the
-/// pane that ran it is gone.
-#[test]
-fn an_extensions_call_outlives_the_pane_that_made_it() {
-    let opened = open_with(Opening {
-        extensions: vec![fixture()],
-        ..Opening::default()
-    });
-    let answer = opened.ask(
-        "new",
-        serde_json::json!({
-            "plugin": "fixture", "arguments": ["calls"], "directory": "/", "activate": true,
-        }),
-    );
-    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
-    opened.until("the call's instance", || opened.shell.called() == 1);
-    opened.app.run_effects();
-    opened.app.resolve();
-
-    // The pane goes: the keys go to the terminal, which is what the call
-    // waits for, and it is done.
-    opened.shell.execute(CommandId::CloseActiveTab);
-    opened.until("let go of", || opened.shell.called() == 0);
 }
 
 /// The agent's program, which the shell starts for an extension: what is

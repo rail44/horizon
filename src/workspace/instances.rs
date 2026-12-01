@@ -15,7 +15,7 @@ use horizon_ui::Owner;
 
 use super::Shell;
 use crate::extension::{Extension, Running};
-use crate::plugin_host::{Asks, Failure};
+use crate::plugin_host::{Asks, Failure, JobAsks};
 
 /// Told the state each of an instance's views says, by the view's root.
 type States = Rc<RefCell<HashMap<u64, Rc<dyn Fn(String)>>>>;
@@ -95,12 +95,17 @@ impl Shell {
                 instance
             }
         };
+        Ok(self.held(extension.name, instance))
+    }
+
+    /// A hold on `instance`, of the extension `name`.
+    fn held(&self, name: &'static str, instance: Rc<Instance>) -> Hold {
         instance.holds.set(instance.holds.get() + 1);
-        Ok(Hold {
+        Hold {
             shell: *self,
-            name: extension.name,
+            name,
             instance,
-        })
+        }
     }
 
     /// The state of a new pane of `extension`, made in its instance on
@@ -142,6 +147,13 @@ impl Shell {
     fn instantiate(&self, extension: &Arc<Extension>) -> Result<Rc<Instance>, String> {
         let kept = self.kept();
         let states: States = Rc::default();
+        // What holds it while its jobs run, by their numbers; the instance
+        // they hold, once it is made.
+        let (shell, name) = (*self, extension.name);
+        let this: Rc<std::cell::OnceCell<std::rc::Weak<Instance>>> = Rc::default();
+        let jobs: Rc<RefCell<HashMap<u64, Hold>>> = Rc::default();
+        let ending = jobs.clone();
+        let made = this.clone();
         let told = states.clone();
         let asks = Asks {
             open_url: Some(kept.open_url.clone()),
@@ -155,7 +167,21 @@ impl Shell {
             sessions: Some(self.session_asks()),
             modal: Some(self.modal_asks(Some(extension.clone()))),
             workspace: Some(self.workspace_asks()),
-            calls: self.call_asks(extension),
+            jobs: Some(JobAsks {
+                began: Rc::new(move |id| {
+                    let instance = this.get().and_then(std::rc::Weak::upgrade);
+                    if let Some(instance) = instance {
+                        let held = shell.held(name, instance);
+                        jobs.borrow_mut().insert(id, held);
+                    }
+                }),
+                ended: Rc::new(move |id| {
+                    // (Taken out before it is let go of: its instance may go
+                    // with it.)
+                    let held = ending.borrow_mut().remove(&id);
+                    drop(held);
+                }),
+            }),
             provided: Some(self.provided_asks()),
             agent_program: kept.agent_program.clone(),
         };
@@ -171,12 +197,14 @@ impl Shell {
             }
         };
         owner.with(|| running.follow());
-        Ok(Rc::new(Instance {
+        let instance = Rc::new(Instance {
             running,
             failed,
             owner,
             holds: Cell::new(0),
             states,
-        }))
+        });
+        let _ = made.set(Rc::downgrade(&instance));
+        Ok(instance)
     }
 }

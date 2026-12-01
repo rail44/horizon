@@ -21,18 +21,6 @@ mod view;
     uses = ["horizon-ext:agent/sessions"]
 )]
 mod wiki {
-    /// Answers what the owner has asked in a thread (`crate::answer`).
-    #[call]
-    pub async fn answer_thread(store: String, page: String, root: String) {
-        crate::answer::answer_thread(store, page, root).await;
-    }
-
-    /// Answers what is left unanswered on a page (`crate::answer`).
-    #[call]
-    pub async fn settle_threads(store: String, page: String) {
-        crate::answer::settle_threads(store, page).await;
-    }
-
     /// A pane's view of a page of the wiki, which a link followed moves.
     #[view(pane)]
     pub mod page {

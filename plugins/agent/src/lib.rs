@@ -194,52 +194,49 @@ mod agent {
     }
 
     // What the control plane asks of a session (`horizon approve` and the
-    // rest, board #114): each a command that runs the call that carries
-    // it out, as a command's instance comes and goes at once.
-    use horizon_ui::guest::wave_string as wave;
-
-    fn carried_out(call: &str, args: &[String]) {
-        if let Err(error) = horizon_ui::guest::call(call, args) {
-            let _ = error;
-        }
-    }
-
-    fn wave_option(text: &Option<String>) -> String {
-        match text {
-            Some(text) => format!("some({})", wave(text)),
-            None => "none".to_string(),
-        }
-    }
+    // rest, board #114): each a command that starts the job that carries
+    // it out, which goes on after the command has returned.
+    use horizon_ui::guest::job;
 
     #[command(title = "Approve", description = "Allow what a session waits to do.")]
     pub fn approve(session: String, tool_call: String) {
-        carried_out("approve-call", &[wave(&session), wave(&tool_call)]);
+        job(async move {
+            if let Ok(session) = held::resume(session).await {
+                session.approve(&tool_call);
+            }
+        });
     }
 
     #[command(title = "Deny", description = "Refuse what a session waits to do.")]
     pub fn deny(session: String, tool_call: String, reason: Option<String>) {
-        carried_out(
-            "deny-call",
-            &[wave(&session), wave(&tool_call), wave_option(&reason)],
-        );
+        job(async move {
+            if let Ok(session) = held::resume(session).await {
+                session.deny(&tool_call, reason.as_deref());
+            }
+        });
     }
 
     #[command(title = "Stop a Turn", description = "Stop what a session is doing.")]
     pub fn cancel_turn(session: String) {
-        carried_out("cancel-turn-call", &[wave(&session)]);
+        job(async move {
+            if let Ok(session) = held::resume(session).await {
+                session.cancel();
+            }
+        });
     }
 
     #[command(title = "Send", description = "Send a session a prompt.")]
     pub fn send(session: String, text: String) {
-        carried_out("send-call", &[wave(&session), wave(&text)]);
+        job(async move {
+            if let Ok(session) = held::resume(session).await {
+                session.prompt(&text);
+            }
+        });
     }
 
     #[command(title = "Set the Model", description = "Switch a session's model.")]
     pub fn set_model(session: String, provider: String, model: String) {
-        carried_out(
-            "set-model-call",
-            &[wave(&session), wave(&provider), wave(&model)],
-        );
+        job(set_model_of(session, provider, model));
     }
 
     #[command(
@@ -247,7 +244,7 @@ mod agent {
         description = "Switch a session's reasoning effort."
     )]
     pub fn set_effort(session: String, level: String) {
-        carried_out("set-effort-call", &[wave(&session), wave(&level)]);
+        job(set_effort_of(session, level));
     }
 
     use self::horizon_ext::agent::sessions as held;
@@ -271,36 +268,7 @@ mod agent {
         Some((session, model))
     }
 
-    #[call]
-    pub async fn approve_call(session: String, tool_call: String) {
-        if let Ok(session) = held::resume(session).await {
-            session.approve(&tool_call);
-        }
-    }
-
-    #[call]
-    pub async fn deny_call(session: String, tool_call: String, reason: Option<String>) {
-        if let Ok(session) = held::resume(session).await {
-            session.deny(&tool_call, reason.as_deref());
-        }
-    }
-
-    #[call]
-    pub async fn cancel_turn_call(session: String) {
-        if let Ok(session) = held::resume(session).await {
-            session.cancel();
-        }
-    }
-
-    #[call]
-    pub async fn send_call(session: String, text: String) {
-        if let Ok(session) = held::resume(session).await {
-            session.prompt(&text);
-        }
-    }
-
-    #[call]
-    pub async fn set_model_call(session: String, provider: String, model: String) {
+    async fn set_model_of(session: String, provider: String, model: String) {
         let Some((session, folded)) = folded(session).await else {
             return;
         };
@@ -316,8 +284,7 @@ mod agent {
         }
     }
 
-    #[call]
-    pub async fn set_effort_call(session: String, level: String) {
+    async fn set_effort_of(session: String, level: String) {
         let Some((session, folded)) = folded(session).await else {
             return;
         };

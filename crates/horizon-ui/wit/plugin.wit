@@ -510,16 +510,14 @@ interface hosted-sessions {
     resume: async func(id: string) -> result<session, string>;
 }
 
-/// Running the plugin's own functions apart from the view.
-interface calls {
-    /// Runs `name`, a function of the interface `calls` the plugin
-    /// exports, given `args` (each parameter as WAVE text), in an
-    /// instance of its own that stops when the function says it is done
-    /// (`done`). It comes back at once. A failure of the function is
-    /// said as the plugin's.
-    call: func(name: string, args: list<string>) -> result<_, string>;
-    /// From an instance `call` made: what it ran is done.
-    done: func();
+/// What a plugin runs apart from its views: a job it starts itself,
+/// which goes on after the view that started it is gone.
+interface jobs {
+    /// Held while one of the plugin's jobs runs: the host keeps the
+    /// plugin's instance for as long as any is.
+    resource job {
+        constructor();
+    }
 }
 
 /// What a plugin imports: a plugin's world includes it, and declares
@@ -535,7 +533,7 @@ world imports {
     import modal;
     import workspace;
     import keys;
-    import calls;
+    import jobs;
     import agent-program;
 }
 

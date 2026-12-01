@@ -78,6 +78,7 @@ wasmtime::component::bindgen!({
         "horizon:ui/files.watch": Watching,
         "horizon:ui/sessions.watch": SessionsWatching,
         "horizon:ui/modal.modal": ModalShown,
+        "horizon:ui/jobs.job": JobHeld,
         "horizon:ui/workspace.watch": WorkspaceWatching,
         "horizon:ui/agent-program.process": crate::agent_program::AgentProcess,
     },
@@ -134,14 +135,12 @@ pub struct ProvidedAsks {
     pub now: crate::provided::ProvidedNow,
 }
 
-/// What the host does for a plugin that runs its own functions apart from
-/// the view.
+/// What the host does as a plugin's jobs begin and end, each by a number
+/// of its own: whoever runs the plugin keeps it while any runs.
 #[derive(Clone)]
-pub struct CallAsks {
-    /// The functions of its `calls`.
-    pub names: Vec<String>,
-    /// Runs one, given each parameter as WAVE text.
-    pub call: Rc<dyn Fn(String, Vec<String>)>,
+pub struct JobAsks {
+    pub began: Rc<dyn Fn(u64)>,
+    pub ended: Rc<dyn Fn(u64)>,
 }
 
 pub use self::horizon::ui::sessions::{
@@ -202,6 +201,11 @@ pub struct SessionAsks {
 
 /// A view a plugin has over the workspace, for as long as the plugin
 /// holds this.
+/// A job of a plugin's, held while it runs.
+pub struct JobHeld {
+    id: u64,
+}
+
 pub struct ModalShown {
     node: NodeId,
     /// Whether the view has been taken away.
@@ -309,7 +313,7 @@ pub struct Asks {
     /// The workspace's focus and cursor.
     pub workspace: Option<WorkspaceAsks>,
     /// Its own functions, run apart from the view.
-    pub calls: Option<CallAsks>,
+    pub jobs: Option<JobAsks>,
     /// The interfaces other extensions provide.
     pub provided: Option<ProvidedAsks>,
     /// The agent's program.
@@ -345,7 +349,9 @@ enum Asked {
     OpenModal(NodeId, ModalClosed),
     CloseModal(NodeId),
     SetCursor(NodeId, Option<String>),
-    Call(String, Vec<String>),
+    /// One of its jobs began, or ended.
+    JobBegan(u64),
+    JobEnded(u64),
     Provided(ProvidedCall),
     /// A resource of an interface's provider, by the number it is held
     /// under, is let go of.
@@ -465,9 +471,8 @@ pub struct State {
     workspace: Option<Arc<WorkspaceFeed>>,
     /// The views it moved the cursor from, which take it back as they go.
     cursored: HashSet<NodeId>,
-    /// The functions of its own it may run apart from the view, if whoever
-    /// shows it lets it.
-    calls: Option<Vec<String>>,
+    /// The number the next job it begins is told by.
+    jobs: u64,
     /// What of the above its manifest says it uses.
     uses: Uses,
     /// The resources of other extensions' it holds, by their interfaces
@@ -928,22 +933,19 @@ impl<T: Send> self::horizon::ui::agent_program::HostProcessWithStore<T> for HasS
     }
 }
 
-impl self::horizon::ui::calls::Host for State {
-    fn call(&mut self, name: String, args: Vec<String>) -> wasmtime::Result<Result<(), String>> {
-        let Some(names) = &self.calls else {
-            return Ok(Err(
-                "this plugin's functions are not run apart from it here".to_string(),
-            ));
-        };
-        if !names.contains(&name) {
-            return Ok(Err(format!("the plugin's `calls` has no `{name}`")));
-        }
-        (self.left.lock().unwrap().asked).push(Asked::Call(name, args));
-        Ok(Ok(()))
+impl self::horizon::ui::jobs::Host for State {}
+
+impl self::horizon::ui::jobs::HostJob for State {
+    fn new(&mut self) -> wasmtime::Result<Resource<JobHeld>> {
+        self.jobs += 1;
+        let id = self.jobs;
+        (self.left.lock().unwrap().asked).push(Asked::JobBegan(id));
+        Ok(self.table.push(JobHeld { id })?)
     }
 
-    fn done(&mut self) -> wasmtime::Result<()> {
-        self.left.lock().unwrap().done = true;
+    fn drop(&mut self, job: Resource<JobHeld>) -> wasmtime::Result<()> {
+        let held = self.table.delete(job)?;
+        (self.left.lock().unwrap().asked).push(Asked::JobEnded(held.id));
         Ok(())
     }
 }
@@ -1507,9 +1509,14 @@ impl Loaded {
                         (modal.close)(node);
                     }
                 }
-                Asked::Call(name, args) => {
-                    if let Some(calls) = &self.asks.calls {
-                        (calls.call)(name, args);
+                Asked::JobBegan(id) => {
+                    if let Some(jobs) = &self.asks.jobs {
+                        (jobs.began)(id);
+                    }
+                }
+                Asked::JobEnded(id) => {
+                    if let Some(jobs) = &self.asks.jobs {
+                        (jobs.ended)(id);
                     }
                 }
                 // (With no provided interfaces given, the answer is
@@ -1988,7 +1995,7 @@ pub fn instantiate(
             modal: asks.modal.is_some(),
             workspace: (asks.workspace.as_ref()).map(|workspace| workspace.feed.clone()),
             cursored: HashSet::new(),
-            calls: (asks.calls.as_ref()).map(|calls| calls.names.clone()),
+            jobs: 0,
             uses,
             held: held.clone(),
             agent_program: asks.agent_program.clone(),

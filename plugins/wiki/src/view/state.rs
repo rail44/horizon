@@ -329,11 +329,11 @@ impl State {
             if id != had.flatten() {
                 untrack(|| this.watch());
                 if let (true, Some(id), Some(store)) = (left, id, this.store()) {
-                    let args = [
-                        horizon_ui::guest::wave_string(&store.dir().to_string_lossy()),
-                        horizon_ui::guest::wave_string(&id.to_string()),
-                    ];
-                    let _ = horizon_ui::guest::call("settle-threads", &args);
+                    // (A job: it goes on if the view goes.)
+                    horizon_ui::guest::job(crate::answer::settle_threads(
+                        store.dir().to_string_lossy().into_owned(),
+                        id.to_string(),
+                    ));
                 }
             }
             id
@@ -453,14 +453,11 @@ impl State {
             Ok((page, root, new_root)) => {
                 // The thread's session is handed the comment apart from the
                 // view, which may go before the answer comes.
-                let args = [
-                    horizon_ui::guest::wave_string(&store.dir().to_string_lossy()),
-                    horizon_ui::guest::wave_string(&page.to_string()),
-                    horizon_ui::guest::wave_string(&root),
-                ];
-                if let Err(error) = horizon_ui::guest::call("answer-thread", &args) {
-                    self.set_notice.set(Some(error));
-                }
+                horizon_ui::guest::job(crate::answer::answer_thread(
+                    store.dir().to_string_lossy().into_owned(),
+                    page.to_string(),
+                    root.clone(),
+                ));
                 self.set_notice.set(None);
                 self.set_typed.set(String::new());
                 // A new thread is open and in focus; the keys go back to

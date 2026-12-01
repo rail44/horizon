@@ -1,28 +1,15 @@
-//! What a workspace gives an extension beyond its view: its own functions
-//! run apart from the view (`horizon:ui/calls`), each in an instance that
-//! goes once the function says it is done, and the interfaces other
-//! extensions provide (`crate::provided`), each provider's in one instance
-//! that goes once nothing keeps it.
+//! What a workspace gives an extension beyond its view: the interfaces
+//! other extensions provide (`crate::provided`), each provider's in one
+//! instance that goes once nothing keeps it.
 
 use std::rc::Rc;
-use std::sync::Arc;
 
 use horizon_ui::Owner;
 
 use super::Shell;
-use crate::extension::{Extension, Running};
-use crate::plugin_host::{Asks, CallAsks, Failure, ProvidedAsks};
+use crate::extension::Running;
+use crate::plugin_host::{Asks, Failure, ProvidedAsks};
 use crate::provided::{ProvidedCall, ProvidedNow, Serving};
-
-/// An instance made for a call, kept until the function is done.
-pub(super) struct Called {
-    name: String,
-    running: Rc<Running>,
-    /// What it said if it trapped.
-    failed: Failure,
-    /// What the instance's work beside the page's is made under.
-    owner: Owner,
-}
 
 /// The instance of an extension that provides interfaces to others, kept
 /// while a call into it has not returned or a resource it handed out is
@@ -36,23 +23,8 @@ pub(super) struct Providing {
 }
 
 impl Shell {
-    /// Running `extension`'s own functions apart from its view, if it has
-    /// any.
-    pub(super) fn call_asks(&self, extension: &Arc<Extension>) -> Option<CallAsks> {
-        if extension.calls.is_empty() {
-            return None;
-        }
-        let (shell, called) = (*self, extension.clone());
-        Some(CallAsks {
-            names: (extension.calls.iter())
-                .map(|(name, _)| name.clone())
-                .collect(),
-            call: Rc::new(move |name, args| shell.run_call(&called, &name, &args)),
-        })
-    }
-
     /// What an extension is given, beyond its pane's own.
-    pub(super) fn extension_asks(&self, extension: &Arc<Extension>) -> Asks {
+    pub(super) fn extension_asks(&self) -> Asks {
         let kept = self.kept();
         Asks {
             open_url: Some(kept.open_url.clone()),
@@ -61,7 +33,7 @@ impl Shell {
             sessions: Some(self.session_asks()),
             modal: None,
             workspace: Some(self.workspace_asks()),
-            calls: self.call_asks(extension),
+            jobs: None,
             provided: Some(self.provided_asks()),
             agent_program: kept.agent_program.clone(),
         }
@@ -125,7 +97,7 @@ impl Shell {
                 Some(named) => format!("no extension `{named}` provides `{interface}`"),
                 None => format!("no extension provides `{interface}`"),
             })?;
-        let asks = self.extension_asks(&extension);
+        let asks = self.extension_asks();
         // (The shell's, not that of whatever called first: it outlives
         // that.)
         let owner = kept.owner.child();
@@ -216,54 +188,5 @@ impl Shell {
     /// How many instances of providers there are.
     pub fn providing(&self) -> usize {
         self.kept().providing.borrow().len()
-    }
-
-    /// Runs `extension`'s function `name` in an instance made for it, kept
-    /// until the function is done ([`Shell::let_go_of_called`]).
-    fn run_call(&self, extension: &Arc<Extension>, name: &str, args: &[String]) {
-        let kept = self.kept();
-        let asks = self.extension_asks(extension);
-        // (The shell's, not that of the pane that called: the call
-        // outlives it.)
-        let owner = kept.owner.child();
-        let failed = owner.with(Failure::new);
-        match extension.run_call(name, args, asks, kept.wake.clone(), failed) {
-            Ok(running) => {
-                let running = Rc::new(running);
-                owner.with(|| running.follow());
-                kept.called.borrow_mut().push(Called {
-                    name: format!("{}.{name}", extension.name),
-                    running,
-                    failed,
-                    owner,
-                });
-            }
-            Err(error) => {
-                owner.cleanup();
-                eprintln!("horizon: the call `{}.{name}`: {error}", extension.name);
-            }
-        }
-    }
-
-    /// Lets go of the instances made for calls whose function is done, or
-    /// that stopped: what one said when it trapped is said.
-    pub(super) fn let_go_of_called(&self) {
-        let kept = self.kept();
-        let (go, stay): (Vec<Called>, Vec<Called>) =
-            (kept.called.take().into_iter()).partition(|called| called.running.stopped());
-        // (One begun while these go is kept.)
-        kept.called.borrow_mut().splice(0..0, stay);
-        for gone in go {
-            if let Some(error) = gone.failed.said.try_get_untracked().flatten() {
-                eprintln!("horizon: the call `{}`: {error}", gone.name);
-            }
-            gone.owner.cleanup();
-            drop(gone.running);
-        }
-    }
-
-    /// How many instances made for calls there are.
-    pub fn called(&self) -> usize {
-        self.kept().called.borrow().len()
     }
 }

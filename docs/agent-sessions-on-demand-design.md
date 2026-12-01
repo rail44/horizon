@@ -163,11 +163,11 @@ has no way to reach an agent at all. The agent never reads
     (`messages`, `changed`); answer its permission requests. The host
     provides it now; an extension is to provide the same interface later
     (#114).
-  - `calls`: an extension runs a function of its own `calls` export
-    (`#[call] async fn`) in an instance of its own, given each parameter
-    as WAVE text; the instance goes once the function has returned. An
-    extension's lifecycle so far was its views'; this is its work apart
-    from them (#117).
+  - `jobs`: an extension runs what goes on apart from its views as a job
+    it starts itself (`horizon_ui::guest::job`), which keeps the
+    extension's instance while it runs. (It was a function of its own
+    `calls` export, `#[call] async fn`, run in an instance of its own;
+    `docs/extension-boundary-design.md`, "An extension's shape".)
 - The view, once it has written a comment, runs `answer-thread`: the
   thread's session (the one the store records for the thread, resumed,
   or a new one started with the thread role and the `project-wiki` skill

@@ -101,8 +101,8 @@ and the shell's public surface, concerns and code shrink.
      `horizon/permission-resolved` and `horizon/ended`.
    - The CLI's agent verbs (`approve`, `deny`, `cancel-turn`, `send`,
      `set-model`, `set-effort`) are `plugin-command`s of the agent
-     extension, their arguments WAVE text; each command runs a `#[call]`
-     that carries it out.
+     extension, their arguments WAVE text; each command starts the job
+     that carries it out (`horizon_ui::guest::job`).
 4. **The agent view as an extension**; the shell's `src/agent/` and
    `horizon-shell-runtime`'s ACP client go. Done: the view and the model
    picker are the extension's pane and a view over the workspace (the SDK

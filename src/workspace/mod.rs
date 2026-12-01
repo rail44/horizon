@@ -507,7 +507,6 @@ struct Kept {
     /// Each extension's instance, by its name (`instances`).
     instances: RefCell<HashMap<&'static str, Rc<instances::Instance>>>,
     /// The instances made for extensions' calls, until each is done.
-    called: RefCell<Vec<extension_calls::Called>>,
     /// The instances of the extensions that provide interfaces to others,
     /// while something keeps each (`crate::provided`).
     providing: RefCell<Vec<extension_calls::Providing>>,
@@ -1254,7 +1253,6 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
             over_asked: Cell::new(0),
             choices: Cell::new(None),
             instances: RefCell::default(),
-            called: RefCell::default(),
             providing: RefCell::default(),
             resuming: RefCell::default(),
             unreachable: RefCell::default(),
@@ -1377,7 +1375,6 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
     shell.reload_extensions(configured);
     horizon_ui::each_effects(move || shell.follow_extensions());
     horizon_ui::each_effects(move || {
-        shell.let_go_of_called();
         shell.take_hosting_answers();
         shell.let_go_of_idle_providers();
     });

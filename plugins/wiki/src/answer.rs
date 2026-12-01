@@ -4,11 +4,11 @@
 //!
 //! The sessions are the agent extension's (`horizon-ext:agent/sessions`).
 //!
-//! It runs apart from the view (`horizon:ui/calls`): the view runs
-//! `answer-thread` once it has written a comment, and `settle-threads`
-//! when it shows a page, for what was left unanswered when Horizon last
-//! stopped. Either goes on for as long as an answer is awaited, whether a
-//! pane shows the page or not.
+//! It runs apart from the view, as a job (`horizon_ui::guest::job`): the
+//! view starts `answer_thread` once it has written a comment, and
+//! `settle_threads` when it shows a page, for what was left unanswered
+//! when Horizon last stopped. Either goes on for as long as an answer is
+//! awaited, whether a pane shows the page or not.
 //!
 //! A thread's session is started with the thread role's instructions and
 //! only the agent's built-in tools that change nothing, beside the wiki's

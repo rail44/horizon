@@ -14,7 +14,7 @@ pub const NAMES: [&str; 12] = [
     "over",
     "stuck",
     "sessions",
-    "calls",
+    "job",
     "tally",
     "tally-dropped",
     "added",
@@ -33,14 +33,10 @@ pub fn view(name: &str) -> Option<El> {
             "terminated {}",
             crate::fixture::horizon_ext::fixture_provider::counter::terminated().join(" ")
         ))),
-        // Runs one of the fixture's own functions apart from the view.
-        "calls" => {
-            let note = horizon_ui::guest::wave_string("a \"quoted\" note");
-            let said = match horizon_ui::guest::call("wait-for-focus", &[note]) {
-                Ok(()) => "called".to_string(),
-                Err(error) => error,
-            };
-            Some(el("div").text(&said))
+        // A job of the fixture's, apart from the view.
+        "job" => {
+            horizon_ui::guest::job(wait_for_another_session());
+            Some(el("div").text("job started"))
         }
         // The sessions, which the manifest does not say it uses.
         "sessions" => {
@@ -179,6 +175,22 @@ fn over() -> El {
 
 /// Puts a view over the workspace, which `c` takes away; let go of, it is
 /// counted.
+/// Done once the keys have gone to a session, and from it to another.
+async fn wait_for_another_session() {
+    let watching = horizon_ui::guest::bindings::horizon::ui::workspace::Watch::new();
+    let mut first = None;
+    loop {
+        if let Some(focus) = horizon_ui::guest::focus() {
+            match &first {
+                None => first = Some(focus),
+                Some(first) if *first != focus => return,
+                Some(_) => {}
+            }
+        }
+        watching.changed().await;
+    }
+}
+
 /// Puts `words` over the workspace; Escape takes them away.
 pub fn show_words_over(words: &str) {
     let words = words.to_string();

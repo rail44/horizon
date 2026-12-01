@@ -1052,14 +1052,18 @@ where
     spawn_unowned(follow(Rc::new(move || !gone.get())));
 }
 
-/// Runs the plugin's own function `name` (one marked `#[call]`) apart from
-/// the view, given each parameter as WAVE text ([`wave_string`]). It comes
-/// back at once.
-pub fn call(name: &str, args: &[String]) -> Result<(), String> {
-    bindings::horizon::ui::calls::call(name, args)
+/// Runs `task` as a job of the plugin's: apart from the view that starts
+/// it, which may go before it is done, the plugin's instance kept while it
+/// runs (`horizon:ui/jobs`).
+pub fn job(task: impl std::future::Future<Output = ()> + 'static) {
+    let held = bindings::horizon::ui::jobs::Job::new();
+    spawn_unowned(async move {
+        task.await;
+        drop(held);
+    });
 }
 
-/// `text` as a WAVE string, for [`call`].
+/// `text` as a WAVE string.
 pub fn wave_string(text: &str) -> String {
     let mut written = String::with_capacity(text.len() + 2);
     written.push('"');
@@ -1078,16 +1082,6 @@ pub fn wave_string(text: &str) -> String {
     }
     written.push('"');
     written
-}
-
-/// Runs what a function marked `#[call]` does as one of the plugin's
-/// tasks, and says the call is done once it has.
-#[doc(hidden)]
-pub fn spawn_call(task: impl std::future::Future<Output = ()> + 'static) {
-    spawn_unowned(async move {
-        task.await;
-        bindings::horizon::ui::calls::done();
-    });
 }
 
 /// What a view over the workspace takes itself away with.

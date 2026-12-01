@@ -167,9 +167,6 @@ pub struct Extension {
     pub pane: bool,
     /// Its own commands, which need no pane (`commands`).
     pub commands: Vec<ExtensionCommand>,
-    /// Its functions run apart from a view (`calls`), with the types of
-    /// their parameters.
-    pub calls: Vec<(String, Vec<Type>)>,
     /// What a new pane of it is made from, if it says (`create`): what
     /// `create` takes, in order.
     pub creates: Option<Vec<Parameter>>,
@@ -237,9 +234,6 @@ struct Shape {
     state: Option<Type>,
     /// Those of its `commands` interface, with their parameters' types.
     commands: Vec<(String, Vec<Type>)>,
-    /// The functions of its `calls` interface, with their parameters'
-    /// types.
-    calls: Vec<(String, Vec<Type>)>,
     /// What `create` takes, in order, if it exports one. (A file's
     /// `types` are the manifest's to say.)
     creates: Option<Vec<Parameter>>,
@@ -356,14 +350,6 @@ fn shape_of(compiled: &Compiled, provides: bool) -> Result<Shape, String> {
             ("commands", ComponentItem::ComponentInstance(instance)) => {
                 shape.commands = commands_of(&instance, true)?;
             }
-            ("calls", ComponentItem::ComponentInstance(instance)) => {
-                for (call, item) in instance.exports(engine) {
-                    if let ComponentItem::ComponentFunc(function) = item.ty {
-                        let parameters = function.params().map(|(_, ty)| ty).collect();
-                        shape.calls.push((call.to_string(), parameters));
-                    }
-                }
-            }
             (OPENER, ComponentItem::ComponentInstance(instance)) => {
                 shape.opener = (instance.exports(engine)).any(|(name, item)| {
                     name == "open" && matches!(item.ty, ComponentItem::ComponentFunc(_))
@@ -446,7 +432,6 @@ impl Extension {
             pane,
             state,
             commands: commands_taking,
-            calls,
             mut creates,
             opener,
             status_bar,
@@ -513,7 +498,6 @@ impl Extension {
             title: manifest.plugin.title,
             pane,
             commands: listed(manifest.commands),
-            calls,
             creates,
             opens: manifest.opens,
             status_bar,
@@ -751,38 +735,6 @@ impl Extension {
             })
         });
         ran.ok_or_else(|| format!("`{name}` was not carried out"))
-    }
-}
-
-impl Extension {
-    /// Runs its function `name` of `calls`, given each parameter as WAVE
-    /// text, in an instance made for it, which is what comes back: it is
-    /// the call's until the function says it is done.
-    pub fn run_call(
-        self: &Arc<Self>,
-        name: &str,
-        args: &[String],
-        asks: Asks,
-        wake: Wake,
-        failed: Failure,
-    ) -> Result<Running, String> {
-        let (_, parameters) = (self.calls.iter())
-            .find(|(call, _)| call == name)
-            .ok_or_else(|| format!("`{}` has no call `{name}`", self.name))?;
-        let given = given(name, parameters, args)?;
-        let running = self.instantiate(asks, wake, failed)?;
-        let named = name.to_string();
-        let ran = running.loaded.call(|plugin, accessor| {
-            Box::pin(async move {
-                let call = function(plugin, accessor, Some("calls"), &named)?;
-                call.call_concurrent(accessor, &given, &mut []).await
-            })
-        });
-        match ran {
-            Some(()) => Ok(running),
-            None => Err((failed.said.get_untracked())
-                .unwrap_or_else(|| format!("`{name}` was not carried out"))),
-        }
     }
 }
 
