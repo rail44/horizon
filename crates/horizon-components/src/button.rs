@@ -7,9 +7,8 @@
 //! the page. Pressing it with the pointer leaves the keys where they
 //! were.
 
-use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::{Callback, Component, El, el, prevent_default, stop_propagation};
-use keyboard_types::{Key, NamedKey};
+use horizon_ui::keys::Key;
+use horizon_ui::{Callback, Component, El, el, prevent_default};
 
 mod styles {
     horizon_ui::css_module! {"
@@ -110,20 +109,11 @@ impl Component for Button<'_> {
             .on("pointerdown", |_| prevent_default())
             .on("click", |_| prevent_default())
             // blitz-dom does not press a button for a key.
-            .on("keydown", move |event| {
-                let DomEventData::KeyDown(key) = &event.data else {
-                    return;
-                };
-                let pressed = match &key.key {
-                    Key::Named(NamedKey::Enter) => true,
-                    Key::Character(character) => character == " ",
-                    _ => false,
-                };
-                if pressed {
-                    on_press.run(());
-                    prevent_default();
-                    stop_propagation();
-                }
-            })
+            .keys(vec![
+                Key::group("enter", "press")
+                    .bind("enter", move || on_press.run(()))
+                    .bind("space", move || on_press.run(()))
+                    .hidden(),
+            ])
     }
 }

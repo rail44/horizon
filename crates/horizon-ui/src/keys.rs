@@ -32,6 +32,8 @@ pub struct Key {
     spelled: String,
     label: String,
     bound: Vec<(Chord, Run)>,
+    /// Whether the bar says it.
+    said: bool,
 }
 
 impl Key {
@@ -57,7 +59,15 @@ impl Key {
             spelled: spelled.to_string(),
             label: label.to_string(),
             bound: Vec::new(),
+            said: true,
         }
+    }
+
+    /// The key, taken as it is, but not said in the bar: one that goes
+    /// without saying where it is taken (Enter on a button).
+    pub fn hidden(mut self) -> Self {
+        self.said = false;
+        self
     }
 
     /// One of the group's keys, `chord`, and what it does.
@@ -164,6 +174,7 @@ impl El {
 
     fn keys_with(self, keys: Vec<Key>, alone: bool) -> Self {
         let said: Vec<Kept> = (keys.iter())
+            .filter(|key| key.said)
             .map(|key| Kept {
                 spelled: key.spelled.clone(),
                 label: key.label.clone(),

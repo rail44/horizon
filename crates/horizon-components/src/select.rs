@@ -2,10 +2,9 @@
 //! the list of them.
 
 use horizon_ui::Accessor;
-use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::{Callback, Component, El, el, prevent_default, stop_propagation};
+use horizon_ui::keys::Key;
+use horizon_ui::{Callback, Component, El, el};
 use horizon_ui::{effect, signal};
-use keyboard_types::{Key, NamedKey};
 
 mod styles {
     horizon_ui::css_module! {"
@@ -67,34 +66,59 @@ impl Component for Select {
             }
             now
         });
-        root.on("keydown", move |event| {
-            let DomEventData::KeyDown(key) = &event.data else {
-                return;
-            };
-            let space = matches!(&key.key, Key::Character(character) if character == " ");
-            let at = active.get_untracked();
-            match (&key.key, open.get_untracked()) {
-                (Key::Named(NamedKey::Enter | NamedKey::ArrowDown), false) => {
-                    set_active.set(chosen.get_untracked());
-                    set_open.set(true);
+        // Shut, the list opens on the one chosen; open, the keys move
+        // along it and choose. (An Escape that shut the list is not the
+        // view's to act on.)
+        let opens = move || {
+            set_active.set(chosen.get_untracked());
+            set_open.set(true);
+        };
+        let is_open = move || open.get_untracked();
+        let at = move || active.get_untracked();
+        root.keys(vec![
+            Key::group("↑/↓", "choose")
+                .bind("down", move || match is_open() {
+                    true => set_active.set((at() + 1).min(count - 1)),
+                    false => opens(),
+                })
+                .bind_when("up", move || {
+                    is_open() && {
+                        set_active.set(at().saturating_sub(1));
+                        true
+                    }
+                }),
+            Key::group("enter", "open or choose")
+                .bind("enter", move || match is_open() {
+                    true => choose(at()),
+                    false => opens(),
+                })
+                .bind("space", move || match is_open() {
+                    true => choose(at()),
+                    false => opens(),
+                })
+                .hidden(),
+            Key::group("home/end", "the first or the last")
+                .bind_when("home", move || {
+                    is_open() && {
+                        set_active.set(0);
+                        true
+                    }
+                })
+                .bind_when("end", move || {
+                    is_open() && {
+                        set_active.set(count - 1);
+                        true
+                    }
+                })
+                .hidden(),
+            Key::when("esc", "shut", move || {
+                is_open() && {
+                    set_open.set(false);
+                    true
                 }
-                (_, false) if space => {
-                    set_active.set(chosen.get_untracked());
-                    set_open.set(true);
-                }
-                (Key::Named(NamedKey::ArrowDown), true) => set_active.set((at + 1).min(count - 1)),
-                (Key::Named(NamedKey::ArrowUp), true) => set_active.set(at.saturating_sub(1)),
-                (Key::Named(NamedKey::Home), true) => set_active.set(0),
-                (Key::Named(NamedKey::End), true) => set_active.set(count - 1),
-                (Key::Named(NamedKey::Enter), true) => choose(at),
-                (_, true) if space => choose(at),
-                (Key::Named(NamedKey::Escape), true) => set_open.set(false),
-                _ => return,
-            }
-            prevent_default();
-            // (An Escape that shut the list is not the view's to act on.)
-            stop_propagation();
-        })
+            })
+            .hidden(),
+        ])
         .child(
             el("div")
                 .class(styles::TRIGGER)

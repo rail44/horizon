@@ -13,9 +13,9 @@ use std::rc::Rc;
 
 use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::{Callback, Component, El, dispatched, el, prevent_default, stop_propagation};
+use horizon_ui::keys::Key;
+use horizon_ui::{Callback, Component, El, dispatched, el, prevent_default};
 use horizon_ui::{effect, signal};
-use keyboard_types::{Key, NamedKey};
 
 use super::Drag;
 
@@ -143,25 +143,24 @@ impl Component for ColorPicker {
             }
             now
         });
-        root.on("keydown", move |event| {
-            let DomEventData::KeyDown(key) = &event.data else {
-                return;
-            };
-            match (&key.key, open.get_untracked()) {
-                (Key::Named(NamedKey::Enter), false) => {
+        root.keys(vec![
+            Key::when("enter", "open", move || {
+                !open.get_untracked() && {
                     set_held.set(to_hsv(value.get_untracked()));
                     opened_by_key.set(true);
                     set_open.set(true);
+                    true
                 }
-                (Key::Named(NamedKey::Escape), true) => {
+            }),
+            Key::when("esc", "shut", move || {
+                open.get_untracked() && {
                     set_open.set(false);
                     root.focus();
+                    true
                 }
-                _ => return,
-            }
-            prevent_default();
-            stop_propagation();
-        })
+            })
+            .hidden(),
+        ])
         .child(
             el("div")
                 .class(styles::SWATCH)
@@ -180,41 +179,44 @@ impl Component for ColorPicker {
                     area.focus();
                 }
                 // The arrows, on the area and on the bar: how far across and
-                // how far up a key moves, in steps.
-                let arrow = |event: &horizon_ui::blitz_traits::events::DomEvent| {
-                    let DomEventData::KeyDown(key) = &event.data else {
-                        return None;
-                    };
-                    let steps = if key.modifiers.shift() { 10. } else { 1. };
-                    let moved = match &key.key {
-                        Key::Named(NamedKey::ArrowLeft) => (-steps, 0.),
-                        Key::Named(NamedKey::ArrowRight) => (steps, 0.),
-                        Key::Named(NamedKey::ArrowUp) => (0., steps),
-                        Key::Named(NamedKey::ArrowDown) => (0., -steps),
-                        _ => return None,
-                    };
-                    prevent_default();
-                    stop_propagation();
-                    Some(moved)
+                // how far up a key moves, in steps (ten with Shift).
+                let arrows = |label: &str, moved: Rc<dyn Fn(f64, f64)>| {
+                    let mut group = Key::group("←↑↓→", label);
+                    for (chord, across, up) in [
+                        ("left", -1., 0.),
+                        ("right", 1., 0.),
+                        ("up", 0., 1.),
+                        ("down", 0., -1.),
+                    ] {
+                        for (shift, steps) in [("", 1.), ("shift+", 10.)] {
+                            let moved = moved.clone();
+                            group = group.bind(&format!("{shift}{chord}"), move || {
+                                moved(across * steps, up * steps)
+                            });
+                        }
+                    }
+                    vec![group]
                 };
-                area.on("keydown", move |event| {
-                    if let Some((across, up)) = arrow(event) {
+                area.keys(arrows(
+                    "saturation and brightness",
+                    Rc::new(move |across, up| {
                         let (hue, saturation, brightness) = held.get_untracked();
                         set((
                             hue,
                             (saturation + across / 100.).clamp(0., 1.),
                             (brightness + up / 100.).clamp(0., 1.),
                         ));
-                    }
-                });
-                bar.on("keydown", move |event| {
-                    if let Some((across, up)) = arrow(event) {
+                    }),
+                ));
+                bar.keys(arrows(
+                    "hue",
+                    Rc::new(move |across, up| {
                         let (hue, saturation, brightness) = held.get_untracked();
                         // (The bar ends where it began: 360 is red again, and
                         // is kept apart from 0 so the knob can rest at the end.)
                         set(((hue + across + up).clamp(0., 360.), saturation, brightness));
-                    }
-                });
+                    }),
+                ));
                 // The saturation and brightness under a point of the page.
                 let on_area = move |x: f32, y: f32| {
                     dispatched(move |page| {

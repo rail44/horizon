@@ -3,8 +3,8 @@
 
 use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
+use horizon_ui::keys::Key;
 use horizon_ui::{Callback, Component, El, dispatched, el, prevent_default};
-use keyboard_types::{Key, NamedKey};
 
 use super::Drag;
 
@@ -97,27 +97,26 @@ impl Component for Slider {
             })
             // An arrow is a step, and ten with Shift; Page Up and Down are
             // ten; Home and End are the ends.
-            .on("keydown", move |event| {
-                let DomEventData::KeyDown(key) = &event.data else {
-                    return;
-                };
-                let steps = if key.modifiers.shift() { 10. } else { 1. };
-                let now = value.get_untracked();
-                let to = match &key.key {
-                    Key::Named(NamedKey::ArrowRight | NamedKey::ArrowUp) => {
-                        now + range.step * steps
-                    }
-                    Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowDown) => {
-                        now - range.step * steps
-                    }
-                    Key::Named(NamedKey::PageUp) => now + range.step * 10.,
-                    Key::Named(NamedKey::PageDown) => now - range.step * 10.,
-                    Key::Named(NamedKey::Home) => range.min,
-                    Key::Named(NamedKey::End) => range.max,
-                    _ => return,
-                };
-                moved(to);
-                prevent_default();
+            .keys({
+                let by =
+                    move |steps: f64| move || moved(value.get_untracked() + range.step * steps);
+                vec![
+                    Key::group("←/→", "adjust")
+                        .bind("right", by(1.))
+                        .bind("up", by(1.))
+                        .bind("left", by(-1.))
+                        .bind("down", by(-1.))
+                        .bind("shift+right", by(10.))
+                        .bind("shift+up", by(10.))
+                        .bind("shift+left", by(-10.))
+                        .bind("shift+down", by(-10.))
+                        .bind("pageup", by(10.))
+                        .bind("pagedown", by(-10.)),
+                    Key::group("home/end", "to an end")
+                        .bind("home", move || moved(range.min))
+                        .bind("end", move || moved(range.max))
+                        .hidden(),
+                ]
             })
             .child(
                 track

@@ -13,12 +13,11 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use horizon_ui::Accessor;
+use horizon_ui::Chord;
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::{
-    Callback, Component, El, each_layout, el, prevent_default, relayout, stop_propagation,
-};
+use horizon_ui::keys::Key;
+use horizon_ui::{Callback, Component, El, each_layout, el, relayout, stop_propagation};
 use horizon_ui::{effect, signal};
-use keyboard_types::{Key, NamedKey};
 
 use super::Icon;
 
@@ -147,72 +146,109 @@ impl Component for MenuButton<'_> {
                 relayout();
             }
         });
+        // Shut, the keys open it; open, they move along it and choose.
+        // (An Escape that shut the list is not the view's to act on.)
+        let is_open = move || open.get_untracked();
+        let at = move || active.get_untracked();
         let chosen_by_key = choose;
-        root.on("keydown", move |event| {
-            let DomEventData::KeyDown(key) = &event.data else {
-                return;
-            };
-            let space = matches!(&key.key, Key::Character(character) if character == " ");
-            let at = active.get_untracked();
-            match (&key.key, open.get_untracked()) {
-                (Key::Named(NamedKey::Enter | NamedKey::ArrowDown), false) => set_open(true),
-                (_, false) if space => set_open(true),
-                (Key::Named(NamedKey::ArrowDown), true) => set_active.set((at + 1).min(count - 1)),
-                (Key::Named(NamedKey::ArrowUp), true) => set_active.set(at.saturating_sub(1)),
-                (Key::Named(NamedKey::Home), true) => set_active.set(0),
-                (Key::Named(NamedKey::End), true) => set_active.set(count - 1),
-                (Key::Named(NamedKey::Enter), true) => chosen_by_key(at),
-                (_, true) if space => chosen_by_key(at),
-                (Key::Named(NamedKey::Escape), true) => set_open(false),
-                // (Another key shuts it, and is the view's.)
-                (_, true) => {
+        let taken = ["down", "up", "enter", "space", "home", "end", "esc"];
+        let keys = vec![
+            Key::group("↑/↓", "choose")
+                .bind("down", move || match is_open() {
+                    true => set_active.set((at() + 1).min(count - 1)),
+                    false => set_open(true),
+                })
+                .bind_when("up", move || {
+                    is_open() && {
+                        set_active.set(at().saturating_sub(1));
+                        true
+                    }
+                }),
+            Key::group("enter", "open or choose")
+                .bind("enter", move || match is_open() {
+                    true => chosen_by_key(at()),
+                    false => set_open(true),
+                })
+                .bind("space", move || match is_open() {
+                    true => chosen_by_key(at()),
+                    false => set_open(true),
+                })
+                .hidden(),
+            Key::group("home/end", "the first or the last")
+                .bind_when("home", move || {
+                    is_open() && {
+                        set_active.set(0);
+                        true
+                    }
+                })
+                .bind_when("end", move || {
+                    is_open() && {
+                        set_active.set(count - 1);
+                        true
+                    }
+                })
+                .hidden(),
+            Key::when("esc", "shut", move || {
+                is_open() && {
                     set_open(false);
-                    return;
+                    true
                 }
-                _ => return,
-            }
-            prevent_default();
-            // (An Escape that shut the list is not the view's to act on.)
-            stop_propagation();
-        })
-        .child(
-            match label {
-                MenuLabel::More => el("div")
-                    .class((styles::TRIGGER, styles::MORE))
-                    .child(Icon::DotsThree),
-                MenuLabel::Text(text) => el("div").class(styles::TRIGGER).text(text),
-            }
-            // (A press on the button is not one on what it is in.)
-            .on("click", move |_| {
-                set_open(!open.get_untracked());
-                stop_propagation();
-            }),
-        )
-        .when(
-            move || open.get(),
-            move || {
-                let list = el("div")
-                    .class(styles::ITEMS)
-                    .class(move || above.get().then_some(styles::ABOVE))
-                    .children((items.iter().enumerate()).map(|(index, item)| {
-                        el("div")
-                            .class((styles::ITEM, item.danger.then_some(styles::DANGER)))
-                            .class(move || (active.get() == index).then_some(styles::ACTIVE))
-                            .child(el("span").text(&item.label))
-                            .child(
-                                el("span")
-                                    .class(styles::KEY)
-                                    .text(item.key.as_deref().unwrap_or_default()),
-                            )
-                            .on("pointermove", move |_| set_active.set(index))
-                            .on("click", move |_| {
-                                choose(index);
-                                stop_propagation();
-                            })
-                    }));
-                listed.set(Some(list));
-                list
-            },
-        )
+            })
+            .hidden(),
+        ];
+        let taken: Vec<Chord> = taken
+            .iter()
+            .filter_map(|chord| Chord::parse(chord))
+            .collect();
+        root.keys(keys)
+            // Open, another key shuts it, and is the view's. (Any key: not
+            // one of its own.)
+            .on("keydown", move |event| {
+                let DomEventData::KeyDown(key) = &event.data else {
+                    return;
+                };
+                if is_open() && !taken.iter().any(|chord| chord.matches(key)) {
+                    set_open(false);
+                }
+            })
+            .child(
+                match label {
+                    MenuLabel::More => el("div")
+                        .class((styles::TRIGGER, styles::MORE))
+                        .child(Icon::DotsThree),
+                    MenuLabel::Text(text) => el("div").class(styles::TRIGGER).text(text),
+                }
+                // (A press on the button is not one on what it is in.)
+                .on("click", move |_| {
+                    set_open(!open.get_untracked());
+                    stop_propagation();
+                }),
+            )
+            .when(
+                move || open.get(),
+                move || {
+                    let list = el("div")
+                        .class(styles::ITEMS)
+                        .class(move || above.get().then_some(styles::ABOVE))
+                        .children((items.iter().enumerate()).map(|(index, item)| {
+                            el("div")
+                                .class((styles::ITEM, item.danger.then_some(styles::DANGER)))
+                                .class(move || (active.get() == index).then_some(styles::ACTIVE))
+                                .child(el("span").text(&item.label))
+                                .child(
+                                    el("span")
+                                        .class(styles::KEY)
+                                        .text(item.key.as_deref().unwrap_or_default()),
+                                )
+                                .on("pointermove", move |_| set_active.set(index))
+                                .on("click", move |_| {
+                                    choose(index);
+                                    stop_propagation();
+                                })
+                        }));
+                    listed.set(Some(list));
+                    list
+                },
+            )
     }
 }
