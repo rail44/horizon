@@ -404,63 +404,53 @@ fn actions(on_command: Callback<ThreadCommand>, closed: bool, has_session: bool)
 
 /// What the band says of the task under its title: its status, what its
 /// session is doing, how much of it is unread and when it was last
-/// written to. Built again when the task changes.
-/// What the line under the title says of the task: another when any of
-/// what it shows changes, and built again.
-#[derive(Clone, PartialEq)]
-struct Said {
-    item: Item,
-    unread: usize,
-}
-
-impl Keyed for Said {
-    type Key = (
-        String,
-        bool,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        usize,
-    );
-
-    fn key(&self) -> Self::Key {
-        let item = &self.item;
-        let updated = item.comments.last().map(|comment| comment.id.clone());
-        (
-            item.status.clone(),
-            item.is_closed,
-            item.session_id.clone(),
-            item.review_session_id.clone(),
-            updated,
-            self.unread,
-        )
-    }
-}
-
-fn chips(state: BoardThread, item: &Item, unread: usize) -> El {
-    let line = el("div").class(styles::CHIPS);
-    let status = status_text(item);
-    if !status.is_empty() {
-        line.child(Chip {
-            tone: tone(item).into(),
+/// written to, each following the task.
+fn chips(state: BoardThread) -> El {
+    let status =
+        move || (state.item).with(|item| item.as_ref().map(status_text).unwrap_or_default());
+    let unread = move || {
+        (state.item).with(|item| {
+            item.as_ref().map_or(0, |item| {
+                (state.positions).with(|positions| unread_count(item, positions))
+            })
+        })
+    };
+    let updated = move || {
+        (state.item).with(|item| {
+            let at = item.as_ref()?.comments.last()?.at?;
+            Some(chrome::updated(&chrome::relative_time(at, model::now_ms())))
+        })
+    };
+    let line = el("div").class(styles::CHIPS).when(
+        move || !status().is_empty(),
+        move || Chip {
+            tone: (move || (state.item).with(|item| item.as_ref().map(tone).unwrap_or_default()))
+                .into(),
             text: status.into(),
-        });
-    }
-    let (bound, activity) = (item.clone(), state.activity);
+        },
+    );
+    let activity = state.activity;
     activity_chip(line, move || {
-        activity.with(|states| task_session_state(&bound, states))
+        (state.item).with(|item| {
+            let item = item.as_ref()?;
+            activity.with(|states| task_session_state(item, states))
+        })
     });
-    if unread > 0 {
-        line.child(Chip {
+    line.when(
+        move || unread() > 0,
+        move || Chip {
             tone: Tone::Accent.into(),
-            text: chrome::unread_count(unread).into(),
-        });
-    }
-    if let Some(at) = item.comments.last().and_then(|comment| comment.at) {
-        let updated = chrome::updated(&chrome::relative_time(at, model::now_ms()));
-        line.child(el("span").class(styles::UPDATED).text(&updated));
-    }
-    line
+            text: (move || chrome::unread_count(unread())).into(),
+        },
+    )
+    .when(
+        move || updated().is_some(),
+        move || {
+            el("span")
+                .class(styles::UPDATED)
+                .text(move || updated().unwrap_or_default())
+        },
+    )
 }
 
 /// A post as the thread shows it, told apart by its comment.
@@ -831,22 +821,9 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
     });
     let line = el("div")
         .class(styles::STATE)
-        .children(
-            Accessor::from(move || {
-                let item = state.item.get();
-                let unread = item.as_ref().map_or(0, |item| {
-                    state
-                        .positions
-                        .with(|positions| unread_count(item, positions))
-                });
-                item.map(|item| Said { item, unread })
-                    .into_iter()
-                    .collect::<Vec<_>>()
-            })
-            .el_each(move |said| {
-                let Said { item, unread } = said.get();
-                chips(state, &item, unread)
-            }),
+        .when(
+            move || state.item.with(Option::is_some),
+            move || chips(state),
         )
         .child(el("div").class(styles::SPACER))
         .child(status_field)

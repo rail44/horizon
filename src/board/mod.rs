@@ -169,24 +169,34 @@ impl Sessions {
 
 /// A chip in `into` for what the session a task is bound to is doing
 /// (`activity`), there while the task is bound to one.
-fn activity_chip(into: El, activity: impl Fn() -> Option<BoardSessionActivity> + 'static) {
-    into.children(
-        Accessor::from(move || activity().into_iter().collect::<Vec<_>>()).el_each(|state| {
-            let state = state.get();
-            let tone = match state {
-                BoardSessionActivity::Failed => Tone::Danger,
-                BoardSessionActivity::Running
-                | BoardSessionActivity::ToolRunning
-                | BoardSessionActivity::WaitingForApproval => Tone::Accent,
-                _ => Tone::Muted,
-            };
+fn activity_chip(into: El, activity: impl Fn() -> Option<BoardSessionActivity> + Clone + 'static) {
+    let shown = activity.clone();
+    let (toned, said) = (activity.clone(), activity);
+    into.when(
+        move || shown().is_some(),
+        move || {
+            let (toned, said) = (toned.clone(), said.clone());
             // (Named for whoever looks for it; no rule is about it.)
             Chip {
-                tone: tone.into(),
-                text: state.label().into(),
+                tone: (move || match toned() {
+                    Some(BoardSessionActivity::Failed) => Tone::Danger,
+                    Some(
+                        BoardSessionActivity::Running
+                        | BoardSessionActivity::ToolRunning
+                        | BoardSessionActivity::WaitingForApproval,
+                    ) => Tone::Accent,
+                    _ => Tone::Muted,
+                })
+                .into(),
+                text: (move || {
+                    said()
+                        .map(|state| state.label().to_string())
+                        .unwrap_or_default()
+                })
+                .into(),
             }
             .class("activity")
-        }),
+        },
     );
 }
 
