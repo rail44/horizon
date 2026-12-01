@@ -298,8 +298,8 @@ pub struct WorkspaceAsks {
 pub struct Asks {
     /// Hands a URL to the desktop.
     pub open_url: Option<OpenUrl>,
-    /// Told the pane's state as it is now, as WAVE text.
-    pub set_state: Option<Rc<dyn Fn(String)>>,
+    /// Told the state of the pane a view (its root) is in, as WAVE text.
+    pub set_state: Option<Rc<dyn Fn(u64, String)>>,
     /// The shell's theme.
     pub theme: Option<ThemeAsks>,
     /// The workspace's sessions.
@@ -336,8 +336,8 @@ pub type OpenUrl = Rc<dyn Fn(&str)>;
 /// What a plugin asks of the host beyond the document.
 enum Asked {
     OpenUrl(String),
-    /// The pane's state as it is now, as WAVE text.
-    SetState(String),
+    /// The state of the pane a view (its root) is in, as WAVE text.
+    SetState(u64, String),
     ApplyTheme(Seed),
     /// The answer goes back to the plugin's task that waits for it.
     SaveTheme(Seed, tokio::sync::oneshot::Sender<Result<String, String>>),
@@ -757,8 +757,8 @@ impl self::horizon::ui::desktop::Host for State {
 }
 
 impl self::horizon::ui::pane::Host for State {
-    fn set_state(&mut self, state: String) -> wasmtime::Result<()> {
-        (self.left.lock().unwrap().asked).push(Asked::SetState(state));
+    fn set_state(&mut self, view: u64, state: String) -> wasmtime::Result<()> {
+        (self.left.lock().unwrap().asked).push(Asked::SetState(view, state));
         Ok(())
     }
 }
@@ -1473,9 +1473,9 @@ impl Loaded {
                         open_url(&url);
                     }
                 }
-                Asked::SetState(state) => {
+                Asked::SetState(view, state) => {
                     if let Some(set_state) = &self.asks.set_state {
-                        set_state(state);
+                        set_state(view, state);
                     }
                 }
                 Asked::ApplyTheme(seed) => {
@@ -1676,6 +1676,13 @@ impl Loaded {
 }
 
 impl Loaded {
+    /// Lets go of the plugin's view whose root is `root`.
+    pub fn unmount(self: &Rc<Self>, root: u64) {
+        let _ = self.call(move |plugin, accessor| {
+            Box::pin(async move { plugin.events().call_unmount(accessor, root).await })
+        });
+    }
+
     /// Carries out the command `name` the plugin's element `node` declares:
     /// whether it declares one of that name.
     pub fn command(self: &Rc<Self>, node: NodeId, name: &str) -> bool {

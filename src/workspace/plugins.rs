@@ -372,7 +372,7 @@ impl Shell {
         let (state, set_state) = signal(shown.state.clone());
         let asks = Asks {
             open_url: Some(kept.open_url.clone()),
-            set_state: Some(Rc::new(move |text| {
+            set_state: Some(Rc::new(move |_, text| {
                 set_state.set(serde_json::Value::String(text))
             })),
             theme: Some(self.theme_asks()),

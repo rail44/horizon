@@ -91,8 +91,11 @@ struct Kept {
     retired: RefCell<HashSet<u64>>,
     dispatched: RefCell<Vec<DispatchedWork>>,
     next_id: Cell<u64>,
-    /// What the mounted view was made under.
+    /// What the plugin's work is made under, for as long as it is loaded:
+    /// what its handlers and tasks make.
     owner: RefCell<Option<Owner>>,
+    /// What each view mounted was made under, by its root.
+    mounts: RefCell<HashMap<u64, Owner>>,
     /// What the view last put over the workspace was made under.
     over: RefCell<Option<Owner>>,
     /// The fields text is typed into among the nodes the plugin made: the
@@ -595,11 +598,32 @@ fn event(name: &str, target: NodeId, data: &EventData) -> Option<DomEvent> {
 /// as long as it is loaded.
 pub fn mount(view: impl FnOnce() -> Option<El>) -> Option<u64> {
     let _ = Executor::init_local_custom_executor(Effects);
-    let owner = Owner::new();
-    owner.set();
-    let root = view();
-    KEPT.with(|kept| *kept.owner.borrow_mut() = Some(owner));
-    root.map(id)
+    // (The plugin's owner, made as its first view is: what its handlers
+    // make is its.)
+    let plugin = KEPT.with(|kept| {
+        (kept.owner.borrow_mut())
+            .get_or_insert_with(|| {
+                let owner = Owner::new();
+                owner.set();
+                owner
+            })
+            .clone()
+    });
+    let owner = plugin.child();
+    let root = owner.with(view).map(id);
+    match root {
+        Some(root) => KEPT.with(|kept| _ = kept.mounts.borrow_mut().insert(root, owner)),
+        None => owner.cleanup(),
+    }
+    root
+}
+
+/// Lets go of the view whose root is `root`, with all it made.
+pub fn unmount(root: u64) {
+    let owner = KEPT.with(|kept| kept.mounts.borrow_mut().remove(&root));
+    if let Some(owner) = owner {
+        owner.cleanup();
+    }
 }
 
 /// Runs the handlers at `node` for an event the host says reached it.
@@ -834,6 +858,7 @@ where
     mount(move || {
         let (state, set_state) = crate::reactive::signal(kept);
         let mounted = make(state, set_state);
+        let view = id(mounted);
         // (Not as it starts: the host mounted it on that.)
         Effect::new(move |was: Option<Option<String>>| {
             let now = state.with(|state| {
@@ -846,7 +871,7 @@ where
             if let (Some(was), Some(written)) = (&was, &now)
                 && was.as_ref() != Some(written)
             {
-                bindings::horizon::ui::pane::set_state(written);
+                bindings::horizon::ui::pane::set_state(view, written);
             }
             now
         });
@@ -1137,6 +1162,10 @@ macro_rules! export_view {
                     data: $crate::guest::bindings::exports::horizon::ui::events::EventData,
                 ) -> $crate::guest::bindings::exports::horizon::ui::events::Handled {
                     $crate::guest::handle(node, target, &event, capture, &data)
+                }
+
+                fn unmount(root: u64) {
+                    $crate::guest::unmount(root);
                 }
 
                 fn command(node: u64, name: String) -> bool {

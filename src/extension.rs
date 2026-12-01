@@ -897,6 +897,11 @@ impl Running {
         }
     }
 
+    /// Lets go of its view whose root is `root`.
+    pub fn unmount(&self, root: u64) {
+        self.loaded.unmount(root);
+    }
+
     /// Carries out the command `name` the view's element `element`
     /// declares in its document; `false` where it declares none of that
     /// name.

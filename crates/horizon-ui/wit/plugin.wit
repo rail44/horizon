@@ -135,6 +135,9 @@ interface events {
 
     /// An event at a node the plugin listens at.
     handle: func(node: u64, target: u64, event: string, capture: bool, data: event-data) -> handled;
+    /// Lets go of the view whose root is `root`, with all it made: the
+    /// place it was shown in is gone.
+    unmount: func(root: u64);
     /// Carries out the command `name` the element `node` declares
     /// (`data-commands`); false where it declares none of that name.
     command: func(node: u64, name: string) -> bool;
@@ -158,10 +161,11 @@ interface desktop {
 
 /// What the host does for a plugin with the pane it is shown in.
 interface pane {
-    /// The pane's state as it is now, as WAVE text of the plugin's
-    /// `pane-state`: what the workspace keeps of the pane, and gives its
-    /// `mount` when the pane is made again.
-    set-state: func(state: string);
+    /// The state of the pane the view whose root is `view` is in, as it
+    /// is now, as WAVE text of the plugin's `pane-state`: what the
+    /// workspace keeps of the pane, and gives its `mount` when the pane is
+    /// made again.
+    set-state: func(view: u64, state: string);
 }
 
 /// What the host does for a plugin with files.
