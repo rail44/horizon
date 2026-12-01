@@ -51,6 +51,72 @@ pub(crate) enum Status {
     Cancelled,
 }
 
+/// A tool call's kind as the agent reports it.
+#[derive(Clone, Copy, Debug, PartialEq, ephyra::Arbitrary)]
+pub(crate) enum Kind {
+    Read,
+    Edit,
+    Delete,
+    Move,
+    Search,
+    Execute,
+    Think,
+    Fetch,
+    SwitchMode,
+    Other,
+}
+
+/// What an update does to a list it names: leave it, empty it, or set it.
+#[derive(Clone, Debug, PartialEq, ephyra::Arbitrary)]
+pub(crate) enum ListPatch<T: Arbitrary + 'static> {
+    Keep,
+    Clear,
+    Set {
+        #[ephyra(gen = gens::vec(T::arbitrary()).len(0..=2))]
+        items: Vec<T>,
+    },
+}
+
+/// A file a tool call names.
+#[derive(Clone, Debug, PartialEq, ephyra::Arbitrary)]
+pub(crate) struct File {
+    #[ephyra(gen = word(1))]
+    name: String,
+}
+
+impl File {
+    fn path(&self) -> String {
+        format!("/{}", self.name)
+    }
+}
+
+/// What a change does to a file.
+#[derive(Clone, Copy, Debug, PartialEq, ephyra::Arbitrary)]
+pub(crate) enum Change {
+    Add,
+    Delete,
+    Modify,
+    Move,
+    Copy,
+}
+
+/// One item of a tool call's content.
+#[derive(Clone, Debug, PartialEq, ephyra::Arbitrary)]
+pub(crate) enum Part {
+    Text {
+        #[ephyra(gen = word(0))]
+        text: String,
+    },
+    /// A block that is not text.
+    Image,
+    Diff {
+        #[ephyra(gen = gens::vec(<(Change, File, File)>::arbitrary()).len(0..=2))]
+        changes: Vec<(Change, File, File)>,
+        #[ephyra(gen = gens::option(word(0)))]
+        patch: Option<String>,
+    },
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, ephyra::Arbitrary)]
 pub(crate) enum Severity {
     Info,
@@ -79,6 +145,9 @@ pub(crate) enum Step {
         #[ephyra(gen = gens::int(0u8..=2))]
         id: u8,
         status: Option<Status>,
+        kind: Option<Kind>,
+        locations: ListPatch<File>,
+        content: ListPatch<Part>,
         output: Patch,
     },
     Compaction {
@@ -103,6 +172,10 @@ pub(crate) enum Step {
     Request {
         #[ephyra(gen = gens::int(0u8..=2))]
         id: u8,
+        #[ephyra(gen = gens::option(word(0)))]
+        description: Option<String>,
+        /// Asked by another session: a subagent's.
+        task: bool,
     },
     Resolve {
         #[ephyra(gen = gens::int(0u8..=2))]
@@ -122,6 +195,61 @@ fn blocks(patch: &Patch) -> MaybeUndefined<Vec<v2::ContentBlock>> {
         Patch::Keep => MaybeUndefined::Undefined,
         Patch::Clear => MaybeUndefined::Null,
         Patch::Set { text } => MaybeUndefined::Value(vec![text.as_str().into()]),
+    }
+}
+
+fn listed<T: Arbitrary, U>(patch: &ListPatch<T>, each: impl Fn(&T) -> U) -> MaybeUndefined<Vec<U>> {
+    match patch {
+        ListPatch::Keep => MaybeUndefined::Undefined,
+        ListPatch::Clear => MaybeUndefined::Null,
+        ListPatch::Set { items } => MaybeUndefined::Value(items.iter().map(each).collect()),
+    }
+}
+
+impl Part {
+    fn sent(&self) -> v2::ToolCallContent {
+        match self {
+            Self::Text { text } => v2::ToolCallContent::Content(Box::new(v2::Content::new(
+                v2::ContentBlock::from(text.as_str()),
+            ))),
+            Self::Image => v2::ToolCallContent::Content(Box::new(v2::Content::new(
+                v2::ContentBlock::Image(v2::ImageContent::new("", "image/png")),
+            ))),
+            Self::Diff { changes, patch } => {
+                let changes = (changes.iter())
+                    .map(|(change, from, to)| {
+                        let at = || v2::DiffPathChange::new(to.path());
+                        let pair = || v2::DiffPathPairChange::new(from.path(), to.path());
+                        v2::DiffChange::new(match change {
+                            Change::Add => v2::DiffChangeOperation::Add(at()),
+                            Change::Delete => v2::DiffChangeOperation::Delete(at()),
+                            Change::Modify => v2::DiffChangeOperation::Modify(at()),
+                            Change::Move => v2::DiffChangeOperation::Move(pair()),
+                            Change::Copy => v2::DiffChangeOperation::Copy(pair()),
+                        })
+                    })
+                    .collect();
+                let diff =
+                    v2::Diff::new(changes).with_patch(patch.as_deref().map(v2::DiffPatch::new));
+                v2::ToolCallContent::Diff(Box::new(diff))
+            }
+        }
+    }
+
+    /// What the client draws of it: text, or the files a change names
+    /// (where it leaves them) and whether each was added; nothing of a
+    /// block that is not text.
+    fn drawn(&self) -> Option<ToolContent> {
+        match self {
+            Self::Text { text } => Some(ToolContent::Text(text.clone())),
+            Self::Image => None,
+            Self::Diff { changes, patch } => Some(ToolContent::Diff {
+                changes: (changes.iter())
+                    .map(|(change, _, to)| (to.path(), *change == Change::Add))
+                    .collect(),
+                patch: patch.clone(),
+            }),
+        }
     }
 }
 
@@ -163,8 +291,31 @@ impl Step {
                     ),
                 })
             }
-            Self::Tool { id, status, output } => {
+            Self::Tool {
+                id,
+                status,
+                kind,
+                locations,
+                content,
+                output,
+            } => {
                 let mut call = v2::ToolCallUpdate::new(occurrence(*id));
+                if let Some(kind) = kind {
+                    call.kind = MaybeUndefined::Value(match kind {
+                        Kind::Read => v2::ToolKind::Read,
+                        Kind::Edit => v2::ToolKind::Edit,
+                        Kind::Delete => v2::ToolKind::Delete,
+                        Kind::Move => v2::ToolKind::Move,
+                        Kind::Search => v2::ToolKind::Search,
+                        Kind::Execute => v2::ToolKind::Execute,
+                        Kind::Think => v2::ToolKind::Think,
+                        Kind::Fetch => v2::ToolKind::Fetch,
+                        Kind::SwitchMode => v2::ToolKind::SwitchMode,
+                        Kind::Other => v2::ToolKind::Other,
+                    });
+                }
+                call.locations = listed(locations, |file| v2::ToolCallLocation::new(file.path()));
+                call.content = listed(content, Part::sent);
                 if let Some(status) = status {
                     call.status = MaybeUndefined::Value(match status {
                         Status::Pending => v2::ToolCallStatus::Pending,
@@ -215,9 +366,13 @@ impl Step {
                     notice.description(description.clone()),
                 ))
             }
-            Self::Request { id } => {
-                let request = v2::RequestPermissionRequest::new(
-                    "session",
+            Self::Request {
+                id,
+                description,
+                task,
+            } => {
+                let mut request = v2::RequestPermissionRequest::new(
+                    if *task { "task" } else { "session" },
                     "Run",
                     vec![v2::PermissionOption::new(
                         "approve",
@@ -228,6 +383,7 @@ impl Step {
                 .subject(v2::RequestPermissionSubject::ToolCall(Box::new(
                     v2::ToolCallPermissionSubject::new(v2::ToolCallUpdate::new(occurrence(*id))),
                 )));
+                request.description = description.clone();
                 let permission = Permission::from_request(&request, &v2::SessionId::new("session"))
                     .expect("the request names its tool call");
                 AgentEvent::PermissionRequested(permission, Box::new(request))
@@ -266,6 +422,9 @@ enum Line {
     Tool {
         id: String,
         status: ToolCallStatus,
+        kind: ToolKind,
+        locations: Vec<String>,
+        content: Vec<ToolContent>,
         output: Option<serde_json::Value>,
     },
     Compaction {
@@ -274,6 +433,8 @@ enum Line {
     },
     Permission {
         id: String,
+        reason: String,
+        task: Option<String>,
         decision: Option<PermissionDecision>,
     },
     Notice {
@@ -299,6 +460,9 @@ impl Line {
             AgentFrameItem::ToolCall(call) => Self::Tool {
                 id: call.occurrence_id.clone(),
                 status: call.status,
+                kind: call.kind,
+                locations: call.locations.clone(),
+                content: call.content.clone(),
                 output: call.output.clone(),
             },
             AgentFrameItem::Compaction(compaction) => Self::Compaction {
@@ -307,6 +471,8 @@ impl Line {
             },
             AgentFrameItem::Permission(permission) => Self::Permission {
                 id: permission.identity.occurrence_id.clone(),
+                reason: permission.reason.clone(),
+                task: permission.task_session_id.clone(),
                 decision: permission.decision,
             },
             AgentFrameItem::Notice(notice) => Self::Notice {
@@ -340,6 +506,18 @@ struct Expected {
     phase: Option<SessionPhase>,
     reason: Option<TurnEndReason>,
     revision: u64,
+}
+
+fn list_patched<T: Arbitrary, U>(
+    list: &mut Vec<U>,
+    patch: &ListPatch<T>,
+    each: impl Fn(&T) -> Option<U>,
+) {
+    match patch {
+        ListPatch::Keep => {}
+        ListPatch::Clear => list.clear(),
+        ListPatch::Set { items } => *list = items.iter().filter_map(each).collect(),
+    }
 }
 
 fn patched(text: &mut String, patch: &Patch) {
@@ -402,16 +580,30 @@ impl Expected {
                     _ => unreachable!("a message or a thought"),
                 }
             }
-            Step::Tool { id, status, output } => {
+            Step::Tool {
+                id,
+                status,
+                kind,
+                locations,
+                content,
+                output,
+            } => {
                 let id = occurrence(*id);
-                // A tool call is pending until its status says otherwise.
+                // A tool call is pending, and of no kind, until its updates
+                // say otherwise.
                 let new = Line::Tool {
                     id: id.clone(),
                     status: ToolCallStatus::Pending,
+                    kind: ToolKind::Other,
+                    locations: Vec::new(),
+                    content: Vec::new(),
                     output: None,
                 };
                 let Line::Tool {
                     status: had_status,
+                    kind: had_kind,
+                    locations: had_locations,
+                    content: had_content,
                     output: had,
                     ..
                 } = self.item("tool", &id, new)
@@ -427,6 +619,22 @@ impl Expected {
                         Status::Cancelled => ToolCallStatus::Cancelled,
                     };
                 }
+                if let Some(kind) = kind {
+                    // A kind this client has no drawing of is drawn as other.
+                    *had_kind = match kind {
+                        Kind::Read => ToolKind::Read,
+                        Kind::Edit => ToolKind::Edit,
+                        Kind::Delete => ToolKind::Delete,
+                        Kind::Move => ToolKind::Move,
+                        Kind::Search => ToolKind::Search,
+                        Kind::Execute => ToolKind::Execute,
+                        Kind::Think => ToolKind::Think,
+                        Kind::Fetch => ToolKind::Fetch,
+                        Kind::SwitchMode | Kind::Other => ToolKind::Other,
+                    };
+                }
+                list_patched(had_locations, locations, |file| Some(file.path()));
+                list_patched(had_content, content, Part::drawn);
                 match output {
                     Patch::Keep => {}
                     Patch::Clear => *had = None,
@@ -495,10 +703,23 @@ impl Expected {
                     },
                 })
             }
-            Step::Request { id } => {
+            Step::Request {
+                id,
+                description,
+                task,
+            } => {
                 let id = occurrence(*id);
+                // The request's title, with its description when it has one;
+                // asked by another session, a subagent's, that session's.
                 let asked = Line::Permission {
                     id: id.clone(),
+                    reason: match description.as_deref() {
+                        Some(description) if !description.is_empty() => {
+                            format!("Run — {description}")
+                        }
+                        _ => "Run".to_string(),
+                    },
+                    task: task.then(|| "task".to_string()),
                     decision: None,
                 };
                 // Asked again, it is unanswered again.
@@ -514,6 +735,8 @@ impl Expected {
                 }
                 let held = Line::Permission {
                     id: id.clone(),
+                    reason: String::new(),
+                    task: None,
                     decision: None,
                 };
                 let Line::Permission { decision, .. } = self.item("permission", &id, held) else {

@@ -730,11 +730,25 @@ a status too):
 cargo-mutants over the crate: 81 missed of 375, none new. Tests: 46 and
 one ignored timing.
 
-Left for later: facts nothing checks (`Permission::from_request`'s
-description and task session, a tool call's kind, locations and
-content from the fold, `words()` for a failed session).
+The facts left for later, which nothing checked (2026-12-02), are now
+checked. The fold's reference also has a tool call's kind (a kind this
+client has no drawing of, `switch_mode`, drawn as other), its locations
+and its content (text, nothing of a block that is not text, a change's
+files where it leaves them and whether each was added, and its patch),
+each left, emptied or replaced as an item's text is; and a permission
+request's reason (its title, with its description when that is not
+empty) and, when another session asked, that session as the task's.
+The generated steps carry them, and breaking any one of the mappings in
+the fold fails the property. A session that failed says why its last
+turn did (`words()`, read by the session list): an example beside the
+other statuses', as a property's reference would copy the branch. No
+example held these facts, so none was deleted. cargo-mutants over the
+crate: 81 missed of 375 before, 60 after, none new.
 
 ## 7. Third crate: `horizon-agent-host`'s mapping (2026-12-02)
+
+(The crate, with what follows, was replaced by the runtime on oi-kit in
+131ed36d, the same day; the record is kept for what it learned.)
 
 `Mapper::map` turns a session's events into what one attachment sends:
 ACP session updates, permission requests and their withdrawal. Its

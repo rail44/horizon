@@ -335,6 +335,19 @@ fn a_frame_says_in_a_line_what_its_session_does_or_asks() {
     );
     apply(&mut model, idle(Some(v2::StopReason::EndTurn)));
     assert_eq!(model.frame.words().as_deref(), Some("Built."));
+
+    // A turn that failed: why the last one did, not how an answer begins.
+    let failed = |message: &str| {
+        idle(Some(v2::StopReason::Error(
+            v2::ErrorStopReason::new().error(v2::Error::new(-32603, message)),
+        )))
+    };
+    apply(&mut model, running());
+    apply(&mut model, failed("timed out"));
+    apply(&mut model, running());
+    apply(&mut model, agent_chunk("a2", "Trying again."));
+    apply(&mut model, failed("\nrate limited\nretry in 5 s"));
+    assert_eq!(model.frame.words().as_deref(), Some("rate limited"));
 }
 
 /// A call that failed after its approval was denied reads as denied.
