@@ -40,6 +40,9 @@ pub enum ThreadCommand {
     SaveStatus,
     OpenTaskSession,
     PostMessage,
+    /// A post was shown, by its id: the owner's read position moves to it
+    /// if it is further on.
+    MarkDisplayed(String),
 }
 
 /// Everything the list view can be asked to do.

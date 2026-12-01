@@ -257,6 +257,7 @@ impl BoardThread {
 
     pub fn execute(&self, command: ThreadCommand) {
         match command {
+            ThreadCommand::MarkDisplayed(message) => self.mark_displayed(message),
             ThreadCommand::NextPost | ThreadCommand::PreviousPost => {
                 let forward = command == ThreadCommand::NextPost;
                 let cursor = self.cursor.get_untracked();
@@ -974,7 +975,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
             })
         });
         if let Some((_, (id, _))) = shown {
-            state.mark_displayed(id.clone());
+            on_command.run(ThreadCommand::MarkDisplayed(id.clone()));
             relayout();
         }
     });

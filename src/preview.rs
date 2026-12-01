@@ -20,7 +20,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use horizon_ui::blitz_dom::NodeId;
-use horizon_ui::{El, each_layout, el};
+use horizon_ui::{Component, El, each_layout, el};
 use horizon_ui::{Resource, effect};
 
 use crate::background::Background;
@@ -82,7 +82,9 @@ fn build(path: &std::path::Path) -> Result<Built, String> {
 /// as or why it could not be.
 type Read = (Target, u32, Result<Built, String>);
 
-/// A preview pane's state, for whoever placed it to drive.
+/// What a preview pane keeps: what it was given to show, and that as
+/// last read. Its commands change it; the view ([`PreviewView`]) is given
+/// it and follows it.
 #[derive(Clone, Copy)]
 pub struct Preview {
     /// What the pane is given to show: it follows it.
@@ -92,9 +94,50 @@ pub struct Preview {
 }
 
 impl Preview {
-    /// Reads the file again.
-    pub fn reload(&self) {
-        self.read.refetch();
+    /// A preview, empty until it is given a target. `background` is where
+    /// the file is compiled, and `wake` what a change of the file wakes:
+    /// a build that replaces the file is read again.
+    pub fn new(
+        // What to show: the preview follows it.
+        target: Accessor<Option<Target>>,
+        background: Background,
+        wake: Wake,
+    ) -> Self {
+        // Each read counted, so that a file read again is shown again.
+        let reads = Rc::new(Cell::new(0u32));
+        let read = target.load(move |target| {
+            let compiled = target.clone().map(|target| {
+                let path = target.path.clone();
+                (target, background.run(move || build(&path)))
+            });
+            let read = reads.get() + 1;
+            reads.set(read);
+            async move {
+                let (target, compiled) = compiled?;
+                Some((target, read, compiled.await))
+            }
+        });
+        let preview = Preview { target, read };
+        // The file is watched.
+        let changed = watch::Changed::default();
+        let noted = changed.clone();
+        effect(move |_| {
+            let path = target.get().map(|target| target.path);
+            path.and_then(|path| watch::on(path, noted.clone(), wake.clone()))
+        });
+        // (A change is taken as the file settles, with each layout.)
+        each_layout(move |_| {
+            if changed.settled() {
+                preview.execute(PreviewCommand::Reload);
+            }
+        });
+        preview
+    }
+
+    pub fn execute(&self, command: PreviewCommand) {
+        match command {
+            PreviewCommand::Reload => self.read.refetch(),
+        }
     }
 }
 
@@ -137,32 +180,27 @@ fn shown(built: Result<Built, String>, target: &Target, limits: Limits, wake: Wa
     root
 }
 
-/// A preview pane, empty until it is given a target. `background` is
-/// where the file is compiled, `limits` how far the extension may go
-/// before it is ended, and `wake` what a change of the file wakes.
-pub fn view(
-    // What to show: the pane follows it.
-    target: Accessor<Option<Target>>,
-    background: Background,
-    limits: Limits,
-    wake: Wake,
-) -> (El, Preview) {
-    // Each read counted, so that a file read again is shown again.
-    let reads = Rc::new(Cell::new(0u32));
-    let read = target.load(move |target| {
-        let compiled = target.clone().map(|target| {
-            let path = target.path.clone();
-            (target, background.run(move || build(&path)))
-        });
-        let read = reads.get() + 1;
-        reads.set(read);
-        async move {
-            let (target, compiled) = compiled?;
-            Some((target, read, compiled.await))
-        }
-    });
-    let state = Preview { target, read };
-    let shown_wake = wake.clone();
+/// A preview pane's view, over the preview it keeps: `limits` is how far
+/// the extension may go before it is ended, and `wake` what the
+/// extension's work wakes.
+pub struct PreviewView {
+    pub preview: Preview,
+    pub limits: Limits,
+    pub wake: Wake,
+}
+
+impl Component for PreviewView {
+    fn view(self) -> El {
+        let PreviewView {
+            preview: state,
+            limits,
+            wake,
+        } = self;
+        view(state, limits, wake)
+    }
+}
+
+fn view(state: Preview, limits: Limits, wake: Wake) -> El {
     // Whether what is shown is not yet what was asked for.
     let reading = move || state.target.with(Option::is_some) && state.read.loading();
     // The pane given the keys has them on itself: they go on to what the
@@ -180,63 +218,47 @@ pub fn view(
             shown.focus_within();
         }
     });
-    let root = root
-        .when(
-            move || state.target.with(Option::is_none),
-            || el("div").class(styles::EMPTY).text(NO_PREVIEW),
-        )
-        .when(reading, move || {
-            el("div").class(styles::LOADING).text(move || {
-                let file = (state.target.get()).and_then(|target| {
-                    Some(target.path.file_name()?.to_string_lossy().into_owned())
-                });
-                format!("Loading {}…", file.unwrap_or_default())
-            })
+    root.when(
+        move || state.target.with(Option::is_none),
+        || el("div").class(styles::EMPTY).text(NO_PREVIEW),
+    )
+    .when(reading, move || {
+        el("div").class(styles::LOADING).text(move || {
+            let file = (state.target.get())
+                .and_then(|target| Some(target.path.file_name()?.to_string_lossy().into_owned()));
+            format!("Loading {}…", file.unwrap_or_default())
         })
-        // What was read last stays until the next is ready.
-        .children(
-            Accessor::from(move || {
-                (state.read)
-                    .with(|read| {
-                        read.and_then(Option::as_ref)
-                            .map(|(target, reads, _)| (target.clone(), *reads))
-                    })
-                    .into_iter()
-                    .collect::<Vec<_>>()
-            })
-            .el_each(move |item| {
-                let (target, _) = &item.get();
-                let built = (state.read).with_untracked(|read| {
+    })
+    // What was read last stays until the next is ready.
+    .children(
+        Accessor::from(move || {
+            (state.read)
+                .with(|read| {
                     read.and_then(Option::as_ref)
-                        .map(|(_, _, built)| built.clone())
-                });
-                let shown = shown(
-                    built.unwrap_or_else(|| Err("nothing was read".to_string())),
-                    target,
-                    limits,
-                    shown_wake.clone(),
-                );
-                placed.set(Some(shown));
-                if has_focus.get_untracked() {
-                    shown.focus_within();
-                }
-                shown
-            }),
-        );
-    // The file is watched: a build that replaces it is shown.
-    let changed = watch::Changed::default();
-    let noted = changed.clone();
-    effect(move |_| {
-        let path = state.target.get().map(|target| target.path);
-        path.and_then(|path| watch::on(path, noted.clone(), wake.clone()))
-    });
-    // (A change is taken as the file settles, with each layout.)
-    each_layout(move |_| {
-        if changed.settled() {
-            state.reload();
-        }
-    });
-    (root, state)
+                        .map(|(target, reads, _)| (target.clone(), *reads))
+                })
+                .into_iter()
+                .collect::<Vec<_>>()
+        })
+        .el_each(move |item| {
+            let (target, _) = &item.get();
+            let built = (state.read).with_untracked(|read| {
+                read.and_then(Option::as_ref)
+                    .map(|(_, _, built)| built.clone())
+            });
+            let shown = shown(
+                built.unwrap_or_else(|| Err("nothing was read".to_string())),
+                target,
+                limits,
+                wake.clone(),
+            );
+            placed.set(Some(shown));
+            if has_focus.get_untracked() {
+                shown.focus_within();
+            }
+            shown
+        }),
+    )
 }
 
 /// The preview as a plugin: a pane keeps what it shows, and comes back
@@ -287,15 +309,15 @@ impl PanePlugin for PreviewPlugin {
         target: Option<Target>,
         _: horizon_ui::Callback<std::convert::Infallible>,
     ) -> Mounted<PreviewCommand> {
-        let (view, preview) = view(
-            Accessor::value(target.clone()),
-            self.background,
-            Limits::default(),
-            self.wake,
-        );
+        let preview = Preview::new(Accessor::value(target), self.background, self.wake.clone());
         Mounted {
-            view,
-            run: horizon_ui::Callback::new(move |PreviewCommand::Reload| preview.reload()),
+            view: PreviewView {
+                preview,
+                limits: Limits::default(),
+                wake: self.wake,
+            }
+            .view(),
+            run: horizon_ui::Callback::new(move |command| preview.execute(command)),
             enabled: None,
         }
     }

@@ -524,6 +524,10 @@ struct Kept {
     owner: Owner,
 }
 
+/// The workspace's state and what it does, for the workspace's own parts
+/// (the arrangement of the panes, the lists over it, the palette): they
+/// are given it whole, as Solid's components are given a context. What a
+/// component (`horizon-components`) is given is its props, never this.
 #[derive(Clone, Copy)]
 pub struct Shell {
     pub model: Accessor<Workspace>,

@@ -17,13 +17,13 @@ use std::time::{Duration, Instant};
 
 use horizon::background::Background;
 use horizon::plugin_host::Limits;
-use horizon::preview::{Preview, Target, view};
+use horizon::preview::{Preview, PreviewCommand, PreviewView, Target};
 use horizon::wake::Wake;
 use horizon_theme_css::{Theme, themed};
-use horizon_ui::App;
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::signal;
 use horizon_ui::testing::{Pointer, click_at, pointer};
+use horizon_ui::{App, Component};
 
 /// The component of the extension in `plugins/<name>`, where cargo builds
 /// it.
@@ -77,7 +77,13 @@ fn open_with(path: &Path, arguments: &[&str], read_first: bool, limits: Limits) 
     let mut made = None;
     let app = App::new(600, 500, "Test", horizon_theme_css::CSS, || {
         let (target, set_target) = signal(None);
-        let (root, preview) = view(target, Background::new(told), limits, Wake::default());
+        let preview = Preview::new(target, Background::new(told), Wake::default());
+        let root = PreviewView {
+            preview,
+            limits,
+            wake: Wake::default(),
+        }
+        .view();
         made = Some((root, preview, set_target));
         themed(Theme::built_in, root)
     });
@@ -322,7 +328,7 @@ fn an_extension_s_file_replaced_is_read_and_shown_again() {
 
     // And when asked to.
     let second = opened.all("shown")[0];
-    opened.preview.reload();
+    opened.preview.execute(PreviewCommand::Reload);
     opened.app.run_effects();
     opened.until("a reload", || {
         opened
@@ -369,13 +375,7 @@ fn the_control_plane_shows_a_preview_in_a_pane_of_the_shell() {
     let opened = Opened {
         app,
         // (Not this test's: the panes' own are asked of the shell.)
-        preview: view(
-            signal(None).0,
-            Background::default(),
-            Limits::default(),
-            Wake::default(),
-        )
-        .1,
+        preview: Preview::new(signal(None).0, Background::default(), Wake::default()),
         // (The shell's: the previews are in its panes.)
         root: top.unwrap(),
     };
