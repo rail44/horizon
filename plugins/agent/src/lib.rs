@@ -15,7 +15,7 @@ mod wait;
 #[horizon_ui::plugin(
     name = "agent",
     title = "Agent",
-    uses = ["agent-program", "modal", "horizon-ext:agent/sessions"],
+    uses = ["agent-program", "modal"],
     provides = ["sessions", "horizon:ui/hosted-sessions"]
 )]
 mod agent {
@@ -50,6 +50,19 @@ mod agent {
         session: Holding,
         /// How many of its messages it has been given.
         seen: Cell<usize>,
+    }
+
+    impl Held {
+        /// The session the agent names `id`, held: what the extension's own
+        /// views and commands use it by, as another extension does by the
+        /// interface.
+        pub async fn resume(id: String) -> Result<Held, String> {
+            let session = client::resume(&id).await?;
+            Ok(Held {
+                session: Holding::new(session),
+                seen: Cell::new(0),
+            })
+        }
     }
 
     impl sessions::GuestSession for Held {
@@ -112,11 +125,7 @@ mod agent {
         }
 
         async fn resume(id: String) -> Result<sessions::Session, String> {
-            let session = client::resume(&id).await?;
-            Ok(sessions::Session::new(Held {
-                session: Holding::new(session),
-                seen: Cell::new(0),
-            }))
+            Ok(sessions::Session::new(Held::resume(id).await?))
         }
     }
 
@@ -202,7 +211,7 @@ mod agent {
     pub fn approve(session: String, tool_call: String) {
         job(async move {
             if let Ok(session) = held::resume(session).await {
-                session.approve(&tool_call);
+                session.approve(tool_call);
             }
         });
     }
@@ -211,7 +220,7 @@ mod agent {
     pub fn deny(session: String, tool_call: String, reason: Option<String>) {
         job(async move {
             if let Ok(session) = held::resume(session).await {
-                session.deny(&tool_call, reason.as_deref());
+                session.deny(tool_call, reason);
             }
         });
     }
@@ -229,7 +238,7 @@ mod agent {
     pub fn send(session: String, text: String) {
         job(async move {
             if let Ok(session) = held::resume(session).await {
-                session.prompt(&text);
+                session.prompt(text);
             }
         });
     }
@@ -247,7 +256,16 @@ mod agent {
         job(set_effort_of(session, level));
     }
 
-    use self::horizon_ext::agent::sessions as held;
+    use sessions::GuestSession;
+
+    /// The extension's own way to its sessions.
+    mod held {
+        pub use super::Held as Session;
+
+        pub async fn resume(id: String) -> Result<Session, String> {
+            Session::resume(id).await
+        }
+    }
 
     /// The session the agent names `id`, and its model as what it sent so
     /// far folds into.
@@ -308,7 +326,8 @@ mod agent {
         use horizon_ui::commands::Command;
         use horizon_ui::{Accessor, Component, El};
 
-        use crate::agent::horizon_ext::agent::sessions::Session;
+        use crate::agent::Held as Session;
+        use crate::agent::exports::horizon_ext::agent::sessions::GuestSession;
         use crate::shown::Showing;
 
         /// What a pane keeps: the session it shows, by the agent's name.
@@ -335,11 +354,17 @@ mod agent {
                     Command::new(
                         "approve-tool-call",
                         "Approve Pending Tool Call",
-                        move || oldest(&approving, |session, identity| session.approve(identity)),
+                        move || {
+                            oldest(&approving, |session, identity| {
+                                session.approve(identity.to_string())
+                            })
+                        },
                     )
                     .description("Approve the pending tool call awaiting approval."),
                     Command::new("deny-tool-call", "Deny Pending Tool Call", move || {
-                        oldest(&denying, |session, identity| session.deny(identity, None))
+                        oldest(&denying, |session, identity| {
+                            session.deny(identity.to_string(), None)
+                        })
                     })
                     .description("Deny the pending tool call awaiting approval."),
                     Command::new("cancel-agent-turn", "Cancel Agent Turn", move || {

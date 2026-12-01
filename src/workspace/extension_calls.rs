@@ -1,44 +1,31 @@
-//! What a workspace gives an extension beyond its view: the interfaces
-//! other extensions provide (`crate::provided`), each provider's in one
-//! instance that goes once nothing keeps it.
+//! The interfaces extensions provide to others (`crate::provided`): each
+//! served by the provider's one instance (`instances`), which it holds
+//! while a call into it has not returned or a resource it handed out is
+//! held.
 
 use std::rc::Rc;
 
-use horizon_ui::Owner;
-
 use super::Shell;
 use crate::extension::Running;
-use crate::plugin_host::{Asks, Failure, ProvidedAsks};
+use crate::plugin_host::ProvidedAsks;
 use crate::provided::{ProvidedCall, ProvidedNow, Serving};
 
-/// The instance of an extension that provides interfaces to others, kept
-/// while a call into it has not returned or a resource it handed out is
-/// held.
+/// An extension providing interfaces to others: what serves them, and
+/// what holds its instance while a call into it has not returned or a
+/// resource it handed out is held.
 pub(super) struct Providing {
     name: &'static str,
-    running: Rc<Running>,
+    held: super::instances::Hold,
     serving: Rc<Serving>,
-    failed: Failure,
-    owner: Owner,
+}
+
+impl Providing {
+    fn running(&self) -> &Rc<Running> {
+        &self.held.instance().running
+    }
 }
 
 impl Shell {
-    /// What an extension is given, beyond its pane's own.
-    pub(super) fn extension_asks(&self) -> Asks {
-        let kept = self.kept();
-        Asks {
-            open_url: Some(kept.open_url.clone()),
-            set_state: None,
-            theme: Some(self.theme_asks()),
-            sessions: Some(self.session_asks()),
-            modal: None,
-            workspace: Some(self.workspace_asks()),
-            jobs: None,
-            provided: Some(self.provided_asks()),
-            agent_program: kept.agent_program.clone(),
-        }
-    }
-
     /// The interfaces other extensions provide, for an extension.
     pub(super) fn provided_asks(&self) -> ProvidedAsks {
         let shell = *self;
@@ -82,9 +69,9 @@ impl Shell {
             .find(|providing| {
                 providing.serving.provides(interface)
                     && named.is_none_or(|named| providing.name == named)
-                    && !providing.running.stopped()
+                    && !providing.running().stopped()
             })
-            .map(|providing| (providing.running.clone(), providing.serving.clone()));
+            .map(|providing| (providing.running().clone(), providing.serving.clone()));
         if let Some(running) = running {
             return Ok(running);
         }
@@ -97,29 +84,18 @@ impl Shell {
                 Some(named) => format!("no extension `{named}` provides `{interface}`"),
                 None => format!("no extension provides `{interface}`"),
             })?;
-        let asks = self.extension_asks();
-        // (The shell's, not that of whatever called first: it outlives
-        // that.)
-        let owner = kept.owner.child();
-        let failed = owner.with(Failure::new);
-        let running = match extension.instantiate(asks, kept.wake.clone(), failed) {
-            Ok(running) => Rc::new(running),
-            Err(error) => {
-                owner.cleanup();
-                return Err(format!(
-                    "`{}`, which provides `{interface}`: {error}",
-                    extension.name
-                ));
-            }
-        };
-        owner.with(|| running.follow());
+        let held = self.hold(&extension).map_err(|error| {
+            format!(
+                "`{}`, which provides `{interface}`: {error}",
+                extension.name
+            )
+        })?;
+        let running = held.instance().running.clone();
         let serving = Serving::new(extension.provides.clone(), kept.wake.clone());
         kept.providing.borrow_mut().push(Providing {
             name: extension.name,
-            running: running.clone(),
+            held,
             serving: serving.clone(),
-            failed,
-            owner,
         });
         Ok((running, serving))
     }
@@ -146,7 +122,7 @@ impl Shell {
         };
         let providing = (kept.providing.borrow().iter())
             .find(|providing| providing.serving.provides(interface))
-            .map(|providing| (providing.running.clone(), providing.serving.clone()));
+            .map(|providing| (providing.running().clone(), providing.serving.clone()));
         match providing {
             Some((running, serving)) if now => running.make(serving.release(id)),
             Some((running, serving)) => running.queue(serving.release(id)),
@@ -162,7 +138,7 @@ impl Shell {
         };
         let providing = (kept.providing.borrow().iter())
             .find(|providing| providing.name == extension)
-            .map(|providing| (providing.running.clone(), providing.serving.clone()));
+            .map(|providing| (providing.running().clone(), providing.serving.clone()));
         if let Some((running, serving)) = providing {
             running.queue(serving.release(id));
         }
@@ -173,15 +149,21 @@ impl Shell {
     pub(super) fn let_go_of_idle_providers(&self) {
         let kept = self.kept();
         let (go, stay): (Vec<Providing>, Vec<Providing>) = (kept.providing.take().into_iter())
-            .partition(|providing| providing.serving.idle() || providing.running.stopped());
+            .partition(|providing| providing.serving.idle() || providing.running().stopped());
         // (One made while these go is kept.)
         kept.providing.borrow_mut().splice(0..0, stay);
         for gone in go {
-            if let Some(error) = gone.failed.said.try_get_untracked().flatten() {
+            let failed = gone
+                .held
+                .instance()
+                .failed
+                .said
+                .try_get_untracked()
+                .flatten();
+            if let Some(error) = failed {
                 eprintln!("horizon: the provider `{}`: {error}", gone.name);
             }
-            gone.owner.cleanup();
-            drop(gone.running);
+            drop(gone);
         }
     }
 

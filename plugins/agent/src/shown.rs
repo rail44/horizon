@@ -17,14 +17,15 @@ use horizon_ui::signal;
 use horizon_ui::{Accessor, Callback};
 use serde_json::Value;
 
-use crate::agent::horizon_ext::agent::sessions;
+use crate::agent::Held;
+use crate::agent::exports::horizon_ext::agent::sessions::GuestSession;
 use crate::view::{AgentView, Asked};
 
 /// The session a pane shows, once it is held: what its commands and its
 /// model picker reach it by.
 #[derive(Clone)]
 pub struct Showing {
-    pub session: Rc<RefCell<Option<Rc<sessions::Session>>>>,
+    pub session: Rc<RefCell<Option<Rc<Held>>>>,
     /// The session as folded so far, for a command to read as it is
     /// carried out.
     pub model: Rc<RefCell<AgentModel>>,
@@ -75,7 +76,7 @@ pub fn event_of(message: &str, own: &v2::SessionId) -> Option<AgentEvent> {
 /// it once it is held: the view of it, given that, and what reaches the
 /// session.
 pub fn live(id: String) -> (AgentView, Showing) {
-    let session: Rc<RefCell<Option<Rc<sessions::Session>>>> = Rc::default();
+    let session: Rc<RefCell<Option<Rc<Held>>>> = Rc::default();
     let approvals: Rc<RefCell<Vec<(String, ToolCallIdentity)>>> = Rc::default();
     let model: Rc<RefCell<AgentModel>> = Rc::default();
     let (shown, set_shown) = signal(None);
@@ -98,15 +99,15 @@ pub fn live(id: String) -> (AgentView, Showing) {
                 .map(|(_, identity)| identity.occurrence_id.clone())
         };
         match asked {
-            Asked::Send(text) => session.prompt(&text),
+            Asked::Send(text) => session.prompt(text),
             Asked::Approve(id) => {
                 if let Some(identity) = identity(&id) {
-                    session.approve(&identity);
+                    session.approve(identity);
                 }
             }
             Asked::Deny(id) => {
                 if let Some(identity) = identity(&id) {
-                    session.deny(&identity, None);
+                    session.deny(identity, None);
                 }
             }
             Asked::Stop => session.cancel(),
@@ -115,7 +116,7 @@ pub fn live(id: String) -> (AgentView, Showing) {
     });
     horizon_ui::guest::spawn(async move {
         let held =
-            match sessions::resume(id.clone()).await {
+            match Held::resume(id.clone()).await {
                 Ok(held) => held,
                 Err(error) => {
                     let notice = v2::Notice::new(v2::NoticeSeverity::Error, error);

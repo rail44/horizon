@@ -9,6 +9,7 @@ use horizon_components::{Picker, PickerRow};
 use horizon_session_model::agent_model::{Choice, EffortSelection, ModelChoices};
 use horizon_ui::{Accessor, Callback, Component, Keyed, el, signal};
 
+use crate::agent::exports::horizon_ext::agent::sessions::GuestSession;
 use crate::shown::Showing;
 
 mod styles {
