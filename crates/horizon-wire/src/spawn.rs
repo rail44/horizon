@@ -292,9 +292,7 @@ mod tests {
     #[test]
     fn the_daemon_binaries_resolve_by_name_through_the_same_rule() {
         assert_eq!(
-            resolve_daemon_binary("horizon-agent")
-                .file_name()
-                .unwrap(),
+            resolve_daemon_binary("horizon-agent").file_name().unwrap(),
             std::ffi::OsStr::new("horizon-agent")
         );
         assert_eq!(

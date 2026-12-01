@@ -50,7 +50,7 @@ implemented. Open: the UI that branches. See
 Next, the agent's loop moves onto goose's `oi-kit-agent` (its providers
 replacing rig), its stages and tool trait becoming oi-kit's operations, tool
 providers and tool approval, with the runtime's settings shown over ACP as
-session config options: not started. A session's record is one append-only
+session config options: the first form (one model, no tools) runs in `agent/`. A session's record is one append-only
 JSONL file shaped like pi's session file (entries with `id`/`parentId`, the
 core's own entry types, extensions' records as typed variants the runtime
 lists). The new runtime replaces the current one rather than growing out of

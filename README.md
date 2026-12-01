@@ -25,6 +25,7 @@ sessions, and (future) plugin views run as sessions attached to panes.
 ```sh
 cargo check
 cargo build --workspace
+./scripts/agent.sh build
 ./scripts/extensions.sh build
 cargo test
 cargo run
@@ -32,10 +33,10 @@ cargo run
 
 `cargo run` alone only rebuilds the root `horizon` binary; terminal sessions
 run in `horizon-terminald` (`crates/horizon-terminald`), which Horizon spawns
-on demand, and agent sessions in `horizon-agent-acp`
-(`crates/horizon-agent-acp`), which Horizon starts as its child. Run `cargo build --workspace` at least once (and
-again after touching the runtime crates) or panes will fail to find a runtime
-to spawn. The Markdown view, the wiki and the theme settings are extensions, wasm
+on demand, and agent sessions in `horizon-agent` (`agent/`, a workspace
+of its own), which Horizon starts as its child. Run `cargo build --workspace`
+and `./scripts/agent.sh build` at least once (and again after touching the
+runtimes) or panes will fail to find a runtime to spawn. The Markdown view, the wiki and the theme settings are extensions, wasm
 components the second build command above makes (`rustup target add
 wasm32-wasip2` once); without them Horizon starts and has none of the three. `just dev` builds the whole
 workspace and launches the freshly built binary directly (bypassing `cargo
@@ -99,7 +100,7 @@ manual smoke checks:
   when the extension is not built.
 - `reload terminal runtime`: hands every terminal to a rebuilt
   `horizon-terminald`; the terminal sessions, and what runs in them, go
-  on. The agent's child, `horizon-agent-acp`, is started again whenever it
+  on. The agent's child, `horizon-agent`, is started again whenever it
   ends, from the binary as it is then.
 
 Running the `manage sessions` command opens the list of sessions over

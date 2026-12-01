@@ -5,6 +5,12 @@ description: Drive and observe Horizon's built-in agent sessions from a Claude C
 
 # Dogfooding Horizon's agent from inside a Horizon pane
 
+> Written for the agent runtime before oi-kit, which was removed
+> (`docs/agent-oikit-runtime-design.md`). The agent now has no tools,
+> approvals, sandbox or worktrees yet: they are carried over one at a
+> time. What follows of the CLI control plane still holds; what it says
+> of those parts does not until each is carried over.
+
 You are (probably) running inside a Horizon terminal pane. Confirm:
 `HORIZON_SOCKET` and `HORIZON_SESSION_ID` are set in your environment —
 Horizon injects both into every pane, and the `horizon` CLI reads

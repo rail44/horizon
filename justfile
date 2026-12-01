@@ -1,9 +1,10 @@
-# Build everything (both daemons and the extensions included) and launch the freshly built binary
+# Build everything (the daemons, the agent and the extensions included) and launch the freshly built binary
 # directly. Bypassing `cargo run` keeps cargo's environment (CARGO_*,
 # RUSTUP_*, LD_LIBRARY_PATH into target/debug) out of Horizon and the daemons —
 # see docs/tasks/backlog.md item 12.
 dev *ARGS:
     cargo build --workspace
+    ./scripts/agent.sh build
     ./scripts/extensions.sh build
     ./target/debug/horizon {{ARGS}}
 
@@ -12,6 +13,7 @@ dev *ARGS:
 # at the cost of a slower build.
 dev-release *ARGS:
     cargo build --workspace --release
+    ./scripts/agent.sh build --release
     ./scripts/extensions.sh build --release
     ./target/release/horizon {{ARGS}}
 
@@ -22,5 +24,6 @@ dev-release *ARGS:
 # macOS 26). See scripts/dev-bundle.sh.
 dev-bundle *ARGS:
     cargo build --workspace
+    ./scripts/agent.sh build
     ./scripts/extensions.sh build
     ./scripts/dev-bundle.sh {{ARGS}}

@@ -22,9 +22,9 @@ use std::process::Command;
 use std::time::Duration;
 
 use horizon_daemon_testkit::{
-    AgentPaths, AgentProcess, AgentSpawn, DaemonProcess, connect_hub_client,
-    connect_with_retry, drain_with_timeout, resolve_daemon_binary, scratch_socket,
-    sibling_daemon_binary, wait_for_exit,
+    AgentPaths, AgentProcess, AgentSpawn, DaemonProcess, connect_hub_client, connect_with_retry,
+    drain_with_timeout, resolve_daemon_binary, scratch_socket, sibling_daemon_binary,
+    wait_for_exit,
 };
 use horizon_terminal_core::wire::TerminalAttachment;
 use horizon_terminal_core::wire::{

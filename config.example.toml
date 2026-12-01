@@ -36,17 +36,14 @@
 # knobs still have an environment-variable-only override (no file key at
 # all) -- see "Environment-only overrides" near the bottom.
 #
-# Reload Config applies theme and keybindings live. The agent reads the
-# provider configuration again by itself whenever this file changes.
-# Provider changes affect new sessions and future title calls. Existing sessions
-# keep their conversation and decision connections; an explicit model switch can
-# select a newly configured conversation provider. [terminal]/[ui] need a restart,
-# except the runtime-only font zoom commands and [ui] animation_every_nth_refresh.
+# Reload Config applies theme and keybindings live. The agent
+# (horizon-agent) reads this file when its process starts; Horizon starts
+# it again when it ends. [terminal]/[ui] need a restart, except the
+# runtime-only font zoom commands and [ui] animation_every_nth_refresh.
 #
-# Secrets never go here. OPENAI_API_KEY and the web-search adapter's
-# EXA_API_KEY are environment-only; there is no field for either in this file.
-# The same rule covers [[providers]]: its api_key_env records the environment
-# variable's *name* only (per provider), never a value.
+# Secrets never go here. A provider's key is environment-only: its
+# [[providers]] entry's api_key_env records the environment variable's
+# *name* only, never a value.
 #
 # Setting a key this file used to support (a "retired" key) gets the same
 # "probable typo" treatment as any other unrecognized key at the top level or in a known
@@ -60,35 +57,16 @@
 # nothing else chose one.
 #
 # All three are TOP-LEVEL keys, so they go before any table header. Each is an
-# inline table with exactly two keys: provider (a [[providers]] entry name)
-# and model (the model id, written out).
+# inline table with two keys: provider (a [[providers]] entry name) and
+# model (the model id, written out).
 #
-# - default_model: what a conversation session runs until you switch models.
-#   Unset, or naming no [[providers]] entry: there is no model at all —
-#   startup warns naming the key, and sessions start in the deterministic
-#   fallback (no provider is called) with a first message saying so. It also
-#   takes a third key, effort: the reasoning effort a session starts with,
-#   "none" / "minimal" / "low" / "medium" (default) / "high" / "xhigh" /
-#   "max", fitted to the levels the model takes. A session switches it with
-#   Switch Effort… (or the model picker's Effort row) and `horizon
-#   set-effort`.
-# - small_model: the model AI titles run on, and automatic approval
-#   judgments when no decision model is available. Its provider's vendor
-#   must speak OpenAI's wire (openai, ollama, openrouter, ...; not
-#   anthropic); that entry's base_url and api_key_env serve it. Unset
-#   or invalid (warned at startup), or its key variable unset: tabs keep
-#   their raw titles and that fallback judge is off; it never borrows
-#   another entry's credentials.
-# - decision_model: the decision model (System One API, POST
-#   {decision_url}) automatic approval judgments and turn-continuation
-#   checks ask. Its provider must be an entry with a decision_url, e.g. an
-#   entry with decision_url
-#   "https://ollama.com/v1/systemone" and model "clef:cloud"; that entry's
-#   api_key_env serves it. Unset or invalid, the entry without a
-#   decision_url, or its key variable unset:
-#   startup warns naming the key, automatic approval judgments fall back to
-#   small_model (approval stays with you when that is unavailable too), and
-#   turn-continuation checks are off. Ollama cloud needs a paid plan or credits.
+# - default_model: what every agent session runs on. Unset, or naming no
+#   [[providers]] entry, or its entry's key variable unset: there is no
+#   model, and a turn fails at once saying why.
+# - small_model, decision_model, and default_model's third key, effort:
+#   read by no part of the agent yet. Its titles, approval judgments,
+#   turn-continuation checks and reasoning effort are carried over to the
+#   agent on oi-kit one at a time (docs/agent-oikit-runtime-design.md).
 #
 # default_model  = { provider = "synthetic", model = "hf:deepseek-ai/DeepSeek-V4.1-Flash", effort = "high" }
 # small_model    = { provider = "synthetic", model = "syn:small:text" }
@@ -97,46 +75,24 @@
 # ---------------------------------------------------------------------------
 # [[providers]] — endpoints and credentials, one entry per provider.
 #
-# - Entries are listed in the order written; the picker shows them in that
-#   same file order. Commented out below: both fall back per the rules noted.
-# - vendor: the rig vendor the entry is reached as — "openai" (default),
-#   "anthropic", "ollama", "openrouter", "deepseek", "groq", "mistral",
-#   "moonshot", "zai", ... (rig-core's provider registry). The vendor decides
-#   how requests are spelled for that provider and which catalog its models'
-#   facts (context window, reasoning levels) come from. An endpoint rig has
-#   no vendor for (DeepInfra, synthetic.new) is "openai" with its own
-#   base_url. An entry whose vendor rig cannot reach is dropped with a
-#   warning. The old key `kind` is refused: rewrite it as vendor
-#   (docs/provider-configuration.md).
+# - vendor: how the entry is reached. "openai" (default) and "ollama" are
+#   reached on OpenAI's chat-completions wire at base_url; an endpoint
+#   with no vendor of its own (DeepInfra, synthetic.new) is "openai" with
+#   its own base_url. "anthropic" is not reached by the agent yet.
 # - api_key_env: the environment variable's *name* the entry's API key is
 #   read from — never a value (see the header's secrets rule). Unset means
-#   the vendor's own variable name as rig names it: OPENAI_API_KEY for
-#   openai, ANTHROPIC_API_KEY for anthropic, OLLAMA_API_KEY for ollama. An
-#   entry whose variable is not set is registered but unavailable (grayed
-#   out, not hidden); sessions on it run the ordinary deterministic fallback
-#   instead of calling the provider.
+#   the vendor's own variable: OPENAI_API_KEY for openai, OLLAMA_API_KEY for
+#   ollama. A local ollama (no base_url) needs no key.
 # - base_url: unset means the vendor's own endpoint
-#   (https://api.openai.com/v1 for openai). No environment variable
-#   overrides it.
+#   (https://api.openai.com/v1 for openai, http://localhost:11434/v1 for
+#   ollama). No environment variable overrides it.
 # - decision_url: the full URL of the entry's System One decision route,
-#   used as written (never derived from base_url; no env var overrides it).
-#   Only an entry decision_model names needs it. Providers serve it at
-#   unrelated paths: Ollama cloud at https://ollama.com/v1/systemone,
-#   DeepInfra at https://api.deepinfra.com/v1/decisions.
-# - There is no model here: the picker's candidates are whatever the
-#   provider's own GET /models listing answers (fetched when you drill into
-#   the entry), and default_model / small_model / decision_model above name
-#   the models that
-#   run when nothing else chose one.
+#   for decision_model; read by no part of the agent yet.
 #
 # [[providers]]
 # name = "synthetic"
 # base_url = "https://api.synthetic.new/openai/v1"
 # api_key_env = "SYNTHETIC_API_KEY"
-#
-# [[providers]]
-# name = "claude"
-# vendor = "anthropic"
 #
 # [[providers]]
 # name = "ollama"
@@ -343,9 +299,8 @@ cyan = "#56b6c2"
 #           started from a desktop entry may not have Homebrew's directory
 #           on. A leading "~/" is expanded against $HOME.
 #
-# Read when the agent's process (horizon-agent-acp) starts: Horizon starts it
-# again when it ends, which picks a change up.
-# Without a working runtime every `bash` call asks to run outside a sandbox.
+# Not read by the agent on oi-kit until the part of it that uses this is
+# carried over (docs/agent-oikit-runtime-design.md, "移植").
 # [sandbox]
 # fence = "/opt/homebrew/bin/fence"
 
@@ -405,9 +360,8 @@ cyan = "#56b6c2"
 # any tool configuration living inside it, which can influence later runs of
 # that tool.
 #
-# Applied at session spawn only. Existing sessions keep the grants they
-# started with; the agent's process picks changes up for new ones when it
-# starts again (see [sandbox]).
+# Not read by the agent on oi-kit until the part of it that uses this is
+# carried over (docs/agent-oikit-runtime-design.md, "移植").
 #
 # Commented out: there is no built-in default, and an active entry here
 # would grant real access to anyone who copied this file verbatim.
@@ -441,9 +395,8 @@ cyan = "#56b6c2"
 # that surface (recorded 2026-07-07) is replaced by this explicit, user-owned,
 # per-project decision.
 #
-# Applied at session spawn only. Existing sessions keep the trust they started
-# with; the agent's process picks changes up for new ones when it starts
-# again — same lifecycle as [grants].
+# Not read by the agent on oi-kit until the part of it that uses this is
+# carried over (docs/agent-oikit-runtime-design.md, "移植").
 #
 # Commented out: an empty list (the default) means every project is untrusted,
 # including this one — no AGENTS.md or repository skills load until you add an
@@ -472,34 +425,16 @@ cyan = "#56b6c2"
 # out past 512 MB, and the directory can be removed at any time.
 
 # ---------------------------------------------------------------------------
-# Environment-only overrides — no [agent] file key exists for any of these
-# any more (the whole section retired 2026-07-18), but the event log's and
-# DuckDB projection's paths are still relocatable via env var:
+# Environment-only overrides:
 #
 #   HORIZON_AGENT_SESSIONS_DIR overrides the directory of the agent's session
-#                             logs, one JSONL file per session
-#                             (default: $XDG_DATA_HOME/horizon/sessions,
-#                             falling back to ~/.local/share/horizon/sessions)
-#   HORIZON_AGENT_STATE_DB    overrides the DuckDB projection database path
-#                             (default: $XDG_DATA_HOME/horizon/agent-state.duckdb,
-#                             same fallback as above)
+#                             records, one JSONL file per session
+#                             (default: horizon/agent under the data home)
 #   HORIZON_DATA_HOME         names the data home for Horizon's own data
-#                             alone, ahead of $XDG_DATA_HOME: the two
-#                             defaults above, the board's log, the
-#                             knowledge store and the wiki
-#   HORIZON_MODEL_CATALOG_URL overrides where the model catalog (context
-#                             windows for providers whose /models listing
-#                             declares none) is fetched from
-#                             (default: https://models.dev/api.json)
-#   HORIZON_MODEL_CATALOG_CACHE overrides the catalog's cached copy
-#                             (default: $XDG_CACHE_HOME/horizon/models-dev-api.json,
-#                             falling back to ~/.cache/horizon/...)
+#                             alone, ahead of $XDG_DATA_HOME (falling back
+#                             to ~/.local/share): the agent's records, the
+#                             board's log, the knowledge store and the wiki
 #
-# A leading "~/" in either is expanded against $HOME. Every other former
-# [agent] knob (bash/fs tool caps, the turn-loop guard's iteration cap and
-# doom-loop window, stream-flush cadence, history/instructions budgets) has
-# no override path left at all -- fixed built-in constants in
-# `crates/horizon-agent/src/config.rs`.
 # ---------------------------------------------------------------------------
 
 # Layouts: trees the workspace can be put in (docs/workspace-layout-design.md),

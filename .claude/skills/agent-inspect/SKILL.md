@@ -5,6 +5,12 @@ description: Investigate Horizon agent-session behavior from its persisted JSONL
 
 # Inspecting Horizon agent sessions
 
+> Written for the agent runtime before oi-kit, which was removed
+> (`docs/agent-oikit-runtime-design.md`). Its event log and DuckDB
+> projection are not what `horizon-agent` keeps: a session of the agent
+> now is one JSONL record under `<data home>/horizon/agent`, read as that
+> design's "記録" says. What follows applies to old logs only.
+
 Horizon persists every `agent::contract::Event` of an agent session to that
 session's own append-only JSONL log, and recall catches a DuckDB projection up
 from those logs when it queries. Both are read-only-safe to poke at from outside the app. This skill is

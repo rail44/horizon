@@ -1,6 +1,6 @@
 # エージェントランタイムを oi-kit の上に組む
 
-Status: 方針。実装は未着手。未決は末尾。読んだのは goose のリポジトリ(`github.com/aaif-goose/goose`)の commit 8c075f5(2026-12-01)にある `crates/oi-kit-agent`(crates.io では 0.1.0-alpha.16)と、その周りの `oi-kit-provider-types`・`oi-kit-providers`・`goose`。ビルドと実行はしていない。
+Status: 「最初の形」を実装した(`agent/`)。ほかは移植の途中で、未決は末尾。読んだのは goose のリポジトリ(`github.com/aaif-goose/goose`)の commit 8c075f5(2026-12-01)にある `crates/oi-kit-agent`(crates.io では 0.1.0-alpha.16)と、その周りの `oi-kit-provider-types`・`oi-kit-providers`・`goose`。ビルドと実行はしていない。
 
 ## 目的
 
@@ -51,7 +51,7 @@ goose 本体(`goose` crate)にある hooks(Open Plugins の形式のコマンド
 | type | 中身 | 書くもの |
 |---|---|---|
 | `message` | oi-kit の `Message`。1 メッセージ 1 行 | `ConversationEffect::AppendMessage` |
-| `message_edit` | `targetId` と、表示の可否・operation のメモ・tool call の meta の書き換えのどれか | `SetMessageVisibility`・`SetMessageOperationNote`・`PatchToolRequestMeta` |
+| `message_edit` | `targetId`(対象のメッセージの oi-kit の id。`replace` の後のメッセージも同じ規則で指せる)と、表示の可否・operation のメモ・tool call の meta の書き換えのどれか | `SetMessageVisibility`・`SetMessageOperationNote`・`PatchToolRequestMeta` |
 | `compaction` | 要約のメッセージと、残す範囲の先頭の `id` | 圧縮。`oi_kit_agent::compaction::CompactionEffect::compact` をランタイムの効果の型で差し替え、会話を丸ごと書かずにこの形で書く |
 | `replace` | 会話を丸ごと | 上以外の `ReplaceConversation` |
 | `prompt` | system prompt の節(名前ごと、`null` で外す)と、足したツール・外したツール。最初の要求で全部、以降は変わった分 | ランタイムの `InferenceRequestPreparer` |

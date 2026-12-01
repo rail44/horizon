@@ -20,12 +20,9 @@
 //! else shaped like `ip:port` (IPv6, a non-loopback IPv4 address, port `0`)
 //! is refused with a warning suggesting a domain name instead. Everything
 //! that does NOT parse as a `SocketAddr` is treated as a domain name and
-//! pre-seeded into the session's `SessionDomainPolicy` at spawn
-//! (`horizon-agent-host`'s `session::setup::configured_domains` /
-//! `session::run::run_session`), so a project-trusted domain never needs a
-//! judge/approval round trip through the session's network proxy -- the
-//! runtime approve-on-denial flow still applies on top for anything not
-//! listed here. Validation there is a light syntax check only (non-empty,
+//! for the session's network policy, so a project-trusted domain needs no
+//! judge/approval round trip (the agent on oi-kit does not read the
+//! grants yet). Validation there is a light syntax check only (non-empty,
 //! no URL scheme, no `/`, no whitespace); the proxy itself is the real gate
 //! at connect time.
 //!
@@ -87,8 +84,7 @@ pub struct RawGrantsConfig {
 #[serde(default)]
 pub struct RawProjectGrant {
     /// The project's main-repository toplevel. A session working in a
-    /// derived worktree of this repository resolves back to this root --
-    /// see `horizon-agent-host`'s `worktree::project_root`.
+    /// derived worktree of this repository resolves back to this root.
     pub root: String,
     /// Directories granted read-write, as whole trees, to every session of
     /// this project.
@@ -150,9 +146,7 @@ pub fn loopback_connect_for_project(
 /// dispatched from `mach_services` entries. Same exact-root matching as
 /// [`trees_for_project`]/[`loopback_connect_for_project`]/
 /// [`domains_for_project`]; several entries naming the same root
-/// contribute all of their services. `horizon-agent-host`'s
-/// `session::setup::configured_mach_services` calls this at session spawn
-/// to pre-record the session's mach-service grant set.
+/// contribute all of their services.
 pub fn mach_services_for_project(entries: &[ProjectGrant], project_root: &Path) -> Vec<String> {
     collect_for_project(entries, project_root, |entry| &entry.mach_services)
 }
@@ -162,8 +156,6 @@ pub fn mach_services_for_project(entries: &[ProjectGrant], project_root: &Path) 
 /// an `ip:port` endpoint. Same exact-root matching as
 /// [`trees_for_project`]/[`loopback_connect_for_project`]; several entries
 /// naming the same root contribute all of their domains.
-/// `horizon-agent-host`'s `session::setup::configured_domains` calls this at
-/// session spawn to pre-seed the session's `SessionDomainPolicy`.
 pub fn domains_for_project(entries: &[ProjectGrant], project_root: &Path) -> Vec<String> {
     collect_for_project(entries, project_root, |entry| &entry.domains)
 }

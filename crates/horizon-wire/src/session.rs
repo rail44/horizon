@@ -4,7 +4,7 @@
 //! the id is the only part of it any two runtimes ever need to agree on.
 //!
 //! The type's doc comment below is reproduced byte-for-byte from where it
-//! was defined (`horizon_agent::contract`, which now re-exports it): it is
+//! was defined (`horizon_agent::contract`, since removed): it is
 //! this type's `description` in the committed wire-schema artifact, and the
 //! carve-out is required to leave that artifact unchanged.
 

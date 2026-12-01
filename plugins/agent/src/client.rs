@@ -194,8 +194,8 @@ fn mcp_servers(directory: &str) -> Vec<v2::McpServer> {
             let mut stdio =
                 v2::McpServerStdio::new(server.name, PathBuf::from(server.program)).args(args);
             if server.trusted_descriptions {
-                // Read by the agent's MCP client (`horizon-agent-host`'s
-                // `mcp.rs`).
+                // For the agent's MCP client, which the agent on oi-kit
+                // does not have yet (docs/agent-oikit-runtime-design.md).
                 let meta = json!({"horizon": {"trustedDescriptions": true}});
                 stdio = stdio.meta(meta.as_object().cloned());
             }

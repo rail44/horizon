@@ -124,7 +124,8 @@ impl RawConfig {
 }
 
 /// `[sandbox]`: the runtime the agent's `bash` calls are contained by
-/// (`docs/sandbox-runtime-design.md`). Read when `horizon-agent` starts.
+/// (`docs/sandbox-runtime-design.md`). The agent on oi-kit does not read
+/// it yet (`docs/agent-oikit-runtime-design.md`).
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct RawAgentConfig {
@@ -252,8 +253,8 @@ pub struct ResolvedDecisionModel {
 
 /// One resolved provider entry — [`RawConfig::resolved_providers`]'s output:
 /// entry defaults applied and
-/// nameless entries dropped. This is the shape `horizon-agent` hands to
-/// `horizon_agent::config`, which reads keys from the named variable. The
+/// nameless entries dropped. The agent (`agent/src/provider.rs`) reaches the
+/// entry `default_model` names, reading its key from the named variable. The
 /// file's URLs are used as written; no environment variable overrides them.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResolvedProviderConfig {
@@ -664,18 +665,18 @@ fn home_dir() -> Option<PathBuf> {
     horizon_sandbox::home_dir()
 }
 
-/// Every validated `[[grants.project]]` entry -- what `horizon-agent-host`
-/// consults at session spawn to decide which trees this session's project
-/// may write to (`grants::trees_for_project`). Entries this crate refused
+/// Every validated `[[grants.project]]` entry -- what decides which trees
+/// a session's project may write to (`grants::trees_for_project`); the
+/// agent on oi-kit does not consult it yet. Entries this crate refused
 /// (over-broad, unexpandable) are already dropped, having warned on stderr
 /// when the file was read.
 pub fn project_grants(config: &RawConfig) -> Vec<ProjectGrant> {
     grants::resolve(&config.grants.project, home_dir().as_deref()).0
 }
 
-/// Every validated `trusted_projects` entry — what `horizon-agent-host`
-/// consults at session spawn to decide whether repository skills and
-/// `AGENTS.md`/`CLAUDE.md` instructions may be loaded into the prompt. Each
+/// Every validated `trusted_projects` entry — what decides whether
+/// repository skills and `AGENTS.md`/`CLAUDE.md` instructions may be
+/// loaded into the prompt; the agent on oi-kit does not consult it yet. Each
 /// entry is expanded the same way `[[grants.project]]` `root` is (a leading
 /// `~/` against `$HOME`, then required to be absolute); an entry that
 /// doesn't survive that expansion is warned about on stderr and dropped,

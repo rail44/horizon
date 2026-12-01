@@ -17,6 +17,7 @@ pointed-to document instead.
 ```sh
 cargo check
 cargo build --workspace
+./scripts/agent.sh build
 ./scripts/extensions.sh build
 cargo test
 cargo run
@@ -24,16 +25,17 @@ cargo run
 
 `cargo build --workspace` is the canonical build command: `cargo run` alone
 only rebuilds the root `horizon` binary, and Horizon's sessions run in
-**two** other processes — `horizon-agent-acp` (`crates/horizon-agent-acp`)
-hosts agent sessions as Horizon's child, speaking ACP over its standard
-input and output (`docs/agent-stdio-child-design.md`), and
-`horizon-terminald` (`crates/horizon-terminald`), a daemon Horizon spawns
-on demand, owns every PTY (`docs/terminald-split-design.md`).
+**two** other processes — `horizon-agent` hosts agent sessions as
+Horizon's child, speaking ACP over its standard input and output
+(`docs/agent-oikit-runtime-design.md`), and `horizon-terminald`
+(`crates/horizon-terminald`), a daemon Horizon spawns on demand, owns
+every PTY (`docs/terminald-split-design.md`). The agent is a workspace of
+its own (`agent/`, its loop goose's oi-kit), which `cargo build
+--workspace` does not build: `./scripts/agent.sh build` does, into the
+same `target/`.
 If either binary was never built (or is stale after a change on its side),
 `cargo run` still starts Horizon but that domain's panes fail to spawn a
-runtime — run `cargo build --workspace` first (and again after touching
-`crates/horizon-agent`, `crates/horizon-agent-host` or
-`crates/horizon-agent-acp`, or
+runtime — build it first (and again after touching `agent/`, or
 `crates/horizon-terminal-core`/`crates/horizon-terminald`). A rebuilt
 agent is used without a restart: a new agent session, or one opened
 again, finds the binary changed and starts on a process of the new
@@ -49,7 +51,7 @@ before handovers is drained instead, once, and its terminals end.
 **A terminal protocol bump needs a full Horizon restart, not a runtime
 reload.** The terminal hub compares its protocol version in its `hello`
 (`MIN_SUPPORTED == current`). Rebuild, then restart the app itself. The
-line to `horizon-agent-acp` is standard ACP v2 with no extension of
+line to `horizon-agent` is standard ACP v2 with no extension of
 Horizon's, and has no version of its own to compare.
 
 The Markdown view, the wiki, the theme settings, the list of sessions,
@@ -71,22 +73,27 @@ those.
 
 ```sh
 cargo fmt
+./scripts/agent.sh fmt --all
 CARGO_BUILD_WARNINGS=deny cargo clippy --workspace --all-targets --locked -- -D warnings
+CARGO_BUILD_WARNINGS=deny ./scripts/agent.sh clippy --all-targets --locked -- -D warnings
 CARGO_BUILD_WARNINGS=deny ./scripts/extensions.sh clippy --locked -- -D warnings
 ./scripts/extensions.sh build --locked
+./scripts/agent.sh build --locked
 cargo nextest run --workspace --locked
+./scripts/agent.sh nextest run --locked
 ./scripts/check-wire-schema.sh
 ```
 
 **Inside a sandboxed agent session, run the `sandboxed` nextest profile
 instead of the default one** (`cargo nextest run --profile sandboxed
---workspace --locked`; the other steps are unchanged). Some tests
+--workspace --locked` and `./scripts/agent.sh nextest run --profile
+sandboxed --locked`; the other steps are unchanged). Some tests
 verify the host boundary the sandbox enforces — they bind real sockets,
 write to literal `/tmp`, need directories outside any repository, or
-spawn a real `horizon-agent-acp` — so they cannot pass from inside
+spawn a real daemon — so they cannot pass from inside
 containment, and making them pass would mean removing the containment
-they verify. The profile skips exactly those (`.config/nextest.toml`
-lists them with reasons); the integrator running the default profile
+they verify. The profile skips exactly those (`.config/nextest.toml` and
+`agent/.config/nextest.toml` list them with reasons); the integrator running the default profile
 covers them when the branch lands. Do not hand-build an exclusion
 list: a failure *outside* the profile's skip set is a real finding. When
 you add a boundary test that cannot pass under containment, also add it to the
@@ -125,8 +132,8 @@ changed a wire type, regenerate the artifacts first:
 test).
 
 `--workspace` is load-bearing: bare `cargo clippy`/`cargo nextest run`
-from the repo root silently skip the
-`horizon-agent-acp`/`horizon-terminald`/`horizon-agent` crates. nextest runs
+from the repo root silently skip the member crates (`horizon-terminald`
+among them), and no root command reaches `agent/`. nextest runs
 each test in its own process (no cross-test env leakage) but does not run
 doctests; the workspace currently has none — add `cargo test --doc` here if
 that changes.
@@ -152,12 +159,12 @@ cheap and catches what no longer compiles in the crates that use the
 changed ones. Some links are outside the dependency graph,
 so a filter by crate does not see them: the extensions (`plugins/*`) are
 tested by the root package's tests that load them (`tests/extension.rs`,
-`tests/wiki.rs`, ...), and the processes (`horizon-agent-acp`,
+`tests/wiki.rs`, ...), and the processes (`horizon-agent`,
 `horizon-terminald`, `horizon-logd`) by the root package's tests that
 spawn them (`tests/terminald.rs`, `tests/board_logd.rs`, and
-`tests/extension.rs`'s agent extension over the real `horizon-agent-acp`).
+`tests/extension.rs`'s agent extension over the real `horizon-agent`).
 A change to `Cargo.lock`, `.cargo/` or `.config/nextest.toml` reaches
-everything.
+everything. The agent's own tests are `./scripts/agent.sh nextest run`.
 
 For refactoring discovery, see [the audit tool](scripts/refactor-audit/README.md)
 and [the review guide](docs/refactoring-review.md). They cover reproducible
@@ -175,11 +182,10 @@ The agent's `bash` calls run contained by Fence
 a machine-level install like the ones below: Homebrew on macOS (`brew tap
 fencesandbox/tap && brew install fencesandbox/tap/fence`), the release
 binary or `go install github.com/fencesandbox/fence/cmd/fence@latest` on
-Linux, which also needs `bwrap` and `socat`. Without it Horizon runs and
-every `bash` call asks to run outside a sandbox; the tests that start it
-(`crates/horizon-sandbox/tests/fence.rs` and a few in `horizon-agent` and
-`horizon-agent-acp`) fail with a message saying so. `config.toml`'s
-`[sandbox] fence` names the binary when it is not on the daemon's `PATH`.
+Linux, which also needs `bwrap` and `socat`. The agent on oi-kit has no
+`bash` yet (`docs/agent-oikit-runtime-design.md`, "移植"); the tests that
+start Fence (`crates/horizon-sandbox/tests/fence.rs`) fail without it with
+a message saying so.
 
 `crates/horizon-terminal-core` builds its terminal engine, libghostty-vt,
 from source with Zig 0.17 (the `libghostty-vt-sys` crate's build script
@@ -187,7 +193,9 @@ calls `zig build`): install it once, e.g. `proto install zig 0.17.1 --pin
 global`. The repo's `.cargo/config.toml` has the engine built optimized in
 every profile (`LIBGHOSTTY_VT_SYS_OPTIMIZE`); its comment says why.
 
-`crates/horizon-agent` links DuckDB dynamically, and the library is a
+Nothing in the root workspace or the agent's links DuckDB (the agent's
+session records are JSONL). The DuckDB extensions (`duckdb-ext/`, a
+workspace of their own) do, dynamically, and the library is a
 machine-level install, not a repository one. Install it once with
 `scripts/install-duckdb-prefix.sh`, which verifies and unpacks DuckDB 2.0's
 prebuilt `duckdb-shared-libs-*` release archive into `~/opt/duckdb/<version>`
@@ -210,9 +218,8 @@ The rpath is load-bearing: libduckdb-sys links by name only, so without it
 the loader resolves `libduckdb.so` from the system — 1.5.0 on Void — and the
 binary runs a different engine than the bindings target. It is scoped to the
 host `cfg` on purpose, because a global `RUSTFLAGS` would also reach the
-`wasm32-wasip2` preview build. `ldd target/debug/horizon-agent-acp` must show
-the `~/opt/duckdb/current` path, and an rpath also survives a GUI started
-from a desktop entry, which inherits no shell environment.
+`wasm32-wasip2` preview build. `ldd` of a binary that links it must show
+the `~/opt/duckdb/current` path.
 
 Shared, not static: DuckDB 2.0 ships `core_functions` (`now()`, `range()`, …)
 as a *separate* static archive, and libduckdb-sys's static link pulls in only
@@ -230,23 +237,8 @@ library during the build, and still emits no rpath — `cargo test` then sees
 binary loads the system 1.5. A test asserting the engine version therefore
 proves nothing; check `ldd`.
 
-A machine that cannot fetch the archive can build with
-`cargo build --workspace --features horizon-agent/bundled-duckdb`, which
-compiles DuckDB from source (slow — the single largest compile unit here,
-paid again by every build/check/clippy/test profile).
-
-Storage compatibility, measured rather than assumed (2026-10-23): DuckDB
-2.0 reports `PRAGMA version` = v2.0.0, opens the existing
-`agent-state.duckdb` (1.5 format) and lists every projection table; after a
-2.0 write plus `CHECKPOINT`, DuckDB 1.5.0 still reads the same file. The
-upgrade is not one-way, and the projection is rebuildable from the JSONL log
-regardless.
-
-From 2.0.0 to 2.0.1 (2026-11-27), measured the same way: DuckDB 2.0.1 reads a
-file DuckDB 2.0.0 wrote, and after a 2.0.1 write plus `CHECKPOINT` 2.0.0
-still reads it. A machine moving to 2.0.1 runs
-`scripts/install-duckdb-prefix.sh` again; `~/opt/duckdb/current` then
-points at it.
+A machine moving to a newer DuckDB runs `scripts/install-duckdb-prefix.sh`
+again; `~/opt/duckdb/current` then points at it.
 
 A model test (`crates/horizon-workspace/src/tests/model.rs`,
 `docs/testing-approach-design.md` §2.1) runs the `quint` CLI, a
@@ -323,22 +315,16 @@ every key, precedence (env var > config file > built-in default), what
 environment-only path overrides. Provider entries are described in
 `docs/provider-configuration.md`.
 
-Secrets (`OPENAI_API_KEY`, `EXA_API_KEY`) are environment-only and never
-read from the file. Three more settings exist only as environment variables
-and are not in the example file, all measurement switches:
-`HORIZON_AGENT_CLEARING_THRESHOLD_PCT` (Tier 1 compaction's trigger
-percentage, clamped 1..=100, see `docs/agent-compaction-design.md`),
-`HORIZON_AGENT_JUDGE_ASK_THRESHOLD` and
-`HORIZON_AGENT_CONTINUATION_THRESHOLD` (the decision model's two
-probability thresholds, clamped 0..=1, see
-`docs/agent-decision-model-design.md`). Model ids come only from the file's
-`default_model`/`small_model`/`decision_model` pairs
-(`docs/provider-configuration.md`).
+Secrets (the providers' keys, named by each entry's `api_key_env`) are
+environment-only and never read from the file. The agent runs on the
+file's `default_model` pair, reached on OpenAI's wire
+(`agent/src/provider.rs`); what else the file says of the agent is not
+read until the agent's part that reads it is carried over
+(`docs/agent-oikit-runtime-design.md`).
 
 `crates/horizon-config` is the loader — the single file-schema, parse, and
-path-resolution owner. `horizon-agent-acp` depends on it directly, and
-`horizon-agent` takes resolved named provider values as plain arguments
-rather than parsing the file itself (see that crate's `config` module doc).
+path-resolution owner. The agent (`agent/`) depends on it by path and reads
+the file once, when its process starts.
 
 ## GUI Verification
 
@@ -361,19 +347,20 @@ scale other than one sets the document's viewport to it and paints at it
 real runtimes, each started for the test with a data home of its own: a
 session created and typed into, the workspace coming back after the
 shell is closed, a runtime reloaded. `tests/extension.rs` runs the agent
-extension over the real `horizon-agent-acp` with a provider whose key is
-unset (it answers with the session's fallback).
+extension over the real `horizon-agent` with a provider whose key is
+unset (a turn fails at once and says why). The agent's own
+`agent/tests/acp.rs` runs its binary over ACP against an endpoint the test
+serves on OpenAI's wire.
 
-What the agent itself does with a build -- its tools, the sandbox, the
-approvals, with the real provider -- is seen without the running Horizon
-and without restarting it: `cargo build --workspace`, then
+What the agent itself does with a build, with the real provider, is seen
+without the running Horizon and without restarting it: `cargo build
+--workspace` and `./scripts/agent.sh build`, then
 `./target/debug/horizon-agent-probe --dir <directory> "<prompt>"
-["<prompt>"...]` starts the `horizon-agent-acp` beside it as its child, with a data
+["<prompt>"...]` starts the `horizon-agent` beside it as its child, with a data
 home of its own, runs one session there, and prints every message, tool
 call and approval as a JSON line (approvals are denied unless `--approve`;
 `crates/horizon-agent-probe/src/main.rs` says the rest). It reads the
-user's `config.toml`, and a session that enters a worktree makes it in the
-real repository, ending it as a terminated session does.
+user's `config.toml`.
 
 An extension -- a view built as a wasm component with its manifest in
 it, written as one module under `horizon_ui::plugin` (`plugins/markdown`),
@@ -444,10 +431,11 @@ their wiring:
   writes the keys.
 - The agent's view and client are an extension, `plugins/agent`; the fold
   from ACP session updates to what the pane shows is
-  `crates/horizon-session-model`. Contract/providers/tools/persistence
-  live in `crates/horizon-agent`; the sessions are hosted by
-  `crates/horizon-agent-host`, served by `crates/horizon-agent-acp` over its standard input and output — see
-  `docs/acp-agentd-design.md` and `docs/agent-as-extension-design.md`.
+  `crates/horizon-session-model`. The agent itself is `agent/`, a
+  workspace of its own: one crate and one binary, `horizon-agent`, an
+  ACP agent over its standard input and output whose loop is goose's
+  oi-kit, its sessions recorded as JSONL — see
+  `docs/agent-oikit-runtime-design.md` and `docs/agent-as-extension-design.md`.
 - `board/` — the task board as two session-less views, the list and the
   thread, over `crates/horizon-board`; what they decide from, with no
   UI in it, is beside them (`model.rs`, `activity.rs`, `chrome.rs`,
@@ -548,17 +536,15 @@ their wiring:
 - **A test's own values reach the code as arguments; an environment
   variable only crosses a process.** A limit a test shortens, or a step
   it holds until it lets it go, is passed in where the code is built or
-  opened (`Opening::read_extensions`, `WriterHandle::open_silently`'s
-  `before_rebuild`, `AgentdHandle::start_within`'s `Timeouts`, the
-  preview's `Limits`), not set with `std::env::set_var` in the test's
-  process. Only a process the test spawns (a daemon) is reached through
-  its environment, and its own binary turns the variable into the
-  argument (`HORIZON_AGENT_TEST_*_GATE` in `horizon-agent-acp`'s
-  `main.rs`). Owner decision 2026-11-20.
+  opened (`Opening::read_extensions`, the preview's `Limits`), not set
+  with `std::env::set_var` in the test's process. Only a process the test
+  spawns (a daemon) is reached through its environment, and its own
+  binary turns the variable into the argument (`agent/src/main.rs` reads
+  the environment once and hands `horizon_agent::Start::read` what it
+  read). Owner decision 2026-11-20.
 - **Design decisions are recorded under `docs/`** (e.g.
-  `agent-pane-design.md`, `agent-provider-contract.md`,
-  `agent-duckdb-state-design.md`). Add or update a doc when making a
-  non-obvious architectural decision.
+  `agent-oikit-runtime-design.md`, `terminald-split-design.md`). Add or
+  update a doc when making a non-obvious architectural decision.
 - **Confirm your worktree before editing; keep `main` untouched.**
   Sessions share this filesystem, and the shared main checkout is live
   working state — a session has edited it by mistake before. Before
