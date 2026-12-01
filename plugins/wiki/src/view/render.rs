@@ -7,9 +7,8 @@
 //! text node there.
 
 use std::ops::Range;
-use std::rc::Rc;
 
-use horizon_ui::{El, el};
+use horizon_ui::{Callback, El, el};
 
 use horizon_wiki::view_model::WikiPage;
 use markdown::ParseOptions;
@@ -61,7 +60,7 @@ struct Drawing<'a> {
     /// Where the block starts in the body.
     at: usize,
     marks: &'a [Mark],
-    on_link: Rc<dyn Fn(&str)>,
+    on_link: Callback<String>,
     pieces: Vec<Piece>,
 }
 
@@ -143,10 +142,10 @@ impl Drawing<'_> {
                     self.inlines(child, element, root);
                 }
                 Node::Link(link) => {
-                    let (target, on_link) = (link.url.clone(), self.on_link.clone());
+                    let (target, on_link) = (link.url.clone(), self.on_link);
                     let element = el("span")
                         .class(horizon_components::LINK)
-                        .on("click", move |_| on_link(&target));
+                        .on("click", move |_| on_link.run(target.clone()));
                     into.child(element);
                     self.inlines(child, element, root);
                 }
@@ -238,7 +237,7 @@ pub(super) fn block(
     page: &WikiPage,
     range: Range<usize>,
     marks: &[Mark],
-    on_link: Rc<dyn Fn(&str)>,
+    on_link: Callback<String>,
 ) -> (El, Vec<Piece>) {
     let element = el("div").class(styles::BLOCK);
     let source = &page.document.body[range.clone()];

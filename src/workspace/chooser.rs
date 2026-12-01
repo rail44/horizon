@@ -94,5 +94,5 @@ pub(super) fn view(shell: Shell, search: Search, placement: Placement) -> El {
             }
         }
     };
-    picker::view(search, rows, picked, "open")
+    picker::view(search, rows, horizon_ui::Callback::new(picked), "open")
 }

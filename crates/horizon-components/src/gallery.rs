@@ -220,8 +220,6 @@ fn fields() -> El {
 
 /// Rendered Markdown, with each way its headings are drawn.
 fn markdown() -> El {
-    use std::rc::Rc;
-
     use crate::markdown::{Headings, render};
 
     const SAMPLE: &str = "# A heading\n\nA paragraph with `code` in it, a [link](there), and \
@@ -230,7 +228,7 @@ fn markdown() -> El {
     let shown = |headings| {
         el("div")
             .attr("style", "flex: 1; min-width: 0;")
-            .child(render(SAMPLE, headings, Rc::new(|_| {})))
+            .child(render(SAMPLE, headings, None))
     };
     entry(
         "markdown",

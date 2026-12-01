@@ -2,8 +2,6 @@
 //! (`horizon_components::markdown`) and scrolled. The Markdown view
 //! itself is an extension's (`plugins/markdown`), and is not timed here.
 
-use std::rc::Rc;
-
 use horizon_components::markdown::{Headings, render};
 use horizon_theme_css::{Theme, themed};
 use horizon_ui::el;
@@ -39,7 +37,7 @@ fn scroll(sections: usize) -> Vec<Frame> {
     let mut stage = Stage::new(800, 800, horizon_theme_css::CSS, || {
         let root = el("div")
             .attr("style", "height: 100%; overflow-y: scroll;")
-            .child(render(&text, Headings::Scaled, Rc::new(|_: &str| {})));
+            .child(render(&text, Headings::Scaled, None));
         themed(Theme::built_in, root)
     });
     stage.until_text("the document", "0 番目の節");

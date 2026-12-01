@@ -57,5 +57,5 @@ pub(super) fn view(shell: Shell) -> El {
             shell.change(Workspace::exit_workspace_mode);
         }
     };
-    picker::view(shell.search, rows, picked, "run")
+    picker::view(shell.search, rows, horizon_ui::Callback::new(picked), "run")
 }

@@ -123,5 +123,10 @@ pub(super) fn view(shell: Shell) -> El {
             shell.apply_layout(name);
         }
     };
-    picker::view(shell.search, rows, picked, "apply")
+    picker::view(
+        shell.search,
+        rows,
+        horizon_ui::Callback::new(picked),
+        "apply",
+    )
 }

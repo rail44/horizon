@@ -544,7 +544,7 @@ fn post(
     let text = match spoken {
         Voice::Agent => el("div").class(styles::TEXT).children(
             Accessor::from(move || vec![shown()])
-                .el_each(|shown| render(&shown.get(), Headings::AsText, Rc::new(|_| {}))),
+                .el_each(|shown| render(&shown.get(), Headings::AsText, None)),
         ),
         _ => el("div").class((styles::TEXT, styles::PLAIN)).text(shown),
     };
@@ -855,7 +855,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
                 let body = &item.get();
                 el("div")
                     .class(styles::TEXT)
-                    .child(render(body, Headings::AsText, Rc::new(|_| {})))
+                    .child(render(body, Headings::AsText, None))
             }),
         )
         .children(
@@ -979,32 +979,30 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
         }
     });
 
-    root.keys(super::list::keyed(THREAD_KEYS, move |command| {
-        on_command.run(command)
-    }))
-    // The band, the column and the field are built once and stay: with no
-    // task to show they are only not drawn.
-    .class(styles::BOARD_THREAD)
-    .class(move || (!found()).then_some(styles::NONE))
-    .when(
-        move || !found(),
-        || {
-            el("div")
-                .class(styles::MISSING)
-                .text(chrome::TASK_NOT_FOUND)
-        },
-    )
-    .child(task_band)
-    .when(
-        move || found() && state.notice.with(Option::is_some),
-        move || {
-            Notice {
-                tone: NoticeTone::Danger,
-                text: (move || state.notice.get().unwrap_or_default()).into(),
-            }
-            .class(styles::NOTICE)
-        },
-    )
-    .child(column)
-    .child(composer)
+    root.keys(super::list::keyed(THREAD_KEYS, on_command))
+        // The band, the column and the field are built once and stay: with no
+        // task to show they are only not drawn.
+        .class(styles::BOARD_THREAD)
+        .class(move || (!found()).then_some(styles::NONE))
+        .when(
+            move || !found(),
+            || {
+                el("div")
+                    .class(styles::MISSING)
+                    .text(chrome::TASK_NOT_FOUND)
+            },
+        )
+        .child(task_band)
+        .when(
+            move || found() && state.notice.with(Option::is_some),
+            move || {
+                Notice {
+                    tone: NoticeTone::Danger,
+                    text: (move || state.notice.get().unwrap_or_default()).into(),
+                }
+                .class(styles::NOTICE)
+            },
+        )
+        .child(column)
+        .child(composer)
 }

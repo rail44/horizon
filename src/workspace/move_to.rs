@@ -61,5 +61,10 @@ pub(super) fn view(shell: Shell) -> El {
             }
         });
     };
-    picker::view(shell.search, rows, picked, "move")
+    picker::view(
+        shell.search,
+        rows,
+        horizon_ui::Callback::new(picked),
+        "move",
+    )
 }

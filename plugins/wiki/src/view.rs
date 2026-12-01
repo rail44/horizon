@@ -289,7 +289,7 @@ fn build(given: Wiki) -> El {
                 let Some(range) = page.blocks.get(*index).cloned() else {
                     return el("div");
                 };
-                let on_link: Rc<dyn Fn(&str)> = Rc::new(move |target| state.follow_link(target));
+                let on_link = Callback::new(move |target: String| state.follow_link(&target));
                 let (element, pieces) = render::block(&page, range, &marks, on_link);
                 drawing.pieces.borrow_mut().insert(*index, pieces);
                 drawing.blocks.borrow_mut().insert(*index, element);

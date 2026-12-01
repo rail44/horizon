@@ -1,9 +1,7 @@
 //! Markdown as elements of the document, drawn the same wherever it is
 //! placed: an agent's message, a post, a Markdown file.
 
-use std::rc::Rc;
-
-use horizon_ui::{El, el};
+use horizon_ui::{Callback, El, el};
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 mod styles {
@@ -44,8 +42,9 @@ pub enum Headings {
     AsText,
 }
 
-/// Markdown as elements, a link calling `on_link` with where it points.
-pub fn render(source: &str, headings: Headings, on_link: Rc<dyn Fn(&str)>) -> El {
+/// Markdown as elements, a link telling `on_link` where it points, where
+/// one is given.
+pub fn render(source: &str, headings: Headings, on_link: Option<Callback<String>>) -> El {
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     // The elements open at this point of the text, innermost last.
@@ -88,10 +87,12 @@ pub fn render(source: &str, headings: Headings, on_link: Rc<dyn Fn(&str)>) -> El
                     Tag::Strong => el("strong"),
                     Tag::Strikethrough => el("s"),
                     Tag::Link { dest_url, .. } => {
-                        let (target, on_link) = (dest_url.to_string(), on_link.clone());
-                        el("span")
-                            .class(crate::LINK)
-                            .on("click", move |_| on_link(&target))
+                        let target = dest_url.to_string();
+                        el("span").class(crate::LINK).on("click", move |_| {
+                            if let Some(on_link) = on_link {
+                                on_link.run(target.clone());
+                            }
+                        })
                     }
                     Tag::Table(_) => el("table"),
                     Tag::TableHead | Tag::TableRow => el("tr"),

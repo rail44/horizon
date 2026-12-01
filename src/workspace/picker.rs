@@ -7,7 +7,7 @@
 use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::keys::Key;
-use horizon_ui::{Class, El, el};
+use horizon_ui::{Callback, Class, El, el};
 use horizon_ui::{Keyed, Setter, memo, signal, untrack};
 
 use super::styles;
@@ -78,7 +78,7 @@ impl Keyed for Listed {
 pub(super) fn view(
     search: Search,
     rows: impl Fn(&str) -> Vec<Row> + Send + Sync + 'static,
-    picked: impl Fn(usize) + Clone + 'static,
+    picked: Callback<usize>,
     enter: &str,
 ) -> El {
     list(search, rows, picked, enter, ("close", || false))
@@ -88,7 +88,7 @@ pub(super) fn view(
 fn list(
     search: Search,
     rows: impl Fn(&str) -> Vec<Row> + Send + Sync + 'static,
-    picked: impl Fn(usize) + Clone + 'static,
+    picked: Callback<usize>,
     enter: &str,
     (leave, back): (&str, impl Fn() -> bool + 'static),
 ) -> El {
@@ -101,7 +101,6 @@ fn list(
         })
         .focus();
     let rows = memo(move |_| rows(&search.query.get()));
-    let clicked = picked.clone();
     let listed = Accessor::from(move || {
         (rows.get().into_iter().enumerate())
             .map(|(index, row)| Listed { index, row })
@@ -110,7 +109,6 @@ fn list(
     let items = el("div")
         .class(styles::ITEMS)
         .children(listed.el_each(move |listed| {
-            let clicked = clicked.clone();
             let index = move || listed.with(|listed| listed.index);
             let parts = Accessor::from(move || listed.with(|listed| listed.row.parts.clone()));
             el("div")
@@ -122,7 +120,7 @@ fn list(
                     let indent = listed.with(|listed| listed.row.indent);
                     format!("padding-left: calc({}px - var(--line))", 12. + indent)
                 })
-                .on("click", move |_| clicked(untrack(index)))
+                .on("click", move |_| picked.run(untrack(index)))
                 .children(parts.el_each(|part| {
                     let (class, text) = part.get();
                     el("div").class(class).text(&text)
@@ -153,7 +151,7 @@ fn list(
             Key::when("enter", enter, move || {
                 let (at, count) = chosen();
                 if count > 0 {
-                    picked(at);
+                    picked.run(at);
                 }
                 count > 0
             }),

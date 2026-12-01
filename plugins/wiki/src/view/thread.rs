@@ -1,8 +1,6 @@
 //! A comment thread as the wiki view draws it: its card, closed or open,
 //! the field for a comment, and the dialog a thread is read in.
 
-use std::rc::Rc;
-
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::{El, el, prevent_default, stop_propagation};
 
@@ -74,7 +72,7 @@ pub(super) fn post(annotation: &Annotation) -> El {
         .child(horizon_components::markdown::render(
             &annotation.body.value,
             horizon_components::markdown::Headings::AsText,
-            Rc::new(|_| {}),
+            None,
         ))
         .child(el("div").class(styles::WHEN).text(&when))
 }

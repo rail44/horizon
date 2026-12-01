@@ -10,7 +10,6 @@
 //! links is `horizon-markdown`'s.
 
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
@@ -213,7 +212,9 @@ fn build(
             render(
                 body,
                 Headings::Scaled,
-                Rc::new(move |target: &str| link_state.follow_link(target, open_url)),
+                Some(Callback::new(move |target: String| {
+                    link_state.follow_link(&target, open_url)
+                })),
             )
         }),
     );

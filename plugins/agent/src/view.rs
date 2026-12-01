@@ -513,7 +513,7 @@ fn turn_card(turn: &Turn, state: Agent) -> El {
                 let body = horizon_components::markdown::render(
                     text,
                     horizon_components::markdown::Headings::Scaled,
-                    Rc::new(|_| {}),
+                    None,
                 );
                 card.child(el("div").class("text").child(body));
             }

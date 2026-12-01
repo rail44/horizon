@@ -330,19 +330,18 @@ impl BoardList {
 }
 
 /// A key as the board's key maps name it.
-/// A view's key table as the keys its element takes, each doing its
-/// command by `run`.
+/// A view's key table as the keys its element takes, each telling its
+/// command to `run`.
 pub(super) fn keyed<C: Clone + 'static>(
     table: &[Keyed<C>],
-    run: impl Fn(C) + Clone + 'static,
+    run: Callback<C>,
 ) -> Vec<horizon_ui::keys::Key> {
     (table.iter())
         .map(|keyed| {
             let group = horizon_ui::keys::Key::group(keyed.spelled, keyed.label);
             (keyed.bound.iter()).fold(group, |key, bound| {
                 let (name, command) = bound.clone();
-                let run = run.clone();
-                key.bind(name, move || run(command.clone()))
+                key.bind(name, move || run.run(command.clone()))
             })
         })
         .collect()
@@ -360,7 +359,7 @@ struct Marks {
 
 fn row(
     state: BoardList,
-    execute: impl Fn(ListCommand) + Copy + 'static,
+    on_command: Callback<ListCommand>,
     marks: &Marks,
     row: Accessor<Row>,
 ) -> El {
@@ -385,7 +384,7 @@ fn row(
         })
         .on("click", move |_| {
             if untrack(has_children) {
-                execute(ListCommand::ToggleExpansion(id));
+                on_command.run(ListCommand::ToggleExpansion(id));
             }
         });
     // The unread posts folded away under the row, beside its own.
@@ -569,7 +568,6 @@ impl Component for BoardListView {
 }
 
 fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
-    let execute = move |command: ListCommand| on_command.run(command);
     let root = el("div").class(styles::BOARD_LIST).attr("tabindex", "0");
     let field = el("input").attr("type", "text");
     let scroll = el("div").class(styles::ROWS);
@@ -607,7 +605,7 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
     let task_row = move |known: Rc<RefCell<HashMap<u64, El>>>, marks: Marks| {
         move |task: Accessor<Row>| {
             let id = task.with_untracked(|task| task.item.id);
-            let element = row(state, execute, &marks, task).on("pointerdown", move |event| {
+            let element = row(state, on_command, &marks, task).on("pointerdown", move |event| {
                 if let DomEventData::PointerDown(pointer) = &event.data {
                     set_pressed.set(Some((id, pointer.page_x(), pointer.page_y())));
                 }
@@ -630,7 +628,9 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
                         (if expanded { "▾" } else { "▸" }).to_string()
                     }))
                     .child(el("span").text(move || chrome::done_band(summary().0)))
-                    .on("click", move |_| execute(ListCommand::ToggleFinished))
+                    .on("click", move |_| {
+                        on_command.run(ListCommand::ToggleFinished)
+                    })
                     .when(
                         move || unread() > 0,
                         move || Chip {
@@ -650,7 +650,7 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
     });
 
     let dragged = elements.clone();
-    root.keys(keyed(LIST_KEYS, execute))
+    root.keys(keyed(LIST_KEYS, on_command))
         .on("pointermove", move |event| {
             let DomEventData::PointerMove(pointer) = &event.data else {
                 return;
@@ -701,7 +701,7 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
             if carried.get_untracked().is_none() {
                 // A press and a release in place: a click on the row,
                 // which takes the keys.
-                execute(ListCommand::SelectTask(id));
+                on_command.run(ListCommand::SelectTask(id));
                 root.focus();
                 return;
             }
@@ -713,7 +713,7 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
                     .with_untracked(|items| drop_position_from_half(id, items, target, half))
             });
             if let Some(position) = position {
-                execute(ListCommand::MoveTask(id, position));
+                on_command.run(ListCommand::MoveTask(id, position));
             }
         })
         .child(el("div").class(styles::HEAD).text(move || {
@@ -744,7 +744,7 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
                         };
                         match &key.key {
                             Key::Named(NamedKey::Enter) => {
-                                execute(ListCommand::AddTask);
+                                on_command.run(ListCommand::AddTask);
                                 prevent_default();
                             }
                             Key::Named(NamedKey::Escape) => {
@@ -760,7 +760,7 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
                 }),
                 value: Some(state.typed),
                 on_input: Some(horizon_ui::Callback::new(move |typed| {
-                    execute(ListCommand::Type(typed))
+                    on_command.run(ListCommand::Type(typed))
                 })),
             }),
         )

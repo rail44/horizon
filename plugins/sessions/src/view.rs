@@ -143,7 +143,7 @@ impl Act {
 }
 
 /// Does an act.
-type Run = Rc<dyn Fn(Act)>;
+type Run = Callback<Act>;
 
 /// What differs with where the list is shown.
 struct Shown {
@@ -155,7 +155,7 @@ struct Shown {
     escape_takes_a_search_back: bool,
     /// Done once a session is gone to, or a terminal opened where one
     /// works.
-    gone: Rc<dyn Fn()>,
+    gone: Callback<()>,
 }
 
 /// The list as a pane shows it: it stays as sessions are gone to, and
@@ -164,7 +164,7 @@ pub fn pane() -> El {
     list(Shown {
         asks_over_the_workspace: true,
         escape_takes_a_search_back: true,
-        gone: Rc::new(|| {}),
+        gone: Callback::new(|_| {}),
     })
 }
 
@@ -174,7 +174,7 @@ pub fn over(close: Close) -> El {
     let list = list(Shown {
         asks_over_the_workspace: false,
         escape_takes_a_search_back: false,
-        gone: Rc::new(move || close.close()),
+        gone: Callback::new(move |_| close.close()),
     });
     el("div").class(styles::OVER).child(list)
 }
@@ -200,7 +200,7 @@ impl horizon_ui::Keyed for Asked {
 impl Asked {
     /// The dialog that asks it: `answered` hears whether the session is
     /// to end, once it is answered.
-    fn dialog(&self, answered: impl Fn(bool) + Clone + 'static) -> El {
+    fn dialog(&self, answered: Callback<bool>) -> El {
         let title = match self.derived {
             Some(derived) => format!(
                 "Terminate “{}” and the {derived} derived from it?",
@@ -212,7 +212,6 @@ impl Asked {
             Some(_) => "It ends what runs in them.",
             None => "It ends what runs in it.",
         };
-        let ended = answered.clone();
         AlertDialog {
             title: &title,
             description,
@@ -220,8 +219,8 @@ impl Asked {
             action_key: Some("y"),
             cancel: "Keep",
             danger: true,
-            on_action: Callback::new(move |_| ended(true)),
-            on_cancel: Callback::new(move |_| answered(false)),
+            on_action: Callback::new(move |_| answered.run(true)),
+            on_cancel: Callback::new(move |_| answered.run(false)),
         }
         .view()
     }
@@ -320,7 +319,6 @@ fn row(state: State, this: Accessor<Row>, run: Run, within: El) -> El {
         state.sessions.with(|_| ());
         state.derived_from(&derived) > 0
     };
-    let by_menu = run.clone();
     let menu = move |has_derived: Accessor<bool>| {
         let has_derived = has_derived.get();
         let acts: Vec<Act> = (ON_A_ROW.into_iter())
@@ -333,13 +331,12 @@ fn row(state: State, this: Accessor<Row>, run: Run, within: El) -> El {
                 danger: matches!(act, Act::Terminate | Act::TerminateDerived),
             })
             .collect();
-        let run = by_menu.clone();
         MenuButton {
             label: MenuLabel::More,
             items,
             open,
             on_open_change: Callback::new(open_menu.clone()),
-            on_select: Callback::new(move |index: usize| run(acts[index])),
+            on_select: Callback::new(move |index: usize| run.run(acts[index])),
             within: Some(within),
         }
     };
@@ -418,7 +415,7 @@ fn row(state: State, this: Accessor<Row>, run: Run, within: El) -> El {
         )
         .on("click", move |_| {
             state.set_picked.set(Some(picked.clone()));
-            run(Act::GoTo);
+            run.run(Act::GoTo);
         })
         .on("contextmenu", move |_| {
             opening(true);
@@ -580,18 +577,18 @@ fn list(shown: Shown) -> El {
         }
         state.set_asked.set(None);
     };
-    let gone = shown.gone.clone();
-    let run: Run = Rc::new(move |act| match act {
+    let gone = shown.gone;
+    let run: Run = Callback::new(move |act| match act {
         Act::GoTo => {
             if let Some(session) = state.chosen_session() {
                 control::show(&session.id);
-                gone();
+                gone.run(());
             }
         }
         Act::Terminal => {
             if let Some(session) = state.chosen_session() {
                 control::open_terminal(&session.id);
-                gone();
+                gone.run(());
             }
         }
         Act::Terminate => ask(false),
@@ -600,10 +597,8 @@ fn list(shown: Shown) -> El {
         Act::Search => state.set_searching.set(true),
     });
 
-    let by_rows = run.clone();
     let scrolled = el("div").class(styles::ROWS);
     let list = scrolled.children(groups.el_each(move |group: Accessor<Group>| {
-        let run = by_rows.clone();
         el("div")
             .child(
                 el("div")
@@ -615,7 +610,7 @@ fn list(shown: Shown) -> El {
             )
             .children(
                 Accessor::from(move || group.with(|group| group.rows.clone()))
-                    .el_each(move |row| self::row(state, row, run.clone(), scrolled)),
+                    .el_each(move |row| self::row(state, row, run, scrolled)),
             )
     }));
     let list = list.when(
@@ -700,10 +695,10 @@ fn list(shown: Shown) -> El {
                         state.set_asked.set(None);
                     }
                 });
-                asked.dialog(move |end| {
+                asked.dialog(Callback::new(move |end| {
                     answer(end);
                     close.close();
-                })
+                }))
             });
         });
     }
@@ -714,10 +709,10 @@ fn list(shown: Shown) -> El {
     };
     let over_the_list = move |asked: Accessor<Asked>| {
         let asked = asked.get();
-        let dialog = asked.dialog(move |end| {
+        let dialog = asked.dialog(Callback::new(move |end| {
             answer(end);
             root.focus();
-        });
+        }));
         el("div")
             .class(styles::ASKING)
             // (On the click, not as the button goes down: gone by then, it
@@ -754,8 +749,7 @@ fn list(shown: Shown) -> El {
         ("n", "n", "next waiting", Act::NextWaiting),
         ("/", "/", "search", Act::Search),
     ] {
-        let run = run.clone();
-        keys.push(Key::group(spelled, label).bind(chord, move || run(act)));
+        keys.push(Key::group(spelled, label).bind(chord, move || run.run(act)));
     }
     // (Over the workspace, Escape is the sheet's, which leaves the list.)
     if !takes_back {
