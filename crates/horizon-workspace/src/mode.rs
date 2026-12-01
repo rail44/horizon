@@ -61,9 +61,21 @@ impl Workspace {
         matches!(self.workspace_mode, WorkspaceMode::Commands { .. }) || self.is_empty()
     }
 
-    /// What the workspace-mode cursor is on while the mode is active.
+    /// What the workspace-mode cursor is on while the mode is active: what
+    /// it was put on, while that is on screen, else the focused pane. What
+    /// it was put on goes off screen when another tab is shown under it
+    /// (`tab` in the mode moves focus to the shown tab's pane), and every
+    /// reader of the cursor -- moves, swaps, resizes, the views -- reads it
+    /// here, so they all take it to be where it is drawn.
     pub fn workspace_cursor(&self) -> Option<Cursor> {
-        self.workspace_mode.cursor()
+        let WorkspaceMode::Commands { cursor } = self.workspace_mode else {
+            return None;
+        };
+        let on_screen = |cursor: &Cursor| match *cursor {
+            Cursor::Pane(pane) => self.visible_pane_ids().contains(&pane),
+            Cursor::Strip(group) => (self.root.visible_groups().iter()).any(|on| on.id == group),
+        };
+        cursor.filter(on_screen).or(self.focus.map(Cursor::Pane))
     }
 
     /// Enters workspace mode, seeding the cursor at the currently focused
@@ -88,7 +100,7 @@ impl Workspace {
     /// `direction` -- hitting an edge simply stops there, as vim's window
     /// navigation does.
     pub fn move_cursor(&mut self, direction: Direction) {
-        let Some(current) = self.workspace_mode.cursor() else {
+        let Some(current) = self.workspace_cursor() else {
             return;
         };
         let rects = layout_rects(&self.root);
@@ -210,6 +222,30 @@ mod tests {
             workspace.is_active_pane(first),
             "focus must not move while the mode is active"
         );
+    }
+
+    /// `tab` in the mode shows another tab, whose pane takes the focus:
+    /// the cursor is on that pane, as drawn, and moves from there.
+    #[test]
+    fn after_showing_another_tab_the_cursor_moves_from_its_focused_pane() {
+        let mut workspace = Workspace::mvp();
+        let first = workspace.visible_pane_id(0).expect("first pane");
+        let second = workspace.split_active(SessionKind::Terminal, SessionId::new());
+        workspace.open_tab(crate::operations::Content::Session(
+            SessionKind::Terminal,
+            SessionId::new(),
+        ));
+        let fourth = workspace.split_active(SessionKind::Terminal, SessionId::new());
+        workspace.enter_workspace_mode();
+        assert_eq!(workspace.workspace_cursor(), Some(Cursor::Pane(fourth)));
+
+        assert!(workspace.activate_tab_index(0));
+
+        assert_eq!(workspace.workspace_cursor(), Some(Cursor::Pane(second)));
+        workspace.move_cursor(Direction::Left);
+        assert_eq!(workspace.workspace_cursor(), Some(Cursor::Pane(first)));
+        workspace.move_cursor(Direction::Right);
+        assert_eq!(workspace.workspace_cursor(), Some(Cursor::Pane(second)));
     }
 
     #[test]

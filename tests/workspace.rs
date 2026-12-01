@@ -1895,6 +1895,28 @@ fn tabs_are_shown_in_turn_in_the_mode_with_a_split_tab_among_them() {
 }
 
 #[test]
+fn after_tab_in_the_mode_the_cursor_moves_from_the_shown_tabs_pane() {
+    let opened = open();
+    opened.chord();
+    opened.character("s");
+    let panes = opened.panes();
+    opened.chord();
+    opened.character("t");
+    assert_eq!(opened.model(Workspace::tab_count), 2);
+
+    // The cursor starts on the new tab's pane; `tab` shows the split tab,
+    // whose right pane has its focus, and the cursor moves from there.
+    opened.chord();
+    opened.named(NamedKey::Tab);
+    assert_eq!(opened.model(Workspace::active_tab_index), 0);
+    assert_eq!(opened.model(Workspace::cursor_pane_id), Some(panes[1]));
+    opened.character("h");
+    assert_eq!(opened.model(Workspace::cursor_pane_id), Some(panes[0]));
+    opened.character("l");
+    assert_eq!(opened.model(Workspace::cursor_pane_id), Some(panes[1]));
+}
+
+#[test]
 fn a_shell_with_nothing_happening_has_nothing_to_draw() {
     use std::task::{Context, Waker};
 

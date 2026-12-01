@@ -92,7 +92,7 @@ impl Workspace {
     /// `false`, a no-op, with no cursor, no such split, or the part at its
     /// least or most already.
     pub fn resize_cursor(&mut self, axis: SplitAxis, step: f32) -> bool {
-        let Some(cursor) = self.workspace_mode.cursor() else {
+        let Some(cursor) = self.workspace_cursor() else {
             return false;
         };
         let found = self
@@ -107,7 +107,7 @@ impl Workspace {
     /// cursor, along either axis, equal. `false`, a no-op, with no cursor,
     /// no split around it, or its parts equal already.
     pub fn equalize_cursor(&mut self) -> bool {
-        let Some(cursor) = self.workspace_mode.cursor() else {
+        let Some(cursor) = self.workspace_cursor() else {
             return false;
         };
         let found = self

@@ -179,7 +179,7 @@ impl Workspace {
     /// ([`Self::move_cursor`]). The cursor stays on what it was on, so it
     /// goes with it. `false` at an edge, or where the one is in the other.
     pub fn swap_cursor(&mut self, direction: Direction) -> bool {
-        let Some(current) = self.workspace_mode.cursor() else {
+        let Some(current) = self.workspace_cursor() else {
             return false;
         };
         let rects = layout_rects(&self.root);

@@ -90,26 +90,21 @@ impl Workspace {
     /// floating cursor while the mode is active, or simply the focused
     /// pane otherwise -- mirroring `Workspace::is_workspace_mode_active`'s
     /// "cursor equals focus outside the mode" invariant (`docs/workspace-
-    /// mode-design.md`). Falls back to the focused pane if the cursor's own
-    /// `PaneId` stopped being visible out from under it (e.g. a
-    /// non-creating palette command closed it while the mode was active) --
-    /// defensive, since nothing in `workspace::mode` itself removes the
-    /// cursor's pane.
+    /// mode-design.md`). Where the cursor is off screen is
+    /// [`Workspace::workspace_cursor`]'s to say.
     pub fn cursor_pane_id(&self) -> Option<PaneId> {
-        match self.workspace_mode.cursor() {
-            Some(Cursor::Pane(pane_id)) if self.visible_pane_ids().contains(&pane_id) => {
-                Some(pane_id)
-            }
+        match self.workspace_cursor() {
+            Some(Cursor::Pane(pane_id)) => Some(pane_id),
             // (A group as a whole is no pane.)
-            Some(Cursor::Strip(group)) if self.root.group(group).is_some() => None,
-            _ => self.focus,
+            Some(Cursor::Strip(_)) => None,
+            None => self.focus,
         }
     }
 
     /// The tab group whose strip the cursor is on, if it is on one.
     pub fn cursor_strip(&self) -> Option<TabGroupId> {
-        match self.workspace_mode.cursor() {
-            Some(Cursor::Strip(group)) if self.root.group(group).is_some() => Some(group),
+        match self.workspace_cursor() {
+            Some(Cursor::Strip(group)) => Some(group),
             _ => None,
         }
     }
