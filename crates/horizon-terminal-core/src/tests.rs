@@ -1121,6 +1121,28 @@ fn osc11_query_reports_configured_background_color() {
     assert_eq!(events.pty_writes, vec![expected.into_bytes()]);
 }
 
+/// A program's own OSC 11 background wins over a scheme pushed after it:
+/// a theme applied live changes what the program did not set.
+#[test]
+fn a_programs_own_background_wins_over_a_scheme_pushed_after_it() {
+    let mut core = TerminalCore::new(TerminalSize::new(20, 4));
+    core.write_vt(b"\x1b]11;#010203\x07");
+    core.set_color_scheme(TerminalColorScheme {
+        background: crate::core::Rgb {
+            r: 90,
+            g: 90,
+            b: 90,
+        },
+        ..TerminalColorScheme::default()
+    });
+    let events = core.write_vt(b"\x1b]11;?\x07");
+
+    assert_eq!(
+        events.pty_writes,
+        vec![b"\x1b]11;rgb:0101/0202/0303\x07".to_vec()]
+    );
+}
+
 #[test]
 fn osc10_query_reports_configured_foreground_color() {
     let mut core = TerminalCore::new(TerminalSize::new(20, 4));
@@ -1272,7 +1294,7 @@ fn sync_update_split_across_chunks_flushes_only_after_second_chunk() {
 /// flush_sync_update` is that pump's mechanism (armed by
 /// `session_loop`'s `sync_flush_rx` against `sync_flush_deadline`,
 /// exercised end-to-end in
-/// `session_loop::tests::sync_update_failsafe_flushes_a_stuck_window_after_the_deadline`).
+/// `session_loop::tests::sync_update_failsafe_lets_a_stuck_hold_go_and_says_where`).
 #[test]
 fn sync_update_with_no_esu_never_self_heals_but_flush_sync_update_forces_it() {
     let mut core = sized_core();

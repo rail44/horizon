@@ -83,8 +83,8 @@ Candidates, in order:
    written as properties instead, through the client's fold (§7).
 4. `crates/horizon-board`: `model.rs`'s `fold` -- with `tree_order`,
    written as properties instead (§8).
-5. `crates/horizon-terminal-core`: `session_loop.rs`'s `Stream`, once
-   its clock is passed in (it calls `Instant::now()` itself).
+5. `crates/horizon-terminal-core`: `session_loop.rs`'s `Stream` -- its
+   time passed in, written as properties instead (§9).
 
 ### 2.2 Pure functions with an invariant: property tests
 
@@ -828,6 +828,53 @@ own rule, and the one on a deep chain the absence of recursion.
 cargo-mutants over `model.rs` (24 mutants, 2 unviable): 6 missed before,
 all in `read_position_advances`, which only `horizon-logd`'s tests
 reached; none after.
+
+## 9. Fifth crate: `horizon-terminal-core`'s stream (2026-12-02)
+
+`Stream` is what a view is sent of a terminal: its state when it asks,
+then what the PTY writes, until the view is too far behind; then, once
+it has caught up, the screen's part of the state at once and the whole
+of it after the output has been calm. It read the time itself; it is
+now given the loop's at each step (`said`, `wrote`, `pay` take `now`),
+the loop passing `Instant::now()` (owner decision 2026-12-02: an
+argument, not a clock threaded through the loop). Its facts are about
+a terminal's contents, which a Quint model cannot hold, so they were
+written as properties, in `src/session_loop/properties.rs`, over
+generated sessions (a view asking, taking in all or half of what it was
+sent, stopping; the terminal writing lines or a flood past the bound;
+time passing, the loop's timer paying when due; holds let go; resizes):
+
+- a view that takes in what it is sent has, once all is taken in and
+  the output has calmed, the terminal's own screen and size, and never
+  stays owed the whole state after the screen's part;
+- a view is sent nothing before it asks or after it stops, the state
+  first when it asks, and never more output ahead than the bound and
+  one write;
+- the whole state the timer sends comes to a view that has taken in all
+  it was sent, at least `CALM` after the terminal last wrote.
+
+The example that checked the catching up through the real loop, waiting
+300 ms of real time, was deleted. Deleting it first missed three things
+it had held by the way: the drain's bound on chunks taken in at once
+(now a test of its own), a bell sent where none rang (the clipboard
+test now refuses one), and the catching up itself, which the generated
+floods had been too small to reach (a flood is now past the bound).
+
+The loop's other tests were then read as §6's were. A failsafe test
+asserted the bell before the title, which is the order the code sends
+them in, not the order the bytes had them: it now checks that each came.
+Three tests asserted how the scanner or the engine reads what the loop
+forwards; they now check that it is forwarded, and the engine's rule
+that a program's own background wins over a pushed scheme moved to the
+core's tests. A test of a client's bytes keeping their order checked a
+channel's FIFO and was deleted; the hand-over test cuts inside a
+character too, as its comment says; stale comments were mended, and the
+one trace event nothing observed went with the `tracing` dependency.
+The query-before-keystroke test may not reach the drain it guards (a
+scheduling race); it is left as it is.
+
+cargo-mutants over `session_loop.rs` (61 mutants, 3 unviable): 21 missed
+before, 13 after, none new.
 
 ## 5. Open
 
