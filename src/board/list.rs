@@ -622,7 +622,7 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
     };
     let summary = move || state.rows.with(|rows| finished_summary(rows));
     scroll
-        .children(rows_of(false).el_each(task_row(known, marks.clone())))
+        .children(rows_of(false).map_keyed(task_row(known, marks.clone())))
         .when(
             move || summary().0 > 0,
             move || {
@@ -646,7 +646,7 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
                     )
             },
         )
-        .children(rows_of(true).el_each(task_row(known_in_band, marks)));
+        .children(rows_of(true).map_keyed(task_row(known_in_band, marks)));
 
     let dragged = elements.clone();
     root.keys(keyed(LIST_KEYS, on_command))

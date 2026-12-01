@@ -261,7 +261,7 @@ impl Component for MenuButton {
                     let list = el("div")
                         .class(styles::ITEMS)
                         .class(move || above.get().then_some(styles::ABOVE))
-                        .children(listed_items.el_each(
+                        .children(listed_items.map_keyed(
                             move |item: Accessor<(usize, MenuItem)>| {
                                 let (index, item) = item.get();
                                 el("div")

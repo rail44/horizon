@@ -1330,7 +1330,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
                         .collect::<Vec<_>>()
                 },
             )
-            .el_each(move |item| {
+            .map_keyed(move |item| {
                 let modal = &item.get();
                 let inside = match modal {
                     Modal::Palette => palette::view(shell),

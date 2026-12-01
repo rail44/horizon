@@ -400,7 +400,7 @@ fn strip(shell: Shell, group: TabGroupId) -> El {
             )
         })
         .children(
-            Accessor::from(move || (0..tabs.with(Vec::len)).collect::<Vec<_>>()).el_each(
+            Accessor::from(move || (0..tabs.with(Vec::len)).collect::<Vec<_>>()).map_keyed(
                 move |item| {
                     let index = &item.get();
                     let index = *index;

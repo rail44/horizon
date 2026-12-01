@@ -350,7 +350,7 @@ pub fn view() -> El {
         .class(styles::SECTION)
         .child(el("div").class(styles::SECTION_TITLE).text("Preview"))
         .children(
-            Accessor::from(move || swatches(&scheme_from(&seed.get().to_written()))).el_each(
+            Accessor::from(move || swatches(&scheme_from(&seed.get().to_written()))).map_keyed(
                 |item| {
                     let (title, rows) = &item.get();
                     let chip = |(name, color): &(&str, u32)| {

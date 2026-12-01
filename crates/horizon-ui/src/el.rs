@@ -8,7 +8,7 @@ use reactive_graph::effect::Effect;
 
 use crate::component::Component;
 use crate::input_method::InputPurpose;
-use crate::list::{Children, Each, Keyed};
+use crate::list::Children;
 use crate::reactive::Accessor;
 use crate::shared::{Focus, drop_node, name, shared, with_document, write};
 use crate::value::{ClassList, Given, Value};
@@ -179,7 +179,7 @@ impl El {
     }
 
     /// Puts children at the end of this element's, in order: components
-    /// built once, or children that follow a list ([`Accessor::el_each`](crate::Accessor::el_each)).
+    /// built once, or children that follow a list ([`Accessor::map_keyed`](crate::Accessor::map_keyed)).
     pub fn children(self, children: impl Children) -> Self {
         children.put(self);
         self
@@ -351,7 +351,7 @@ impl El {
         view: impl Fn() -> C + 'static,
     ) -> Self {
         let shown = Accessor::from(move || if shown() { vec![()] } else { Vec::new() });
-        self.children(shown.el_each(move |_| view()))
+        self.children(shown.map_keyed(move |_| view().view()))
     }
 
     /// Moves keyboard focus here, so that keys reach this element's
@@ -433,13 +433,11 @@ impl El {
     }
 }
 
-/// A list's rows, put just before a marker of the list's place among its
-/// parent's children, whatever else the parent holds.
-impl<T, C> Children for Each<T, C>
-where
-    T: Keyed + PartialEq + Clone + 'static,
-    C: Component + 'static,
-{
+/// Elements that follow a list (of those [`Accessor::map_keyed`] made,
+/// which are kept; others are made anew each time), put just before a
+/// marker of the list's place among its parent's children, whatever else
+/// the parent holds. An element no longer in the list is let go of.
+impl Children for Accessor<Vec<El>> {
     fn put(self, parent: El) {
         let marker = with_document(|document| {
             let mut mutator = document.mutate();

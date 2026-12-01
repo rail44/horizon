@@ -19,7 +19,7 @@ fn a_dropped_rows_handlers_and_layout_work_go_with_it() {
     let layouts = Rc::new(Cell::new(0));
     let counted = layouts.clone();
     let app = App::new(400, 300, "Test", CSS, move || {
-        el("div").children(rows.el_each(move |_| {
+        el("div").children(rows.map_keyed(move |_| {
             let counted = counted.clone();
             // Work a row asks for after each layout, as a view of its
             // own would.
@@ -186,7 +186,7 @@ fn a_row_whose_item_changes_keeps_its_element_and_follows_it() {
     let (counted, read) = (built.clone(), reads.clone());
     let mut list = None;
     let app = App::new(400, 300, "Test", CSS, || {
-        let rows = el("div").children(tasks.el_each(move |task| {
+        let rows = el("div").children(tasks.map_keyed(move |task| {
             counted.set(counted.get() + 1);
             let read = read.clone();
             el("div").class("row").text(move || {
@@ -223,4 +223,53 @@ fn a_row_whose_item_changes_keeps_its_element_and_follows_it() {
     assert_eq!(reads.get(), 3, "only the changed row reads again");
     assert_eq!(after[0], before[0]);
     assert_eq!((after[1].0, after[1].1.as_str()), (before[1].0, "deux"));
+}
+
+#[test]
+fn what_map_keyed_makes_is_made_once_for_a_key_and_let_go_of_with_it() {
+    let (keys, set_keys) = signal(vec![1u32, 2]);
+    let made = Rc::new(Cell::new(0));
+    let let_go = Rc::new(Cell::new(0));
+    let (making, going) = (made.clone(), let_go.clone());
+    let mut values = None;
+    let _app = App::new(400, 300, "Test", CSS, || {
+        // Not elements: a value for each key, with what it holds.
+        let mapped = keys.map_keyed(move |key| {
+            making.set(making.get() + 1);
+            let going = going.clone();
+            horizon_ui::on_cleanup(move || going.set(going.get() + 1));
+            key.get_untracked() * 10
+        });
+        values = Some(mapped);
+        el("div")
+    });
+    let values = values.unwrap();
+    assert_eq!(values.get(), vec![10, 20]);
+    assert_eq!(values.get(), vec![10, 20]);
+    assert_eq!(made.get(), 2);
+    set_keys.set(vec![2, 3]);
+    assert_eq!(values.get(), vec![20, 30]);
+    assert_eq!((made.get(), let_go.get()), (3, 1));
+}
+
+#[test]
+fn children_that_are_not_mapped_are_made_anew_and_the_ones_gone_are_let_go_of() {
+    let (count, set_count) = signal(2usize);
+    let app = App::new(400, 300, "Test", CSS, move || {
+        el("div").children(horizon_ui::Accessor::from(move || {
+            (0..count.get())
+                .map(|index| el("div").class("row").text(format!("row {index}")))
+                .collect::<Vec<_>>()
+        }))
+    });
+    let rows = || horizon_ui::testing::text(&app).matches("row ").count();
+    assert_eq!(rows(), 2);
+    set_count.set(3);
+    app.run_effects();
+    app.resolve();
+    assert_eq!(rows(), 3);
+    set_count.set(1);
+    app.run_effects();
+    app.resolve();
+    assert_eq!(rows(), 1);
 }

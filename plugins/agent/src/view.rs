@@ -305,7 +305,7 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
                         .map(|notice| notice.text.to_string())
                         .collect::<Vec<_>>()
                 })
-                .el_each(move |_| {
+                .map_keyed(move |_| {
                     match session_end(state.status.get_untracked()) {
                         Some(notice) => notice_line(&notice),
                         None => el("div"),
@@ -314,7 +314,7 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
             )
             .children(
                 Accessor::from(move || state.tasks.get().into_iter().map(TaskLine).collect())
-                    .el_each(move |line| {
+                    .map_keyed(move |line| {
                         let TaskLine(task) = &line.get();
                         let line = el("div")
                             .class(styles::TASK)
@@ -635,7 +635,7 @@ fn receipt_block(receipt: Rc<Receipt>, carries: bool, state: Agent) -> El {
         };
         block.children(
             Accessor::from(shown)
-                .el_each(move |index| approval_block(&approvals[index.get()].1, state)),
+                .map_keyed(move |index| approval_block(&approvals[index.get()].1, state)),
         );
     }
     block.when(expanded, move || {

@@ -159,7 +159,7 @@ impl Component for Finder {
             Accessor::from(move || {
                 results.with(|results| results.found.iter().cloned().enumerate().collect())
             })
-            .el_each(move |item| {
+            .map_keyed(move |item| {
                 let (index, found) = &item.get();
                 let index = *index;
                 row(found)

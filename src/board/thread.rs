@@ -509,7 +509,7 @@ fn post(
     let text = match spoken {
         Voice::Agent => el("div").class(styles::TEXT).children(
             Accessor::from(move || vec![shown()])
-                .el_each(|shown| render(&shown.get(), Headings::AsText, None)),
+                .map_keyed(|shown| render(&shown.get(), Headings::AsText, None)),
         ),
         _ => el("div").class((styles::TEXT, styles::PLAIN)).text(shown),
     };
@@ -794,7 +794,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
         })
     });
     top.child(title)
-        .children(Accessor::from(slot(false)).el_each(move |item| {
+        .children(Accessor::from(slot(false)).map_keyed(move |item| {
             let (closed, has_session) = &item.get();
             let built = actions(on_command, *closed, *has_session);
             set_actions_size.set(Some(built.size()));
@@ -828,7 +828,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
         )
         .child(el("div").class(styles::SPACER))
         .child(status_field)
-        .children(Accessor::from(slot(true)).el_each(move |item| {
+        .children(Accessor::from(slot(true)).map_keyed(move |item| {
             let (closed, has_session) = &item.get();
             let built = actions(on_command, *closed, *has_session);
             set_actions_size.set(Some(built.size()));
@@ -854,7 +854,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
                 });
                 body.into_iter().collect::<Vec<_>>()
             })
-            .el_each(|item| {
+            .map_keyed(|item| {
                 let body = &item.get();
                 el("div")
                     .class(styles::TEXT)
@@ -879,7 +879,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
                     })
                     .collect::<Vec<_>>()
             })
-            .el_each(move |shown| {
+            .map_keyed(move |shown| {
                 let element = post(on_command, &current, shown);
                 let id = shown.with_untracked(Keyed::key);
                 known.borrow_mut().insert(id.clone(), element);

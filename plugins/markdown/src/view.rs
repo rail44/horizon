@@ -204,7 +204,7 @@ fn build(
             move || state.read.with(|read| !read.fields.is_empty()),
             move || {
                 el("div").class(styles::CHIPS).children(
-                    Accessor::from(move || state.read.with(|read| read.fields.clone())).el_each(
+                    Accessor::from(move || state.read.with(|read| read.fields.clone())).map_keyed(
                         |item| {
                             let (key, value) = &item.get();
                             Chip {
@@ -225,7 +225,7 @@ fn build(
             // parts that stay the same from one text to the next.
             move || vec![state.read.with(|read| read.body.clone())],
         )
-        .el_each(move |item| {
+        .map_keyed(move |item| {
             let body = &item.get();
             render(
                 body,

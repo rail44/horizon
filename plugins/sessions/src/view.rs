@@ -352,7 +352,7 @@ fn row(state: State, this: Accessor<Row>, run: Run, within: El) -> El {
     let word = move || this.with(|row| list::chip(&row.session).map(str::to_string));
     let terminal = move || this.with(|row| row.session.kind == "terminal");
     let lead = el("span").class(styles::LEAD).class(tone_of).children(
-        Accessor::from(move || vec![(word(), terminal())]).el_each(|item| {
+        Accessor::from(move || vec![(word(), terminal())]).map_keyed(|item| {
             let (word, terminal) = &item.get();
             match (word.as_deref(), terminal) {
                 (Some("working"), _) => Icon::CircleNotch.view().class(styles::TURNING),
@@ -600,7 +600,7 @@ fn list(shown: Shown) -> El {
     });
 
     let scrolled = el("div").class(styles::ROWS);
-    let list = scrolled.children(groups.el_each(move |group: Accessor<Group>| {
+    let list = scrolled.children(groups.map_keyed(move |group: Accessor<Group>| {
         el("div")
             .child(
                 el("div")
@@ -612,7 +612,7 @@ fn list(shown: Shown) -> El {
             )
             .children(
                 Accessor::from(move || group.with(|group| group.rows.clone()))
-                    .el_each(move |row| self::row(state, row, run, scrolled)),
+                    .map_keyed(move |row| self::row(state, row, run, scrolled)),
             )
     }));
     let list = list.when(
@@ -733,7 +733,7 @@ fn list(shown: Shown) -> El {
             field,
         )
         .child(list)
-        .children(Accessor::from(asking_over_the_list).el_each(over_the_list));
+        .children(Accessor::from(asking_over_the_list).map_keyed(over_the_list));
 
     // The list's keys, in the order they are wanted.
     let mut keys = vec![

@@ -199,7 +199,7 @@ fn build(given: Wiki) -> El {
                 let title = page.as_ref().and_then(|page| page.document.title.clone());
                 title.into_iter().collect::<Vec<_>>()
             })
-            .el_each(|item| {
+            .map_keyed(|item| {
                 let title = &item.get();
                 el("div").class(styles::HEADING).text(title)
             }),
@@ -217,7 +217,7 @@ fn build(given: Wiki) -> El {
                     .into_iter()
                     .collect::<Vec<_>>()
             })
-            .el_each(|item| {
+            .map_keyed(|item| {
                 let fields = &item.get();
                 let row = el("div").class(styles::FIELDS);
                 for (key, value) in fields {
@@ -372,7 +372,7 @@ fn build(given: Wiki) -> El {
     let drawn = draw.clone();
     let text = el("div")
         .class(styles::TEXT)
-        .children(lines.el_each(move |line| drawn(&line.get())));
+        .children(lines.map_keyed(move |line| drawn(&line.get())));
 
     // The margin: what starts a comment and the threads, in the order of
     // their blocks. Each is placed after layout, by its slot.
@@ -416,7 +416,7 @@ fn build(given: Wiki) -> El {
                 *listing.beside.borrow_mut() = beside;
                 lines.into_iter().map(|(_, line)| line).collect::<Vec<_>>()
             })
-            .el_each({
+            .map_keyed({
                 let draw = draw.clone();
                 move |line| {
                     let line = line.get();
@@ -450,7 +450,7 @@ fn build(given: Wiki) -> El {
             let heading = (!orphans.is_empty()).then_some(Line::Orphans);
             heading.into_iter().chain(orphans).collect::<Vec<_>>()
         })
-        .el_each(move |item| {
+        .map_keyed(move |item| {
             let line = &item.get();
             draw(line)
         }),
@@ -596,7 +596,7 @@ fn build(given: Wiki) -> El {
             });
             key.into_iter().collect::<Vec<_>>()
         })
-        .el_each(move |_| dialog(state)),
+        .map_keyed(move |_| dialog(state)),
     )
     .child(header)
     .when(
@@ -619,7 +619,7 @@ fn build(given: Wiki) -> El {
             };
             stated.into_iter().collect::<Vec<_>>()
         })
-        .el_each(|item| {
+        .map_keyed(|item| {
             let (text, error) = &item.get();
             el("div")
                 .class((styles::STATE, error.then_some(styles::ERROR)))

@@ -55,7 +55,7 @@ impl<T: 'static> Clone for Form<T> {
 impl<T: 'static> Copy for Form<T> {}
 
 impl<T: 'static> Accessor<T> {
-    fn visiting(visit: impl Fn(&mut dyn FnMut(&T)) + 'static) -> Self {
+    pub(crate) fn visiting(visit: impl Fn(&mut dyn FnMut(&T)) + 'static) -> Self {
         Self(Form::Read(StoredValue::new_local(Box::new(visit))))
     }
 

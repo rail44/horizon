@@ -59,7 +59,7 @@ fn bar() -> El {
         }
     });
     el("div").class(styles::STATUS_BAR).children(
-        Accessor::from(move || shown.get().into_iter().enumerate().collect::<Vec<_>>()).el_each(
+        Accessor::from(move || shown.get().into_iter().enumerate().collect::<Vec<_>>()).map_keyed(
             |item| {
                 let (_, kept) = &item.get();
                 el("span")

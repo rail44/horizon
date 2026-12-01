@@ -70,7 +70,7 @@ fn a_keyed_list_keeps_the_nodes_of_the_items_that_stay() {
             .class("column")
             .child(el("div").text("before"))
             .children(
-                items.el_each(|item| el("div").class("row").text(format!("item {}", item.get()))),
+                items.map_keyed(|item| el("div").class("row").text(format!("item {}", item.get()))),
             )
             .child(el("div").text("after"));
         list = Some(column);
@@ -309,7 +309,7 @@ fn rows_scrolled_out_of_a_list_do_not_take_the_clicks_above_it() {
         let rows =
             el("div")
                 .class("list")
-                .children(Accessor::value((0..100u32).collect()).el_each(move |_| {
+                .children(Accessor::value((0..100u32).collect()).map_keyed(move |_| {
                     el("div")
                         .class("row")
                         .on("click", move |_| set_row.update(|count| *count += 1))

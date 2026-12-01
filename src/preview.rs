@@ -240,7 +240,7 @@ fn view(state: Preview, limits: Limits, wake: Wake) -> El {
                 .into_iter()
                 .collect::<Vec<_>>()
         })
-        .el_each(move |item| {
+        .map_keyed(move |item| {
             let (target, _) = &item.get();
             let built = (state.read).with_untracked(|read| {
                 read.and_then(Option::as_ref)

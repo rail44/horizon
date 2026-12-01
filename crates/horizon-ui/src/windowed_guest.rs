@@ -125,7 +125,7 @@ pub fn windowed<T>(
         state.nodes.retain(|key, _| kept.contains(key));
         all[start..end].to_vec()
     });
-    scroller.children(items.el_each(move |item: Accessor<T>| {
+    scroller.children(items.map_keyed(move |item: Accessor<T>| {
         let key = item.with_untracked(Keyed::key);
         let element = view(item);
         (recorded.borrow_mut().nodes).insert(key, element);

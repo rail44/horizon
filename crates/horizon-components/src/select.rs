@@ -134,7 +134,7 @@ impl Component for Select {
             move || {
                 el("div").class(styles::OPTIONS).children(
                     Accessor::from(move || options.get().into_iter().enumerate().collect())
-                        .el_each(move |option: Accessor<(usize, String)>| {
+                        .map_keyed(move |option: Accessor<(usize, String)>| {
                             let (index, option) = option.get();
                             el("div")
                                 .class(styles::OPTION)

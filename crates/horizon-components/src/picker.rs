@@ -115,7 +115,7 @@ impl<T: 'static> Component for Picker<T> {
         let input = el("input").attr("type", "text").focus();
         let items = el("div")
             .class(styles::ITEMS)
-            .children(shown.el_each(move |row| {
+            .children(shown.map_keyed(move |row| {
                 let index = move || row.with(|row| row.index);
                 el("div")
                     .class(LIST_ROW)

@@ -79,7 +79,7 @@ pub use chord::Chord;
 pub use class::{Class, Classes, Sheet};
 pub use component::Component;
 pub use horizon_ui_macros::{css_module, plugin};
-pub use list::{Children, Each, Keyed};
+pub use list::{Children, Keyed};
 pub use load::{Resource, spawn};
 pub use one_of::OneOf;
 pub use reactive::{

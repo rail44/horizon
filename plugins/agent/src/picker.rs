@@ -7,7 +7,7 @@
 
 use horizon_components::{Picker, PickerRow};
 use horizon_session_model::agent_model::{Choice, EffortSelection, ModelChoices};
-use horizon_ui::{Accessor, Callback, Keyed, el, signal};
+use horizon_ui::{Accessor, Callback, Component, Keyed, el, signal};
 
 use crate::shown::SHOWING;
 
@@ -178,7 +178,8 @@ pub fn open(at_effort: bool) {
             }
         };
         el("div").class(styles::MODEL_PICKER).children(
-            Accessor::from(move || vec![stage.get()]).el_each(move |at| step(at.get_untracked())),
+            Accessor::from(move || vec![stage.get()])
+                .map_keyed(move |at| step(at.get_untracked()).view()),
         )
     });
 }
