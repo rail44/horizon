@@ -7,13 +7,12 @@
 //! path too long for the row loses its start, so the file's name stays.
 
 use horizon_ui::Accessor;
-use std::cell::Cell;
 use std::rc::Rc;
 
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::keys::Key;
 use horizon_ui::signal;
-use horizon_ui::{Callback, Component, El, dispatched, el, relayout};
+use horizon_ui::{Callback, Component, El, dispatched, el, memo};
 
 use horizon_components::{Field, LIST_ROW, Prompt, ROW_SELECTED};
 
@@ -89,29 +88,13 @@ fn row(found: &Found) -> El {
             .class(styles::WHOLE)
             .children(marked(&characters[..name], 0, &found.hits));
     // Whether the directories do not fit: they are then cut at the start,
-    // and the row says so. Asked again when either box changes width.
-    let (cut, set_cut) = signal(false);
-    let widths = Rc::new(Cell::new((0f32, 0f32)));
-    let fit = move |widths: (f32, f32)| {
-        let (whole, room) = widths;
-        let now = whole > room + 0.5;
-        if cut.get_untracked() != now {
-            set_cut.set(now);
-            relayout();
-        }
-    };
-    let of_whole = widths.clone();
-    let whole = whole.on_resize(move |width, _| {
-        of_whole.set((width, of_whole.get().1));
-        fit(of_whole.get());
+    // and the row says so, as either box changes width.
+    let directory = el("div").class(styles::DIRECTORY).child(whole);
+    let (whole_size, room) = (whole.size(), directory.size());
+    let cut = memo(move |_| match (whole_size.get(), room.get()) {
+        (Some((whole, _)), Some((room, _))) => whole > room + 0.5,
+        _ => false,
     });
-    let directory = el("div")
-        .class(styles::DIRECTORY)
-        .child(whole)
-        .on_resize(move |width, _| {
-            widths.set((widths.get().0, width));
-            fit(widths.get());
-        });
     el("div")
         .class(LIST_ROW)
         .class(styles::ITEM)

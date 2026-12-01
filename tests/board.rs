@@ -79,7 +79,7 @@ fn open(items: Vec<Item>) -> Opened {
         told = Some((set_activity, bound));
         let sessions = Sessions {
             activity,
-            bound: set_bound,
+            on_bound: horizon_ui::Callback::new(move |bound| set_bound.set(bound)),
         };
         let state = BoardList::new(source, Background::default(), sessions, move |asked| {
             log.borrow_mut().push(asked)

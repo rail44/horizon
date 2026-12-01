@@ -102,7 +102,9 @@ struct State {
     read: Accessor<Read>,
     /// A line under the header: a link the view did not follow.
     notice: Accessor<Option<String>>,
-    set_notice: Setter<Option<String>>,
+    /// The notice, with the file it was said on: another file shown has
+    /// none.
+    set_notice: Setter<Option<(Option<PathBuf>, String)>>,
 }
 
 impl State {
@@ -123,8 +125,10 @@ impl State {
             }
             LinkTarget::External(url) => open_url.run(url),
             LinkTarget::Unsupported => {
-                self.set_notice
-                    .set(Some(format!("{UNSUPPORTED_LINK}: {target}")));
+                self.set_notice.set(Some((
+                    Some(current),
+                    format!("{UNSUPPORTED_LINK}: {target}"),
+                )));
             }
         }
     }
@@ -146,7 +150,15 @@ impl Component for Markdown {
             async move { read }
         });
         let read = memo(move |_| file.with(|read| read.cloned().unwrap_or_default()));
-        let (notice, set_notice) = signal(None);
+        let (said, set_notice) = signal(None::<(Option<PathBuf>, String)>);
+        let notice = Accessor::from(move || {
+            let shown = path.get();
+            said.with(|said| {
+                (said.as_ref())
+                    .filter(|(of, _)| *of == shown)
+                    .map(|(_, said)| said.clone())
+            })
+        });
         let state = State {
             path,
             on_follow,
@@ -224,12 +236,10 @@ fn build(
             )
         }),
     );
-    // A new file starts at its top, with no notice of the one before, and
-    // is the one watched from then on. (The watch is what the effect
+    // A new file starts at its top, and is the one watched from then on. (The watch is what the effect
     // keeps: the one before it ends when the next takes its place.)
     effect(move |_| {
         let path = state.path.get();
-        untrack(|| state.set_notice.set(None));
         scroll.scroll_to(0., 0.);
         let watch = path
             .map(|path| horizon_ui::guest::watch(&path.to_string_lossy(), move || state.reload()));

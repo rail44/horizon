@@ -4,7 +4,7 @@
 use crate::board::model::{ListCommand, ThreadCommand};
 use horizon_ui::Accessor;
 use horizon_ui::Callback;
-use horizon_ui::{effect, signal};
+
 use horizon_workspace::SessionId;
 use serde::{Deserialize, Serialize};
 
@@ -19,11 +19,9 @@ fn sessions<A: 'static>(
     ask: Callback<A>,
     told: fn(Vec<SessionId>) -> A,
 ) -> Sessions {
-    let (bound, set_bound) = signal(Vec::new());
-    effect(move |_| ask.run(told(bound.get())));
     Sessions {
         activity,
-        bound: set_bound,
+        on_bound: Callback::new(move |bound| ask.run(told(bound))),
     }
 }
 

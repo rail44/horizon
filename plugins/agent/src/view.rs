@@ -298,12 +298,19 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
     state.column.child(
         el("div")
             .class(styles::FOOTER)
-            .when(
-                move || session_end(state.status.get()).is_some(),
-                move || match session_end(state.status.get_untracked()) {
-                    Some(notice) => notice_line(&notice),
-                    None => el("div"),
-                },
+            // How the session ended, built again as that changes.
+            .children(
+                Accessor::from(move || {
+                    (session_end(state.status.get()).into_iter())
+                        .map(|notice| notice.text.to_string())
+                        .collect::<Vec<_>>()
+                })
+                .el_each(move |_| {
+                    match session_end(state.status.get_untracked()) {
+                        Some(notice) => notice_line(&notice),
+                        None => el("div"),
+                    }
+                }),
             )
             .children(
                 Accessor::from(move || state.tasks.get().into_iter().map(TaskLine).collect())

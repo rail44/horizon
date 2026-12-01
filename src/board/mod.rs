@@ -15,8 +15,8 @@ use std::pin::Pin;
 
 use activity::BoardSessionActivity;
 use horizon_board::{Item, Store, StoreError};
+use horizon_ui::{Callback, signal};
 use horizon_ui::{Component, El};
-use horizon_ui::{Setter, signal};
 use horizon_workspace::SessionId;
 
 use crate::background::{Background, Coming};
@@ -151,9 +151,9 @@ pub type Activity = Accessor<std::collections::HashMap<SessionId, BoardSessionAc
 #[derive(Clone, Copy)]
 pub struct Sessions {
     pub activity: Activity,
-    /// The sessions the view's tasks are bound to, each once: the view
-    /// says, for whoever placed it to find out what they are doing.
-    pub bound: Setter<Vec<SessionId>>,
+    /// Told the sessions the view's tasks are bound to, each once, as
+    /// they change: for whoever placed it to find out what they are doing.
+    pub on_bound: Callback<Vec<SessionId>>,
 }
 
 impl Sessions {
@@ -162,7 +162,7 @@ impl Sessions {
     pub fn untold() -> Self {
         Self {
             activity: signal(std::collections::HashMap::new()).0,
-            bound: signal(Vec::new()).1,
+            on_bound: Callback::new(|_| {}),
         }
     }
 }

@@ -75,17 +75,17 @@ pub(super) struct State {
     pub(super) error: Accessor<Option<String>>,
     /// The thread in focus, and the threads open, of those the page has.
     pub focused: Accessor<Option<String>>,
-    pub(super) set_focused: Setter<Option<String>>,
+    pub(super) set_focused: PageSetter<Option<String>>,
     pub expanded: Accessor<HashSet<String>>,
-    pub(super) set_expanded: Setter<HashSet<String>>,
+    pub(super) set_expanded: PageSetter<HashSet<String>>,
     /// What the field is for, while the page has its thread.
     pub target: Accessor<Option<Target>>,
-    pub(super) set_target: Setter<Option<Target>>,
+    pub(super) set_target: PageSetter<Option<Target>>,
     /// The logical characters selected in the page.
     pub selection: Accessor<Option<Range<usize>>>,
-    pub(super) set_selection: Setter<Option<Range<usize>>>,
+    pub(super) set_selection: PageSetter<Option<Range<usize>>>,
     pub notice: Accessor<Option<String>>,
-    pub(super) set_notice: Setter<Option<String>>,
+    pub(super) set_notice: PageSetter<Option<String>>,
     pub(super) typed: Accessor<String>,
     pub(super) set_typed: Setter<String>,
     pub layout: Accessor<CommentLayout>,
@@ -99,6 +99,59 @@ pub(super) struct State {
     pub(super) held: Stored<Rc<Held>>,
     pub element: El,
     pub(super) scroll: El,
+}
+
+/// Writes a value kept for the page shown ([`of_page`]).
+pub(super) struct PageSetter<T: 'static> {
+    set: Setter<(Option<PathBuf>, T)>,
+    path: Accessor<Option<PathBuf>>,
+    empty: Stored<T>,
+}
+
+impl<T: 'static> Clone for PageSetter<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: 'static> Copy for PageSetter<T> {}
+
+impl<T: Clone + 'static> PageSetter<T> {
+    pub(super) fn set(&self, value: T) {
+        self.set.set((self.path.get_untracked(), value));
+    }
+
+    /// Changes the value in place: the page's, or as it starts where it
+    /// was another page's.
+    pub(super) fn update(&self, change: impl FnOnce(&mut T)) {
+        let now = self.path.get_untracked();
+        let empty = self.empty.with(T::clone);
+        self.set.update(|(of, value)| {
+            if *of != now {
+                *of = now;
+                *value = empty;
+            }
+            change(value);
+        });
+    }
+}
+
+/// A value kept for the page shown: one written while another page was
+/// shown reads as it starts (`empty`), so that each page starts afresh.
+fn of_page<T: Clone + 'static>(
+    path: Accessor<Option<PathBuf>>,
+    empty: T,
+) -> (Accessor<T>, PageSetter<T>) {
+    let (held, set) = signal((path.get_untracked(), empty.clone()));
+    let empty = Stored::new(empty);
+    let read = Accessor::from(move || {
+        let now = path.get();
+        held.with(|(of, value)| match *of == now {
+            true => value.clone(),
+            false => empty.with(T::clone),
+        })
+    });
+    (read, PageSetter { set, path, empty })
 }
 
 /// One line of the page: a block of its text, or something set after one.
@@ -143,24 +196,24 @@ impl State {
                     .collect::<HashSet<String>>()
             })
         });
-        let (focused_any, set_focused) = signal(None::<String>);
+        let (focused_any, set_focused) = of_page(path, None::<String>);
         let focused = Accessor::from(move || {
             (focused_any.get()).filter(|root| roots.with(|roots| roots.contains(root)))
         });
-        let (expanded_any, set_expanded) = signal(HashSet::<String>::new());
+        let (expanded_any, set_expanded) = of_page(path, HashSet::<String>::new());
         let expanded = Accessor::from(move || {
             let roots = roots.get();
             expanded_any.with(|expanded| expanded.intersection(&roots).cloned().collect())
         });
-        let (target_any, set_target) = signal(None::<Target>);
+        let (target_any, set_target) = of_page(path, None::<Target>);
         let target = Accessor::from(move || {
             target_any.get().filter(|target| match target {
                 Target::Thread(root) => roots.with(|roots| roots.contains(root)),
                 Target::Selection(_) => true,
             })
         });
-        let (selection, set_selection) = signal(None);
-        let (notice, set_notice) = signal(None);
+        let (selection, set_selection) = of_page(path, None);
+        let (notice, set_notice) = of_page(path, None);
         let (typed, set_typed) = signal(String::new());
         let (layout, set_layout) = signal(CommentLayout::Margin);
         let (tops, set_tops) = signal(HashMap::new());
@@ -222,11 +275,6 @@ impl State {
     /// The page at `path` is the one shown now: what was kept of the one
     /// before goes, and it is watched and read.
     pub(super) fn show(&self, path: PathBuf) {
-        self.set_focused.set(None);
-        self.set_expanded.set(HashSet::new());
-        self.set_target.set(None);
-        self.set_selection.set(None);
-        self.set_notice.set(None);
         self.scroll.scroll_to(0., 0.);
         let owner = (path.parent().and_then(Path::parent))
             .and_then(|root| horizon_wiki::thread::owner_id(root).ok());

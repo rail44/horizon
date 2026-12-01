@@ -702,13 +702,14 @@ impl BoardThread {
             })),
         };
         // Whoever placed the thread is told which sessions its task names.
-        effect(move |_| {
-            (sessions.bound).set(thread.item.with(|item| {
+        let bound = memo(move |_| {
+            thread.item.with(|item| {
                 (item.as_ref()).map_or_else(Vec::new, |item| {
                     crate::board::model::bound_sessions(std::slice::from_ref(item))
                 })
-            }));
+            })
         });
+        effect(move |_| sessions.on_bound.run(bound.get()));
         if let Source::Root(root) = source {
             let stop = follow(root, background, move || thread.load());
             on_cleanup(move || drop(stop));
@@ -903,7 +904,16 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
             .el_each(move |shown| {
                 let element = post(on_command, &current, shown);
                 let id = shown.with_untracked(Keyed::key);
-                known.borrow_mut().insert(id, element);
+                known.borrow_mut().insert(id.clone(), element);
+                // (Gone with its row, unless a row of the same post took
+                // its place.)
+                let known = known.clone();
+                on_cleanup(move || {
+                    let mut known = known.borrow_mut();
+                    if known.get(&id) == Some(&element) {
+                        known.remove(&id);
+                    }
+                });
                 element
             }),
         );

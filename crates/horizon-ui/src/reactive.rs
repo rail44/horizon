@@ -14,9 +14,9 @@ use reactive_graph::computed::Memo;
 use reactive_graph::effect::Effect;
 use reactive_graph::owner::{LocalStorage, StoredValue};
 use reactive_graph::signal::{WriteSignal, signal_local};
-use reactive_graph::traits::{Set, Update, With, WithValue};
+use reactive_graph::traits::{Set, Update, UpdateValue, With, WithValue};
 
-pub use reactive_graph::owner::{Owner, on_cleanup};
+pub use reactive_graph::owner::Owner;
 
 /// Reads a value: one held ([`signal`]), derived ([`memo`]), made by a
 /// function from others, or one that does not change. Made from a value
@@ -232,6 +232,20 @@ pub fn effect<R: 'static>(work: impl FnMut(Option<R>) -> R + 'static) {
     Effect::new(work);
 }
 
+/// Has `cleanup` run as the owner things are made under now lets go of
+/// them: what was made beside them that is not the graph's (a handle,
+/// an entry in a table) goes with them. Of this thread: it may hold what
+/// does not cross threads.
+pub fn on_cleanup(cleanup: impl FnOnce() + 'static) {
+    let held: StoredValue<Option<Box<dyn FnOnce()>>, LocalStorage> =
+        StoredValue::new_local(Some(Box::new(cleanup)));
+    reactive_graph::owner::on_cleanup(move || {
+        if let Some(Some(cleanup)) = held.try_update_value(Option::take) {
+            cleanup();
+        }
+    });
+}
+
 /// What `read` makes, with what it reads not tracked.
 pub fn untrack<R>(read: impl FnOnce() -> R) -> R {
     reactive_graph::graph::untrack(read)
@@ -296,6 +310,17 @@ impl<T: 'static> Stored<T> {
 #[cfg(test)]
 mod tests {
     use super::{Accessor, Owner, memo, signal};
+
+    #[test]
+    fn what_is_let_go_of_with_an_owner_need_not_cross_threads() {
+        let owner = Owner::new();
+        let gone = std::rc::Rc::new(std::cell::Cell::new(false));
+        let noted = gone.clone();
+        owner.with(|| super::on_cleanup(move || noted.set(true)));
+        assert!(!gone.get());
+        owner.cleanup();
+        assert!(gone.get());
+    }
 
     #[test]
     fn an_accessor_reads_a_value_a_signal_a_memo_or_a_function() {

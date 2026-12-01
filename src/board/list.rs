@@ -541,9 +541,8 @@ impl BoardList {
             })),
         };
         // Whoever placed the list is told which sessions its tasks name.
-        effect(move |_| {
-            (sessions.bound).set(list.items.with(|items| model::bound_sessions(items)));
-        });
+        let bound = memo(move |_| list.items.with(|items| model::bound_sessions(items)));
+        effect(move |_| sessions.on_bound.run(bound.get()));
         if let Source::Root(root) = source {
             let stop = follow(root, background, move || list.load());
             horizon_ui::on_cleanup(move || drop(stop));
@@ -609,6 +608,15 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
                 }
             });
             known.borrow_mut().insert(id, element);
+            // (Gone with its row, unless a row of the same task took its
+            // place.)
+            let known = known.clone();
+            horizon_ui::on_cleanup(move || {
+                let mut known = known.borrow_mut();
+                if known.get(&id) == Some(&element) {
+                    known.remove(&id);
+                }
+            });
             element
         }
     };
