@@ -7,7 +7,7 @@ use horizon_ui::{Callback, Component, El, el};
 
 use super::{
     AlertDialog, Button, ButtonKind, ButtonSize, Chip, Field, Icon, MenuButton, MenuItem,
-    MenuLabel, Notice, Prompt, ROW_SELECTED, Tone, link, list_row,
+    MenuLabel, Notice, NoticeTone, Prompt, ROW_SELECTED, Tone, link, list_row,
 };
 
 mod styles {
@@ -262,8 +262,8 @@ pub fn gallery() -> El {
                         .iter()
                         .map(|(tone, name)| {
                             Chip {
-                                tone: *tone,
-                                text: name,
+                                tone: (*tone).into(),
+                                text: (*name).into(),
                             }
                             .view()
                         })
@@ -273,33 +273,33 @@ pub fn gallery() -> El {
                     "as views say things",
                     vec![
                         Chip {
-                            tone: Tone::Accent,
-                            text: "doing",
+                            tone: Tone::Accent.into(),
+                            text: "doing".into(),
                         }
                         .view(),
                         Chip {
-                            tone: Tone::Info,
-                            text: "review",
+                            tone: Tone::Info.into(),
+                            text: "review".into(),
                         }
                         .view(),
                         Chip {
-                            tone: Tone::Accent,
-                            text: "3 unread",
+                            tone: Tone::Accent.into(),
+                            text: "3 unread".into(),
                         }
                         .view(),
                         Chip {
-                            tone: Tone::Danger,
-                            text: "Failed",
+                            tone: Tone::Danger.into(),
+                            text: "Failed".into(),
                         }
                         .view(),
                         Chip {
-                            tone: Tone::Muted,
-                            text: "Stopped",
+                            tone: Tone::Muted.into(),
+                            text: "Stopped".into(),
                         }
                         .view(),
                         Chip {
-                            tone: Tone::Muted,
-                            text: "Enter",
+                            tone: Tone::Muted.into(),
+                            text: "Enter".into(),
                         }
                         .view(),
                     ],
@@ -320,14 +320,14 @@ pub fn gallery() -> El {
         .child(entry(
             "notice",
             vec![
-                ("muted", vec![Notice::Muted.view().text("Session ended")]),
+                ("muted", vec![notice(NoticeTone::Muted, "Session ended")]),
                 (
                     "warning",
-                    vec![Notice::Warning.view().text("Context is nearly full")],
+                    vec![notice(NoticeTone::Warning, "Context is nearly full")],
                 ),
                 (
                     "danger",
-                    vec![Notice::Danger.view().text("Session is unreachable")],
+                    vec![notice(NoticeTone::Danger, "Session is unreachable")],
                 ),
             ],
         ))
@@ -353,4 +353,13 @@ pub fn gallery() -> El {
         ))
         .child(markdown());
     gallery
+}
+
+/// A notice saying `text` in `tone`.
+fn notice(tone: NoticeTone, text: &str) -> El {
+    Notice {
+        tone,
+        text: text.into(),
+    }
+    .view()
 }

@@ -190,14 +190,14 @@ pub(super) fn thread(state: State, placed: &PlacedThread, replying: bool) -> El 
         .on("click", move |_| state.toggle_thread(toggled.clone()));
     if matches!(placed.anchor, Anchor::Moved { exact: false, .. }) {
         head.child(Chip {
-            tone: Tone::Muted,
-            text: CHANGED_SINCE,
+            tone: Tone::Muted.into(),
+            text: CHANGED_SINCE.into(),
         });
     }
     if replying && !open {
         head.child(Chip {
-            tone: Tone::Accent,
-            text: REPLYING,
+            tone: Tone::Accent.into(),
+            text: REPLYING.into(),
         });
     }
     let card = el("div")

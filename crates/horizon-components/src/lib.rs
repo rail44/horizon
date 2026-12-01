@@ -40,7 +40,7 @@ pub use icon::Icon;
 pub use link::link;
 pub use list_row::{ROW_SELECTED, list_row};
 pub use menu::{MenuButton, MenuItem, MenuLabel};
-pub use notice::Notice;
+pub use notice::{Notice, NoticeTone};
 pub use select::Select;
 pub use slider::{Range, Slider};
 

@@ -18,7 +18,8 @@ use horizon_ui::{Callback, Component, El, dispatched, el, prevent_default, stop_
 use horizon_ui::{Setter, memo, signal};
 
 use horizon_components::{
-    self as components, Button, ButtonKind, ButtonSize, Chip, Field, Notice as NoticeView, Prompt,
+    self as components, Button, ButtonKind, ButtonSize, Chip, Field, Notice as NoticeView,
+    NoticeTone, Prompt,
 };
 use keyboard_types::{Key, NamedKey};
 
@@ -445,28 +446,29 @@ fn session_end(status: Status) -> Option<Notice> {
 }
 
 fn notice_line(notice: &Notice) -> El {
-    let view = match notice.tone {
-        Tone::Muted => NoticeView::Muted,
-        Tone::Warning => NoticeView::Warning,
-        Tone::Danger => NoticeView::Danger,
+    let tone = match notice.tone {
+        Tone::Muted => NoticeTone::Muted,
+        Tone::Warning => NoticeTone::Warning,
+        Tone::Danger => NoticeTone::Danger,
     };
-    view.view().class(styles::NOTICE).text(&notice.text)
+    NoticeView {
+        tone,
+        text: notice.text.as_str().into(),
+    }
+    .class(styles::NOTICE)
 }
 
 /// The running session's state, following it.
 fn session_state_chip(state: Agent) -> El {
     Chip {
-        tone: components::Tone::Accent,
-        text: "",
+        tone: components::Tone::Accent.into(),
+        text: (move || match state.status.get() {
+            Status::WaitingForApproval => chrome::WAITING_FOR_APPROVAL.to_string(),
+            _ => chrome::RUNNING.to_string(),
+        })
+        .into(),
     }
     .view()
-    .text_dyn(move || {
-        if state.status.get() == Status::WaitingForApproval {
-            chrome::WAITING_FOR_APPROVAL.to_string()
-        } else {
-            chrome::RUNNING.to_string()
-        }
-    })
 }
 
 fn stop_button(state: Agent) -> El {
@@ -551,7 +553,10 @@ fn turn_card(turn: &Turn, state: Agent) -> El {
         if label.is_some() || elapsed.is_some() {
             let end = el("div").class(styles::END);
             if let Some((tone, label)) = label {
-                end.child(Chip { tone, text: label });
+                end.child(Chip {
+                    tone: tone.into(),
+                    text: label.into(),
+                });
             }
             if let Some(elapsed) = elapsed {
                 end.child(el("span").text(elapsed));
@@ -615,8 +620,8 @@ fn receipt_block(receipt: Rc<Receipt>, carries: bool, state: Agent) -> El {
         .child(el("span").text(&receipt_line_text(&receipt)));
     if failed > 0 {
         line.child(Chip {
-            tone: components::Tone::Danger,
-            text: &chrome::failed_calls(failed),
+            tone: components::Tone::Danger.into(),
+            text: chrome::failed_calls(failed).into(),
         });
     }
     line.when(carried, || el("span").class(styles::SPACER))
@@ -689,13 +694,13 @@ fn approval_block(approval: &Approval, state: Agent) -> El {
     el("div")
         .class(styles::APPROVAL)
         .child(Chip {
-            tone: components::Tone::Accent,
-            text: chrome::APPROVAL_NEEDED,
+            tone: components::Tone::Accent.into(),
+            text: chrome::APPROVAL_NEEDED.into(),
         })
         .child(el("span").class(styles::REASON).text(&approval.reason))
         .child(Chip {
-            tone: components::Tone::Muted,
-            text: "Enter",
+            tone: components::Tone::Muted.into(),
+            text: "Enter".into(),
         })
         .child(
             Button {
@@ -710,8 +715,8 @@ fn approval_block(approval: &Approval, state: Agent) -> El {
             .class("approve"),
         )
         .child(Chip {
-            tone: components::Tone::Muted,
-            text: "Esc",
+            tone: components::Tone::Muted.into(),
+            text: "Esc".into(),
         })
         .child(
             Button {
@@ -761,6 +766,10 @@ fn call_body(body: &CallBody) -> El {
             }
             block
         }
-        CallBody::Text(text) => NoticeView::Muted.view().class(styles::NOTICE).text(text),
+        CallBody::Text(text) => NoticeView {
+            tone: NoticeTone::Muted,
+            text: text.as_str().into(),
+        }
+        .class(styles::NOTICE),
     }
 }

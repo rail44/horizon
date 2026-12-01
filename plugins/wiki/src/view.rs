@@ -41,7 +41,7 @@ use horizon_ui::{
 };
 use horizon_ui::{effect, memo, untrack};
 
-use horizon_components::{Button, Chip, Notice, Press, Tone};
+use horizon_components::{Button, Chip, Notice, NoticeTone, Press, Tone};
 use horizon_wiki::view_model::{PlacedThread, WikiPage};
 use keyboard_types::{Key, NamedKey};
 
@@ -222,8 +222,8 @@ fn build(given: Wiki) -> El {
                 let row = el("div").class(styles::FIELDS);
                 for (key, value) in fields {
                     row.child(Chip {
-                        tone: Tone::Muted,
-                        text: &format!("{key} {value}"),
+                        tone: Tone::Muted.into(),
+                        text: format!("{key} {value}").into(),
                     });
                 }
                 row
@@ -605,10 +605,11 @@ fn build(given: Wiki) -> El {
     .when(
         move || state.notice.with(Option::is_some),
         move || {
-            Notice::Muted
-                .view()
-                .class(styles::NOTICE)
-                .text_dyn(move || state.notice.get().unwrap_or_default())
+            Notice {
+                tone: NoticeTone::Muted,
+                text: (move || state.notice.get().unwrap_or_default()).into(),
+            }
+            .class(styles::NOTICE)
         },
     )
     .children(

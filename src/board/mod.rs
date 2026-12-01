@@ -190,8 +190,8 @@ fn activity_chip(into: El, activity: impl Fn() -> Option<BoardSessionActivity> +
             };
             // (Named for whoever looks for it; no rule is about it.)
             Chip {
-                tone,
-                text: state.label(),
+                tone: tone.into(),
+                text: state.label().into(),
             }
             .class("activity")
         }),

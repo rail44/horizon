@@ -18,7 +18,7 @@ use horizon_ui::{Callback, Component, El, dispatched, el};
 use horizon_ui::{Setter, effect, signal, untrack};
 
 use horizon_components::markdown::{Headings, render};
-use horizon_components::{Chip, Notice, Tone};
+use horizon_components::{Chip, Notice, NoticeTone, Tone};
 use horizon_markdown::{LinkTarget, parse, resolve_link};
 use keyboard_types::{Key, NamedKey};
 
@@ -191,8 +191,8 @@ fn build(
                         |item| {
                             let (key, value) = &item.get();
                             Chip {
-                                tone: Tone::Muted,
-                                text: &format!("{key} {value}"),
+                                tone: Tone::Muted.into(),
+                                text: format!("{key} {value}").into(),
                             }
                             .view()
                         },
@@ -266,10 +266,11 @@ fn build(
     .when(
         move || state.notice.get().is_some(),
         move || {
-            Notice::Muted
-                .view()
-                .class(styles::NOTICE)
-                .text_dyn(move || state.notice.get().unwrap_or_default())
+            Notice {
+                tone: NoticeTone::Muted,
+                text: (move || state.notice.get().unwrap_or_default()).into(),
+            }
+            .class(styles::NOTICE)
         },
     )
     .when(

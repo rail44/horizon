@@ -27,7 +27,7 @@ use keyboard_types::{Key, NamedKey};
 use super::{Activity, Job, Sessions, Source, activity_chip, follow, run, tone, write_refusal};
 use crate::background::Background;
 use horizon_components::markdown::{Headings, render};
-use horizon_components::{Button, ButtonKind, Chip, Field, Notice, Prompt, Tone};
+use horizon_components::{Button, ButtonKind, Chip, Field, Notice, NoticeTone, Prompt, Tone};
 
 /// How many cells wide a post is taken to be when deciding whether to
 /// fold it: an owner's is narrower by its indent.
@@ -472,8 +472,8 @@ fn chips(state: BoardThread, item: &Item, unread: usize) -> El {
     let status = status_text(item);
     if !status.is_empty() {
         line.child(Chip {
-            tone: tone(item),
-            text: &status,
+            tone: tone(item).into(),
+            text: status.into(),
         });
     }
     let (bound, activity) = (item.clone(), state.activity);
@@ -482,8 +482,8 @@ fn chips(state: BoardThread, item: &Item, unread: usize) -> El {
     });
     if unread > 0 {
         line.child(Chip {
-            tone: Tone::Accent,
-            text: &chrome::unread_count(unread),
+            tone: Tone::Accent.into(),
+            text: chrome::unread_count(unread).into(),
         });
     }
     if let Some(at) = item.comments.last().and_then(|comment| comment.at) {
@@ -587,8 +587,8 @@ fn post(
     head.child(on_hover).when(
         move || post.with(|post| post.unread),
         || Chip {
-            tone: Tone::Accent,
-            text: chrome::UNREAD,
+            tone: Tone::Accent.into(),
+            text: chrome::UNREAD.into(),
         },
     );
     let index = move || post.with(|post| post.index);
@@ -1021,10 +1021,11 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
     .when(
         move || found() && state.notice.with(Option::is_some),
         move || {
-            Notice::Danger
-                .view()
-                .class(styles::NOTICE)
-                .text_dyn(move || state.notice.get().unwrap_or_default())
+            Notice {
+                tone: NoticeTone::Danger,
+                text: (move || state.notice.get().unwrap_or_default()).into(),
+            }
+            .class(styles::NOTICE)
         },
     )
     .child(column)

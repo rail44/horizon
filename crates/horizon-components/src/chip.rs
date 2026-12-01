@@ -1,6 +1,6 @@
 //! A chip: a word or two on a tinted ground, in a tone.
 
-use horizon_ui::{Component, El, el};
+use horizon_ui::{Accessor, Component, El, el};
 
 mod styles {
     horizon_ui::css_module! {"
@@ -39,28 +39,32 @@ impl horizon_ui::Keyed for Tone {
     }
 }
 
-/// A chip saying `text`, in `tone`. With no text, its words are whoever
-/// placed it's to put in.
-#[derive(Default)]
-pub struct Chip<'a> {
-    pub tone: Tone,
-    pub text: &'a str,
+/// A tone that does not change, as a prop.
+impl From<Tone> for Accessor<Tone> {
+    fn from(tone: Tone) -> Self {
+        Accessor::value(tone)
+    }
 }
 
-impl Component for Chip<'_> {
+/// A chip saying `text`, in `tone`.
+pub struct Chip {
+    pub tone: Accessor<Tone>,
+    pub text: Accessor<String>,
+}
+
+impl Component for Chip {
     fn view(self) -> El {
-        let tone = match self.tone {
-            Tone::Muted => styles::MUTED,
-            Tone::Accent => styles::ACCENT,
-            Tone::Success => styles::SUCCESS,
-            Tone::Info => styles::INFO,
-            Tone::Warning => styles::WARNING,
-            Tone::Danger => styles::DANGER,
-        };
-        let chip = el("span").class((styles::CHIP, tone));
-        match self.text.is_empty() {
-            true => chip,
-            false => chip.text(self.text),
-        }
+        let Chip { tone, text } = self;
+        el("span")
+            .class(styles::CHIP)
+            .class_dyn(move || match tone.get() {
+                Tone::Muted => styles::MUTED,
+                Tone::Accent => styles::ACCENT,
+                Tone::Success => styles::SUCCESS,
+                Tone::Info => styles::INFO,
+                Tone::Warning => styles::WARNING,
+                Tone::Danger => styles::DANGER,
+            })
+            .text_dyn(move || text.get())
     }
 }

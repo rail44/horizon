@@ -26,7 +26,7 @@ use super::activity::task_session_state;
 use super::follow;
 use super::{Activity, Job, Sessions, Source, activity_chip, run, tone, write_refusal};
 use crate::background::Background;
-use horizon_components::{Chip, Field, Notice, Prompt, ROW_SELECTED, Tone, list_row};
+use horizon_components::{Chip, Field, Notice, NoticeTone, Prompt, ROW_SELECTED, Tone, list_row};
 
 // The measurements are in the theme's scaled lengths (`--u8` is 8 px at
 // the reference type size).
@@ -397,14 +397,12 @@ fn row(
     // The unread posts folded away under the row, beside its own.
     let folded_unread =
         move || row.with(|row| (row.subtree_unread > row.unread).then_some(row.subtree_unread));
-    let tail = el("div").class(styles::TAIL).children(
-        Accessor::from(move || folded_unread().into_iter().collect::<Vec<_>>()).el_each(|count| {
-            Chip {
-                tone: Tone::Accent,
-                text: &chrome::unread_count(count.get()),
-            }
-            .view()
-        }),
+    let tail = el("div").class(styles::TAIL).when(
+        move || folded_unread().is_some(),
+        move || Chip {
+            tone: Tone::Accent.into(),
+            text: (move || chrome::unread_count(folded_unread().unwrap_or_default())).into(),
+        },
     );
     let activity = state.activity;
     activity_chip(tail, move || {
@@ -418,17 +416,19 @@ fn row(
             (row.finished || status.is_empty(), status, tone(&row.item))
         })
     };
-    tail.children(Accessor::from(move || vec![status()]).el_each(|status| {
-        let (dot_only, status, tone) = status.get();
-        match dot_only {
-            true => el("div").class((styles::STATUS_DOT, dot(tone))),
-            false => Chip {
-                tone,
-                text: &status,
-            }
-            .view(),
-        }
-    }));
+    let dot_only = move || status().0;
+    tail.when(dot_only, move || {
+        el("div")
+            .class(styles::STATUS_DOT)
+            .class_dyn(move || dot(status().2))
+    })
+    .when(
+        move || !dot_only(),
+        move || Chip {
+            tone: (move || status().2).into(),
+            text: (move || status().1).into(),
+        },
+    );
     let gutter = el("div").class(styles::GUTTER).when(
         move || row.with(|row| row.subtree_unread > 0),
         || el("div").class(styles::UNREAD_DOT),
@@ -632,20 +632,12 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
                     }))
                     .child(el("span").text_dyn(move || chrome::done_band(summary().0)))
                     .on("click", move |_| execute(ListCommand::ToggleFinished))
-                    .children(
-                        Accessor::from(move || {
-                            (unread() > 0)
-                                .then_some(unread())
-                                .into_iter()
-                                .collect::<Vec<_>>()
-                        })
-                        .el_each(|unread| {
-                            Chip {
-                                tone: Tone::Accent,
-                                text: &chrome::unread_count(unread.get()),
-                            }
-                            .view()
-                        }),
+                    .when(
+                        move || unread() > 0,
+                        move || Chip {
+                            tone: Tone::Accent.into(),
+                            text: (move || chrome::unread_count(unread())).into(),
+                        },
                     )
             },
         )
@@ -755,10 +747,11 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
         .when(
             move || state.notice.with(Option::is_some),
             move || {
-                Notice::Muted
-                    .view()
-                    .class(styles::NOTICE)
-                    .text_dyn(move || state.notice.get().unwrap_or_default())
+                Notice {
+                    tone: NoticeTone::Muted,
+                    text: (move || state.notice.get().unwrap_or_default()).into(),
+                }
+                .class(styles::NOTICE)
             },
         )
         .child(
