@@ -19,7 +19,7 @@ use uuid::Uuid;
 use horizon_markdown::{self as document, Document};
 
 /// One thread and where it is in the page as it reads now.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PlacedThread {
     pub thread: Thread,
     pub anchor: Anchor,
@@ -42,7 +42,7 @@ impl PlacedThread {
 }
 
 /// A page as loaded for the view.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct WikiPage {
     /// The page's id; `None` until it has one (a page nobody commented on
     /// may lack it).

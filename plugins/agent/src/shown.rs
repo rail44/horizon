@@ -9,11 +9,12 @@ use std::rc::Rc;
 use agent_client_protocol_schema::v2;
 use horizon_session_model::agent_display::Unit;
 use horizon_session_model::agent_model::{
-    AgentEvent, AgentModel, Permission, PermissionDecision, ToolCallIdentity,
+    AgentEvent, AgentModel, EffortSelection, ModelChoices, Permission, PermissionDecision,
+    ToolCallIdentity,
 };
 use horizon_session_model::agent_view::adapter::{SettledUnits, adapt, unix_epoch_ms};
-use horizon_ui::Callback;
 use horizon_ui::signal;
+use horizon_ui::{Accessor, Callback};
 use serde_json::Value;
 
 use crate::agent::horizon_ext::agent::sessions;
@@ -22,8 +23,17 @@ use crate::view::{AgentView, Asked};
 /// The session a pane shows, once it is held.
 pub struct Showing {
     pub session: Rc<RefCell<Option<Rc<sessions::Session>>>>,
+    /// The session as folded so far, for a command to read as it is
+    /// carried out.
     pub model: Rc<RefCell<AgentModel>>,
+    /// The models and the reasoning effort the session offers, as they
+    /// change.
+    pub choices: Accessor<Choices>,
 }
+
+/// What a session offers to choose among: its models and its reasoning
+/// effort, where it has one.
+pub type Choices = (ModelChoices, Option<EffortSelection>);
 
 thread_local! {
     /// The session this instance's pane shows.
@@ -71,6 +81,7 @@ pub fn live(id: String) -> AgentView {
     let approvals: Rc<RefCell<Vec<(String, ToolCallIdentity)>>> = Rc::default();
     let model: Rc<RefCell<AgentModel>> = Rc::default();
     let (shown, set_shown) = signal(None);
+    let (choices, set_choices) = signal(Choices::default());
     let (asking, known) = (session.clone(), approvals.clone());
     let ask = Callback::new(move |asked: Asked| {
         let held = asking.borrow();
@@ -102,6 +113,7 @@ pub fn live(id: String) -> AgentView {
         *showing = Some(Showing {
             session: session.clone(),
             model: model.clone(),
+            choices,
         })
     });
     horizon_ui::guest::spawn(async move {
@@ -143,7 +155,11 @@ pub fn live(id: String) -> AgentView {
                     }
                 }
                 let adapted = adapt(&folded, false, unix_epoch_ms(), &mut settled);
+                let offered = (folded.models.clone(), folded.effort.clone());
                 drop(folded);
+                if choices.with_untracked(|was| *was != offered) {
+                    set_choices.set(offered);
+                }
                 let mut pending: Vec<(String, ToolCallIdentity)> =
                     adapted.approvals.into_iter().collect();
                 pending.sort_by(|a, b| a.0.cmp(&b.0));

@@ -117,13 +117,6 @@ impl Component for MenuButton {
             .class(styles::MENU)
             .class(move || open.get().then_some(styles::OPEN))
             .attr("tabindex", "0");
-        effect(move |_| {
-            if open.get() {
-                set_active.set(0);
-                set_above.set(false);
-                root.focus();
-            }
-        });
         let choose = move |index: usize| {
             set_open(false);
             on_select.run(index);
@@ -236,6 +229,11 @@ impl Component for MenuButton {
             .when(
                 move || open.get(),
                 move || {
+                    // Opened, the list starts on its first item, downward,
+                    // and takes the keys.
+                    set_active.set(0);
+                    set_above.set(false);
+                    root.focus();
                     let listed_items =
                         Accessor::from(move || items.get().into_iter().enumerate().collect());
                     let list = el("div")

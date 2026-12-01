@@ -123,17 +123,7 @@ impl Component for ColorPicker {
         // Opened from the keyboard, the panel takes the keys.
         let from_keys = Rc::new(Cell::new(false));
         let opened_by_key = from_keys.clone();
-        // The color as the panel holds it: a gray has no hue of its own, and
-        // the bar must not jump back to red while one is passed through.
-        let (held, set_held) = signal(to_hsv(value.get_untracked()));
         let root = el("div").class(styles::COLOR).attr("tabindex", "0");
-        let set = move |hsv: Hsv| {
-            set_held.set(hsv);
-            let color = from_hsv(hsv);
-            if color != value.get_untracked() {
-                on_change.run(color);
-            }
-        };
         // The panel shuts when the keys leave it: a press outside it.
         let has_keys = root.has_focus_within();
         effect(move |was: Option<bool>| {
@@ -146,7 +136,6 @@ impl Component for ColorPicker {
         root.keys(vec![
             Key::when("enter", "open", move || {
                 !open.get_untracked() && {
-                    set_held.set(to_hsv(value.get_untracked()));
                     opened_by_key.set(true);
                     set_open.set(true);
                     true
@@ -165,14 +154,22 @@ impl Component for ColorPicker {
             el("div")
                 .class(styles::SWATCH)
                 .style("background", move || hex(value.get()))
-                .on("click", move |_| {
-                    set_held.set(to_hsv(value.get_untracked()));
-                    set_open.set(!open.get_untracked());
-                }),
+                .on("click", move |_| set_open.set(!open.get_untracked())),
         )
         .when(
             move || open.get(),
             move || {
+                // The color as the panel holds it while it is open, from the
+                // color it opened on: a gray has no hue of its own, and the
+                // bar must not jump back to red while one is passed through.
+                let (held, set_held) = signal(to_hsv(value.get_untracked()));
+                let set = move |hsv: Hsv| {
+                    set_held.set(hsv);
+                    let color = from_hsv(hsv);
+                    if color != value.get_untracked() {
+                        on_change.run(color);
+                    }
+                };
                 let area = el("div").class(styles::AREA).attr("tabindex", "0");
                 let bar = el("div").class(styles::HUE).attr("tabindex", "0");
                 if from_keys.take() {

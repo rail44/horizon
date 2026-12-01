@@ -6,7 +6,6 @@
 //! a click picks one, Escape steps back or leaves.
 
 use horizon_ui::Accessor;
-use std::rc::Rc;
 
 use horizon_components::{Field, LIST_ROW, Prompt, ROW_SELECTED};
 use horizon_session_model::agent_model::{Choice, EffortSelection, ModelChoices};
@@ -139,31 +138,25 @@ fn rows(
 /// Opens the picker over the session the pane shows; at its effort step
 /// when `at_effort` and the session has one.
 pub fn open(at_effort: bool) {
-    let Some((models, effort, session)) = SHOWING.with_borrow(|showing| {
+    let Some((choices, session)) = SHOWING.with_borrow(|showing| {
         let showing = showing.as_ref()?;
-        let model = showing.model.borrow();
-        Some((
-            model.models.clone(),
-            model.effort.clone(),
-            showing.session.clone(),
-        ))
+        Some((showing.choices, showing.session.clone()))
     }) else {
         return;
     };
+    let has_effort = choices.with_untracked(|(_, effort)| effort.is_some());
     horizon_ui::guest::modal(move |close| {
-        let (stage, set_stage) = signal(match (at_effort, effort.is_some()) {
+        let (stage, set_stage) = signal(match (at_effort, has_effort) {
             (true, true) => Stage::Effort,
             _ => Stage::Providers,
         });
         let (query, set_query) = signal(String::new());
         let (chosen, set_chosen) = signal(0usize);
-        let (models, effort) = (Rc::new(models), Rc::new(effort));
-        let listed = {
-            let (models, effort) = (models.clone(), effort.clone());
-            move || rows(stage.get(), &query.get(), &models, &effort)
+        // The rows, as the session's choices change while it is open.
+        let listed = move || {
+            choices.with(|(models, effort)| rows(stage.get(), &query.get(), models, effort))
         };
         let pick = {
-            let listed = listed.clone();
             let close = close.clone();
             move |index: usize| {
                 let Some(row) = listed().into_iter().nth(index) else {
@@ -205,7 +198,7 @@ pub fn open(at_effort: bool) {
             on_input: Some(horizon_ui::Callback::new(move |typed| set_query.set(typed))),
         };
         let list = {
-            let (listed, empty) = (listed.clone(), listed.clone());
+            let (listed, empty) = (listed, listed);
             let pick = pick.clone();
             el("div")
                 .class(styles::ROWS)

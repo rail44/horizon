@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use horizon_ui::Accessor;
 use horizon_ui::{Callback, El, Page, el};
@@ -67,10 +68,10 @@ pub(super) struct State {
     pub(super) on_back: Callback<()>,
     pub(super) open_url: Callback<String>,
     /// The page and its threads as last read.
-    pub(super) file: Resource<Option<Result<Rc<WikiPage>, String>>>,
+    pub(super) file: Resource<Option<Result<Arc<WikiPage>, String>>>,
     /// The page as last read: one that could not be read again leaves it
     /// as it was.
-    pub(super) page: Accessor<Option<Rc<WikiPage>>>,
+    pub(super) page: Accessor<Option<Arc<WikiPage>>>,
     /// Why the page could not be read, when it could not.
     pub(super) error: Accessor<Option<String>>,
     /// The thread in focus, and the threads open, of those the page has.
@@ -170,14 +171,10 @@ impl State {
             let read = path.and_then(|path| Self::read(&path));
             async move { read }
         });
-        let kept = Rc::new(RefCell::new(None::<Rc<WikiPage>>));
-        let page = Accessor::from(move || {
+        let page = memo(move |was: Option<&Option<Arc<WikiPage>>>| {
             file.with(|read| match read.and_then(Option::as_ref) {
-                Some(Ok(page)) => {
-                    *kept.borrow_mut() = Some(page.clone());
-                    Some(page.clone())
-                }
-                Some(Err(_)) => kept.borrow().clone(),
+                Some(Ok(page)) => Some(page.clone()),
+                Some(Err(_)) => was.cloned().flatten(),
                 None => None,
             })
         });
@@ -309,10 +306,10 @@ impl State {
 
     /// The page at `path` and its threads, as read now; nothing where the
     /// path names no page of a wiki.
-    fn read(path: &Path) -> Option<Result<Rc<WikiPage>, String>> {
+    fn read(path: &Path) -> Option<Result<Arc<WikiPage>, String>> {
         let store = path.parent().map(Store::at)?;
         let name = Self::page_name(path)?;
-        Some(WikiPage::load(&store, &name).map(Rc::new))
+        Some(WikiPage::load(&store, &name).map(Arc::new))
     }
 
     /// What follows a page read with another id than the one before: its

@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::{El, each_layout, el};
-use horizon_ui::{Resource, effect, signal};
+use horizon_ui::{Resource, effect};
 
 use crate::background::Background;
 use crate::extension::Extension;
@@ -165,11 +165,22 @@ pub fn view(
     let shown_wake = wake.clone();
     // Whether what is shown is not yet what was asked for.
     let reading = move || state.target.with(Option::is_some) && state.read.loading();
-    // What was last put in the pane.
-    let (placed, arrived) = signal(None::<El>);
-    let root = el("div")
-        .class(styles::PREVIEW)
-        .attr("tabindex", "0")
+    // The pane given the keys has them on itself: they go on to what the
+    // plugin shows, as the pane is given them, or as the plugin is placed
+    // in a pane that has them. (What is shown now, for the keys to be
+    // handed to: an element, not something read as it changes.)
+    let root = el("div").class(styles::PREVIEW).attr("tabindex", "0");
+    let has_focus = root.has_focus();
+    let placed = Rc::new(Cell::new(None::<El>));
+    let shown_now = placed.clone();
+    root.on("focusin", move |event| {
+        if event.target == root.0
+            && let Some(shown) = shown_now.get()
+        {
+            shown.focus_within();
+        }
+    });
+    let root = root
         .when(
             move || state.target.with(Option::is_none),
             || el("div").class(styles::EMPTY).text(NO_PREVIEW),
@@ -205,7 +216,10 @@ pub fn view(
                     limits,
                     shown_wake.clone(),
                 );
-                arrived.set(Some(shown));
+                placed.set(Some(shown));
+                if has_focus.get_untracked() {
+                    shown.focus_within();
+                }
                 shown
             }),
         );
@@ -215,24 +229,6 @@ pub fn view(
     effect(move |_| {
         let path = state.target.get().map(|target| target.path);
         path.and_then(|path| watch::on(path, noted.clone(), wake.clone()))
-    });
-    // The pane given the keys has them on itself: they go on to what the
-    // plugin shows, as the pane is given them, or as the plugin is placed
-    // in a pane that has them.
-    let has_focus = root.has_focus();
-    root.on("focusin", move |event| {
-        if event.target == root.0
-            && let Some(shown) = placed.get_untracked()
-        {
-            shown.focus_within();
-        }
-    });
-    effect(move |_| {
-        if let Some(shown) = placed.get()
-            && has_focus.get_untracked()
-        {
-            shown.focus_within();
-        }
     });
     // (A change is taken as the file settles, with each layout.)
     each_layout(move |_| {
