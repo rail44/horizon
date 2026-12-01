@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use horizon_ui::Accessor;
 use horizon_ui::{Callback, El, Page, el};
-use horizon_ui::{Setter, Stored, signal};
+use horizon_ui::{Resource, Setter, Stored, effect, memo, signal, untrack};
 use horizon_wiki::Store;
 
 use horizon_markdown::{LinkTarget, resolve_link};
@@ -66,15 +66,19 @@ pub(super) struct State {
     pub(super) on_follow: Callback<PathBuf>,
     pub(super) on_back: Callback<()>,
     pub(super) open_url: Callback<String>,
+    /// The page and its threads as last read.
+    pub(super) file: Resource<Option<Result<Rc<WikiPage>, String>>>,
+    /// The page as last read: one that could not be read again leaves it
+    /// as it was.
     pub(super) page: Accessor<Option<Rc<WikiPage>>>,
-    pub(super) set_page: Setter<Option<Rc<WikiPage>>>,
+    /// Why the page could not be read, when it could not.
     pub(super) error: Accessor<Option<String>>,
-    pub(super) set_error: Setter<Option<String>>,
-    /// The thread in focus, and the threads open.
+    /// The thread in focus, and the threads open, of those the page has.
     pub focused: Accessor<Option<String>>,
     pub(super) set_focused: Setter<Option<String>>,
     pub expanded: Accessor<HashSet<String>>,
     pub(super) set_expanded: Setter<HashSet<String>>,
+    /// What the field is for, while the page has its thread.
     pub target: Accessor<Option<Target>>,
     pub(super) set_target: Setter<Option<Target>>,
     /// The logical characters selected in the page.
@@ -109,11 +113,52 @@ impl State {
             open_url,
             ..
         } = given;
-        let (page, set_page) = signal(None);
-        let (error, set_error) = signal(None);
-        let (focused, set_focused) = signal(None);
-        let (expanded, set_expanded) = signal(HashSet::new());
-        let (target, set_target) = signal(None);
+        let file = path.load(|path| {
+            let read = path.and_then(|path| Self::read(&path));
+            async move { read }
+        });
+        let kept = Rc::new(RefCell::new(None::<Rc<WikiPage>>));
+        let page = Accessor::from(move || {
+            file.with(|read| match read.and_then(Option::as_ref) {
+                Some(Ok(page)) => {
+                    *kept.borrow_mut() = Some(page.clone());
+                    Some(page.clone())
+                }
+                Some(Err(_)) => kept.borrow().clone(),
+                None => None,
+            })
+        });
+        let error = Accessor::from(move || {
+            file.with(|read| match read.and_then(Option::as_ref) {
+                Some(Err(error)) => Some(error.clone()),
+                _ => None,
+            })
+        });
+        // The page's threads: what is open or in focus is so while its
+        // thread is there.
+        let roots = memo(move |_| {
+            page.with(|page| {
+                (page.iter().flat_map(|page| &page.threads))
+                    .map(|placed| placed.thread.root.id.clone())
+                    .collect::<HashSet<String>>()
+            })
+        });
+        let (focused_any, set_focused) = signal(None::<String>);
+        let focused = Accessor::from(move || {
+            (focused_any.get()).filter(|root| roots.with(|roots| roots.contains(root)))
+        });
+        let (expanded_any, set_expanded) = signal(HashSet::<String>::new());
+        let expanded = Accessor::from(move || {
+            let roots = roots.get();
+            expanded_any.with(|expanded| expanded.intersection(&roots).cloned().collect())
+        });
+        let (target_any, set_target) = signal(None::<Target>);
+        let target = Accessor::from(move || {
+            target_any.get().filter(|target| match target {
+                Target::Thread(root) => roots.with(|roots| roots.contains(root)),
+                Target::Selection(_) => true,
+            })
+        });
         let (selection, set_selection) = signal(None);
         let (notice, set_notice) = signal(None);
         let (typed, set_typed) = signal(String::new());
@@ -125,10 +170,9 @@ impl State {
             on_follow,
             on_back,
             open_url,
+            file,
             page,
-            set_page,
             error,
-            set_error,
             focused,
             set_focused,
             expanded,
@@ -178,8 +222,6 @@ impl State {
     /// The page at `path` is the one shown now: what was kept of the one
     /// before goes, and it is watched and read.
     pub(super) fn show(&self, path: PathBuf) {
-        self.set_page.set(None);
-        self.set_error.set(None);
         self.set_focused.set(None);
         self.set_expanded.set(HashSet::new());
         self.set_target.set(None);
@@ -190,7 +232,6 @@ impl State {
             .and_then(|root| horizon_wiki::thread::owner_id(root).ok());
         self.held().owner.set(owner);
         self.watch();
-        self.reload();
     }
 
     /// Watches the page's file and, once the page has an id, its thread
@@ -215,55 +256,46 @@ impl State {
 
     /// Reads the page and its threads again.
     pub fn reload(&self) {
-        let (Some(path), Some(store)) = (self.path.get_untracked(), self.store()) else {
-            return;
-        };
-        let Some(name) = Self::page_name(&path) else {
-            return;
-        };
-        match WikiPage::load(&store, &name) {
-            Ok(page) => self.loaded(page),
-            Err(error) => self.set_error.set(Some(error)),
-        }
+        self.file.refetch();
     }
 
-    pub(super) fn loaded(&self, page: WikiPage) {
-        let had_id = self.page.get_untracked().and_then(|page| page.id);
-        let roots: HashSet<String> = (page.threads.iter())
-            .map(|placed| placed.thread.root.id.clone())
-            .collect();
-        // What was open or in focus stays so only while its thread does.
-        self.set_expanded
-            .update(|expanded| expanded.retain(|root| roots.contains(root)));
-        if (self.focused.get_untracked()).is_some_and(|root| !roots.contains(&root)) {
-            self.set_focused.set(None);
-        }
-        if let Some(Target::Thread(root)) = self.target.get_untracked()
-            && !roots.contains(&root)
-        {
-            self.set_target.set(None);
-        }
-        let id = page.id;
-        // A page shown with comments nobody is answering hands them to
-        // their threads' sessions: they were left when Horizon last
-        // stopped.
-        let left = (page.threads.iter()).any(|placed| {
-            !horizon_wiki::agent::unanswered(&placed.thread).is_empty()
-                && !placed.replying(&page.replying)
-        });
-        self.set_error.set(None);
-        self.set_page.set(Some(Rc::new(page)));
-        // The log to watch is known once the page has an id.
-        if id != had_id {
-            self.watch();
-            if let (true, Some(id), Some(store)) = (left, id, self.store()) {
-                let args = [
-                    horizon_ui::guest::wave_string(&store.dir().to_string_lossy()),
-                    horizon_ui::guest::wave_string(&id.to_string()),
-                ];
-                let _ = horizon_ui::guest::call("settle-threads", &args);
+    /// The page at `path` and its threads, as read now; nothing where the
+    /// path names no page of a wiki.
+    fn read(path: &Path) -> Option<Result<Rc<WikiPage>, String>> {
+        let store = path.parent().map(Store::at)?;
+        let name = Self::page_name(path)?;
+        Some(WikiPage::load(&store, &name).map(Rc::new))
+    }
+
+    /// What follows a page read with another id than the one before: its
+    /// thread log is watched, and comments nobody is answering are handed
+    /// to their threads' sessions (they were left when Horizon last
+    /// stopped).
+    pub(super) fn follow_reads(&self) {
+        let this = *self;
+        effect(move |had| {
+            let (id, left) = this.page.with(|page| {
+                let Some(page) = page else {
+                    return (None, false);
+                };
+                let left = (page.threads.iter()).any(|placed| {
+                    !horizon_wiki::agent::unanswered(&placed.thread).is_empty()
+                        && !placed.replying(&page.replying)
+                });
+                (page.id, left)
+            });
+            if id != had.flatten() {
+                untrack(|| this.watch());
+                if let (true, Some(id), Some(store)) = (left, id, this.store()) {
+                    let args = [
+                        horizon_ui::guest::wave_string(&store.dir().to_string_lossy()),
+                        horizon_ui::guest::wave_string(&id.to_string()),
+                    ];
+                    let _ = horizon_ui::guest::call("settle-threads", &args);
+                }
             }
-        }
+            id
+        });
     }
 
     pub(super) fn placed(&self, root: &str) -> Option<PlacedThread> {

@@ -13,8 +13,8 @@ use std::path::PathBuf;
 
 use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::{Callback, Component, El, dispatched, el};
-use horizon_ui::{Setter, effect, signal, untrack};
+use horizon_ui::{Callback, Component, El, Resource, dispatched, el};
+use horizon_ui::{Setter, effect, memo, signal, untrack};
 
 use horizon_components::markdown::{Headings, render};
 use horizon_components::{Chip, Notice, NoticeTone, Tone};
@@ -66,7 +66,7 @@ pub struct Markdown {
 }
 
 /// What the view read of the file shown, as it last read it.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 struct Read {
     title: Option<String>,
     fields: Vec<(String, String)>,
@@ -74,13 +74,33 @@ struct Read {
     error: Option<String>,
 }
 
+/// The file at `path`, as the view reads it.
+fn read(path: &std::path::Path) -> Read {
+    match std::fs::read_to_string(path) {
+        Ok(source) => {
+            let document = parse(&source);
+            Read {
+                title: document.title,
+                fields: document.fields,
+                body: document.body,
+                error: None,
+            }
+        }
+        Err(error) => Read {
+            error: Some(format!("{}: {error}", path.display())),
+            ..Read::default()
+        },
+    }
+}
+
 /// What the view keeps: what it read of the file shown, and a notice.
 #[derive(Clone, Copy)]
 struct State {
     path: Accessor<Option<PathBuf>>,
     on_follow: Callback<PathBuf>,
+    /// The file as last read.
+    file: Resource<Read>,
     read: Accessor<Read>,
-    set_read: Setter<Read>,
     /// A line under the header: a link the view did not follow.
     notice: Accessor<Option<String>>,
     set_notice: Setter<Option<String>>,
@@ -89,24 +109,7 @@ struct State {
 impl State {
     /// Reads the file again.
     fn reload(&self) {
-        let Some(path) = self.path.get_untracked() else {
-            return;
-        };
-        self.set_read.set(match std::fs::read_to_string(&path) {
-            Ok(source) => {
-                let document = parse(&source);
-                Read {
-                    title: document.title,
-                    fields: document.fields,
-                    body: document.body,
-                    error: None,
-                }
-            }
-            Err(error) => Read {
-                error: Some(format!("{}: {error}", path.display())),
-                ..Read::default()
-            },
-        });
+        self.file.refetch();
     }
 
     fn follow_link(&self, target: &str, open_url: Callback<String>) {
@@ -139,13 +142,17 @@ impl Component for Markdown {
             on_back,
             open_url,
         } = self;
-        let (read, set_read) = signal(Read::default());
+        let file = path.load(|path| {
+            let read = path.map(|path| read(&path)).unwrap_or_default();
+            async move { read }
+        });
+        let read = memo(move |_| file.with(|read| read.cloned().unwrap_or_default()));
         let (notice, set_notice) = signal(None);
         let state = State {
             path,
             on_follow,
+            file,
             read,
-            set_read,
             notice,
             set_notice,
         };

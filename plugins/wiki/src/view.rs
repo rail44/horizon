@@ -156,6 +156,7 @@ fn one_line(text: &str) -> String {
 fn build(given: Wiki) -> El {
     let can_go_back = given.can_go_back;
     let state = State::new(given);
+    state.follow_reads();
     let (root, scroll) = (state.element, state.scroll);
     let held = state.held();
     // Each page shown is read and watched from when it is.
