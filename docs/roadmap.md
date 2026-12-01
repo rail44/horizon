@@ -47,6 +47,13 @@ one of its leaves, so a conversation can be branched: stages 1-6
 implemented. Open: the UI that branches. See
 [the core and extension design](agent-core-extension-design.md) and
 [the framework survey](research/agent-frameworks-core-and-extension-2026-11-23.md).
+Next, the agent's loop moves onto goose's `oi-kit-agent` (its providers
+replacing rig), its stages and tool trait becoming oi-kit's operations, tool
+providers and tool approval, with the runtime's settings shown over ACP as
+session config options: not started. Open: how to migrate, what to keep of
+the event log and the conversation tree, where each Horizon-specific piece
+goes, and which mechanisms become switchable. See
+[the oi-kit runtime design](agent-oikit-runtime-design.md).
 
 Subagents are one delegation tool with a read and a write mode: `task`
 has `access`, exploration is its read mode, a child has no budget,
