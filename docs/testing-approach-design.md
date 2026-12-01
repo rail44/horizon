@@ -77,7 +77,8 @@ Candidates, in order:
    `persistence/validation.rs`'s `validate()` already checks the
    invariants a model would state, and `commands.rs`'s
    `command_enabled` is a predicate over the same state.
-2. `crates/horizon-session-model`: `AgentModel::apply(AgentEvent)`.
+2. `crates/horizon-session-model`: `AgentModel::apply(AgentEvent)` --
+   written as properties instead (§6).
 3. `crates/horizon-agent-host`: `hub/mapping.rs`'s `Mapper::map`.
 4. `crates/horizon-board`: `model.rs`'s `fold`.
 5. `crates/horizon-terminal-core`: `session_loop.rs`'s `Stream`, once
@@ -607,6 +608,55 @@ every later mutant's run, which counted as caught (87 missed, a third
 of them in code no property reaches). A property is run many times
 (seeds vary) before a mutants run, and a fall in misses where no test
 changed is read as this.
+
+## 6. Second crate: `horizon-session-model` (2026-12-01)
+
+`AgentModel::apply` folds what one attachment receives (ACP session
+updates, permission requests and their answers, the session's end) into
+the frame the pane draws. It is a function from a stream of events to a
+state rather than a set of operations on one, and its central fact --
+an item an id names is one item, where it first came, whose text a
+chunk extends, a snapshot replaces, `null` empties and an absent field
+leaves -- holds alike for messages, thoughts, tool calls' output,
+compactions and permissions, which a Quint model could write only
+through text abstracted to tokens. It was written as properties
+(owner decision 2026-12-01), in `src/agent_model/properties.rs`, over
+`agent_model` alone; `agent_view`, which turns the frame into what the
+pane shows, kept its tests.
+
+Each fact is written once, in `Expected::step`, a reference of the
+contract: the items (keyed items in first-seen order with what their
+updates left in them; notices, errors and turns' ends as lines where
+they came, a notice's description after its title, an error stop's
+message before its end, the same end said again ending nothing), the
+settled revision (moving when an item of an ended turn is updated, or
+the fold starts over), and the phase and the stop result (kept until
+the session runs again). Three properties compare the fold with it
+after every step of generated streams of up to 24 steps over three ids
+of each kind, 5,000 each.
+
+cargo-mutants over the crate (374 mutants, 43 unviable):
+
+| | caught | missed |
+|---|---|---|
+| before (51 tests) | 240 | 91 |
+| the properties alone, `fold.rs` (123) | 57 | 56 |
+| after: 3 properties, 5 examples deleted (48 tests) | 247 | 84 |
+
+- None is missed that was caught before. The 7 the properties add: a
+  repeated end (4, in `apply_state`), the settled revision's boundary,
+  a user's chunk, and a thought's snapshot.
+- What the properties alone miss in `fold.rs` is outside them: a tool
+  call's name, title, status, kind and content; the config options;
+  the subagents; a permission's reason; the turn's clock (an elapsed
+  time is not compared). Two are equivalent mutants (`end + 1` to
+  `end * 1` in `touched`, whose `TurnEnded` is never updated; the
+  `StopReason::Error` arm, whose fallback gives the same).
+- The deleted examples held only what the properties hold: chunks and
+  snapshots per id, a snapshot replayed, thoughts by id, the settled
+  revision, and notices, compactions and a failed turn as lines. The
+  properties ran 30 times (seeds vary) before the mutants run, as §4.8
+  learned to.
 
 ## 5. Open
 

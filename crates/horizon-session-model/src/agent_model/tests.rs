@@ -83,82 +83,6 @@ fn identity(occurrence: &str) -> ToolCallIdentity {
     }
 }
 
-fn texts(model: &AgentModel) -> Vec<(MessageRole, String)> {
-    model
-        .frame
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            AgentFrameItem::Message(message) => Some((message.role, message.text.clone())),
-            _ => None,
-        })
-        .collect()
-}
-
-#[test]
-fn chunks_append_per_message_id_and_a_snapshot_replaces() {
-    let mut model = AgentModel::default();
-    apply(&mut model, user_message("u1", "hello"));
-    apply(&mut model, agent_chunk("a1", "Hi "));
-    apply(&mut model, agent_chunk("a1", "there"));
-    apply(&mut model, agent_chunk("a2", "second"));
-    assert_eq!(
-        texts(&model),
-        [
-            (MessageRole::User, "hello".to_string()),
-            (MessageRole::Assistant, "Hi there".to_string()),
-            (MessageRole::Assistant, "second".to_string()),
-        ]
-    );
-
-    apply(
-        &mut model,
-        v2::SessionUpdate::AgentMessage(v2::AgentMessage::new("a1").content(vec!["Hello!".into()])),
-    );
-    // A metadata-only patch keeps the content; `null` clears it.
-    apply(
-        &mut model,
-        v2::SessionUpdate::AgentMessage(v2::AgentMessage::new("a2")),
-    );
-    assert_eq!(texts(&model)[1].1, "Hello!");
-    assert_eq!(texts(&model)[2].1, "second");
-    apply(
-        &mut model,
-        v2::SessionUpdate::AgentMessage(v2::AgentMessage::new("a2").content(MaybeUndefined::Null)),
-    );
-    assert_eq!(texts(&model)[2].1, "");
-    assert_eq!(model.frame.items.len(), 3, "patches never add items");
-}
-
-#[test]
-fn replaying_the_same_snapshot_is_idempotent() {
-    let mut model = AgentModel::default();
-    for _ in 0..2 {
-        apply(&mut model, user_message("u1", "hello"));
-        apply(
-            &mut model,
-            v2::SessionUpdate::AgentMessage(v2::AgentMessage::new("a1").content(vec!["hi".into()])),
-        );
-    }
-    assert_eq!(model.frame.items.len(), 2);
-}
-
-#[test]
-fn thoughts_fold_by_message_id() {
-    let mut model = AgentModel::default();
-    apply(
-        &mut model,
-        v2::SessionUpdate::AgentThoughtChunk(v2::ContentChunk::new("hmm ".into(), "r1")),
-    );
-    apply(
-        &mut model,
-        v2::SessionUpdate::AgentThoughtChunk(v2::ContentChunk::new("ok".into(), "r1")),
-    );
-    std::assert_matches!(
-        model.frame.items.as_slice(),
-        [AgentFrameItem::Thought(Thought { text, .. })] if text == "hmm ok");
-}
-
 #[test]
 fn a_tool_call_upserts_by_occurrence_id_through_its_lifecycle() {
     let mut model = AgentModel::default();
@@ -300,52 +224,6 @@ fn status_follows_state_updates_and_retains_the_stop_result() {
 
     model.apply(AgentEvent::Ended);
     assert_eq!(model.frame.status(), Some(SessionStatus::Terminated));
-}
-
-#[test]
-fn the_settled_revision_moves_only_when_an_ended_turns_item_changes() {
-    let mut model = AgentModel::default();
-    apply(&mut model, user_message("u1", "ask"));
-    apply(&mut model, running());
-    apply(&mut model, agent_chunk("a1", "answer"));
-    apply(
-        &mut model,
-        v2::SessionUpdate::ToolCallUpdate(tool_update(
-            "occ-1",
-            Some(v2::ToolCallStatus::Completed),
-            Some("bash"),
-        )),
-    );
-    apply(&mut model, idle(Some(v2::StopReason::EndTurn)));
-    let settled = model.frame.settled_revision;
-
-    // The next turn grows freely.
-    apply(&mut model, user_message("u2", "more"));
-    apply(&mut model, running());
-    apply(&mut model, agent_chunk("a2", "sec"));
-    apply(&mut model, agent_chunk("a2", "ond"));
-    model.apply(requested("occ-2"));
-    model.apply(AgentEvent::PermissionResolved {
-        identity: identity("occ-2"),
-        decision: PermissionDecision::Approved,
-    });
-    assert_eq!(model.frame.settled_revision, settled);
-
-    // A change to the ended turn's tool call (a compaction clearing its
-    // output, say) moves it.
-    let mut cleared = tool_update("occ-1", None, None);
-    cleared.raw_output = MaybeUndefined::Null;
-    apply(&mut model, v2::SessionUpdate::ToolCallUpdate(cleared));
-    assert_eq!(model.frame.settled_revision, settled + 1);
-
-    // So does a chunk appended to the ended turn's message.
-    apply(&mut model, agent_chunk("a1", "!"));
-    assert_eq!(model.frame.settled_revision, settled + 2);
-
-    // Starting over moves it past everything before.
-    model.restart();
-    assert!(model.frame.items.is_empty());
-    assert_eq!(model.frame.settled_revision, settled + 3);
 }
 
 /// The model is read from the option of the `model` category, whatever its
@@ -540,49 +418,6 @@ fn a_frame_says_in_a_line_what_its_session_does_or_asks() {
     apply(&mut model, idle(Some(v2::StopReason::EndTurn)));
     assert_eq!(model.frame.status(), Some(SessionStatus::Completed));
     assert_eq!(model.frame.words().as_deref(), Some("Built."));
-}
-
-/// A notice and a compaction are lines where they arrive; a failed turn's
-/// error is a line before its end.
-#[test]
-fn notices_compactions_and_a_failed_turns_error_are_lines() {
-    let mut model = AgentModel::default();
-    apply(&mut model, running());
-    apply(
-        &mut model,
-        v2::SessionUpdate::Notice(
-            v2::Notice::new(v2::NoticeSeverity::Warning, "Provider rate limited")
-                .description("attempt 2".to_string()),
-        ),
-    );
-    apply(
-        &mut model,
-        v2::SessionUpdate::CompactionUpdate(
-            v2::CompactionUpdate::new("c1")
-                .status(v2::CompactionStatus::Completed)
-                .summary(vec!["2 tool outputs".into()]),
-        ),
-    );
-    apply(
-        &mut model,
-        v2::SessionUpdate::Notice(v2::Notice::new(v2::NoticeSeverity::Error, "a child failed")),
-    );
-    let stop = v2::ErrorStopReason::new().error(v2::Error::new(-32603, "provider unreachable"));
-    apply(&mut model, idle(Some(v2::StopReason::Error(stop))));
-    let items = &model.frame.items;
-    std::assert_matches!(&items[0], AgentFrameItem::Notice(Notice { warning: true, text })
-        if text == "Provider rate limited (attempt 2)");
-    std::assert_matches!(&items[1], AgentFrameItem::Compaction(Compaction { summary, .. })
-        if summary == "2 tool outputs");
-    std::assert_matches!(&items[2], AgentFrameItem::Error(text) if text == "a child failed");
-    std::assert_matches!(&items[3], AgentFrameItem::Error(text) if text == "provider unreachable");
-    std::assert_matches!(
-        &items[4],
-        AgentFrameItem::TurnEnded {
-            reason: TurnEndReason::Failed,
-            ..
-        }
-    );
 }
 
 /// A call that failed after its approval was denied reads as denied.

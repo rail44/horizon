@@ -3042,6 +3042,7 @@ name = "horizon-session-model"
 version = "0.1.0"
 dependencies = [
  "agent-client-protocol-schema",
+ "ephyra",
  "serde",
  "serde_json",
  "uuid",

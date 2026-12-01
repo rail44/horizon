@@ -9,6 +9,8 @@ mod transcript;
 mod types;
 
 #[cfg(test)]
+mod properties;
+#[cfg(test)]
 mod tests;
 
 pub use fold::{AgentEvent, AgentModel};
