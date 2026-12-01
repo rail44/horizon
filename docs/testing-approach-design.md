@@ -833,3 +833,10 @@ reached; none after.
 
 cargo-mutants is run by hand, not in the gate (owner decision
 2026-11-30).
+
+- Why, with the page's effects run at each step, `x` does not close the
+  pane in `tests/workspace.rs`'s
+  `the_control_plane_makes_lists_attaches_and_ends_sessions` (§2.3): the
+  panes stay two and both sessions attached. The shell runs its effects at
+  every frame, so the test may take a path the shell does not. A
+  separate item (owner decision 2026-12-02).
