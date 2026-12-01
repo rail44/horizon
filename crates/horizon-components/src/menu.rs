@@ -105,11 +105,6 @@ impl Component for MenuButton<'_> {
         let (active, set_active) = signal(0usize);
         let (above, set_above) = signal(false);
         let listed: Rc<Cell<Option<El>>> = Rc::default();
-        // Whether it has opened and the keys it was given have not come to
-        // it yet: they come only before the page is painted, after however
-        // many layouts the frame has.
-        let opening = Rc::new(Cell::new(false));
-        let opened = opening.clone();
         let root = el("div")
             .class(styles::MENU)
             .class(move || open.get().then_some(styles::OPEN))
@@ -118,7 +113,6 @@ impl Component for MenuButton<'_> {
             if open.get() {
                 set_active.set(0);
                 set_above.set(false);
-                opened.set(true);
                 root.focus();
             }
         });
@@ -126,21 +120,21 @@ impl Component for MenuButton<'_> {
             set_open(false);
             on_select.run(index);
         };
-        // The list shuts when the keys go elsewhere: a press outside it.
+        // The list shuts when the keys leave it: a press outside it. (Not
+        // before they have come to it: opened, it is given them.)
+        let has_keys = root.has_focus_within();
+        effect(move |was: Option<bool>| {
+            let now = has_keys.get();
+            if was == Some(true) && !now && open.get_untracked() {
+                set_open(false);
+            }
+            now
+        });
         // Open, it turns upward where it would pass the end of what it is
         // in.
         let measured = listed.clone();
         each_layout(move |page| {
             if !open.get_untracked() {
-                return;
-            }
-            let focused = page.has_focus_within(root);
-            if focused {
-                opening.set(false);
-            }
-            if !focused && !opening.get() {
-                set_open(false);
-                relayout();
                 return;
             }
             let bounds = (measured.get().and_then(|list| page.bounds(list)))

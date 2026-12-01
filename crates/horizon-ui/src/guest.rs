@@ -22,8 +22,9 @@ use std::str::FromStr;
 
 use any_spawner::Executor;
 use blitz_traits::events::{
-    BlitzInputEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, DomEvent, DomEventData,
-    EventDispatchSource, KeyState, MouseEventButton, MouseEventButtons, PointerCoords,
+    BlitzFocusEvent, BlitzInputEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, DomEvent,
+    DomEventData, EventDispatchSource, KeyState, MouseEventButton, MouseEventButtons,
+    PointerCoords,
 };
 use blitz_traits::node_id::NodeId;
 use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
@@ -332,6 +333,26 @@ impl El {
         host::focus(id(self), true);
         self
     }
+
+    /// Whether the focus is on the element itself (`:focus`), as the
+    /// focus events say.
+    pub fn has_focus(self) -> Accessor<bool> {
+        let (on, set_on) = crate::reactive::signal(false);
+        self.on("focusout", move |_| set_on.set(false))
+            .on("focusin", move |event| set_on.set(event.target == self.0));
+        on
+    }
+
+    /// Whether the focus is on the element or inside it (`:focus-within`),
+    /// as the focus events say: it follows the focus as it moves, from a
+    /// press or from code.
+    pub fn has_focus_within(self) -> Accessor<bool> {
+        let (within, set_within) = crate::reactive::signal(false);
+        // (Moved inside, the focus leaves and comes back in turn.)
+        self.on("focusout", move |_| set_within.set(false))
+            .on("focusin", move |_| set_within.set(true));
+        within
+    }
 }
 
 /// A list's rows, put just before a marker of the list's place among its
@@ -532,6 +553,11 @@ fn event(name: &str, target: NodeId, data: &EventData) -> Option<DomEvent> {
         ("input", EventData::Input(value)) => DomEventData::Input(BlitzInputEvent {
             value: value.clone(),
         }),
+        // (Nothing of a focus event crosses but its name.)
+        ("focus", _) => DomEventData::Focus(BlitzFocusEvent),
+        ("blur", _) => DomEventData::Blur(BlitzFocusEvent),
+        ("focusin", _) => DomEventData::FocusIn(BlitzFocusEvent),
+        ("focusout", _) => DomEventData::FocusOut(BlitzFocusEvent),
         (_, EventData::Pointer(pointer)) => {
             let pointer = pointer_event(pointer);
             match name {

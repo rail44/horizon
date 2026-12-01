@@ -3,10 +3,8 @@
 
 use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::signal;
-use horizon_ui::{
-    Callback, Component, El, each_layout, el, prevent_default, relayout, stop_propagation,
-};
+use horizon_ui::{Callback, Component, El, el, prevent_default, stop_propagation};
+use horizon_ui::{effect, signal};
 use keyboard_types::{Key, NamedKey};
 
 mod styles {
@@ -60,12 +58,14 @@ impl Component for Select {
         };
         let shown = options.clone();
         let listed = options.clone();
-        // The list shuts when the keys go elsewhere: a press outside it.
-        each_layout(move |page| {
-            if open.get_untracked() && !page.has_focus_within(root) {
+        // The list shuts when the keys leave it: a press outside it.
+        let has_keys = root.has_focus_within();
+        effect(move |was: Option<bool>| {
+            let now = has_keys.get();
+            if was == Some(true) && !now && open.get_untracked() {
                 set_open.set(false);
-                relayout();
             }
+            now
         });
         root.on("keydown", move |event| {
             let DomEventData::KeyDown(key) = &event.data else {

@@ -382,6 +382,37 @@ impl El {
         }));
         self
     }
+
+    /// Whether the focus is on the element itself (`:focus`), as the
+    /// focus events say.
+    pub fn has_focus(self) -> Accessor<bool> {
+        let (on, set_on) = crate::reactive::signal(with_document(|document| {
+            document.get_focussed_node_id() == Some(self.0)
+        }));
+        self.on("focusout", move |_| set_on.set(false))
+            .on("focusin", move |event| set_on.set(event.target == self.0));
+        on
+    }
+
+    /// Whether the focus is on the element or inside it (`:focus-within`),
+    /// as the focus events say: it follows the focus as it moves, from a
+    /// press or from code.
+    pub fn has_focus_within(self) -> Accessor<bool> {
+        let (within, set_within) = crate::reactive::signal(with_document(|document| {
+            let mut at = document.get_focussed_node_id();
+            while let Some(id) = at {
+                if id == self.0 {
+                    return true;
+                }
+                at = document.get_node(id).and_then(|node| node.parent);
+            }
+            false
+        }));
+        // (Moved inside, the focus leaves and comes back in turn.)
+        self.on("focusout", move |_| set_within.set(false))
+            .on("focusin", move |_| set_within.set(true));
+        within
+    }
 }
 
 /// A list's rows, put just before a marker of the list's place among its

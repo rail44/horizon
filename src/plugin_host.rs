@@ -440,6 +440,10 @@ const EVENTS: &[&str] = &[
     "keyup",
     "keypress",
     "input",
+    "focus",
+    "blur",
+    "focusin",
+    "focusout",
 ];
 
 /// What a plugin's store keeps.

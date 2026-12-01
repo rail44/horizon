@@ -711,9 +711,9 @@ pub fn build(given: TerminalView) -> (El, Terminal) {
             styled = sized.restyled.get();
             cell_width = measure(&sized.look.borrow());
         }
-        // Whether the keys come here: asked of the page, since a focus
-        // given from code is not announced by an event. A window that
-        // does not have the desktop's focus brings no keys.
+        // Whether the keys come here, asked of the page with each layout:
+        // a window that does not have the desktop's focus brings no keys,
+        // and nothing tells of the window's.
         let focused = page.has_focus(element) && crate::window::active();
         if focused != sized.focused.replace(focused) {
             if !focused {

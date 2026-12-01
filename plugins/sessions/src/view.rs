@@ -28,9 +28,7 @@ use horizon_ui::guest::bindings::horizon::ui::sessions::{self as host, Attention
 use horizon_ui::guest::{self, Close, CursorTarget, modal, watch_sessions, watch_workspace};
 use horizon_ui::keys::Key;
 use horizon_ui::{Accessor, Setter, effect, memo, on_cleanup, signal};
-use horizon_ui::{
-    Callback, Class, Component, El, each_layout, el, prevent_default, stop_propagation,
-};
+use horizon_ui::{Callback, Class, Component, El, el, prevent_default, stop_propagation};
 use keyboard_types::NamedKey;
 
 use crate::list::{self, Group, Row};
@@ -457,8 +455,9 @@ fn list(shown: Shown) -> El {
     let order: Accessor<Vec<Row>> = memo(move |_| {
         groups.with(|groups| groups.iter().flat_map(|group| group.rows.clone()).collect())
     });
-    // Whether the list has the keys, as the last layout found.
-    let (has_keys, set_has_keys) = signal(false);
+    let root = el("div").class(styles::SESSIONS).attr("tabindex", "0");
+    // Whether the list has the keys.
+    let has_keys = root.has_focus_within();
     // The choice, with the sessions it was made among: it stays on a
     // session there is -- where the chosen one has gone, on what took its
     // place. Rows that change while the list does not have the keys are
@@ -630,18 +629,16 @@ fn list(shown: Shown) -> El {
                 })
         },
     );
-    let root = el("div").class(styles::SESSIONS).attr("tabindex", "0");
     // Where the chosen session is, the workspace shows as workspace mode
     // does, while the focus is in the list.
     effect(move |_| guest::set_cursor(root, state.chosen.get().as_deref()));
-    each_layout(move |page| {
-        let now = page.has_focus_within(root);
-        if has_keys.get_untracked() != now {
-            set_has_keys.set(now);
-            if !now {
-                follow();
-            }
+    // The keys gone, the list follows the workspace again.
+    effect(move |was: Option<bool>| {
+        let now = has_keys.get();
+        if was == Some(true) && !now {
+            follow();
         }
+        now
     });
     let takes_back = shown.escape_takes_a_search_back;
     let field = move || {

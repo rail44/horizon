@@ -14,9 +14,7 @@
 //! into it goes on for longer than [`CALL_LIMIT`].
 
 use horizon_ui::Accessor;
-use std::cell::Cell;
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use horizon_ui::blitz_dom::NodeId;
@@ -183,8 +181,7 @@ pub fn view(
         asked.is_some() && asked != read
     };
     // What was last put in the pane.
-    let arrived = Rc::new(Cell::new(None::<El>));
-    let placed = arrived.clone();
+    let (placed, arrived) = signal(None::<El>);
     let root = el("div")
         .class(styles::PREVIEW)
         .attr("tabindex", "0")
@@ -232,17 +229,25 @@ pub fn view(
         let path = state.target.get().map(|target| target.path);
         path.and_then(|path| watch::on(path, noted.clone(), wake.clone()))
     });
-    each_layout(move |page| {
-        // The pane given the keys has them on itself: they go on to what
-        // the plugin shows, whenever the pane was given them. (Not only
-        // in the layout after the plugin is placed: the pane given the
-        // keys in the frame its plugin is placed in has them only once
-        // that frame is painted, after the layout.)
-        if let Some(shown) = placed.get()
-            && page.has_focus(root)
+    // The pane given the keys has them on itself: they go on to what the
+    // plugin shows, as the pane is given them, or as the plugin is placed
+    // in a pane that has them.
+    let has_focus = root.has_focus();
+    root.on("focusin", move |event| {
+        if event.target == root.0
+            && let Some(shown) = placed.get_untracked()
         {
             shown.focus_within();
         }
+    });
+    effect(move |_| {
+        if let Some(shown) = placed.get()
+            && has_focus.get_untracked()
+        {
+            shown.focus_within();
+        }
+    });
+    each_layout(move |_| {
         let mut again = background.take_in();
         if changed.settled() {
             state.reload();
