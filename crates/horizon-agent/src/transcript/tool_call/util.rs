@@ -68,7 +68,7 @@ pub(super) fn line_diffstat(old: &str, new: &str) -> (u32, u32) {
 /// Caps `lines` to its first `max_lines` entries, returning `(kept,
 /// omitted)` -- used wherever the head of the content matters most (diff
 /// bodies, content previews, the raw-JSON fallback -- all in
-/// `src/agent/turns`'s `build_tool_call_body`). Public: wording-free line
+/// `horizon-session-model`'s `build_tool_call_body`). Public: wording-free line
 /// capping, reused across the crate boundary by that function.
 pub fn cap_lines_head<T>(mut lines: Vec<T>, max_lines: usize) -> (Vec<T>, usize) {
     if lines.len() <= max_lines {

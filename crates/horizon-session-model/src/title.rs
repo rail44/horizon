@@ -1,9 +1,8 @@
 //! Content-derived session titles: the shared sanitizer/clamp both the
 //! terminal (OSC 0/2 title, `TerminalUpdate::Title`) and the agent (first
 //! user message) run their raw source text through before reporting a
-//! derived title to the shell (`wire_session_title_updates` ->
-//! `Workspace::set_session_derived_title`). Kept free-standing and GPUI-free
-//! so the shaping rules stay unit-testable without a `Context`.
+//! derived title to the shell (`Workspace::set_session_derived_title`).
+//! Free-standing, so the shaping rules are tested without a view.
 
 /// A derived title's longest length, in chars, ellipsis included. Long
 /// enough for a cwd basename or a first sentence, short enough for a tab

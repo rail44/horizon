@@ -658,6 +658,42 @@ cargo-mutants over the crate (374 mutants, 43 unviable):
   properties ran 30 times (seeds vary) before the mutants run, as §4.8
   learned to.
 
+The remaining 46 tests of the crate were then read as §4.7 read
+`horizon-workspace`'s. Most hold a fact of their own: the views of tool
+calls and receipts, the adapter's turns and notices, the config
+options, subagents, the session title, `status()` and the approvals.
+The rest, and what was done:
+
+- held what the properties or another test hold: the tool call's
+  upsert by occurrence (kept for what is its own: the title from the
+  name, running while in progress), a re-sent permission request, an
+  idle without a reason, and the commands' count in a receipt (one
+  test deleted);
+- held less than their name: a burst's range (its other items had no
+  tool calls; a command after the text now stands outside it), a
+  thought streaming after text (never reached; added), the ended
+  turns "worded once" (the kept units are now checked to be the same
+  ones), the notices "after the turn" (renamed), and the summary
+  wording of a test whose own facts are the failed flag, the calls'
+  statuses and bodies (the wording, a fixture's, dropped);
+- tested a helper on its own: `first_user_message_text`, whose
+  unclamped text nothing reads, folded into `derive_title_from_items`
+  with its two tests deleted; the test of a transcript with no user
+  message now gives it an assistant's;
+- named code that is gone in comments, here and in `horizon-agent`.
+
+A literal table of turn ends to turn states was kept: it is the
+decision that a halted turn reads as failed, not a copy of the match.
+cargo-mutants over the crate: 83 missed of 371, none new. Tests: 45 and
+one ignored timing.
+
+Left for later: two facts written as examples are invariants over the
+generated streams (an adaptation with the kept turns equals a fresh
+one; `status()` as a function of the phase, the stop result and whether
+a message exists), and some facts nothing checks (`Permission::
+from_request`'s description and task session, a tool call's kind,
+locations and content from the fold, `words()` for a failed session).
+
 ## 5. Open
 
 cargo-mutants is run by hand, not in the gate (owner decision

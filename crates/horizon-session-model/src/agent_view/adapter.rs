@@ -3,7 +3,7 @@
 //! The structure comes from the model's own readings of the frame (turn
 //! spans, tool bursts, per-call views, the receipt aggregate) and the
 //! per-tool bodies from `turns`; this module only words them for
-//! [`display`](super::display).
+//! [`agent_display`](crate::agent_display).
 //!
 //! A turn that has ended is worded once: its units are kept in
 //! [`SettledUnits`], which the pane holds across re-adaptations, so a
@@ -657,7 +657,7 @@ mod tests {
     }
 
     #[test]
-    fn the_summary_counts_each_kind_in_the_adopted_wording() {
+    fn a_receipt_has_its_calls_status_and_body_and_fails_with_one() {
         let items = vec![
             user_message("go"),
             tool_finished(
@@ -696,24 +696,16 @@ mod tests {
         let adapted = adapt(&model(SessionPhase::Idle, items), false, 0);
         let turn = turns(&adapted.transcript)[0];
         let receipt = receipts(turn)[0];
-        assert_eq!(
-            receipt.summary,
-            "Edited 2 files · Ran 2 commands · 1 search"
-        );
         assert!(receipt.failed);
-        let titles: Vec<(String, CallStatus)> = receipt
-            .calls
-            .iter()
-            .map(|call| (call.title.clone(), call.status))
-            .collect();
+        let statuses: Vec<CallStatus> = receipt.calls.iter().map(|call| call.status).collect();
         assert_eq!(
-            titles,
-            vec![
-                ("Edit a.rs".to_string(), CallStatus::Done),
-                ("Edit b.rs".to_string(), CallStatus::Done),
-                ("Run cargo test".to_string(), CallStatus::Done),
-                ("Run cargo clippy".to_string(), CallStatus::Failed),
-                ("Search font_size".to_string(), CallStatus::Done),
+            statuses,
+            [
+                CallStatus::Done,
+                CallStatus::Done,
+                CallStatus::Done,
+                CallStatus::Failed,
+                CallStatus::Done,
             ]
         );
         std::assert_matches!(
@@ -843,6 +835,24 @@ mod tests {
         let turn = turns(&answering.transcript)[0];
         assert_eq!(turn.parts, vec![TurnPart::Text("a".to_string())]);
 
+        let thinking_again = adapt(
+            &model(
+                SessionPhase::Running,
+                vec![
+                    user_message("q"),
+                    assistant_delta("a"),
+                    reasoning_delta("then"),
+                ],
+            ),
+            false,
+            0,
+        );
+        let turn = turns(&thinking_again.transcript)[0];
+        assert_eq!(
+            turn.parts,
+            vec![TurnPart::Text("a".to_string()), TurnPart::Thinking]
+        );
+
         let waiting = adapt(
             &model(SessionPhase::Running, vec![user_message("q")]),
             false,
@@ -874,7 +884,7 @@ mod tests {
     }
 
     #[test]
-    fn system_items_read_as_notices_after_the_turn() {
+    fn system_items_read_as_notices_before_or_after_the_turn_where_they_came() {
         let items = vec![
             user_message("q"),
             AgentFrameItem::Notice(Notice {
@@ -934,6 +944,9 @@ mod tests {
         let first = super::adapt(&model, false, 0, &mut settled);
         assert_eq!(first, adapt(&model, false, 0));
         assert_eq!(settled.len(), 3, "one entry per ended turn");
+        let worded: Vec<Rc<Unit>> = (settled.spans.iter())
+            .flat_map(|(_, units)| units.iter().cloned())
+            .collect();
 
         // The open turn grows: the ended turns are not worded again, and
         // the result still matches a fresh adaptation.
@@ -941,6 +954,11 @@ mod tests {
         let again = super::adapt(&model, false, 0, &mut settled);
         assert_eq!(again, adapt(&model, false, 0));
         assert_eq!(settled.len(), 3);
+        let kept = (settled.spans.iter()).flat_map(|(_, units)| units.iter());
+        assert!(
+            kept.zip(&worded)
+                .all(|(kept, worded)| Rc::ptr_eq(kept, worded))
+        );
         assert_ne!(first.transcript.units, again.transcript.units);
 
         // The open turn ends: it joins the settled ones.

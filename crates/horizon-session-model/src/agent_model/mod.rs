@@ -1,7 +1,6 @@
-//! The shell's agent-session model: the fold of one attachment's ACP v2
-//! session updates, `_horizon/*` notifications, and permission requests
-//! into the frame the pane renders, and the structural reading of that
-//! frame.
+//! The agent session's model: the fold of one attachment's ACP v2
+//! session updates and permission requests into the frame the pane
+//! renders, and the structural reading of that frame.
 
 mod fold;
 mod queries;

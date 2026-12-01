@@ -2,7 +2,7 @@
 
 /// One tool burst within a turn: a maximal run of tool activity. Indices
 /// are relative to the turn's own item slice, `[start, end)`. The shell's
-/// structural reading (`src/agent/model/transcript.rs`, `segment_bursts`)
+/// structural reading (`horizon-session-model`'s `segment_bursts`)
 /// produces them.
 ///
 /// Round 5 ("monotone burst splitting" -- superseding round 2's whole-turn

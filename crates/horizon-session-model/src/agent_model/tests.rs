@@ -83,15 +83,14 @@ fn identity(occurrence: &str) -> ToolCallIdentity {
     }
 }
 
+/// A tool call is titled by its name until it is given a title, and runs
+/// while it is in progress.
 #[test]
-fn a_tool_call_upserts_by_occurrence_id_through_its_lifecycle() {
+fn a_tool_call_is_titled_by_its_name_and_runs_while_in_progress() {
     let mut model = AgentModel::default();
-    let mut request = tool_update("occ-1", Some(v2::ToolCallStatus::Pending), Some("bash"));
-    request.raw_input = MaybeUndefined::Value(json!({"command": "echo hi"}));
+    let request = tool_update("occ-1", Some(v2::ToolCallStatus::Pending), Some("bash"));
     apply(&mut model, v2::SessionUpdate::ToolCallUpdate(request));
     let views = build_tool_call_views(&model.frame.items);
-    assert_eq!(views.len(), 1);
-    assert_eq!(views[0].identity(), identity("occ-1"));
     assert_eq!(views[0].title, "bash");
     assert!(!views[0].finished());
 
@@ -106,30 +105,10 @@ fn a_tool_call_upserts_by_occurrence_id_through_its_lifecycle() {
     apply(&mut model, running());
     assert_eq!(model.frame.state(), Some(SessionState::ToolRunning));
 
-    let mut finished = tool_update("occ-1", Some(v2::ToolCallStatus::Completed), Some("bash"));
-    finished.raw_output = MaybeUndefined::Value(json!({
-        "exit_code": 0, "output": "hi", "termination": "exited",
-        "output_file": null, "truncated": false
-    }));
+    let finished = tool_update("occ-1", Some(v2::ToolCallStatus::Completed), None);
     apply(&mut model, v2::SessionUpdate::ToolCallUpdate(finished));
-    assert_eq!(model.frame.items.len(), 1, "one item per occurrence");
-    let views = build_tool_call_views(&model.frame.items);
-    assert!(views[0].is_success());
-    assert_eq!(views[0].result_index, Some(0));
+    assert!(build_tool_call_views(&model.frame.items)[0].is_success());
     assert_eq!(model.frame.state(), Some(SessionState::Running));
-
-    // A retry is its own occurrence.
-    apply(
-        &mut model,
-        v2::SessionUpdate::ToolCallUpdate(tool_update(
-            "occ-2",
-            Some(v2::ToolCallStatus::Pending),
-            Some("bash"),
-        )),
-    );
-    let views = build_tool_call_views(&model.frame.items);
-    assert_eq!(views.len(), 2);
-    assert_eq!(views[1].identity(), identity("occ-2"));
 }
 
 #[test]
@@ -167,13 +146,6 @@ fn pending_approvals_are_the_unanswered_permission_requests_of_the_open_turn() {
         [identity("occ-1"), identity("occ-2")]
     );
 
-    // A re-sent request for the same occurrence does not duplicate it.
-    model.apply(requested("occ-1"));
-    assert_eq!(
-        actionable_pending_approval_identities_in(&model.frame.items).len(),
-        2
-    );
-
     model.apply(AgentEvent::PermissionResolved {
         identity: identity("occ-1"),
         decision: PermissionDecision::Approved,
@@ -194,10 +166,6 @@ fn status_follows_state_updates_and_retains_the_stop_result() {
     assert_eq!(model.frame.status(), None);
     apply(&mut model, idle(None));
     assert_eq!(model.frame.status(), Some(SessionStatus::Starting));
-    assert!(
-        model.frame.items.is_empty(),
-        "idle without a reason ends no turn"
-    );
     apply(&mut model, user_message("u1", "hello"));
     apply(&mut model, idle(None));
     assert_eq!(model.frame.status(), Some(SessionStatus::WaitingForInput));
