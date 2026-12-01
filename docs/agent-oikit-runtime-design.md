@@ -83,12 +83,29 @@ goose 本体(`goose` crate)にある hooks(Open Plugins の形式のコマンド
 
 セッションをまたいだ索引(recall、一覧)は記録に持たない。要るときは、記録から作り直せる読み手として足す。
 
+## 移行
+
+新しいランタイムは今のランタイムを置き換える。今のコードを移すのではなく oi-kit の上で作り直し、今の機能は要るものから順に載せる。今の記録(`persistence::event_log` の JSONL と DuckDB の projection)は読まない。
+
+### クレート
+
+Horizon とエージェントの間は ACP だけで(シェルはエージェントのクレートをリンクせず、`[agent] command` のプログラムを子として起動する、`src/agent_program.rs`)、ランタイムは ACP を話す一つのバイナリである。
+
+- `horizon-agent`・`horizon-agent-host`・`horizon-agent-acp` を、ライブラリとバイナリを持つ一つのクレート `horizon-agent` にする。バイナリの名前も `horizon-agent`。拡張(operation・ツール・承認・記録の型)は、まずこのクレートのモジュールとして置く。
+- ACP の外側のクレートは残す: `horizon-session-model`(ACP の更新を畳むクライアント側)、`horizon-scripted-agent`(ビューのテストの ACP エージェント)、`horizon-agent-probe`(バイナリを子として動かして見る道具)、`horizon-daemon-testkit`(バイナリを子として動かすテストの支え)。
+- バイナリの名前が変わるので、`[agent] command` の既定(`src/agent_program.rs` が実行ファイルの隣に探すもの)、probe と testkit が起動するもの、`.config/nextest.toml` の `sandboxed` profile、`AGENTS.md` の説明が追って変わる。
+
+### 置き換えに伴って変わるもの
+
+- 本物のランタイムの上で動くテスト(`tests/extension.rs`、`crates/horizon-agent-acp/tests/e2e.rs`)は、新しいランタイムの上で書き直す。
+- DuckDB を使わなくなる。`AGENTS.md` の DuckDB の導入(`scripts/install-duckdb-prefix.sh`、rpath)は要らなくなり、DuckDB の上の recall は載せるまで無い。
+- `[[providers]]` は rig の vendor の名前で書いているので、`oi-kit-providers` の書き方に変わる(`horizon-config`、`config.example.toml`)。
+
 ## 今の設計との関係
 
 `docs/agent-core-extension-design.md` の「段」(`modules::SessionModule`)と「ツール」(`tools::tool::Tool`)は、ここの operation・`ToolProvider`・`ToolApproval` に置き換わる。同じ文書の「会話」(entry の木)は上の「記録」で表す。分岐の操作(ACP の fork と cursor)とファイルの記録(checkpoint)をどう載せるかは、下の未決に含む。
 
 ## 未決
 
-- **移行の進め方**: 今の `horizon-agent`・`horizon-agent-host` を oi-kit の上へ順に移すか、新しく組んで置き換えるか。
 - **Horizon 固有の機能の移し先**: judge、継続の判断(decision model)、clearing、Fence の `bash`、`worktree_enter`、ACP の fork と cursor、ファイルの記録(checkpoint)、`task` の子、クライアントが渡すツール、先頭部分の固定を、どの operation・ツール・承認・記録の型にするか。
 - **実行時の切り替えの形**: どの機構を config option として出すか。

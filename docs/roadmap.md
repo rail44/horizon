@@ -53,8 +53,11 @@ providers and tool approval, with the runtime's settings shown over ACP as
 session config options: not started. A session's record is one append-only
 JSONL file shaped like pi's session file (entries with `id`/`parentId`, the
 core's own entry types, extensions' records as typed variants the runtime
-lists). Open: how to migrate, where each Horizon-specific piece goes, and
-which mechanisms become switchable. See
+lists). The new runtime replaces the current one rather than growing out of
+it, discarding the current records, and `horizon-agent`, `horizon-agent-host`
+and `horizon-agent-acp` become one crate and one binary, `horizon-agent`.
+Open: where each Horizon-specific piece goes, and which mechanisms become
+switchable. See
 [the oi-kit runtime design](agent-oikit-runtime-design.md).
 
 Subagents are one delegation tool with a read and a write mode: `task`
