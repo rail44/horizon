@@ -15,7 +15,7 @@ use horizon_ui::keys::Key;
 use horizon_ui::signal;
 use horizon_ui::{Callback, Component, El, dispatched, el, relayout};
 
-use horizon_components::{Field, Prompt, ROW_SELECTED, list_row};
+use horizon_components::{Field, LIST_ROW, Prompt, ROW_SELECTED};
 
 mod listing;
 mod source;
@@ -112,7 +112,8 @@ fn row(found: &Found) -> El {
             widths.set((widths.get().0, width));
             fit(widths.get());
         });
-    list_row()
+    el("div")
+        .class(LIST_ROW)
         .class(styles::ITEM)
         .child(
             el("div")

@@ -1,6 +1,6 @@
 //! An inline link whose destination is handled by the view.
 
-use horizon_ui::{El, el};
+use horizon_ui::Class;
 
 mod styles {
     horizon_ui::css_module! {"
@@ -9,9 +9,6 @@ mod styles {
     "}
 }
 
-/// Builds a link. The caller adds its inline content and handles activation.
-pub fn link(on_click: impl Fn() + 'static) -> El {
-    el("span")
-        .class(styles::LINK)
-        .on("click", move |_| on_click())
-}
+/// An inline link's look: the element it is put on holds the link's
+/// content and does what a click on it does.
+pub const LINK: Class = styles::LINK;

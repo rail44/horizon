@@ -7,8 +7,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use horizon_components::{
-    AlertDialog, ColorPicker, Field, MenuButton, MenuItem, MenuLabel, ROW_SELECTED, Range, Select,
-    Slider, list_row,
+    AlertDialog, ColorPicker, Field, LIST_ROW, MenuButton, MenuItem, MenuLabel, ROW_SELECTED,
+    Range, Select, Slider,
 };
 use horizon_theme_css::{Theme, themed};
 use horizon_ui::blitz_dom::NodeId;
@@ -117,7 +117,11 @@ fn painted(app: &App) -> impl Fn(f32, f32) -> [u8; 3] {
 #[test]
 fn list_rows_draw_an_accent_border_for_selection_and_a_band_on_hover() {
     let app = open(|| {
-        let row = || list_row().attr("style", "width: 100px; height: 28px;");
+        let row = || {
+            el("div")
+                .class(LIST_ROW)
+                .attr("style", "width: 100px; height: 28px;")
+        };
         el("div")
             .attr("style", "--accent: #ff0000; --band: #00ff00;")
             .child(row())

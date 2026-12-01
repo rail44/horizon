@@ -11,7 +11,7 @@ use horizon_ui::{Class, El, el};
 use horizon_ui::{Keyed, Setter, memo, signal, untrack};
 
 use super::styles;
-use horizon_components::{Field, Prompt, ROW_SELECTED, list_row};
+use horizon_components::{Field, LIST_ROW, Prompt, ROW_SELECTED};
 
 /// What a list is searched by and where its choice is: a list's own, so
 /// that one list does not follow what is typed into another (the sheet's
@@ -113,7 +113,8 @@ fn list(
             let clicked = clicked.clone();
             let index = move || listed.with(|listed| listed.index);
             let parts = Accessor::from(move || listed.with(|listed| listed.row.parts.clone()));
-            list_row()
+            el("div")
+                .class(LIST_ROW)
                 .class(styles::ITEM)
                 .class_dyn(move || listed.with(|listed| listed.row.class))
                 .class_dyn(move || (search.chosen.get() == index()).then_some(ROW_SELECTED))

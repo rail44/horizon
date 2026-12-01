@@ -21,7 +21,7 @@ use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use horizon_components::{
-    AlertDialog, Icon, MenuButton, MenuItem, MenuLabel, ROW_SELECTED, list_row,
+    AlertDialog, Icon, LIST_ROW, MenuButton, MenuItem, MenuLabel, ROW_SELECTED,
 };
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::guest::bindings::horizon::ui::session_control as control;
@@ -388,7 +388,8 @@ fn row(state: State, this: Accessor<Row>, rows: &Rows, run: Run, within: El) -> 
         .class(styles::LINE)
         .child(el("span").class(styles::LEAD))
         .child(el("span").class(styles::UNDER).text_dyn(said_under));
-    let element = list_row()
+    let element = el("div")
+        .class(LIST_ROW)
         .class(styles::ROW)
         .class_dyn(move || {
             let chosen = is_chosen();

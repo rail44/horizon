@@ -6,8 +6,8 @@ use horizon_ui::Accessor;
 use horizon_ui::{Callback, Component, El, el};
 
 use super::{
-    AlertDialog, Button, ButtonKind, ButtonSize, Chip, Field, Icon, MenuButton, MenuItem,
-    MenuLabel, Notice, NoticeTone, Prompt, ROW_SELECTED, Tone, link, list_row,
+    AlertDialog, Button, ButtonKind, ButtonSize, Chip, Field, Icon, LINK, LIST_ROW, MenuButton,
+    MenuItem, MenuLabel, Notice, NoticeTone, Prompt, ROW_SELECTED, Tone,
 };
 
 mod styles {
@@ -333,7 +333,10 @@ pub fn gallery() -> El {
         ))
         .child(entry(
             "link",
-            vec![("underlined on hover", vec![link(|| {}).text("Read more")])],
+            vec![(
+                "underlined on hover",
+                vec![el("span").class(LINK).text("Read more")],
+            )],
         ));
     gallery
         .child(entry(
@@ -342,9 +345,15 @@ pub fn gallery() -> El {
                 "plain and selected; hover either row",
                 vec![
                     el("div")
-                        .child(list_row().class(styles::SAMPLE_ROW).text("README.md"))
                         .child(
-                            list_row()
+                            el("div")
+                                .class(LIST_ROW)
+                                .class(styles::SAMPLE_ROW)
+                                .text("README.md"),
+                        )
+                        .child(
+                            el("div")
+                                .class(LIST_ROW)
                                 .class((styles::SAMPLE_ROW, ROW_SELECTED))
                                 .text("Cargo.toml"),
                         ),

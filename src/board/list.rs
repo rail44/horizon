@@ -26,7 +26,7 @@ use super::activity::task_session_state;
 use super::follow;
 use super::{Activity, Job, Sessions, Source, activity_chip, run, tone, write_refusal};
 use crate::background::Background;
-use horizon_components::{Chip, Field, Notice, NoticeTone, Prompt, ROW_SELECTED, Tone, list_row};
+use horizon_components::{Chip, Field, LIST_ROW, Notice, NoticeTone, Prompt, ROW_SELECTED, Tone};
 
 // The measurements are in the theme's scaled lengths (`--u8` is 8 px at
 // the reference type size).
@@ -441,7 +441,8 @@ fn row(
             chrome::row_meta(age.as_deref(), item.comments.len())
         })
     };
-    list_row()
+    el("div")
+        .class(LIST_ROW)
         .class(styles::ROW)
         .class_dyn(move || {
             row.with(|row| match (row.unread > 0, row.finished) {

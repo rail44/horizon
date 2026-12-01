@@ -8,7 +8,7 @@
 use horizon_ui::Accessor;
 use std::rc::Rc;
 
-use horizon_components::{Field, Prompt, ROW_SELECTED, list_row};
+use horizon_components::{Field, LIST_ROW, Prompt, ROW_SELECTED};
 use horizon_session_model::agent_model::{Choice, EffortSelection, ModelChoices};
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::signal;
@@ -214,7 +214,8 @@ pub fn open(at_effort: bool) {
                         .el_each(move |item| {
                             let (index, row) = &item.get();
                             let (index, pick) = (*index, pick.clone());
-                            list_row()
+                            el("div")
+                                .class(LIST_ROW)
                                 .class(styles::ROW)
                                 .class_dyn(move || (chosen.get() == index).then_some(ROW_SELECTED))
                                 .child(el("span").class(styles::NAME).text(&row.name))

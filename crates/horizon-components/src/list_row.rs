@@ -1,6 +1,6 @@
 //! The selection and hover treatment for a list row.
 
-use horizon_ui::{Class, El, el};
+use horizon_ui::Class;
 
 mod styles {
     horizon_ui::css_module! {"
@@ -10,11 +10,10 @@ mod styles {
     "}
 }
 
-/// The selected state of a [`list_row`], independent of keyboard focus.
-pub const ROW_SELECTED: Class = styles::SELECTED;
+/// A list row's look: a border of `--line` in either state, so that being
+/// selected doesn't shift its contents. The element it is put on has the
+/// row's layout and behavior.
+pub const LIST_ROW: Class = styles::LIST_ROW;
 
-/// Builds a row with a border of `--line` in either state so selection
-/// doesn't shift its contents. The caller supplies layout and behavior.
-pub fn list_row() -> El {
-    el("div").class(styles::LIST_ROW)
-}
+/// The selected state of a [`LIST_ROW`], independent of keyboard focus.
+pub const ROW_SELECTED: Class = styles::SELECTED;

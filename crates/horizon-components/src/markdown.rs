@@ -89,7 +89,9 @@ pub fn render(source: &str, headings: Headings, on_link: Rc<dyn Fn(&str)>) -> El
                     Tag::Strikethrough => el("s"),
                     Tag::Link { dest_url, .. } => {
                         let (target, on_link) = (dest_url.to_string(), on_link.clone());
-                        crate::link(move || on_link(&target))
+                        el("span")
+                            .class(crate::LINK)
+                            .on("click", move |_| on_link(&target))
                     }
                     Tag::Table(_) => el("table"),
                     Tag::TableHead | Tag::TableRow => el("tr"),
