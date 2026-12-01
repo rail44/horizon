@@ -13,12 +13,7 @@ use crate::shown::Showing;
 
 mod styles {
     horizon_ui::css_module! {"
-        .model-picker { display: flex; flex-direction: column;
-                        width: 480px; max-height: 60vh;
-                        background: var(--surface-raised); color: var(--text);
-                        border: var(--line) solid var(--border); border-radius: var(--radius);
-                        font-family: var(--font-family); font-size: var(--body-size);
-                        line-height: var(--body-line); outline: none; }
+        .model-picker { display: flex; flex-direction: column; width: 560px; max-height: 400px; }
     "}
 }
 
