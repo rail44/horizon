@@ -259,8 +259,17 @@ fn build(given: Wiki) -> El {
             .and_then(|chars| page.block_of(chars))
             .map(|block| (block, Line::Offer)),
     };
+    // A unit of the text's size, and the row the text and the margin
+    // share: the margin's width, on a pane wide enough for one, from the
+    // width they share.
+    let (unit, row) = (el("div").class(styles::UNIT), el("div").class(styles::ROW));
+    let (unit_size, row_size) = (unit.size(), row.size());
+    let margin_width = memo(move |_| {
+        let scale = unit_size.get().map_or(1., |(width, _)| width / 16.);
+        (row_size.get()).and_then(|(width, _)| margin_for(width, scale.max(0.1)))
+    });
     let wide = memo(move |_| {
-        state.layout.get() == CommentLayout::Margin && state.margin.with(Option::is_some)
+        state.layout.get() == CommentLayout::Margin && margin_width.with(Option::is_some)
     });
 
     let drawing = held.clone();
@@ -376,7 +385,7 @@ fn build(given: Wiki) -> El {
     let margin = el("div")
         .class(styles::MARGIN)
         .style("width", move || {
-            let width = state.margin.get().filter(|_| wide.get());
+            let width = margin_width.get().filter(|_| wide.get());
             format!("{}px", width.unwrap_or(0.))
         })
         .style("min-height", move || {
@@ -426,10 +435,7 @@ fn build(given: Wiki) -> El {
             }),
         );
 
-    let unit = el("div").class(styles::UNIT);
-    let row = el("div")
-        .class(styles::ROW)
-        .class(move || (!wide.get()).then_some(styles::NARROW))
+    row.class(move || (!wide.get()).then_some(styles::NARROW))
         .child(text)
         .child(margin);
     // After them, the threads whose passage has gone.
@@ -462,14 +468,10 @@ fn build(given: Wiki) -> El {
             state.set_selection.set(selected);
             relayout();
         }
-        // Whether there is a margin, from the width the text and it share.
-        let scale = page.size(unit).map_or(1., |(width, _)| width / 16.);
-        let fits = (page.size(row)).and_then(|(width, _)| margin_for(width, scale.max(0.1)));
-        if fits != state.margin.get_untracked() {
-            state.set_margin.set(fits);
-            relayout();
-            return;
-        }
+        let fits = margin_width.get_untracked();
+        let scale = unit_size
+            .get_untracked()
+            .map_or(1., |(width, _)| width / 16.);
         // Each item of the margin at the top of its block, or below the
         // item before it.
         if let Some(column) = fits.and_then(|_| page.bounds(margin)) {

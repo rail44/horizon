@@ -86,9 +86,6 @@ pub(super) struct State {
     pub(super) set_typed: Setter<String>,
     pub layout: Accessor<CommentLayout>,
     pub(super) set_layout: Setter<CommentLayout>,
-    /// The margin's width, on a pane wide enough for one.
-    pub margin: Accessor<Option<f64>>,
-    pub(super) set_margin: Setter<Option<f64>>,
     /// Where each item of the margin is from the margin's top, by slot,
     /// and how far down the items reach.
     pub(super) tops: Accessor<HashMap<String, f64>>,
@@ -121,7 +118,6 @@ impl State {
         let (notice, set_notice) = signal(None);
         let (typed, set_typed) = signal(String::new());
         let (layout, set_layout) = signal(CommentLayout::Margin);
-        let (margin, set_margin) = signal(None);
         let (tops, set_tops) = signal(HashMap::new());
         let (reach, set_reach) = signal(0.);
         Self {
@@ -147,8 +143,6 @@ impl State {
             set_typed,
             layout,
             set_layout,
-            margin,
-            set_margin,
             tops,
             set_tops,
             reach,

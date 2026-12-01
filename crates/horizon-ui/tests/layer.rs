@@ -494,3 +494,40 @@ fn an_element_scrolled_into_view_is_in_its_scrolling_box_and_no_further() {
     app.resolve();
     assert_eq!(scrolled(&app), 2. * 20.);
 }
+
+#[test]
+fn an_elements_size_follows_its_layout_and_what_reads_it_is_laid_out_in_the_same_frame() {
+    let (wide, set_wide) = signal(false);
+    let mut found = None;
+    let app = App::new(400, 300, "Test", "", || {
+        let boxed = el("div").style("height", "10px").style("width", move || {
+            if wide.get() { "300px" } else { "100px" }.to_string()
+        });
+        let size = boxed.size();
+        // What follows the width, laid out with it.
+        let follower = el("div").style("height", move || {
+            format!("{}px", size.get().map_or(0., |(width, _)| width / 10.))
+        });
+        found = Some((size, follower));
+        el("div").child(boxed).child(follower)
+    });
+    let (size, follower) = found.unwrap();
+    let height = |app: &App| {
+        let document = app.document();
+        let document = document.borrow();
+        document
+            .get_node(follower.0)
+            .unwrap()
+            .final_layout()
+            .size
+            .height
+    };
+    app.resolve();
+    assert_eq!(size.get_untracked(), Some((100., 10.)));
+    assert_eq!(height(&app), 10.);
+    set_wide.set(true);
+    app.run_effects();
+    app.resolve();
+    assert_eq!(size.get_untracked(), Some((300., 10.)));
+    assert_eq!(height(&app), 30.);
+}

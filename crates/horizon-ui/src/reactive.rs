@@ -67,6 +67,21 @@ impl<T: 'static> Accessor<T> {
         untrack(|| self.with(read))
     }
 
+    /// What `read` makes of the value, tracked, if it is still there
+    /// (what made it may have been let go of).
+    pub fn try_with<R>(&self, read: impl FnOnce(&T) -> R) -> Option<R> {
+        let mut read = Some(read);
+        let mut made = None;
+        self.0.try_with_value(|visit| {
+            visit(&mut |value| {
+                if let Some(read) = read.take() {
+                    made = Some(read(value));
+                }
+            })
+        })?;
+        made
+    }
+
     /// What `read` makes of the value, not tracked, if it is still there
     /// (what made it may have been let go of).
     pub fn try_with_untracked<R>(&self, read: impl FnOnce(&T) -> R) -> Option<R> {

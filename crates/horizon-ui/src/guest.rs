@@ -334,6 +334,21 @@ impl El {
         self
     }
 
+    /// The element's size as laid out, width and height, following it as
+    /// it changes (`ResizeObserver`): nothing before it is laid out. What
+    /// changes as it does is laid out again before the frame is painted.
+    pub fn size(self) -> Accessor<Option<(f64, f64)>> {
+        let (size, set_size) = crate::reactive::signal(None);
+        each_layout(move |page| {
+            let now = page.size(self);
+            if size.with_untracked(|was| *was != now) {
+                set_size.set(now);
+                relayout();
+            }
+        });
+        size
+    }
+
     /// Whether the focus is on the element itself (`:focus`), as the
     /// focus events say.
     pub fn has_focus(self) -> Accessor<bool> {

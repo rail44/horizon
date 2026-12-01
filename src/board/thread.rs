@@ -2,7 +2,7 @@
 //! body and posts in a column that marks what has been shown as read,
 //! and a field to reply in.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -704,13 +704,31 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
     let reply = el("textarea");
     let status = el("input").attr("type", "text");
     let column = el("div").class(styles::COLUMN);
-    // Each post's element on the page, by the post's id, and the actions
-    // as last built.
+    // Each post's element on the page, by the post's id.
     let elements: Rc<RefCell<HashMap<String, El>>> = Rc::default();
-    let built_actions: Rc<Cell<Option<El>>> = Rc::default();
+    // The band's row of the title, and as wide as the title is let get
+    // before the band stacks, with the gap to the actions.
+    let (top, floor) = (el("div").class(styles::TOP), el("div").class(styles::FLOOR));
+    // The size of the actions as last built.
+    let (actions_size, set_actions_size) = signal(None::<Accessor<Option<(f64, f64)>>>);
     // Whether the band is too narrow for its title and its actions on one
     // row, so that the actions are on the line under the title.
-    let (stacked, set_stacked) = signal(false);
+    let (top_size, floor_size) = (top.size(), floor.size());
+    let width = |size: Option<(f64, f64)>| size.map(|(width, _)| width);
+    // (Kept as last measured: actions built again elsewhere, or let go
+    // of, are as wide until they are laid out.)
+    let actions_width = memo(move |was: Option<&Option<f64>>| {
+        let now = (actions_size.get())
+            .and_then(|size| size.try_with(|size| width(*size)))
+            .flatten();
+        now.or(was.copied().flatten())
+    });
+    let stacked = memo(move |_| {
+        let (Some(row), Some(least)) = (width(top_size.get()), width(floor_size.get())) else {
+            return false;
+        };
+        row < least + actions_width.get().unwrap_or(0.)
+    });
     // The keys go where the thread says, as that changes; where they go
     // by a press is told it.
     effect(move |was: Option<bool>| {
@@ -736,13 +754,12 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
     // The band: the title with the actions beside it, or, in a band too
     // narrow for both, at the end of the line under it; that line, of what
     // is said of the task and the field for a new status.
-    let (stacked_now, set_stacked_now) = (stacked, set_stacked);
-    let slot = move |stacked: bool| {
+    let slot = move |stacked_now: bool| {
         move || {
             let shown = (state.item).with(|item| {
                 (item.as_ref()).map(|item| (item.is_closed, item.session_id.is_some()))
             });
-            (shown.filter(|_| stacked_now.get() == stacked))
+            (shown.filter(|_| stacked.get() == stacked_now))
                 .into_iter()
                 .collect::<Vec<_>>()
         }
@@ -753,17 +770,13 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
                 .map_or_else(String::new, |item| item.title.clone())
         })
     });
-    let (kept_actions, kept_again) = (built_actions.clone(), built_actions.clone());
-    let top =
-        el("div")
-            .class(styles::TOP)
-            .child(title)
-            .children(Accessor::from(slot(false)).el_each(move |item| {
-                let (closed, has_session) = &item.get();
-                let built = actions(on_command, *closed, *has_session);
-                kept_actions.set(Some(built));
-                built
-            }));
+    top.child(title)
+        .children(Accessor::from(slot(false)).el_each(move |item| {
+            let (closed, has_session) = &item.get();
+            let built = actions(on_command, *closed, *has_session);
+            set_actions_size.set(Some(built.size()));
+            built
+        }));
     let status_field = el("div").class(styles::STATUS).child(Field {
         input: status.on("keydown", move |event| {
             let DomEventData::KeyDown(key) = &event.data else {
@@ -815,12 +828,9 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
         .children(Accessor::from(slot(true)).el_each(move |item| {
             let (closed, has_session) = &item.get();
             let built = actions(on_command, *closed, *has_session);
-            kept_again.set(Some(built));
+            set_actions_size.set(Some(built.size()));
             built
         }));
-    // (As wide as the title is let get before the band stacks, with the
-    // gap to the actions: what the stacking is decided by.)
-    let floor = el("div").class(styles::FLOOR);
     let task_band = el("div")
         .class(styles::BAND)
         .child(top)
@@ -936,17 +946,6 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
         // (Not drawn, the column's box is whatever it last was.)
         if state.item.with_untracked(Option::is_none) {
             return;
-        }
-        // The band stacks when the title would get narrower than its
-        // floor beside the actions.
-        let wide = |element: El| page.size(element).map(|(width, _)| width);
-        if let (Some(row), Some(least)) = (wide(top), wide(floor)) {
-            let beside = built_actions.get().and_then(wide).unwrap_or(0.);
-            let stacked = row < least + beside;
-            if stacked_now.get_untracked() != stacked {
-                set_stacked_now.set(stacked);
-                relayout();
-            }
         }
         let Some(view) = page.bounds(column) else {
             return;
