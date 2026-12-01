@@ -728,4 +728,6 @@ fn subagent_update(progress: &contract::TaskProgress) -> v2::SubagentUpdate {
 }
 
 #[cfg(test)]
+mod properties;
+#[cfg(test)]
 mod tests;

@@ -79,7 +79,8 @@ Candidates, in order:
    `command_enabled` is a predicate over the same state.
 2. `crates/horizon-session-model`: `AgentModel::apply(AgentEvent)` --
    written as properties instead (§6).
-3. `crates/horizon-agent-host`: `hub/mapping.rs`'s `Mapper::map`.
+3. `crates/horizon-agent-host`: `hub/mapping.rs`'s `Mapper::map` --
+   written as properties instead, through the client's fold (§7).
 4. `crates/horizon-board`: `model.rs`'s `fold`.
 5. `crates/horizon-terminal-core`: `session_loop.rs`'s `Stream`, once
    its clock is passed in (it calls `Instant::now()` itself).
@@ -714,6 +715,60 @@ one ignored timing.
 Left for later: facts nothing checks (`Permission::from_request`'s
 description and task session, a tool call's kind, locations and
 content from the fold, `words()` for a failed session).
+
+## 7. Third crate: `horizon-agent-host`'s mapping (2026-12-02)
+
+`Mapper::map` turns a session's events into what one attachment sends:
+ACP session updates, permission requests and their withdrawal. Its
+updates are what `horizon-session-model`'s fold (§6) reads, and its
+central rule -- the ids messages, chunks and thoughts are given -- has
+its meaning only there: a commit that missed its stream's id would be a
+second message on the pane. It was written as properties (owner
+decision 2026-12-02), in `src/hub/mapping/properties.rs`, over generated
+streams of events (messages from each role, chunks, reasoning, tool
+calls and their ends, approvals and answers, turn ends, states, errors,
+provider requests, compactions, titles):
+
+- **End to end**: the mapper's updates are folded by the client's fold
+  (a dev-dependency on `horizon-session-model`), and the frame is
+  compared after every event with `Shown`, which says once what each
+  event shows: each message once with its committed (or, uncommitted,
+  streamed) text, every thought, each tool call's last status, an error
+  shown now or held for how the turn ends, a turn's end shown when the
+  session next goes idle, compactions, the title, the phase.
+- **On the mapper's output**, what the frame does not show: approvals
+  asked as they come or, after a replay, once and only while pending,
+  and withdrawn once; a replay gives what was given live but the
+  notices, and the same events give the same updates.
+
+cargo-mutants over `hub/mapping.rs` and `hub/tool_call.rs` (113
+mutants, 27 unviable), the hub's tests only:
+
+| | caught | missed |
+|---|---|---|
+| before (`hub::`'s examples) | 55 | 31 |
+| with the properties | 60 | 26 |
+| examples the properties hold deleted or trimmed | 60 | 26 |
+
+- None is missed that was caught. Of the 5 the properties add, two are
+  an auto-continue's id (it would have landed on the open stream's
+  message), one the compaction's counter, one an idle clearing the
+  stop reason.
+- 9 examples were deleted (the same sequence, a turn end's idle, a
+  replay's approvals, four on stream and commit ids, errors, a title)
+  and three trimmed. Deleting them first missed the error code a failed
+  turn's stop reason carries (-32603), which the fold does not read: a
+  test of that part was put back.
+- What the properties miss is outside them: the tool calls' kind,
+  title, locations and content (`tool_call.rs`, kept as examples), the
+  config options, `fork_point` and `parse_session_id` (whose callers'
+  tests outside `hub::` were not run here), and an approval's title.
+- The other tests of the crate need the source in a git repository,
+  which cargo-mutants' copy is not; the run was filtered to `hub::`.
+  Its copies are made in `TMPDIR`, which here is a tmpfs: copies of
+  stopped runs stayed there and, with six builds of this crate at
+  once, the machine ran short of memory. Runs now set `TMPDIR` under
+  `target/` and use `-j 3`.
 
 ## 5. Open
 

@@ -1,8 +1,8 @@
 use super::*;
 use agent_client_protocol::schema::MaybeUndefined;
 use horizon_agent::contract::{
-    ApprovalDecisionPayload, ApprovalKind, ApprovalResolved, Message, MessageDelta, OccurrenceId,
-    ToolCallId, ToolCallIdentity, ToolCallRequest, ToolCallResult, ToolOutcome,
+    ApprovalKind, Message, MessageDelta, OccurrenceId, ToolCallId, ToolCallIdentity,
+    ToolCallRequest, ToolCallResult, ToolOutcome,
 };
 
 fn facts() -> SessionFacts {
@@ -90,11 +90,6 @@ fn message_ids_follow_commits_and_tool_calls() {
     );
     let ids: Vec<_> = updates.iter().filter_map(message_id).collect();
     assert_eq!(ids, ["msg-0", "msg-1", "msg-1", "msg-1", "msg-3"]);
-    std::assert_matches!(
-        updates.iter().find(|update| matches!(update, v2::SessionUpdate::AgentMessage(_))),
-        Some(v2::SessionUpdate::AgentMessage(message))
-        if message.content == MaybeUndefined::Value(vec!["Mock response".to_string().into()])
-    );
 }
 
 /// One whole turn for the user message `id`.
@@ -162,22 +157,6 @@ fn a_message_that_steers_a_turn_gets_no_cursor() {
 }
 
 #[test]
-fn the_same_sequence_maps_to_the_same_updates() {
-    let events = [
-        Event::StateChanged(SessionState::Created),
-        committed(MessageRole::User, "hi"),
-        Event::StateChanged(SessionState::Running),
-        delta("a"),
-        committed(MessageRole::Assistant, "a"),
-        Event::TurnEnded(TurnEndReason::Completed),
-        Event::StateChanged(SessionState::WaitingForUser),
-    ];
-    let first = updates(&mut mapper(), &events);
-    let second = updates(&mut mapper(), &events);
-    assert_eq!(first, second);
-}
-
-#[test]
 fn non_human_user_messages_are_plain_user_messages() {
     let updates = updates(
         &mut mapper(),
@@ -190,38 +169,7 @@ fn non_human_user_messages_are_plain_user_messages() {
 }
 
 #[test]
-fn a_turn_end_is_one_idle_with_its_stop_reason() {
-    let updates = updates(
-        &mut mapper(),
-        &[
-            Event::StateChanged(SessionState::Created),
-            Event::StateChanged(SessionState::Running),
-            Event::StateChanged(SessionState::ToolRunning),
-            Event::StateChanged(SessionState::WaitingForApproval),
-            Event::StateChanged(SessionState::Running),
-            Event::TurnEnded(TurnEndReason::HaltedByTokenBudget),
-            Event::StateChanged(SessionState::WaitingForUser),
-            Event::StateChanged(SessionState::Terminated),
-        ],
-    );
-    assert_eq!(
-        updates,
-        vec![
-            v2::SessionUpdate::StateUpdate(v2::StateUpdate::Idle(v2::IdleStateUpdate::new())),
-            v2::SessionUpdate::StateUpdate(v2::StateUpdate::Running(v2::RunningStateUpdate::new())),
-            v2::SessionUpdate::StateUpdate(v2::StateUpdate::RequiresAction(
-                v2::RequiresActionStateUpdate::new()
-            )),
-            v2::SessionUpdate::StateUpdate(v2::StateUpdate::Running(v2::RunningStateUpdate::new())),
-            v2::SessionUpdate::StateUpdate(v2::StateUpdate::Idle(
-                v2::IdleStateUpdate::new().stop_reason(v2::StopReason::MaxTurnRequests)
-            )),
-        ]
-    );
-}
-
-#[test]
-fn a_tool_call_is_one_update_series_keyed_by_its_occurrence() {
+fn a_tool_call_has_its_tools_kind_and_its_verdict_in_its_output() {
     let result = ToolCallResult {
         call_id: ToolCallId("call-1".into()),
         occurrence_id: OccurrenceId("occ-1".into()),
@@ -249,20 +197,7 @@ fn a_tool_call_is_one_update_series_keyed_by_its_occurrence() {
             other => panic!("unexpected {other:?}"),
         })
         .collect();
-    assert!(calls.iter().all(|call| &*call.tool_call_id.0 == "occ-1"));
     assert_eq!(calls[0].kind, MaybeUndefined::Value(v2::ToolKind::Execute));
-    assert_eq!(
-        calls[0].status,
-        MaybeUndefined::Value(v2::ToolCallStatus::Pending)
-    );
-    assert_eq!(
-        calls[1].status,
-        MaybeUndefined::Value(v2::ToolCallStatus::InProgress)
-    );
-    assert_eq!(
-        calls[2].status,
-        MaybeUndefined::Value(v2::ToolCallStatus::Completed)
-    );
     // No _meta: the verdict is in the raw output.
     assert_eq!(calls[2].meta, MaybeUndefined::Undefined);
     let output = calls[2]
@@ -281,40 +216,6 @@ fn approval(occurrence: &str) -> Event {
         reason: "bash needs approval".into(),
         kind: ApprovalKind::Standard,
     })
-}
-
-#[test]
-fn replayed_approvals_are_asked_after_the_bootstrap_only_while_pending() {
-    let mut mapper = Mapper::new(facts());
-    let mut asked = Vec::new();
-    for event in [
-        approval("occ-1"),
-        approval("occ-2"),
-        Event::ApprovalResolved(ApprovalResolved {
-            call_id: ToolCallId("call-1".into()),
-            occurrence_id: OccurrenceId("occ-1".into()),
-            decision: ApprovalDecisionPayload::Approve,
-        }),
-    ] {
-        for outgoing in mapper.map(&AgentWireEvent::Event(event)) {
-            if let Outgoing::AskPermission(request) = outgoing {
-                asked.push(request);
-            }
-        }
-    }
-    assert!(asked.is_empty(), "nothing is asked while replaying");
-    let pending = mapper.finish_replay();
-    assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].request.occurrence_id.0, "occ-2");
-
-    let live = mapper.map(&AgentWireEvent::Event(approval("occ-3")));
-    std::assert_matches!(&live[..], [Outgoing::AskPermission(ask)]
-        if ask.request.occurrence_id.0 == "occ-3" && ask.task.is_none());
-    let settled = mapper.map(&AgentWireEvent::Event(Event::ToolCallFinished(
-        ToolCallResult::cancelled(identity("call-1", "occ-3")),
-    )));
-    assert!(settled.iter().any(|outgoing| matches!(outgoing,
-        Outgoing::ApprovalSettled(occurrence) if occurrence == "occ-3")));
 }
 
 /// A `task` child's approval, shown through the requester
@@ -391,133 +292,6 @@ fn model_announcements_become_one_select_option() {
     assert_eq!(&*select.current_value.0, "openai/gpt-4o");
 }
 
-fn message_ids(updates: &[v2::SessionUpdate]) -> Vec<(String, String)> {
-    updates
-        .iter()
-        .filter_map(|update| {
-            let kind = match update {
-                v2::SessionUpdate::UserMessage(_) => "user",
-                v2::SessionUpdate::AgentMessage(_) => "message",
-                v2::SessionUpdate::AgentMessageChunk(_) => "chunk",
-                _ => return None,
-            };
-            Some((kind.to_string(), message_id(update)?))
-        })
-        .collect()
-}
-
-fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
-    expected
-        .iter()
-        .map(|(kind, id)| (kind.to_string(), id.to_string()))
-        .collect()
-}
-
-#[test]
-fn a_commit_after_a_tool_call_keeps_its_chunks_id() {
-    let mut mapper = mapper();
-    let updates = updates(
-        &mut mapper,
-        &[
-            committed(MessageRole::User, "hello"),
-            delta("Let me "),
-            delta("look."),
-            Event::ToolCallRequested(tool_request("call-1", "occ-1", "bash")),
-            Event::ToolCallRequested(tool_request("call-2", "occ-2", "bash")),
-            committed(MessageRole::Assistant, "Let me look."),
-        ],
-    );
-    assert_eq!(
-        message_ids(&updates),
-        pairs(&[
-            ("user", "msg-0"),
-            ("chunk", "msg-1"),
-            ("chunk", "msg-1"),
-            ("message", "msg-1"),
-        ])
-    );
-}
-
-#[test]
-fn a_commit_without_chunks_takes_a_fresh_id() {
-    let mut mapper = mapper();
-    let updates = updates(
-        &mut mapper,
-        &[
-            committed(MessageRole::Assistant, "init"),
-            committed(MessageRole::User, "hello"),
-            Event::ToolCallRequested(tool_request("call-1", "occ-1", "bash")),
-            committed(MessageRole::Assistant, "Mock response"),
-        ],
-    );
-    assert_eq!(
-        message_ids(&updates),
-        pairs(&[
-            ("message", "msg-0"),
-            ("user", "msg-1"),
-            ("message", "msg-3")
-        ])
-    );
-}
-
-#[test]
-fn texts_separated_by_a_tool_call_match_their_own_chunks() {
-    let mut mapper = mapper();
-    let updates = updates(
-        &mut mapper,
-        &[
-            committed(MessageRole::User, "hello"),
-            delta("first"),
-            Event::ToolCallRequested(tool_request("call-1", "occ-1", "bash")),
-            committed(MessageRole::Assistant, "first"),
-            Event::ToolCallStarted(identity("call-1", "occ-1")),
-            delta("second"),
-            Event::ToolCallRequested(tool_request("call-2", "occ-2", "bash")),
-            committed(MessageRole::Assistant, "second"),
-        ],
-    );
-    assert_eq!(
-        message_ids(&updates),
-        pairs(&[
-            ("user", "msg-0"),
-            ("chunk", "msg-1"),
-            ("message", "msg-1"),
-            ("chunk", "msg-3"),
-            ("message", "msg-3"),
-        ])
-    );
-}
-
-#[test]
-fn an_uncommitted_stream_closes_at_the_next_provider_request() {
-    let mut mapper = mapper();
-    let updates = updates(
-        &mut mapper,
-        &[
-            committed(MessageRole::User, "hello"),
-            delta("failed prefix"),
-            Event::ProviderRequestSent(horizon_agent::contract::ProviderRequestSent {
-                model: "model".into(),
-            }),
-            delta("retry"),
-            committed(MessageRole::Assistant, "retry"),
-            delta("orphan"),
-            committed(MessageRole::User, "again"),
-        ],
-    );
-    assert_eq!(
-        message_ids(&updates),
-        pairs(&[
-            ("user", "msg-0"),
-            ("chunk", "msg-1"),
-            ("chunk", "msg-2"),
-            ("message", "msg-2"),
-            ("chunk", "msg-3"),
-            ("user", "msg-4"),
-        ])
-    );
-}
-
 #[test]
 fn a_task_childs_progress_is_its_subagent_state() {
     let mut mapper = mapper();
@@ -558,60 +332,11 @@ fn a_task_childs_progress_is_its_subagent_state() {
     );
 }
 
-fn failure(message: &str) -> Event {
-    Event::Error(horizon_agent::contract::Error {
-        message: message.into(),
-    })
-}
-
 fn notice(update: &v2::SessionUpdate) -> Option<(v2::NoticeSeverity, String)> {
     match update {
         v2::SessionUpdate::Notice(notice) => Some((notice.severity.clone(), notice.title.clone())),
         _ => None,
     }
-}
-
-/// An error in a turn the turn's failure carries; one the turn survives,
-/// or one outside a turn, is an error notice.
-#[test]
-fn errors_are_a_failed_turns_stop_reason_or_notices() {
-    let mut mapper = mapper();
-    let failed = updates(
-        &mut mapper,
-        &[
-            Event::StateChanged(SessionState::Running),
-            failure("provider unreachable"),
-            Event::TurnEnded(TurnEndReason::Failed),
-            Event::StateChanged(SessionState::WaitingForUser),
-        ],
-    );
-    let stop = v2::ErrorStopReason::new().error(v2::Error::new(-32603, "provider unreachable"));
-    assert_eq!(
-        failed.last(),
-        Some(&v2::SessionUpdate::StateUpdate(v2::StateUpdate::Idle(
-            v2::IdleStateUpdate::new().stop_reason(v2::StopReason::Error(stop))
-        )))
-    );
-    assert!(failed.iter().all(|update| notice(update).is_none()));
-
-    let survived = updates(
-        &mut mapper,
-        &[
-            Event::StateChanged(SessionState::Running),
-            failure("a child failed"),
-            Event::TurnEnded(TurnEndReason::Completed),
-            Event::StateChanged(SessionState::WaitingForUser),
-            failure("outside a turn"),
-        ],
-    );
-    let notices: Vec<_> = survived.iter().filter_map(notice).collect();
-    assert_eq!(
-        notices,
-        [
-            (v2::NoticeSeverity::Error, "a child failed".to_string()),
-            (v2::NoticeSeverity::Error, "outside a turn".to_string()),
-        ]
-    );
 }
 
 /// A rate limit is a notice for now, left out of a replay; history
@@ -645,10 +370,6 @@ fn rate_limits_are_live_notices_and_clearing_is_a_compaction() {
     assert_eq!(
         compaction.status,
         MaybeUndefined::Value(v2::CompactionStatus::Completed)
-    );
-    assert_eq!(
-        compaction.summary,
-        MaybeUndefined::Value(vec!["2 tool outputs, 4096 characters reclaimed".into()])
     );
 
     let mut replaying = Mapper::new(facts());
@@ -718,22 +439,25 @@ fn the_model_option_groups_the_catalog_with_the_current_model() {
     );
 }
 
-/// The session's title is its information: a `session_info_update` with
-/// the title.
+/// A failed turn's errors are its stop reason, as an internal error.
 #[test]
-fn a_title_is_said_as_the_sessions_information() {
-    let mut mapper = mapper();
-    let said = updates(
-        &mut mapper,
-        &[Event::SessionTitled {
-            title: "Fix the build".into(),
-        }],
+fn a_failed_turns_errors_are_its_stop_reason_as_an_internal_error() {
+    let failed = updates(
+        &mut mapper(),
+        &[
+            Event::StateChanged(SessionState::Running),
+            Event::Error(horizon_agent::contract::Error {
+                message: "provider unreachable".into(),
+            }),
+            Event::TurnEnded(TurnEndReason::Failed),
+            Event::StateChanged(SessionState::WaitingForUser),
+        ],
     );
-    let [v2::SessionUpdate::SessionInfoUpdate(info)] = said.as_slice() else {
-        panic!("{said:?}");
-    };
+    let stop = v2::ErrorStopReason::new().error(v2::Error::new(-32603, "provider unreachable"));
     assert_eq!(
-        info.title,
-        agent_client_protocol::schema::MaybeUndefined::Value("Fix the build".to_string())
+        failed.last(),
+        Some(&v2::SessionUpdate::StateUpdate(v2::StateUpdate::Idle(
+            v2::IdleStateUpdate::new().stop_reason(v2::StopReason::Error(stop))
+        )))
     );
 }

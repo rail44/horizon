@@ -25,6 +25,10 @@ uuid = { version = "1.18", features = ["v4"] }
 
 [dev-dependencies]
 tempfile = "3"
+ephyra = "0.0.1"
+# The client's own fold, which the mapping's properties read its updates
+# with: what the pane shows of a session's events.
+horizon-session-model = { path = "../horizon-session-model" }
 # Enables the `mock_approval_required` / `mock_boundary_crossing` test
 # fixtures in `horizon-agent`'s tool catalog so the host's unit tests can
 # exercise approval/boundary-crossing paths without those tools ever being
