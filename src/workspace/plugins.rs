@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::{Callback, El, el};
-use horizon_ui::{Setter, effect, signal};
+use horizon_ui::{Setter, signal};
 
 mod styles {
     horizon_ui::css_module! {"
@@ -232,29 +232,18 @@ impl Shell {
     /// pane as it changes.
     fn mount<P: Plugin>(
         &self,
-        pane: PaneId,
+        _pane: PaneId,
         plugin: P,
         state: &serde_json::Value,
         ask: impl Fn(P::Asked) + 'static,
     ) -> Option<(El, Shown)> {
         let state: P::State = serde_json::from_value(state.clone()).ok()?;
-        Some(self.shown::<P>(pane, plugin.mount(state, Callback::new(ask))))
+        Some(self.shown::<P>(plugin.mount(state, Callback::new(ask))))
     }
 
-    /// What a pane keeps of `P`'s view: the state it keeps goes to the
-    /// model as it changes.
-    pub(super) fn shown<P: Plugin>(
-        &self,
-        pane: PaneId,
-        mounted: Mounted<P::State, P::Command>,
-    ) -> (El, Shown) {
-        let Mounted {
-            view,
-            run,
-            enabled,
-            state,
-        } = mounted;
-        self.keep(pane, move || self::pane::<P>(state.get()));
+    /// What a pane keeps of `P`'s view: its element, and its commands.
+    pub(super) fn shown<P: Plugin>(&self, mounted: Mounted<P::Command>) -> (El, Shown) {
+        let Mounted { view, run, enabled } = mounted;
         let commands = Rc::new(P::commands());
         let named = commands.clone();
         let run = move |name: &str| {
@@ -277,13 +266,6 @@ impl Shell {
                 enabled: Rc::new(enabled),
             },
         )
-    }
-
-    /// Has the model keep what `now` says a pane keeps of its plugin,
-    /// whenever that differs from what the model has.
-    fn keep(&self, pane: PaneId, now: impl Fn() -> PluginPane + 'static) {
-        let shell = *self;
-        effect(move |_| shell.kept_in_model(pane, now()));
     }
 
     /// Keeps `now` in the model for `pane`, if the model says otherwise.

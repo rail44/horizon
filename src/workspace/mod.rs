@@ -688,7 +688,7 @@ impl Shell {
                     }
                     .mount_keeping();
                     terminal = Some((session_id, view));
-                    let (root, plugin) = self.shown::<TerminalPlugin>(id, mounted);
+                    let (root, plugin) = self.shown::<TerminalPlugin>(mounted);
                     shown_plugin = Some(plugin);
                     root
                 }

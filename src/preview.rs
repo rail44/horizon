@@ -286,7 +286,7 @@ impl PanePlugin for PreviewPlugin {
         self,
         target: Option<Target>,
         _: horizon_ui::Callback<std::convert::Infallible>,
-    ) -> Mounted<Option<Target>, PreviewCommand> {
+    ) -> Mounted<PreviewCommand> {
         let (view, preview) = view(
             Accessor::value(target.clone()),
             self.background,
@@ -297,7 +297,6 @@ impl PanePlugin for PreviewPlugin {
             view,
             run: horizon_ui::Callback::new(move |PreviewCommand::Reload| preview.reload()),
             enabled: None,
-            state: Accessor::value(target),
         }
     }
 }

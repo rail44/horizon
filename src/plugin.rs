@@ -6,7 +6,6 @@
 //! exports (`docs/extension-boundary-design.md`): `mount` and the state,
 //! `create`, and a function per command.
 
-use horizon_ui::Accessor;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -88,11 +87,7 @@ pub trait Plugin {
     }
 
     /// A pane's view, on `state`. `ask` hears what the view asks for.
-    fn mount(
-        self,
-        state: Self::State,
-        ask: Callback<Self::Asked>,
-    ) -> Mounted<Self::State, Self::Command>;
+    fn mount(self, state: Self::State, ask: Callback<Self::Asked>) -> Mounted<Self::Command>;
 }
 
 /// A command as the palette lists it and a key binding names it.
@@ -106,14 +101,14 @@ pub struct Command<C> {
     pub command: C,
 }
 
-/// A pane's view, the commands it carries out, and the state it keeps.
-pub struct Mounted<S: 'static, C: 'static> {
+/// A pane's view and the commands it carries out. (What the pane keeps
+/// is the state it was mounted on, which the workspace's model holds.)
+pub struct Mounted<C: 'static> {
     pub view: El,
     pub run: Callback<C>,
     /// Whether a command can be carried out now; every one can when
     /// `None`.
     pub enabled: Option<Enabled<C>>,
-    pub state: Accessor<S>,
 }
 
 /// Says whether a command can be carried out now.

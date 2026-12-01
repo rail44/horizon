@@ -28,7 +28,7 @@ pub enum TerminalPaneCommand {
 impl TerminalPlugin {
     /// [`Plugin::mount`], and the view's own state, for whatever looks at
     /// what the view shows (the tests, the measurements).
-    pub fn mount_keeping(self) -> (Mounted<(), TerminalPaneCommand>, Terminal) {
+    pub fn mount_keeping(self) -> (Mounted<TerminalPaneCommand>, Terminal) {
         let session = self.session.clone();
         let (view, terminal) = build(TerminalView {
             session: self.session,
@@ -45,7 +45,6 @@ impl TerminalPlugin {
             view,
             run,
             enabled: None,
-            state: Accessor::value(()),
         };
         (mounted, terminal)
     }
@@ -81,11 +80,7 @@ impl Plugin for TerminalPlugin {
         given.done()
     }
 
-    fn mount(
-        self,
-        _: (),
-        _: Callback<std::convert::Infallible>,
-    ) -> Mounted<(), TerminalPaneCommand> {
+    fn mount(self, _: (), _: Callback<std::convert::Infallible>) -> Mounted<TerminalPaneCommand> {
         self.mount_keeping().0
     }
 }

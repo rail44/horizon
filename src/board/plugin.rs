@@ -117,7 +117,7 @@ impl Plugin for BoardListPlugin {
         given.done()
     }
 
-    fn mount(self, _: (), ask: Callback<ListAsked>) -> Mounted<(), BoardListCommand> {
+    fn mount(self, _: (), ask: Callback<ListAsked>) -> Mounted<BoardListCommand> {
         let sessions = sessions(self.activity, ask, ListAsked::Bound);
         let list = list::BoardList::new(self.source, self.background, sessions, move |asked| {
             ask.run(ListAsked::View(asked))
@@ -148,7 +148,6 @@ impl Plugin for BoardListPlugin {
             view,
             run,
             enabled: None,
-            state: Accessor::value(()),
         }
     }
 }
@@ -243,11 +242,7 @@ impl Plugin for BoardThreadPlugin {
         Ok(ThreadState { task })
     }
 
-    fn mount(
-        self,
-        state: ThreadState,
-        ask: Callback<ThreadAsked>,
-    ) -> Mounted<ThreadState, BoardThreadCommand> {
+    fn mount(self, state: ThreadState, ask: Callback<ThreadAsked>) -> Mounted<BoardThreadCommand> {
         let sessions = sessions(self.activity, ask, ThreadAsked::Bound);
         let shown = thread::BoardThread::new(
             self.source,
@@ -273,7 +268,6 @@ impl Plugin for BoardThreadPlugin {
             view,
             run,
             enabled: None,
-            state: Accessor::value(state),
         }
     }
 }
