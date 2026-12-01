@@ -2,12 +2,12 @@
 //! run with Enter. The commands of the plugin the cursor's pane shows
 //! come first, then the shell's own.
 
-use horizon_ui::El;
+use horizon_components::{Picker, PickerRow};
+use horizon_ui::{Callback, Component, El};
 use horizon_workspace::Workspace;
 
+use super::Shell;
 use super::commands::Listed;
-use super::picker::{self, Row};
-use super::{Shell, styles};
 
 /// The commands that match `query`, in the palette's order: by a
 /// command's title, its description, or what the shell sorts it under.
@@ -25,37 +25,35 @@ fn matching(shell: Shell, query: &str) -> Vec<Listed> {
 }
 
 pub(super) fn view(shell: Shell) -> El {
-    let rows = move |query: &str| {
+    let rows = move |query: String| {
         // What a command can do follows the model.
         shell.model.track();
-        (matching(shell, query).into_iter())
-            .map(|entry| Row {
-                key: entry.name.to_string(),
-                class: match (entry.enabled, entry.destructive) {
-                    (false, _) => (styles::COMMAND, Some(styles::DISABLED)),
-                    (true, true) => (styles::COMMAND, Some(styles::DESTRUCTIVE)),
-                    (true, false) => (styles::COMMAND, None),
-                },
-                parts: vec![
-                    (styles::NAME, entry.title.to_string()),
-                    (styles::ABOUT, entry.description.to_string()),
-                ],
-                indent: 0.,
+        (matching(shell, &query).into_iter())
+            .map(|entry| PickerRow {
+                name: entry.title.to_string(),
+                about: entry.description.to_string(),
+                danger: entry.destructive,
+                disabled: !entry.enabled,
+                value: entry,
             })
             .collect()
     };
     // A command is run on the mode's cursor, and the mode ends with it,
     // unless what it did was to open another list.
-    let picked = move |index: usize| {
-        let entries = matching(shell, &shell.search.query.get_untracked());
-        let Some(entry) = entries.get(index).filter(|entry| entry.enabled) else {
-            return;
-        };
+    let picked = move |entry: Listed| {
         shell.set_modal.set(None);
-        shell.run(entry);
+        shell.run(&entry);
         if shell.modal.get_untracked().is_none() {
             shell.change(Workspace::exit_workspace_mode);
         }
     };
-    picker::view(shell.search, rows, horizon_ui::Callback::new(picked), "run")
+    Picker {
+        rows: Callback::new(rows),
+        on_pick: Callback::new(picked),
+        enter: "run".to_string(),
+        prompt: "Search...".into(),
+        nothing: None,
+        escape: ("close".to_string(), None),
+    }
+    .view()
 }

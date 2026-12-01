@@ -3,11 +3,11 @@
 //! or any other tab on screen, beside that tab's active pane
 //! (`docs/workspace-layout-design.md`).
 
-use horizon_ui::El;
+use horizon_components::{Picker, PickerRow};
+use horizon_ui::{Callback, Component, El};
 use horizon_workspace::types::TabId;
 
-use super::picker::{self, Row};
-use super::{Shell, styles};
+use super::Shell;
 
 /// One place the pane can go to.
 #[derive(Clone)]
@@ -32,27 +32,18 @@ fn matching(shell: Shell, query: &str) -> Vec<(To, String, Option<String>)> {
 }
 
 pub(super) fn view(shell: Shell) -> El {
-    let rows = move |query: &str| {
-        (matching(shell, query).into_iter())
-            .map(|(_, title, group)| Row {
-                key: format!("{title} {}", group.clone().unwrap_or_default()),
-                class: (styles::COMMAND, None),
-                parts: [
-                    Some((styles::NAME, title)),
-                    group.map(|group| (styles::ABOUT, group)),
-                ]
-                .into_iter()
-                .flatten()
-                .collect(),
-                indent: 0.,
+    let rows = move |query: String| {
+        (matching(shell, &query).into_iter())
+            .map(|(to, title, group)| PickerRow {
+                value: to,
+                name: title,
+                about: group.unwrap_or_default(),
+                danger: false,
+                disabled: false,
             })
             .collect()
     };
-    let picked = move |index: usize| {
-        let places = matching(shell, &shell.search.query.get_untracked());
-        let Some((to, ..)) = places.get(index).cloned() else {
-            return;
-        };
+    let picked = move |to: To| {
         shell.set_modal.set(None);
         shell.change(|model| {
             _ = match to {
@@ -61,10 +52,13 @@ pub(super) fn view(shell: Shell) -> El {
             }
         });
     };
-    picker::view(
-        shell.search,
-        rows,
-        horizon_ui::Callback::new(picked),
-        "move",
-    )
+    Picker {
+        rows: Callback::new(rows),
+        on_pick: Callback::new(picked),
+        enter: "move".to_string(),
+        prompt: "Search...".into(),
+        nothing: None,
+        escape: ("close".to_string(), None),
+    }
+    .view()
 }

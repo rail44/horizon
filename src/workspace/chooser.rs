@@ -4,11 +4,11 @@
 //! are extensions the shell comes with); an extension that
 //! makes its pane on a file has the file found next.
 
-use horizon_ui::El;
+use horizon_components::{Picker, PickerRow};
+use horizon_ui::{Callback, Component, El};
 use horizon_workspace::{PluginPane, SessionKind};
 
-use super::picker::{self, Row, Search};
-use super::{Modal, Placement, Shell, plugins, styles};
+use super::{Modal, Placement, Shell, plugins};
 use crate::extension::Extension;
 use std::sync::Arc;
 
@@ -48,23 +48,21 @@ fn matching(query: &str) -> Vec<(String, Choice)> {
 }
 
 /// The views a new pane can show, to pick one for `placement` from: in a
-/// sheet over the workspace, or as what a workspace with no tab shows,
-/// each searched by its own `search`.
-pub(super) fn view(shell: Shell, search: Search, placement: Placement) -> El {
-    let rows = |query: &str| {
-        (matching(query).into_iter())
-            .map(|(title, ..)| Row {
-                key: title.clone(),
-                class: (styles::COMMAND, None),
-                parts: vec![(styles::NAME, title)],
-                indent: 0.,
+/// sheet over the workspace, or as what a workspace with no tab shows.
+pub(super) fn view(shell: Shell, placement: Placement) -> El {
+    let rows = |query: String| {
+        (matching(&query).into_iter())
+            .map(|(title, choice)| PickerRow {
+                value: choice,
+                name: title,
+                about: String::new(),
+                danger: false,
+                disabled: false,
             })
             .collect()
     };
-    let picked = move |index: usize| {
-        let mut choices = matching(&search.query.get_untracked());
-        if index < choices.len() {
-            let (_, choice) = choices.swap_remove(index);
+    let picked = move |choice: Choice| {
+        {
             shell.set_modal.set(None);
             match choice {
                 Choice::Session(kind) => shell.create(kind, placement),
@@ -94,5 +92,13 @@ pub(super) fn view(shell: Shell, search: Search, placement: Placement) -> El {
             }
         }
     };
-    picker::view(search, rows, horizon_ui::Callback::new(picked), "open")
+    Picker {
+        rows: Callback::new(rows),
+        on_pick: Callback::new(picked),
+        enter: "open".to_string(),
+        prompt: "Search...".into(),
+        nothing: None,
+        escape: ("close".to_string(), None),
+    }
+    .view()
 }

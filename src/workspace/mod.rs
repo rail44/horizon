@@ -61,7 +61,6 @@ mod moving;
 mod naming;
 mod over;
 mod palette;
-mod picker;
 mod plugins;
 mod reload;
 mod session_feed;
@@ -228,22 +227,7 @@ pub(crate) mod styles {
                                background: var(--text); opacity: 0.12; pointer-events: none; }
         .sheet { position: relative; display: flex; overflow: hidden; background: var(--background);
                  border: var(--line) solid var(--border); border-radius: var(--radius-large); }
-        .picker { width: 560px; max-height: 400px; display: flex; flex-direction: column; }
-        .search { flex: none; position: relative; display: flex; align-items: center;
-                  height: var(--u32); padding: 0 var(--u12);
-                  border-bottom: var(--line) solid var(--border); }
-        .search > * { flex: 1; font-size: var(--body-size); line-height: calc(var(--u4) * 5); }
-        .items { flex: 1; min-height: 0; overflow-y: auto; padding: var(--u4); }
-        /* Keep the content inset the same after adding the row border. */
-        .item { display: flex; padding: calc(var(--u4) - var(--line)) calc(var(--u8) - var(--line));
-                cursor: pointer; }
-        .item.command { flex-direction: column; }
-        .item .name { line-height: calc(var(--u4) * 5); }
-        .item .about { font-size: var(--meta-size); line-height: var(--meta-line);
-                       color: var(--text-muted); }
-        .item.destructive .name { color: var(--danger); }
-        .item.disabled { cursor: default; }
-        .item.disabled .name { color: var(--text-muted); }
+        .picker { width: 560px; max-height: 400px; }
     }
 "}
 }
@@ -554,9 +538,6 @@ pub struct Shell {
     cursor: Accessor<Option<PaneId>>,
     modal: Accessor<Option<Modal>>,
     set_modal: Setter<Option<Modal>>,
-    /// What is typed into the list over the workspace, and which of its
-    /// rows is chosen.
-    search: picker::Search,
     /// The extensions' views that hold workspace mode's cursor, and the
     /// cursor of the one with the focus, shown (`lent_cursor`).
     held: Accessor<Vec<lent_cursor::Held>>,
@@ -603,7 +584,6 @@ impl Shell {
 
     /// Opens a list over everything, empty of what was typed before.
     fn open(&self, modal: Modal) {
-        self.search.clear();
         self.set_modal.set(Some(modal));
     }
 
@@ -1217,7 +1197,6 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
         cursor: memo(move |_| model.with(Workspace::cursor_pane_id)),
         modal,
         set_modal,
-        search: picker::Search::new(),
         held,
         set_held,
         lent,
@@ -1351,7 +1330,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
                 let modal = &item.get();
                 let inside = match modal {
                     Modal::Palette => palette::view(shell),
-                    Modal::Chooser(placement) => chooser::view(shell, shell.search, *placement),
+                    Modal::Chooser(placement) => chooser::view(shell, *placement),
                     Modal::Finder(plugin, placement) => finder::view(shell, plugin, *placement),
                     Modal::Extension(_) => el("div"),
                     Modal::Layouts => layouts::view(shell),

@@ -6,8 +6,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use horizon_components::{
-    AlertDialog, ColorPicker, Field, LIST_ROW, MenuButton, MenuItem, MenuLabel, ROW_SELECTED,
-    Range, Select, Slider,
+    AlertDialog, ColorPicker, Field, LIST_ROW, MenuButton, MenuItem, MenuLabel, Picker, PickerRow,
+    ROW_SELECTED, Range, Select, Slider,
 };
 use horizon_theme_css::{Theme, themed};
 use horizon_ui::blitz_dom::NodeId;
@@ -409,6 +409,68 @@ fn a_menu_button_opens_upward_where_below_would_pass_what_it_is_in() {
         items_y + items_height <= trigger_y + 0.5,
         "{items_y} {items_height} {trigger_y}"
     );
+}
+
+/// A picker of three words, the last of which cannot be picked: what is
+/// picked and each Escape told to `heard`.
+fn words(heard: Rc<RefCell<Vec<String>>>) -> El {
+    let left = heard.clone();
+    Picker {
+        rows: Callback::new(|query: String| {
+            (["alpha", "beta", "gamma"].into_iter())
+                .filter(|name| name.contains(query.as_str()))
+                .map(|name| PickerRow {
+                    value: name.to_string(),
+                    name: name.to_string(),
+                    about: String::new(),
+                    danger: false,
+                    disabled: name == "gamma",
+                })
+                .collect()
+        }),
+        on_pick: Callback::new(move |picked| heard.borrow_mut().push(picked)),
+        enter: "pick".to_string(),
+        prompt: "Search...".into(),
+        nothing: Some("Nothing matches".into()),
+        escape: (
+            "close".to_string(),
+            Some(Callback::new(move |()| {
+                left.borrow_mut().push("escape".to_string())
+            })),
+        ),
+    }
+    .view()
+}
+
+#[test]
+fn a_picker_narrows_its_rows_by_what_is_typed_and_picks_one_by_key_or_click() {
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let app = open_with(|| words(heard.clone()));
+    let typed = |text: &str| {
+        app.dispatch(UiEvent::Ime(BlitzImeEvent::Commit(text.to_string())));
+        app.run_effects();
+        app.resolve();
+    };
+    assert_eq!(all(&app, "item").len(), 3);
+    // The arrows move the choice and Enter picks it.
+    named(&app, NamedKey::ArrowDown);
+    named(&app, NamedKey::Enter);
+    // What is typed narrows the rows, and the choice is on the first.
+    typed("al");
+    assert_eq!(all(&app, "item").len(), 1);
+    named(&app, NamedKey::Enter);
+    typed("x");
+    assert!(all(&app, "item").is_empty());
+    assert_eq!(all(&app, "nothing").len(), 1);
+    named(&app, NamedKey::Escape);
+    assert_eq!(*heard.borrow(), ["beta", "alpha", "escape"]);
+
+    // A click picks a row, but not one that cannot be picked.
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let app = open_with(|| words(heard.clone()));
+    click(&app, all(&app, "item")[2], 0.5, 0.5);
+    click(&app, all(&app, "item")[0], 0.5, 0.5);
+    assert_eq!(*heard.borrow(), ["alpha"]);
 }
 
 #[test]

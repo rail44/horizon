@@ -15,7 +15,7 @@ use horizon_ui::{Owner, effect, memo, on_cleanup};
 use horizon_workspace::types::{LayoutNode, NodeKey, TabGroupId, TabId, TabSummary};
 use horizon_workspace::{Cursor, PaneId, SplitAxis, Workspace};
 
-use super::{Placement, Shell, activity, chooser, picker, styles};
+use super::{Placement, Shell, activity, chooser, styles};
 
 /// The tree without its weights: what the boxes are built from. A
 /// boundary dragged changes weights only, and builds nothing.
@@ -301,12 +301,9 @@ fn arrange(
                 }
                 // With no tab, the views a tab can show, to pick one from.
                 None => {
-                    let search = picker::Search::new();
-                    let choices = el("div").class(styles::CHOICES).child(chooser::view(
-                        shell,
-                        search,
-                        Placement::NewTab,
-                    ));
+                    let choices = el("div")
+                        .class(styles::CHOICES)
+                        .child(chooser::view(shell, Placement::NewTab));
                     shell.kept().choices.set(Some(choices));
                     el("div").class(styles::EMPTY).child(choices)
                 }

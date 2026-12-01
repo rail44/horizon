@@ -27,6 +27,7 @@ mod list_row;
 pub mod markdown;
 mod menu;
 mod notice;
+mod picker;
 mod select;
 mod slider;
 
@@ -41,6 +42,7 @@ pub use link::LINK;
 pub use list_row::{LIST_ROW, ROW_SELECTED};
 pub use menu::{MenuButton, MenuItem, MenuLabel};
 pub use notice::{Notice, NoticeTone};
+pub use picker::{Picker, PickerRow};
 pub use select::Select;
 pub use slider::{Range, Slider};
 
