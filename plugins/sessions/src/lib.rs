@@ -28,9 +28,15 @@ mod view;
     ]
 )]
 mod sessions {
-    pub mod pane {
-        pub fn mount() -> horizon_ui::El {
-            crate::view::pane()
+    /// The list of the workspace's sessions.
+    #[view(pane)]
+    pub mod list {
+        pub struct List;
+
+        impl horizon_ui::Component for List {
+            fn view(self) -> horizon_ui::El {
+                crate::view::pane()
+            }
         }
     }
 

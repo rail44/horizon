@@ -334,10 +334,12 @@ mod agent {
     }
 
     /// The view of an agent session: the workspace's pane of it.
-    pub mod pane {
+    /// A pane's view of one of the agent's sessions.
+    #[view(pane)]
+    pub mod session {
         use horizon_session_model::agent_model::actionable_pending_approval_identities_in;
         use horizon_ui::commands::Command;
-        use horizon_ui::{Accessor, Component, Setter};
+        use horizon_ui::{Accessor, Component, El};
 
         use crate::agent::horizon_ext::agent::sessions::Session;
         use crate::shown::Showing;
@@ -348,39 +350,47 @@ mod agent {
             pub session: String,
         }
 
-        pub fn mount(state: Accessor<Option<State>>, _: Setter<Option<State>>) -> horizon_ui::El {
-            let session =
-                state.with_untracked(|state| state.as_ref().map(|state| state.session.clone()));
-            let (view, showing) = crate::shown::live(session.unwrap_or_default());
-            let (approving, denying, cancelling) =
-                (showing.clone(), showing.clone(), showing.clone());
-            let (models, efforts) = (showing.clone(), showing);
-            view.view().commands(vec![
-                Command::new(
-                    "approve-tool-call",
-                    "Approve Pending Tool Call",
-                    move || oldest(&approving, |session, identity| session.approve(identity)),
-                )
-                .description("Approve the pending tool call awaiting approval."),
-                Command::new("deny-tool-call", "Deny Pending Tool Call", move || {
-                    oldest(&denying, |session, identity| session.deny(identity, None))
-                })
-                .description("Deny the pending tool call awaiting approval."),
-                Command::new("cancel-agent-turn", "Cancel Agent Turn", move || {
-                    if let Some(session) = cancelling.session.borrow().as_ref() {
-                        session.cancel();
-                    }
-                })
-                .description("Cancel the agent turn currently in flight."),
-                Command::new("switch-model", "Switch Model…", move || {
-                    crate::picker::open(&models, false)
-                })
-                .description("Switch the active agent session's provider and model."),
-                Command::new("switch-effort", "Switch Effort…", move || {
-                    crate::picker::open(&efforts, true)
-                })
-                .description("Switch how much the active agent session's model reasons."),
-            ])
+        pub struct SessionView {
+            /// What the workspace keeps of the pane: the session it shows,
+            /// which does not change.
+            pub state: Accessor<State>,
+        }
+
+        impl Component for SessionView {
+            fn view(self) -> El {
+                let SessionView { state } = self;
+                let session = state.with_untracked(|state| state.session.clone());
+                let (view, showing) = crate::shown::live(session);
+                let (approving, denying, cancelling) =
+                    (showing.clone(), showing.clone(), showing.clone());
+                let (models, efforts) = (showing.clone(), showing);
+                view.view().commands(vec![
+                    Command::new(
+                        "approve-tool-call",
+                        "Approve Pending Tool Call",
+                        move || oldest(&approving, |session, identity| session.approve(identity)),
+                    )
+                    .description("Approve the pending tool call awaiting approval."),
+                    Command::new("deny-tool-call", "Deny Pending Tool Call", move || {
+                        oldest(&denying, |session, identity| session.deny(identity, None))
+                    })
+                    .description("Deny the pending tool call awaiting approval."),
+                    Command::new("cancel-agent-turn", "Cancel Agent Turn", move || {
+                        if let Some(session) = cancelling.session.borrow().as_ref() {
+                            session.cancel();
+                        }
+                    })
+                    .description("Cancel the agent turn currently in flight."),
+                    Command::new("switch-model", "Switch Model…", move || {
+                        crate::picker::open(&models, false)
+                    })
+                    .description("Switch the active agent session's provider and model."),
+                    Command::new("switch-effort", "Switch Effort…", move || {
+                        crate::picker::open(&efforts, true)
+                    })
+                    .description("Switch how much the active agent session's model reasons."),
+                ])
+            }
         }
 
         /// The oldest approval the session waits on, and the session.

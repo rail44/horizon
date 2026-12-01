@@ -2,38 +2,40 @@
 //!
 //! On a module, it reads what the module declares:
 //!
-//! - `mod pane`: the view a pane shows, and what is that view's --
+//! - a module marked `#[view(pane)]`: the view a pane shows, and what is
+//!   that view's --
+//!   - its component: the one type of the module's that is a
+//!     `horizon_ui::Component`, given of a pane's props those its struct
+//!     declares: `state: Accessor<State>`, what the workspace keeps of the
+//!     pane, and `on_state: Callback<State>`, to have it keep another. Its
+//!     root says the pane's title (`El::title`) and its elements the
+//!     pane's commands (`El::commands`), where the shell reads them;
 //!   - `struct State`: the pane's state, a WIT record: what the workspace
-//!     keeps of the pane and gives its `mount` when the pane is made
-//!     again -- not all the view holds, only what says what it shows;
-//!   - `fn mount`: the view, given the state as a signal (an
-//!     `Accessor<Option<State>>` and its `Setter`): what it writes goes
-//!     to the workspace. It gives the view's root, which says the pane's
-//!     title (`El::title`). (A plugin whose panes keep nothing has no
-//!     `State`, and its `mount` takes nothing.)
-//!   - the commands of a pane that shows the view are declared on its
-//!     elements (`El::commands`), where the shell reads them;
+//!     keeps of the pane and gives the view when the pane is made again
+//!     -- not all the view holds, only what says what it shows. (A plugin
+//!     whose panes keep nothing has none.) A pane with none kept is given
+//!     each field's default;
 //!   - a function marked `#[create(..)]`: what a new pane's state is made
 //!     from, its parameters being what the host asks for or gives (a
 //!     `File`, a `String` or an `Option<String>`, a `WorkingDirectory`);
+//! - a module marked `#[view(status_bar)]`: the view the bottom of the
+//!   window shows, where the shell shows the plugin named `status-bar`;
+//!   its component takes nothing;
 //! - functions marked `#[command(..)]` beside it: the plugin's own
 //!   commands, which need no pane;
 //! - a function marked `#[open(types = [..])]` beside it: what a file of
 //!   one of those media types is opened with, when the shell is asked to
 //!   open one (a link to it followed). It takes the `File` and gives
 //!   nothing.
-//! - a function marked `#[status_bar]` beside it: the view the bottom of
-//!   the window shows, its root node, where the shell shows the plugin
-//!   named `status-bar`. It takes nothing.
 //! - `async` functions marked `#[call]` beside it: what the plugin runs
 //!   apart from its view (`horizon:ui/calls`), each in an instance of its
 //!   own that goes once the function has returned. They give nothing.
 //!
-//! A plugin has a `mod pane`, a command of its own, an `open`, a status
-//! bar, or any of them together.
+//! A plugin has a view of a pane, a command of its own, an `open`, a view
+//! of the status bar, or any of them together.
 //!
 //! From those it writes the plugin's WIT world (the view as the
-//! interface `pane`, its commands as `pane-commands`, the plugin's own as
+//! interface `pane`, the plugin's own commands as
 //! `commands`, its `open` as the SDK's `horizon:ui/opener`), hands it to
 //! `wit-bindgen` for the bindings, exports the functions through them
 //! beside what every plugin exports, and puts a manifest (the name, the
@@ -71,17 +73,21 @@
 //! ```ignore
 //! #[horizon_ui::plugin(name = "notes", title = "Notes", access(read = ["/"]))]
 //! mod notes {
-//!     pub mod pane {
+//!     #[view(pane)]
+//!     pub mod note {
 //!         #[derive(Clone)]
 //!         pub struct State {
 //!             pub path: Option<String>,
 //!         }
 //!
-//!         // (Its commands on its elements: `El::commands`.)
-//!         pub fn mount(
-//!             state: Accessor<Option<State>>,
-//!             set_state: Setter<Option<State>>,
-//!         ) -> El { .. }
+//!         pub struct Note {
+//!             pub state: Accessor<State>,
+//!             pub on_state: Callback<State>,
+//!         }
+//!
+//!         impl Component for Note {
+//!             fn view(self) -> El { .. }
+//!         }
 //!
 //!         #[create(file(types = ["text/markdown"]))]
 //!         pub fn create(file: File) -> State { .. }
@@ -136,22 +142,6 @@ struct Command {
 struct Opener {
     function: syn::Ident,
     types: Vec<String>,
-}
-
-/// Takes `function` in as the status bar's view if it is marked
-/// `#[status_bar]`.
-fn status_bar_of(function: &mut ItemFn) -> syn::Result<Option<syn::Ident>> {
-    let Some(attribute) = take(&mut function.attrs, "status_bar") else {
-        return Ok(None);
-    };
-    let (_, shape) = signature(function)?;
-    if shape != "func() -> u64" {
-        return Err(error(
-            attribute.span(),
-            "takes nothing and gives the view's root node, `-> u64`",
-        ));
-    }
-    Ok(Some(function.sig.ident.clone()))
 }
 
 /// Takes `function` in as the opener if it is marked `#[open(..)]`.
@@ -422,7 +412,7 @@ impl Commands {
     }
 }
 
-/// The view a pane shows, as `mod pane` declares it.
+/// The view a pane shows, as a `#[view(pane)]` module declares it.
 struct Pane {
     /// The module as it is written out: its own items, and the exports
     /// that hand its functions on.
@@ -432,6 +422,69 @@ struct Pane {
     asked: Vec<Asked>,
     /// What is derived for `State`, which is the bindings' own record.
     derives: Vec<syn::Path>,
+}
+
+/// Where a view is shown, as its module's `#[view(..)]` says.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    Pane,
+    StatusBar,
+}
+
+/// The place `module`'s `#[view(..)]` says, the attribute taken out; none
+/// where it has none.
+fn view_of(module: &mut ItemMod) -> syn::Result<Option<Place>> {
+    let Some(attribute) = take(&mut module.attrs, "view") else {
+        return Ok(None);
+    };
+    let mut place = None;
+    attribute.parse_nested_meta(|meta| {
+        if meta.path.is_ident("pane") {
+            place = Some(Place::Pane);
+        } else if meta.path.is_ident("status_bar") {
+            place = Some(Place::StatusBar);
+        } else if meta.path.is_ident("title") {
+            // (What a view is called among several: read when there are.)
+            meta.value()?.parse::<LitStr>()?;
+        } else {
+            return Err(meta.error("`pane` or `status_bar`, and a `title`"));
+        }
+        Ok(())
+    })?;
+    place.map(Some).ok_or_else(|| {
+        error(
+            attribute.span(),
+            "where it is shown: `pane` or `status_bar`",
+        )
+    })
+}
+
+/// The view's component: the one type of the module that is a
+/// `Component` (`impl Component for ..`).
+fn component_of(items: &[Item], span: Span) -> syn::Result<syn::Ident> {
+    let mut found = (items.iter()).filter_map(|item| match item {
+        Item::Impl(implemented) => {
+            let (path, _) = implemented.trait_.as_ref()?;
+            if path.segments.last()?.ident != "Component" {
+                return None;
+            }
+            match &*implemented.self_ty {
+                Type::Path(of) => of.path.get_ident().cloned(),
+                _ => None,
+            }
+        }
+        _ => None,
+    });
+    let component = found.next().ok_or_else(|| {
+        error(
+            span,
+            "a component: a type of the module's that is `impl Component for ..`",
+        )
+    })?;
+    if let Some(other) = found.next() {
+        return Err(error(other.span(), "one component for a view"));
+    }
+    Ok(component)
 }
 
 fn pane_of(module: ItemMod) -> syn::Result<Pane> {
@@ -444,7 +497,30 @@ fn pane_of(module: ItemMod) -> syn::Result<Pane> {
     let mut lines = Vec::new();
     let mut functions = Vec::new();
     let mut asked = Vec::new();
-    let mut mounts = false;
+    let component = component_of(&items, span)?;
+    // The props the component takes of those a pane gives: its state, and
+    // the way to have the workspace keep another.
+    let fields: Vec<String> = (items.iter())
+        .find_map(|item| match item {
+            Item::Struct(declared) if declared.ident == component => Some(
+                (declared.fields.iter())
+                    .filter_map(|field| Some(field.ident.as_ref()?.to_string()))
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let takes = |prop: &str| fields.iter().any(|field| field == prop);
+    let state_prop = takes("state").then(|| {
+        quote! {
+            state: ::horizon_ui::Accessor::from(move || state.get().unwrap_or_default()),
+        }
+    });
+    let on_state_prop = takes("on_state").then(|| {
+        quote! {
+            on_state: ::horizon_ui::Callback::new(move |now| set_state.set(Some(now))),
+        }
+    });
 
     for item in items {
         match item {
@@ -457,18 +533,13 @@ fn pane_of(module: ItemMod) -> syn::Result<Pane> {
                     ));
                 }
                 let named = function.sig.ident.to_string();
-                if named == "state" {
+                if named == "state" || named == "mount" {
                     return Err(error(
                         function.sig.ident.span(),
-                        "no `fn state`: `mount` is given the state as a signal",
+                        "a view is its component: it is given the state as a prop",
                     ));
                 }
                 let created = take(&mut function.attrs, "create");
-                if named == "mount" {
-                    mounts = true;
-                    kept.push(Item::Fn(function));
-                    continue;
-                }
                 // (Only what is exported crosses: a function of the
                 // module's own takes whatever it likes.)
                 let Some(attribute) = created else {
@@ -511,9 +582,6 @@ fn pane_of(module: ItemMod) -> syn::Result<Pane> {
             other => kept.push(other),
         }
     }
-    if !mounts {
-        return Err(error(span, "`fn mount`"));
-    }
     // (The record is the bindings' own: what is derived for `State` is
     // derived for that.)
     let mut derives = Vec::<syn::Path>::new();
@@ -530,9 +598,17 @@ fn pane_of(module: ItemMod) -> syn::Result<Pane> {
     let wave = match &record {
         Some(record) => {
             lines.push("        mount: func(state: option<pane-state>) -> u64;".to_string());
+            // (The component given the state, as the workspace keeps it,
+            // and told to keep another.)
             functions.push(quote! {
                 fn mount(state: Option<State>) -> u64 {
-                    ::horizon_ui::guest::mount_pane(state, self::mount)
+                    #[allow(unused_variables)]
+                    ::horizon_ui::guest::mount_pane(state, |state, set_state| {
+                        ::horizon_ui::Component::view(#component {
+                            #state_prop
+                            #on_state_prop
+                        })
+                    })
                 }
             });
             // (Its WAVE text, as the host keeps it.)
@@ -550,7 +626,16 @@ fn pane_of(module: ItemMod) -> syn::Result<Pane> {
                     ::horizon_ui::guest::Wave::wave(&self.#name, into);
                 });
             }
+            // (What a pane with none kept is mounted on: each field's own
+            // default.)
+            let names = (record.fields.iter()).filter_map(|field| field.ident.as_ref());
             Some(quote! {
+                impl ::core::default::Default for State {
+                    fn default() -> Self {
+                        Self { #(#names: ::core::default::Default::default()),* }
+                    }
+                }
+
                 impl ::horizon_ui::guest::Wave for State {
                     fn wave(&self, into: &mut String) {
                         into.push('{');
@@ -564,7 +649,9 @@ fn pane_of(module: ItemMod) -> syn::Result<Pane> {
             lines.push("        mount: func() -> u64;".to_string());
             functions.push(quote! {
                 fn mount() -> u64 {
-                    ::horizon_ui::guest::mount_stateless(self::mount)
+                    ::horizon_ui::guest::mount_stateless(|| {
+                        ::horizon_ui::Component::view(#component {})
+                    })
                 }
             });
             None
@@ -641,24 +728,35 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
     let mut pane = None::<Pane>;
     let mut commands = Commands::default();
     let mut opener = None::<Opener>;
-    let mut status_bar = None::<syn::Ident>;
+    let mut status_bar = None::<(syn::Ident, syn::Ident)>;
     let mut calls = Calls::default();
     for item in items {
         match item {
-            Item::Mod(inner) if inner.ident == "pane" => {
-                if pane.is_some() {
-                    return Err(error(inner.ident.span(), "one `mod pane`"));
+            Item::Mod(mut inner) => match view_of(&mut inner)? {
+                Some(Place::Pane) => {
+                    if pane.is_some() {
+                        return Err(error(inner.ident.span(), "one view of a pane, for now"));
+                    }
+                    pane = Some(pane_of(inner)?);
                 }
-                pane = Some(pane_of(inner)?);
-            }
+                Some(Place::StatusBar) => {
+                    if status_bar.is_some() {
+                        return Err(error(inner.ident.span(), "one view of the status bar"));
+                    }
+                    let items = (inner.content.as_ref()).map_or(&[][..], |(_, items)| items);
+                    let component = component_of(items, inner.ident.span())?;
+                    status_bar = Some((inner.ident.clone(), component));
+                    kept.push(Item::Mod(inner));
+                }
+                None => kept.push(Item::Mod(inner)),
+            },
             Item::Fn(mut function) => {
-                let of_the_pane = function.sig.ident == "mount"
-                    || function.sig.ident == "state"
-                    || (function.attrs.iter()).any(|attribute| attribute.path().is_ident("create"));
-                if of_the_pane {
+                let of_a_view =
+                    (function.attrs.iter()).any(|attribute| attribute.path().is_ident("create"));
+                if of_a_view {
                     return Err(error(
                         function.sig.ident.span(),
-                        "in `mod pane`: it is the view's a pane shows",
+                        "in the `#[view(pane)]` module whose state it makes",
                     ));
                 }
                 if let Some(found) = opener_of(&mut function)? {
@@ -666,11 +764,6 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
                         return Err(error(function.sig.ident.span(), "one `#[open(..)]`"));
                     }
                     opener = Some(found);
-                } else if let Some(found) = status_bar_of(&mut function)? {
-                    if status_bar.is_some() {
-                        return Err(error(function.sig.ident.span(), "one `#[status_bar]`"));
-                    }
-                    status_bar = Some(found);
                 } else if calls.take(&mut function)? {
                 } else {
                     commands.take(&mut function)?;
@@ -688,8 +781,8 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
     {
         return Err(error(
             module.ident.span(),
-            "a `mod pane`, a function marked `#[command(..)]`, `#[open(..)]` or \
-             `#[status_bar]`, or `provides = [..]`",
+            "a module marked `#[view(..)]`, a function marked `#[command(..)]` or \
+             `#[open(..)]`, or `provides = [..]`",
         ));
     }
 
@@ -809,11 +902,13 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
             }
         }
     });
-    let status_bar_export = status_bar.as_ref().map(|function| {
+    let status_bar_export = status_bar.as_ref().map(|(module, component)| {
         quote! {
             impl exports::horizon::ui::status_bar::Guest for HorizonPlugin {
                 fn mount() -> u64 {
-                    #function()
+                    ::horizon_ui::guest::mount_stateless(|| {
+                        ::horizon_ui::Component::view(#module::#component {})
+                    })
                 }
             }
         }

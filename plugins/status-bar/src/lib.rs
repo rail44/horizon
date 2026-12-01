@@ -39,9 +39,16 @@ mod styles {
 
 #[horizon_ui::plugin(name = "status-bar", title = "Status Bar", uses = ["keys"])]
 mod status_bar {
-    #[status_bar]
-    pub fn view() -> u64 {
-        horizon_ui::guest::mount(|| Some(crate::bar())).unwrap_or_default()
+    /// The bar at the bottom of the window.
+    #[view(status_bar)]
+    pub mod bar {
+        pub struct Bar;
+
+        impl horizon_ui::Component for Bar {
+            fn view(self) -> horizon_ui::El {
+                crate::bar()
+            }
+        }
     }
 }
 

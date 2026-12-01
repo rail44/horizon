@@ -13,9 +13,15 @@
 
 #[horizon_ui::plugin(name = "components", title = "Components")]
 mod gallery {
-    pub mod pane {
-        pub fn mount() -> horizon_ui::El {
-            horizon_components::gallery()
+    /// Every component, in each of its states.
+    #[view(pane)]
+    pub mod gallery {
+        pub struct Gallery;
+
+        impl horizon_ui::Component for Gallery {
+            fn view(self) -> horizon_ui::El {
+                horizon_components::gallery()
+            }
         }
     }
 }

@@ -56,9 +56,11 @@ mod fixture {
         crate::views::show_words_over(&words.repeat(times as usize));
     }
 
-    pub mod pane {
+    /// One of the fixture's views, by its name.
+    #[view(pane)]
+    pub mod named {
         use horizon_ui::commands::Command;
-        use horizon_ui::{Accessor, Setter};
+        use horizon_ui::{Accessor, Component, El};
 
         /// What a pane keeps: which of the views it shows.
         #[derive(Clone)]
@@ -66,14 +68,22 @@ mod fixture {
             pub view: String,
         }
 
-        pub fn mount(state: Accessor<Option<State>>, _: Setter<Option<State>>) -> horizon_ui::El {
-            let view = state.with_untracked(|state| state.as_ref().map(|state| state.view.clone()));
-            crate::views::view(&view.unwrap_or_default())
-                .unwrap_or_else(|| horizon_ui::el("div"))
-                .commands(vec![
-                    Command::new("show-over", "Show Over", crate::views::show_over)
-                        .description("Put a view over the workspace."),
-                ])
+        pub struct Named {
+            pub state: Accessor<State>,
+        }
+
+        impl Component for Named {
+            fn view(self) -> El {
+                // (Its view does not change what it shows.)
+                let Named { state } = self;
+                let view = state.with_untracked(|state| state.view.clone());
+                crate::views::view(&view)
+                    .unwrap_or_else(|| horizon_ui::el("div"))
+                    .commands(vec![
+                        Command::new("show-over", "Show Over", crate::views::show_over)
+                            .description("Put a view over the workspace."),
+                    ])
+            }
         }
 
         #[create]
