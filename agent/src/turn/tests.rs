@@ -93,6 +93,7 @@ async fn a_turn_answers_the_recorded_conversation_with_the_recorded_prompt_and_r
     let store = Store {
         id: "s".into(),
         record: record.clone(),
+        place: Arc::new(crate::tools::place::Place::for_test(dir.path())),
     };
     let (events, mut heard) = tokio::sync::mpsc::unbounded_channel();
     let cancel = CancellationToken::new();

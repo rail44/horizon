@@ -4,6 +4,8 @@
 
 mod rpc;
 mod system_prompt;
+mod tool_calls;
+mod turns;
 mod updates;
 
 use std::collections::{HashMap, VecDeque};
@@ -12,19 +14,17 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use agent_client_protocol_schema::v2;
 use agent_client_protocol_schema::{ProtocolVersion, v2::AGENT_METHOD_NAMES as METHODS};
-use oi_kit_agent::operation::Emitter;
-use oi_kit_provider_types::conversation::message::Message;
+use oi_kit_provider_types::conversation::message::MessageContent;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::provider::Model;
 use crate::record::{self, Entry, Record, Section};
-use crate::turn::{self, Store, first_sections};
+use crate::tools::place::Places;
+use crate::turn::{Store, first_sections};
 use rpc::{Incoming, Out, RpcError};
-use updates::Stop;
 
 /// Serves the client that writes `input` and reads `output` until it closes
 /// `input`. Sessions are recorded in `sessions`; their turns run on
@@ -34,6 +34,7 @@ pub async fn serve(
     mut output: impl AsyncWrite + Unpin + Send + 'static,
     sessions: PathBuf,
     model: Result<crate::provider::Model, String>,
+    places: Places,
 ) -> anyhow::Result<()> {
     let (out, mut outgoing) = Out::new();
     let writer = tokio::spawn(async move {
@@ -48,6 +49,7 @@ pub async fn serve(
     let agent = Arc::new(Agent {
         dir: sessions,
         model,
+        places,
         out,
         sessions: Mutex::default(),
     });
@@ -59,6 +61,7 @@ pub async fn serve(
                 agent.out.respond(id, answer);
             }
             Some(Incoming::Notification { method, params }) => agent.notified(&method, params),
+            Some(Incoming::Response { id, result }) => agent.out.answered(&id, result),
             None => {}
         }
     }
@@ -71,6 +74,7 @@ pub async fn serve(
 struct Agent {
     dir: PathBuf,
     model: Result<Model, String>,
+    places: Places,
     out: Out,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
 }
@@ -86,10 +90,18 @@ struct Session {
 struct Turns {
     /// Whether a task is running turns.
     running: bool,
-    /// Inputs that came during a turn, each with the id its message gets.
-    waiting: VecDeque<(String, String)>,
+    /// Work that came during a turn.
+    waiting: VecDeque<Work>,
     /// What stops the turn that is running.
     cancel: Option<CancellationToken>,
+}
+
+/// What a session's turns do next.
+enum Work {
+    /// An input, with the id its message gets.
+    Input { message_id: String, text: String },
+    /// Put the calls that wait for a person, after a resume, to the client.
+    Settle,
 }
 
 impl Agent {
@@ -145,13 +157,14 @@ impl Agent {
     ) -> Result<v2::NewSessionResponse, RpcError> {
         let id = uuid::Uuid::new_v4().to_string();
         let record = Record::create(&self.dir, &id, &request.cwd.0).map_err(internal)?;
+        let cwd = request.cwd.0.clone();
         let mut sections = first_sections(&request.cwd.0);
         sections.extend(instructions.map(|text| Section {
             name: "instructions".to_string(),
             text: Some(text),
         }));
         (record.append([Entry::Prompt { sections }])).map_err(internal)?;
-        self.hold(&id, record);
+        self.hold(&id, record, &cwd);
         Ok(v2::NewSessionResponse::new(v2::SessionId::new(id)))
     }
 
@@ -163,7 +176,7 @@ impl Agent {
     }
 
     fn resume(
-        &self,
+        self: &Arc<Self>,
         request: v2::ResumeSessionRequest,
     ) -> Result<v2::ResumeSessionResponse, RpcError> {
         let id = request.session_id.0.to_string();
@@ -174,17 +187,28 @@ impl Agent {
                 if !record.exists() {
                     return Err(RpcError::invalid_params(format!("no session {id}")));
                 }
-                record.header().map_err(internal)?;
-                self.hold(&id, record)
+                let header = record.header().map_err(internal)?;
+                self.hold(&id, record, &header.cwd)
             }
         };
         let loaded = session.store.load().map_err(internal)?;
-        for update in updates::replay(&loaded.folded.conversation) {
+        let root = session.store.place.root().to_path_buf();
+        for update in updates::replay(&loaded.folded.conversation, &root) {
             self.update(&id, update);
         }
-        if !session.busy() {
-            self.update(&id, updates::idle(None));
+        // Calls that waited for a person when the session stopped are put to
+        // the client again.
+        if session.busy() {
+            return Ok(v2::ResumeSessionResponse::new());
         }
+        let waits = (loaded.folded.conversation.iter()).any(|message| {
+            (message.content.iter())
+                .any(|content| matches!(content, MessageContent::ActionRequired(_)))
+        });
+        if waits && self.start(&id, &session, Work::Settle) {
+            return Ok(v2::ResumeSessionResponse::new());
+        }
+        self.update(&id, updates::idle(None));
         Ok(v2::ResumeSessionResponse::new())
     }
 
@@ -202,14 +226,11 @@ impl Agent {
             })
             .collect();
         let message_id = format!("msg_{}", uuid::Uuid::new_v4().simple());
-        let start = {
-            let mut turns = session.turns();
-            turns.waiting.push_back((message_id.clone(), text));
-            !std::mem::replace(&mut turns.running, true)
+        let work = Work::Input {
+            message_id: message_id.clone(),
+            text,
         };
-        if start {
-            tokio::spawn(self.clone().drive(id, session));
-        }
+        self.start(&id, &session, work);
         Ok(v2::PromptResponse::new(v2::MessageId::new(message_id)))
     }
 
@@ -222,104 +243,34 @@ impl Agent {
         v2::CloseSessionResponse::new()
     }
 
-    /// Runs `session`'s waiting inputs, one turn each, until none waits.
-    async fn drive(self: Arc<Self>, id: String, session: Arc<Session>) {
-        loop {
-            let next = {
-                let mut turns = session.turns();
-                match turns.waiting.pop_front() {
-                    Some(input) => {
-                        let cancel = CancellationToken::new();
-                        turns.cancel = Some(cancel.clone());
-                        Some((input, cancel))
-                    }
-                    None => {
-                        turns.running = false;
-                        turns.cancel = None;
-                        None
-                    }
-                }
-            };
-            let Some(((message_id, text), cancel)) = next else {
-                return;
-            };
-            let stop = self.turn(&id, &session, message_id, text, cancel).await;
-            if let Stop::Failed(why) = &stop {
-                self.update(&id, updates::failure(why));
-            }
-            self.update(&id, updates::idle(Some(&stop)));
+    /// Queues `work` for `session`; whether this started the task that
+    /// runs it (none was running).
+    fn start(self: &Arc<Self>, id: &str, session: &Arc<Session>, work: Work) -> bool {
+        let start = {
+            let mut turns = session.turns();
+            turns.waiting.push_back(work);
+            !std::mem::replace(&mut turns.running, true)
+        };
+        if start {
+            tokio::spawn(self.clone().drive(id.to_string(), session.clone()));
         }
+        start
     }
 
-    async fn turn(
-        &self,
-        id: &str,
-        session: &Session,
-        message_id: String,
-        text: String,
-        cancel: CancellationToken,
-    ) -> Stop {
-        let input = Message::user().with_text(text).with_id(message_id.clone());
-        if let Err(error) = (session.store.record).append([Entry::Message {
-            message: input.clone(),
-        }]) {
-            return Stop::Failed(error.to_string());
-        }
-        if let Some(update) = updates::whole(&input) {
-            self.update(id, update);
-        }
-        self.update(id, updates::running());
-        let model = match &self.model {
-            Ok(model) => model,
-            Err(why) => return Stop::Failed(why.clone()),
+    /// Holds session `id`, working in `cwd`, its tools knowing the versions
+    /// of the files its record says it read and wrote.
+    fn hold(&self, id: &str, record: Record, cwd: &std::path::Path) -> Arc<Session> {
+        let place = Arc::new(self.places.place(id, cwd));
+        let store = Store {
+            id: id.to_string(),
+            record,
+            place: place.clone(),
         };
-        let (events, mut heard) = mpsc::unbounded_channel();
-        let out = self.out.clone();
-        let session_id = id.to_string();
-        let forward = tokio::spawn(async move {
-            while let Some(event) = heard.recv().await {
-                if let oi_kit_agent::events::AgentEvent::Message(message) = event {
-                    for update in updates::pieces(&message) {
-                        send_update(&out, &session_id, update);
-                    }
-                }
-            }
-        });
-        let emit = Emitter::new(events, cancel.clone());
-        let ran = turn::run(&session.store, model, cancel.clone(), &emit).await;
-        drop(emit);
-        let _ = forward.await;
-        if cancel.is_cancelled() {
-            return Stop::Cancelled;
+        if let Ok(loaded) = store.load() {
+            restore_versions(&place, &loaded.folded.conversation);
         }
-        let loaded = match ran {
-            Ok(loaded) => loaded,
-            Err(error) => return Stop::Failed(error.to_string()),
-        };
-        let messages = loaded.folded.conversation.messages();
-        let after = (messages.iter())
-            .rposition(|message| message.id.as_deref() == Some(message_id.as_str()))
-            .map_or(messages.len(), |at| at + 1);
-        let mut failed = None;
-        for message in &messages[after..] {
-            if message.error_kind().is_some() {
-                failed = Some(message.error().map_or_else(
-                    || "the model's request failed".to_string(),
-                    |error| error.message.clone(),
-                ));
-            } else if let Some(update) = updates::whole(message) {
-                self.update(id, update);
-            }
-        }
-        failed.map_or(Stop::EndTurn, Stop::Failed)
-    }
-
-    fn hold(&self, id: &str, record: Record) -> Arc<Session> {
         let session = Arc::new(Session {
-            store: Arc::new(Store {
-                id: id.to_string(),
-                record,
-            }),
+            store: Arc::new(store),
             turns: Mutex::default(),
         });
         (self.sessions.lock().unwrap_or_else(PoisonError::into_inner))
@@ -362,6 +313,32 @@ impl Session {
             cancel.cancel();
         }
     }
+}
+
+/// The versions of the files the conversation's calls read and wrote.
+fn restore_versions(
+    place: &crate::tools::place::Place,
+    conversation: &oi_kit_provider_types::conversation::Conversation,
+) {
+    let contents = || conversation.iter().flat_map(|message| &message.content);
+    let names: HashMap<&str, &str> = contents()
+        .filter_map(|content| match content {
+            MessageContent::ToolRequest(request) => (request.tool_call.as_ref().ok())
+                .map(|call| (request.id.as_str(), call.name.as_ref())),
+            _ => None,
+        })
+        .collect();
+    let answered = contents().filter_map(|content| {
+        let response = content.as_tool_response()?;
+        let output = response
+            .tool_result
+            .as_ref()
+            .ok()?
+            .structured_content
+            .as_ref()?;
+        Some((*names.get(response.id.as_str())?, output))
+    });
+    crate::tools::fs::restore_versions(place, answered);
 }
 
 fn send_update(out: &Out, id: &str, update: v2::SessionUpdate) {

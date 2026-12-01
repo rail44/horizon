@@ -1,0 +1,385 @@
+//! `bash`: a shell command in the session's working directory, contained by
+//! the sandbox runtime unless it asks (and was approved) to run on the host
+//! or no runtime can contain it, in the foreground with a timeout, its
+//! output capped. Cancelling the call ends the command's process group.
+
+use std::path::{Path, PathBuf};
+use std::process::{ExitStatus, Stdio};
+use std::time::Duration;
+
+use horizon_sandbox::runtime::Containment;
+use tokio::io::AsyncReadExt;
+use tokio::process::Command;
+use tokio_util::sync::CancellationToken;
+
+use super::input::Bash;
+use super::output::{BashOutput, BashTermination, Response};
+use super::place::Place;
+
+/// The most characters of output a call shows.
+const OUTPUT_CAP_CHARS: usize = 30_000;
+/// How a capped output divides between its head and its tail.
+const HEAD_SHARE: (usize, usize) = (1, 3);
+#[cfg(unix)]
+const NICE_LEVEL: i32 = 10;
+
+/// Variables a parent Git process may export that would send the command
+/// to another repository than the workspace's.
+const GIT_ROUTING: &[&str] = &[
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_CONFIG",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_DIR",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_INTERNAL_SUPER_PREFIX",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
+    "GIT_WORK_TREE",
+];
+
+/// Whether a call with `input` runs in the sandbox.
+pub(crate) fn contained(place: &Place, input: &Bash) -> bool {
+    !input.outside_sandbox && place.sandbox().probe().is_ok()
+}
+
+/// What one contained call may do: write the workspace (its `.git` pointer
+/// file, hooks and config excepted) and the project's granted trees, reach
+/// the granted hosts and the call's own, and keep files in the session's
+/// temporary directory.
+pub(crate) fn containment(place: &Place, input: &Bash) -> Containment {
+    let root = place.root();
+    let mut containment = Containment {
+        writable: vec![root.to_path_buf()],
+        ..Containment::default()
+    };
+    let dot_git = root.join(".git");
+    if dot_git.is_file() {
+        containment.read_only.push(dot_git);
+    } else {
+        for part in ["hooks", "config"] {
+            let path = dot_git.join(part);
+            if path.exists() {
+                containment.read_only.push(path);
+            }
+        }
+    }
+    containment
+        .writable
+        .extend(place.grants().trees.iter().cloned());
+    containment.domains = place.grants().domains.clone();
+    for domain in &input.domains {
+        if !containment.domains.contains(domain) {
+            containment.domains.push(domain.clone());
+        }
+    }
+    containment.temp_dir = place.temp_dir();
+    containment
+}
+
+pub(crate) async fn run(place: &Place, input: &Bash, cancel: &CancellationToken) -> Response {
+    let script = format!("{{ {}\n}} 2>&1\n", input.command);
+    let sandboxed = contained(place, input);
+    let (mut command, _keep_alive) = if sandboxed {
+        let scratch = std::env::temp_dir().join("horizon-sandbox");
+        let prepared = std::fs::create_dir_all(&scratch)
+            .map_err(|cause| cause.to_string())
+            .and_then(|()| {
+                (place.sandbox())
+                    .contain(&script, &containment(place, input), &scratch)
+                    .map_err(|cause| cause.to_string())
+            });
+        match prepared {
+            Ok(contained) => (Command::from(contained.command), contained.keep_alive),
+            Err(cause) => {
+                return infrastructure(&format!(
+                    "the sandbox could not prepare this call: {cause}"
+                ));
+            }
+        }
+    } else {
+        let mut command = Command::new("bash");
+        command.arg("-c").arg(&script);
+        (command, Vec::new())
+    };
+    prepare(&mut command, place.root(), sandboxed);
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(cause) if sandboxed => {
+            return infrastructure(&format!("the sandbox did not start: {cause}"));
+        }
+        Err(cause) => return failed(&format!("failed to start bash: {cause}"), None, false),
+    };
+    let group = child.id();
+    let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        return failed("failed to start bash: no output pipes", None, sandboxed);
+    };
+    let read_out = tokio::spawn(async move {
+        let mut bytes = Vec::new();
+        let _ = stdout.read_to_end(&mut bytes).await;
+        bytes
+    });
+    let read_err = tokio::spawn(async move {
+        let mut bytes = Vec::new();
+        let _ = stderr.read_to_end(&mut bytes).await;
+        bytes
+    });
+    let timeout = Duration::from_secs(input.timeout_secs());
+    let ended = tokio::select! {
+        status = child.wait() => Ended::Status(status),
+        () = tokio::time::sleep(timeout) => Ended::TimedOut,
+        () = cancel.cancelled() => Ended::Cancelled,
+    };
+    if !matches!(ended, Ended::Status(_)) {
+        kill_group(group);
+        let _ = child.wait().await;
+    }
+    let raw_out = read_out.await.unwrap_or_default();
+    let raw_err = read_err.await.unwrap_or_default();
+    let mut shown = String::from_utf8_lossy(&raw_out).into_owned();
+    let runtime_lines = String::from_utf8_lossy(&raw_err);
+    let refused_hosts = match sandboxed {
+        true => place.sandbox().refused_hosts(&runtime_lines),
+        false => Vec::new(),
+    };
+    fold_lines(&runtime_lines, &mut shown);
+    let mut response = match ended {
+        Ended::Status(Ok(status)) => exited(status, &shown, place, sandboxed),
+        Ended::Status(Err(cause)) => failed(
+            &format!("failed to wait for bash: {cause}"),
+            Some((&shown, place)),
+            sandboxed,
+        ),
+        Ended::TimedOut => ended_by(
+            BashTermination::TimedOut {
+                timeout_secs: timeout.as_secs(),
+            },
+            &format!(
+                "bash command timed out after {}s and was killed",
+                timeout.as_secs()
+            ),
+            &shown,
+            place,
+            sandboxed,
+        ),
+        Ended::Cancelled => ended_by(
+            BashTermination::Terminated,
+            "bash command was cancelled",
+            &shown,
+            place,
+            sandboxed,
+        ),
+    };
+    if !refused_hosts.is_empty() {
+        response = with_refused_hosts(response, refused_hosts);
+    }
+    response
+}
+
+enum Ended {
+    Status(std::io::Result<ExitStatus>),
+    TimedOut,
+    Cancelled,
+}
+
+fn prepare(command: &mut Command, cwd: &Path, sandboxed: bool) {
+    command
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    command.process_group(0);
+    oi_kit_agent::subprocess::configure_subprocess(command);
+    for key in GIT_ROUTING {
+        command.env_remove(key);
+    }
+    // Read-only Git commands such as `status` would otherwise refresh the
+    // index on the side.
+    command.env("GIT_OPTIONAL_LOCKS", "0");
+    if sandboxed {
+        // Housekeeping Git would start in the background writes where the
+        // sandbox does not let it.
+        for (index, (key, value)) in [("gc.auto", "0"), ("maintenance.auto", "false")]
+            .into_iter()
+            .enumerate()
+        {
+            command
+                .env(format!("GIT_CONFIG_KEY_{index}"), key)
+                .env(format!("GIT_CONFIG_VALUE_{index}"), value);
+        }
+        command.env("GIT_CONFIG_COUNT", "2");
+    }
+    #[cfg(unix)]
+    // SAFETY: `setpriority` is a plain syscall, safe between fork and exec;
+    // a host that refuses it leaves the command at its own priority.
+    unsafe {
+        command.pre_exec(|| {
+            let _ = libc::setpriority(libc::PRIO_PROCESS, 0, NICE_LEVEL);
+            Ok(())
+        });
+    }
+}
+
+fn kill_group(group: Option<u32>) {
+    #[cfg(unix)]
+    if let Some(group) = group.and_then(|group| i32::try_from(group).ok()) {
+        // SAFETY: a signal to the process group the command leads.
+        unsafe {
+            libc::killpg(group, libc::SIGKILL);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = group;
+}
+
+/// The runtime's own lines (the command's are on stdout) after the
+/// command's output.
+fn fold_lines(runtime_lines: &str, shown: &mut String) {
+    let lines: Vec<&str> = (runtime_lines.lines())
+        .filter(|line| !line.trim().is_empty())
+        .map(str::trim_end)
+        .collect();
+    if lines.is_empty() {
+        return;
+    }
+    if !shown.is_empty() && !shown.ends_with('\n') {
+        shown.push('\n');
+    }
+    shown.push_str(&lines.join("\n"));
+}
+
+/// `full` capped at [`OUTPUT_CAP_CHARS`], its head and tail kept; written
+/// whole to the session's temporary directory when it was capped.
+fn capped(full: &str, place: &Place) -> (String, bool, Option<String>) {
+    let chars: Vec<char> = full.chars().collect();
+    if chars.len() <= OUTPUT_CAP_CHARS {
+        return (full.to_string(), false, None);
+    }
+    let spilled = (place.temp_dir())
+        .map(|dir| dir.join(format!("horizon-bash-{}.log", uuid::Uuid::new_v4())))
+        .filter(|path| std::fs::write(path, full).is_ok());
+    let head_len = OUTPUT_CAP_CHARS * HEAD_SHARE.0 / HEAD_SHARE.1;
+    let tail_len = OUTPUT_CAP_CHARS - head_len;
+    let omitted = chars.len() - head_len - tail_len;
+    let head: String = chars[..head_len].iter().collect();
+    let tail: String = chars[chars.len() - tail_len..].iter().collect();
+    let location = match &spilled {
+        Some(path) => format!(
+            "full output at {} — re-filter with `fs_read` or `fs_grep` instead of re-running",
+            path.display()
+        ),
+        None => "the full output could not be saved".to_string(),
+    };
+    (
+        format!("{head}\n\n[... {omitted} chars omitted — {location} ...]\n\n{tail}"),
+        true,
+        spilled.map(|path: PathBuf| path.display().to_string()),
+    )
+}
+
+fn exited(status: ExitStatus, shown: &str, place: &Place, sandboxed: bool) -> Response {
+    match status.code() {
+        Some(exit_code) => {
+            let (output, truncated, output_file) = capped(shown, place);
+            Response::succeeded(BashOutput {
+                termination: BashTermination::Exited { exit_code },
+                message: None,
+                output,
+                truncated,
+                output_file,
+                sandboxed,
+                refused_hosts: Vec::new(),
+            })
+        }
+        None => ended_by(
+            BashTermination::Terminated,
+            &format!("bash command was terminated{}", signal_suffix(status)),
+            shown,
+            place,
+            sandboxed,
+        ),
+    }
+}
+
+fn ended_by(
+    termination: BashTermination,
+    message: &str,
+    shown: &str,
+    place: &Place,
+    sandboxed: bool,
+) -> Response {
+    let (output, truncated, output_file) = capped(shown, place);
+    Response::failed(BashOutput {
+        termination,
+        message: Some(message.to_string()),
+        output,
+        truncated,
+        output_file,
+        sandboxed,
+        refused_hosts: Vec::new(),
+    })
+}
+
+fn failed(message: &str, partial: Option<(&str, &Place)>, sandboxed: bool) -> Response {
+    let (output, truncated, output_file) = match partial {
+        Some((shown, place)) => capped(shown, place),
+        None => (String::new(), false, None),
+    };
+    Response::failed(BashOutput {
+        termination: BashTermination::Failed,
+        message: Some(message.to_string()),
+        output,
+        truncated,
+        output_file,
+        sandboxed,
+        refused_hosts: Vec::new(),
+    })
+}
+
+fn infrastructure(reason: &str) -> Response {
+    let reason = format!(
+        "{reason}. The command did not run. Do not retry it unchanged; the file tools remain \
+         available."
+    );
+    Response::failed(BashOutput {
+        termination: BashTermination::InfrastructureFailed {
+            reason: reason.clone(),
+        },
+        message: Some(reason),
+        output: String::new(),
+        truncated: false,
+        output_file: None,
+        sandboxed: true,
+        refused_hosts: Vec::new(),
+    })
+}
+
+fn with_refused_hosts(response: Response, hosts: Vec<String>) -> Response {
+    response.map_body(|body| {
+        if let Some(map) = body.as_object_mut() {
+            map.insert("refused_hosts".into(), serde_json::json!(hosts));
+        }
+    })
+}
+
+#[cfg(unix)]
+fn signal_suffix(status: ExitStatus) -> String {
+    use std::os::unix::process::ExitStatusExt;
+    status
+        .signal()
+        .map(|signal| format!(" by signal {signal}"))
+        .unwrap_or_default()
+}
+
+#[cfg(not(unix))]
+fn signal_suffix(_status: ExitStatus) -> String {
+    String::new()
+}

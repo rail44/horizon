@@ -153,7 +153,7 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 
 - **ツール**: `fs_read`・`fs_glob`・`fs_grep`・`fs_write`・`fs_edit`・`bash`。名前と入力・出力の形は今までのまま(`horizon-session-model` の `agent_view/turns` が名前と欄で表示を変える)。中身は git の履歴(6fa6600d の `crates/horizon-agent/src/tools`)から移す。
 - **届く先と判定**: ツールは呼び出しが届く先を事実として返す(読む・書くパス、作業場所の中か外か、`.git` の中か、sandbox の外か、届く host)。判定はその事実だけを見て決める `ToolApproval` で、判定の規則を替えてもツールは変わらない。規則は封じ込めの tier: 作業場所の中を読む・書くのはそのまま、外を読むのは聞く、`.git` の中に書くのは聞く、sandbox の中の `bash` はそのまま、sandbox の外で動くものと許していない host に届くものは聞く。共有の主チェックアウトへの書き込みを聞く規則は `worktree_enter` とともに載せる。
-- **承認の答え**: 普通の承認はその一回、host の許可はそのセッションの間、拒否は理由つき。ACP では `session/request_permission` で聞き、答えを待つ間の状態は `RequiresAction`。確認の要求と答えは oi-kit のメッセージとして記録に入り、resume のときに答えの無い確認は聞き直す。
+- **承認の答え**: 承認はその一回で、`bash` が求めた host もその呼び出しの間だけ開く(セッションの間 host を開くのは `web_fetch` を載せるときの話)。拒否の理由は、`plugins/agent` が拒否の後に送る prompt として届く。ACP では `session/request_permission` で聞き、答えを待つ間の状態は `RequiresAction`。確認の要求と答えは oi-kit のメッセージとして記録に入り、resume のときに答えの無い確認は聞き直す。
 - **sandbox**: `horizon-sandbox` の `SandboxRuntime` trait を通して使い、ランタイムは `FenceRuntime`(`[sandbox] fence`)。書ける場所は作業場所と `[grants]` の trees、読み取り専用は `.git` の hooks と config、届く host は `[grants]` の network とセッションで許したもの、一時ディレクトリはセッションごと。
 - **`bash` の実行**: 前景で、時間と出力に上限があり、cancel でプロセスグループごと止める。バックグラウンドのジョブ、sandbox に拒まれた後で聞き直す仕組み(`docs/containment-denial-narrow-grants-design.md`)は後で載せる。
 - oi-kit の `ToolOperation`・`ToolApprovalOperation`・`UnhandledToolCallsOperation` と `subprocess`(`configure_subprocess`・`git_command`)を使う。goose 本体の開発用ツール(`developer`)は goose の crate の内部に依存し、名前と形も違うので使わない。

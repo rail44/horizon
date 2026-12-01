@@ -18,8 +18,15 @@ use oi_kit_provider_types::conversation::message::{Message, MessageContent};
 use oi_kit_provider_types::conversation::token_usage::ProviderUsage;
 use tokio_util::sync::CancellationToken;
 
+use oi_kit_agent::tool::ToolOperation;
+use oi_kit_agent::tool_approval::ToolApprovalOperation;
+use oi_kit_agent::unhandled_tool_calls::UnhandledToolCallsOperation;
+
+use crate::approval::Tiers;
 use crate::provider::Model;
 use crate::record::{Entry, Folded, MessageEdit, Record, Section, fold};
+use crate::tools::place::Place;
+use crate::tools::{BuiltIn, HasPlace};
 
 /// What a pass of the machine does, as the record keeps it.
 pub(crate) enum Effect {
@@ -47,10 +54,18 @@ impl InferenceEffect for Effect {
     }
 }
 
-/// A session as a pass of the machine sees it: its record, folded.
+/// A session as a pass of the machine sees it: its record, folded, and
+/// where its tools work.
 pub(crate) struct Loaded {
     id: String,
     pub(crate) folded: Folded,
+    place: Arc<Place>,
+}
+
+impl HasPlace for Loaded {
+    fn place(&self) -> &Arc<Place> {
+        &self.place
+    }
 }
 
 impl MachineSession for Loaded {
@@ -71,6 +86,7 @@ impl MachineSession for Loaded {
 pub(crate) struct Store {
     pub(crate) id: String,
     pub(crate) record: Record,
+    pub(crate) place: Arc<Place>,
 }
 
 impl Store {
@@ -78,6 +94,7 @@ impl Store {
         Ok(Loaded {
             id: self.id.clone(),
             folded: fold(&self.record.lines()?),
+            place: self.place.clone(),
         })
     }
 }
@@ -245,8 +262,15 @@ pub(crate) async fn run(
 ) -> Result<Loaded> {
     let inference = InferenceRunner::new(model.provider.clone(), model.config.clone())
         .with_request_preparer(Arc::new(RecordedPrompt));
+    // The approval before the tools, so no call it would ask about runs
+    // unasked; the unclaimed calls answered before the model is asked again.
     let steps: Vec<Step<'_, Loaded, Effect>> = vec![
         Step::Operation(Arc::new(ExitOnErrorOperation)),
+        Step::Operation(Arc::new(ToolApprovalOperation::new(Arc::new(Tiers)))),
+        Step::Operation(Arc::new(
+            ToolOperation::new().with_provider(Arc::new(BuiltIn)),
+        )),
+        Step::Operation(Arc::new(UnhandledToolCallsOperation::new())),
         Step::Inference(Arc::new(inference)),
     ];
     StateMachine::new(steps, cancel)

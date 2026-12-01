@@ -1,5 +1,7 @@
 //! A session's messages as ACP's session updates.
 
+use std::path::Path;
+
 use agent_client_protocol_schema::v2;
 use oi_kit_provider_types::conversation::message::{Message, MessageContent};
 use oi_kit_provider_types::conversation::{Conversation, EffectiveRole, effective_role};
@@ -13,10 +15,16 @@ pub(crate) enum Stop {
     Failed(String),
 }
 
-/// What a streamed piece of `message` adds: its text and its reasoning.
-pub(crate) fn pieces(message: &Message) -> Vec<v2::SessionUpdate> {
+/// What a streamed piece of `message` adds: its text and its reasoning,
+/// the calls it asks for, and the answers to calls it carries.
+pub(crate) fn pieces(message: &Message, root: &Path) -> Vec<v2::SessionUpdate> {
+    let calls = (message.content.iter()).filter_map(|content| match content {
+        MessageContent::ToolRequest(request) => Some(super::tool_calls::requested(request, root)),
+        MessageContent::ToolResponse(response) => Some(super::tool_calls::answered(response)),
+        _ => None,
+    });
     if !is_assistant(message) {
-        return Vec::new();
+        return calls.collect();
     }
     let id = message_id(message);
     (message.content.iter())
@@ -35,6 +43,7 @@ pub(crate) fn pieces(message: &Message) -> Vec<v2::SessionUpdate> {
             }
             _ => None,
         })
+        .chain(calls)
         .collect()
 }
 
@@ -54,9 +63,30 @@ pub(crate) fn whole(message: &Message) -> Option<v2::SessionUpdate> {
     })
 }
 
-/// The conversation again, for a client that resumes the session.
-pub(crate) fn replay(conversation: &Conversation) -> Vec<v2::SessionUpdate> {
-    conversation.iter().filter_map(whole).collect()
+/// The conversation again, for a client that resumes the session: each
+/// message whole, and the calls it asked for and answered.
+pub(crate) fn replay(conversation: &Conversation, root: &Path) -> Vec<v2::SessionUpdate> {
+    (conversation.iter())
+        .flat_map(|message| {
+            let calls = (message.content.iter()).filter_map(|content| match content {
+                MessageContent::ToolRequest(request) => {
+                    Some(super::tool_calls::requested(request, root))
+                }
+                MessageContent::ToolResponse(response) => {
+                    Some(super::tool_calls::answered(response))
+                }
+                _ => None,
+            });
+            whole(message).into_iter().chain(calls).collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// The session waits for a person.
+pub(crate) fn requires_action() -> v2::SessionUpdate {
+    v2::SessionUpdate::StateUpdate(v2::StateUpdate::RequiresAction(
+        v2::RequiresActionStateUpdate::new(),
+    ))
 }
 
 pub(crate) fn running() -> v2::SessionUpdate {

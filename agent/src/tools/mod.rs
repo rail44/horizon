@@ -1,0 +1,219 @@
+//! The built-in tools (docs/agent-oikit-runtime-design.md, "ファイルの
+//! ツール・bash・封じ込めの承認"): their definitions and runs as one oi-kit
+//! `ToolProvider`, and what each call reaches ([`Reach`]), which is all the
+//! approval decides from.
+
+mod bash;
+pub(crate) mod fs;
+pub(crate) mod input;
+pub(crate) mod output;
+pub(crate) mod place;
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use oi_kit_agent::operation::Emitter;
+use oi_kit_agent::tool::ToolProvider;
+use rmcp::model::{CallToolRequestParams, CallToolResult, ErrorData, JsonObject, Tool};
+use serde_json::Value;
+
+use input::{Bash, EditFilesArgs, Glob, Grep, Input, ReadFile, WriteFile};
+use place::Place;
+
+/// What a session needs of its tools: where they work.
+pub(crate) trait HasPlace {
+    fn place(&self) -> &Arc<Place>;
+}
+
+/// The built-in tools as one oi-kit tool provider.
+pub(crate) struct BuiltIn;
+
+#[async_trait]
+impl<S: HasPlace + Send + Sync + 'static> ToolProvider<S> for BuiltIn {
+    async fn tools(&self, _session: &S) -> anyhow::Result<Vec<Tool>> {
+        Ok(definitions())
+    }
+
+    async fn call(
+        &self,
+        session: &S,
+        _request_id: &str,
+        call: CallToolRequestParams,
+        emit: &Emitter,
+    ) -> Result<CallToolResult, ErrorData> {
+        let arguments = Value::Object(call.arguments.unwrap_or_default());
+        let input = match Input::parse(&call.name, arguments) {
+            Ok(input) => input,
+            Err(message) => return Ok(output::error(message).into_result()),
+        };
+        Ok(run(session.place(), &input, emit.cancel_token())
+            .await
+            .into_result())
+    }
+}
+
+/// Runs a call the approval let run. A read outside what the session may
+/// read without asking is one the approval asked about: it runs.
+async fn run(
+    place: &Arc<Place>,
+    input: &Input,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> output::Response {
+    let blocking = |place: Arc<Place>, input: Input| match input {
+        Input::ReadFile(input) => fs::read(&place, &input, true),
+        Input::Glob(input) => fs::glob(&place, &input, true),
+        Input::Grep(input) => fs::grep(&place, &input, true),
+        Input::WriteFile(input) => fs::write(&place, &input),
+        Input::EditFiles(input) => fs::edit(&place, &input),
+        Input::Bash(_) => unreachable!("bash runs on its own"),
+    };
+    match input {
+        Input::Bash(input) => bash::run(place, input, cancel).await,
+        other => {
+            let (place, input) = (place.clone(), other.clone());
+            tokio::task::spawn_blocking(move || blocking(place, input))
+                .await
+                .unwrap_or_else(|cause| output::error(format!("the tool failed: {cause}")))
+        }
+    }
+}
+
+/// What one call reaches, as facts: what the approval decides from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Reach {
+    /// A path it reads outside the workspace root, the granted trees and the
+    /// session's temporary directory.
+    pub(crate) reads_outside: Option<String>,
+    /// A path it writes inside the workspace's `.git`.
+    pub(crate) writes_git_metadata: Option<String>,
+    /// That `bash` runs on the host: asked for, or no sandbox can contain it.
+    pub(crate) runs_on_host: bool,
+    /// Hosts `bash` asks to reach beyond the granted ones.
+    pub(crate) hosts: Vec<String>,
+}
+
+/// What a call of `name` with `arguments` reaches; `None` for a call that
+/// is not one of the built-in tools or does not read (it is answered with
+/// an error, reaching nothing).
+pub(crate) fn reach(place: &Place, name: &str, arguments: Value) -> Option<Reach> {
+    let input = Input::parse(name, arguments).ok()?;
+    let mut reach = Reach::default();
+    match &input {
+        Input::ReadFile(ReadFile { path, .. })
+        | Input::Glob(Glob {
+            base_path: path, ..
+        })
+        | Input::Grep(Grep {
+            base_path: path, ..
+        }) => {
+            reach.reads_outside = fs::safety::escapes_root(place, path).then(|| path.clone());
+        }
+        Input::WriteFile(WriteFile { path, .. }) => {
+            reach.writes_git_metadata =
+                fs::safety::is_in_git_metadata(place, path).then(|| path.clone());
+        }
+        Input::EditFiles(edits) => {
+            reach.writes_git_metadata = (edits.edits.iter())
+                .find(|edit| fs::safety::is_in_git_metadata(place, &edit.path))
+                .map(|edit| edit.path.clone());
+        }
+        Input::Bash(input) => {
+            reach.runs_on_host = !bash::contained(place, input);
+            if !reach.runs_on_host {
+                reach.hosts = (input.domains.iter())
+                    .filter(|domain| !place.grants().domains.contains(domain))
+                    .cloned()
+                    .collect();
+            }
+        }
+    }
+    Some(reach)
+}
+
+fn schema<T: schemars::JsonSchema>() -> Arc<JsonObject> {
+    let schema = serde_json::to_value(schemars::schema_for!(T)).unwrap_or_default();
+    Arc::new(match schema {
+        Value::Object(map) => map,
+        _ => JsonObject::new(),
+    })
+}
+
+fn definitions() -> Vec<Tool> {
+    let tool = |name: &'static str, description: String, schema: Arc<JsonObject>| {
+        Tool::new(name, description, schema)
+    };
+    vec![
+        tool(
+            "fs_read",
+            format!(
+                "Read a known text file or a relevant line window, with line numbers; use it \
+                 rather than cat or sed in bash. The path is absolute or relative to the \
+                 workspace root. Use fs_grep to locate specific content before reading a large \
+                 file, and fs_glob when the file path is unknown. Pass offset/limit to continue \
+                 through a file; the result stops at {} content characters and returns \
+                 next_offset. Each line is truncated at {} characters.",
+                fs::read::MAX_CONTENT_CHARS,
+                fs::read::MAX_LINE_LEN
+            ),
+            schema::<ReadFile>(),
+        ),
+        tool(
+            "fs_glob",
+            "Find files under a directory matching a glob pattern (e.g. `**/*.rs`).".to_string(),
+            schema::<Glob>(),
+        ),
+        tool(
+            "fs_grep",
+            format!(
+                "Find where text occurs. Search one file or all files under a directory with \
+                 a regular expression, optionally restricted by glob. Each match comes with \
+                 its line (cut at {} characters); read around it with fs_read, passing offset \
+                 and limit near the reported line.",
+                fs::grep::MAX_LINE_CHARS
+            ),
+            schema::<Grep>(),
+        ),
+        tool(
+            "fs_write",
+            "Create or overwrite a file with the given content, creating parent directories as \
+             needed. Overwriting an existing file requires it to have been read in this \
+             session with no changes on disk since."
+                .to_string(),
+            schema::<WriteFile>(),
+        ),
+        tool(
+            "fs_edit",
+            "Apply one or more string replacements in a single call. Batch related edits -- \
+             several files, or several hunks of one file -- into one list instead of one call \
+             each. Every edit is matched against the file as it was before the call, so no \
+             edit sees another's result, and two edits of one file must not overlap. Each \
+             `old_string` must match exactly once unless `replace_all: true` is set for that \
+             edit, and every file must have been read in this session with no changes on \
+             disk since. Text that differs only in trailing whitespace, typographic quotes or \
+             dashes is still found. If any edit fails, no file is written and every failing \
+             edit is named, so fix them and resend the whole list."
+                .to_string(),
+            schema::<EditFilesArgs>(),
+        ),
+        tool(
+            "bash",
+            "Run a shell command via `bash -c` in a fresh subprocess -- not a persistent \
+             shell. Every call runs in the session's workspace root; a `cd` lasts for that \
+             call only. To read or search files, prefer fs_read, fs_grep and fs_glob to cat, \
+             sed, grep or find. Runs in a sandbox: it writes only the workspace (not its \
+             `.git/hooks` or `.git/config`) and its $TMPDIR, kept for the session, and \
+             reaches only the session's allowed hosts. A blocked write fails with \"Read-only \
+             file system\"; a blocked host fails through the proxy (403) and is listed in \
+             `refused_hosts`. For a host the call needs, pass it in `domains` (approved for \
+             that call only). Only when the sandbox itself is the obstacle, rerun with \
+             `outside_sandbox: true`, which needs approval. A non-zero exit code is a normal \
+             result, not an error. When you need a different slice of a command's output, \
+             read or grep the spilled file instead of re-running the command."
+                .to_string(),
+            schema::<Bash>(),
+        ),
+    ]
+}
+
+#[cfg(test)]
+mod tests;

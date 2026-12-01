@@ -3,18 +3,25 @@
 //! its standard input and output.
 
 mod acp;
+mod approval;
 mod places;
 mod provider;
 mod record;
+mod tools;
 mod turn;
 
 use std::path::PathBuf;
+use std::sync::Arc;
+
+use horizon_sandbox::runtime::FenceRuntime;
+pub use tools::place::Places;
 
 /// What the process is started with, read from its environment and
 /// `config.toml`.
 pub struct Start {
     pub sessions: PathBuf,
     pub model: Result<ModelChoice, String>,
+    pub places: Places,
 }
 
 /// The model sessions run on.
@@ -23,11 +30,27 @@ pub struct ModelChoice(provider::Model);
 impl Start {
     /// `config` and the environment `var` reads.
     pub fn read(config: &horizon_config::RawConfig, var: impl Fn(&str) -> Option<String>) -> Self {
+        let fence = (config.sandbox.fence_path()).unwrap_or_else(|| fence_on_path(&var));
         Self {
             sessions: places::sessions_dir(&var),
             model: provider::default_model(config, &var).map(ModelChoice),
+            places: Places::new(
+                horizon_config::project_grants(config),
+                Arc::new(FenceRuntime::new(fence)),
+                std::env::temp_dir().join("horizon-agent"),
+            ),
         }
     }
+}
+
+/// `fence` as found on `PATH`, or the bare name (which then fails to
+/// start, and the sandbox reads as unavailable).
+fn fence_on_path(var: impl Fn(&str) -> Option<String>) -> PathBuf {
+    (var("PATH").iter())
+        .flat_map(std::env::split_paths)
+        .map(|dir| dir.join("fence"))
+        .find(|candidate| candidate.is_file())
+        .unwrap_or_else(|| PathBuf::from("fence"))
 }
 
 /// Serves the client on the process's standard input and output until it
@@ -38,6 +61,7 @@ pub async fn serve_stdio(start: Start) -> anyhow::Result<()> {
         tokio::io::stdout(),
         start.sessions,
         start.model.map(|ModelChoice(model)| model),
+        start.places,
     )
     .await
 }

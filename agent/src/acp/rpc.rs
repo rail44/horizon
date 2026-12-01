@@ -1,9 +1,13 @@
 //! JSON-RPC 2.0 over the process's standard input and output, one message a
 //! line: what ACP is carried on.
 
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 /// A message the client sent.
 #[derive(Debug, PartialEq)]
@@ -17,13 +21,37 @@ pub(crate) enum Incoming {
         method: String,
         params: Value,
     },
+    /// The answer to a request this agent sent.
+    Response {
+        id: Value,
+        result: Result<Value, RpcError>,
+    },
 }
 
-/// `line` as a request or a notification; `None` for anything else (a
-/// response, which this agent never asks for, or what does not read).
+/// `line` as a request, a notification or a response; `None` for what
+/// does not read.
 pub(crate) fn parse(line: &str) -> Option<Incoming> {
     let mut message: Value = serde_json::from_str(line).ok()?;
-    let method = message.get("method")?.as_str()?.to_string();
+    let Some(method) = message
+        .get("method")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+    else {
+        let id = message.get_mut("id").map(Value::take)?;
+        let result = match message.get_mut("error").map(Value::take) {
+            Some(error) => Err(RpcError {
+                code: error.get("code").and_then(Value::as_i64).unwrap_or(-32603),
+                message: (error.get("message").and_then(Value::as_str))
+                    .unwrap_or_default()
+                    .to_string(),
+            }),
+            None => Ok(message
+                .get_mut("result")
+                .map(Value::take)
+                .unwrap_or(Value::Null)),
+        };
+        return Some(Incoming::Response { id, result });
+    };
     let params = message
         .get_mut("params")
         .map(Value::take)
@@ -67,16 +95,51 @@ impl RpcError {
 /// Where messages to the client go: one writer puts them out in the order
 /// they are sent.
 #[derive(Clone)]
-pub(crate) struct Out(mpsc::UnboundedSender<Value>);
+pub(crate) struct Out {
+    sender: mpsc::UnboundedSender<Value>,
+    /// The requests this agent sent that wait for their answer.
+    waiting: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, RpcError>>>>>,
+    next_id: Arc<AtomicU64>,
+}
 
 impl Out {
     pub(crate) fn new() -> (Self, mpsc::UnboundedReceiver<Value>) {
         let (sender, receiver) = mpsc::unbounded_channel();
-        (Self(sender), receiver)
+        let out = Self {
+            sender,
+            waiting: Arc::default(),
+            next_id: Arc::default(),
+        };
+        (out, receiver)
+    }
+
+    /// Sends a request to the client; its answer, when it comes.
+    pub(crate) fn request(
+        &self,
+        method: &str,
+        params: impl Serialize,
+    ) -> oneshot::Receiver<Result<Value, RpcError>> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let (answer, answered) = oneshot::channel();
+        (self.waiting.lock().unwrap_or_else(PoisonError::into_inner)).insert(id, answer);
+        let params = serde_json::to_value(params).unwrap_or(Value::Null);
+        let _ = (self.sender)
+            .send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+        answered
+    }
+
+    /// Hands the client's answer to the request it answers.
+    pub(crate) fn answered(&self, id: &Value, result: Result<Value, RpcError>) {
+        let waiting = (id.as_u64()).and_then(|id| {
+            (self.waiting.lock().unwrap_or_else(PoisonError::into_inner)).remove(&id)
+        });
+        if let Some(waiting) = waiting {
+            let _ = waiting.send(result);
+        }
     }
 
     pub(crate) fn respond(&self, id: Value, result: Result<Value, RpcError>) {
-        let _ = self.0.send(match result {
+        let _ = self.sender.send(match result {
             Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
             Err(error) => json!({
                 "jsonrpc": "2.0",
@@ -88,9 +151,7 @@ impl Out {
 
     pub(crate) fn notify(&self, method: &str, params: impl Serialize) {
         let params = serde_json::to_value(params).unwrap_or(Value::Null);
-        let _ = self
-            .0
-            .send(json!({ "jsonrpc": "2.0", "method": method, "params": params }));
+        let _ = (self.sender).send(json!({ "jsonrpc": "2.0", "method": method, "params": params }));
     }
 }
 
@@ -115,7 +176,13 @@ mod tests {
                 params: json!({ "sessionId": "s" }),
             })
         );
-        assert_eq!(parse(r#"{"jsonrpc":"2.0","id":3,"result":{}}"#), None);
+        assert_eq!(
+            parse(r#"{"jsonrpc":"2.0","id":3,"result":{"a":1}}"#),
+            Some(Incoming::Response {
+                id: json!(3),
+                result: Ok(json!({ "a": 1 })),
+            })
+        );
         assert_eq!(parse("not json"), None);
     }
 
@@ -129,5 +196,15 @@ mod tests {
             json!({ "jsonrpc": "2.0", "id": 1, "result": { "a": 1 } })
         );
         assert_eq!(sent.try_recv().unwrap()["error"]["code"], json!(-32601));
+    }
+
+    #[tokio::test]
+    async fn a_request_is_answered_by_the_response_with_its_id() {
+        let (out, mut sent) = Out::new();
+        let answer = out.request("session/request_permission", json!({ "x": 1 }));
+        let request = sent.recv().await.unwrap();
+        assert_eq!(request["method"], json!("session/request_permission"));
+        out.answered(&request["id"], Ok(json!({ "outcome": "ok" })));
+        assert_eq!(answer.await.unwrap(), Ok(json!({ "outcome": "ok" })));
     }
 }
