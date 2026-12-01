@@ -606,7 +606,11 @@ impl Extension {
     /// the command line: a file is a path from where it was run, a text
     /// the next argument. `None` for an extension whose panes are made
     /// from nothing.
-    pub fn created_from(self: &Arc<Self>, given: &mut Given) -> Result<Option<String>, String> {
+    pub fn created_from(
+        &self,
+        running: &Running,
+        given: &mut Given,
+    ) -> Result<Option<String>, String> {
         self.shown_in_a_pane()?;
         let Some(parameters) = &self.creates else {
             return Ok(None);
@@ -626,7 +630,7 @@ impl Extension {
                 Parameter::WorkingDirectory => Handed::WorkingDirectory(given.directory.clone()),
             });
         }
-        self.create(handed).map(Some)
+        self.create(running, handed).map(Some)
     }
 
     /// The state of a new pane, as text, made where nobody types: on
@@ -634,7 +638,8 @@ impl Extension {
     /// `directory` as where the pane was asked for. A text that may be
     /// left out is; one that may not cannot be asked for here.
     pub fn created_on(
-        self: &Arc<Self>,
+        &self,
+        running: &Running,
         file: Option<PathBuf>,
         directory: &Path,
     ) -> Result<Option<String>, String> {
@@ -661,18 +666,14 @@ impl Extension {
                 Parameter::WorkingDirectory => Handed::WorkingDirectory(directory.to_path_buf()),
             });
         }
-        self.create(handed).map(Some)
+        self.create(running, handed).map(Some)
     }
 
     /// What the extension's `create` makes of what it is `handed`, asked
-    /// of an instance made for the question.
-    fn create(self: &Arc<Self>, handed: Vec<Handed>) -> Result<String, String> {
-        // (What it says is made under an owner of the question's, let go
-        // of with it.)
-        let owner = horizon_ui::Owner::new();
-        let failed = owner.with(Failure::new);
-        let state =
-            (self.instantiate(Asks::default(), Wake::default(), failed)).and_then(|running| {
+    /// of its instance `running`.
+    fn create(&self, running: &Running, handed: Vec<Handed>) -> Result<String, String> {
+        {
+            {
                 let state = running.loaded.call(|plugin, accessor| {
                     Box::pin(async move {
                         let create = function(plugin, accessor, Some("pane"), "create")?;
@@ -713,13 +714,11 @@ impl Extension {
                     }
                     other => other,
                 };
-                let said = failed.said.get_untracked();
                 state
                     .and_then(|state| state.to_wave().ok())
-                    .ok_or_else(|| said.unwrap_or_else(|| "`create` gave no state".to_string()))
-            });
-        owner.cleanup();
-        state
+                    .ok_or_else(|| "`create` gave no state".to_string())
+            }
+        }
     }
 }
 

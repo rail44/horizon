@@ -73,7 +73,7 @@ pub(super) fn view(shell: Shell, placement: Placement) -> El {
                 // (Made from nothing a person is asked for: where the
                 // pane was asked for, and what may be left out.)
                 Choice::Extension(extension) => {
-                    match extension.created_on(None, &shell.working_directory()) {
+                    match shell.created_on(&extension, None, &shell.working_directory()) {
                         Ok(state) => shell.create_plugin(
                             PluginPane {
                                 name: extension.name.to_string(),

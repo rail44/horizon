@@ -37,7 +37,7 @@ pub(super) fn view(shell: Shell, plugin: &'static str, placement: Placement) -> 
         source: Source::under(root.clone(), types, shell.kept().wake.clone()),
         picked: Callback::new(move |path: String| {
             shell.set_modal.set(None);
-            match extension.created_on(Some(root.join(path)), &root) {
+            match shell.created_on(&extension, Some(root.join(path)), &root) {
                 Ok(state) => shell.create_plugin(
                     PluginPane {
                         name: extension.name.to_string(),

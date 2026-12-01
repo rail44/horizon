@@ -103,6 +103,29 @@ impl Shell {
         })
     }
 
+    /// The state of a new pane of `extension`, made in its instance on
+    /// `file` where nobody types (`Extension::created_on`).
+    pub(super) fn created_on(
+        &self,
+        extension: &Arc<Extension>,
+        file: Option<std::path::PathBuf>,
+        directory: &std::path::Path,
+    ) -> Result<Option<String>, String> {
+        let held = self.hold(extension)?;
+        extension.created_on(&held.instance().running, file, directory)
+    }
+
+    /// The state of a new pane of `extension`, made in its instance from
+    /// what the command line gave (`Extension::created_from`).
+    pub(super) fn created_from(
+        &self,
+        extension: &Arc<Extension>,
+        given: &mut crate::plugin::Given,
+    ) -> Result<Option<String>, String> {
+        let held = self.hold(extension)?;
+        extension.created_from(&held.instance().running, given)
+    }
+
     /// Whether the extension `name` has an instance running.
     pub fn running(&self, name: &str) -> bool {
         self.kept().instances.borrow().contains_key(name)

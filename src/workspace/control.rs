@@ -245,7 +245,7 @@ impl Shell {
             known.extend(extensions.iter().map(|extension| extension.name));
             format!("unknown plugin `{name}` (there are: {})", known.join(", "))
         })?;
-        let state = match extension.created_from(&mut given)? {
+        let state = match self.created_from(&extension, &mut given)? {
             Some(state) => serde_json::Value::String(state),
             None => serde_json::Value::Null,
         };

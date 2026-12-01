@@ -166,9 +166,9 @@ fn shown(built: Result<Built, String>, target: &Target, limits: Limits, wake: Wa
             named: Default::default(),
             directory: target.directory.clone(),
         };
-        let state = extension.created_from(&mut given)?;
-        given.done().map_err(|error| format!("`{name}`: {error}"))?;
         let running = extension.instantiate_within(Asks::default(), limits, wake, failed)?;
+        let state = extension.created_from(&running, &mut given)?;
+        given.done().map_err(|error| format!("`{name}`: {error}"))?;
         let node = running.mount(state.as_deref())?;
         running.follow();
         Ok(node)
