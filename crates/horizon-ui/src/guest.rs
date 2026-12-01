@@ -937,9 +937,8 @@ pub fn start_tasks() {
     }));
 }
 
-/// Something watched ([`watch`], [`watch_sessions`],
-/// [`watch_workspace`]). For a file: until it is dropped, `changed` is
-/// called whenever the file changed and has sat still. `changed` reads
+/// A file watched ([`watch`]): until it is dropped, `changed` is called
+/// whenever the file changed and has sat still. `changed` reads
 /// the file and writes signals, whose effects draw it; it does not
 /// change the document itself, which may not be changed when it is
 /// called.
@@ -973,24 +972,70 @@ pub fn watch(path: &str, changed: impl Fn() + 'static) -> Watch {
     Watch(dropped)
 }
 
-/// The workspace's sessions watched: until what is returned is dropped,
-/// `changed` is called whenever they have changed. As with a file's
-/// [`watch`], `changed` reads (`bindings::horizon::ui::sessions::all`)
-/// and writes signals, and does not change the document itself.
-pub fn watch_sessions(changed: impl Fn() + 'static) -> Watch {
-    let dropped = Rc::new(Cell::new(false));
-    let stops = dropped.clone();
-    let watching = bindings::horizon::ui::sessions::Watch::new();
-    spawn(async move {
-        while !stops.get() {
+/// The workspace's sessions (`horizon:ui/sessions`), as they change:
+/// followed for as long as what it was made under lasts. (They are told
+/// to a plugin later than they change: they may be behind the host's.)
+pub fn sessions() -> Accessor<Vec<bindings::horizon::ui::sessions::Session>> {
+    use bindings::horizon::ui::sessions;
+    // Watched before they are read: a change between the two is told.
+    let watching = sessions::Watch::new();
+    let (all, set_all) = crate::reactive::signal(sessions::all());
+    follow_while_kept(move |kept| async move {
+        while kept() {
             watching.changed().await;
-            if stops.get() {
-                break;
+            if kept() {
+                set_all.try_set(sessions::all());
             }
-            changed();
         }
     });
-    Watch(dropped)
+    all
+}
+
+/// Where the workspace is: the session of the pane that has the keys
+/// ([`focus`]) and the cursor while it is shown ([`cursor`]).
+#[derive(Clone, Debug)]
+pub struct Workspace {
+    pub focus: Option<String>,
+    pub cursor: Option<CursorTarget>,
+}
+
+impl Workspace {
+    fn now() -> Self {
+        Self {
+            focus: focus(),
+            cursor: cursor(),
+        }
+    }
+}
+
+/// Where the workspace is ([`Workspace`]), as it changes: followed for as
+/// long as what it was made under lasts. (It is told to a plugin later
+/// than it changes: it may be behind the host's, which [`focus`] and
+/// [`cursor`] read as it is.)
+pub fn workspace() -> Accessor<Workspace> {
+    let watching = bindings::horizon::ui::workspace::Watch::new();
+    let (at, set_at) = crate::reactive::signal(Workspace::now());
+    follow_while_kept(move |kept| async move {
+        while kept() {
+            watching.changed().await;
+            if kept() {
+                set_at.try_set(Workspace::now());
+            }
+        }
+    });
+    at
+}
+
+/// Runs the task `follow` makes as one of the plugin's, told whether what
+/// it was made under is still there.
+fn follow_while_kept<F>(follow: impl FnOnce(Rc<dyn Fn() -> bool>) -> F)
+where
+    F: std::future::Future<Output = ()> + 'static,
+{
+    let gone = Rc::new(Cell::new(false));
+    let going = gone.clone();
+    crate::reactive::on_cleanup(move || going.set(true));
+    spawn(follow(Rc::new(move || !gone.get())));
 }
 
 /// Runs the plugin's own function `name` (one marked `#[call]`) apart from
@@ -1073,26 +1118,6 @@ pub fn cursor() -> Option<CursorTarget> {
 /// as long as it is there; none takes it back.
 pub fn set_cursor(view: El, session: Option<&str>) {
     bindings::horizon::ui::workspace::set_cursor(id(view), session);
-}
-
-/// The workspace's focus and cursor watched: until what is returned is
-/// dropped, `changed` is called whenever either says otherwise. As with
-/// [`watch_sessions`], `changed` reads and writes signals, and does not
-/// change the document itself.
-pub fn watch_workspace(changed: impl Fn() + 'static) -> Watch {
-    let dropped = Rc::new(Cell::new(false));
-    let stops = dropped.clone();
-    let watching = bindings::horizon::ui::workspace::Watch::new();
-    spawn(async move {
-        while !stops.get() {
-            watching.changed().await;
-            if stops.get() {
-                break;
-            }
-            changed();
-        }
-    });
-    Watch(dropped)
 }
 
 /// Puts the view `view` makes over the workspace, in a sheet in the middle

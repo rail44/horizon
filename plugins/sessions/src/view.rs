@@ -24,8 +24,8 @@ use horizon_components::{
 };
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::guest::bindings::horizon::ui::session_control as control;
-use horizon_ui::guest::bindings::horizon::ui::sessions::{self as host, Attention, Session};
-use horizon_ui::guest::{self, Close, CursorTarget, modal, watch_sessions, watch_workspace};
+use horizon_ui::guest::bindings::horizon::ui::sessions::{Attention, Session};
+use horizon_ui::guest::{self, Close, CursorTarget, modal};
 use horizon_ui::keys::Key;
 use horizon_ui::{Accessor, Setter, effect, memo, on_cleanup, signal, untrack};
 use horizon_ui::{Callback, Class, Component, El, el, stop_propagation};
@@ -228,7 +228,6 @@ impl Asked {
 #[derive(Clone, Copy)]
 struct State {
     sessions: Accessor<Vec<Session>>,
-    set_sessions: Setter<Vec<Session>>,
     /// What a search is for; nothing where none is made.
     query: Accessor<String>,
     set_query: Setter<String>,
@@ -243,9 +242,11 @@ struct State {
     chosen: Accessor<Option<String>>,
     asked: Accessor<Option<Asked>>,
     set_asked: Setter<Option<Asked>>,
-    /// The time the rows' times are told from.
+    /// The time the rows' times are told from: read again as the sessions
+    /// change, and as a key is pressed.
     now: Accessor<u64>,
-    set_now: Setter<u64>,
+    /// When a key was last pressed.
+    set_pressed: Setter<u64>,
 }
 
 fn now_ms() -> u64 {
@@ -437,12 +438,17 @@ fn followed() -> Option<String> {
 }
 
 fn list(shown: Shown) -> El {
-    let (sessions, set_sessions) = signal(host::all());
+    let sessions = guest::sessions();
     let (query, set_query) = signal(String::new());
     let (searching, set_searching) = signal(false);
     let (picked, set_picked) = signal(followed());
     let (asked, set_asked) = signal(None);
-    let (now, set_now) = signal(now_ms());
+    let (pressed, set_pressed) = signal(now_ms());
+    let now = memo(move |_| {
+        sessions.track();
+        pressed.track();
+        now_ms()
+    });
     let groups = memo(move |_| sessions.with(|sessions| list::groups(sessions, &query.get())));
     let order: Accessor<Vec<Row>> = memo(move |_| {
         groups.with(|groups| groups.iter().flat_map(|group| group.rows.clone()).collect())
@@ -459,7 +465,7 @@ fn list(shown: Shown) -> El {
     // Where the workspace is, and whether the list has the keys, are read
     // as they are when the rows change, not followed: the host's
     // workspace is asked as the memo is worked out, since what it tells a
-    // plugin (`watch_workspace`) comes later than it is so, and a signal
+    // plugin (`guest::workspace`) comes later than it is so, and a signal
     // kept from that would be behind it. Where only the workspace moves,
     // the watch moves the choice (`follow`).
     let choice = memo(move |before: Option<&(Option<String>, Vec<String>)>| {
@@ -487,7 +493,6 @@ fn list(shown: Shown) -> El {
     });
     let state = State {
         sessions,
-        set_sessions,
         query,
         set_query,
         searching,
@@ -497,19 +502,8 @@ fn list(shown: Shown) -> El {
         asked,
         set_asked,
         now,
-        set_now,
+        set_pressed,
     };
-    // Watched for as long as the view is there: the effect holds the
-    // watch. Read again now that they are watched, since a change between
-    // the first reading and the watch would not be told.
-    effect(move |_| {
-        let watching = watch_sessions(move || {
-            state.set_sessions.set(host::all());
-            state.set_now.set(now_ms());
-        });
-        state.set_sessions.set(host::all());
-        watching
-    });
     // The cursor follows the workspace's cursor and focus to a session the
     // list shows, but while the focus is in the list: its own cursor is the
     // one shown then, and what the workspace says of it may be behind it.
@@ -526,14 +520,12 @@ fn list(shown: Shown) -> El {
             state.set_picked.set(Some(followed));
         }
     };
-    // Watched for as long as the view is there: the effect holds the
-    // watch.
+    let workspace = guest::workspace();
     effect(move |_| {
-        watch_workspace(move || {
-            if !has_keys.get_untracked() {
-                follow();
-            }
-        })
+        workspace.track();
+        if !has_keys.get_untracked() {
+            follow();
+        }
     });
 
     let step = move |by: isize, waiting: bool| {
@@ -766,6 +758,6 @@ fn list(shown: Shown) -> El {
     });
     // Any key reads the clock again, for what is said of when.
     root.keys(keys)
-        .on("keydown", move |_| state.set_now.set(now_ms()));
+        .on("keydown", move |_| state.set_pressed.set(now_ms()));
     root.focus()
 }
