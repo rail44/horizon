@@ -321,6 +321,26 @@ fn drain_pty_output(
     true
 }
 
+/// Writes a client's bytes to the PTY once what the PTY has already said
+/// is answered: a reply to a query written after the Enter that starts
+/// the next program would be that program's input (`drain_pty_output`).
+/// `false`, with nothing written, once `pty_rx` is disconnected.
+fn forward_input(
+    core: &mut TerminalCore,
+    pty_rx: &Receiver<Vec<u8>>,
+    to_pty: &Sender<Vec<u8>>,
+    update_tx: &Sender<TerminalUpdate>,
+    sync_flush_rx: &mut Receiver<Instant>,
+    stream: &mut Stream,
+    input: Vec<u8>,
+) -> bool {
+    if !drain_pty_output(core, pty_rx, to_pty, update_tx, sync_flush_rx, stream) {
+        return false;
+    }
+    let _ = to_pty.send(input);
+    true
+}
+
 pub fn run_terminal_core(
     size: TerminalSize,
     options: TerminalCoreOptions,
@@ -462,21 +482,16 @@ fn run_core(
             }
             recv(input_rx) -> input => {
                 let Ok(input) = input else { return; };
-                // What the PTY has already said is answered before a
-                // client's bytes are written: a reply to a query written
-                // after the Enter that starts the next program would be
-                // that program's input (`drain_pty_output`).
                 take_color_schemes(&mut core, &color_scheme_rx, &mut scheme);
-                if !drain_pty_output(
+                if !forward_input(
                     &mut core, &pty_rx, &to_pty, &update_tx,
-                    &mut sync_flush_rx, &mut stream,
+                    &mut sync_flush_rx, &mut stream, input,
                 ) {
                     if let Ok(reply) = hand_over_rx.try_recv() {
                         let _ = reply.send(HandedCore::of(&mut core, &options, scheme));
                     }
                     return;
                 }
-                let _ = to_pty.send(input);
             }
             recv(color_scheme_rx) -> new => {
                 let Ok(new) = new else {
@@ -1013,59 +1028,36 @@ mod tests {
         false
     }
 
-    /// Regression test for query-reply ordering: a PTY chunk containing a
-    /// terminal query (fish 4.x probes the background color with
-    /// `OSC 11;?` around every prompt) that reaches the loop before a
-    /// client's keystroke must be answered before that keystroke is written
-    /// to the shell. Otherwise the Enter that execs the next program could
-    /// win the race, and the reply was then written into the *new*
-    /// process's stdin -- gh's survey prompt loop aborts on it with
-    /// "unexpected escape sequence from terminal: ['\x1b' ']']". A view's
-    /// terminal writes the keys; the loop writes them after its priority
-    /// drain of the PTY.
+    /// A query the PTY sent before a client's keystroke is answered before
+    /// the keystroke is written to the shell: fish 4.x probes the
+    /// background color with `OSC 11;?` around every prompt, and a reply
+    /// written after the Enter that execs the next program is that
+    /// program's input -- gh's survey prompt loop aborts on it with
+    /// "unexpected escape sequence from terminal: ['\x1b' ']']".
     #[test]
-    fn pending_query_is_answered_before_a_queued_keystroke_is_forwarded() {
+    fn a_query_the_pty_sent_is_answered_before_a_keystroke_is_written() {
         let (pty_tx, pty_rx) = crossbeam_channel::unbounded();
         let (to_pty, written) = crossbeam_channel::unbounded();
-        let (update_tx, _update_rx) = crossbeam_channel::unbounded();
-        let (senders, receivers) = core_channels();
-        let input_tx = senders.input_tx.clone();
+        let (update_tx, _updates) = crossbeam_channel::unbounded();
+        let mut core = TerminalCore::new(TerminalSize::new(20, 10));
+        let mut sync_flush_rx = crossbeam_channel::never();
+        let mut stream = Stream::default();
 
-        std::thread::spawn(move || {
-            run_terminal_core(
-                TerminalSize::new(20, 10),
-                TerminalCoreOptions::default(),
-                pty_rx,
-                receivers,
-                to_pty,
-                update_tx,
-            );
-        });
-
-        // Queue the query first, then the keystrokes it must not lose to.
         pty_tx.send(b"\x1b]11;?\x07".to_vec()).unwrap();
-        input_tx.send(b"\r".to_vec()).unwrap();
-        input_tx.send(b"a".to_vec()).unwrap();
-
-        let first = written
-            .recv_timeout(Duration::from_millis(500))
-            .expect("the query must be answered");
-        assert!(
-            first.starts_with(b"\x1b]11;rgb:"),
-            "the OSC 11 reply must precede every queued keystroke, got {first:?}"
+        let going = forward_input(
+            &mut core,
+            &pty_rx,
+            &to_pty,
+            &update_tx,
+            &mut sync_flush_rx,
+            &mut stream,
+            b"\r".to_vec(),
         );
-        let second = written
-            .recv_timeout(Duration::from_millis(500))
-            .expect("the Enter keystroke must still be written");
-        assert_eq!(second, b"\r", "the Enter keystroke right after the reply");
-        let third = written
-            .recv_timeout(Duration::from_millis(500))
-            .expect("the 'a' keystroke must still be written");
-        assert_eq!(third, b"a", "the 'a' keystroke keeps its queue position");
-        assert!(
-            written.recv_timeout(Duration::from_millis(100)).is_err(),
-            "the query must be answered exactly once"
-        );
+        assert!(going);
+        let written: Vec<Vec<u8>> = written.try_iter().collect();
+        assert_eq!(written.len(), 2, "{written:?}");
+        assert!(written[0].starts_with(b"\x1b]11;rgb:"), "{written:?}");
+        assert_eq!(written[1], b"\r");
     }
 
     #[test]

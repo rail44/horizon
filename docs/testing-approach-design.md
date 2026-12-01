@@ -869,8 +869,20 @@ core's tests. A test of a client's bytes keeping their order checked a
 channel's FIFO and was deleted; the hand-over test cuts inside a
 character too, as its comment says; stale comments were mended, and the
 one trace event nothing observed went with the `tracing` dependency.
-The query-before-keystroke test may not reach the drain it guards (a
-scheduling race); it is left as it is.
+
+The query-before-keystroke test did not reach the drain it guarded
+(checked afterwards, 2026-12-02). The loop drains the PTY's output at
+the top of each turn and again in its input arm, before a client's bytes
+are written; the arm's is the one the ordering rests on, the top's being
+about output before the other arms. The test queued the query and the
+keys before the loop's thread started, so the top's drain always read
+the query first: with either drain removed it passed 40 times of 40,
+with both it failed 40 of 40. The arm's work is now a function of its
+own (`forward_input`: drain, then write), tested directly with a query
+queued and no thread (owner decision 2026-12-02); with its drain removed
+the test fails. The threaded test caught nothing the new one does not,
+and was deleted. cargo-mutants over the file: 13 missed of 64, none new,
+`forward_input`'s three caught.
 
 cargo-mutants over `session_loop.rs` (61 mutants, 3 unviable): 21 missed
 before, 13 after, none new.
