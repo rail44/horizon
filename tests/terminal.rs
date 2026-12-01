@@ -85,11 +85,6 @@ impl horizon_ui::testing::Driven for Opened {
         &self.app
     }
 
-    /// The page laid out alone, which takes the sessions' frames in.
-    fn settle(&self) {
-        self.app.resolve();
-    }
-
     fn shown(&self) -> String {
         self.terminal.text()
     }

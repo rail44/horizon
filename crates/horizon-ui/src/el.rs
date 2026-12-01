@@ -269,6 +269,37 @@ impl El {
         self
     }
 
+    /// Has the focus, when it is on the element or inside it, on the same
+    /// node again once the document is next laid out, unless a focus is
+    /// asked for by then: for an element about to be
+    /// [`detach`](Self::detach)ed and put back, which takes the focus
+    /// blitz-dom had in it away. (blitz-dom focuses nothing that is not
+    /// in the document by then.)
+    pub fn keep_focus(self) -> Self {
+        write(move |document| {
+            let shared = shared();
+            if shared.focus.get().is_some() {
+                return;
+            }
+            let Some(focused) = document.get_focussed_node_id() else {
+                return;
+            };
+            let mut at = Some(focused);
+            while let Some(id) = at {
+                if id == self.0 {
+                    shared.focus.set(Some(Focus {
+                        element: focused,
+                        within: false,
+                        asked: None,
+                    }));
+                    return;
+                }
+                at = document.get_node(id).and_then(|node| node.parent);
+            }
+        });
+        self
+    }
+
     /// Takes the element out for good, with everything inside it.
     pub fn remove(self) {
         write(move |document| drop_node(&shared(), document, self.0));

@@ -49,12 +49,6 @@ impl horizon_ui::testing::Driven for Opened {
     fn app(&self) -> &App {
         &self.app
     }
-
-    /// The page laid out alone: these tests run its effects where they
-    /// wait on a read (`until_read`), not at every step.
-    fn settle(&self) {
-        self.app.resolve();
-    }
 }
 impl Opened {
     fn model<R>(&self, read: impl FnOnce(&Workspace) -> R) -> R {
@@ -133,15 +127,6 @@ impl Opened {
 
     fn text(&self, pane: PaneId) -> String {
         self.shell.terminal(pane).expect("a terminal").text()
-    }
-
-    /// [`until`](Self::until), with what the page waits on (a store read
-    /// off the UI thread) taken in as the shell's poll takes it.
-    fn until_read(&self, what: &str, met: impl Fn() -> bool) {
-        self.until(what, || {
-            self.app.run_effects();
-            met()
-        });
     }
 
     fn wait(&self, pane: PaneId, what: &str, met: impl Fn(&str) -> bool) {
@@ -1034,6 +1019,12 @@ fn the_control_plane_makes_lists_attaches_and_ends_sessions() {
         Some(made.clone())
     );
     opened.prompt(panes[1]);
+    // The keys stay with the first, though its pane was taken out of the
+    // page and put back beside the new one.
+    opened.prompt(first);
+    opened.run("echo first-$((1+1))");
+    opened.wait(first, "the output", |text| text.contains("first-2"));
+    assert!(!opened.text(panes[1]).contains("first"));
 
     let EnvelopeBody::Sessions(listed) = ask(ControlRequest::Query(Query {
         what: "sessions".to_string(),
@@ -1145,7 +1136,7 @@ fn the_board_opens_in_a_tab_and_a_task_s_thread_beside_its_list() {
     assert_eq!(shown(&opened), ["board-list"]);
     assert_eq!(plugins(&opened), [Some("board-list")]);
     let list_pane = opened.panes()[0];
-    opened.until_read("the tasks", || {
+    opened.until("the tasks", || {
         horizon_ui::testing::text(&opened.app).contains("second")
     });
 
@@ -1158,7 +1149,7 @@ fn the_board_opens_in_a_tab_and_a_task_s_thread_beside_its_list() {
         Some(serde_json::json!({"task": 1}))
     );
     assert!(opened.model(|model| model.is_active_pane(thread_pane)));
-    opened.until_read("the task", || opened.all("actions").len() == 1);
+    opened.until("the task", || opened.all("actions").len() == 1);
 
     // The palette lists the commands of the plugin the cursor's pane
     // shows, and not another plugin's.
@@ -2012,11 +2003,11 @@ fn a_tab_with_a_tasks_thread_open_is_left_and_come_back_to() {
     opened.character(":");
     opened.commit("open board");
     opened.named(NamedKey::Enter);
-    opened.until_read("the tasks", || {
+    opened.until("the tasks", || {
         horizon_ui::testing::text(&opened.app).contains("second")
     });
     opened.named(NamedKey::Enter);
-    opened.until_read("the task", || opened.all("actions").len() == 1);
+    opened.until("the task", || opened.all("actions").len() == 1);
 
     // Away from it: the thread, off the page in a split whose boxes are
     // gone, goes on being laid out after.

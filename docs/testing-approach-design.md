@@ -151,10 +151,9 @@ Before (2026-12-02), 14 files had their own wait, 10 their own key, in
 before or after settling, a character key with its character or
 without. Moving them, a test of the control plane failed once every
 wait ran the page's effects: closing a pane with `x` did not close it.
-The workspace's tests run the effects only where they wait on a read
-(`until_read`, from e90fc48d), and so, for now, do the terminal's:
-`Driven::settle` lets a view resolve only. Why the effects keep that
-`x` from closing the pane was not found.
+That was the shell's own fault, which the workspace's tests, running the
+effects only where they waited on a read, had kept from showing (§11);
+mended, every view's tests settle the same.
 
 ## 3. Replacing tests: cargo-mutants as the check
 
@@ -920,14 +919,37 @@ cargo-mutants over the file, the glyph tests only (the crate's other
 tests make Unix sockets whose paths outgrow the limit under the copy's
 directory): 193 missed of 646 before, 29 after, none new.
 
+## 11. A pane's focus lost when the panes are arranged again (2026-12-02)
+
+What §2.3 left open was the shell's. When the tree's shape changes, the
+arrangement (`src/workspace/arrangement.rs`) takes every pane on the page
+out of the document and puts it back in the boxes built again, and
+blitz-dom takes the focus away from a node taken out of the document and
+does not give it back. The keys were given back only where a command
+asked for them (`focus_active` after it), so a pane opened beside another
+without taking the focus -- `horizon new terminal --split <session>`
+from the command line -- left the keys nowhere: typed characters, and
+the chord into workspace mode, reached no pane until one was clicked.
+The workspace's tests ran the effects only where they waited on a read,
+and so checked the page as it was before the boxes were built again;
+run at each step, as the shell runs them at each frame, `x` reached no
+pane.
+
+`horizon-ui`'s `El::keep_focus` has the focus inside an element on the
+same node again once the document is next laid out, unless a focus is
+asked for by then, and the arrangement keeps each pane's focus before it
+takes the pane out (owner decision 2026-12-02: mended where the panes are
+taken out, for every change of shape, rather than by asking for the
+active pane's focus after each one). The lent cursor's own giving of the
+keys back after showing a tab (`lent_cursor.rs`) is the same case and
+was removed with it. Checked by `tests/workspace.rs`'s control-plane test
+(the keys stay with the first terminal after a pane is opened beside it)
+and by `crates/horizon-ui/tests/moved_focus.rs`. The workspace's and the
+terminal's tests now settle as every view's do, and `Driven::settle`, a
+hook for those two, is gone.
+
 ## 5. Open
 
 cargo-mutants is run by hand, not in the gate (owner decision
 2026-11-30).
 
-- Why, with the page's effects run at each step, `x` does not close the
-  pane in `tests/workspace.rs`'s
-  `the_control_plane_makes_lists_attaches_and_ends_sessions` (§2.3): the
-  panes stay two and both sessions attached. The shell runs its effects at
-  every frame, so the test may take a path the shell does not. A
-  separate item (owner decision 2026-12-02).

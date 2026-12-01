@@ -204,8 +204,9 @@ pub(super) fn view(shell: Shell) -> El {
                 terminal.shown(on_the_page.contains(&view.id));
             }
         }
+        // (Taken out, a pane would lose the focus it has.)
         for pane in panes {
-            pane.detach();
+            pane.keep_focus().detach();
         }
         strips.detach_all();
         // With the boxes inside it.

@@ -123,22 +123,9 @@ impl Shell {
                     group.is_some() && group != from.and_then(|from| model.group_of(from))
                 });
                 if shown {
-                    let mut changed = false;
-                    shell
-                        .set_model
-                        .update(|model| changed = model.show_tab_of(on));
-                    // The view's pane is put back in the boxes made again
-                    // for the tab shown: it is given the keys again, once
-                    // the page is free. (A view over the workspace is in
-                    // none of them.)
-                    let active = from.is_some_and(|from| {
-                        shell
-                            .model
-                            .with_untracked(|model| model.is_active_pane(from))
+                    shell.set_model.update(|model| {
+                        model.show_tab_of(on);
                     });
-                    if changed && active {
-                        horizon_ui::spawn(async move { shell.focus_active() });
-                    }
                 }
             }
         });

@@ -240,17 +240,10 @@ pub trait Driven {
         text(self.app())
     }
 
-    /// What the page is given after a key and at each turn of a wait: its
-    /// effects run and it resolved ([`settle`]). A view whose tests hold
-    /// the effects back resolves only.
-    fn settle(&self) {
-        settle(self.app());
-    }
-
-    /// Settles the page until `met`, failing with `what` and what is shown
-    /// if that does not come in time.
+    /// Settles the page ([`settle`]) until `met`, failing with `what` and
+    /// what is shown if that does not come in time.
     fn until(&self, what: &str, met: impl FnMut() -> bool) {
-        wait(what, met, || self.settle(), || self.shown());
+        wait(what, met, || settle(self.app()), || self.shown());
     }
 
     /// A key pressed alone, as a keyboard presses it ([`key`]).
@@ -261,8 +254,7 @@ pub trait Driven {
 
     /// A key pressed with `modifiers` held ([`key_with`]).
     fn key_with(&self, key: keyboard_types::Key, modifiers: keyboard_types::Modifiers) {
-        press(self.app(), key, modifiers);
-        self.settle();
+        key_with(self.app(), key, modifiers);
     }
 
     /// One character typed.
