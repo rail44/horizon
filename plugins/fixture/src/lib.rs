@@ -58,7 +58,6 @@ mod fixture {
 
     pub mod pane {
         use horizon_ui::commands::Command;
-        use horizon_ui::guest::Mounted;
         use horizon_ui::{Accessor, Setter};
 
         /// What a pane keeps: which of the views it shows.
@@ -67,17 +66,14 @@ mod fixture {
             pub view: String,
         }
 
-        pub fn mount(state: Accessor<Option<State>>, _: Setter<Option<State>>) -> Mounted {
+        pub fn mount(state: Accessor<Option<State>>, _: Setter<Option<State>>) -> horizon_ui::El {
             let view = state.with_untracked(|state| state.as_ref().map(|state| state.view.clone()));
-            Mounted {
-                view: crate::views::view(&view.unwrap_or_default())
-                    .unwrap_or_else(|| horizon_ui::el("div"))
-                    .commands(vec![
-                        Command::new("show-over", "Show Over", crate::views::show_over)
-                            .description("Put a view over the workspace."),
-                    ]),
-                title: None,
-            }
+            crate::views::view(&view.unwrap_or_default())
+                .unwrap_or_else(|| horizon_ui::el("div"))
+                .commands(vec![
+                    Command::new("show-over", "Show Over", crate::views::show_over)
+                        .description("Put a view over the workspace."),
+                ])
         }
 
         #[create]

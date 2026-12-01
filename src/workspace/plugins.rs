@@ -372,7 +372,6 @@ impl Shell {
         let (state, set_state) = signal(shown.state.clone());
         let asks = Asks {
             open_url: Some(kept.open_url.clone()),
-            set_title: Some(Rc::new(move |text| set_title.set(text))),
             set_state: Some(Rc::new(move |text| {
                 set_state.set(serde_json::Value::String(text))
             })),
@@ -398,13 +397,19 @@ impl Shell {
             };
             shell.kept_in_model(pane, now);
         });
-        // The commands its view declares, read from its document after each
-        // layout, with the elements that declare them.
+        // The title and the commands its view says, read from its document
+        // after each layout, the commands with the elements that declare
+        // them.
         let (declared, set_declared) = signal(Vec::<(El, Declared)>::new());
         horizon_ui::each_layout(move |page| {
             let now = page.commands_in(root);
             if declared.with_untracked(|was| *was != now) {
                 set_declared.set(now);
+            }
+            if let Some(said) = page.title_in(root)
+                && title.with_untracked(|was| *was != said)
+            {
+                set_title.set(said);
             }
         });
         let shown = Shown {

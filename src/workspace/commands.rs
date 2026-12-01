@@ -191,7 +191,6 @@ impl Shell {
         kept.commanded_count.set(id);
         let asks = Asks {
             open_url: Some(kept.open_url.clone()),
-            set_title: None,
             set_state: None,
             theme: Some(self.theme_asks()),
             sessions: Some(self.session_asks()),

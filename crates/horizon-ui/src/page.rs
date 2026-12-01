@@ -203,6 +203,22 @@ impl Page<'_> {
         found
     }
 
+    /// The title the view in `within` says (`El::title`): that of the
+    /// first element in it that says one that is not empty.
+    pub fn title_in(&self, within: El) -> Option<String> {
+        let attribute = blitz_dom::LocalName::from(crate::title::ATTRIBUTE);
+        let mut pending = vec![within.0];
+        while let Some(id) = pending.pop() {
+            let node = self.0.get_node(id)?;
+            let said = (node.element_data()).and_then(|element| element.attr(attribute.clone()));
+            if let Some(said) = said.filter(|said| !said.is_empty()) {
+                return Some(said.to_string());
+            }
+            pending.extend(node.children.iter().rev().copied());
+        }
+        None
+    }
+
     /// Whether the element with the focus is a field text is typed into.
     pub fn typing(&self) -> bool {
         // (The document is lent here already: what the focused node is is

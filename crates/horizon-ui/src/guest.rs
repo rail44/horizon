@@ -762,20 +762,6 @@ pub fn open_url(url: &str) {
     bindings::horizon::ui::desktop::open_url(url);
 }
 
-/// The title of the plugin's pane in the tab strip.
-pub fn set_title(title: &str) {
-    bindings::horizon::ui::pane::set_title(title);
-}
-
-/// What a pane's view is, as a plugin's `mount` makes it: the view, and
-/// the pane's title as it follows what it shows (the plugin's title
-/// where there is none, or it is empty). Its commands are declared on its
-/// elements (`El::commands`).
-pub struct Mounted {
-    pub view: El,
-    pub title: Option<Accessor<String>>,
-}
-
 /// A value as WAVE text, the form the host keeps a pane's state in: the
 /// plugin macro writes it for a pane's `State`.
 pub trait Wave {
@@ -840,7 +826,7 @@ impl<T: Wave> Wave for Vec<T> {
 #[doc(hidden)]
 pub fn mount_pane<S>(
     kept: Option<S>,
-    make: impl FnOnce(Accessor<Option<S>>, Setter<Option<S>>) -> Mounted,
+    make: impl FnOnce(Accessor<Option<S>>, Setter<Option<S>>) -> El,
 ) -> u64
 where
     S: Wave + 'static,
@@ -864,29 +850,15 @@ where
             }
             now
         });
-        Some(placed(mounted))
+        Some(mounted)
     })
     .unwrap_or_default()
 }
 
 /// [`mount_pane`] for a pane that keeps no state.
 #[doc(hidden)]
-pub fn mount_stateless(make: impl FnOnce() -> Mounted) -> u64 {
-    mount(move || Some(placed(make()))).unwrap_or_default()
-}
-
-/// The view of what `mount` made, its title followed.
-fn placed(mounted: Mounted) -> El {
-    let Mounted { view, title } = mounted;
-    if let Some(title) = title {
-        Effect::new(move |_| {
-            let title = title.get();
-            if !title.is_empty() {
-                set_title(&title);
-            }
-        });
-    }
-    view
+pub fn mount_stateless(make: impl FnOnce() -> El) -> u64 {
+    mount(move || Some(make())).unwrap_or_default()
 }
 
 /// A file the person chose, or the command line named.

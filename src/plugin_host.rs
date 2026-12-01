@@ -298,8 +298,6 @@ pub struct WorkspaceAsks {
 pub struct Asks {
     /// Hands a URL to the desktop.
     pub open_url: Option<OpenUrl>,
-    /// The title of the plugin's pane.
-    pub set_title: Option<SetTitle>,
     /// Told the pane's state as it is now, as WAVE text.
     pub set_state: Option<Rc<dyn Fn(String)>>,
     /// The shell's theme.
@@ -334,13 +332,10 @@ pub type SaveSeed = Rc<dyn Fn(&Seed) -> Result<PathBuf, String>>;
 
 /// Hands a URL to the desktop.
 pub type OpenUrl = Rc<dyn Fn(&str)>;
-/// Says the title of a plugin's pane.
-pub type SetTitle = Rc<dyn Fn(String)>;
 
 /// What a plugin asks of the host beyond the document.
 enum Asked {
     OpenUrl(String),
-    SetTitle(String),
     /// The pane's state as it is now, as WAVE text.
     SetState(String),
     ApplyTheme(Seed),
@@ -762,11 +757,6 @@ impl self::horizon::ui::desktop::Host for State {
 }
 
 impl self::horizon::ui::pane::Host for State {
-    fn set_title(&mut self, title: String) -> wasmtime::Result<()> {
-        (self.left.lock().unwrap().asked).push(Asked::SetTitle(title));
-        Ok(())
-    }
-
     fn set_state(&mut self, state: String) -> wasmtime::Result<()> {
         (self.left.lock().unwrap().asked).push(Asked::SetState(state));
         Ok(())
@@ -1481,11 +1471,6 @@ impl Loaded {
                 Asked::OpenUrl(url) => {
                     if let Some(open_url) = &self.asks.open_url {
                         open_url(&url);
-                    }
-                }
-                Asked::SetTitle(title) => {
-                    if let Some(set_title) = &self.asks.set_title {
-                        set_title(title);
                     }
                 }
                 Asked::SetState(state) => {

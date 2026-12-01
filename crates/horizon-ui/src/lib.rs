@@ -51,6 +51,7 @@ mod shared;
 mod sheet;
 #[cfg(not(target_family = "wasm"))]
 pub mod testing;
+mod title;
 mod value;
 #[cfg(not(target_family = "wasm"))]
 pub mod windowed;

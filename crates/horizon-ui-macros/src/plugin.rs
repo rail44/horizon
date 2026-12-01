@@ -8,9 +8,9 @@
 //!     again -- not all the view holds, only what says what it shows;
 //!   - `fn mount`: the view, given the state as a signal (an
 //!     `Accessor<Option<State>>` and its `Setter`): what it writes goes
-//!     to the workspace. It gives a `horizon_ui::guest::Mounted`, the view
-//!     with its title and what carries out its commands. (A plugin whose
-//!     panes keep nothing has no `State`, and its `mount` takes nothing.)
+//!     to the workspace. It gives the view's root, which says the pane's
+//!     title (`El::title`). (A plugin whose panes keep nothing has no
+//!     `State`, and its `mount` takes nothing.)
 //!   - the commands of a pane that shows the view are declared on its
 //!     elements (`El::commands`), where the shell reads them;
 //!   - a function marked `#[create(..)]`: what a new pane's state is made
@@ -81,7 +81,7 @@
 //!         pub fn mount(
 //!             state: Accessor<Option<State>>,
 //!             set_state: Setter<Option<State>>,
-//!         ) -> Mounted { .. }
+//!         ) -> El { .. }
 //!
 //!         #[create(file(types = ["text/markdown"]))]
 //!         pub fn create(file: File) -> State { .. }

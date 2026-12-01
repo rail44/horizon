@@ -56,7 +56,6 @@ impl Shell {
         let kept = self.kept();
         Asks {
             open_url: Some(kept.open_url.clone()),
-            set_title: None,
             set_state: None,
             theme: Some(self.theme_asks()),
             sessions: Some(self.session_asks()),

@@ -36,7 +36,6 @@ mod wiki {
     pub mod pane {
         use std::path::PathBuf;
 
-        use horizon_ui::guest::Mounted;
         use horizon_ui::{Accessor, Callback, Component, Setter};
 
         use crate::navigation::Navigation;
@@ -48,7 +47,10 @@ mod wiki {
             pub path: Option<String>,
         }
 
-        pub fn mount(state: Accessor<Option<State>>, set_state: Setter<Option<State>>) -> Mounted {
+        pub fn mount(
+            state: Accessor<Option<State>>,
+            set_state: Setter<Option<State>>,
+        ) -> horizon_ui::El {
             let path = Accessor::from(move || {
                 state.with(|state| state.as_ref()?.path.as_ref().map(PathBuf::from))
             });
@@ -61,24 +63,22 @@ mod wiki {
                 }),
             );
             let open_url = Callback::new(|url: String| horizon_ui::guest::open_url(&url));
-            Mounted {
-                view: Wiki {
-                    path,
-                    can_go_back: Accessor::from(move || navigation.can_go_back()),
-                    on_follow: Callback::new(move |path| navigation.follow(path)),
-                    on_back: Callback::new(move |()| navigation.back()),
-                    open_url,
-                }
-                .view(),
-                // The pane is titled for the page shown.
-                title: Some(Accessor::from(move || {
-                    path.with(|path| {
-                        (path.as_deref().and_then(|path| path.file_name()))
-                            .map(|name| name.to_string_lossy().into_owned())
-                            .unwrap_or_default()
-                    })
-                })),
+            Wiki {
+                path,
+                can_go_back: Accessor::from(move || navigation.can_go_back()),
+                on_follow: Callback::new(move |path| navigation.follow(path)),
+                on_back: Callback::new(move |()| navigation.back()),
+                open_url,
             }
+            .view()
+            // The pane is titled for the page shown.
+            .title(move || {
+                path.with(|path| {
+                    (path.as_deref().and_then(|path| path.file_name()))
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                })
+            })
         }
 
         #[create]

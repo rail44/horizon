@@ -14,11 +14,8 @@
 #[horizon_ui::plugin(name = "components", title = "Components")]
 mod gallery {
     pub mod pane {
-        pub fn mount() -> horizon_ui::guest::Mounted {
-            horizon_ui::guest::Mounted {
-                view: horizon_components::gallery(),
-                title: None,
-            }
+        pub fn mount() -> horizon_ui::El {
+            horizon_components::gallery()
         }
     }
 }
