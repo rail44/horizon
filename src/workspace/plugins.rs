@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::{Callback, El, el};
-use horizon_ui::{Setter, signal};
+use horizon_ui::{Setter, effect, signal, untrack};
 
 mod styles {
     horizon_ui::css_module! {"
@@ -368,9 +368,12 @@ impl Shell {
         let shell = *self;
         let kept = self.kept();
         let (title, set_title) = signal(shown.title.clone());
+        // Moves as the pane says its state is another.
+        let (states, set_states) = signal(0u64);
         let asks = Asks {
             open_url: Some(kept.open_url.clone()),
             set_title: Some(Rc::new(move |text| set_title.set(text))),
+            state_changed: Some(Rc::new(move || set_states.update(|states| *states += 1))),
             theme: Some(self.theme_asks()),
             sessions: Some(self.session_asks()),
             modal: Some(self.modal_asks(None)),
@@ -384,13 +387,16 @@ impl Shell {
         let Some(running) = running else {
             return (root, Shown::none(name));
         };
-        // What the pane keeps, and its title, after the page's effects.
+        // What the pane keeps, and its title, as the pane says they are
+        // other: the state read of it then.
         let keeping = running.clone();
-        horizon_ui::each_effects(move || {
-            let state = keeping.state().map(serde_json::Value::String);
+        effect(move |_| {
+            states.track();
+            let title = title.get();
+            let state = untrack(|| keeping.state()).map(serde_json::Value::String);
             let now = PluginPane {
                 name: name.to_string(),
-                title: title.get_untracked(),
+                title,
                 state: state.unwrap_or_default(),
             };
             shell.kept_in_model(pane, now);

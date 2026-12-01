@@ -82,10 +82,11 @@ mod wiki {
             mounted.unwrap_or_default()
         }
 
+        /// (Read tracked: the host is told as it changes.)
         pub fn state() -> State {
             let path = NAVIGATION
                 .get()
-                .and_then(|navigation| navigation.path.get_untracked());
+                .and_then(|navigation| navigation.path.get());
             State {
                 path: path.map(|path| path.to_string_lossy().into_owned()),
             }

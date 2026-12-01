@@ -764,6 +764,27 @@ pub fn set_title(title: &str) {
     bindings::horizon::ui::pane::set_title(title);
 }
 
+/// Tells the host each time what `read` reads says otherwise, under the
+/// owner the view was mounted under: how the pane's state (`read`, the
+/// pane's `state`) reaches what the workspace keeps of the pane. Not as
+/// it starts: the host mounted it on that.
+#[doc(hidden)]
+pub fn follow_state(read: impl Fn() + 'static) {
+    let owner = KEPT.with(|kept| kept.owner.borrow().clone());
+    let follow = move || {
+        Effect::new(move |was: Option<()>| {
+            read();
+            if was.is_some() {
+                bindings::horizon::ui::pane::state_changed();
+            }
+        });
+    };
+    match owner {
+        Some(owner) => owner.with(follow),
+        None => follow(),
+    }
+}
+
 /// A file the person chose, or the command line named.
 pub use bindings::horizon::ui::files::File;
 

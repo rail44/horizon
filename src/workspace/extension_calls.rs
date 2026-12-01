@@ -57,6 +57,7 @@ impl Shell {
         Asks {
             open_url: Some(kept.open_url.clone()),
             set_title: None,
+            state_changed: None,
             theme: Some(self.theme_asks()),
             sessions: Some(self.session_asks()),
             modal: None,

@@ -435,6 +435,7 @@ fn pane_of(module: ItemMod) -> syn::Result<Pane> {
     let mut commands = Commands::default();
     let mut asked = Vec::new();
     let (mut mounts, mut states) = (false, false);
+    let mut mount = None::<(ItemFn, Vec<syn::Ident>)>;
 
     for item in items {
         match item {
@@ -486,7 +487,11 @@ fn pane_of(module: ItemMod) -> syn::Result<Pane> {
                 mounts |= named == "mount";
                 states |= named == "state";
                 lines.push(format!("        {named}: {shape};"));
-                functions.push(forward(&function, &names));
+                match named == "mount" {
+                    // (Made once whether the pane keeps a state is known.)
+                    true => mount = Some((function.clone(), names)),
+                    false => functions.push(forward(&function, &names)),
+                }
                 kept.push(Item::Fn(function));
             }
             other => kept.push(other),
@@ -502,6 +507,26 @@ fn pane_of(module: ItemMod) -> syn::Result<Pane> {
                 Ok(())
             })?;
         }
+    }
+    // The view mounted, and, where the pane keeps a state, that state
+    // told to the host as it changes.
+    if let Some((function, names)) = &mount {
+        let (inputs, output) = (&function.sig.inputs, &function.sig.output);
+        let followed = states.then(|| {
+            quote! {
+                // (The module's, not the parameter of the same name.)
+                horizon_ui::guest::follow_state(|| {
+                    let _ = self::state();
+                });
+            }
+        });
+        functions.push(quote! {
+            fn mount(#inputs) #output {
+                let mounted = mount(#(#names),*);
+                #followed
+                mounted
+            }
+        });
     }
     // A pane keeps a state and says it, or keeps none.
     match (&record, mounts, states) {

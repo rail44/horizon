@@ -300,6 +300,8 @@ pub struct Asks {
     pub open_url: Option<OpenUrl>,
     /// The title of the plugin's pane.
     pub set_title: Option<SetTitle>,
+    /// Told the pane's state says otherwise than it did.
+    pub state_changed: Option<Rc<dyn Fn()>>,
     /// The shell's theme.
     pub theme: Option<ThemeAsks>,
     /// The workspace's sessions.
@@ -339,6 +341,8 @@ pub type SetTitle = Rc<dyn Fn(String)>;
 enum Asked {
     OpenUrl(String),
     SetTitle(String),
+    /// The pane's state says otherwise than it did.
+    StateChanged,
     ApplyTheme(Seed),
     /// The answer goes back to the plugin's task that waits for it.
     SaveTheme(Seed, tokio::sync::oneshot::Sender<Result<String, String>>),
@@ -760,6 +764,11 @@ impl self::horizon::ui::desktop::Host for State {
 impl self::horizon::ui::pane::Host for State {
     fn set_title(&mut self, title: String) -> wasmtime::Result<()> {
         (self.left.lock().unwrap().asked).push(Asked::SetTitle(title));
+        Ok(())
+    }
+
+    fn state_changed(&mut self) -> wasmtime::Result<()> {
+        (self.left.lock().unwrap().asked).push(Asked::StateChanged);
         Ok(())
     }
 }
@@ -1477,6 +1486,11 @@ impl Loaded {
                 Asked::SetTitle(title) => {
                     if let Some(set_title) = &self.asks.set_title {
                         set_title(title);
+                    }
+                }
+                Asked::StateChanged => {
+                    if let Some(state_changed) = &self.asks.state_changed {
+                        state_changed();
                     }
                 }
                 Asked::ApplyTheme(seed) => {
