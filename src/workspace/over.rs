@@ -7,6 +7,7 @@
 //! is: what is in it says how large it is, and draws no frame.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use horizon_components::Dialog;
 use horizon_ui::effect;
@@ -14,6 +15,7 @@ use horizon_ui::keys::Key;
 use horizon_ui::{Callback, Component, El, el};
 
 use super::{Modal, Over, Shell, styles};
+use crate::extension::Extension;
 use crate::plugin_host::ModalAsks;
 
 pub(super) fn view(shell: Shell, inside: impl Component) -> El {
@@ -62,10 +64,9 @@ impl Over {
 }
 
 impl Shell {
-    /// What this shell does to put an extension's view over the workspace.
-    /// The view is `by`'s: the instance made for a command, if one of
-    /// those asks.
-    pub(super) fn modal_asks(&self, by: Option<u64>) -> ModalAsks {
+    /// What this shell does to put an extension's view over the workspace:
+    /// `by`'s instance is held while it is there.
+    pub(super) fn modal_asks(&self, by: Option<Arc<Extension>>) -> ModalAsks {
         let shell = *self;
         ModalAsks {
             open: Rc::new(move |node, closed| {
@@ -74,9 +75,10 @@ impl Shell {
                 kept.over_asked.set(asked);
                 let view = El(node);
                 let sheet = self::view(shell, view);
+                let held = (by.as_ref()).and_then(|by| shell.hold(by).ok());
                 let before = kept.over.replace(Some(Over {
                     asked,
-                    by,
+                    _held: held,
                     view,
                     sheet,
                     closed,

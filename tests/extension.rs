@@ -1085,19 +1085,19 @@ fn an_extensions_own_command_is_carried_out_with_no_pane_of_it() {
     // A command that leaves nothing over the workspace: what was made to
     // carry it out is let go of.
     run("do-nothing");
-    opened.until("let go of", || opened.shell.commanded() == 0);
+    opened.until("let go of", || !opened.shell.running("fixture"));
     assert!(!over());
 
     // One that puts a view there: what carries it out stays for as long
     // as the view does, and is let go of once the view is left.
     run("show-over-alone");
     opened.until("the view over the workspace", || over() && there());
-    assert_eq!(opened.shell.commanded(), 1);
+    assert!(opened.shell.running("fixture"));
     opened.app.run_effects();
     opened.app.resolve();
     opened.key(Key::Named(NamedKey::Escape));
     opened.until("the view left", || !over() && !there());
-    opened.until("let go of", || opened.shell.commanded() == 0);
+    opened.until("let go of", || !opened.shell.running("fixture"));
 
     // The view takes itself away on a key of its own.
     run("show-over-alone");
@@ -1106,7 +1106,7 @@ fn an_extensions_own_command_is_carried_out_with_no_pane_of_it() {
     opened.app.resolve();
     opened.key(Key::Character("c".into()));
     opened.until("the view left", || !over() && !there());
-    opened.until("let go of", || opened.shell.commanded() == 0);
+    opened.until("let go of", || !opened.shell.running("fixture"));
 
     // A chord the configuration binds to it carries it out, whatever the
     // cursor's pane shows.

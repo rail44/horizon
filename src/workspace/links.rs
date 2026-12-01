@@ -32,8 +32,9 @@ impl Shell {
             return false;
         };
         let path = path.to_path_buf();
-        self.run_for_extension("open", None, move |asks, wake, failed| {
-            extension.open(&path, asks, wake, failed)
+        let opening = extension.clone();
+        self.run_for_extension(&extension, "open", move |running| {
+            opening.open(running, &path)
         });
         true
     }

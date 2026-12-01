@@ -23,6 +23,7 @@ mod styles {
 use horizon_workspace::{PaneId, PluginPane, SessionId};
 
 use super::Shell;
+use super::instances::Hold;
 use crate::background::Background;
 use crate::board::plugin::{
     BoardListPlugin, BoardThreadPlugin, ListAsked, ThreadAsked, ThreadState,
@@ -30,7 +31,7 @@ use crate::board::plugin::{
 use crate::board::{list, thread};
 use crate::extension::Extension;
 use crate::plugin::{Given, Mounted, Plugin};
-use crate::plugin_host::{Asks, Failure, ThemeAsks};
+use crate::plugin_host::{Failure, ThemeAsks};
 use crate::preview::{PreviewPlugin, Target};
 use crate::terminal::plugin::TerminalPlugin;
 use horizon_theme::seed::{ResolvedFallback, Seed};
@@ -320,17 +321,20 @@ impl Shell {
         }
     }
 
-    /// The view of `extension` made on `state`, in an element of its own
-    /// that says so where it could not be made or has failed since, and
-    /// what runs it. It runs for as long as what this is called under
-    /// lasts.
+    /// The view of `extension` made on `state` in its instance, in an
+    /// element of its own that says so where it could not be made or the
+    /// instance has failed since, and what holds the instance with the
+    /// view's root.
     pub(super) fn run_extension(
         &self,
         extension: &Arc<Extension>,
-        asks: Asks,
         state: Option<&str>,
-    ) -> (El, Option<Rc<crate::extension::Running>>) {
-        let failed = Failure::new();
+    ) -> (El, Option<(Hold, u64)>) {
+        let held = self.hold(extension);
+        let failed = match &held {
+            Ok(held) => held.instance().failed,
+            Err(_) => Failure::new(),
+        };
         let root = el("div").class(styles::EXTENSION).when(
             move || failed.said.get().is_some(),
             move || {
@@ -339,23 +343,25 @@ impl Shell {
                     .text(move || failed.said.get().unwrap_or_default())
             },
         );
-        let running = match extension.instantiate(asks, self.kept().wake.clone(), failed) {
-            Ok(running) => Rc::new(running),
+        let held = match held {
+            Ok(held) => held,
             Err(error) => {
                 failed.set.set(Some(error));
                 return (root, None);
             }
         };
-        match running.mount(state) {
+        match held.instance().running.mount(state) {
             Ok(node) => {
                 root.child(El(NodeId::from_u64(node)));
+                (root, Some((held, node)))
             }
-            Err(error) => failed.set.update(|failed| {
-                failed.get_or_insert(error);
-            }),
+            Err(error) => {
+                failed.set.update(|failed| {
+                    failed.get_or_insert(error);
+                });
+                (root, None)
+            }
         }
-        running.follow();
-        (root, Some(running))
     }
 
     /// A pane of `extension` on the state the model keeps for it, which
@@ -367,27 +373,25 @@ impl Shell {
         shown: &PluginPane,
     ) -> (El, Shown) {
         let shell = *self;
-        let kept = self.kept();
         let (title, set_title) = signal(shown.title.clone());
         let (state, set_state) = signal(shown.state.clone());
-        let asks = Asks {
-            open_url: Some(kept.open_url.clone()),
-            set_state: Some(Rc::new(move |_, text| {
-                set_state.set(serde_json::Value::String(text))
-            })),
-            theme: Some(self.theme_asks()),
-            sessions: Some(self.session_asks()),
-            modal: Some(self.modal_asks(None)),
-            workspace: Some(self.workspace_asks()),
-            calls: self.call_asks(&extension),
-            provided: Some(self.provided_asks()),
-            agent_program: kept.agent_program.clone(),
-        };
         let name = extension.name;
-        let (root, running) = self.run_extension(&extension, asks, shown.state.as_str());
-        let Some(running) = running else {
+        let (root, held) = self.run_extension(&extension, shown.state.as_str());
+        let Some((held, view)) = held else {
             return (root, Shown::none(name));
         };
+        // The state its view says, kept for the pane; the view let go of,
+        // and the instance with it if nothing else holds it, as the pane
+        // goes.
+        let instance = held.instance().clone();
+        instance.says_state_to(view, move |text| {
+            set_state.set(serde_json::Value::String(text))
+        });
+        let running = instance.running.clone();
+        horizon_ui::on_cleanup(move || {
+            instance.unmount(view);
+            drop(held);
+        });
         // What the pane keeps, and its title, as the pane says they are.
         effect(move |_| {
             let now = PluginPane {

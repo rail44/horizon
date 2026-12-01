@@ -8,29 +8,24 @@
 //! of what the bar reads. A sheet over the workspace takes every key
 //! (`over`), so under one the bar reads no further.
 
-use std::rc::Rc;
-
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::keys::{self, Kept};
 use horizon_ui::{El, each_layout};
-use horizon_ui::{Owner, effect, signal};
+use horizon_ui::{effect, signal};
 use horizon_workspace::Workspace;
 
 use super::keymap::Bound;
 use super::keys::MODE;
 use super::{Shell, plugins};
-use crate::extension::Running;
-use crate::plugin_host::{Asks, Failure};
 
 /// The extension the status bar is.
 const STATUS_BAR: &str = "status-bar";
 
-/// The status bar shown: its view, the extension running it, and what it
-/// runs under, which ends it.
+/// The status bar shown: its view, and what holds the extension's
+/// instance while it is.
 pub(super) struct Shown {
     root: El,
-    owner: Owner,
-    _running: Rc<Running>,
+    held: super::instances::Hold,
 }
 
 fn kept(spelled: &str, label: &str, typed: bool) -> Kept {
@@ -131,36 +126,23 @@ impl Shell {
         // into nodes that are gone.)
         let gone = kept.status_bar.borrow_mut().take();
         if let Some(shown) = gone {
-            shown.owner.cleanup();
+            shown.held.instance().unmount(shown.root.0.as_u64());
             horizon_ui::host::remove(shown.root.0);
         }
         let Some(extension) = plugins::extension(STATUS_BAR) else {
             return;
         };
-        let owner = kept.owner.child();
-        let shown = owner.with(|| {
-            let failed = Failure::new();
-            let shown = extension.show_status_bar(Asks::default(), kept.wake.clone(), failed);
-            shown.map(|(running, node)| {
-                let running = Rc::new(running);
-                running.follow();
-                (running, node)
-            })
+        let shown = self.hold(&extension).and_then(|held| {
+            let root = extension.show_status_bar(&held.instance().running)?;
+            Ok((held, root))
         });
         match shown {
-            Ok((running, node)) => {
+            Ok((held, node)) => {
                 let root = El(NodeId::from_u64(node));
                 place.child(root);
-                *kept.status_bar.borrow_mut() = Some(Shown {
-                    root,
-                    owner,
-                    _running: running,
-                });
+                *kept.status_bar.borrow_mut() = Some(Shown { root, held });
             }
-            Err(error) => {
-                owner.cleanup();
-                eprintln!("horizon: {STATUS_BAR}: {error}");
-            }
+            Err(error) => eprintln!("horizon: {STATUS_BAR}: {error}"),
         }
     }
 }

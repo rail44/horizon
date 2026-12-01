@@ -21,6 +21,14 @@ pub const ATTRIBUTE: &str = "data-commands";
 
 type Run = Rc<dyn Fn()>;
 
+/// What a command is carried out under: the owner of the view that
+/// declares it, so that what it makes goes with that view.
+type Under = Option<reactive_graph::owner::Owner>;
+
+/// What an element's commands are carried out under, and what carries
+/// each out by its name.
+type Declaring = (Under, Vec<(String, Run)>);
+
 /// A command a view declares: its name (kebab-case, what a key binding
 /// and the command line name it by), its title and what it does, as the
 /// palette lists it, and what carries it out. It takes nothing.
@@ -99,18 +107,25 @@ pub fn declared(attribute: &str) -> Vec<Declared> {
 
 thread_local! {
     /// What carries out each element's commands, by their names.
-    static RUNS: RefCell<HashMap<NodeId, Vec<(String, Run)>>> = RefCell::default();
+    static RUNS: RefCell<HashMap<NodeId, Declaring>> = RefCell::default();
 }
 
 /// Carries out the command `name` that `element` declares: `false` where
 /// it declares none of that name.
 pub fn run(element: El, name: &str) -> bool {
-    let run = RUNS.with_borrow(|runs| {
-        (runs.get(&element.0).into_iter().flatten())
-            .find(|(named, _)| named == name)
-            .map(|(_, run)| run.clone())
+    let found = RUNS.with_borrow(|runs| {
+        let (under, runs) = runs.get(&element.0)?;
+        let run = (runs.iter()).find(|(named, _)| named == name)?.1.clone();
+        Some((under.clone(), run))
     });
-    run.inspect(|run| run()).is_some()
+    let Some((under, run)) = found else {
+        return false;
+    };
+    match under {
+        Some(owner) => owner.with(|| run()),
+        None => run(),
+    }
+    true
 }
 
 impl El {
@@ -125,7 +140,8 @@ impl El {
             .map(|command| (command.declared.name, command.run))
             .collect();
         let node = self.0;
-        RUNS.with_borrow_mut(|kept| kept.insert(node, runs));
+        let under = reactive_graph::owner::Owner::current();
+        RUNS.with_borrow_mut(|kept| kept.insert(node, (under, runs)));
         crate::on_cleanup(move || {
             RUNS.with_borrow_mut(|kept| kept.remove(&node));
         });

@@ -75,8 +75,11 @@ impl Shell {
             release: Rc::new(move |interface, id| shell.release_provided(&interface, id, false)),
             now: ProvidedNow {
                 call: Rc::new(move |call| shell.call_provider(call, true)),
+                // (Queued even here: a resource is dropped as a view is let
+                // go of, which may be while the provider is in a call that
+                // led to it.)
                 release: Rc::new(move |interface, id| {
-                    shell.release_provided(&interface, id, true);
+                    shell.release_provided(&interface, id, false);
                 }),
             },
         }

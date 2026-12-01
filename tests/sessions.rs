@@ -1069,7 +1069,7 @@ fn the_session_manager_is_the_list_over_the_workspace() {
         opened.model(Workspace::active_session_id),
         Some(made.finished)
     );
-    opened.until("let go of", || opened.shell.commanded() == 0);
+    opened.until("let go of", || !opened.shell.running("sessions"));
 
     // Escape leaves it, a search under way or not: the keys go back to
     // the pane that had them.

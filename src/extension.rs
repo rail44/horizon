@@ -732,23 +732,18 @@ impl Extension {
         given(name, &command.parameters, args).map(drop)
     }
 
-    /// Carries out the extension's own command `name`, given each
-    /// parameter as WAVE text, in an instance made for it, which is what
-    /// comes back: it is the command's, and what the command put over the
-    /// workspace goes with it.
+    /// Carries out the extension's own command `name` in its instance
+    /// `running`, given each parameter as WAVE text.
     pub fn run_command(
-        self: &Arc<Self>,
+        &self,
+        running: &Running,
         name: &str,
         args: &[String],
-        asks: Asks,
-        wake: Wake,
-        failed: Failure,
-    ) -> Result<Running, String> {
+    ) -> Result<(), String> {
         let command = (self.commands.iter())
             .find(|command| command.name == name)
             .ok_or_else(|| format!("`{}` has no command `{name}`", self.name))?;
         let given = given(name, &command.parameters, args)?;
-        let running = self.instantiate(asks, wake, failed)?;
         let named = name.to_string();
         let ran = running.loaded.call(|plugin, accessor| {
             Box::pin(async move {
@@ -756,11 +751,7 @@ impl Extension {
                 command.call_concurrent(accessor, &given, &mut []).await
             })
         });
-        match ran {
-            Some(()) => Ok(running),
-            None => Err((failed.said.get_untracked())
-                .unwrap_or_else(|| format!("`{name}` was not carried out"))),
-        }
+        ran.ok_or_else(|| format!("`{name}` was not carried out"))
     }
 }
 
@@ -802,19 +793,11 @@ impl Extension {
         crate::media_type::is_of(path, &self.opens)
     }
 
-    /// Opens the file at `path` in an instance made for it, which is what
-    /// comes back, as [`Extension::run_command`] carries out a command.
-    pub fn open(
-        self: &Arc<Self>,
-        path: &Path,
-        asks: Asks,
-        wake: Wake,
-        failed: Failure,
-    ) -> Result<Running, String> {
+    /// Opens the file at `path` in its instance `running`.
+    pub fn open(&self, running: &Running, path: &Path) -> Result<(), String> {
         if self.opens.is_empty() {
             return Err(format!("`{}` opens no file", self.name));
         }
-        let running = self.instantiate(asks, wake, failed)?;
         let path = path.to_path_buf();
         let opened = running.loaded.call(|plugin, accessor| {
             Box::pin(async move {
@@ -826,27 +809,17 @@ impl Extension {
                 open.call_concurrent(accessor, &[file], &mut []).await
             })
         });
-        match opened {
-            Some(()) => Ok(running),
-            None => Err((failed.said.get_untracked())
-                .unwrap_or_else(|| format!("`{}` did not open the file", self.name))),
-        }
+        opened.ok_or_else(|| format!("`{}` did not open the file", self.name))
     }
 }
 
 impl Extension {
-    /// Shows the status bar in an instance made for it, which comes back
-    /// with the bar's view, its root node.
-    pub fn show_status_bar(
-        self: &Arc<Self>,
-        asks: Asks,
-        wake: Wake,
-        failed: Failure,
-    ) -> Result<(Running, u64), String> {
+    /// Shows the status bar in its instance `running`: the bar's view,
+    /// its root node.
+    pub fn show_status_bar(&self, running: &Running) -> Result<u64, String> {
         if !self.status_bar {
             return Err(format!("`{}` shows no status bar", self.name));
         }
-        let running = self.instantiate(asks, wake, failed)?;
         let root = running.loaded.call(|plugin, accessor| {
             Box::pin(async move {
                 let mount = function(plugin, accessor, Some(STATUS_BAR), "mount")?;
@@ -856,9 +829,8 @@ impl Extension {
             })
         });
         match root {
-            Some(Val::U64(root)) => Ok((running, root)),
-            _ => Err((failed.said.get_untracked())
-                .unwrap_or_else(|| "the status bar was not built".to_string())),
+            Some(Val::U64(root)) => Ok(root),
+            _ => Err("the status bar was not built".to_string()),
         }
     }
 }

@@ -900,8 +900,41 @@ thread_local! {
 
 /// Runs `task` as one of the plugin's own tasks: it goes on after the call
 /// that asked for it, the host giving it a turn whenever it is woken.
-pub fn spawn(task: impl std::future::Future<Output = ()> + 'static) {
+/// [`spawn`] for a task that says itself when it ends (a watch, a view
+/// over the workspace), whatever it was started under.
+fn spawn_unowned(task: impl std::future::Future<Output = ()> + 'static) {
     ASKED.with(|asked| asked.borrow_mut().push(Box::pin(task)));
+    if let Some(starter) = STARTER.with(|starter| starter.borrow().clone()) {
+        starter.wake();
+    }
+}
+
+pub fn spawn(task: impl std::future::Future<Output = ()> + 'static) {
+    // (Started by a view, it ends with that view: dropped, with what it
+    // waits on, when what it was started under is let go of.)
+    let task: Task = match Owner::current() {
+        Some(_) => {
+            let ended = Rc::new(Cell::new(false));
+            let waits: Rc<RefCell<Option<std::task::Waker>>> = Rc::default();
+            let (ending, woken) = (ended.clone(), waits.clone());
+            crate::reactive::on_cleanup(move || {
+                ending.set(true);
+                if let Some(waker) = woken.borrow_mut().take() {
+                    waker.wake();
+                }
+            });
+            let mut task = Box::pin(task);
+            Box::pin(std::future::poll_fn(move |context| {
+                if ended.get() {
+                    return std::task::Poll::Ready(());
+                }
+                *waits.borrow_mut() = Some(context.waker().clone());
+                task.as_mut().poll(context)
+            }))
+        }
+        None => Box::pin(task),
+    };
+    ASKED.with(|asked| asked.borrow_mut().push(task));
     if let Some(starter) = STARTER.with(|starter| starter.borrow().clone()) {
         starter.wake();
     }
@@ -939,7 +972,7 @@ pub fn watch(path: &str, changed: impl Fn() + 'static) -> Watch {
     // before that would not be seen. (Held for as long as the task runs:
     // a change between two waits is told at the second.)
     let watching = bindings::horizon::ui::files::Watch::new(path);
-    spawn(async move {
+    spawn_unowned(async move {
         while !stops.get() {
             let waited = watching.changed().await;
             if stops.get() || waited.is_err() {
@@ -1016,7 +1049,7 @@ where
     let gone = Rc::new(Cell::new(false));
     let going = gone.clone();
     crate::reactive::on_cleanup(move || going.set(true));
-    spawn(follow(Rc::new(move || !gone.get())));
+    spawn_unowned(follow(Rc::new(move || !gone.get())));
 }
 
 /// Runs the plugin's own function `name` (one marked `#[call]`) apart from
@@ -1051,7 +1084,7 @@ pub fn wave_string(text: &str) -> String {
 /// tasks, and says the call is done once it has.
 #[doc(hidden)]
 pub fn spawn_call(task: impl std::future::Future<Output = ()> + 'static) {
-    spawn(async move {
+    spawn_unowned(async move {
         task.await;
         bindings::horizon::ui::calls::done();
     });
@@ -1111,6 +1144,11 @@ pub fn modal(view: impl FnOnce(Close) -> El) {
     let outer = Owner::new();
     let inner = outer.child();
     let close = Close::default();
+    // (Opened by a view, it goes with that view.)
+    if Owner::current().is_some() {
+        let closing = close.clone();
+        crate::reactive::on_cleanup(move || closing.close());
+    }
     let root = inner.with(|| view(close.clone()));
     let shown = bindings::horizon::ui::modal::Modal::new(id(root));
     // (A task does not change the document: the view is let go of by an
@@ -1125,7 +1163,7 @@ pub fn modal(view: impl FnOnce(Close) -> El) {
         })
     });
     let closing = close.0;
-    spawn(async move {
+    spawn_unowned(async move {
         {
             let mut closed = std::pin::pin!(shown.closed());
             std::future::poll_fn(|context| {

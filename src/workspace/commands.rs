@@ -2,17 +2,13 @@
 //! model: the palette and the mode's keys are bindings to them.
 
 use std::path::Path;
-use std::rc::Rc;
 use std::sync::Arc;
 
-use horizon_ui::Owner;
 use horizon_workspace::commands::{CommandCategory, CommandId, CommandState, command_entries};
 use horizon_workspace::{CloseCursorOutcome, Side, Workspace};
 
 use super::{Modal, Placement, Shell, plugins};
 use crate::extension::{Extension, Running};
-use crate::plugin_host::{Asks, Failure};
-use crate::wake::Wake;
 
 /// Says that an extension's own command was not carried out, or stopped.
 fn command_failed(command: &str, error: &str) {
@@ -43,18 +39,6 @@ enum By {
     Pane,
     /// The extension of this name, for itself.
     Extension(&'static str),
-}
-
-/// An extension carrying out a command of its own: the instance made for
-/// the command, which lasts as long as what it put over the workspace.
-pub(super) struct Commanded {
-    id: u64,
-    command: &'static str,
-    running: Rc<Running>,
-    /// What it said if it trapped.
-    failed: Failure,
-    /// What the instance's work beside the page's is made under.
-    owner: Owner,
 }
 
 impl Shell {
@@ -153,9 +137,7 @@ impl Shell {
         }
     }
 
-    /// Carries out an extension's own command in an instance made for it.
-    /// The instance is kept for as long as it has a view over the
-    /// workspace ([`Shell::let_go_of_commanded`]).
+    /// Carries out an extension's own command, in its instance.
     fn run_extension_command(&self, extension: &Arc<Extension>, command: &str) {
         let named = (extension.commands.iter()).find(|listed| listed.name == command);
         if let Some(named) = named {
@@ -170,83 +152,30 @@ impl Shell {
         command: &'static str,
         args: Vec<String>,
     ) {
-        let calls = self.call_asks(extension);
-        let extension = extension.clone();
-        self.run_for_extension(command, calls, move |asks, wake, failed| {
-            extension.run_command(command, &args, asks, wake, failed)
+        let carried = extension.clone();
+        self.run_for_extension(extension, command, move |running| {
+            carried.run_command(running, command, &args)
         });
     }
 
-    /// Runs what `start` starts in an instance made for it, as an
-    /// extension's command (`command` names it when it fails): the
-    /// instance is kept for as long as it has a view over the workspace.
+    /// Runs what `start` does in `extension`'s instance, as an extension's
+    /// command (`command` names it when it fails), held while it does:
+    /// what it puts over the workspace holds it after.
     pub(super) fn run_for_extension(
         &self,
+        extension: &Arc<Extension>,
         command: &'static str,
-        calls: Option<crate::plugin_host::CallAsks>,
-        start: impl FnOnce(Asks, Wake, Failure) -> Result<Running, String>,
+        start: impl FnOnce(&Running) -> Result<(), String>,
     ) {
-        let kept = self.kept();
-        let id = kept.commanded_count.get() + 1;
-        kept.commanded_count.set(id);
-        let asks = Asks {
-            open_url: Some(kept.open_url.clone()),
-            set_state: None,
-            theme: Some(self.theme_asks()),
-            sessions: Some(self.session_asks()),
-            modal: Some(self.modal_asks(Some(id))),
-            workspace: Some(self.workspace_asks()),
-            calls,
-            provided: Some(self.provided_asks()),
-            agent_program: kept.agent_program.clone(),
+        let held = match self.hold(extension) {
+            Ok(held) => held,
+            Err(error) => return command_failed(command, &error),
         };
-        // (The shell's, not that of whatever asked for the command, such
-        // as the palette: the instance outlives it.)
-        let owner = kept.owner.child();
-        let failed = owner.with(Failure::new);
-        match start(asks, kept.wake.clone(), failed) {
-            Ok(running) => {
-                let running = Rc::new(running);
-                owner.with(|| running.follow());
-                kept.commanded.borrow_mut().push(Commanded {
-                    id,
-                    command,
-                    running,
-                    failed,
-                    owner,
-                });
-            }
-            Err(error) => {
-                owner.cleanup();
-                command_failed(command, &error);
-            }
+        let instance = held.instance();
+        if let Err(error) = start(&instance.running) {
+            let said = instance.failed.said.get_untracked();
+            command_failed(command, &said.unwrap_or(error));
         }
-    }
-
-    /// Lets go of the instances made for commands that have nothing over
-    /// the workspace any more, and of those that stopped: what one of
-    /// those had there is taken away, and what it said is said.
-    pub(super) fn let_go_of_commanded(&self) {
-        let kept = self.kept();
-        let shown = (kept.over.borrow().as_ref()).and_then(|over| over.by);
-        let (stay, go): (Vec<Commanded>, Vec<Commanded>) = (kept.commanded.take().into_iter())
-            .partition(|commanded| shown == Some(commanded.id) && !commanded.running.stopped());
-        // (One begun while these go is kept.)
-        kept.commanded.borrow_mut().splice(0..0, stay);
-        for gone in go {
-            if let Some(error) = gone.failed.said.try_get_untracked().flatten() {
-                command_failed(gone.command, &error);
-            }
-            gone.owner.cleanup();
-            // (What it had over the workspace goes with it.)
-            drop(gone.running);
-        }
-    }
-
-    /// How many instances made for commands there are: those with a view
-    /// over the workspace.
-    pub fn commanded(&self) -> usize {
-        self.kept().commanded.borrow().len()
     }
 
     /// Says on stderr which of the configuration's bindings name no

@@ -200,6 +200,10 @@ impl Shell {
     /// Makes again the panes that show a plugin among `names`, and the
     /// status bar where it is one of them.
     fn remake_panes_of(&self, names: &[&str]) {
+        // (In an instance of the extension as it is read now.)
+        for name in names {
+            self.forget_instance(name);
+        }
         self.remake_status_bar(names);
         let panes: Vec<_> = self.model.with_untracked(|model| {
             (model.all_pane_ids().into_iter())

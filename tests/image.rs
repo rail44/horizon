@@ -205,11 +205,11 @@ fn a_link_to_an_image_is_opened_over_the_workspace_and_escape_takes_it_away() {
         let (_, _, width, height) = opened.bounds(image);
         (width, height) == (3., 2.)
     });
-    assert_eq!(opened.shell.commanded(), 1);
+    assert!(opened.shell.running("image"));
 
     opened.key(Key::Named(NamedKey::Escape));
     opened.until("the image gone", || opened.images().is_empty());
-    opened.until("the instance let go of", || opened.shell.commanded() == 0);
+    opened.until("the instance let go of", || !opened.shell.running("image"));
     // Opened again, it is fetched again: the file may have been written
     // since.
     opened.follow(&uri);
@@ -255,13 +255,13 @@ fn a_link_to_a_file_no_extension_opens_is_left_alone_and_a_web_page_goes_to_the_
     );
     opened.follow(&elsewhere);
     opened.follow("vscode://file/tmp/shot.png");
-    assert_eq!(opened.shell.commanded(), 0);
+    assert!(!opened.shell.running("image"));
     assert!(opened.images().is_empty());
     assert!(opened.to_the_desktop.borrow().is_empty());
 
     opened.follow("https://example.com/x");
     assert_eq!(*opened.to_the_desktop.borrow(), ["https://example.com/x"]);
-    assert_eq!(opened.shell.commanded(), 0);
+    assert!(!opened.shell.running("image"));
     let _ = std::fs::remove_dir_all(&directory);
 }
 

@@ -51,6 +51,7 @@ mod finder;
 pub(crate) mod held;
 mod hints;
 mod hosted;
+mod instances;
 mod keymap;
 mod keys;
 mod layouts;
@@ -401,8 +402,9 @@ impl horizon_ui::Keyed for Modal {
 struct Over {
     /// Which of those asked for it is.
     asked: u64,
-    /// The instance made for a command that put it there, if one did.
-    by: Option<u64>,
+    /// What holds the instance of the extension whose view it is, while
+    /// it is there.
+    _held: Option<instances::Hold>,
     view: El,
     /// The sheet made around it.
     sheet: El,
@@ -502,7 +504,8 @@ struct Kept {
     /// The list a workspace with no tab shows, while it has none.
     choices: Cell<Option<El>>,
     /// The extensions carrying out commands of their own.
-    commanded: RefCell<Vec<commands::Commanded>>,
+    /// Each extension's instance, by its name (`instances`).
+    instances: RefCell<HashMap<&'static str, Rc<instances::Instance>>>,
     /// The instances made for extensions' calls, until each is done.
     called: RefCell<Vec<extension_calls::Called>>,
     /// The instances of the extensions that provide interfaces to others,
@@ -518,7 +521,6 @@ struct Kept {
     hosted: RefCell<HashMap<SessionId, hosted::Hosted>>,
     /// The answers awaited from hosting extensions.
     hosting: RefCell<Vec<hosted::Answering>>,
-    commanded_count: Cell<u64>,
     /// What the sessions the board views name are doing: every board view
     /// is given it.
     board_activity: Accessor<HashMap<SessionId, crate::board::activity::BoardSessionActivity>>,
@@ -1251,14 +1253,13 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
             over: RefCell::default(),
             over_asked: Cell::new(0),
             choices: Cell::new(None),
-            commanded: RefCell::default(),
+            instances: RefCell::default(),
             called: RefCell::default(),
             providing: RefCell::default(),
             resuming: RefCell::default(),
             unreachable: RefCell::default(),
             hosted: RefCell::default(),
             hosting: RefCell::default(),
-            commanded_count: Cell::new(0),
             board_activity,
             set_board_activity,
             board: opening.board,
@@ -1376,7 +1377,6 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
     shell.reload_extensions(configured);
     horizon_ui::each_effects(move || shell.follow_extensions());
     horizon_ui::each_effects(move || {
-        shell.let_go_of_commanded();
         shell.let_go_of_called();
         shell.take_hosting_answers();
         shell.let_go_of_idle_providers();

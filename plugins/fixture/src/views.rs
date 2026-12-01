@@ -206,11 +206,6 @@ pub fn show_over() {
     });
 }
 
-thread_local! {
-    /// The tally a pane of `tally` holds, for as long as the pane is there.
-    static TALLY: std::cell::RefCell<Option<counter::Tally>> = const { std::cell::RefCell::new(None) };
-}
-
 use crate::fixture::horizon_ext::fixture_provider::counter;
 
 /// What another extension provides (`plugins/fixture-provider`), used:
@@ -222,7 +217,8 @@ fn provided(name: &str) -> El {
         "tally" => {
             let tally = counter::open();
             set_said.set(format!("tally {}", tally.add(2)));
-            TALLY.with_borrow_mut(|held| *held = Some(tally));
+            // (Held for as long as the pane's view is.)
+            horizon_ui::on_cleanup(move || drop(tally));
         }
         "tally-dropped" => {
             let tally = counter::open();
@@ -259,12 +255,6 @@ fn program() -> El {
     el("div").text(move || said.get())
 }
 
-thread_local! {
-    /// The agent session a pane of `agent` holds.
-    static SESSION: std::cell::RefCell<Option<crate::fixture::horizon_ext::agent::sessions::Session>> =
-        const { std::cell::RefCell::new(None) };
-}
-
 /// An agent session, started through the agent extension: its id, and how
 /// many messages the agent has sent for it since it was prompted.
 fn agent() -> El {
@@ -293,7 +283,9 @@ fn agent() -> El {
                 break;
             }
         }
-        SESSION.with_borrow_mut(|held| *held = Some(session));
+        // (Held while the task is: for as long as the pane's view is.)
+        std::future::pending::<()>().await;
+        drop(session);
     });
     el("div").text(move || said.get())
 }
