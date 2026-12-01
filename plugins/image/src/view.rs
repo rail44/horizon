@@ -15,7 +15,7 @@ mod styles {
 
 /// The view of the image in the file at `path`.
 pub(crate) fn over(path: &str) -> El {
-    let image = el("img").class(styles::IMAGE).attr("src", &fetched(path));
+    let image = el("img").class(styles::IMAGE).attr("src", fetched(path));
     // (With the keys, for the sheet's Escape.)
     el("div")
         .class(styles::OVER)

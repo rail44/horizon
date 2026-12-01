@@ -99,8 +99,7 @@ impl Component for Select {
             el("div")
                 .class(styles::TRIGGER)
                 .child(
-                    el("span")
-                        .text_dyn(move || shown.get(chosen.get()).cloned().unwrap_or_default()),
+                    el("span").text(move || shown.get(chosen.get()).cloned().unwrap_or_default()),
                 )
                 .child(el("span").class(styles::CHEVRON).text("▾"))
                 .on("click", move |_| {
@@ -116,7 +115,7 @@ impl Component for Select {
                     .children((listed.iter().enumerate()).map(|(index, option)| {
                         el("div")
                             .class(styles::OPTION)
-                            .class_dyn(move || {
+                            .class(move || {
                                 (
                                     (active.get() == index).then_some(styles::ACTIVE),
                                     (chosen.get() == index).then_some(styles::CHOSEN),

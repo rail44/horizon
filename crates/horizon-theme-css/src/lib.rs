@@ -258,7 +258,7 @@ pub const CSS: &str = "
 pub fn themed(theme: impl Fn() -> Theme + 'static, view: El) -> El {
     el("div")
         .class("themed")
-        .attr_dyn("style", move || theme().variables())
+        .attr("style", move || theme().variables())
         .child(view)
 }
 

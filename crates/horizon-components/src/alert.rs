@@ -79,7 +79,7 @@ impl Component for AlertDialog<'_> {
             |label: &str, key: Option<&str>, which: At, kind: ButtonKind, press: Callback<()>| {
                 el("span")
                     .class(styles::ANSWER)
-                    .class_dyn(move || (at.get() == which).then_some(styles::AT))
+                    .class(move || (at.get() == which).then_some(styles::AT))
                     .child(
                         Button {
                             label,

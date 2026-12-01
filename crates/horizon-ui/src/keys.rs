@@ -171,7 +171,7 @@ impl El {
             })
             .collect();
         let typed: Vec<(Chord, Run)> = (keys.into_iter()).flat_map(|key| key.bound).collect();
-        self.attr(ATTRIBUTE, &written(&said))
+        self.attr(ATTRIBUTE, written(&said))
             .on("keydown", move |event: &DomEvent| {
                 let DomEventData::KeyDown(pressed) = &event.data else {
                     return;

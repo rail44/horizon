@@ -181,7 +181,7 @@ fn build(given: Wiki) -> El {
         .child(
             el("div")
                 .class(styles::LAYOUT)
-                .text_dyn(move || {
+                .text(move || {
                     match state.layout.get() {
                         CommentLayout::Margin => TO_DIALOG,
                         CommentLayout::Dialog => TO_MARGIN,
@@ -311,7 +311,7 @@ fn build(given: Wiki) -> El {
                         el("div").class(styles::QUOTED).child(
                             el("span")
                                 .class(styles::QUOTE)
-                                .text(&format!("{COMMENT_ON} “{quote}”")),
+                                .text(format!("{COMMENT_ON} “{quote}”")),
                         ),
                     )
                     .child(composer(state))
@@ -375,11 +375,11 @@ fn build(given: Wiki) -> El {
     // had.)
     let margin = el("div")
         .class(styles::MARGIN)
-        .style_dyn("width", move || {
+        .style("width", move || {
             let width = state.margin.get().filter(|_| wide.get());
             format!("{}px", width.unwrap_or(0.))
         })
-        .style_dyn("min-height", move || {
+        .style("min-height", move || {
             let reach = if wide.get() { state.reach.get() } else { 0. };
             format!("{reach}px")
         })
@@ -415,7 +415,7 @@ fn build(given: Wiki) -> El {
                     let at = slot.clone();
                     let item = el("div")
                         .class(styles::ASIDE)
-                        .style_dyn("top", move || {
+                        .style("top", move || {
                             let top = state.tops.with(|tops| tops.get(&at).copied());
                             format!("{}px", top.unwrap_or(0.))
                         })
@@ -429,7 +429,7 @@ fn build(given: Wiki) -> El {
     let unit = el("div").class(styles::UNIT);
     let row = el("div")
         .class(styles::ROW)
-        .class_dyn(move || (!wide.get()).then_some(styles::NARROW))
+        .class(move || (!wide.get()).then_some(styles::NARROW))
         .child(text)
         .child(margin);
     // After them, the threads whose passage has gone.

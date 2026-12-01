@@ -54,7 +54,7 @@ impl Shell {
                 set_said.set(now);
             }
         });
-        root.attr_dyn(keys::ATTRIBUTE, move || said.get())
+        root.attr(keys::ATTRIBUTE, move || said.get())
     }
 
     /// The shell's own keys now.

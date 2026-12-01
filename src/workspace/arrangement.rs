@@ -342,7 +342,7 @@ fn arrange(
             let edges = in_tab.map(|edges| edges.of_child(across, index, count));
             el("div")
                 .class(styles::CELL)
-                .style_dyn("flex-grow", move || {
+                .style("flex-grow", move || {
                     shell
                         .model
                         .with(|model| weight(model, &weighed))
@@ -393,7 +393,7 @@ fn strip(shell: Shell, group: TabGroupId) -> El {
     let tab = move |index: usize| tabs.with(|tabs: &Vec<TabSummary>| tabs.get(index).cloned());
     el("div")
         .class(styles::TABS)
-        .class_dyn(move || {
+        .class(move || {
             let on = shell.model.with(|model| model.workspace_cursor());
             (
                 (on == Some(Cursor::Strip(group)) && !shell.lent_shown()).then_some(styles::CURSOR),
@@ -433,25 +433,25 @@ fn strip(shell: Shell, group: TabGroupId) -> El {
                         .class(styles::TAB_LABEL)
                         .when(
                             move || line().is_some(),
-                            move || el("div").class(styles::LANDING).class_dyn(line),
+                            move || el("div").class(styles::LANDING).class(line),
                         )
-                        .class_dyn(move || {
+                        .class(move || {
                             tab(index)
                                 .is_some_and(|tab| tab.active)
                                 .then_some(styles::ACTIVE)
                         })
                         // (A view's cursor, on a pane of this tab, not shown.)
-                        .class_dyn(move || {
+                        .class(move || {
                             shell
                                 .lent_cursor_on_tab(group, index)
                                 .then_some(styles::CURSOR)
                         })
                         // (The group with the focus, or the cursor in the mode.)
-                        .class_dyn(move || {
+                        .class(move || {
                             (shell.model.with(Workspace::cursor_group) == Some(group))
                                 .then_some(styles::FOCUSED)
                         })
-                        .child(el("div").class(styles::TITLE).text_dyn(move || {
+                        .child(el("div").class(styles::TITLE).text(move || {
                             tab(index).map_or_default(|tab| {
                                 activity::marked(tab.activity.as_ref(), tab.title)
                             })

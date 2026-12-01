@@ -353,7 +353,7 @@ fn row(state: State, this: Accessor<Row>, rows: &Rows, run: Run, within: El) -> 
     let tone_of = move || this.with(|row| list::chip(&row.session).map(|_| tone(&row.session)));
     let word = move || this.with(|row| list::chip(&row.session).map(str::to_string));
     let terminal = move || this.with(|row| row.session.kind == "terminal");
-    let lead = el("span").class(styles::LEAD).class_dyn(tone_of).children(
+    let lead = el("span").class(styles::LEAD).class(tone_of).children(
         Accessor::from(move || vec![(word(), terminal())]).el_each(|item| {
             let (word, terminal) = &item.get();
             match (word.as_deref(), terminal) {
@@ -368,9 +368,9 @@ fn row(state: State, this: Accessor<Row>, rows: &Rows, run: Run, within: El) -> 
     );
     let title = el("span")
         .class(styles::TITLE)
-        .class_dyn(move || (this.with(|row| !row.session.attached)).then_some(styles::AWAY))
-        .text_dyn(said(|session| session.title.clone()));
-    let time = el("span").class(styles::TIME).text_dyn(move || {
+        .class(move || (this.with(|row| !row.session.attached)).then_some(styles::AWAY))
+        .text(said(|session| session.title.clone()));
+    let time = el("span").class(styles::TIME).text(move || {
         let now = state.now.get();
         this.with(|row| {
             let activity = row.session.activity.as_ref()?;
@@ -387,11 +387,11 @@ fn row(state: State, this: Accessor<Row>, rows: &Rows, run: Run, within: El) -> 
     let second = el("div")
         .class(styles::LINE)
         .child(el("span").class(styles::LEAD))
-        .child(el("span").class(styles::UNDER).text_dyn(said_under));
+        .child(el("span").class(styles::UNDER).text(said_under));
     let element = el("div")
         .class(LIST_ROW)
         .class(styles::ROW)
-        .class_dyn(move || {
+        .class(move || {
             let chosen = is_chosen();
             (
                 chosen.then_some(ROW_SELECTED),
@@ -401,7 +401,7 @@ fn row(state: State, this: Accessor<Row>, rows: &Rows, run: Run, within: El) -> 
         .child(
             el("div")
                 .class(styles::LABEL)
-                .style_dyn("margin-left", move || {
+                .style("margin-left", move || {
                     let depth = this.with(|row| row.depth);
                     format!("{}px", 8 + depth * 16)
                 })
@@ -610,10 +610,9 @@ fn list(shown: Shown) -> El {
             .child(
                 el("div")
                     .class(styles::BAND)
-                    .child(el("span").text_dyn(move || group.with(|group| group.name.clone())))
+                    .child(el("span").text(move || group.with(|group| group.name.clone())))
                     .child(
-                        el("span")
-                            .text_dyn(move || group.with(|group| group.rows.len()).to_string()),
+                        el("span").text(move || group.with(|group| group.rows.len()).to_string()),
                     ),
             )
             .children(
@@ -624,12 +623,12 @@ fn list(shown: Shown) -> El {
     let list = list.when(
         move || groups.with(Vec::is_empty),
         move || {
-            el("div").class(styles::NONE).text_dyn(move || {
-                match state.query.get().trim().is_empty() {
+            el("div")
+                .class(styles::NONE)
+                .text(move || match state.query.get().trim().is_empty() {
                     true => "No sessions".to_string(),
                     false => "No session is found".to_string(),
-                }
-            })
+                })
         },
     );
     // The chosen row is kept in view.

@@ -121,8 +121,8 @@ impl Component for Slider {
             })
             .child(
                 track
-                    .child(el("div").class(styles::RANGE).style_dyn("width", percent))
-                    .child(el("div").class(styles::THUMB).style_dyn("left", percent)),
+                    .child(el("div").class(styles::RANGE).style("width", percent))
+                    .child(el("div").class(styles::THUMB).style("left", percent)),
             )
     }
 }

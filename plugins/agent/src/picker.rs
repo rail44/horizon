@@ -217,7 +217,7 @@ pub fn open(at_effort: bool) {
                             el("div")
                                 .class(LIST_ROW)
                                 .class(styles::ROW)
-                                .class_dyn(move || (chosen.get() == index).then_some(ROW_SELECTED))
+                                .class(move || (chosen.get() == index).then_some(ROW_SELECTED))
                                 .child(el("span").class(styles::NAME).text(&row.name))
                                 .child(el("span").class(styles::ABOUT).text(&row.about))
                                 .on("click", move |_| pick(index))

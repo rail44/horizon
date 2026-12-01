@@ -29,7 +29,7 @@ pub fn view(name: &str) -> Option<El> {
         "program" => Some(program()),
         "agent" => Some(agent()),
         // What the provider's hosted sessions were terminated.
-        "terminated" => Some(el("div").text(&format!(
+        "terminated" => Some(el("div").text(format!(
             "terminated {}",
             crate::fixture::horizon_ext::fixture_provider::counter::terminated().join(" ")
         ))),
@@ -45,7 +45,7 @@ pub fn view(name: &str) -> Option<El> {
         // The sessions, which the manifest does not say it uses.
         "sessions" => {
             let sessions = horizon_ui::guest::bindings::horizon::ui::sessions::all();
-            Some(el("div").text(&format!("{} sessions", sessions.len())))
+            Some(el("div").text(format!("{} sessions", sessions.len())))
         }
         // Never comes back: what the host's limit on a call is for.
         "stuck" => {
@@ -85,7 +85,7 @@ fn rows() -> El {
     for (index, title) in ["first", "second", "third"].into_iter().enumerate() {
         let row = el("div")
             .class(styles::ROW)
-            .class_dyn(move || {
+            .class(move || {
                 (
                     (selected.get() == index).then_some(styles::SELECTED),
                     (carried.get() == Some(index)).then_some(styles::CARRIED),
@@ -154,7 +154,7 @@ fn selection() -> El {
     });
     let root = el("div");
     root.child(el("p").class("words").text("Some words to select"))
-        .child(el("p").class("said").text_dyn(move || said.get()))
+        .child(el("p").class("said").text(move || said.get()))
 }
 
 thread_local! {
@@ -170,7 +170,7 @@ fn over() -> El {
     TAKEN.set(Some(set_taken));
     el("div")
         .attr("tabindex", "0")
-        .text_dyn(move || match taken.get() {
+        .text(move || match taken.get() {
             0 => "nothing over".to_string(),
             taken => format!("taken away {taken}"),
         })
@@ -238,7 +238,7 @@ fn provided(name: &str) -> El {
             });
         }
     }
-    el("div").text_dyn(move || said.get())
+    el("div").text(move || said.get())
 }
 
 /// The agent's program, started: a line sent to it, and what it wrote
@@ -256,7 +256,7 @@ fn program() -> El {
         }
         Err(error) => set_said.set(error),
     }
-    el("div").text_dyn(move || said.get())
+    el("div").text(move || said.get())
 }
 
 thread_local! {
@@ -295,5 +295,5 @@ fn agent() -> El {
         }
         SESSION.with_borrow_mut(|held| *held = Some(session));
     });
-    el("div").text_dyn(move || said.get())
+    el("div").text(move || said.get())
 }

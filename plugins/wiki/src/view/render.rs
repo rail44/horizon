@@ -193,7 +193,7 @@ impl Drawing<'_> {
                 Node::List(list) => {
                     let element = el(if list.ordered { "ol" } else { "ul" });
                     if let Some(start) = list.start {
-                        element.attr("start", &start.to_string());
+                        element.attr("start", start.to_string());
                     }
                     into.child(element);
                     self.blocks(child, element);

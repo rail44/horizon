@@ -45,10 +45,10 @@ fn page() -> Page {
         let (lit, set_lit) = signal(false);
         let leaf = el("div")
             .class("leaf")
-            .class_dyn(move || lit.get().then_some("lit"));
+            .class(move || lit.get().then_some("lit"));
         let holder = el("div")
             .class("box")
-            .class_dyn(move || on.get().then_some("on"))
+            .class(move || on.get().then_some("on"))
             .child(leaf);
         let other = el("div").class("other");
         let root = el("div").child(holder).child(other);
@@ -228,7 +228,7 @@ fn moving(sheet_rules: bool) -> Moving {
 
 fn build<C>(classes: [C; 3], going_class: C) -> (El, El, El, Setter<bool>)
 where
-    C: horizon_ui::Classes + Copy + Send + Sync + 'static,
+    C: horizon_ui::Classes + horizon_ui::Value<horizon_ui::ClassList> + Copy + 'static,
 {
     let (going, set_going) = signal(false);
     let [frame_class, mid_class, leaf_class] = classes;
@@ -236,7 +236,7 @@ where
     let mid = el("div").class(mid_class).child(leaf);
     let frame = el("div")
         .class(frame_class)
-        .class_dyn(move || going.get().then_some(going_class))
+        .class(move || going.get().then_some(going_class))
         .child(mid);
     (frame, mid, leaf, set_going)
 }

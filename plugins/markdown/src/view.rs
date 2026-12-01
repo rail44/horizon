@@ -180,7 +180,7 @@ fn build(
             move || {
                 el("div")
                     .class(styles::TITLE)
-                    .text_dyn(move || title().unwrap_or_default())
+                    .text(move || title().unwrap_or_default())
             },
         )
         .when(
@@ -282,7 +282,7 @@ fn build(
         move || {
             el("div")
                 .class(styles::ERROR)
-                .text_dyn(move || error().unwrap_or_default())
+                .text(move || error().unwrap_or_default())
         },
     )
     .child(scroll)

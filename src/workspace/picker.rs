@@ -116,9 +116,9 @@ fn list(
             el("div")
                 .class(LIST_ROW)
                 .class(styles::ITEM)
-                .class_dyn(move || listed.with(|listed| listed.row.class))
-                .class_dyn(move || (search.chosen.get() == index()).then_some(ROW_SELECTED))
-                .attr_dyn("style", move || {
+                .class(move || listed.with(|listed| listed.row.class))
+                .class(move || (search.chosen.get() == index()).then_some(ROW_SELECTED))
+                .attr("style", move || {
                     let indent = listed.with(|listed| listed.row.indent);
                     format!("padding-left: calc({}px - var(--line))", 12. + indent)
                 })

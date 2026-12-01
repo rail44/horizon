@@ -198,7 +198,7 @@ pub(super) fn tag(shell: Shell, pane: PaneId) -> El {
         // (What it shows by is on the tag itself, not on the pane or the
         // page: a class an element around it gains is not taken into its
         // style in every case.)
-        .class_dyn(move || {
+        .class(move || {
             (
                 shell.mode.get().then_some(styles::IN_MODE),
                 shell.moving_any().then_some(styles::AWAY),
@@ -206,9 +206,11 @@ pub(super) fn tag(shell: Shell, pane: PaneId) -> El {
         })
         .attr("title", "Drag to move this view")
         .child(Icon::DotsSixVertical)
-        .child(el("span").class(styles::TAG_NAME).text_dyn(move || {
-            (shell.model.with(|model| model.pane_label(pane))).unwrap_or_default()
-        }))
+        .child(
+            el("span").class(styles::TAG_NAME).text(move || {
+                (shell.model.with(|model| model.pane_label(pane))).unwrap_or_default()
+            }),
+        )
         // Closing the pane, or its tab when it is the tab's last, detaches
         // the session in it, as `x` does.
         .child(
@@ -309,19 +311,19 @@ pub(super) fn released(shell: Shell) {
 pub(super) fn carried(shell: Shell) -> El {
     el("div")
         .class(styles::CARRIED)
-        .style_dyn("left", move || {
+        .style("left", move || {
             let x = shell
                 .moving
                 .with(|moving| moving.map_or(0., |moving| moving.at.0));
             format!("{}px", x + 14.)
         })
-        .style_dyn("top", move || {
+        .style("top", move || {
             let y = shell
                 .moving
                 .with(|moving| moving.map_or(0., |moving| moving.at.1));
             format!("{}px", y + 14.)
         })
-        .text_dyn(move || {
+        .text(move || {
             let taken = shell
                 .moving
                 .with(|moving| moving.map(|moving| moving.taken));
@@ -331,7 +333,7 @@ pub(super) fn carried(shell: Shell) -> El {
             }))
             .unwrap_or_default()
         })
-        .class_dyn(move || {
+        .class(move || {
             (!shell.moving.get().is_some_and(|moving| moving.going)).then_some(styles::HIDDEN)
         })
 }

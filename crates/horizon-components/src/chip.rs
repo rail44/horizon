@@ -57,7 +57,7 @@ impl Component for Chip {
         let Chip { tone, text } = self;
         el("span")
             .class(styles::CHIP)
-            .class_dyn(move || match tone.get() {
+            .class(move || match tone.get() {
                 Tone::Muted => styles::MUTED,
                 Tone::Accent => styles::ACCENT,
                 Tone::Success => styles::SUCCESS,
@@ -65,6 +65,6 @@ impl Component for Chip {
                 Tone::Warning => styles::WARNING,
                 Tone::Danger => styles::DANGER,
             })
-            .text_dyn(move || text.get())
+            .text(move || text.get())
     }
 }

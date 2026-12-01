@@ -318,7 +318,7 @@ pub fn view() -> El {
                 move || {
                     el("div")
                         .class((styles::SMALL, "status"))
-                        .text_dyn(move || status.get().unwrap_or_default())
+                        .text(move || status.get().unwrap_or_default())
                 },
             );
 
@@ -340,7 +340,7 @@ pub fn view() -> El {
                 .child(
                     el("div")
                         .class(styles::SMALL)
-                        .text_dyn(move || format!("{:.1}", contrast.get())),
+                        .text(move || format!("{:.1}", contrast.get())),
                 ),
         ));
 
@@ -358,11 +358,11 @@ pub fn view() -> El {
                         el("div")
                             .class(styles::CHIP)
                             .child(el("div").class(styles::COLOR_OF).attr("style", &color))
-                            .child(el("div").class(styles::SMALL).text(name))
+                            .child(el("div").class(styles::SMALL).text(*name))
                     };
                     el("div")
                         .class(styles::GROUP)
-                        .child(el("div").class(styles::SECTION_TITLE).text(title))
+                        .child(el("div").class(styles::SECTION_TITLE).text(*title))
                         .children((rows.iter()).map(|row| {
                             el("div")
                                 .class(styles::CHIPS)

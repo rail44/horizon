@@ -184,7 +184,7 @@ pub(super) fn thread(state: State, placed: &PlacedThread, replying: bool) -> El 
         .child(
             el("span")
                 .class(styles::QUOTE)
-                .text(&format!("“{}”", one_line(&placed.quote()))),
+                .text(format!("“{}”", one_line(&placed.quote()))),
         )
         .child(el("span").class(styles::COUNT).text(&count))
         .on("click", move |_| state.toggle_thread(toggled.clone()));

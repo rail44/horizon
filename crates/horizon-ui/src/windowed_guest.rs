@@ -96,8 +96,8 @@ pub fn windowed<T>(
         anchor: None,
     }));
     let (blanks, set_blanks) = signal((0f64, 0f64));
-    let above = el("div").style_dyn("height", move || format!("{}px", blanks.get().0));
-    let below = el("div").style_dyn("height", move || format!("{}px", blanks.get().1));
+    let above = el("div").style("height", move || format!("{}px", blanks.get().0));
+    let below = el("div").style("height", move || format!("{}px", blanks.get().1));
     scroller.child(above);
     let shared = state.clone();
     let recorded = state.clone();

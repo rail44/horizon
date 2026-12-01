@@ -37,6 +37,6 @@ impl Component for Notice {
         };
         el("div")
             .class((styles::NOTICE, tone))
-            .text_dyn(move || text.get())
+            .text(move || text.get())
     }
 }

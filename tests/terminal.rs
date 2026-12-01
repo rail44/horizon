@@ -62,7 +62,7 @@ fn open_at(style: &str) -> Opened {
                 horizon_ui::el("div")
                     .attr(
                         "style",
-                        &format!("height: 100%; box-sizing: border-box; {style}"),
+                        format!("height: 100%; box-sizing: border-box; {style}"),
                     )
                     .child(root),
             )

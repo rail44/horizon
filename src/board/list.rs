@@ -375,7 +375,7 @@ fn row(
     let has_children = move || row.with(|row| row.has_children);
     let disclosure = el("div")
         .class(styles::DISCLOSURE)
-        .text_dyn(move || {
+        .text(move || {
             row.with(|row| match (row.has_children, row.collapsed) {
                 (false, _) => "",
                 (true, true) => "▸",
@@ -420,7 +420,7 @@ fn row(
     tail.when(dot_only, move || {
         el("div")
             .class(styles::STATUS_DOT)
-            .class_dyn(move || dot(status().2))
+            .class(move || dot(status().2))
     })
     .when(
         move || !dot_only(),
@@ -444,21 +444,21 @@ fn row(
     el("div")
         .class(LIST_ROW)
         .class(styles::ROW)
-        .class_dyn(move || {
+        .class(move || {
             row.with(|row| match (row.unread > 0, row.finished) {
                 (true, _) => Some(styles::UNREAD),
                 (false, true) => Some(styles::FINISHED),
                 (false, false) => None,
             })
         })
-        .class_dyn(move || {
+        .class(move || {
             (
                 (marked.selected.is(&Some(id))).then_some(ROW_SELECTED),
                 (marked.carried.is(&Some(id))).then_some(styles::CARRIED),
             )
         })
         .child(gutter)
-        .child(el("div").attr_dyn("style", move || {
+        .child(el("div").attr("style", move || {
             let depth = row.with(|row| row.depth);
             format!("flex: none; width: calc(var(--u16) * {depth})")
         }))
@@ -469,9 +469,9 @@ fn row(
                 .child(
                     el("div")
                         .class(styles::TITLE)
-                        .text_dyn(move || row.with(|row| row.item.title.clone())),
+                        .text(move || row.with(|row| row.item.title.clone())),
                 )
-                .child(el("div").class(styles::META).text_dyn(meta)),
+                .child(el("div").class(styles::META).text(meta)),
         )
         .child(tail)
         .when(
@@ -627,11 +627,11 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
                 let unread = move || summary().1;
                 el("div")
                     .class(styles::BAND)
-                    .child(el("span").text_dyn(move || {
+                    .child(el("span").text(move || {
                         let expanded = state.finished_expanded.get();
                         (if expanded { "▾" } else { "▸" }).to_string()
                     }))
-                    .child(el("span").text_dyn(move || chrome::done_band(summary().0)))
+                    .child(el("span").text(move || chrome::done_band(summary().0)))
                     .on("click", move |_| execute(ListCommand::ToggleFinished))
                     .when(
                         move || unread() > 0,
@@ -738,7 +738,7 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
                 execute(ListCommand::MoveTask(id, position));
             }
         })
-        .child(el("div").class(styles::HEAD).text_dyn(move || {
+        .child(el("div").class(styles::HEAD).text(move || {
             state.rows.with(|rows| {
                 let unread = rows.iter().map(|row| row.unread).sum();
                 chrome::list_header_text(rows.len(), unread)
@@ -791,9 +791,9 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
             move || {
                 el("div")
                     .class(styles::GHOST)
-                    .style_dyn("left", move || format!("{}px", ghost_at.get().0))
-                    .style_dyn("top", move || format!("{}px", ghost_at.get().1))
-                    .text_dyn(move || {
+                    .style("left", move || format!("{}px", ghost_at.get().0))
+                    .style("top", move || format!("{}px", ghost_at.get().1))
+                    .text(move || {
                         let carried = carried.get();
                         state.items.with(|items| {
                             (items.iter().find(|item| Some(item.id) == carried))

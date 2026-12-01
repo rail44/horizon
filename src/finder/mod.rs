@@ -118,7 +118,7 @@ fn row(found: &Found) -> El {
         .child(
             el("div")
                 .class(styles::CUT)
-                .class_dyn(move || cut.get().then_some(styles::SHOWN))
+                .class(move || cut.get().then_some(styles::SHOWN))
                 .text("\u{2026}"),
         )
         .child(directory)
@@ -180,7 +180,7 @@ impl Component for Finder {
                 let (index, found) = &item.get();
                 let index = *index;
                 row(found)
-                    .class_dyn(move || (chosen.get() == index).then_some(ROW_SELECTED))
+                    .class(move || (chosen.get() == index).then_some(ROW_SELECTED))
                     .on("click", move |_| take(index))
             }),
         );
@@ -246,7 +246,7 @@ impl Component for Finder {
                         }
                         .class(styles::QUERY),
                     )
-                    .child(el("div").class(styles::COUNT).text_dyn(count)),
+                    .child(el("div").class(styles::COUNT).text(count)),
             )
             .child(items)
     }

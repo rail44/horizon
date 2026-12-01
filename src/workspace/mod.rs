@@ -732,14 +732,12 @@ impl Shell {
                 // workspace mode the cursor's is the accent, and every
                 // pane is veiled.
                 .class(styles::PANE)
-                .class_dyn(move || place.get().map(|_| styles::PART))
-                .class_dyn(move || place.get().filter(|at| at.top).map(|_| styles::EDGE_TOP))
-                .class_dyn(move || (place.get().filter(|at| at.right)).map(|_| styles::EDGE_RIGHT))
-                .class_dyn(move || {
-                    (place.get().filter(|at| at.bottom)).map(|_| styles::EDGE_BOTTOM)
-                })
-                .class_dyn(move || place.get().filter(|at| at.left).map(|_| styles::EDGE_LEFT))
-                .class_dyn(move || {
+                .class(move || place.get().map(|_| styles::PART))
+                .class(move || place.get().filter(|at| at.top).map(|_| styles::EDGE_TOP))
+                .class(move || (place.get().filter(|at| at.right)).map(|_| styles::EDGE_RIGHT))
+                .class(move || (place.get().filter(|at| at.bottom)).map(|_| styles::EDGE_BOTTOM))
+                .class(move || place.get().filter(|at| at.left).map(|_| styles::EDGE_LEFT))
+                .class(move || {
                     // (While a view's cursor is shown, the pane the view
                     // is in keeps the focus's line: the keys are its.)
                     if shell.lent_shown() {
@@ -761,7 +759,7 @@ impl Shell {
                 .when(
                     move || shell.drop_side(id).is_some(),
                     move || {
-                        el("div").class(styles::LANDING).class_dyn(move || {
+                        el("div").class(styles::LANDING).class(move || {
                             shell.drop_side(id).map(|side| match side {
                                 Side::Left => styles::TO_LEFT,
                                 Side::Right => styles::TO_RIGHT,
@@ -1311,7 +1309,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
 
     root.attr("tabindex", "0")
         .class(styles::WORKSPACE)
-        .class_dyn(move || {
+        .class(move || {
             (
                 shell
                     .resizing

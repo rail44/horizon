@@ -49,6 +49,7 @@ mod shared;
 mod sheet;
 #[cfg(not(target_family = "wasm"))]
 pub mod testing;
+mod value;
 #[cfg(not(target_family = "wasm"))]
 pub mod windowed;
 #[cfg(target_family = "wasm")]
@@ -82,6 +83,7 @@ pub use one_of::OneOf;
 pub use reactive::{
     Accessor, Callback, Owner, Setter, Stored, effect, memo, on_cleanup, signal, untrack,
 };
+pub use value::{ClassList, Value};
 
 #[cfg(not(target_family = "wasm"))]
 pub use blitz_dom;

@@ -112,7 +112,7 @@ impl Component for MenuButton<'_> {
         let opened = opening.clone();
         let root = el("div")
             .class(styles::MENU)
-            .class_dyn(move || open.get().then_some(styles::OPEN))
+            .class(move || open.get().then_some(styles::OPEN))
             .attr("tabindex", "0");
         effect(move |_| {
             if open.get() {
@@ -199,11 +199,11 @@ impl Component for MenuButton<'_> {
             move || {
                 let list = el("div")
                     .class(styles::ITEMS)
-                    .class_dyn(move || above.get().then_some(styles::ABOVE))
+                    .class(move || above.get().then_some(styles::ABOVE))
                     .children((items.iter().enumerate()).map(|(index, item)| {
                         el("div")
                             .class((styles::ITEM, item.danger.then_some(styles::DANGER)))
-                            .class_dyn(move || (active.get() == index).then_some(styles::ACTIVE))
+                            .class(move || (active.get() == index).then_some(styles::ACTIVE))
                             .child(el("span").text(&item.label))
                             .child(
                                 el("span")

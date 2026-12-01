@@ -310,7 +310,7 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
                         let TaskLine(task) = &line.get();
                         let line = el("div")
                             .class(styles::TASK)
-                            .child(el("div").text(&chrome::task_line(task)));
+                            .child(el("div").text(chrome::task_line(task)));
                         // A child's approval, shown here and answered to the
                         // child (`docs/agent-subagent-design.md` decision 4).
                         if let Some(approval) = &task.approval {
@@ -330,7 +330,7 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
     state
         .field
         .attr("rows", "1")
-        .attr_dyn("style", move || {
+        .attr("style", move || {
             format!("height: calc(var(--body-line) * {})", rows.get())
         })
         .on("input", move |_| {
@@ -386,7 +386,7 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
                     .child(
                         el("span")
                             .class(("chip", styles::MODEL))
-                            .text_dyn(move || state.model.get())
+                            .text(move || state.model.get())
                             .on("click", move |_| state.ask(Asked::SwitchModel)),
                     )
                     .child(el("span").class(styles::SPACER))
@@ -617,7 +617,7 @@ fn receipt_block(receipt: Rc<Receipt>, carries: bool, state: Agent) -> El {
             });
         })
         .when(carried, move || session_state_chip(state))
-        .child(el("span").text(&receipt_line_text(&receipt)));
+        .child(el("span").text(receipt_line_text(&receipt)));
     if failed > 0 {
         line.child(Chip {
             tone: components::Tone::Danger.into(),
@@ -761,7 +761,7 @@ fn call_body(body: &CallBody) -> El {
                 block.child(
                     el("div")
                         .class(styles::MORE)
-                        .text(&chrome::more_lines(*omitted)),
+                        .text(chrome::more_lines(*omitted)),
                 );
             }
             block

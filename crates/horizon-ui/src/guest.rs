@@ -36,6 +36,7 @@ use crate::class::Classes;
 use crate::component::Component;
 use crate::list::{Children, Each, Keyed};
 use crate::reactive::Accessor;
+use crate::value::{ClassList, Given, Value};
 
 #[doc(hidden)]
 pub mod bindings {
@@ -174,39 +175,47 @@ fn drop_node(dropped: NodeId) {
 }
 
 impl El {
-    pub fn attr(self, attribute: &str, value: &str) -> Self {
-        host::set_attribute(id(self), attribute, value);
-        self
-    }
-
-    /// An attribute that follows the signals `value` reads.
-    pub fn attr_dyn(self, attribute: &'static str, value: impl Fn() -> String + 'static) -> Self {
-        Effect::new(move |_| host::set_attribute(id(self), attribute, &value()));
+    /// An attribute, as it is or following what gives it.
+    pub fn attr(self, attribute: &str, value: impl Value<String>) -> Self {
+        match value.value() {
+            Given::Fixed(value) => host::set_attribute(id(self), attribute, &value),
+            Given::Read(read) => {
+                let attribute = attribute.to_string();
+                Effect::new(move |_| host::set_attribute(id(self), &attribute, &read()));
+            }
+        }
         self
     }
 
     /// Adds classes to the element's: a CSS module's (whose sheet comes
     /// into the document with it), or the page's own by name.
-    pub fn class(self, classes: impl Classes) -> Self {
-        host::change_classes(id(self), "", &named(&classes));
+    ///
+    /// Classes that follow what gives them are taken off and put on as
+    /// that changes, beside the ones the element has otherwise.
+    pub fn class(self, classes: impl Value<ClassList>) -> Self {
+        match classes.value() {
+            Given::Fixed(classes) => host::change_classes(id(self), "", &named(&classes)),
+            Given::Read(read) => {
+                Effect::new(move |earlier: Option<String>| {
+                    let now = named(&read());
+                    host::change_classes(id(self), earlier.as_deref().unwrap_or(""), &now);
+                    now
+                });
+            }
+        }
         self
     }
 
-    /// Classes that follow the signals `classes` reads, beside the ones
-    /// the element has otherwise.
-    pub fn class_dyn<C: Classes>(self, classes: impl Fn() -> C + 'static) -> Self {
-        Effect::new(move |earlier: Option<String>| {
-            let now = named(&classes());
-            host::change_classes(id(self), earlier.as_deref().unwrap_or(""), &now);
-            now
-        });
-        self
-    }
-
-    /// One property of the element's own style, following the signals
-    /// `value` reads.
-    pub fn style_dyn(self, property: &'static str, value: impl Fn() -> String + 'static) -> Self {
-        Effect::new(move |_| host::set_style(id(self), property, &value()));
+    /// One property of the element's own style, as it is or following
+    /// what gives it.
+    pub fn style(self, property: &str, value: impl Value<String>) -> Self {
+        match value.value() {
+            Given::Fixed(value) => host::set_style(id(self), property, &value),
+            Given::Read(read) => {
+                let property = property.to_string();
+                Effect::new(move |_| host::set_style(id(self), &property, &read()));
+            }
+        }
         self
     }
 
@@ -224,16 +233,17 @@ impl El {
         self
     }
 
-    pub fn text(self, text: &str) -> Self {
-        host::append(id(self), host::create_text(text));
-        self
-    }
-
-    /// A text node that follows the signals `text` reads.
-    pub fn text_dyn(self, text: impl Fn() -> String + 'static) -> Self {
-        let text_node = host::create_text("");
-        host::append(id(self), text_node);
-        Effect::new(move |_| host::set_text(text_node, &text()));
+    /// A text node at the end of the element's children, as it is or
+    /// following what gives it.
+    pub fn text(self, text: impl Value<String>) -> Self {
+        match text.value() {
+            Given::Fixed(text) => host::append(id(self), host::create_text(&text)),
+            Given::Read(read) => {
+                let text_node = host::create_text("");
+                host::append(id(self), text_node);
+                Effect::new(move |_| host::set_text(text_node, &read()));
+            }
+        }
         self
     }
 

@@ -61,7 +61,7 @@ fn a_long_list_builds_the_rows_near_the_view_and_lays_out_again_within_a_frame()
         windowed(
             scroller,
             || (0..2000u32).collect::<Vec<_>>(),
-            |row| el("div").class("row").text(&format!("row {}", row.get())),
+            |row| el("div").class("row").text(format!("row {}", row.get())),
             false,
             Some(horizon_ui::Callback::new(move |range| set_built.set(range))),
         );
@@ -189,7 +189,7 @@ fn a_row_whose_item_changes_keeps_its_element_and_follows_it() {
         let rows = el("div").children(tasks.el_each(move |task| {
             counted.set(counted.get() + 1);
             let read = read.clone();
-            el("div").class("row").text_dyn(move || {
+            el("div").class("row").text(move || {
                 read.set(read.get() + 1);
                 task.with(|task| task.title.clone())
             })

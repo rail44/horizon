@@ -25,7 +25,8 @@
 //!
 //! An element is the component that is itself.
 
-use crate::{Classes, El};
+use crate::El;
+use crate::value::{ClassList, Value};
 
 /// See the module's documentation.
 pub trait Component {
@@ -34,7 +35,7 @@ pub trait Component {
 
     /// Builds the component with classes of whoever places it on its
     /// element: where it sits among what is beside it.
-    fn class(self, classes: impl Classes) -> El
+    fn class(self, classes: impl Value<ClassList>) -> El
     where
         Self: Sized,
     {

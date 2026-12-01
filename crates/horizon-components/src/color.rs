@@ -166,7 +166,7 @@ impl Component for ColorPicker {
         .child(
             el("div")
                 .class(styles::SWATCH)
-                .style_dyn("background", move || hex(value.get()))
+                .style("background", move || hex(value.get()))
                 .on("click", move |_| {
                     set_held.set(to_hsv(value.get_untracked()));
                     set_open.set(!open.get_untracked());
@@ -242,18 +242,18 @@ impl Component for ColorPicker {
                 let field = el("input").attr("type", "text");
                 // The field follows the color, except while it is what is
                 // being typed into.
-                field.attr_dyn("value", move || hex(value.get()));
+                field.attr("value", move || hex(value.get()));
                 el("div")
                     .class(styles::PANEL)
                     .child(
-                        area.style_dyn("background", move || hex(from_hsv((held.get().0, 1., 1.))))
+                        area.style("background", move || hex(from_hsv((held.get().0, 1., 1.))))
                             .child(el("div").class(styles::WHITE))
                             .child(el("div").class(styles::BLACK))
                             .child(
                                 el("div")
                                     .class(styles::KNOB)
-                                    .style_dyn("left", move || format!("{}%", held.get().1 * 100.))
-                                    .style_dyn("top", move || {
+                                    .style("left", move || format!("{}%", held.get().1 * 100.))
+                                    .style("top", move || {
                                         format!("{}%", (1. - held.get().2) * 100.)
                                     }),
                             )
@@ -273,7 +273,7 @@ impl Component for ColorPicker {
                         bar.child(
                             el("div")
                                 .class(styles::KNOB)
-                                .style_dyn("left", move || format!("{}%", held.get().0 / 3.6)),
+                                .style("left", move || format!("{}%", held.get().0 / 3.6)),
                         )
                         .on("pointerdown", move |event| {
                             let DomEventData::PointerDown(pointer) = &event.data else {
@@ -299,7 +299,7 @@ impl Component for ColorPicker {
                             .child(
                                 el("div")
                                     .class(styles::SWATCH)
-                                    .style_dyn("background", move || hex(value.get())),
+                                    .style("background", move || hex(value.get())),
                             ),
                     )
             },

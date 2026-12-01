@@ -108,7 +108,7 @@ fn stage() -> (El, Failure) {
         move || {
             el("div")
                 .class(styles::FAILED)
-                .text_dyn(move || failed.said.get().unwrap_or_default())
+                .text(move || failed.said.get().unwrap_or_default())
         },
     );
     (root, failed)
@@ -193,7 +193,7 @@ pub fn view(
             || el("div").class(styles::EMPTY).text(NO_PREVIEW),
         )
         .when(reading, move || {
-            el("div").class(styles::LOADING).text_dyn(move || {
+            el("div").class(styles::LOADING).text(move || {
                 let file = (state.target.get()).and_then(|target| {
                     Some(target.path.file_name()?.to_string_lossy().into_owned())
                 });

@@ -73,7 +73,7 @@ pub fn render(source: &str, headings: Headings, on_link: Rc<dyn Fn(&str)>) -> El
                         if let CodeBlockKind::Fenced(language) = kind
                             && !language.is_empty()
                         {
-                            pre.child(el("div").class(styles::LANGUAGE).text(&language));
+                            pre.child(el("div").class(styles::LANGUAGE).text(&*language));
                         }
                         pre.child(code);
                         top.child(pre);
@@ -108,10 +108,10 @@ pub fn render(source: &str, headings: Headings, on_link: Rc<dyn Fn(&str)>) -> El
                 }
             }
             Event::Text(text) => {
-                top.text(&text);
+                top.text(&*text);
             }
             Event::Code(code) => {
-                top.child(el("code").text(&code));
+                top.child(el("code").text(&*code));
             }
             Event::SoftBreak => {
                 top.text(" ");
@@ -126,7 +126,7 @@ pub fn render(source: &str, headings: Headings, on_link: Rc<dyn Fn(&str)>) -> El
                 top.text(if done { "[x] " } else { "[ ] " });
             }
             Event::Html(html) | Event::InlineHtml(html) => {
-                top.text(&html);
+                top.text(&*html);
             }
             _ => {}
         }

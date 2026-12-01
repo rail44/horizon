@@ -550,20 +550,16 @@ fn post(
             Accessor::from(move || vec![shown()])
                 .el_each(|shown| render(&shown.get(), Headings::AsText, Rc::new(|_| {}))),
         ),
-        _ => el("div")
-            .class((styles::TEXT, styles::PLAIN))
-            .text_dyn(shown),
+        _ => el("div").class((styles::TEXT, styles::PLAIN)).text(shown),
     };
     let voice = match spoken {
         Voice::Owner => Some(styles::OWNER),
         Voice::System => Some(styles::SYSTEM),
         Voice::Agent => None,
     };
-    let head = el("div").class(styles::HEAD).child(
-        el("span")
-            .class(styles::AUTHOR)
-            .text(&author_label(&author)),
-    );
+    let head = el("div")
+        .class(styles::HEAD)
+        .child(el("span").class(styles::AUTHOR).text(author_label(&author)));
     if let Some(at) = at {
         let age = chrome::relative_time(at, model::now_ms());
         head.child(el("span").class(styles::TIME).text(&age));
@@ -594,7 +590,7 @@ fn post(
     let index = move || post.with(|post| post.index);
     el("div")
         .class((styles::POST, voice))
-        .class_dyn(move || current.is(&Some(index())).then_some(styles::CURRENT))
+        .class(move || current.is(&Some(index())).then_some(styles::CURRENT))
         .child(el("div").class(styles::BAR))
         .child(head)
         .child(text)
@@ -607,9 +603,7 @@ fn post(
                 let id = id.clone();
                 el("div")
                     .class(styles::MORE)
-                    .text_dyn(move || {
-                        chrome::more_lines(fold().map_or(0, |fold| fold.hidden_lines))
-                    })
+                    .text(move || chrome::more_lines(fold().map_or(0, |fold| fold.hidden_lines)))
                     .on("click", move |_| {
                         on_command.run(ThreadCommand::TogglePost(id.clone()));
                         stop_propagation();
@@ -752,7 +746,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
                 .collect::<Vec<_>>()
         }
     };
-    let title = el("div").class(styles::TITLE).text_dyn(move || {
+    let title = el("div").class(styles::TITLE).text(move || {
         (state.item).with(|item| {
             item.as_ref()
                 .map_or_else(String::new, |item| item.title.clone())
@@ -885,7 +879,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
         .child(Field {
             input: reply
                 .attr("rows", "2")
-                .attr_dyn("style", move || {
+                .attr("style", move || {
                     format!("height: calc(var(--body-line) * {})", rows.get())
                 })
                 .on("input", move |_| {
@@ -1008,7 +1002,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
     // The band, the column and the field are built once and stay: with no
     // task to show they are only not drawn.
     .class(styles::BOARD_THREAD)
-    .class_dyn(move || (!found()).then_some(styles::NONE))
+    .class(move || (!found()).then_some(styles::NONE))
     .when(
         move || !found(),
         || {

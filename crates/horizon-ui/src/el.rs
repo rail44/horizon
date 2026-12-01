@@ -6,12 +6,12 @@ use blitz_dom::{BaseDocument, LocalName, NodeId, QualName, RestyleHint, ns};
 use blitz_traits::events::{DomEvent, DomEventData};
 use reactive_graph::effect::Effect;
 
-use crate::class::Classes;
 use crate::component::Component;
 use crate::input_method::InputPurpose;
 use crate::list::{Children, Each, Keyed};
 use crate::reactive::Accessor;
 use crate::shared::{Focus, drop_node, name, shared, with_document, write};
+use crate::value::{ClassList, Given, Value};
 
 /// An element being built: a node of the document already.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -112,55 +112,62 @@ pub fn is_text_field(node: NodeId) -> bool {
 }
 
 impl El {
-    pub fn attr(self, attribute: &str, value: &str) -> Self {
-        with_document(|document| {
-            document
-                .mutate()
-                .set_attribute(self.0, name(attribute), value)
-        });
-        self
-    }
-
-    /// An attribute that follows the signals `value` reads.
-    pub fn attr_dyn(self, attribute: &'static str, value: impl Fn() -> String + 'static) -> Self {
-        Effect::new(move |_| {
-            let value = value();
+    /// An attribute, as it is or following what gives it.
+    pub fn attr(self, attribute: &str, value: impl Value<String>) -> Self {
+        let attribute = name(attribute);
+        let set = move |value: &str| {
             with_document(|document| {
                 document
                     .mutate()
-                    .set_attribute(self.0, name(attribute), &value)
-            });
-        });
+                    .set_attribute(self.0, attribute.clone(), value)
+            })
+        };
+        match value.value() {
+            Given::Fixed(value) => set(&value),
+            Given::Read(read) => {
+                Effect::new(move |_| set(&read()));
+            }
+        }
         self
     }
 
     /// Adds classes to the element's: a CSS module's (whose sheet comes
-    /// into the document with it), or the page's own by name.
-    pub fn class(self, classes: impl Classes) -> Self {
-        with_document(|document| crate::sheet::change(document, self.0, &[], &classes));
+    /// into the document with it), or the page's own by name. Classes
+    /// that follow what gives them are taken off and put on as that
+    /// changes, beside the ones the element has otherwise.
+    pub fn class(self, classes: impl Value<ClassList>) -> Self {
+        match classes.value() {
+            Given::Fixed(classes) => {
+                with_document(|document| crate::sheet::change(document, self.0, &[], &classes));
+            }
+            Given::Read(read) => {
+                Effect::new(move |earlier: Option<Vec<String>>| {
+                    let classes = read();
+                    let earlier = earlier.unwrap_or_default();
+                    with_document(|document| {
+                        crate::sheet::change(document, self.0, &earlier, &classes)
+                    })
+                });
+            }
+        }
         self
     }
 
-    /// Classes that follow the signals `classes` reads, beside the ones
-    /// the element has otherwise.
-    pub fn class_dyn<C: Classes>(self, classes: impl Fn() -> C + 'static) -> Self {
-        Effect::new(move |earlier: Option<Vec<String>>| {
-            let classes = classes();
-            let earlier = earlier.unwrap_or_default();
-            with_document(|document| crate::sheet::change(document, self.0, &earlier, &classes))
-        });
-        self
-    }
-
-    /// One property of the element's own style, following the signals
-    /// `value` reads.
-    pub fn style_dyn(self, property: &'static str, value: impl Fn() -> String + 'static) -> Self {
-        Effect::new(move |_| {
-            let value = value();
+    /// One property of the element's own style, as it is or following
+    /// what gives it.
+    pub fn style(self, property: &str, value: impl Value<String>) -> Self {
+        let property = property.to_string();
+        let set = move |value: &str| {
             with_document(|document| {
-                (document.mutate()).set_style_property(self.0, property, &value)
-            });
-        });
+                (document.mutate()).set_style_property(self.0, &property, value)
+            })
+        };
+        match value.value() {
+            Given::Fixed(value) => set(&value),
+            Given::Read(read) => {
+                Effect::new(move |_| set(&read()));
+            }
+        }
         self
     }
 
@@ -178,27 +185,25 @@ impl El {
         self
     }
 
-    pub fn text(self, text: &str) -> Self {
-        with_document(|document| {
-            let mut mutator = document.mutate();
-            let node = mutator.create_text_node(text);
-            mutator.append_children(self.0, &[node]);
-        });
-        self
-    }
-
-    /// A text node that follows the signals `text` reads.
-    pub fn text_dyn(self, text: impl Fn() -> String + 'static) -> Self {
+    /// A text node at the end of the element's children, as it is or
+    /// following what gives it.
+    pub fn text(self, text: impl Value<String>) -> Self {
+        let text = text.value();
         let node = with_document(|document| {
             let mut mutator = document.mutate();
-            let node = mutator.create_text_node("");
+            let node = match &text {
+                Given::Fixed(text) => mutator.create_text_node(text),
+                Given::Read(_) => mutator.create_text_node(""),
+            };
             mutator.append_children(self.0, &[node]);
             node
         });
-        Effect::new(move |_| {
-            let text = text();
-            with_document(|document| document.mutate().set_node_text(node, &text));
-        });
+        if let Given::Read(read) = text {
+            Effect::new(move |_| {
+                let text = read();
+                with_document(|document| document.mutate().set_node_text(node, &text));
+            });
+        }
         self
     }
 

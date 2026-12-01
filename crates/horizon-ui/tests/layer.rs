@@ -44,7 +44,7 @@ fn a_click_writes_a_signal_and_one_text_node_follows() {
             el("div")
                 .class("button")
                 .on("click", move |_| set_count.update(|count| *count += 1))
-                .text_dyn(move || format!("{} clicks", count.get())),
+                .text(move || format!("{} clicks", count.get())),
         )
     });
     app.resolve();
@@ -70,7 +70,7 @@ fn a_keyed_list_keeps_the_nodes_of_the_items_that_stay() {
             .class("column")
             .child(el("div").text("before"))
             .children(
-                items.el_each(|item| el("div").class("row").text(&format!("item {}", item.get()))),
+                items.el_each(|item| el("div").class("row").text(format!("item {}", item.get()))),
             )
             .child(el("div").text("after"));
         list = Some(column);
@@ -246,7 +246,7 @@ fn boxes_and_thin_borders_land_on_the_display_pixels_at_a_fractional_scale() {
         let app = App::new(1800, 1350, "Test", BORDERED, || {
             let mut column = el("div").class("column");
             for row in 0..12 {
-                let element = el("div").class("row").text(&format!("row {row}"));
+                let element = el("div").class("row").text(format!("row {row}"));
                 rows.push(element);
                 column = column.child(element);
             }
@@ -421,7 +421,7 @@ fn only_the_rows_a_mark_leaves_and_reaches_are_told_of_it() {
         let column = el("div").class("column");
         for index in 0..5 {
             let (one, counted) = (one.clone(), counted.clone());
-            let row = el("div").class_dyn(move || {
+            let row = el("div").class(move || {
                 counted.borrow_mut()[index] += 1;
                 match one.is(&index) {
                     true => "row chosen".to_string(),

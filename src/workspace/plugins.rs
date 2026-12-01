@@ -353,7 +353,7 @@ impl Shell {
             move || {
                 el("div")
                     .class(styles::FAILED)
-                    .text_dyn(move || failed.said.get().unwrap_or_default())
+                    .text(move || failed.said.get().unwrap_or_default())
             },
         );
         let running = match extension.instantiate(asks, self.kept().wake.clone(), failed) {

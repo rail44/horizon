@@ -118,7 +118,7 @@ fn a_class_that_changes_is_followed_and_the_other_classes_stay() {
     let (app, row) = page("", || {
         let row = el("div")
             .class(outer::ROW)
-            .class_dyn(move || chosen.get().then_some(outer::CHOSEN));
+            .class(move || chosen.get().then_some(outer::CHOSEN));
         (el("div").class(outer::VIEW).child(row), row)
     });
     assert_eq!(width(&app, row), 100.);

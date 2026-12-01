@@ -85,7 +85,7 @@ impl Component for Field {
         };
         field.when(
             move || shown.get(),
-            move || el("div").class(styles::PROMPT).text_dyn(move || text.get()),
+            move || el("div").class(styles::PROMPT).text(move || text.get()),
         )
     }
 }
