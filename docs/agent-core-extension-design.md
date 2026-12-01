@@ -2,7 +2,9 @@
 
 Status: 進める順序の 1〜6 は実装済み。未決は下の UI のみ。調査は
 `docs/research/agent-frameworks-core-and-extension-2026-11-23.md`(pi・Mastra・
-eve・Flue の部品ごとの実装と、Horizon との対照)。
+eve・Flue の部品ごとの実装と、Horizon との対照)。下の「段」と「ツール」は、
+エージェントのループを oi-kit の上に組む形(`docs/agent-oikit-runtime-design.md`)で、
+oi-kit の operation・`ToolProvider`・`ToolApproval` に置き換わる。
 
 ## 目的と範囲
 
