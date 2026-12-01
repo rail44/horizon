@@ -149,6 +149,9 @@ fn append_subtrees<'a>(
 }
 
 #[cfg(test)]
+mod properties;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -172,14 +175,14 @@ mod tests {
             ..Item::default()
         })
         .collect();
-        let order = |top| {
-            tree_order(&items, top)
+        let order = || {
+            tree_order(&items, false)
                 .into_iter()
                 .map(|(item, depth)| (item.id, depth))
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            order(false),
+            order(),
             [
                 (2, 0),
                 (8, 1),
@@ -191,7 +194,6 @@ mod tests {
                 (6, 1)
             ]
         );
-        assert_eq!(order(true), [(1, 0)]);
     }
 
     #[test]
@@ -211,45 +213,5 @@ mod tests {
             assert_eq!(item.id, depth as u64 + 1);
             assert_eq!(actual_depth, depth);
         }
-    }
-
-    #[test]
-    fn filtered_children_are_not_top_level_tasks() {
-        let items = vec![Item {
-            id: 2,
-            parent: Some(1),
-            rank: "n".into(),
-            ..Item::default()
-        }];
-        assert!(tree_order(&items, true).is_empty());
-        assert_eq!(tree_order(&items, false).len(), 1);
-    }
-    #[test]
-    fn hierarchy_uses_parent_order_then_child_order() {
-        let items = vec![
-            Item {
-                id: 1,
-                rank: "n".into(),
-                ..Item::default()
-            },
-            Item {
-                id: 2,
-                rank: "a".into(),
-                parent: Some(1),
-                ..Item::default()
-            },
-            Item {
-                id: 3,
-                rank: "b".into(),
-                ..Item::default()
-            },
-        ];
-        assert_eq!(
-            tree_order(&items, false)
-                .iter()
-                .map(|(i, d)| (i.id, *d))
-                .collect::<Vec<_>>(),
-            vec![(3, 0), (1, 0), (2, 1)]
-        );
     }
 }

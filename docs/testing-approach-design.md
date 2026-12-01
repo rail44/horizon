@@ -81,7 +81,8 @@ Candidates, in order:
    written as properties instead (§6).
 3. `crates/horizon-agent-host`: `hub/mapping.rs`'s `Mapper::map` --
    written as properties instead, through the client's fold (§7).
-4. `crates/horizon-board`: `model.rs`'s `fold`.
+4. `crates/horizon-board`: `model.rs`'s `fold` -- with `tree_order`,
+   written as properties instead (§8).
 5. `crates/horizon-terminal-core`: `session_loop.rs`'s `Stream`, once
    its clock is passed in (it calls `Instant::now()` itself).
 
@@ -785,6 +786,30 @@ mutants, 27 unviable), the hub's tests only:
   stopped runs stayed there and, with six builds of this crate at
   once, the machine ran short of memory. Runs now set `TMPDIR` under
   `target/` and use `-j 3`.
+
+## 8. Fourth crate: `horizon-board`'s model (2026-12-02)
+
+`fold` is a few lines (a task stored or imported replaces the one of its
+id; a message is added to its task) and the substance of `model.rs` is
+`tree_order`, the board's tasks as a tree, and `read_position_advances`;
+all are pure, so all were written as properties (§2.2; owner decision
+2026-12-02), in `src/model/properties.rs`, over generated boards:
+
+- the tree lists every task once, each task below the top under its
+  parent, a task whose parent is not on the board at the top, and the
+  children of one parent, and the top before any loop, in rank order,
+  ties as given; the top level alone is the tasks with no parent, in
+  rank order;
+- a task is as it was last stored, with the messages added since;
+- a read advances only past what was read, an unknown position being
+  unread and an unknown message never advancing.
+
+Two examples were deleted (the top level leaving out filtered children,
+a parent's order then its children's); the one on loops keeps the loops'
+own rule, and the one on a deep chain the absence of recursion.
+cargo-mutants over `model.rs` (24 mutants, 2 unviable): 6 missed before,
+all in `read_position_advances`, which only `horizon-logd`'s tests
+reached; none after.
 
 ## 5. Open
 
