@@ -10,10 +10,12 @@
 //! with `.into()` from a closure that reads them. What a component is --
 //! its kind, its size, the keys it takes, the elements it is made of and
 //! whether a part of it is there -- is a plain value, as it is made. What
-//! the component would change -- a value chosen, a field typed in, a menu
-//! opened -- it tells through a [`Callback`] prop, as it does what happens
-//! once (a press); whoever placed it changes what it holds, and the
-//! component follows. What holds a value makes it as a pair (`signal()`):
+//! the component would change -- a value chosen, a field typed in -- it
+//! tells through a [`Callback`] prop, as it does what happens once (a
+//! press); whoever placed it changes what it holds, and the component
+//! follows. What only the person using it changes and nothing else reads
+//! -- whether a list it opens is open, what the keys are on in it -- the
+//! component holds itself. What holds a value makes it as a pair (`signal()`):
 //! the half that reads is what it hands down, the half that writes
 //! ([`Setter`](crate::Setter)) it keeps.
 //!

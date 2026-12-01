@@ -2,7 +2,6 @@
 //! are looked at on (the `components` preview, `tests/components.rs`'s
 //! picture).
 
-use horizon_ui::Accessor;
 use horizon_ui::{Callback, Component, El, el};
 
 use super::{
@@ -133,8 +132,9 @@ fn menus() -> El {
                 },
             ])
             .into(),
-            open: Accessor::value(open),
-            on_open_change: Callback::new(|_| {}),
+            opens_on: None,
+            on_open: None,
+            starts_open: open,
             on_select: Callback::new(|_| {}),
             within: None,
         }

@@ -6,8 +6,8 @@
 //! arrow; open, the arrows, Home and End move along it, Enter or Space
 //! does the item the keys are on, and Escape shuts it. Another key shuts
 //! it and goes on to the view, so an item's own key does what it says.
-//! What placed it may open it too -- on a right-click, say -- and the
-//! keys come to it as it opens.
+//! Whether it is open is its own: a right-click on the element it is of
+//! (`opens_on`) opens it too, and the keys come to it as it opens.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -16,7 +16,9 @@ use horizon_ui::Accessor;
 use horizon_ui::Chord;
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::keys::Key;
-use horizon_ui::{Callback, Component, El, each_layout, el, relayout, stop_propagation};
+use horizon_ui::{
+    Callback, Component, El, each_layout, el, prevent_default, relayout, stop_propagation,
+};
 use horizon_ui::{effect, signal};
 
 use super::Icon;
@@ -84,11 +86,15 @@ pub enum MenuLabel {
 pub struct MenuButton {
     pub label: MenuLabel,
     pub items: Accessor<Vec<MenuItem>>,
-    /// Whether the list is open: the keys come to it as it opens.
-    pub open: Accessor<bool>,
-    /// Told the list is to open or shut: a press on the button, a key, a
-    /// press outside the list, an item chosen.
-    pub on_open_change: Callback<bool>,
+    /// An element a right-click on which opens the list too: the row the
+    /// menu is of. The list opens by a press on the button or a key, and
+    /// shuts by a press outside it, a key or an item chosen.
+    pub opens_on: Option<El>,
+    /// Told as the list opens.
+    pub on_open: Option<Callback<()>>,
+    /// Whether the list is open as the menu is made (as a gallery shows
+    /// it).
+    pub starts_open: bool,
     /// Told of each item chosen, by its place among the items.
     pub on_select: Callback<usize>,
     /// What the list stays inside, where the button is in a scrolled
@@ -102,13 +108,29 @@ impl Component for MenuButton {
         let MenuButton {
             label,
             items,
-            open,
-            on_open_change,
+            opens_on,
+            on_open,
+            starts_open,
             on_select,
             within,
         } = self;
         let count = move || items.with(Vec::len);
-        let set_open = move |to: bool| on_open_change.run(to);
+        let (open, set_open_now) = signal(starts_open);
+        let set_open = move |to: bool| {
+            if to
+                && !open.get_untracked()
+                && let Some(on_open) = on_open
+            {
+                on_open.run(());
+            }
+            set_open_now.set(to);
+        };
+        if let Some(opens_on) = opens_on {
+            opens_on.on("contextmenu", move |_| {
+                set_open(true);
+                prevent_default();
+            });
+        }
         // The item the keyboard is on while the list is open.
         let (active, set_active) = signal(0usize);
         let (above, set_above) = signal(false);

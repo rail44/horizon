@@ -28,7 +28,7 @@ use horizon_ui::guest::bindings::horizon::ui::sessions::{self as host, Attention
 use horizon_ui::guest::{self, Close, CursorTarget, modal, watch_sessions, watch_workspace};
 use horizon_ui::keys::Key;
 use horizon_ui::{Accessor, Setter, effect, memo, on_cleanup, signal, untrack};
-use horizon_ui::{Callback, Class, Component, El, el, prevent_default, stop_propagation};
+use horizon_ui::{Callback, Class, Component, El, el, stop_propagation};
 
 use crate::list::{self, Group, Row};
 
@@ -302,16 +302,10 @@ fn row(state: State, this: Accessor<Row>, run: Run, within: El) -> El {
     let kept = is_chosen.clone();
     let detail = move || this.with(|row| row.session.activity.as_ref()?.detail.clone());
     let picked = id.clone();
-    // The menu opens on the chosen session.
-    let (open, set_open) = signal(false);
+    // The menu opens on the chosen session, from the row too (a
+    // right-click).
+    let element = el("div");
     let opened = id.clone();
-    let open_menu = move |to: bool| {
-        if to {
-            state.set_picked.set(Some(opened.clone()));
-        }
-        set_open.set(to);
-    };
-    let opening = open_menu.clone();
     // "With derived" is offered where some are derived from the session.
     let derived = id.clone();
     let has_derived = move || {
@@ -337,8 +331,11 @@ fn row(state: State, this: Accessor<Row>, run: Run, within: El) -> El {
                 })
                 .collect::<Vec<_>>()
         }),
-        open,
-        on_open_change: Callback::new(open_menu.clone()),
+        opens_on: Some(element),
+        on_open: Some(Callback::new(move |()| {
+            state.set_picked.set(Some(opened.clone()))
+        })),
+        starts_open: false,
         on_select: Callback::new(move |index: usize| {
             if let Some(act) = untrack(&chosen_act).get(index).copied() {
                 run.run(act);
@@ -389,7 +386,7 @@ fn row(state: State, this: Accessor<Row>, run: Run, within: El) -> El {
         .class(styles::LINE)
         .child(el("span").class(styles::LEAD))
         .child(el("span").class(styles::UNDER).text(said_under));
-    let element = el("div")
+    let element = element
         .class(LIST_ROW)
         .class(styles::ROW)
         .class(move || {
@@ -418,10 +415,6 @@ fn row(state: State, this: Accessor<Row>, run: Run, within: El) -> El {
         .on("click", move |_| {
             state.set_picked.set(Some(picked.clone()));
             run.run(Act::GoTo);
-        })
-        .on("contextmenu", move |_| {
-            opening(true);
-            prevent_default();
         });
     // The chosen row is kept in view.
     effect(move |_| {

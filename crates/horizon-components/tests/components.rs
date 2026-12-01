@@ -2,7 +2,6 @@
 //! driven with the document's own events, and looked at as pixels where
 //! what matters is what is painted.
 
-use horizon_ui::Accessor;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -268,7 +267,6 @@ fn a_select_opens_its_options_and_one_is_chosen_by_click_or_key() {
 
 #[test]
 fn a_menu_button_opens_its_items_and_one_is_done_by_click_or_key() {
-    let (open, set_open) = signal(false);
     let heard = Rc::new(RefCell::new(Vec::new()));
     let log = heard.clone();
     let clicked = Rc::new(RefCell::new(0));
@@ -279,9 +277,12 @@ fn a_menu_button_opens_its_items_and_one_is_done_by_click_or_key() {
         danger: label == "Terminate",
     };
     let app = open_with(|| {
-        // What it is in hears its own clicks, not the menu's.
+        // What it is in hears its own clicks, not the menu's; a row it is
+        // of opens it on a right-click.
+        let row = el("div").class("row");
         el("div")
             .on("click", move |_| *behind.borrow_mut() += 1)
+            .child(row)
             .child(
                 MenuButton {
                     label: MenuLabel::More,
@@ -291,8 +292,9 @@ fn a_menu_button_opens_its_items_and_one_is_done_by_click_or_key() {
                         item("Terminate", "x"),
                     ])
                     .into(),
-                    open,
-                    on_open_change: Callback::new(move |to| set_open.set(to)),
+                    opens_on: Some(row),
+                    on_open: None,
+                    starts_open: false,
                     on_select: Callback::new(move |index| log.borrow_mut().push(index)),
                     within: None,
                 }
@@ -307,7 +309,6 @@ fn a_menu_button_opens_its_items_and_one_is_done_by_click_or_key() {
     assert_eq!(listed.len(), 3);
     assert_eq!(all(&app, "danger"), vec![listed[2]]);
     click(&app, listed[1], 0.5, 0.5);
-    assert!(!open.get_untracked());
     assert!(all(&app, "item").is_empty());
     assert_eq!(*clicked.borrow(), 0);
 
@@ -322,9 +323,10 @@ fn a_menu_button_opens_its_items_and_one_is_done_by_click_or_key() {
     named(&app, NamedKey::Escape);
     assert!(all(&app, "item").is_empty());
 
-    // Opened from elsewhere, it takes the keys.
+    // Opened from its row, it takes the keys.
     click(&app, all(&app, "other")[0], 0.5, 0.5);
-    set_open.set(true);
+    let (x, y) = point(&app, all(&app, "row")[0], 0.5, 0.5);
+    horizon_ui::testing::right_click_at(&app, x, y);
     app.run_effects();
     app.resolve();
     named(&app, NamedKey::ArrowDown);
@@ -346,8 +348,9 @@ fn a_menu_button_s_three_dots_are_drawn_in_the_middle_of_its_box() {
         MenuButton {
             label: MenuLabel::More,
             items: (Vec::new()).into(),
-            open: Accessor::value(false),
-            on_open_change: Callback::new(|_| {}),
+            opens_on: None,
+            on_open: None,
+            starts_open: false,
             on_select: Callback::new(|_| {}),
             within: None,
         }
@@ -377,7 +380,6 @@ fn a_menu_button_s_three_dots_are_drawn_in_the_middle_of_its_box() {
 
 #[test]
 fn a_menu_button_opens_upward_where_below_would_pass_what_it_is_in() {
-    let (open, set_open) = signal(false);
     let app = open_with(|| {
         let within = el("div").class("within");
         within.child(el("div").class("filler")).child(
@@ -390,8 +392,9 @@ fn a_menu_button_opens_upward_where_below_would_pass_what_it_is_in() {
                     })
                     .to_vec())
                 .into(),
-                open,
-                on_open_change: Callback::new(move |to| set_open.set(to)),
+                opens_on: None,
+                on_open: None,
+                starts_open: false,
                 on_select: Callback::new(|_| {}),
                 within: Some(within),
             }
