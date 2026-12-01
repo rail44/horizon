@@ -418,11 +418,12 @@ struct Over {
     closed: crate::plugin_host::ModalClosed,
 }
 
-/// A pane on the page.
+/// A pane on the page, made once for each pane of the model (and again
+/// as it is asked to be, `remake_pane`): what it made ends with it.
+#[derive(Clone)]
 struct PaneView {
+    id: PaneId,
     element: El,
-    /// What the pane's view made: effects that end with the pane.
-    owner: Owner,
     terminal: Option<(SessionId, Terminal)>,
     /// The plugin a plugin view shows.
     plugin: Option<plugins::Shown>,
@@ -431,9 +432,30 @@ struct PaneView {
     set_place: Setter<Option<arrangement::Edges>>,
 }
 
+/// A pane of the model, and how many times its view was made again: what
+/// a pane's view is made for (`PaneView`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct PaneEntry {
+    pane: PaneId,
+    made: u32,
+}
+
+impl horizon_ui::Keyed for PaneEntry {
+    type Key = Self;
+
+    fn key(&self) -> Self {
+        *self
+    }
+}
+
 /// What the shell keeps beside the model.
 struct Kept {
-    panes: RefCell<HashMap<PaneId, PaneView>>,
+    /// The panes' views, as the model has the panes.
+    views: std::cell::OnceCell<Accessor<Vec<PaneView>>>,
+    /// The panes' views as made so far (`reconcile`, `arrangement`): what
+    /// is read of them, since it may be read while the page is laid out,
+    /// when no view can be made.
+    made: RefCell<Vec<PaneView>>,
     /// Each tab group's strip, as made: where a view moved with the
     /// pointer would be a new tab.
     strip_elements: RefCell<Vec<(horizon_workspace::types::TabGroupId, El)>>,
@@ -509,8 +531,6 @@ struct Kept {
     /// is given it.
     board_activity: Accessor<HashMap<SessionId, crate::board::activity::BoardSessionActivity>>,
     set_board_activity: Setter<HashMap<SessionId, crate::board::activity::BoardSessionActivity>>,
-    /// The next arranging gives the active pane the keys.
-    refocus: Cell<bool>,
     board: Option<board::Source>,
     /// The configuration in use: what a theme's seed is read from, and
     /// what one being edited replaces the theme of.
@@ -554,10 +574,8 @@ pub struct Shell {
     /// The view being moved with the pointer.
     moving: Accessor<Option<moving::Moving>>,
     set_moving: Setter<Option<moving::Moving>>,
-    /// Changed to have the panes arranged again though the tab's shape is
-    /// the same: a pane's view was let go of, to be made again.
-    rearranged: Accessor<u32>,
-    set_rearranged: Setter<u32>,
+    /// How many times each pane's view was made again (`remake`).
+    set_remade: Setter<HashMap<PaneId, u32>>,
     /// How many times the status bar was asked to be shown again
     /// (`hints`).
     status_asked: Accessor<u32>,
@@ -591,59 +609,65 @@ impl Shell {
         self.set_modal.set(Some(modal));
     }
 
-    /// Makes a view for each pane the model has and the page does not,
-    /// lets go of the views of panes the model no longer has, and ends the
-    /// sessions it no longer has. Doing it again changes nothing.
+    /// Makes the views of the panes the model has and has not had views
+    /// made for, lets go of those of the panes it no longer has, and ends
+    /// the sessions it no longer has. Doing it again changes nothing.
     fn reconcile(&self) {
         let kept = self.kept();
-        let (panes, sessions) = self.model.with_untracked(|model| {
-            let panes: Vec<_> = (model.all_pane_ids().into_iter())
-                .map(|id| {
-                    let session = (model.pane_session_id(id))
-                        .and_then(|session| Some((model.session_kind(session)?, session)));
-                    (id, session)
-                })
-                .collect();
-            let sessions: HashSet<SessionId> = (model.session_summaries().iter())
+        *kept.made.borrow_mut() = self.views().get_untracked();
+        let sessions: HashSet<SessionId> = self.model.with_untracked(|model| {
+            (model.session_summaries().iter())
                 .map(|session| session.id)
-                .collect();
-            (panes, sessions)
+                .collect()
         });
         kept.sessions.keep_only(&sessions);
         self.keep_hosted_sessions(&sessions);
         self.forget_unnamed(&sessions);
-        let gone: Vec<PaneId> = (kept.panes.borrow().keys())
-            .filter(|id| !panes.iter().any(|(pane, ..)| pane == *id))
-            .copied()
-            .collect();
-        for id in gone {
-            if let Some(view) = kept.panes.borrow_mut().remove(&id) {
-                view.owner.cleanup();
-                view.element.remove();
-            }
-        }
-        for (id, session) in panes {
-            if kept.panes.borrow().contains_key(&id) {
-                continue;
-            }
-            let view = self.pane(id, session);
-            kept.panes.borrow_mut().insert(id, view);
-        }
     }
 
-    fn pane(&self, id: PaneId, session: Option<(SessionKind, SessionId)>) -> PaneView {
+    /// The panes' views, as the model has the panes.
+    fn views(&self) -> Accessor<Vec<PaneView>> {
+        *self.kept().views.get().expect("the panes' views")
+    }
+
+    /// The view of `pane`, where it has been made.
+    fn view_of(&self, pane: PaneId) -> Option<PaneView> {
+        (self.kept().made.borrow().iter())
+            .find(|view| view.id == pane)
+            .cloned()
+    }
+
+    /// Makes the views of `panes` again, as the model has them now.
+    fn remake(&self, panes: &[PaneId]) {
+        self.set_remade.update(|remade| {
+            for pane in panes {
+                *remade.entry(*pane).or_default() += 1;
+            }
+        });
+    }
+
+    /// The view of `id`, made for the session the model has it show.
+    fn pane(&self, id: PaneId) -> PaneView {
+        let session = self.model.with_untracked(|model| {
+            (model.pane_session_id(id))
+                .and_then(|session| Some((model.session_kind(session)?, session)))
+        });
+        self.pane_for(id, session)
+    }
+
+    fn pane_for(&self, id: PaneId, session: Option<(SessionKind, SessionId)>) -> PaneView {
         let (shell, kept) = (*self, self.kept());
-        let owner = kept.owner.child();
         let mut terminal = None;
         let mut shown_plugin = None;
-        let (place, set_place) = owner.with(|| signal(None::<arrangement::Edges>));
+        let (place, set_place) = signal(None::<arrangement::Edges>);
         let start = |session| {
             kept.starting
                 .borrow_mut()
                 .remove(&session)
                 .unwrap_or_default()
         };
-        let element = owner.with(|| {
+        // (Made under what `map_keyed` made it under, and not followed.)
+        let element = horizon_ui::untrack(|| {
             let content = match session {
                 Some((SessionKind::Terminal, session_id)) => {
                     let running = kept.sessions.borrow().get(&session_id).cloned();
@@ -761,9 +785,11 @@ impl Shell {
                 )
                 .child(moving::tag(shell, id))
         });
+        // (Placed where the panes are arranged, it is taken out with it.)
+        horizon_ui::on_cleanup(move || element.remove());
         PaneView {
+            id,
             element,
-            owner,
             terminal,
             plugin: shown_plugin,
             set_place,
@@ -797,8 +823,9 @@ impl Shell {
                 .then(|| model.cursor_pane_id())
                 .flatten()
         });
-        let element =
-            pane.and_then(|id| self.kept().panes.borrow().get(&id).map(|view| view.element));
+        let element = pane
+            .and_then(|id| self.view_of(id))
+            .map(|view| view.element);
         // (With no pane, the list the workspace shows has the keys.)
         let choices = (self.model)
             .with_untracked(Workspace::is_empty)
@@ -828,9 +855,12 @@ impl Shell {
         // What a session says of itself is read from the session, whether a
         // pane shows it or not.
         let kept = self.kept();
-        let shown: HashSet<SessionId> = (kept.panes.borrow().values())
-            .filter_map(|view| view.terminal.as_ref().map(|(session, _)| *session))
-            .collect();
+        let shown: HashSet<SessionId> = self.model.with_untracked(|model| {
+            (model.all_pane_ids().into_iter())
+                .filter_map(|pane| model.pane_session_id(pane))
+                .filter(|session| model.session_kind(*session) == Some(SessionKind::Terminal))
+                .collect()
+        });
         for (id, session) in kept.sessions.borrow().iter() {
             for report in session.take_reports() {
                 match report {
@@ -1009,15 +1039,7 @@ impl Shell {
 
     /// The name of the plugin a pane shows.
     pub fn plugin(&self, pane: PaneId) -> Option<&'static str> {
-        Some(
-            self.kept()
-                .panes
-                .borrow()
-                .get(&pane)?
-                .plugin
-                .as_ref()?
-                .plugin,
-        )
+        Some(self.view_of(pane)?.plugin?.plugin)
     }
 
     /// The commands of the plugin the cursor's pane shows, by name.
@@ -1027,15 +1049,10 @@ impl Shell {
         let Some(pane) = self.model.with_untracked(Workspace::cursor_pane_id) else {
             return false;
         };
-        let kept = self.kept();
-        let panes = kept.panes.borrow();
-        let Some(shown) = panes.get(&pane).and_then(|view| view.plugin.as_ref()) else {
+        let Some(shown) = self.view_of(pane).and_then(|view| view.plugin) else {
             return false;
         };
-        // (What the command does may change the panes.)
-        let run = shown.clone();
-        drop(panes);
-        run.run(name)
+        shown.run(name)
     }
 
     /// The pane of `pane`'s tab that shows the plugin `name`.
@@ -1124,7 +1141,7 @@ impl Shell {
 
     /// The node a pane is drawn in, while it is drawn.
     pub fn pane_element(&self, pane: PaneId) -> Option<horizon_ui::blitz_dom::NodeId> {
-        Some(self.kept().panes.borrow().get(&pane)?.element.0)
+        Some(self.view_of(pane)?.element.0)
     }
 
     /// The terminal a pane shows.
@@ -1135,10 +1152,8 @@ impl Shell {
     }
 
     pub fn terminal(&self, pane: PaneId) -> Option<Terminal> {
-        let kept = self.kept();
-        let panes = kept.panes.borrow();
-        let (_, terminal) = panes.get(&pane)?.terminal.as_ref()?;
-        Some(terminal.clone())
+        let (_, terminal) = self.view_of(pane)?.terminal?;
+        Some(terminal)
     }
 
     /// Takes a configuration in: its theme, its font and size, its
@@ -1189,7 +1204,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
     let (lent, set_lent) = signal(None);
     let (resizing, set_resizing) = signal(None);
     let (moving, set_moving) = signal(None);
-    let (rearranged, set_rearranged) = signal(0);
+    let (remade, set_remade) = signal(HashMap::new());
     let (status_asked, set_status_asked) = signal(0);
     let (board_activity, set_board_activity) = signal(HashMap::new());
     let shell = Shell {
@@ -1209,12 +1224,12 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
         set_resizing,
         moving,
         set_moving,
-        rearranged,
-        set_rearranged,
+        set_remade,
         status_asked,
         set_status_asked,
         kept: Stored::new(Rc::new(Kept {
-            panes: RefCell::default(),
+            views: std::cell::OnceCell::new(),
+            made: RefCell::default(),
             strip_elements: RefCell::default(),
             tab_labels: RefCell::default(),
             sessions,
@@ -1254,7 +1269,6 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
             commanded_count: Cell::new(0),
             board_activity,
             set_board_activity,
-            refocus: Cell::new(false),
             board: opening.board,
             config: RefCell::new(opening.config.clone()),
             startup_layout_applied: Cell::new(false),
@@ -1265,6 +1279,27 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
         root: el("div"),
     };
     let root = shell.root;
+    // The panes' views: one for each pane, made as the model first has it
+    // (and again as it is asked to be), let go of as it lets it go.
+    // (A set: the order the model has the panes in says nothing of their
+    // views.)
+    let entries = memo(move |_| {
+        let panes = model.with(Workspace::all_pane_ids);
+        remade.with(|remade| {
+            (panes.into_iter())
+                .map(|pane| PaneEntry {
+                    pane,
+                    made: remade.get(&pane).copied().unwrap_or_default(),
+                })
+                .collect::<HashSet<_>>()
+        })
+    });
+    let entries = Accessor::from(move || entries.with(|entries| entries.iter().copied().collect()));
+    let views = entries.map_keyed(move |entry| {
+        let PaneEntry { pane, .. } = entry.get_untracked();
+        shell.pane(pane)
+    });
+    _ = shell.kept().views.set(views);
     shell.reconcile();
 
     // A change of the model that no handler made (a shell that has gone)

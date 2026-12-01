@@ -147,7 +147,7 @@ impl Shell {
         taken: Taken,
     ) -> (Option<Target>, Option<(TabGroupId, usize)>) {
         let kept = self.kept();
-        let panes = kept.panes.borrow();
+        let panes = kept.made.borrow().clone();
         let strips = kept.strip_elements.borrow();
         let labels = kept.tab_labels.borrow();
         let mut on_label = None;
@@ -161,10 +161,10 @@ impl Shell {
                 return Some(Target::Strip(*group, index + usize::from(after)));
             }
             // (A tab goes beside no view.)
-            let pane = (panes.iter()).find(|(_, view)| view.element == element);
-            if let (Some((id, _)), Taken::Pane(_)) = (pane, taken) {
+            let pane = (panes.iter()).find(|view| view.element == element);
+            if let (Some(view), Taken::Pane(_)) = (pane, taken) {
                 let side = (page.bounds(element)).map_or(Side::Right, |b| side_at(b, x, y));
-                return Some(Target::Pane(*id, side));
+                return Some(Target::Pane(view.id, side));
             }
             let (group, _) = (strips.iter()).find(|(_, strip)| *strip == element)?;
             let count =

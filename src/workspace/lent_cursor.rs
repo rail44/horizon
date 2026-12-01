@@ -97,11 +97,9 @@ impl Shell {
             } else {
                 let held = shell.held.get_untracked();
                 (held.iter().find(|held| page.has_focus_within(held.view))).map(|held| {
-                    let kept = shell.kept();
-                    let panes = kept.panes.borrow();
-                    let from = (panes.iter())
-                        .find(|(_, view)| page.has_focus_within(view.element))
-                        .map(|(id, _)| *id);
+                    let from = (shell.kept().made.borrow().iter())
+                        .find(|view| page.has_focus_within(view.element))
+                        .map(|view| view.id);
                     let on = (shell.model)
                         .with_untracked(|model| model.pane_location_for_session(held.session));
                     Lent {
@@ -129,16 +127,17 @@ impl Shell {
                     shell
                         .set_model
                         .update(|model| changed = model.show_tab_of(on));
-                    // (The view's pane is put back in the boxes made again
-                    // for the tab shown: it is given the keys again. A
-                    // view over the workspace is in none of them.)
+                    // The view's pane is put back in the boxes made again
+                    // for the tab shown: it is given the keys again, once
+                    // the page is free. (A view over the workspace is in
+                    // none of them.)
                     let active = from.is_some_and(|from| {
                         shell
                             .model
                             .with_untracked(|model| model.is_active_pane(from))
                     });
                     if changed && active {
-                        shell.kept().refocus.set(true);
+                        horizon_ui::spawn(async move { shell.focus_active() });
                     }
                 }
             }

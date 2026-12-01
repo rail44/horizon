@@ -65,7 +65,7 @@ impl Shell {
         let pane = self.model.with_untracked(Workspace::cursor_pane_id);
         let shown = pane.and_then(|pane| {
             let plugin = self.plugin(pane)?;
-            let shown = self.kept().panes.borrow().get(&pane)?.plugin.clone()?;
+            let shown = self.view_of(pane)?.plugin?;
             Some((plugin, shown))
         });
         let of_pane = shown.into_iter().flat_map(|(plugin, shown)| {

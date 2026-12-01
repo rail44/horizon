@@ -528,7 +528,6 @@ impl Shell {
 
     /// Makes the panes that show `session` again.
     fn remake_session_panes(&self, session: SessionId) {
-        let kept = self.kept();
         let panes: Vec<PaneId> = self.model.with_untracked(|model| {
             (model.all_pane_ids().into_iter())
                 .filter(|pane| model.pane_session_id(*pane) == Some(session))
@@ -537,15 +536,7 @@ impl Shell {
         if panes.is_empty() {
             return;
         }
-        for pane in panes {
-            let view = kept.panes.borrow_mut().remove(&pane);
-            if let Some(view) = view {
-                view.owner.cleanup();
-                view.element.remove();
-            }
-        }
-        self.set_rearranged
-            .update(|times| *times = times.wrapping_add(1));
+        self.remake(&panes);
     }
 }
 

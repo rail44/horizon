@@ -4,7 +4,7 @@
 //! [`Accessor::map_keyed`]'s, the items told apart by what they say they
 //! are ([`Keyed`]): an element for each, as children, or any other value.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::rc::Rc;
@@ -140,7 +140,17 @@ where
     ) -> Accessor<Vec<C>> {
         let outer = Owner::current().expect("an owner");
         let kept: Kept<T, C> = Rc::default();
+        // What was read last, for a read made while the list is being
+        // gone through (by what `make` does).
+        let last: Rc<RefCell<Vec<C>>> = Rc::default();
+        let going_through = Rc::new(Cell::new(false));
         Accessor::visiting(move |visit| {
+            if going_through.get() {
+                self.track();
+                visit(&*last.borrow());
+                return;
+            }
+            going_through.set(true);
             let before = std::mem::take(&mut *kept.borrow_mut());
             let mut old: HashMap<T::Key, Made<T::Key, T, C>> = (before.into_iter())
                 .map(|made| (made.key.clone(), made))
@@ -179,6 +189,8 @@ where
             }
             let values: Vec<C> = next.iter().map(|made| made.value.clone()).collect();
             *kept.borrow_mut() = next;
+            *last.borrow_mut() = values.clone();
+            going_through.set(false);
             visit(&values);
         })
     }

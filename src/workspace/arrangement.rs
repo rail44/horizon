@@ -193,15 +193,15 @@ pub(super) fn view(shell: Shell) -> El {
     // and the panes that were in it.
     effect(move |previous: Option<(Option<El>, Vec<El>)>| {
         let shape = shape.get();
-        shell.rearranged.get();
-        shell.reconcile();
+        let views = shell.views().get();
+        *shell.kept().made.borrow_mut() = views.clone();
         let (outer, panes) = previous.unwrap_or_default();
         // A terminal on the page has a terminal of its own to draw from,
         // and one on a tab that is not shown does not.
         let on_the_page = shape.panes();
-        for (id, view) in shell.kept().panes.borrow().iter() {
+        for view in &views {
             if let Some((_, terminal)) = &view.terminal {
-                terminal.shown(on_the_page.contains(id));
+                terminal.shown(on_the_page.contains(&view.id));
             }
         }
         for pane in panes {
@@ -215,12 +215,9 @@ pub(super) fn view(shell: Shell) -> El {
         let top = arrange(&shape, &[], shell, &strips, None);
         strips.keep_only(&shape);
         root.child(top);
-        let kept = shell.kept();
-        if kept.refocus.take() {
-            shell.focus_active();
-        }
-        let panes: Vec<El> = (shape.panes().iter())
-            .filter_map(|id| kept.panes.borrow().get(id).map(|view| view.element))
+        let panes: Vec<El> = (views.iter())
+            .filter(|view| on_the_page.contains(&view.id))
+            .map(|view| view.element)
             .collect();
         ((!panes.contains(&top)).then_some(top), panes)
     });
@@ -274,13 +271,9 @@ fn arrange(
 ) -> El {
     let (axis, children) = match shape {
         Shape::Pane(id) => {
-            let (element, place) = {
-                let kept = shell.kept();
-                let panes = kept.panes.borrow();
-                (panes[id].element, panes[id].set_place)
-            };
-            place.set(in_tab);
-            return element;
+            let view = shell.view_of(*id).expect("the pane's view");
+            view.set_place.set(in_tab);
+            return view.element;
         }
         Shape::Group { id, shown } => {
             let alone = matches!(

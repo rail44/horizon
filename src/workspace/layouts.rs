@@ -30,13 +30,17 @@ impl Shell {
         let layout = self.kept().config.borrow().layout(name);
         let arrangement = layout.and_then(|layout| self.arrangement_of(&layout));
         match arrangement {
-            // The model only: the panes are made, and the keys given, where
-            // the workspace is arranged on the page next -- this may be
-            // asked while the page is laid out, as the extensions arrive.
+            // The model, and the keys given once the page is free: this may
+            // be asked while the page is laid out, as the extensions
+            // arrive, when no pane's view can be made.
             Ok(arrangement) => {
                 self.set_model
                     .update(|model| _ = model.arrange(&arrangement));
-                self.kept().refocus.set(true);
+                let shell = *self;
+                horizon_ui::spawn(async move {
+                    shell.reconcile();
+                    shell.focus_active();
+                });
             }
             Err(error) => eprintln!("horizon: {error}"),
         }

@@ -25,9 +25,7 @@ fn hosted_sessions(model: &Workspace) -> Vec<(SessionKind, SessionId)> {
 }
 
 impl Shell {
-    /// Lets go of the views of the panes of `kind` and has the panes
-    /// arranged again, which makes them anew. (Not here: this is also
-    /// called after a layout, when no element can be made.)
+    /// Makes the views of the panes of `kind` again.
     pub(super) fn remake_panes(&self, kind: SessionKind) {
         self.remake_panes_where(|of| of == kind);
     }
@@ -38,7 +36,6 @@ impl Shell {
     }
 
     fn remake_panes_where(&self, kind_of: impl Fn(SessionKind) -> bool) {
-        let kept = self.kept();
         let panes: Vec<_> = self.model.with_untracked(|model| {
             (model.all_pane_ids().into_iter())
                 .filter(|id| {
@@ -50,30 +47,14 @@ impl Shell {
                 .collect()
         });
         // (With none, nothing is arranged again.)
-        if panes.is_empty() {
-            return;
+        if !panes.is_empty() {
+            self.remake(&panes);
         }
-        for id in panes {
-            let view = kept.panes.borrow_mut().remove(&id);
-            if let Some(view) = view {
-                view.owner.cleanup();
-                view.element.remove();
-            }
-        }
-        self.set_rearranged
-            .update(|times| *times = times.wrapping_add(1));
     }
 
-    /// Lets go of one pane's view and has the panes arranged again, which
-    /// makes it anew.
+    /// Makes one pane's view again.
     pub(super) fn remake_pane(&self, pane: horizon_workspace::PaneId) {
-        let view = self.kept().panes.borrow_mut().remove(&pane);
-        if let Some(view) = view {
-            view.owner.cleanup();
-            view.element.remove();
-        }
-        self.set_rearranged
-            .update(|times| *times = times.wrapping_add(1));
+        self.remake(&[pane]);
     }
 
     pub(super) fn reload_terminal_runtime(&self) {
@@ -133,12 +114,18 @@ impl Shell {
             }
         }
         kept.reloading.set(None);
-        kept.refocus.set(true);
         self.set_model.update(|model| {
             if model.is_empty() {
                 model.open_tab_with_new_session_activated(SessionKind::Terminal, true);
             }
         });
         self.remake_panes(SessionKind::Terminal);
+        // (Told while the page is laid out, when no view can be made: once
+        // it is free, the panes' views made.)
+        let shell = *self;
+        horizon_ui::spawn(async move {
+            shell.reconcile();
+            shell.focus_active();
+        });
     }
 }
