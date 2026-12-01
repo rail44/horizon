@@ -749,6 +749,7 @@ mutants, 27 unviable), the hub's tests only:
 | before (`hub::`'s examples) | 55 | 31 |
 | with the properties | 60 | 26 |
 | examples the properties hold deleted or trimmed | 60 | 26 |
+| the remaining tests reviewed | 60 | 26 |
 
 - None is missed that was caught. Of the 5 the properties add, two are
   an auto-continue's id (it would have landed on the open stream's
@@ -763,6 +764,21 @@ mutants, 27 unviable), the hub's tests only:
   title, locations and content (`tool_call.rs`, kept as examples), the
   config options, `fork_point` and `parse_session_id` (whose callers'
   tests outside `hub::` were not run here), and an approval's title.
+- The remaining tests of `hub/mapping/tests.rs` and `hub/tool_call.rs`
+  were then read as §6's were. The replay property did not check what
+  its name says: it dropped the notices from both sides, so a replay
+  showing them would have passed; it now drops them from the live side
+  only, and the streams have rate limits. The end-to-end property now
+  compares a tool call's output too. Two examples were deleted (the
+  message ids' spelling, which nothing reads; a user message without the
+  `_meta` removed before), the cursor tests read the message a cursor
+  stands before rather than the ids' spelling, the model option's test
+  no longer computes its expectation with `model_option`, and the tool
+  call's test no longer passes its own output through. Deleting the id
+  test first missed the counter's step at a tool call, which parts the
+  thoughts around it; a test of that was added. `SessionFacts`'
+  `parent_session_id`, read by nothing, was removed, and comments naming
+  `_horizon/*` notifications and `SessionInfoMeta` mended.
 - The other tests of the crate need the source in a git repository,
   which cargo-mutants' copy is not; the run was filtered to `hub::`.
   Its copies are made in `TMPDIR`, which here is a tmpfs: copies of

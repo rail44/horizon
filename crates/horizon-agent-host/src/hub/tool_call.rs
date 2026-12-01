@@ -92,8 +92,9 @@ fn changes(patch: &str) -> Vec<v2::DiffChange> {
 }
 
 /// What the finished call produced: the change it made, else a line or
-/// the output a person reads for it. None for a tool this agent does not
-/// describe, or an output it cannot read, which a client shows as it is.
+/// the output a person reads for it. Nothing for a tool this agent does
+/// not describe, or an output it cannot read, which a client shows as it
+/// is.
 pub(super) fn content(
     tool_id: &str,
     input: &Value,

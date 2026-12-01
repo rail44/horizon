@@ -2,7 +2,7 @@
 //!
 //! What the pane shows is checked end to end: the mapper's updates are
 //! folded by the client's own fold (`horizon_session_model`), and the
-//! frame is compared with [`Shown`], call says once what each event
+//! frame is compared with [`Shown`], which says once what each event
 //! shows. What the frame does not show (the approvals asked and
 //! withdrawn, the replay) is checked on the mapper's output itself.
 
@@ -115,6 +115,10 @@ enum Step {
     Titled {
         #[ephyra(gen = word(1))]
         text: String,
+    },
+    RateLimited {
+        #[ephyra(gen = gens::int(1u8..=3))]
+        attempt: u8,
     },
 }
 
@@ -238,6 +242,15 @@ fn events(steps: &[Step]) -> Vec<Event> {
             Step::Titled { text } => Event::SessionTitled {
                 title: text.clone(),
             },
+            Step::RateLimited { attempt } => {
+                Event::ProviderRateLimited(contract::ProviderRateLimited {
+                    status: Some(429),
+                    attempt: u32::from(*attempt),
+                    backoff_ms: 1000,
+                    retry_after_ms: None,
+                    timed_out: false,
+                })
+            }
         });
     }
     out
@@ -246,7 +259,6 @@ fn events(steps: &[Step]) -> Vec<Event> {
 fn facts() -> SessionFacts {
     SessionFacts {
         provider_id: "builtin.agent.mock".into(),
-        parent_session_id: None,
         workspace_root: None,
     }
 }
@@ -269,8 +281,9 @@ struct Shown {
     open: Option<usize>,
     /// Every thought's text, in order.
     thoughts: String,
-    /// Each tool call's status, in the order they were requested.
-    calls: Vec<ToolCallStatus>,
+    /// Each tool call's status and output, in the order they were
+    /// requested.
+    calls: Vec<(ToolCallStatus, Option<serde_json::Value>)>,
     lines: Vec<Line>,
     phase: Option<SessionPhase>,
     title: Option<String>,
@@ -305,12 +318,15 @@ impl Shown {
                 self.messages[at].1.push_str(&delta.text);
             }
             Event::ReasoningDelta(delta) => self.thoughts.push_str(&delta.text),
-            Event::ToolCallRequested(_) => self.calls.push(ToolCallStatus::Pending),
+            Event::ToolCallRequested(_) => self.calls.push((ToolCallStatus::Pending, None)),
             Event::ToolCallStarted(identity) => {
-                self.calls[index(&identity.occurrence_id)] = ToolCallStatus::InProgress
+                self.calls[index(&identity.occurrence_id)].0 = ToolCallStatus::InProgress
             }
             Event::ToolCallFinished(result) => {
-                self.calls[index(&result.occurrence_id)] = match result.outcome {
+                let call = &mut self.calls[index(&result.occurrence_id)];
+                // Its output, the verdict on it included, is the call's.
+                call.1 = Some(result.output.0.clone());
+                call.0 = match result.outcome {
                     ToolOutcome::Succeeded => ToolCallStatus::Completed,
                     ToolOutcome::Failed | ToolOutcome::Denied => ToolCallStatus::Failed,
                     ToolOutcome::Cancelled | ToolOutcome::Superseded { .. } => {
@@ -408,7 +424,7 @@ fn seen(model: &AgentModel) -> Shown {
                 message.text.clone(),
             )),
             AgentFrameItem::Thought(thought) => seen.thoughts.push_str(&thought.text),
-            AgentFrameItem::ToolCall(call) => seen.calls.push(call.status),
+            AgentFrameItem::ToolCall(call) => seen.calls.push((call.status, call.output.clone())),
             AgentFrameItem::Error(text) => seen.lines.push(Line::Error(text.clone())),
             AgentFrameItem::TurnEnded { reason, .. } => seen.lines.push(Line::TurnEnded(*reason)),
             AgentFrameItem::Compaction(compaction) => seen
@@ -532,7 +548,7 @@ fn approvals_are_asked_while_pending_and_withdrawn_once(
 }
 
 /// The updates of `events` from a mapper replaying them, or one mapping
-/// them live, without its notices.
+/// them live.
 fn updates_of(events: &[Event], live: bool) -> Vec<v2::SessionUpdate> {
     let mut mapper = Mapper::new(facts());
     if live {
@@ -541,9 +557,7 @@ fn updates_of(events: &[Event], live: bool) -> Vec<v2::SessionUpdate> {
     (events.iter())
         .flat_map(|event| mapper.map(&AgentWireEvent::Event(event.clone())))
         .filter_map(|outgoing| match outgoing {
-            Outgoing::Update(update) if !matches!(*update, v2::SessionUpdate::Notice(_)) => {
-                Some(*update)
-            }
+            Outgoing::Update(update) => Some(*update),
             _ => None,
         })
         .collect()
@@ -557,7 +571,11 @@ fn a_replay_gives_what_was_given_live_but_the_notices(steps: Vec<Step>) -> Resul
     let events = events(&steps);
     let live = updates_of(&events, true);
     let replayed = updates_of(&events, false);
-    if replayed != live {
+    let historic: Vec<_> = (live.iter())
+        .filter(|update| !matches!(update, v2::SessionUpdate::Notice(_)))
+        .cloned()
+        .collect();
+    if replayed != historic {
         return Err(format!("replayed {replayed:?}\nlive {live:?}"));
     }
     if updates_of(&events, true) != live {

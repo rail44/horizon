@@ -1,14 +1,10 @@
 use super::*;
 use agent_client_protocol::schema::MaybeUndefined;
-use horizon_agent::contract::{
-    ApprovalKind, Message, MessageDelta, OccurrenceId, ToolCallId, ToolCallIdentity,
-    ToolCallRequest, ToolCallResult, ToolOutcome,
-};
+use horizon_agent::contract::{ApprovalKind, Message, OccurrenceId, ToolCallId, ToolCallRequest};
 
 fn facts() -> SessionFacts {
     SessionFacts {
         provider_id: "builtin.agent.mock".into(),
-        parent_session_id: None,
         workspace_root: None,
     }
 }
@@ -37,13 +33,6 @@ fn committed(role: MessageRole, text: &str) -> Event {
     })
 }
 
-fn delta(text: &str) -> Event {
-    Event::AssistantTextDelta(MessageDelta {
-        role: MessageRole::Assistant,
-        text: text.into(),
-    })
-}
-
 fn tool_request(call: &str, occurrence: &str, tool_id: &str) -> ToolCallRequest {
     ToolCallRequest {
         call_id: ToolCallId(call.into()),
@@ -51,45 +40,6 @@ fn tool_request(call: &str, occurrence: &str, tool_id: &str) -> ToolCallRequest 
         input: serde_json::json!({"command": "true"}).into(),
         occurrence_id: OccurrenceId(occurrence.into()),
     }
-}
-
-fn identity(call: &str, occurrence: &str) -> ToolCallIdentity {
-    ToolCallIdentity {
-        call_id: ToolCallId(call.into()),
-        occurrence_id: OccurrenceId(occurrence.into()),
-    }
-}
-
-fn message_id(update: &v2::SessionUpdate) -> Option<String> {
-    Some(
-        match update {
-            v2::SessionUpdate::UserMessage(message) => &message.message_id,
-            v2::SessionUpdate::AgentMessage(message) => &message.message_id,
-            v2::SessionUpdate::AgentMessageChunk(chunk) => &chunk.message_id,
-            v2::SessionUpdate::AgentThoughtChunk(chunk) => &chunk.message_id,
-            _ => return None,
-        }
-        .0
-        .to_string(),
-    )
-}
-
-#[test]
-fn message_ids_follow_commits_and_tool_calls() {
-    let mut mapper = mapper();
-    let updates = updates(
-        &mut mapper,
-        &[
-            committed(MessageRole::User, "hello"),
-            delta("Mock "),
-            delta("response"),
-            committed(MessageRole::Assistant, "Mock response"),
-            Event::ToolCallRequested(tool_request("call-1", "occ-1", "bash")),
-            delta("after the tool"),
-        ],
-    );
-    let ids: Vec<_> = updates.iter().filter_map(message_id).collect();
-    assert_eq!(ids, ["msg-0", "msg-1", "msg-1", "msg-1", "msg-3"]);
 }
 
 /// One whole turn for the user message `id`.
@@ -102,20 +52,30 @@ fn turn(id: &str) -> Vec<Event> {
 }
 
 /// The cursors announced, each with the user message it is before.
-fn cursors(updates: &[v2::SessionUpdate]) -> Vec<(String, String)> {
-    updates
-        .iter()
-        .filter_map(|update| match update {
+/// The user messages the cursors among `updates` stand before, each
+/// cursor coming right before its message.
+fn cursors(updates: &[v2::SessionUpdate]) -> Vec<String> {
+    (updates.iter().enumerate())
+        .filter_map(|(at, update)| match update {
             v2::SessionUpdate::CursorUpdate(cursor) => match &cursor.anchor {
                 Some(v2::CursorAnchor::UserMessage(anchor)) => {
                     assert_eq!(anchor.position, v2::CursorAnchorPosition::Before);
-                    Some((
-                        cursor.cursor_id.0.to_string(),
-                        anchor.message_id.0.to_string(),
-                    ))
+                    std::assert_matches!(&updates[at + 1], v2::SessionUpdate::UserMessage(message)
+                        if message.message_id == anchor.message_id);
+                    Some(anchor.message_id.0.to_string())
                 }
                 _ => None,
             },
+            _ => None,
+        })
+        .collect()
+}
+
+/// The ids of the user messages among `updates`, in order.
+fn user_messages(updates: &[v2::SessionUpdate]) -> Vec<String> {
+    (updates.iter())
+        .filter_map(|update| match update {
+            v2::SessionUpdate::UserMessage(message) => Some(message.message_id.0.to_string()),
             _ => None,
         })
         .collect()
@@ -125,21 +85,7 @@ fn cursors(updates: &[v2::SessionUpdate]) -> Vec<(String, String)> {
 fn a_cursor_comes_before_each_user_message_that_follows_a_settled_position() {
     let events: Vec<_> = [turn("a"), turn("b")].concat();
     let updates = updates(&mut mapper(), &events);
-    assert_eq!(
-        cursors(&updates),
-        [
-            ("before-msg-0".to_string(), "msg-0".to_string()),
-            ("before-msg-2".to_string(), "msg-2".to_string()),
-        ]
-    );
-    let first_cursor = updates
-        .iter()
-        .position(|update| matches!(update, v2::SessionUpdate::CursorUpdate(_)))
-        .unwrap();
-    std::assert_matches!(
-        &updates[first_cursor + 1],
-        v2::SessionUpdate::UserMessage(message) if message.message_id.0.as_ref() == "msg-0"
-    );
+    assert_eq!(cursors(&updates), user_messages(&updates));
 }
 
 #[test]
@@ -150,63 +96,22 @@ fn a_message_that_steers_a_turn_gets_no_cursor() {
         committed(MessageRole::Assistant, "done"),
         Event::TurnEnded(TurnEndReason::Completed),
     ];
-    assert_eq!(
-        cursors(&updates(&mut mapper(), &events)),
-        [("before-msg-0".to_string(), "msg-0".to_string())]
-    );
+    let updates = updates(&mut mapper(), &events);
+    assert_eq!(cursors(&updates), user_messages(&updates)[..1]);
 }
 
 #[test]
-fn non_human_user_messages_are_plain_user_messages() {
+fn a_tool_call_has_its_tools_kind() {
     let updates = updates(
         &mut mapper(),
-        &[committed(MessageRole::TaskNotification, "task done")],
+        &[Event::ToolCallRequested(tool_request(
+            "call-1", "occ-1", "bash",
+        ))],
     );
-    let v2::SessionUpdate::UserMessage(message) = &updates[0] else {
-        panic!("expected a user message, got {updates:?}");
+    let [v2::SessionUpdate::ToolCallUpdate(call)] = updates.as_slice() else {
+        panic!("{updates:?}");
     };
-    assert_eq!(message.meta, MaybeUndefined::Undefined);
-}
-
-#[test]
-fn a_tool_call_has_its_tools_kind_and_its_verdict_in_its_output() {
-    let result = ToolCallResult {
-        call_id: ToolCallId("call-1".into()),
-        occurrence_id: OccurrenceId("occ-1".into()),
-        output: serde_json::json!({
-            "exit_code": 0,
-            "auto_approved": true,
-            "policy_tier": "contained"
-        })
-        .into(),
-        outcome: ToolOutcome::Succeeded,
-        patch: None,
-    };
-    let updates = updates(
-        &mut mapper(),
-        &[
-            Event::ToolCallRequested(tool_request("call-1", "occ-1", "bash")),
-            Event::ToolCallStarted(identity("call-1", "occ-1")),
-            Event::ToolCallFinished(result),
-        ],
-    );
-    let calls: Vec<_> = updates
-        .iter()
-        .map(|update| match update {
-            v2::SessionUpdate::ToolCallUpdate(call) => call.clone(),
-            other => panic!("unexpected {other:?}"),
-        })
-        .collect();
-    assert_eq!(calls[0].kind, MaybeUndefined::Value(v2::ToolKind::Execute));
-    // No _meta: the verdict is in the raw output.
-    assert_eq!(calls[2].meta, MaybeUndefined::Undefined);
-    let output = calls[2]
-        .raw_output
-        .as_opt_ref()
-        .flatten()
-        .expect("an output");
-    assert_eq!(output["auto_approved"], true);
-    assert_eq!(output["policy_tier"], "contained");
+    assert_eq!(call.kind, MaybeUndefined::Value(v2::ToolKind::Execute));
 }
 
 fn approval(occurrence: &str) -> Event {
@@ -276,10 +181,7 @@ fn model_announcements_become_one_select_option() {
     let v2::SessionUpdate::ConfigOptionUpdate(update) = &**update else {
         panic!("expected a config option update, got {outgoing:?}");
     };
-    assert_eq!(
-        update.config_options,
-        vec![model_option(&[], "openai", "gpt-4o")]
-    );
+    assert_eq!(update.config_options.len(), 1);
     let option = &update.config_options[0];
     assert_eq!(&*option.config_id.0, acp::MODEL_CONFIG_ID);
     assert_eq!(
@@ -342,7 +244,7 @@ fn notice(update: &v2::SessionUpdate) -> Option<(v2::NoticeSeverity, String)> {
 /// A rate limit is a notice for now, left out of a replay; history
 /// clearing is a compaction, replayed where it happened.
 #[test]
-fn rate_limits_are_live_notices_and_clearing_is_a_compaction() {
+fn a_rate_limit_is_a_warning_and_a_compaction_is_completed() {
     let events = [
         Event::ProviderRateLimited(horizon_agent::contract::ProviderRateLimited {
             status: Some(429),
@@ -371,21 +273,6 @@ fn rate_limits_are_live_notices_and_clearing_is_a_compaction() {
         compaction.status,
         MaybeUndefined::Value(v2::CompactionStatus::Completed)
     );
-
-    let mut replaying = Mapper::new(facts());
-    let replayed: Vec<_> = events
-        .iter()
-        .flat_map(|event| replaying.map(&AgentWireEvent::Event(event.clone())))
-        .filter_map(|outgoing| match outgoing {
-            Outgoing::Update(update) => Some(*update),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(replayed.len(), 1);
-    assert!(matches!(
-        replayed[0],
-        v2::SessionUpdate::CompactionUpdate(_)
-    ));
 }
 
 /// The model option groups the catalog's models by provider, with the
@@ -460,4 +347,31 @@ fn a_failed_turns_errors_are_its_stop_reason_as_an_internal_error() {
             v2::IdleStateUpdate::new().stop_reason(v2::StopReason::Error(stop))
         )))
     );
+}
+
+/// Reasoning on either side of a tool call is two thoughts.
+#[test]
+fn a_tool_call_parts_the_thoughts_around_it() {
+    let reasoning = |text: &str| {
+        Event::ReasoningDelta(horizon_agent::contract::MessageDelta {
+            role: MessageRole::Assistant,
+            text: text.into(),
+        })
+    };
+    let updates = updates(
+        &mut mapper(),
+        &[
+            reasoning("before"),
+            Event::ToolCallRequested(tool_request("call-1", "occ-1", "bash")),
+            reasoning("after"),
+        ],
+    );
+    let thoughts: Vec<_> = (updates.iter())
+        .filter_map(|update| match update {
+            v2::SessionUpdate::AgentThoughtChunk(chunk) => Some(chunk.message_id.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(thoughts.len(), 2);
+    assert_ne!(thoughts[0], thoughts[1]);
 }

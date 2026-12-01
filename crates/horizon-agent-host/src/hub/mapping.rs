@@ -1,20 +1,22 @@
 //! One attachment's translation of a session's `AgentWireEvent` stream into
-//! ACP v2 `session/update`s and `_horizon/*` notifications
-//! (`docs/acp-agentd-design.md`).
+//! ACP v2 `session/update`s and the permission requests it asks and
+//! withdraws (`docs/acp-agentd-design.md`).
 //!
 //! The translation is a pure fold over the event sequence: the same
 //! sequence always yields the same output, so a bootstrap replay reproduces
 //! exactly what a live attachment saw. Message ids come from a per-session
-//! counter that advances on every `MessageCommitted` and every
-//! `ToolCallRequested`: `msg-{n}` names the user or assistant message being
-//! committed (and the assistant chunks streaming ahead of it), `thought-{n}`
-//! the reasoning streamed alongside it.
+//! counter that advances on every `MessageCommitted`, `ToolCallRequested`
+//! and `HistoryCleared`, and past the id of a stream closed uncommitted:
+//! `msg-{n}` names the user or assistant message being committed (and the
+//! assistant chunks streaming ahead of it), `thought-{n}` the reasoning
+//! streamed alongside it, `compaction-{n}` a cleared history. After the
+//! session's leaf moved (`Rewound`), each id names the branch it moved to.
 //!
 //! Assistant chunks keep the id their stream opened with until the
 //! assistant message is committed, across any tool call in between, so the
 //! commit lands on the streamed message. A user or task-notification
-//! message, a new provider request, a turn end, an error, or an exit closes
-//! a stream that was never committed. This mirrors how
+//! message, a new provider request, a turn end, an error, an exit or a
+//! rewind closes a stream that was never committed. This mirrors how
 //! `horizon_agent::frame` promotes streamed deltas into the commit.
 
 use std::collections::HashMap;
@@ -64,11 +66,11 @@ enum StateKind {
     RequiresAction,
 }
 
-/// The session facts `SessionInfoMeta` carries besides the workspace root.
+/// What the mapping reads of the session: its provider, and the
+/// workspace root a tool call's locations are made absolute under.
 #[derive(Clone, Debug)]
 pub(super) struct SessionFacts {
     pub(super) provider_id: String,
-    pub(super) parent_session_id: Option<SessionId>,
     pub(super) workspace_root: Option<PathBuf>,
 }
 
@@ -131,7 +133,6 @@ pub(super) fn fork_point(
 ) -> Result<Option<usize>, String> {
     let mut mapper = Mapper::new(SessionFacts {
         provider_id: String::new(),
-        parent_session_id: None,
         workspace_root: None,
     });
     let mut settled = Settled::new();
@@ -311,7 +312,6 @@ impl Mapper {
             AgentWireEvent::SessionReasoning(reasoning) => self.reasoning = Some(reasoning.clone()),
             AgentWireEvent::WorkspaceRootResolved(resolved) => {
                 self.facts.workspace_root = Some(resolved.workspace_root.clone());
-                self.facts.parent_session_id = resolved.parent_session_id;
             }
             _ => {}
         }

@@ -196,12 +196,10 @@ impl Shared {
         match self.connection.session_summary(session_id) {
             Some(summary) => mapping::SessionFacts {
                 provider_id: summary.provider_id.0,
-                parent_session_id: summary.parent_session_id,
                 workspace_root: summary.workspace_root,
             },
             None => mapping::SessionFacts {
                 provider_id: String::new(),
-                parent_session_id: None,
                 workspace_root: None,
             },
         }
