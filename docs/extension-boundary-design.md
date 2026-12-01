@@ -1,8 +1,11 @@
 # Extension boundary
 
-Status: the shape of the boundary is decided (the last section, and board
-#76); it is not built. The sections before it are the comparison it was
-decided from.
+Status: the layer of the boundary is decided and built ("Decided", board
+#76). What an extension is made of -- its instance, its views, its jobs --
+is decided again in "An extension's shape" (board #95, 2026-12-02) and
+is being built in stages; where a bullet of "Decided" says otherwise of
+those, it says what is built until its stage. The sections before them
+are the comparison the layer was decided from.
 
 A view is a function that builds elements once and follows signals
 afterwards (`crates/horizon-ui`: `El`, `Page`). An extension is such a view
@@ -286,6 +289,107 @@ export's task that spawned it.
   each) and 0.47 s for those of a release build (0.7 to 1.8 MB). The
   shell reads them once it is drawn, off the UI thread, so the window
   does not wait for it; a pane of one waits for it.
+
+## An extension's shape
+
+Decided 2026-12-02 on board #95; built in the stages at the end.
+
+**One instance for each extension.** An extension's panes, its view at the
+bottom of the window, its jobs and what it provides to other extensions
+are in one instance of its component, which runs while any of them is
+used: a view shown, a job running, a call into it that has not returned
+or a resource it handed out held. It is let go of once none is. A trap
+ends all of it, and reading the extension again makes all of it again.
+Within the instance its views, jobs and provided interfaces are plain
+Rust to each other: the agent's view uses the agent's sessions without
+crossing to the shell and back. A preview pane runs its own instance, of
+the component being written.
+
+**A view is a component, declared by where it is shown.** Each is a
+module of the plugin's, marked with its place, and in it a `struct` that
+is a `horizon_ui::Component`:
+
+```rust
+#[horizon_ui::plugin(name = "board", title = "Board")]
+mod board {
+    #[view(pane, title = "Thread")]
+    pub mod thread {
+        #[derive(Clone)]
+        pub struct State { pub task: u64 }
+
+        pub struct Thread {
+            /// What the workspace keeps of the pane.
+            pub state: Accessor<State>,
+            /// Told the state to keep.
+            pub on_state: Callback<State>,
+        }
+
+        impl Component for Thread {
+            fn view(self) -> El { .. }
+        }
+
+        #[create]
+        pub fn create(task: u64) -> State { .. }
+    }
+
+    #[view(status_bar)]
+    pub mod bar { .. }   // a component with no props
+}
+```
+
+The place says what the component is given. In a pane, the state the
+workspace keeps (`state`), which the workspace holds and saves, and the
+way to have it keep another (`on_state`), as a component is given what
+it shows and tells what it would change (`crates/horizon-ui/src/component.rs`).
+At the bottom of the window, nothing. Another place is another value of
+the attribute. A view is named by the extension and its module
+(`board.thread`); an extension with one view of a place is named by
+itself (`horizon new markdown`). Which view is at the bottom of the
+window is the configuration's (`<extension>.<view>`), else the one
+Horizon comes with.
+
+**A view's title and its commands are in its document**, as its keys
+are: an element says them, and the shell reads them from the document.
+The root of a pane's view says the pane's title (`El::title`, a value or
+a closure, as `El::text`); an element declares commands as it declares
+keys (`El::commands`, `Command::new(name, title, handler)`), and the
+palette, the key bindings and the command line find the commands the
+elements the focus is in declare, as the bar finds their keys. Such a
+command takes nothing; one that takes arguments is a job.
+
+**A job is a function called with typed arguments.** What the shell
+calls apart from a view -- an extension's own command, opening a file
+of a media type, making a new pane's state -- is a function of the
+plugin's, `async` or not, marked by who calls it (`#[command(..)]`,
+`#[open(types = [..])]`, `#[create]`), whose parameters the host reads
+from its type and asks for by it. The instance runs while a job does.
+What an extension runs apart from its views is a job it starts itself;
+it does not call itself through the shell.
+
+**What a view asks of the workspace is the host's to lend**, as opening
+a URL is: `guest::show(state, Place::Beside | Here | NewTab)` shows a
+view of the extension's on `state` (the view `state` is of) -- beside,
+in the pane the tab has of that view or else a split, in place of the
+asking pane's view, or in a new tab. A view over the workspace stays
+what a view opens with the values it has (`guest::modal`): it is not
+declared, as nothing would make it again.
+
+**What this replaces.** `pane`'s `mount` and `Mounted` (the view, its
+title, what carries out its commands), `pane-commands` and an `enum
+Command`, `set-title`, `#[status_bar]`, `#[call]` and `horizon:ui/calls`,
+and an instance for each pane, each command and each call. The built-in
+views (`src/plugin.rs`'s `Plugin`) are written to the same shape after
+the extensions.
+
+Of board #80: commands that take arguments are jobs; `state-changed` is
+gone (the state is a prop the workspace holds); nodes named by WIT
+resources and a template to clone are of the layer, and stay as they are
+until they are taken up.
+
+**Stages.** (1) One instance for each extension, the guest's layer
+keeping a root for each place it is shown in. (2) Views as components,
+their titles and commands in their document. (3) Jobs, `#[call]` gone.
+(4) The built-in views to the same shape.
 
 ## Decided
 
