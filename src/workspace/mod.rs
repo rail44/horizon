@@ -92,7 +92,7 @@ pub(crate) mod styles {
                      font-size: var(--body-size); line-height: calc(var(--u4) * 6);
                      color: var(--text-muted); cursor: pointer; }
         .tab-label:not(.active) + .tab-label:not(.active) {
-            border-left-color: var(--surface-chrome); border-radius: 0; }
+            border-left-color: var(--border-subtle); border-radius: 0; }
         .tab-label.active { border-color: var(--border); color: var(--text); }
         .tab-label.active.focused { border-color: var(--accent); }
         .tab-label .title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap;
@@ -100,9 +100,9 @@ pub(crate) mod styles {
         .tab-label .close { flex: none; width: var(--u16); text-align: center; border-radius: var(--radius);
                             opacity: 0; }
         .tab-label:hover .close { opacity: 1; }
-        .tab-label .close:hover { background: var(--surface-selected); }
+        .tab-label .close:hover { background: var(--hover); }
         .tabs.cursor .tab-label.active { background: var(--selection); border-color: var(--accent); }
-        .tabs.drop { border-radius: var(--radius); background: var(--surface-selected); }
+        .tabs.drop { border-radius: var(--radius); background: var(--selected); }
         .tab-label.cursor { background: var(--selection); }
         .tab { flex: 1; min-height: 0; display: flex; }
         .group { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -189,7 +189,7 @@ pub(crate) mod styles {
         .pane > .tag { position: absolute; top: var(--u4); right: var(--u4); z-index: 56;
                        flex: none; display: flex; align-items: center; gap: var(--u4);
                        max-width: 50%; padding: 0 var(--u2) 0 var(--u4);
-                       border: var(--line) solid var(--surface-chrome); border-radius: var(--radius);
+                       border: var(--line) solid var(--border-subtle); border-radius: var(--radius);
                        background: var(--band); font-size: var(--meta-size);
                        line-height: var(--meta-line); color: var(--text-muted);
                        white-space: nowrap; overflow: hidden; cursor: grab; opacity: 0; }
@@ -201,11 +201,9 @@ pub(crate) mod styles {
         .tag:hover { color: var(--text); }
         .tag > .tag-close { flex: none; width: var(--u16); text-align: center;
                             border-radius: var(--radius); cursor: pointer; }
-        .tag > .tag-close:hover { background: var(--surface-selected); }
+        .tag > .tag-close:hover { background: var(--hover); }
 
         .carried { position: absolute; z-index: 200; padding: var(--u4) var(--u8);
-                   border: var(--line) solid var(--border); border-radius: var(--radius);
-                   background: var(--surface-raised); box-shadow: var(--shadow-popup);
                    font-size: var(--meta-size); line-height: var(--meta-line);
                    white-space: nowrap; pointer-events: none; }
         .carried.hidden { display: none; }
@@ -218,15 +216,9 @@ pub(crate) mod styles {
                    background: var(--background); color: var(--text); }
         .choices > .picker { width: 100%; max-height: 320px; }
 
-        /* What is over the workspace: a sheet framed as the cards are, what
-           is behind it dimmed. */
-        .scrim { position: absolute; left: 0; top: 0; right: 0; bottom: 0; z-index: 100;
-                 display: flex; justify-content: center; align-items: flex-start;
-                 padding-top: 97px; }
-        .scrim > .dim-behind { position: absolute; left: 0; top: 0; right: 0; bottom: 0;
-                               background: var(--text); opacity: 0.12; pointer-events: none; }
-        .sheet { position: relative; display: flex; overflow: hidden; background: var(--background);
-                 border: var(--line) solid var(--border); border-radius: var(--radius-large); }
+        /* What is over the workspace: a dialog, over all of it. */
+        .over-workspace { z-index: 100; }
+        .sheet { display: flex; }
         .picker { width: 560px; max-height: 400px; }
     }
 "}

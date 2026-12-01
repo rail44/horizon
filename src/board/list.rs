@@ -42,7 +42,7 @@ mod styles {
         .row { position: relative; display: flex; align-items: center; flex: none;
                box-sizing: border-box; height: calc(var(--u24) * 2); cursor: pointer;
                padding-left: var(--line-strong); }
-        .band:hover { background: var(--band); }
+        .band:hover { background: var(--hover); }
         .row.carried { opacity: 0.5; }
         .gutter { flex: none; width: var(--u8); display: flex; align-items: center;
                   justify-content: center; }
@@ -73,7 +73,7 @@ mod styles {
         .add { flex: none; padding: var(--u4) var(--u16);
                border-top: var(--line) solid var(--border); }
         .ghost { position: absolute; z-index: 10; padding: var(--u4) var(--u8);
-                 background: var(--surface-selected); pointer-events: none; }
+                 background: var(--selected); pointer-events: none; }
     }
 "}
 }

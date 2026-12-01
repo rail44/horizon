@@ -67,7 +67,7 @@ mod styles {
             }
             .row.selected { background: var(--selection); }
             .row.carried { opacity: 0.5; }
-            .row.under { background: var(--surface-raised); }
+            .row.under { background: var(--hover); }
         }
     "}
 }

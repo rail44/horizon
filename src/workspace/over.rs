@@ -3,13 +3,15 @@
 //! what is in it did not take; the keys then go back to the pane that
 //! had them.
 //!
-//! What is in the sheet says how large it is.
+//! The sheet is a dialog (`horizon_components::Dialog`), as one in a pane
+//! is: what is in it says how large it is, and draws no frame.
 
 use std::rc::Rc;
 
+use horizon_components::Dialog;
 use horizon_ui::effect;
 use horizon_ui::keys::Key;
-use horizon_ui::{Component, El, el, stop_propagation};
+use horizon_ui::{Callback, Component, El, el};
 
 use super::{Modal, Over, Shell, styles};
 use crate::plugin_host::ModalAsks;
@@ -24,14 +26,12 @@ pub(super) fn view(shell: Shell, inside: impl Component) -> El {
         // (Every key is the sheet's: the status bar says none of what is
         // under it.)
         .keys_alone(vec![Key::new("esc", "close", close)])
-        // A press in the sheet is not one outside it.
-        .on("pointerdown", |_| stop_propagation())
         .child(inside);
-    el("div")
-        .class(styles::SCRIM)
-        .on("pointerdown", move |_| close())
-        .child(el("div").class(styles::DIM_BEHIND))
-        .child(sheet)
+    Dialog {
+        content: sheet,
+        on_dismiss: Callback::new(move |()| close()),
+    }
+    .class(styles::OVER_WORKSPACE)
 }
 
 /// Has an extension's view over the workspace (`horizon:ui/modal`) taken

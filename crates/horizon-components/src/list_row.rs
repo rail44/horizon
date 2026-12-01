@@ -5,7 +5,7 @@ use horizon_ui::Class;
 mod styles {
     horizon_ui::css_module! {"
         .list-row { border: var(--line) solid transparent; border-radius: var(--radius); }
-        .list-row:hover { background: var(--band); }
+        .list-row:hover { background: var(--hover); }
         .list-row.selected { border-color: var(--accent); }
     "}
 }

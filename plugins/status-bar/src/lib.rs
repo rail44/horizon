@@ -33,7 +33,7 @@ mod styles {
        bar's. */
     .status-keys { padding: 0 var(--u4); border-radius: var(--radius);
                    color: var(--text-muted); background: var(--chip-muted-surface);
-                   box-shadow: inset 0 0 0 var(--line) var(--surface-chrome); }
+                   box-shadow: inset 0 0 0 var(--line) var(--border-subtle); }
     "}
 }
 

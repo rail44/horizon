@@ -20,7 +20,7 @@ use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use horizon_components::{
-    AlertDialog, Icon, LIST_ROW, MenuButton, MenuItem, MenuLabel, ROW_SELECTED,
+    AlertDialog, Dialog, Icon, LIST_ROW, MenuButton, MenuItem, MenuLabel, ROW_SELECTED,
 };
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::guest::bindings::horizon::ui::session_control as control;
@@ -28,7 +28,7 @@ use horizon_ui::guest::bindings::horizon::ui::sessions::{Attention, Session};
 use horizon_ui::guest::{self, Close, CursorTarget, modal};
 use horizon_ui::keys::Key;
 use horizon_ui::{Accessor, Setter, effect, memo, on_cleanup, signal, untrack};
-use horizon_ui::{Callback, Class, Component, El, el, stop_propagation};
+use horizon_ui::{Callback, Class, Component, El, el};
 
 use crate::list::{self, Group, Row};
 
@@ -75,14 +75,6 @@ mod styles {
         .under { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap;
                  text-overflow: ellipsis; font-size: var(--meta-size);
                  line-height: var(--meta-line); color: var(--text-muted); }
-        .asking { position: absolute; left: 0; top: 0; right: 0; bottom: 0; z-index: 50;
-                  display: flex; justify-content: center; align-items: center;
-                  padding: var(--u24); }
-        .dim { position: absolute; left: 0; top: 0; right: 0; bottom: 0;
-               background: var(--background); opacity: 0.7; }
-        .dialog { position: relative; border: var(--line) solid var(--border);
-                  border-radius: var(--radius-large); overflow: hidden;
-                  box-shadow: var(--shadow-modal); }
     }
     .over { width: 720px; height: 480px; display: flex; }
     .over > .sessions { flex: 1; }
@@ -707,16 +699,14 @@ fn list(shown: Shown) -> El {
             answer(end);
             root.focus();
         }));
-        el("div")
-            .class(styles::ASKING)
-            // (On the click, not as the button goes down: gone by then, it
-            // would leave the click to the row under it.)
-            .child(el("div").class(styles::DIM).on("click", move |_| {
+        Dialog {
+            content: dialog,
+            on_dismiss: Callback::new(move |()| {
                 answer(false);
                 root.focus();
-                stop_propagation();
-            }))
-            .child(el("div").class(styles::DIALOG).child(dialog))
+            }),
+        }
+        .view()
     };
 
     let root = root

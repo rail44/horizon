@@ -525,9 +525,17 @@ their wiring:
   elements (a rule whose selector names no class of the sheet, an
   `@layer`): every view's sheet, an extension's too, is in the one
   document. The theme's variables are listed in
-  `crates/horizon-theme-css/variables.txt`. What several views draw the
-  same is a component in `crates/horizon-components` (chip, button, field,
-  the controls), and its `gallery` shows them all:
+  `crates/horizon-theme-css/variables.txt`, each with what it is for: a
+  color is taken by its role (`--hover`, `--selected`, `--band`, ...).
+  What several views draw the same is a component in
+  `crates/horizon-components` (chip, button, field, the controls, a
+  dialog, the floating surface's class), reached for first; a bare
+  `button`, field or code is drawn as the components have it by the
+  theme's own sheet. A view's own sheet says where things sit and how
+  large; what is put in a container (the sheet over the workspace, a
+  dialog, a floating surface) draws no frame or ground of its own
+  (`docs/theme-design.md`, "Surfaces and colors a view reads"). The
+  `gallery` shows the components:
   `HORIZON_GALLERY_OUT=<file.ppm> cargo nextest run -p horizon-components
   --test components --run-ignored only paint_the_gallery` paints it in
   this machine's theme, and `horizon new preview

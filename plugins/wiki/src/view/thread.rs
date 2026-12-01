@@ -1,9 +1,9 @@
 //! A comment thread as the wiki view draws it: its card, closed or open,
 //! the field for a comment, and the dialog a thread is read in.
 
-use horizon_ui::{El, el, stop_propagation};
+use horizon_ui::{Callback, Component, El, el};
 
-use horizon_components::{Chip, Tone};
+use horizon_components::{Button, ButtonSize, Chip, Dialog, Tone};
 use horizon_ui::keys::Key;
 use horizon_wiki::anchor::Anchor;
 use horizon_wiki::annotation::{AgentType, Annotation};
@@ -99,11 +99,8 @@ pub(super) fn replying_line() -> El {
 /// quote, the posts and the field. Escape, `Close` or a press outside
 /// closes it.
 pub(super) fn dialog(state: State) -> El {
-    let scrim = el("div").class(styles::SCRIM).on("pointerdown", move |_| {
-        state.cancel();
-    });
     let Some(page) = state.page.get_untracked() else {
-        return scrim;
+        return el("div");
     };
     let (quote, posts, replying) = match state.target.get_untracked() {
         Some(Target::Selection(chars)) => (
@@ -123,9 +120,9 @@ pub(super) fn dialog(state: State) -> El {
                     placed.replying(&page.replying),
                 )
             }
-            None => return scrim,
+            None => return el("div"),
         },
-        None => return scrim,
+        None => return el("div"),
     };
     let list = el("div")
         .class(styles::POSTS)
@@ -133,26 +130,30 @@ pub(super) fn dialog(state: State) -> El {
     if replying {
         list.child(replying_line());
     }
-    scrim.child(
-        el("div")
-            .class(styles::DIALOG)
-            // A press in the dialog is not a press outside it.
-            .on("pointerdown", |_| stop_propagation())
-            .child(
-                el("div")
-                    .class(styles::TOP)
-                    .child(el("div").class(styles::PASSAGE).text(&quote))
-                    .child(el("span").class(styles::KEY).text("Esc"))
-                    .child(
-                        el("div")
-                            .class(styles::CLOSE)
-                            .text(CLOSE)
-                            .on("click", move |_| state.cancel()),
-                    ),
-            )
-            .child(list)
-            .child(composer(state)),
-    )
+    let content = el("div")
+        .class(styles::DIALOG)
+        .child(
+            el("div")
+                .class(styles::TOP)
+                .child(el("div").class(styles::PASSAGE).text(&quote))
+                .child(el("span").class(styles::KEY).text("Esc"))
+                .child(
+                    Button {
+                        label: CLOSE.into(),
+                        size: ButtonSize::Small,
+                        on_press: Some(Callback::new(move |()| state.cancel())),
+                        ..Default::default()
+                    }
+                    .class(styles::CLOSE),
+                ),
+        )
+        .child(list)
+        .child(composer(state));
+    Dialog {
+        content,
+        on_dismiss: Callback::new(move |()| state.cancel()),
+    }
+    .view()
 }
 
 pub(super) fn thread(state: State, placed: &PlacedThread, replying: bool) -> El {

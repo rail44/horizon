@@ -1097,8 +1097,10 @@ fn the_session_manager_is_the_list_over_the_workspace() {
     opened.until("the question gone", || opened.asked().is_none());
     opened.character("x");
     opened.until("the question", || opened.asked().is_some());
-    let (x, y) = opened.middle(opened.nodes("asking")[0]);
-    horizon_ui::testing::click_at(&opened.app, x, y - 120.);
+    // (Below the dialog, which is at the top of what it is over.)
+    let over = opened.nodes("dialog-over")[0];
+    let (x, y) = opened.middle(over);
+    horizon_ui::testing::click_at(&opened.app, x, y + 100.);
     opened.app.run_effects();
     opened.app.resolve();
     opened.until("the question gone", || opened.asked().is_none());

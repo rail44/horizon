@@ -114,7 +114,7 @@ fn painted(app: &App) -> impl Fn(f32, f32) -> [u8; 3] {
 }
 
 #[test]
-fn list_rows_draw_an_accent_border_for_selection_and_a_band_on_hover() {
+fn list_rows_draw_an_accent_border_for_selection_and_the_hover_ground_under_the_pointer() {
     let app = open(|| {
         let row = || {
             el("div")
@@ -122,12 +122,12 @@ fn list_rows_draw_an_accent_border_for_selection_and_a_band_on_hover() {
                 .attr("style", "width: 100px; height: 28px;")
         };
         el("div")
-            .attr("style", "--accent: #ff0000; --band: #00ff00;")
+            .attr("style", "--accent: #ff0000; --hover: #00ff00;")
             .child(row())
             .child(row().class(ROW_SELECTED))
     });
     let rows = all(&app, "list-row");
-    let [accent, band] = [[255, 0, 0], [0, 255, 0]];
+    let [accent, hover] = [[255, 0, 0], [0, 255, 0]];
     let ground = Theme::built_in().terminal().background;
     let color = painted(&app);
     let top = |row| point(&app, row, 0.5, 0.0);
@@ -143,7 +143,7 @@ fn list_rows_draw_an_accent_border_for_selection_and_a_band_on_hover() {
         pointer(&app, x, y, Pointer::Move);
         app.resolve();
         let color = painted(&app);
-        assert_eq!(color(x, y), band);
+        assert_eq!(color(x, y), hover);
         assert_eq!(at(&color, top(rows[1])), accent);
     }
 }

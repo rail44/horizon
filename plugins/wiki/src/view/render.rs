@@ -27,16 +27,16 @@ mod styles {
             margin: 0 0 var(--u8) 0; }
         .block ul, .block ol { padding-left: 18px; }
         .block pre { padding: var(--u12); border: var(--line) solid var(--border); border-radius: var(--radius-large);
-                     background: var(--surface-panel); overflow-x: scroll;
+                     background: var(--code); overflow-x: scroll;
                      font-family: var(--font-family); }
         .block code { font-family: var(--font-family); padding: 0 var(--u4);
                       border-radius: var(--radius-small); font-size: var(--meta-size);
-                      background: var(--surface-panel); }
+                      background: var(--code); }
         .block blockquote { padding-left: var(--u12); border-left: var(--line-strong) solid var(--border);
                             color: var(--text-muted); }
         .block td { padding: var(--u2) var(--u8); border: var(--line) solid var(--border); }
         .mark { background: var(--selection); }
-        .mark.focused { background: var(--surface-selected); }
+        .mark.focused { background: var(--selected); }
     "}
 }
 

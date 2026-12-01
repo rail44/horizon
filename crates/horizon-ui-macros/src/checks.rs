@@ -213,7 +213,11 @@ pub(crate) fn faults(sheet: &mut StyleSheet, written_colors: bool) -> Vec<String
     };
     unconfined(&sheet.rules.0, &mut checks.faults);
     let Ok(()) = sheet.visit(&mut checks);
-    let theme: HashSet<&str> = THEME.lines().map(str::trim).collect();
+    // (Each line names one, and may say what it is for after it.)
+    let theme: HashSet<&str> = (THEME.lines())
+        .filter_map(|line| line.split_whitespace().next())
+        .filter(|name| name.starts_with("--"))
+        .collect();
     let mut faults = checks.faults;
     let mut unknown: Vec<&String> = (checks.read.iter())
         .filter(|name| !theme.contains(name.as_str()) && !checks.set.contains(*name))

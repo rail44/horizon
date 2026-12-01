@@ -13,7 +13,7 @@ mod styles {
     .slider { position: relative; display: flex; align-items: center; min-width: 120px;
               padding: var(--u8) 0; outline: none; cursor: pointer;
         .track { position: relative; flex: 1; height: 6px; border-radius: 3px;
-                 background: var(--surface-chrome); }
+                 background: var(--border-subtle); }
         .range { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px;
                  background: var(--accent); }
         .thumb { position: absolute; top: -5px; width: var(--u16); height: var(--u16);

@@ -16,7 +16,7 @@ use horizon_ui::{Callback, Component, El, Resource, dispatched, el};
 use horizon_ui::{Setter, effect, memo, signal, untrack};
 
 use horizon_components::markdown::{Headings, render};
-use horizon_components::{Chip, Notice, NoticeTone, Tone};
+use horizon_components::{Button, ButtonSize, Chip, Notice, NoticeTone, Tone};
 use horizon_markdown::{LinkTarget, parse, resolve_link};
 use horizon_ui::keys::Key;
 
@@ -33,10 +33,7 @@ mod styles {
         .header { flex: none; display: flex; flex-direction: column; gap: var(--u8);
                   padding: 0 var(--u16); }
         .header > :first-child { margin-top: var(--u24); }
-        .back { align-self: flex-start; padding: 0 var(--u8); border-radius: var(--radius);
-                font-size: var(--meta-size); line-height: calc(var(--u4) * 5); color: var(--text-muted);
-                cursor: pointer; }
-        .back:hover { background: var(--surface-raised); }
+        .back { align-self: flex-start; }
         .title { font-size: var(--t1-size); line-height: var(--t1-line); font-weight: 600; }
         .chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u4); }
         .notice, .empty, .error { flex: none; padding: var(--u8) var(--u16) 0 var(--u16); }
@@ -186,10 +183,13 @@ fn build(
         .when(
             move || can_go_back.get(),
             move || {
-                el("div")
-                    .class(styles::BACK)
-                    .text(BACK)
-                    .on("click", move |_| back())
+                Button {
+                    label: BACK.into(),
+                    size: ButtonSize::Small,
+                    on_press: Some(Callback::new(move |()| back())),
+                    ..Default::default()
+                }
+                .class(styles::BACK)
             },
         )
         .when(

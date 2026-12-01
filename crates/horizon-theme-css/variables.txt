@@ -1,23 +1,36 @@
---background
---text
---text-muted
---text-subtle
---accent
---danger
---warning
---success
---info
---border
---surface-panel
---surface-raised
---surface-chrome
---surface-selected
+# The theme's variables, which a view's CSS reads: each by what it is
+# for. A color is named for its role, not for how far it is from the
+# ground; what draws a surface (a component, the sheet over the
+# workspace) draws it with these, and what is put in it need draw none.
+
+# Colors: what is written.
+--text  text
+--text-muted  text said beside the text: a label, a time, a hint
+--text-subtle  text fainter still, for what is only there to be found
+--text-disabled  the text of what cannot be used now
+--accent  what is chosen or acted on: a selected row's edge, a primary button
+--on-accent  what is written on the accent
+--danger  what ends or takes away something, and what failed
+--warning  what waits on a person
+--success  what went as it should
+--info  what is told
+
+# Colors: grounds and lines.
+--background  the ground: of a pane, and of a surface over it (a sheet, a dialog, a popup)
+--hover  under the pointer: a control, a row
+--selected  the one chosen among several: a menu's item, a select's option, where a drop lands
+--selection  text selected, and a passage marked
+--band  a strip set apart: a message sent in, a header
+--code  the ground of code
+--border  a line round a surface, or between parts
+--border-subtle  a fainter line between parts
+--focus  the edge of what has the keys
+
+# Colors of their own: a diff's lines, a chip in each tone, the tab strip.
 --diff-added-surface
 --diff-added-text
 --diff-removed-surface
 --diff-removed-text
---band
---selection
 --chip-muted-surface
 --chip-muted-text
 --chip-accent-surface
@@ -32,10 +45,8 @@
 --chip-info-text
 --tab-track
 --tab-text
---on-accent
---hover
---focus
---text-disabled
+
+# Type: a size and the line height that goes with it.
 --t1-size
 --t1-line
 --t2-size
@@ -46,6 +57,9 @@
 --meta-line
 --micro-size
 --micro-line
+--font-family
+
+# Lengths: steps of the unit, corners, lines.
 --u2
 --u4
 --u8
@@ -59,9 +73,10 @@
 --radius-large
 --line
 --line-strong
+
+# What lifts a surface: a popup's shadow, a sheet's or a dialog's.
 --shadow-popup
 --shadow-modal
 --z-raised
 --z-modal
 --z-popup
---font-family

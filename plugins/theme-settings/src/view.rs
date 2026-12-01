@@ -10,7 +10,7 @@
 use horizon_ui::Accessor;
 use std::rc::Rc;
 
-use horizon_components::{ColorPicker, Range, Select, Slider};
+use horizon_components::{Button, ButtonKind, ColorPicker, Range, Select, Slider};
 use horizon_theme::scheme::{Scheme, TEXT_CONTRAST_FLOOR, scheme_from};
 use horizon_theme::seed::{AccentValue, HueSlot, Seed};
 use horizon_ui::guest::bindings::horizon::ui::theme as host;
@@ -28,9 +28,7 @@ mod styles {
         .top { display: flex; align-items: center; justify-content: space-between; }
         .heading { font-size: var(--t2-size); line-height: var(--t2-line); }
         .right { display: flex; align-items: center; gap: var(--u8); }
-        .save { padding: 0 var(--u12); border-radius: var(--radius); line-height: var(--u28);
-                font-size: var(--meta-size); cursor: pointer;
-                background: var(--accent); color: var(--on-accent); }
+        .save { flex: none; }
         .small { font-size: var(--micro-size); line-height: var(--micro-line);
                  color: var(--text-muted); }
         .path { color: var(--text-subtle); }
@@ -274,27 +272,28 @@ pub fn view() -> El {
 
     let path = host::path()
         .unwrap_or_else(|| "no config path resolved (HOME/XDG_CONFIG_HOME unset)".to_string());
-    let header =
-        el("div")
-            .class(styles::HEADER)
-            .child(
-                el("div")
-                    .class(styles::TOP)
-                    .child(el("div").class(styles::HEADING).text("Theme Settings"))
-                    .child(
-                        el("div")
-                            .class(styles::RIGHT)
-                            .when(
-                                move || dirty.get(),
-                                || {
-                                    el("div")
-                                        .class((styles::SMALL, "unsaved"))
-                                        .text("● unsaved changes")
-                                },
-                            )
-                            .child(el("div").class(styles::SAVE).text("Save").on(
-                                "click",
-                                move |_| {
+    let header = el("div")
+        .class(styles::HEADER)
+        .child(
+            el("div")
+                .class(styles::TOP)
+                .child(el("div").class(styles::HEADING).text("Theme Settings"))
+                .child(
+                    el("div")
+                        .class(styles::RIGHT)
+                        .when(
+                            move || dirty.get(),
+                            || {
+                                el("div")
+                                    .class((styles::SMALL, "unsaved"))
+                                    .text("● unsaved changes")
+                            },
+                        )
+                        .child(
+                            Button {
+                                label: "Save".into(),
+                                kind: ButtonKind::Primary,
+                                on_press: Some(Callback::new(move |()| {
                                     // The shell writes it, and says how
                                     // that went when it has.
                                     let saving = carried(&seed.get_untracked());
@@ -308,19 +307,22 @@ pub fn view() -> El {
                                                 .set(Some(format!("Save failed: {error}"))),
                                         }
                                     });
-                                },
-                            )),
-                    ),
-            )
-            .child(el("div").class((styles::SMALL, styles::PATH)).text(&path))
-            .when(
-                move || status.get().is_some(),
-                move || {
-                    el("div")
-                        .class((styles::SMALL, "status"))
-                        .text(move || status.get().unwrap_or_default())
-                },
-            );
+                                })),
+                                ..Default::default()
+                            }
+                            .class(styles::SAVE),
+                        ),
+                ),
+        )
+        .child(el("div").class((styles::SMALL, styles::PATH)).text(&path))
+        .when(
+            move || status.get().is_some(),
+            move || {
+                el("div")
+                    .class((styles::SMALL, "status"))
+                    .text(move || status.get().unwrap_or_default())
+            },
+        );
 
     let seed_section = el("div")
         .class(styles::SECTION)

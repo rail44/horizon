@@ -311,6 +311,7 @@ pub(super) fn released(shell: Shell) {
 pub(super) fn carried(shell: Shell) -> El {
     el("div")
         .class(styles::CARRIED)
+        .class(horizon_components::FLOATING)
         .style("left", move || {
             let x = shell
                 .moving

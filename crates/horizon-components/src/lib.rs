@@ -4,6 +4,16 @@
 //! the value it edits, and tells whoever placed it when a person changed
 //! it.
 //!
+//! How a view is drawn to match: it reaches for a component here first
+//! (a button, a field, a picker, a menu button, a select, an alert, a
+//! dialog) and for the classes kept here ([`LIST_ROW`], [`ROW_SELECTED`],
+//! [`LINK`], [`FLOATING`]); a bare `button`, field or code is drawn as
+//! these have it by the theme's own sheet. A view's own sheet says where
+//! things sit and how large, and takes its colors by their role
+//! (`crates/horizon-theme-css/variables.txt` says what each is for). What
+//! is put in a container -- the sheet over the workspace, a [`Dialog`], a
+//! floating surface -- draws no frame or ground of its own.
+//!
 //! The controls' structure, behaviour and keys follow the Dioxus components
 //! (<https://github.com/DioxusLabs/components>, MIT or Apache-2.0), which
 //! are themselves after Radix; they are written over this shell's own
@@ -19,7 +29,9 @@ mod alert;
 mod button;
 mod chip;
 mod color;
+mod dialog;
 mod field;
+mod floating;
 mod gallery;
 mod icon;
 mod link;
@@ -35,7 +47,9 @@ pub use alert::AlertDialog;
 pub use button::{Button, ButtonKind, ButtonSize, Press};
 pub use chip::{Chip, Tone};
 pub use color::{ColorPicker, hex, parse_hex};
+pub use dialog::Dialog;
 pub use field::{Field, Prompt};
+pub use floating::FLOATING;
 pub use gallery::gallery;
 pub use icon::Icon;
 pub use link::LINK;

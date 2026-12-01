@@ -40,7 +40,7 @@ use horizon_ui::{
 };
 use horizon_ui::{effect, memo, untrack};
 
-use horizon_components::{Button, Chip, Notice, NoticeTone, Press, Tone};
+use horizon_components::{Button, ButtonSize, Chip, Notice, NoticeTone, Press, Tone};
 use horizon_ui::keys::Key;
 use horizon_wiki::view_model::{PlacedThread, WikiPage};
 
@@ -171,24 +171,30 @@ fn build(given: Wiki) -> El {
         .when(
             move || can_go_back.get(),
             move || {
-                el("div")
-                    .class(styles::BACK)
-                    .text(BACK)
-                    .on("click", move |_| state.back())
+                Button {
+                    label: BACK.into(),
+                    size: ButtonSize::Small,
+                    on_press: Some(Callback::new(move |()| state.back())),
+                    ..Default::default()
+                }
+                .class(styles::BACK)
             },
         )
         .child(el("div").class(styles::SPACE))
         .child(
-            el("div")
-                .class(styles::LAYOUT)
-                .text(move || {
+            Button {
+                label: Accessor::from(move || {
                     match state.layout.get() {
                         CommentLayout::Margin => TO_DIALOG,
                         CommentLayout::Dialog => TO_MARGIN,
                     }
                     .to_string()
-                })
-                .on("click", move |_| state.switch_layout()),
+                }),
+                size: ButtonSize::Small,
+                on_press: Some(Callback::new(move |()| state.switch_layout())),
+                ..Default::default()
+            }
+            .class(styles::LAYOUT),
         );
     let header = el("div")
         .class(styles::HEADER)

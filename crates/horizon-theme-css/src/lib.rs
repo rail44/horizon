@@ -164,15 +164,16 @@ impl Theme {
         color("success", scheme.success);
         color("info", scheme.info);
         color("border", scheme.border);
-        color("surface-panel", scheme.surface_panel);
-        color("surface-raised", scheme.surface_raised);
-        color("surface-chrome", scheme.surface_chrome);
-        color("surface-selected", scheme.surface_selected);
+        // Grounds and lines, by what they are for (the scheme's ladder of
+        // surfaces is how they are worked out, not what a view reads).
+        color("code", scheme.surface_panel);
+        color("border-subtle", scheme.surface_chrome);
+        color("selected", scheme.surface_selected);
         color("diff-added-surface", scheme.diff_added_surface);
         color("diff-added-text", scheme.diff_added_text);
         color("diff-removed-surface", scheme.diff_removed_surface);
         color("diff-removed-text", scheme.diff_removed_text);
-        // A band (a message sent in), and a selected row.
+        // A band (a message sent in), and text selected.
         color("band", tint(scheme.foreground, BAND_TINT));
         color("selection", tint(scheme.accent, SELECTION_TINT));
         // A chip in each tone: its tint, and the tone made readable on it
@@ -200,7 +201,7 @@ impl Theme {
         // What is written on the accent itself: a primary button's label.
         color("on-accent", palette::primary_foreground_for(scheme.accent));
         // What an element is in a state: under the pointer, with the keys,
-        // not to be used.
+        // not to be used. (Under the pointer, a control and a row alike.)
         color("hover", scheme.surface_raised);
         color("focus", scheme.accent);
         color("text-disabled", scheme.text_muted);
@@ -246,10 +247,25 @@ impl Theme {
     }
 }
 
+/// The theme's own rules: the root's ground and type, and what is written
+/// plainly under it looking as the components have it -- a bare `button`
+/// is a quiet button, a field takes the text's look, code its ground. Each
+/// is under `:where`, of no weight: any class of a view's sheet is over it.
 pub const CSS: &str = "
     .themed { height: 100%; background: var(--background); color: var(--text);
               font-family: var(--font-family); font-size: var(--body-size);
               line-height: var(--body-line); }
+    :where(.themed button) { margin: 0; padding: 0 var(--u8); border: none;
+                             border-radius: var(--radius); background: transparent;
+                             color: inherit; font-family: inherit; font-size: inherit;
+                             line-height: inherit; cursor: pointer; }
+    :where(.themed button:hover) { background: var(--hover); }
+    :where(.themed input, .themed textarea) { margin: 0; padding: 0; border: none;
+                                              outline: none; resize: none;
+                                              background: transparent; color: inherit;
+                                              font-family: inherit; font-size: inherit;
+                                              line-height: inherit; }
+    :where(.themed pre, .themed code) { background: var(--code); }
 ";
 
 /// Puts `view` under an element that carries `theme`'s variables, and
@@ -312,7 +328,10 @@ mod tests {
             .filter_map(|declaration| declaration.split_once(':'))
             .map(|(name, _)| name.trim())
             .collect();
-        let mut listed: Vec<&str> = include_str!("../variables.txt").lines().collect();
+        let mut listed: Vec<&str> = (include_str!("../variables.txt").lines())
+            .filter_map(|line| line.split_whitespace().next())
+            .filter(|name| name.starts_with("--"))
+            .collect();
         set.sort();
         listed.sort();
         assert_eq!(set, listed);

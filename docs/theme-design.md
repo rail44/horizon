@@ -1,5 +1,9 @@
 # Theme Design: Seed, Derivation, and the Preference/Theory Boundary
 
+What a view reads of the theme today is in "Surfaces and colors a view
+reads" below; the rest of this document is the scheme's derivation, and
+names the gpui-era code it was first written against.
+
 Status: initial design, decided in-session with the owner on 2026-07-15.
 Several defaults are explicitly provisional and expected to be tuned through
 dogfooding; they are marked as such below. This document is the
@@ -220,6 +224,37 @@ The scrim element itself renders for any pane `pane_scrim_alpha` returns
 `Some` for, not only under workspace mode, and stays a plain
 non-interactive overlay (no `.occlude()`) so it never intercepts the
 modal backdrop's own click-to-close.
+
+## Surfaces and colors a view reads
+
+A view's CSS reads the theme's variables
+(`crates/horizon-theme-css/variables.txt`, which says what each is for).
+The colors are named for their role, one variable to a role: `--hover`
+(under the pointer, a control or a row alike), `--selected` (the one
+chosen among several), `--selection` (text selected, a passage marked),
+`--band` (a strip set apart), `--code`, `--border` and `--border-subtle`,
+`--focus`, and the text colors. The scheme's ladder of surfaces
+(`surface_panel`, `surface_raised`, `surface_chrome`, `surface_selected`)
+is how those are worked out, and is not itself a variable.
+
+A surface over what it is in is drawn by what holds it, on the ground
+(`--background`) with a line round it:
+
+- the sheet over the workspace and a dialog in a pane are a
+  `horizon_components::Dialog`: `--radius-large` corners and
+  `--shadow-modal`, what is behind it dimmed (`--text` at 0.12);
+- a popup (a menu's items, a select's options, what the pointer
+  carries) has the class `horizon_components::FLOATING`:
+  `--radius-large` corners and `--shadow-popup`.
+
+What is put in one draws no frame or ground of its own.
+
+The theme's own sheet (`horizon_theme_css::CSS`) draws what is written
+plainly under a themed root as the components have it: a bare `button`
+is a quiet button (`--hover` under the pointer), an `input` or a
+`textarea` takes the text's look, `pre` and `code` the `--code` ground.
+Each rule is under `:where`, of no weight, so any class of a view's
+sheet is over it: a view can draw otherwise, and need not to match.
 
 ## Problem
 

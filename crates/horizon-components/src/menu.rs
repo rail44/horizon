@@ -37,14 +37,12 @@ mod styles {
         .trigger.more { width: calc(var(--u4) * 5); padding: 0; }
         .trigger:hover { background: var(--hover); color: var(--text); }
         .items { position: absolute; z-index: 60; right: 0; top: 100%; margin-top: var(--u4);
-                 padding: var(--u4); border-radius: var(--radius-large);
-                 border: var(--line) solid var(--border); background: var(--background);
-                 box-shadow: var(--shadow-popup); }
+                 padding: var(--u4); }
         .items.above { top: auto; bottom: 100%; margin-top: 0; margin-bottom: var(--u4); }
         .item { display: flex; align-items: baseline; justify-content: space-between;
                 gap: var(--u24); padding: var(--u4) var(--u8); border-radius: var(--radius);
                 white-space: nowrap; color: var(--text); cursor: pointer; }
-        .item.active { background: var(--surface-selected); }
+        .item.active { background: var(--selected); }
         .item.danger { color: var(--danger); }
         .key { color: var(--text-muted); }
     }
@@ -260,6 +258,7 @@ impl Component for MenuButton {
                         Accessor::from(move || items.get().into_iter().enumerate().collect());
                     let list = el("div")
                         .class(styles::ITEMS)
+                        .class(crate::FLOATING)
                         .class(move || above.get().then_some(styles::ABOVE))
                         .children(listed_items.map_keyed(
                             move |item: Accessor<(usize, MenuItem)>| {

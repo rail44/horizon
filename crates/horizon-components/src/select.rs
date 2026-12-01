@@ -16,11 +16,9 @@ mod styles {
                    cursor: pointer; }
         .chevron { color: var(--text-muted); }
         .options { position: absolute; z-index: 60; left: 0; right: 0; top: 100%;
-                   margin-top: var(--u4); padding: var(--u4); border-radius: var(--radius-large);
-                   border: var(--line) solid var(--border); background: var(--background);
-                   box-shadow: var(--shadow-popup); }
+                   margin-top: var(--u4); padding: var(--u4); }
         .option { padding: var(--u4) var(--u8); border-radius: var(--radius); cursor: pointer; }
-        .option.active { background: var(--surface-selected); }
+        .option.active { background: var(--selected); }
         .option.chosen { font-weight: 600; }
     }
     .select:focus .trigger { border-color: var(--accent); }
@@ -132,22 +130,25 @@ impl Component for Select {
         .when(
             move || open.get(),
             move || {
-                el("div").class(styles::OPTIONS).children(
-                    Accessor::from(move || options.get().into_iter().enumerate().collect())
-                        .map_keyed(move |option: Accessor<(usize, String)>| {
-                            let (index, option) = option.get();
-                            el("div")
-                                .class(styles::OPTION)
-                                .class(move || {
-                                    (
-                                        (active.get() == index).then_some(styles::ACTIVE),
-                                        (chosen.get() == index).then_some(styles::CHOSEN),
-                                    )
-                                })
-                                .text(option)
-                                .on("click", move |_| choose(index))
-                        }),
-                )
+                el("div")
+                    .class(styles::OPTIONS)
+                    .class(crate::FLOATING)
+                    .children(
+                        Accessor::from(move || options.get().into_iter().enumerate().collect())
+                            .map_keyed(move |option: Accessor<(usize, String)>| {
+                                let (index, option) = option.get();
+                                el("div")
+                                    .class(styles::OPTION)
+                                    .class(move || {
+                                        (
+                                            (active.get() == index).then_some(styles::ACTIVE),
+                                            (chosen.get() == index).then_some(styles::CHOSEN),
+                                        )
+                                    })
+                                    .text(option)
+                                    .on("click", move |_| choose(index))
+                            }),
+                    )
             },
         )
     }

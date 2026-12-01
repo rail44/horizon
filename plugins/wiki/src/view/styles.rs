@@ -10,19 +10,10 @@ horizon_ui::css_module! {"
               padding: var(--u24) var(--u16) 0 var(--u16); }
     .bar { display: flex; align-items: center; gap: var(--u8); }
     .bar .space { flex: 1; }
-    .back, .layout, .close { flex: none; padding: 0 var(--u8); border-radius: var(--radius);
-                             font-size: var(--meta-size); line-height: calc(var(--u4) * 5);
-                             color: var(--text-muted); cursor: pointer; }
-    .back:hover, .layout:hover, .close:hover { background: var(--surface-raised); }
-    .scrim { position: absolute; left: 0; top: 0; right: 0; bottom: 0; z-index: 10;
-             display: flex; justify-content: center; align-items: flex-start;
-             padding-top: calc(var(--u24) * 2); }
+    .back, .layout, .close { flex: none; }
     .dialog { display: flex; flex-direction: column; gap: var(--u8);
-              width: calc(var(--u24) * 30); max-width: 92%; max-height: 85%;
-              box-sizing: border-box; padding: var(--u16);
-              background: var(--background); border: var(--line) solid var(--border);
-              border-radius: var(--radius-large);
-              box-shadow: var(--shadow-modal); }
+              width: calc(var(--u24) * 30); max-width: 100%;
+              box-sizing: border-box; padding: var(--u16); }
     .dialog .top { flex: none; display: flex; align-items: flex-start; gap: var(--u8); }
     .dialog .passage { flex: 1; min-width: 0; font-size: var(--meta-size);
                        line-height: var(--meta-line); color: var(--text-muted); }
