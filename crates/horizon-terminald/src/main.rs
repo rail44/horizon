@@ -37,7 +37,7 @@
 //! `TerminalHub` itself out of the union protocol crate and into
 //! `horizon_terminal_core::wire`, dissolving the last transitive edge.
 //! (`tests/e2e.rs` alone dev-depends on `horizon-agent`: the split's
-//! acceptance property is that restarting a *real* `horizon-agent-acp`
+//! acceptance property is that restarting a *real* `horizon-agent`
 //! leaves this daemon's PTYs alive.)
 
 mod handover;

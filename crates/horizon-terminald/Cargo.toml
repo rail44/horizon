@@ -27,7 +27,7 @@ uuid = { version = "1.18", features = ["v4"] }
 
 [dev-dependencies]
 # The shared daemon-process helpers both test binaries here use. Crucially it
-# also owns `horizon-agent-acp`'s hermetic-spawn contract, so the acceptance
+# also owns `horizon-agent`'s hermetic-spawn contract, so the acceptance
 # test's agent is spawned by the same definition the agent's own suite uses
 # rather than a copy that can silently fall behind it.
 horizon-daemon-testkit = { path = "../horizon-daemon-testkit" }

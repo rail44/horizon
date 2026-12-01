@@ -357,7 +357,7 @@ cyan = "#56b6c2"
 #
 #   command — the program, then its arguments. A leading "~/" in the
 #             program is expanded against $HOME. Unset: Horizon's own,
-#             horizon-agent-acp, beside the horizon executable.
+#             horizon-agent, beside the horizon executable.
 #
 # Read when Horizon starts; a restart picks a change up.
 # [agent]

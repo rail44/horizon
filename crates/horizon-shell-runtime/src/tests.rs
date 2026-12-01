@@ -1,7 +1,7 @@
 //! Client-runtime tests against in-process fake daemons, each served over
 //! the transport production uses: a fake remoc `TerminalHub` for
 //! `horizon-terminald` here (`Connect::io` + the rtc `*ServerShared`,
-//! Postbag codec), and a fake ACP v2 agent for `horizon-agent-acp` in
+//! Postbag codec), and a fake ACP v2 agent for `horizon-agent` in
 //! [`agent`]. Each fake records every call, so tests drive updates and
 //! observe commands. The tests that matter most for the terminald split
 //! run *both* runtimes at once and prove they are independent — routing

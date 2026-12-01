@@ -16,12 +16,16 @@ step() {
 }
 
 step cargo fmt --all -- --check
+# The agent runtime is a workspace of its own (`agent/`,
+# `scripts/agent.sh`): every step below has its twin there.
+step ./scripts/agent.sh fmt --all -- --check
 
 # `-D warnings` is for what rustc and clippy say of the code. What Cargo
 # says of a manifest (a dependency declared and not used) is a warning of
 # its own, which `build.warnings` has fail the step.
 export CARGO_BUILD_WARNINGS=deny
 step cargo clippy --workspace --all-targets --locked -- -D warnings
+step ./scripts/agent.sh clippy --all-targets --locked -- -D warnings
 
 # The extensions (`plugins/*`) are built for a guest only: the clippy above sees empty crates, so they are linted for their
 # own target, and the tests that show them load their components from
@@ -34,7 +38,8 @@ step ./scripts/extensions.sh build --locked
 step cargo check -p horizon-session-model --target wasm32-wasip2 --locked
 # The agents the shell's tests run as programs: no test of their own
 # packages builds them.
-step cargo build -p horizon-scripted-agent -p horizon-agent-acp --locked
+step cargo build -p horizon-scripted-agent --locked
+step ./scripts/agent.sh build --locked
 
 # Inside a Horizon sandboxed agent session the default nextest profile
 # cannot pass (AGENTS.md): the tests that probe the host boundary are
@@ -45,9 +50,11 @@ step cargo build -p horizon-scripted-agent -p horizon-agent-acp --locked
 case "${HORIZON_SANDBOX:-}" in
   ?*)
     step cargo nextest run --profile sandboxed --workspace --locked
+    step ./scripts/agent.sh nextest run --profile sandboxed --locked
     ;;
   *)
     step cargo nextest run --workspace --locked
+    step ./scripts/agent.sh nextest run --locked
     ;;
 esac
 

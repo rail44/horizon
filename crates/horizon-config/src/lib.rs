@@ -124,12 +124,12 @@ impl RawConfig {
 }
 
 /// `[sandbox]`: the runtime the agent's `bash` calls are contained by
-/// (`docs/sandbox-runtime-design.md`). Read when `horizon-agent-acp` starts.
+/// (`docs/sandbox-runtime-design.md`). Read when `horizon-agent` starts.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct RawAgentConfig {
     /// The program Horizon starts as its ACP agent, then its arguments.
-    /// `None` (or empty): Horizon's own, `horizon-agent-acp`.
+    /// `None` (or empty): Horizon's own, `horizon-agent`.
     pub command: Option<Vec<String>>,
 }
 
@@ -252,7 +252,7 @@ pub struct ResolvedDecisionModel {
 
 /// One resolved provider entry — [`RawConfig::resolved_providers`]'s output:
 /// entry defaults applied and
-/// nameless entries dropped. This is the shape `horizon-agent-acp` hands to
+/// nameless entries dropped. This is the shape `horizon-agent` hands to
 /// `horizon_agent::config`, which reads keys from the named variable. The
 /// file's URLs are used as written; no environment variable overrides them.
 #[derive(Clone, Debug, Eq, PartialEq)]

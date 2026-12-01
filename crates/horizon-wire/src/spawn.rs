@@ -209,7 +209,7 @@ pub async fn connect_hub_client<T: RemoteSend>(
 /// The env-var override is `HORIZON_<NAME>_BINARY` where `<NAME>` is
 /// `binary_name` with its `horizon-` prefix stripped, `-` → `_`, and
 /// uppercased — e.g. `horizon-logd` → `HORIZON_LOGD_BINARY`,
-/// `horizon-agent-acp` → `HORIZON_AGENT_ACP_BINARY`. Stripping the prefix avoids
+/// `horizon-agent` → `HORIZON_AGENT_BINARY`. Stripping the prefix avoids
 /// a doubled `HORIZON_HORIZON_*` key. This lets a test pin the exact
 /// binary (via `CARGO_BIN_EXE`, which cargo guarantees for the test's own
 /// package) without changing production's resolution when the env var is
@@ -292,10 +292,10 @@ mod tests {
     #[test]
     fn the_daemon_binaries_resolve_by_name_through_the_same_rule() {
         assert_eq!(
-            resolve_daemon_binary("horizon-agent-acp")
+            resolve_daemon_binary("horizon-agent")
                 .file_name()
                 .unwrap(),
-            std::ffi::OsStr::new("horizon-agent-acp")
+            std::ffi::OsStr::new("horizon-agent")
         );
         assert_eq!(
             resolve_daemon_binary(TERMINALD_BINARY_NAME)

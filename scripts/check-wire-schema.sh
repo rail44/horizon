@@ -14,7 +14,7 @@
 #
 # There is one artifact per wire: the terminal hub (terminal) and the log
 # hub (log). Each carries its own version, so a bump of one never drains
-# the other's daemon. The line between the shell and horizon-agent-acp is
+# the other's daemon. The line between the shell and horizon-agent is
 # standard ACP v2 alone and has none.
 # The set is *discovered*, not
 # listed, so a third runtime (the WASM plugin view is the expected next

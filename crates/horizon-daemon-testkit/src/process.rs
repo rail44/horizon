@@ -33,7 +33,7 @@ pub fn scratch_file(tag: &str, extension: &str) -> PathBuf {
 /// across test runs.
 ///
 /// This is the *plain* case: a daemon whose only scratch state is its
-/// socket. `horizon-agent-acp` has persistence paths and gets its own
+/// socket. `horizon-agent` has persistence paths and gets its own
 /// handle, [`crate::AgentAcpProcess`].
 pub struct DaemonProcess {
     pub child: Child,

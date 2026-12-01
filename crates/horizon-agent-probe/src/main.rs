@@ -1,15 +1,14 @@
-//! `horizon-agent-probe`: runs the agent in a `horizon-agent-acp` of its
+//! `horizon-agent-probe`: runs the agent in a `horizon-agent` of its
 //! own and prints what it does, so a change to the agent can be seen
 //! without restarting the running Horizon and without a window.
 //!
-//! The agent is the `horizon-agent-acp` beside this binary (the same build),
-//! started as this process's child with its session logs and projection
+//! The agent is the `horizon-agent` beside this binary (the same build),
+//! started as this process's child with its session records
 //! under a data home of its own; it reads the user's `config.toml` like any
 //! other. One session is started in `--dir`, each prompt is sent once the
 //! previous turn ends, and every message, tool call and approval of the
-//! session is printed as one JSON line. The session is ended and the child
-//! stopped at the end: a session that entered a worktree leaves the
-//! worktree behind only when it holds changes, as a terminated session does.
+//! session is printed as one JSON line. The session is closed and the child
+//! stopped at the end.
 //!
 //! ```text
 //! horizon-agent-probe [--dir DIR] [--home DIR] [--approve | --deny REASON]
@@ -19,7 +18,7 @@
 //! An approval is answered by the probe: denied by default, with a reason
 //! the model reads, or approved with `--approve` -- which runs what the
 //! agent asked for on this machine. `--home` keeps the agent's files (its
-//! session logs are in `<home>/data/horizon/sessions`, its diagnostics in
+//! session records are in `<home>/data/horizon/agent`, its diagnostics in
 //! `<home>/agent.log`) where given, otherwise in a fresh directory under the
 //! temp directory, printed first.
 
@@ -124,28 +123,20 @@ fn run(args: Args) -> Result<(), String> {
         .canonicalize()
         .map_err(|error| format!("{}: {error}", args.dir.display()))?;
     // The agent this starts inherits this process's environment: its
-    // session logs and projection go under `data`, not the user's own.
+    // session records go under `data`, not the user's own.
     // SAFETY: set before any thread of this process exists.
     unsafe { std::env::set_var("XDG_DATA_HOME", &data) };
     let control = home.join("control.sock");
     print(json!({
         "home": home,
         "dir": dir,
-        "sessions": data.join("horizon/sessions"),
+        "sessions": data.join("horizon/agent"),
     }));
 
-    let program = horizon_wire::spawn::resolve_daemon_binary("horizon-agent-acp");
+    let program = horizon_wire::spawn::resolve_daemon_binary("horizon-agent");
     let mut agent = acp::Agent::start(&program, &control, &home.join("agent.log"))?;
     let outcome = drive(&mut agent, &dir, &args);
     agent.stop();
-    // The agent tidies an ended session after saying it ended: wait for
-    // the session's checkpoint refs, the last thing it removes, to be gone.
-    if let Ok(Some(session)) = &outcome {
-        let deadline = Instant::now() + Duration::from_secs(15);
-        while checkpoints_remain(&dir, session) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(100));
-        }
-    }
     outcome.map(drop)
 }
 
@@ -198,8 +189,6 @@ fn drive(agent: &mut acp::Agent, dir: &Path, args: &Args) -> Result<Option<Strin
             }
         }
     }
-    // Ending the session is what removes its worktree (when clean) and its
-    // checkpoint refs from the repository.
     let close = v2::CloseSessionRequest::new(session.clone());
     let deadline = Instant::now() + Duration::from_secs(30);
     match agent.request("session/close", to_value(close), deadline) {
@@ -292,21 +281,6 @@ fn answered(
         ),
         None => (cancelled(), PermissionDecision::Cancelled),
     }
-}
-
-/// Whether `session`'s checkpoint refs are still in the repository `dir`
-/// is in; `false` outside a repository.
-fn checkpoints_remain(dir: &Path, session: &str) -> bool {
-    std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args([
-            "for-each-ref",
-            "--count=1",
-            &format!("refs/horizon/checkpoints/{session}/"),
-        ])
-        .output()
-        .is_ok_and(|output| output.status.success() && !output.stdout.is_empty())
 }
 
 /// One frame item as a JSON line; `None` for the ones not worth a line.

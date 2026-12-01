@@ -1,9 +1,6 @@
 [workspace]
 members = [
     ".",
-    "crates/horizon-agent",
-    "crates/horizon-agent-acp",
-    "crates/horizon-agent-host",
     "crates/horizon-agent-probe",
     "crates/horizon-scripted-agent",
     "crates/horizon-daemon-testkit",
@@ -39,8 +36,11 @@ members = [
 ]
 resolver = "3"
 # The DuckDB extensions are a sub-workspace (pinned to DuckDB's unstable C
-# API v2 and its own libduckdb-sys features; see duckdb-ext/README.md).
-exclude = ["duckdb-ext"]
+# API v2 and its own libduckdb-sys features; see duckdb-ext/README.md). The
+# agent runtime is one too: oi-kit pins an ACP schema the agent extension's
+# does not fit in one lockfile with (docs/agent-oikit-runtime-design.md);
+# `scripts/agent.sh` runs cargo over it.
+exclude = ["duckdb-ext", "agent"]
 
 # The one workspace-wide remoc pin (docs/remoc-adoption-design.md §1,
 # "remoc version policy"): exact version (`=`), reviewed against the remoc

@@ -1361,17 +1361,18 @@ fn an_extensions_command_is_given_its_arguments() {
     std::assert_matches!(answer, EnvelopeBody::Error { .. }, "{answer:?}");
 }
 
-/// The real agent's program, with a provider whose key is unset (it
-/// answers with the session's fallback), its places in a directory of the
-/// test's own, which is given too. The agent reads its places from the
+/// The real agent's program (`horizon-agent`, built by
+/// `scripts/agent.sh build`), with a provider whose key is unset (a turn
+/// fails at once and says why), its places in a directory of the test's
+/// own, which is given too. The agent reads its places from the
 /// environment it inherits: a test that calls this is the only one in its
 /// process.
 fn offline_agent() -> (PathBuf, Arc<horizon::agent_program::AgentProgram>) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let program = root.join("target/debug/horizon-agent-acp");
+    let program = root.join("target/debug/horizon-agent");
     assert!(
         program.is_file(),
-        "no {}: run `cargo build --workspace` first",
+        "no {}: run `scripts/agent.sh build` first",
         program.display()
     );
     let dir = std::env::temp_dir().join(format!("hz-agent-ext-{}", std::process::id()));
@@ -1386,10 +1387,7 @@ fn offline_agent() -> (PathBuf, Arc<horizon::agent_program::AgentProgram>) {
     unsafe {
         std::env::set_var("HORIZON_CONFIG", dir.join("config.toml"));
         std::env::set_var("HORIZON_AGENT_SESSIONS_DIR", dir.join("sessions"));
-        std::env::set_var("HORIZON_AGENT_STATE_DB", dir.join("state.duckdb"));
         std::env::set_var("XDG_DATA_HOME", dir.join("data"));
-        std::env::set_var("HORIZON_LOGD_SOCKET", dir.join("logd.sock"));
-        std::env::set_var("HORIZON_AGENT_TEST_NO_CHECKPOINTS", "1");
         std::env::remove_var("HORIZON_TEST_UNSET_KEY");
     }
     let program = Arc::new(horizon::agent_program::AgentProgram {
@@ -1460,10 +1458,11 @@ fn a_new_agent_session_is_the_agent_extensions() {
     );
     std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
     opened.until("let go of", || !opened.shell.keeps_hosted(session));
-    // The agent has ended it before its process went.
-    let log = dir.join("sessions").join(format!("{named}.jsonl"));
-    opened.until("the session ended", || {
-        std::fs::read_to_string(&log).is_ok_and(|text| text.contains("\"Terminated\""))
+    // The agent keeps what it was sent in the session's record.
+    let record = dir.join("sessions").join(format!("{named}.jsonl"));
+    opened.until("the session's record", || {
+        std::fs::read_to_string(&record)
+            .is_ok_and(|text| text.contains("\"hello\"") && text.contains("and again"))
     });
 
     // A session the agent has not is out of reach, and not asked for again.

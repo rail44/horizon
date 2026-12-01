@@ -3,7 +3,7 @@
 //!
 //! The window is the workspace over this machine's two runtimes,
 //! `horizon-terminald`, started if it is not running, and
-//! `horizon-agent-acp`, started as the window's child, in this machine's theme, with the workspace kept between runs.
+//! `horizon-agent`, started as the window's child, in this machine's theme, with the workspace kept between runs.
 
 use std::cell::Cell;
 use std::io::{self, IsTerminal as _};
@@ -71,7 +71,7 @@ fn run_window() {
     // The ACP agent the configuration names, else Horizon's own, for the
     // extension that is its client (`docs/agent-as-extension-design.md`).
     let (program, args) = (horizon_config::load().agent.program()).unwrap_or_else(|| {
-        let horizon = horizon_wire::spawn::resolve_daemon_binary("horizon-agent-acp");
+        let horizon = horizon_wire::spawn::resolve_daemon_binary("horizon-agent");
         (horizon, Vec::new())
     });
     // Every session has the board and the wiki of its project, served by

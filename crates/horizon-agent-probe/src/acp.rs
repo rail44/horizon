@@ -1,4 +1,4 @@
-//! The probe's ACP client: `horizon-agent-acp` started as this process's
+//! The probe's ACP client: `horizon-agent` started as this process's
 //! child, JSON-RPC over its standard input and output, one message to a
 //! line. (The app's client is the agent extension's,
 //! `docs/agent-as-extension-design.md`; this one is the probe's own, and

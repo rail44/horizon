@@ -1,4 +1,4 @@
-//! An ACP v2 client for a `horizon-agent-acp` child's stdio: everything the
+//! An ACP v2 client for a `horizon-agent` child's stdio: everything the
 //! agent sends arrives, in order, on one inbox.
 
 use std::time::Duration;

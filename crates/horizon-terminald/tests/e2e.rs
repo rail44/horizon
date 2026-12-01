@@ -7,7 +7,7 @@
 //! Moved here (with the daemon) from `horizon-agentd`'s e2e suite by the
 //! v17 terminald split (`docs/terminald-split-design.md`), plus the split's
 //! **acceptance test**:
-//! [`an_agent_acp_restart_leaves_a_live_terminald_session_attachable`]
+//! [`an_agent_restart_leaves_a_live_terminald_session_attachable`]
 //! spawns *both* daemons and proves that the whole agent restart
 //! sequence — graceful drain, process exit, respawn — leaves a terminald
 //! session attachable with its retained frame and a live shell. That is the
@@ -22,7 +22,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use horizon_daemon_testkit::{
-    AgentAcpPaths, AgentAcpProcess, AgentAcpSpawn, DaemonProcess, connect_hub_client,
+    AgentPaths, AgentProcess, AgentSpawn, DaemonProcess, connect_hub_client,
     connect_with_retry, drain_with_timeout, resolve_daemon_binary, scratch_socket,
     sibling_daemon_binary, wait_for_exit,
 };
@@ -61,18 +61,16 @@ fn spawn_terminald() -> DaemonProcess {
     DaemonProcess::spawn(&mut command, socket_path)
 }
 
-/// The acceptance test's `horizon-agent-acp`, spawned through the testkit's
-/// definition of its hermetic contract -- the same one the agent's own
-/// suite spawns through, so this suite cannot silently fall behind it.
+/// The acceptance test's agent (`horizon-agent`), spawned through the
+/// testkit's definition of its hermetic contract.
 ///
-/// The binary is resolved as a *sibling* of the terminald one:
-/// `CARGO_BIN_EXE_<name>` is only injected for binaries of the package a
-/// test belongs to, and every workspace binary is uplifted into the same
+/// The binary is resolved as a *sibling* of the terminald one: the agent's
+/// own workspace (`agent/`, `scripts/agent.sh build`) builds into the same
 /// target directory.
-fn spawn_agent_acp() -> AgentAcpProcess {
-    AgentAcpSpawn::new(
-        sibling_daemon_binary(&resolve_terminald_binary(), "horizon-agent-acp"),
-        AgentAcpPaths::scratch("agent-acp-td-e2e"),
+fn spawn_agent() -> AgentProcess {
+    AgentSpawn::new(
+        sibling_daemon_binary(&resolve_terminald_binary(), "horizon-agent"),
+        AgentPaths::scratch("agent-td-e2e"),
     )
     .spawn()
 }
@@ -555,9 +553,9 @@ async fn terminal_spawn_uses_fallback_and_source_session_cwds() {
 /// `src/runtime/tests.rs`
 /// (`draining_the_agent_runtime_leaves_the_terminal_runtime_untouched`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_agent_acp_restart_leaves_a_live_terminald_session_attachable() {
+async fn an_agent_restart_leaves_a_live_terminald_session_attachable() {
     let terminald = spawn_terminald();
-    let mut agent_acp = spawn_agent_acp();
+    let mut agent_acp = spawn_agent();
 
     // A live terminal session with recognizable output.
     let session_id = uuid::Uuid::new_v4();

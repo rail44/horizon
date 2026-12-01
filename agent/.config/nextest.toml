@@ -1,0 +1,13 @@
+# nextest configuration of the agent runtime's workspace.
+
+# `sandboxed` -- the profile an agent session running inside Horizon's own
+# sandbox can run (`scripts/agent.sh nextest run --profile sandboxed
+# --locked`), as the repository's own profile of the same name
+# (`.config/nextest.toml`). It leaves out the tests about the host boundary
+# the sandbox enforces; the integrator's default profile runs them.
+#
+# `binary_id(horizon-agent::acp)` starts the agent's binary as a child and
+# serves its model on a loopback listener (`127.0.0.1:0`); the sandbox
+# denies the loopback bind.
+[profile.sandboxed]
+default-filter = 'not binary_id(horizon-agent::acp)'
