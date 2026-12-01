@@ -17,8 +17,8 @@ fn matching(shell: Shell, query: &str) -> Vec<Listed> {
     (shell.commands().into_iter())
         .filter(|command| {
             query.is_empty()
-                || holds(command.title)
-                || holds(command.description)
+                || holds(&command.title)
+                || holds(&command.description)
                 || (command.category).is_some_and(|category| holds(&format!("{category:?}")))
         })
         .collect()

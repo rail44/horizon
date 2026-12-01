@@ -2,6 +2,7 @@
 //! answers are sound.
 
 use blitz_dom::BaseDocument;
+use blitz_traits::node_id::NodeId;
 use reactive_graph::owner::{Owner, on_cleanup};
 
 use crate::el::El;
@@ -158,6 +159,48 @@ impl Page<'_> {
             node = found.parent;
         }
         kept
+    }
+
+    /// The commands declared in `within` (`El::commands`), each with the
+    /// element that declares it: on the elements the focus is in, the
+    /// nearest first, where the focus is in `within`; else on the first
+    /// element in it that declares any.
+    pub fn commands_in(&self, within: El) -> Vec<(El, crate::commands::Declared)> {
+        let attribute = blitz_dom::LocalName::from(crate::commands::ATTRIBUTE);
+        let declared = |id: NodeId| -> Option<Vec<(El, crate::commands::Declared)>> {
+            let written = self
+                .0
+                .get_node(id)?
+                .element_data()?
+                .attr(attribute.clone())?;
+            Some(
+                (crate::commands::declared(written).into_iter())
+                    .map(|command| (El(id), command))
+                    .collect(),
+            )
+        };
+        let mut found = Vec::new();
+        if self.has_focus_within(within) {
+            let mut node = self.0.get_focussed_node_id();
+            while let Some(id) = node {
+                found.extend(declared(id).into_iter().flatten());
+                if id == within.0 {
+                    break;
+                }
+                node = self.0.get_node(id).and_then(|node| node.parent);
+            }
+            return found;
+        }
+        let mut pending = vec![within.0];
+        while let Some(id) = pending.pop() {
+            if let Some(commands) = declared(id) {
+                return commands;
+            }
+            if let Some(node) = self.0.get_node(id) {
+                pending.extend(node.children.iter().rev().copied());
+            }
+        }
+        found
     }
 
     /// Whether the element with the focus is a field text is typed into.

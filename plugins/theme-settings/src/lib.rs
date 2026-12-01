@@ -14,7 +14,6 @@ mod theme_settings {
             horizon_ui::guest::Mounted {
                 view: crate::view::view(),
                 title: None,
-                run: None,
             }
         }
     }

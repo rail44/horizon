@@ -76,9 +76,6 @@ struct Manifest {
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ManifestPane {
-    /// The view's commands, by their names.
-    #[serde(default)]
-    commands: BTreeMap<String, ManifestCommand>,
     /// How each parameter of `create` is asked for, by the parameter's name.
     #[serde(default)]
     create: BTreeMap<String, ManifestParameter>,
@@ -168,8 +165,6 @@ pub struct Extension {
     /// Whether it has a view a pane shows (`pane`). One without is its
     /// own commands only.
     pub pane: bool,
-    /// The commands of a pane that shows its view (`pane-commands`).
-    pub pane_commands: Vec<ExtensionCommand>,
     /// Its own commands, which need no pane (`commands`).
     pub commands: Vec<ExtensionCommand>,
     /// Its functions run apart from a view (`calls`), with the types of
@@ -240,9 +235,6 @@ struct Shape {
     /// The type `state` gives: what a pane keeps of the extension, if
     /// its panes keep anything.
     state: Option<Type>,
-    /// The commands its `pane-commands` interface exports, in the order
-    /// they were read.
-    pane_commands: Vec<String>,
     /// Those of its `commands` interface, with their parameters' types.
     commands: Vec<(String, Vec<Type>)>,
     /// The functions of its `calls` interface, with their parameters'
@@ -361,11 +353,6 @@ fn shape_of(compiled: &Compiled, provides: bool) -> Result<Shape, String> {
                     return Err("the component's `pane` exports no `mount`".to_string());
                 }
             }
-            ("pane-commands", ComponentItem::ComponentInstance(instance)) => {
-                shape.pane_commands = (commands_of(&instance, false)?.into_iter())
-                    .map(|(name, _)| name)
-                    .collect();
-            }
             ("commands", ComponentItem::ComponentInstance(instance)) => {
                 shape.commands = commands_of(&instance, true)?;
             }
@@ -407,9 +394,6 @@ fn shape_of(compiled: &Compiled, provides: bool) -> Result<Shape, String> {
              and no interface it provides"
                 .to_string(),
         );
-    }
-    if !shape.pane && !shape.pane_commands.is_empty() {
-        return Err("the component exports `pane-commands` and no `pane`".to_string());
     }
     if !events {
         return Err("the component does not export `horizon:ui/events`".to_string());
@@ -461,7 +445,6 @@ impl Extension {
         let Shape {
             pane,
             state,
-            pane_commands,
             commands: commands_taking,
             calls,
             mut creates,
@@ -495,7 +478,6 @@ impl Extension {
             }
             _ => {}
         }
-        match_commands(&pane_commands, &manifest.pane.commands)?;
         let named: Vec<String> = commands_taking
             .iter()
             .map(|(name, _)| name.clone())
@@ -530,7 +512,6 @@ impl Extension {
             name: kept(manifest.plugin.name),
             title: manifest.plugin.title,
             pane,
-            pane_commands: listed(manifest.pane.commands),
             commands: listed(manifest.commands),
             calls,
             creates,
@@ -916,21 +897,11 @@ impl Running {
         }
     }
 
-    /// Carries out the pane's command named `name`; `false` when there is
-    /// none.
-    pub fn run(&self, name: &str) -> bool {
-        let commands = &self.extension.pane_commands;
-        if !commands.iter().any(|command| command.name == name) {
-            return false;
-        }
-        let name = name.to_string();
-        let ran = self.loaded.call(|plugin, accessor| {
-            Box::pin(async move {
-                let command = function(plugin, accessor, Some("pane-commands"), &name)?;
-                command.call_concurrent(accessor, &[], &mut []).await
-            })
-        });
-        ran.is_some()
+    /// Carries out the command `name` the view's element `element`
+    /// declares in its document; `false` where it declares none of that
+    /// name.
+    pub fn command(&self, element: horizon_ui::El, name: &str) -> bool {
+        self.loaded.command(element.0, name)
     }
 
     /// Has the extension follow the page: its work after each layout, its

@@ -135,6 +135,9 @@ interface events {
 
     /// An event at a node the plugin listens at.
     handle: func(node: u64, target: u64, event: string, capture: bool, data: event-data) -> handled;
+    /// Carries out the command `name` the element `node` declares
+    /// (`data-commands`); false where it declares none of that name.
+    command: func(node: u64, name: string) -> bool;
     /// After an event was dispatched: the work that asked the page.
     after-dispatch: func();
     /// After a layout: the work that follows one.

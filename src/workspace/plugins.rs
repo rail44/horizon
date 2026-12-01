@@ -5,8 +5,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use horizon_ui::blitz_dom::NodeId;
+use horizon_ui::commands::Declared;
+use horizon_ui::{Accessor, Setter, effect, signal};
 use horizon_ui::{Callback, El, el};
-use horizon_ui::{Setter, effect, signal};
 
 mod styles {
     horizon_ui::css_module! {"
@@ -101,17 +102,6 @@ pub(super) fn commands() -> Vec<Listed> {
     commands.extend(listed::<BoardThreadPlugin>());
     commands.extend(listed::<PreviewPlugin>());
     commands.extend(listed::<TerminalPlugin>());
-    EXTENSIONS.with(|kept| {
-        for extension in kept.borrow().iter() {
-            commands.extend(extension.pane_commands.iter().map(|command| Listed {
-                plugin: extension.name,
-                name: command.name,
-                title: command.title,
-                description: command.description,
-                destructive: command.destructive,
-            }));
-        }
-    });
     commands
 }
 
@@ -135,6 +125,9 @@ pub(super) struct Shown {
     pub plugin: &'static str,
     run: Rc<dyn Fn(&str) -> bool>,
     enabled: Rc<dyn Fn(&str) -> bool>,
+    /// The commands the view declares in its document, where it says them
+    /// there (an extension's); a built-in plugin's are its `commands()`.
+    declared: Option<Accessor<Vec<Declared>>>,
 }
 
 impl Shown {
@@ -144,7 +137,14 @@ impl Shown {
             plugin,
             run: Rc::new(|_: &str| false),
             enabled: Rc::new(|_: &str| false),
+            declared: None,
         }
+    }
+
+    /// The commands the view declares now, where it says them in its
+    /// document.
+    pub fn declared(&self) -> Option<Vec<Declared>> {
+        self.declared.map(|declared| declared.get_untracked())
     }
 
     /// Carries out the command named `name`; `false` when the plugin has
@@ -264,6 +264,7 @@ impl Shell {
                 plugin: P::NAME,
                 run: Rc::new(run),
                 enabled: Rc::new(enabled),
+                declared: None,
             },
         )
     }
@@ -397,10 +398,33 @@ impl Shell {
             };
             shell.kept_in_model(pane, now);
         });
+        // The commands its view declares, read from its document after each
+        // layout, with the elements that declare them.
+        let (declared, set_declared) = signal(Vec::<(El, Declared)>::new());
+        horizon_ui::each_layout(move |page| {
+            let now = page.commands_in(root);
+            if declared.with_untracked(|was| *was != now) {
+                set_declared.set(now);
+            }
+        });
         let shown = Shown {
             plugin: name,
-            run: Rc::new(move |command: &str| running.run(command)),
+            run: Rc::new(move |command: &str| {
+                let at = declared.with_untracked(|declared| {
+                    (declared.iter())
+                        .find(|(_, declared)| declared.name == command)
+                        .map(|(element, _)| *element)
+                });
+                at.is_some_and(|element| running.command(element, command))
+            }),
             enabled: Rc::new(|_: &str| true),
+            declared: Some(Accessor::from(move || {
+                declared.with(|declared| {
+                    (declared.iter())
+                        .map(|(_, command)| command.clone())
+                        .collect()
+                })
+            })),
         };
         (root, shown)
     }

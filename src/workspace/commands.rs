@@ -24,9 +24,9 @@ fn command_failed(command: &str, error: &str) {
 #[derive(Clone, Debug)]
 pub(super) struct Listed {
     /// Its stable kebab-case id.
-    pub name: &'static str,
-    pub title: &'static str,
-    pub description: &'static str,
+    pub name: String,
+    pub title: String,
+    pub description: String,
     /// What the shell sorts its own under.
     pub category: Option<CommandCategory>,
     pub destructive: bool,
@@ -69,22 +69,37 @@ impl Shell {
             Some((plugin, shown))
         });
         let of_pane = shown.into_iter().flat_map(|(plugin, shown)| {
-            (plugins::commands().into_iter())
-                .filter(move |listed| listed.plugin == plugin)
-                .map(move |listed| Listed {
-                    name: listed.name,
-                    title: listed.title,
-                    description: listed.description,
-                    category: None,
-                    destructive: listed.destructive,
-                    enabled: shown.enabled(listed.name),
-                    by: By::Pane,
-                })
+            match shown.declared() {
+                // (An extension's view says its commands in its document.)
+                Some(declared) => (declared.into_iter())
+                    .map(|command| Listed {
+                        name: command.name,
+                        title: command.title,
+                        description: command.description,
+                        category: None,
+                        destructive: command.destructive,
+                        enabled: true,
+                        by: By::Pane,
+                    })
+                    .collect::<Vec<_>>(),
+                None => (plugins::commands().into_iter())
+                    .filter(|listed| listed.plugin == plugin)
+                    .map(|listed| Listed {
+                        name: listed.name.to_string(),
+                        title: listed.title.to_string(),
+                        description: listed.description.to_string(),
+                        category: None,
+                        destructive: listed.destructive,
+                        enabled: shown.enabled(listed.name),
+                        by: By::Pane,
+                    })
+                    .collect(),
+            }
         });
         let own = (command_entries(self.command_state()).into_iter()).map(|entry| Listed {
-            name: entry.spec.name,
-            title: entry.spec.title,
-            description: entry.spec.description,
+            name: entry.spec.name.to_string(),
+            title: entry.spec.title.to_string(),
+            description: entry.spec.description.to_string(),
             category: Some(entry.spec.category),
             destructive: entry.spec.destructive,
             enabled: entry.enabled,
@@ -96,9 +111,9 @@ impl Shell {
             (extension.commands.iter())
                 .filter(|command| command.parameters.is_empty())
                 .map(|command| Listed {
-                    name: command.name,
-                    title: command.title,
-                    description: command.description,
+                    name: command.name.to_string(),
+                    title: command.title.to_string(),
+                    description: command.description.to_string(),
                     category: None,
                     destructive: command.destructive,
                     enabled: true,
@@ -127,10 +142,10 @@ impl Shell {
                 self.execute(id);
                 true
             }
-            By::Pane => self.execute_plugin(command.name),
+            By::Pane => self.execute_plugin(&command.name),
             By::Extension(extension) => match plugins::extension(extension) {
                 Some(extension) => {
-                    self.run_extension_command(&extension, command.name);
+                    self.run_extension_command(&extension, &command.name);
                     true
                 }
                 None => false,
@@ -141,8 +156,11 @@ impl Shell {
     /// Carries out an extension's own command in an instance made for it.
     /// The instance is kept for as long as it has a view over the
     /// workspace ([`Shell::let_go_of_commanded`]).
-    fn run_extension_command(&self, extension: &Arc<Extension>, command: &'static str) {
-        self.run_extension_command_with(extension, command, Vec::new());
+    fn run_extension_command(&self, extension: &Arc<Extension>, command: &str) {
+        let named = (extension.commands.iter()).find(|listed| listed.name == command);
+        if let Some(named) = named {
+            self.run_extension_command_with(extension, named.name, Vec::new());
+        }
     }
 
     /// [`Shell::run_extension_command`], given its arguments as WAVE text.

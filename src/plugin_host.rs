@@ -1691,6 +1691,20 @@ impl Loaded {
 }
 
 impl Loaded {
+    /// Carries out the command `name` the plugin's element `node` declares:
+    /// whether it declares one of that name.
+    pub fn command(self: &Rc<Self>, node: NodeId, name: &str) -> bool {
+        let name = name.to_string();
+        let ran = self.call(move |plugin, accessor| {
+            Box::pin(async move {
+                (plugin.events())
+                    .call_command(accessor, node.as_u64(), name)
+                    .await
+            })
+        });
+        ran.unwrap_or(false)
+    }
+
     /// What follows an event: the work that asked the page.
     pub fn after_dispatch(self: &Rc<Self>) -> Option<()> {
         self.call(|plugin, accessor| Box::pin(plugin.events().call_after_dispatch(accessor)))

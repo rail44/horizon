@@ -18,7 +18,6 @@ mod gallery {
             horizon_ui::guest::Mounted {
                 view: horizon_components::gallery(),
                 title: None,
-                run: None,
             }
         }
     }

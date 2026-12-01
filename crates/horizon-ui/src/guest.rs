@@ -36,7 +36,7 @@ use reactive_graph::traits::{Get, Set};
 use crate::class::Classes;
 use crate::component::Component;
 use crate::list::Children;
-use crate::reactive::{Accessor, Callback, Setter};
+use crate::reactive::{Accessor, Setter};
 use crate::value::{ClassList, Given, Value};
 
 #[doc(hidden)]
@@ -93,9 +93,6 @@ struct Kept {
     next_id: Cell<u64>,
     /// What the mounted view was made under.
     owner: RefCell<Option<Owner>>,
-    /// What carries out the mounted pane's commands (a `Callback` of the
-    /// pane's `Command`).
-    run: RefCell<Option<Rc<dyn std::any::Any>>>,
     /// What the view last put over the workspace was made under.
     over: RefCell<Option<Owner>>,
     /// The fields text is typed into among the nodes the plugin made: the
@@ -631,6 +628,11 @@ pub fn handle(at: u64, target: u64, name: &str, capture: bool, data: &EventData)
     }
 }
 
+/// Carries out the command `name` the element `at` declares.
+pub fn command(at: u64, name: &str) -> bool {
+    crate::commands::run(El(node(at)), name)
+}
+
 /// Runs what handlers left to ask the page.
 pub fn after_dispatch() {
     let work = KEPT.with(|kept| std::mem::take(&mut *kept.dispatched.borrow_mut()));
@@ -765,14 +767,13 @@ pub fn set_title(title: &str) {
     bindings::horizon::ui::pane::set_title(title);
 }
 
-/// What a pane's view is, as a plugin's `mount` makes it: the view, the
-/// pane's title as it follows what it shows (the plugin's title where
-/// there is none, or it is empty), and what carries out the pane's
-/// commands (`Command`, its variants marked `#[command(..)]`).
-pub struct Mounted<C: 'static = ()> {
+/// What a pane's view is, as a plugin's `mount` makes it: the view, and
+/// the pane's title as it follows what it shows (the plugin's title
+/// where there is none, or it is empty). Its commands are declared on its
+/// elements (`El::commands`).
+pub struct Mounted {
     pub view: El,
     pub title: Option<Accessor<String>>,
-    pub run: Option<Callback<C>>,
 }
 
 /// A value as WAVE text, the form the host keeps a pane's state in: the
@@ -837,13 +838,12 @@ impl<T: Wave> Wave for Vec<T> {
 /// plugin macro's): the state as a signal, which goes back to the host as
 /// it is written, and the title the view says, to the host as it changes.
 #[doc(hidden)]
-pub fn mount_pane<S, C>(
+pub fn mount_pane<S>(
     kept: Option<S>,
-    make: impl FnOnce(Accessor<Option<S>>, Setter<Option<S>>) -> Mounted<C>,
+    make: impl FnOnce(Accessor<Option<S>>, Setter<Option<S>>) -> Mounted,
 ) -> u64
 where
     S: Wave + 'static,
-    C: 'static,
 {
     mount(move || {
         let (state, set_state) = crate::reactive::signal(kept);
@@ -871,14 +871,13 @@ where
 
 /// [`mount_pane`] for a pane that keeps no state.
 #[doc(hidden)]
-pub fn mount_stateless<C: 'static>(make: impl FnOnce() -> Mounted<C>) -> u64 {
+pub fn mount_stateless(make: impl FnOnce() -> Mounted) -> u64 {
     mount(move || Some(placed(make()))).unwrap_or_default()
 }
 
-/// The view of what `mount` made, its title followed and what carries out
-/// its commands kept.
-fn placed<C: 'static>(mounted: Mounted<C>) -> El {
-    let Mounted { view, title, run } = mounted;
+/// The view of what `mount` made, its title followed.
+fn placed(mounted: Mounted) -> El {
+    let Mounted { view, title } = mounted;
     if let Some(title) = title {
         Effect::new(move |_| {
             let title = title.get();
@@ -887,22 +886,7 @@ fn placed<C: 'static>(mounted: Mounted<C>) -> El {
             }
         });
     }
-    if let Some(run) = run {
-        KEPT.with(|kept| *kept.run.borrow_mut() = Some(Rc::new(run)));
-    }
     view
-}
-
-/// Carries out a command of the mounted pane (the plugin macro's).
-#[doc(hidden)]
-pub fn run_command<C: 'static>(command: C) {
-    let run = KEPT.with(|kept| kept.run.borrow().clone());
-    if let Some(run) = run
-        .as_ref()
-        .and_then(|run| run.downcast_ref::<Callback<C>>())
-    {
-        run.run(command);
-    }
 }
 
 /// A file the person chose, or the command line named.
@@ -1181,6 +1165,10 @@ macro_rules! export_view {
                     data: $crate::guest::bindings::exports::horizon::ui::events::EventData,
                 ) -> $crate::guest::bindings::exports::horizon::ui::events::Handled {
                     $crate::guest::handle(node, target, &event, capture, &data)
+                }
+
+                fn command(node: u64, name: String) -> bool {
+                    $crate::guest::command(node, &name)
                 }
 
                 fn after_dispatch() {

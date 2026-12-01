@@ -15,6 +15,7 @@ mod markdown {
     pub mod pane {
         use std::path::PathBuf;
 
+        use horizon_ui::commands::Command;
         use horizon_ui::guest::Mounted;
         use horizon_ui::{Accessor, Callback, Component, Setter};
 
@@ -27,19 +28,7 @@ mod markdown {
             pub path: Option<String>,
         }
 
-        #[derive(Clone, Copy)]
-        pub enum Command {
-            #[command(
-                title = "Back",
-                description = "Go back to the file a link was followed from."
-            )]
-            Back,
-        }
-
-        pub fn mount(
-            state: Accessor<Option<State>>,
-            set_state: Setter<Option<State>>,
-        ) -> Mounted<Command> {
+        pub fn mount(state: Accessor<Option<State>>, set_state: Setter<Option<State>>) -> Mounted {
             let path = Accessor::from(move || {
                 state.with(|state| state.as_ref()?.path.as_ref().map(PathBuf::from))
             });
@@ -60,7 +49,11 @@ mod markdown {
                     on_back: Callback::new(move |()| navigation.back()),
                     open_url,
                 }
-                .view(),
+                .view()
+                .commands(vec![
+                    Command::new("back", "Back", move || navigation.back())
+                        .description("Go back to the file a link was followed from."),
+                ]),
                 // The pane is titled for the file shown.
                 title: Some(Accessor::from(move || {
                     path.with(|path| {
@@ -68,9 +61,6 @@ mod markdown {
                             .map(|name| name.to_string_lossy().into_owned())
                             .unwrap_or_default()
                     })
-                })),
-                run: Some(Callback::new(move |command| match command {
-                    Command::Back => navigation.back(),
                 })),
             }
         }

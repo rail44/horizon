@@ -78,7 +78,6 @@ mod wiki {
                             .unwrap_or_default()
                     })
                 })),
-                run: None,
             }
         }
 

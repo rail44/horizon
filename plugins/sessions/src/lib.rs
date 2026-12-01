@@ -33,7 +33,6 @@ mod sessions {
             horizon_ui::guest::Mounted {
                 view: crate::view::pane(),
                 title: None,
-                run: None,
             }
         }
     }

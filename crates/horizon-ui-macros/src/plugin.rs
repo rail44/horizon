@@ -11,9 +11,8 @@
 //!     to the workspace. It gives a `horizon_ui::guest::Mounted`, the view
 //!     with its title and what carries out its commands. (A plugin whose
 //!     panes keep nothing has no `State`, and its `mount` takes nothing.)
-//!   - `enum Command`: the commands of a pane that shows the view, each a
-//!     variant marked `#[command(..)]`, carried out where the cursor's
-//!     pane does by the `run` its `mount` gave;
+//!   - the commands of a pane that shows the view are declared on its
+//!     elements (`El::commands`), where the shell reads them;
 //!   - a function marked `#[create(..)]`: what a new pane's state is made
 //!     from, its parameters being what the host asks for or gives (a
 //!     `File`, a `String` or an `Option<String>`, a `WorkingDirectory`);
@@ -78,16 +77,11 @@
 //!             pub path: Option<String>,
 //!         }
 //!
-//!         #[derive(Clone, Copy)]
-//!         pub enum Command {
-//!             #[command(title = "Back", description = "Go back.")]
-//!             Back,
-//!         }
-//!
+//!         // (Its commands on its elements: `El::commands`.)
 //!         pub fn mount(
 //!             state: Accessor<Option<State>>,
 //!             set_state: Setter<Option<State>>,
-//!         ) -> Mounted<Command> { .. }
+//!         ) -> Mounted { .. }
 //!
 //!         #[create(file(types = ["text/markdown"]))]
 //!         pub fn create(file: File) -> State { .. }
@@ -385,44 +379,7 @@ fn command_of(attribute: &Attribute, function: syn::Ident) -> syn::Result<Comman
     })
 }
 
-/// `name` (`UpperCamelCase`) in `snake_case`.
-fn snake(name: &str) -> String {
-    let mut written = String::new();
-    for (index, character) in name.chars().enumerate() {
-        if character.is_uppercase() && index > 0 {
-            written.push('_');
-        }
-        written.extend(character.to_lowercase());
-    }
-    written
-}
-
 impl Commands {
-    /// Takes the variants of a pane's `enum Command` in, each marked
-    /// `#[command(..)]`: carried out by what the mounted view gives
-    /// (`Mounted::run`).
-    fn take_variants(&mut self, declared: &mut syn::ItemEnum) -> syn::Result<()> {
-        for variant in &mut declared.variants {
-            let attribute = take(&mut variant.attrs, "command")
-                .ok_or_else(|| error(variant.ident.span(), "a command marked `#[command(..)]`"))?;
-            if !matches!(variant.fields, syn::Fields::Unit) {
-                return Err(error(variant.fields.span(), "a command that takes nothing"));
-            }
-            let function =
-                syn::Ident::new(&snake(&variant.ident.to_string()), variant.ident.span());
-            self.said.push(command_of(&attribute, function.clone())?);
-            self.lines
-                .push(format!("        {}: func();", kebab(&function.to_string())));
-            let variant = &variant.ident;
-            self.functions.push(quote! {
-                fn #function() {
-                    ::horizon_ui::guest::run_command(Command::#variant);
-                }
-            });
-        }
-        Ok(())
-    }
-
     /// Takes `function` in if it is marked `#[command(..)]`, and says
     /// whether it was.
     fn take(&mut self, function: &mut ItemFn) -> syn::Result<bool> {
@@ -472,7 +429,6 @@ struct Pane {
     module: Tokens,
     /// The interface `pane`, as the world says it.
     interface: String,
-    commands: Commands,
     asked: Vec<Asked>,
     /// What is derived for `State`, which is the bindings' own record.
     derives: Vec<syn::Path>,
@@ -487,22 +443,17 @@ fn pane_of(module: ItemMod) -> syn::Result<Pane> {
     let mut record = None::<ItemStruct>;
     let mut lines = Vec::new();
     let mut functions = Vec::new();
-    let mut commands = Commands::default();
     let mut asked = Vec::new();
     let mut mounts = false;
 
     for item in items {
         match item {
             Item::Struct(declared) if declared.ident == "State" => record = Some(declared),
-            Item::Enum(mut declared) if declared.ident == "Command" => {
-                commands.take_variants(&mut declared)?;
-                kept.push(Item::Enum(declared));
-            }
             Item::Fn(mut function) => {
                 if take(&mut function.attrs, "command").is_some() {
                     return Err(error(
                         function.sig.ident.span(),
-                        "a pane's commands are the variants of its `enum Command`",
+                        "a pane's commands are declared on its view's elements (`El::commands`)",
                     ));
                 }
                 let named = function.sig.ident.to_string();
@@ -649,14 +600,6 @@ fn pane_of(module: ItemMod) -> syn::Result<Pane> {
             use super::exports::pane::PaneState as State;
         }
     });
-    let commands_export = (!commands.functions.is_empty()).then(|| {
-        let functions = &commands.functions;
-        quote! {
-            impl super::exports::pane_commands::Guest for super::HorizonPlugin {
-                #(#functions)*
-            }
-        }
-    });
     let (visibility, ident, attributes) = (&module.vis, &module.ident, &module.attrs);
     let module = quote! {
         #(#attributes)*
@@ -673,14 +616,11 @@ fn pane_of(module: ItemMod) -> syn::Result<Pane> {
             impl super::exports::pane::Guest for super::HorizonPlugin {
                 #(#functions)*
             }
-
-            #commands_export
         }
     };
     Ok(Pane {
         module,
         interface,
-        commands,
         asked,
         derives,
     })
@@ -802,7 +742,6 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
     });
     if let Some(pane) = &pane {
         text.push_str(&pane.interface);
-        text.push_str(&pane.commands.interface("pane-commands"));
     }
     text.push_str(&commands.interface("commands"));
     text.push_str(&calls.interface());
@@ -832,10 +771,7 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
                 (asked.parameter.to_string(), said)
             })
             .collect();
-        manifest["pane"] = serde_json::json!({
-            "commands": pane.commands.described(),
-            "create": created,
-        });
+        manifest["pane"] = serde_json::json!({ "create": created });
     }
     let manifest = manifest.to_string();
     let length = manifest.len();

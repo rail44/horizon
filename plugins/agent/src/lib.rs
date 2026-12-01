@@ -336,8 +336,9 @@ mod agent {
     /// The view of an agent session: the workspace's pane of it.
     pub mod pane {
         use horizon_session_model::agent_model::actionable_pending_approval_identities_in;
+        use horizon_ui::commands::Command;
         use horizon_ui::guest::Mounted;
-        use horizon_ui::{Accessor, Callback, Component, Setter};
+        use horizon_ui::{Accessor, Component, Setter};
 
         use crate::agent::horizon_ext::agent::sessions::Session;
         use crate::shown::Showing;
@@ -348,57 +349,41 @@ mod agent {
             pub session: String,
         }
 
-        #[derive(Clone, Copy)]
-        pub enum Command {
-            #[command(
-                title = "Approve Pending Tool Call",
-                description = "Approve the pending tool call awaiting approval."
-            )]
-            ApproveToolCall,
-            #[command(
-                title = "Deny Pending Tool Call",
-                description = "Deny the pending tool call awaiting approval."
-            )]
-            DenyToolCall,
-            #[command(
-                title = "Cancel Agent Turn",
-                description = "Cancel the agent turn currently in flight."
-            )]
-            CancelAgentTurn,
-            #[command(
-                title = "Switch Model…",
-                description = "Switch the active agent session's provider and model."
-            )]
-            SwitchModel,
-            #[command(
-                title = "Switch Effort…",
-                description = "Switch how much the active agent session's model reasons."
-            )]
-            SwitchEffort,
-        }
-
-        pub fn mount(state: Accessor<Option<State>>, _: Setter<Option<State>>) -> Mounted<Command> {
+        pub fn mount(state: Accessor<Option<State>>, _: Setter<Option<State>>) -> Mounted {
             let session =
                 state.with_untracked(|state| state.as_ref().map(|state| state.session.clone()));
             let (view, showing) = crate::shown::live(session.unwrap_or_default());
+            let (approving, denying, cancelling) =
+                (showing.clone(), showing.clone(), showing.clone());
+            let (models, efforts) = (showing.clone(), showing);
             Mounted {
-                view: view.view(),
-                title: None,
-                run: Some(Callback::new(move |command| match command {
-                    Command::ApproveToolCall => {
-                        oldest(&showing, |session, identity| session.approve(identity))
-                    }
-                    Command::DenyToolCall => {
-                        oldest(&showing, |session, identity| session.deny(identity, None))
-                    }
-                    Command::CancelAgentTurn => {
-                        if let Some(session) = showing.session.borrow().as_ref() {
+                view: view.view().commands(vec![
+                    Command::new(
+                        "approve-tool-call",
+                        "Approve Pending Tool Call",
+                        move || oldest(&approving, |session, identity| session.approve(identity)),
+                    )
+                    .description("Approve the pending tool call awaiting approval."),
+                    Command::new("deny-tool-call", "Deny Pending Tool Call", move || {
+                        oldest(&denying, |session, identity| session.deny(identity, None))
+                    })
+                    .description("Deny the pending tool call awaiting approval."),
+                    Command::new("cancel-agent-turn", "Cancel Agent Turn", move || {
+                        if let Some(session) = cancelling.session.borrow().as_ref() {
                             session.cancel();
                         }
-                    }
-                    Command::SwitchModel => crate::picker::open(&showing, false),
-                    Command::SwitchEffort => crate::picker::open(&showing, true),
-                })),
+                    })
+                    .description("Cancel the agent turn currently in flight."),
+                    Command::new("switch-model", "Switch Model…", move || {
+                        crate::picker::open(&models, false)
+                    })
+                    .description("Switch the active agent session's provider and model."),
+                    Command::new("switch-effort", "Switch Effort…", move || {
+                        crate::picker::open(&efforts, true)
+                    })
+                    .description("Switch how much the active agent session's model reasons."),
+                ]),
+                title: None,
             }
         }
 

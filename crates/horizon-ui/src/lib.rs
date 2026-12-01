@@ -20,6 +20,7 @@
 mod app;
 mod chord;
 mod class;
+pub mod commands;
 mod component;
 #[cfg(not(target_family = "wasm"))]
 mod dispatch;
