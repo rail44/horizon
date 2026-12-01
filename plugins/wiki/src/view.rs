@@ -300,7 +300,7 @@ fn build(given: Wiki) -> El {
             Line::Offer => el("div")
                 .class(styles::OFFER)
                 .child(Button {
-                    label: COMMENT,
+                    label: COMMENT.into(),
                     // (Pressed, not clicked: the click itself would
                     // take the selection it is an offer for.)
                     press: Press::Down,

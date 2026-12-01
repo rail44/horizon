@@ -218,7 +218,7 @@ fn a_select_opens_its_options_and_one_is_chosen_by_click_or_key() {
     let options = ["red", "green", "custom"].map(String::from).to_vec();
     let app = open(|| {
         Select {
-            options,
+            options: options.into(),
             chosen,
             on_change: Callback::new(move |index| {
                 log.borrow_mut().push(index);
@@ -285,11 +285,12 @@ fn a_menu_button_opens_its_items_and_one_is_done_by_click_or_key() {
             .child(
                 MenuButton {
                     label: MenuLabel::More,
-                    items: vec![
+                    items: (vec![
                         item("Go to", "Enter"),
                         item("Terminal", "t"),
                         item("Terminate", "x"),
-                    ],
+                    ])
+                    .into(),
                     open,
                     on_open_change: Callback::new(move |to| set_open.set(to)),
                     on_select: Callback::new(move |index| log.borrow_mut().push(index)),
@@ -344,7 +345,7 @@ fn a_menu_button_s_three_dots_are_drawn_in_the_middle_of_its_box() {
     let app = open_with(|| {
         MenuButton {
             label: MenuLabel::More,
-            items: Vec::new(),
+            items: (Vec::new()).into(),
             open: Accessor::value(false),
             on_open_change: Callback::new(|_| {}),
             on_select: Callback::new(|_| {}),
@@ -381,13 +382,14 @@ fn a_menu_button_opens_upward_where_below_would_pass_what_it_is_in() {
         let within = el("div").class("within");
         within.child(el("div").class("filler")).child(
             MenuButton {
-                label: MenuLabel::Text("More"),
-                items: ["one", "two", "three"]
+                label: MenuLabel::Text("More".into()),
+                items: (["one", "two", "three"]
                     .map(|label| MenuItem {
                         label: label.to_string(),
                         ..Default::default()
                     })
-                    .to_vec(),
+                    .to_vec())
+                .into(),
                 open,
                 on_open_change: Callback::new(move |to| set_open.set(to)),
                 on_select: Callback::new(|_| {}),
@@ -418,11 +420,11 @@ fn an_alert_dialog_is_answered_by_its_buttons_and_its_keys() {
             .on("keydown", move |_| *keys_behind.borrow_mut() += 1)
             .child(
                 AlertDialog {
-                    title: "Terminate “build”?",
-                    description: "It ends what runs in it.",
-                    action: "Terminate",
-                    action_key: Some("y"),
-                    cancel: "Keep",
+                    title: "Terminate “build”?".into(),
+                    description: "It ends what runs in it.".into(),
+                    action: "Terminate".into(),
+                    action_key: Some("y".to_string()),
+                    cancel: "Keep".into(),
                     danger: true,
                     on_action: Callback::new(move |_| done.borrow_mut().push("action")),
                     on_cancel: Callback::new(move |_| kept.borrow_mut().push("cancel")),
@@ -584,7 +586,7 @@ fn a_button_is_pressed_by_a_click_and_by_enter_or_space_and_leaves_the_keys_wher
     let counted = presses.clone();
     let app = open(move || {
         Button {
-            label: "Save",
+            label: "Save".into(),
             on_press: Some(Callback::new(move |()| *counted.borrow_mut() += 1)),
             ..Default::default()
         }

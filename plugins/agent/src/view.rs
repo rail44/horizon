@@ -460,7 +460,7 @@ fn session_state_chip(state: Agent) -> El {
 
 fn stop_button(state: Agent) -> El {
     Button {
-        label: chrome::STOP,
+        label: chrome::STOP.into(),
         size: ButtonSize::Small,
         on_press: Some(Callback::new(move |()| {
             stop_propagation();
@@ -691,7 +691,7 @@ fn approval_block(approval: &Approval, state: Agent) -> El {
         })
         .child(
             Button {
-                label: chrome::APPROVE,
+                label: chrome::APPROVE.into(),
                 kind: ButtonKind::Primary,
                 on_press: Some(Callback::new(move |()| {
                     stop_propagation();
@@ -707,7 +707,7 @@ fn approval_block(approval: &Approval, state: Agent) -> El {
         })
         .child(
             Button {
-                label: chrome::DENY,
+                label: chrome::DENY.into(),
                 on_press: Some(Callback::new(move |()| {
                     stop_propagation();
                     state.ask(Asked::Deny(deny.clone()));

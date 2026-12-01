@@ -52,18 +52,18 @@ fn buttons() -> El {
                 "the one thing to do next, and the others beside it",
                 vec![
                     Button {
-                        label: "Reply",
+                        label: "Reply".into(),
                         kind: Primary,
                         ..Default::default()
                     }
                     .view(),
                     Button {
-                        label: "Close",
+                        label: "Close".into(),
                         ..Default::default()
                     }
                     .view(),
                     Button {
-                        label: "Session",
+                        label: "Session".into(),
                         ..Default::default()
                     }
                     .view(),
@@ -73,14 +73,14 @@ fn buttons() -> El {
                 "with the key that does the same",
                 vec![
                     Button {
-                        label: "Keep",
-                        key: Some("Esc"),
+                        label: "Keep".into(),
+                        key: Some("Esc".into()),
                         ..Default::default()
                     }
                     .view(),
                     Button {
-                        label: "Terminate",
-                        key: Some("y"),
+                        label: "Terminate".into(),
+                        key: Some("y".into()),
                         kind: ButtonKind::Danger,
                         ..Default::default()
                     }
@@ -91,13 +91,13 @@ fn buttons() -> El {
                 "small, in a line of text",
                 vec![
                     Button {
-                        label: "Stop",
+                        label: "Stop".into(),
                         size: Small,
                         ..Default::default()
                     }
                     .view(),
                     Button {
-                        label: "Approve",
+                        label: "Approve".into(),
                         kind: Primary,
                         size: Small,
                         ..Default::default()
@@ -115,7 +115,7 @@ fn menus() -> El {
     let menu = |open: bool| {
         MenuButton {
             label: MenuLabel::More,
-            items: vec![
+            items: (vec![
                 MenuItem {
                     label: "Go to".to_string(),
                     key: Some("Enter".to_string()),
@@ -131,7 +131,8 @@ fn menus() -> El {
                     key: Some("x".to_string()),
                     danger: true,
                 },
-            ],
+            ])
+            .into(),
             open: Accessor::value(open),
             on_open_change: Callback::new(|_| {}),
             on_select: Callback::new(|_| {}),
@@ -159,11 +160,11 @@ fn alerts() -> El {
             "before what cannot be taken back; the keys on the button that keeps things",
             vec![
                 AlertDialog {
-                    title: "Terminate “build”?",
-                    description: "It ends what runs in it.",
-                    action: "Terminate",
-                    action_key: Some("y"),
-                    cancel: "Keep",
+                    title: "Terminate “build”?".into(),
+                    description: "It ends what runs in it.".into(),
+                    action: "Terminate".into(),
+                    action_key: Some("y".to_string()),
+                    cancel: "Keep".into(),
                     danger: true,
                     on_action: Callback::new(|_| {}),
                     on_cancel: Callback::new(|_| {}),

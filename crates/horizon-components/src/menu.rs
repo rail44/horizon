@@ -51,7 +51,7 @@ mod styles {
 }
 
 /// One thing a menu does.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct MenuItem {
     pub label: String,
     /// The key that does the same where the menu is, shown beside it.
@@ -60,21 +60,30 @@ pub struct MenuItem {
     pub danger: bool,
 }
 
+/// An item is what it says and does: another is another row.
+impl horizon_ui::Keyed for MenuItem {
+    type Key = Self;
+
+    fn key(&self) -> Self {
+        self.clone()
+    }
+}
+
 /// What a menu button shows on itself.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum MenuLabel<'a> {
+#[derive(Clone, Copy, Default)]
+pub enum MenuLabel {
     /// The icon of three dots, for what more there is to do. (A font's
     /// `⋯` is as wide as the font has it, and where.)
     #[default]
     More,
     /// A word or two.
-    Text(&'a str),
+    Text(Accessor<String>),
 }
 
 /// A button that opens a list of `items`.
-pub struct MenuButton<'a> {
-    pub label: MenuLabel<'a>,
-    pub items: Vec<MenuItem>,
+pub struct MenuButton {
+    pub label: MenuLabel,
+    pub items: Accessor<Vec<MenuItem>>,
     /// Whether the list is open: the keys come to it as it opens.
     pub open: Accessor<bool>,
     /// Told the list is to open or shut: a press on the button, a key, a
@@ -88,7 +97,7 @@ pub struct MenuButton<'a> {
     pub within: Option<El>,
 }
 
-impl Component for MenuButton<'_> {
+impl Component for MenuButton {
     fn view(self) -> El {
         let MenuButton {
             label,
@@ -98,7 +107,7 @@ impl Component for MenuButton<'_> {
             on_select,
             within,
         } = self;
-        let count = items.len();
+        let count = move || items.with(Vec::len);
         let set_open = move |to: bool| on_open_change.run(to);
         // The item the keyboard is on while the list is open.
         let (active, set_active) = signal(0usize);
@@ -155,7 +164,7 @@ impl Component for MenuButton<'_> {
         let keys = vec![
             Key::group("↑/↓", "choose")
                 .bind("down", move || match is_open() {
-                    true => set_active.set((at() + 1).min(count - 1)),
+                    true => set_active.set((at() + 1).min(count() - 1)),
                     false => set_open(true),
                 })
                 .bind_when("up", move || {
@@ -183,7 +192,7 @@ impl Component for MenuButton<'_> {
                 })
                 .bind_when("end", move || {
                     is_open() && {
-                        set_active.set(count - 1);
+                        set_active.set(count() - 1);
                         true
                     }
                 })
@@ -227,25 +236,32 @@ impl Component for MenuButton<'_> {
             .when(
                 move || open.get(),
                 move || {
+                    let listed_items =
+                        Accessor::from(move || items.get().into_iter().enumerate().collect());
                     let list = el("div")
                         .class(styles::ITEMS)
                         .class(move || above.get().then_some(styles::ABOVE))
-                        .children((items.iter().enumerate()).map(|(index, item)| {
-                            el("div")
-                                .class((styles::ITEM, item.danger.then_some(styles::DANGER)))
-                                .class(move || (active.get() == index).then_some(styles::ACTIVE))
-                                .child(el("span").text(&item.label))
-                                .child(
-                                    el("span")
-                                        .class(styles::KEY)
-                                        .text(item.key.as_deref().unwrap_or_default()),
-                                )
-                                .on("pointermove", move |_| set_active.set(index))
-                                .on("click", move |_| {
-                                    choose(index);
-                                    stop_propagation();
-                                })
-                        }));
+                        .children(listed_items.el_each(
+                            move |item: Accessor<(usize, MenuItem)>| {
+                                let (index, item) = item.get();
+                                el("div")
+                                    .class((styles::ITEM, item.danger.then_some(styles::DANGER)))
+                                    .class(move || {
+                                        (active.get() == index).then_some(styles::ACTIVE)
+                                    })
+                                    .child(el("span").text(&item.label))
+                                    .child(
+                                        el("span")
+                                            .class(styles::KEY)
+                                            .text(item.key.as_deref().unwrap_or_default()),
+                                    )
+                                    .on("pointermove", move |_| set_active.set(index))
+                                    .on("click", move |_| {
+                                        choose(index);
+                                        stop_propagation();
+                                    })
+                            },
+                        ));
                     listed.set(Some(list));
                     list
                 },

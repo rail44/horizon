@@ -27,7 +27,7 @@ use horizon_ui::guest::bindings::horizon::ui::session_control as control;
 use horizon_ui::guest::bindings::horizon::ui::sessions::{self as host, Attention, Session};
 use horizon_ui::guest::{self, Close, CursorTarget, modal, watch_sessions, watch_workspace};
 use horizon_ui::keys::Key;
-use horizon_ui::{Accessor, Setter, effect, memo, on_cleanup, signal};
+use horizon_ui::{Accessor, Setter, effect, memo, on_cleanup, signal, untrack};
 use horizon_ui::{Callback, Class, Component, El, el, prevent_default, stop_propagation};
 
 use crate::list::{self, Group, Row};
@@ -212,11 +212,11 @@ impl Asked {
             None => "It ends what runs in it.",
         };
         AlertDialog {
-            title: &title,
-            description,
-            action: "Terminate",
-            action_key: Some("y"),
-            cancel: "Keep",
+            title: title.into(),
+            description: description.into(),
+            action: "Terminate".into(),
+            action_key: Some("y".to_string()),
+            cancel: "Keep".into(),
             danger: true,
             on_action: Callback::new(move |_| answered.run(true)),
             on_cancel: Callback::new(move |_| answered.run(false)),
@@ -318,26 +318,33 @@ fn row(state: State, this: Accessor<Row>, run: Run, within: El) -> El {
         state.sessions.with(|_| ());
         state.derived_from(&derived) > 0
     };
-    let menu = move |has_derived: Accessor<bool>| {
-        let has_derived = has_derived.get();
-        let acts: Vec<Act> = (ON_A_ROW.into_iter())
+    // What the menu offers, as the session is now.
+    let acts = move || -> Vec<Act> {
+        let has_derived = has_derived();
+        (ON_A_ROW.into_iter())
             .filter(|act| *act != Act::TerminateDerived || has_derived)
-            .collect();
-        let items = (acts.iter())
-            .map(|act| MenuItem {
-                label: act.named().to_string(),
-                key: Some(act.key().to_string()),
-                danger: matches!(act, Act::Terminate | Act::TerminateDerived),
-            })
-            .collect();
-        MenuButton {
-            label: MenuLabel::More,
-            items,
-            open,
-            on_open_change: Callback::new(open_menu.clone()),
-            on_select: Callback::new(move |index: usize| run.run(acts[index])),
-            within: Some(within),
-        }
+            .collect()
+    };
+    let chosen_act = acts.clone();
+    let menu = MenuButton {
+        label: MenuLabel::More,
+        items: Accessor::from(move || {
+            (acts().iter())
+                .map(|act| MenuItem {
+                    label: act.named().to_string(),
+                    key: Some(act.key().to_string()),
+                    danger: matches!(act, Act::Terminate | Act::TerminateDerived),
+                })
+                .collect::<Vec<_>>()
+        }),
+        open,
+        on_open_change: Callback::new(open_menu.clone()),
+        on_select: Callback::new(move |index: usize| {
+            if let Some(act) = untrack(&chosen_act).get(index).copied() {
+                run.run(act);
+            }
+        }),
+        within: Some(within),
     };
     // Two lines, each there whatever the session is doing, so a row is as
     // tall whichever: its title, with what state it is in by an icon in
@@ -405,11 +412,7 @@ fn row(state: State, this: Accessor<Row>, run: Run, within: El) -> El {
         .child(
             el("div")
                 .class(styles::SIDE)
-                .child(
-                    el("div")
-                        .class(styles::ACTIONS)
-                        .children(Accessor::from(move || vec![has_derived()]).el_each(menu)),
-                )
+                .child(el("div").class(styles::ACTIONS).child(menu))
                 .child(time),
         )
         .on("click", move |_| {

@@ -2,20 +2,23 @@
 //!
 //! A component is a struct of what it is given (its props) that builds
 //! its element once, by value: `view` takes the props and they are gone.
-//! A prop is a plain value, or an [`Accessor`](crate::Accessor) where it
-//! changes, which the component reads and never writes: a signal's
-//! reading half or a memo, which are accessors, or one made with
-//! `.into()` from a closure that reads them. What the component would
-//! change --
-//! a value chosen, a field typed in, a menu opened -- it tells through a
-//! [`Callback`] prop, as it does what happens once (a press); whoever
-//! placed it changes what it holds, and the component follows. What
-//! holds a value makes it as a pair (`signal()`): the half that reads is
-//! what it hands down, the half that writes ([`Setter`](crate::Setter))
-//! it keeps.
+//! What a component shows -- a text, a list, a value, a state, a tone that
+//! follows what it is of -- is an [`Accessor`](crate::Accessor) prop,
+//! which the component reads and never writes: a value that does not
+//! change made with `.into()` (or [`Accessor::value`](crate::Accessor::value)),
+//! or a signal's reading half or a memo, which are accessors, or one made
+//! with `.into()` from a closure that reads them. What a component is --
+//! its kind, its size, the keys it takes, the elements it is made of and
+//! whether a part of it is there -- is a plain value, as it is made. What
+//! the component would change -- a value chosen, a field typed in, a menu
+//! opened -- it tells through a [`Callback`] prop, as it does what happens
+//! once (a press); whoever placed it changes what it holds, and the
+//! component follows. What holds a value makes it as a pair (`signal()`):
+//! the half that reads is what it hands down, the half that writes
+//! ([`Setter`](crate::Setter)) it keeps.
 //!
 //! ```ignore
-//! parent.child(Button { label: "Save", kind: ButtonKind::Primary, ..Default::default() })
+//! parent.child(Button { label: "Save".into(), kind: ButtonKind::Primary, ..Default::default() })
 //! ```
 //!
 //! What whoever places a component can do to its element is give it a

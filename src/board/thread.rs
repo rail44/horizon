@@ -363,7 +363,7 @@ fn action(
     command: ThreadCommand,
 ) -> El {
     Button {
-        label,
+        label: label.into(),
         kind,
         on_press: Some(Callback::new(move |()| on_command.run(command.clone()))),
         ..Default::default()

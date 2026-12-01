@@ -229,7 +229,7 @@ pub fn view() -> El {
     let options = ACCENT_OPTIONS.map(String::from).to_vec();
     let by_name = change.clone();
     let accent_select = Select {
-        options,
+        options: options.into(),
         chosen,
         on_change: Callback::new(move |index: usize| {
             let accent = match HueSlot::ALL.get(index) {

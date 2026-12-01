@@ -29,7 +29,7 @@ mod styles {
 
 /// A select over `chosen`, the place of the chosen one among `options`.
 pub struct Select {
-    pub options: Vec<String>,
+    pub options: Accessor<Vec<String>>,
     /// The place of the chosen one among the options: the select follows
     /// it.
     pub chosen: Accessor<usize>,
@@ -47,7 +47,7 @@ impl Component for Select {
         let (open, set_open) = signal(false);
         // The option the keyboard is on while the list is open.
         let (active, set_active) = signal(0usize);
-        let count = options.len();
+        let count = move || options.with(Vec::len);
         let root = el("div").class(styles::SELECT).attr("tabindex", "0");
         let choose = move |index: usize| {
             set_open.set(false);
@@ -55,8 +55,6 @@ impl Component for Select {
                 on_change.run(index);
             }
         };
-        let shown = options.clone();
-        let listed = options.clone();
         // The list shuts when the keys leave it: a press outside it.
         let has_keys = root.has_focus_within();
         effect(move |was: Option<bool>| {
@@ -78,7 +76,7 @@ impl Component for Select {
         root.keys(vec![
             Key::group("↑/↓", "choose")
                 .bind("down", move || match is_open() {
-                    true => set_active.set((at() + 1).min(count - 1)),
+                    true => set_active.set((at() + 1).min(count() - 1)),
                     false => opens(),
                 })
                 .bind_when("up", move || {
@@ -106,7 +104,7 @@ impl Component for Select {
                 })
                 .bind_when("end", move || {
                     is_open() && {
-                        set_active.set(count - 1);
+                        set_active.set(count() - 1);
                         true
                     }
                 })
@@ -122,9 +120,9 @@ impl Component for Select {
         .child(
             el("div")
                 .class(styles::TRIGGER)
-                .child(
-                    el("span").text(move || shown.get(chosen.get()).cloned().unwrap_or_default()),
-                )
+                .child(el("span").text(move || {
+                    options.with(|options| options.get(chosen.get()).cloned().unwrap_or_default())
+                }))
                 .child(el("span").class(styles::CHEVRON).text("▾"))
                 .on("click", move |_| {
                     set_active.set(chosen.get_untracked());
@@ -134,20 +132,22 @@ impl Component for Select {
         .when(
             move || open.get(),
             move || {
-                el("div")
-                    .class(styles::OPTIONS)
-                    .children((listed.iter().enumerate()).map(|(index, option)| {
-                        el("div")
-                            .class(styles::OPTION)
-                            .class(move || {
-                                (
-                                    (active.get() == index).then_some(styles::ACTIVE),
-                                    (chosen.get() == index).then_some(styles::CHOSEN),
-                                )
-                            })
-                            .text(option)
-                            .on("click", move |_| choose(index))
-                    }))
+                el("div").class(styles::OPTIONS).children(
+                    Accessor::from(move || options.get().into_iter().enumerate().collect())
+                        .el_each(move |option: Accessor<(usize, String)>| {
+                            let (index, option) = option.get();
+                            el("div")
+                                .class(styles::OPTION)
+                                .class(move || {
+                                    (
+                                        (active.get() == index).then_some(styles::ACTIVE),
+                                        (chosen.get() == index).then_some(styles::CHOSEN),
+                                    )
+                                })
+                                .text(option)
+                                .on("click", move |_| choose(index))
+                        }),
+                )
             },
         )
     }

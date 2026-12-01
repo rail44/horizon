@@ -38,9 +38,13 @@ impl Value<String> for &String {
     }
 }
 
+/// An accessor's value, followed where it can change.
 impl Value<String> for Accessor<String> {
     fn value(self) -> Given<String> {
-        Given::Read(Box::new(move || self.get()))
+        match self.is_fixed() {
+            true => Given::Fixed(self.get_untracked()),
+            false => Given::Read(Box::new(move || self.get())),
+        }
     }
 }
 

@@ -13,7 +13,7 @@
 
 use horizon_ui::keys::Key;
 use horizon_ui::signal;
-use horizon_ui::{Callback, Component, El, el};
+use horizon_ui::{Accessor, Callback, Component, El, el};
 
 use super::{Button, ButtonKind};
 
@@ -35,16 +35,17 @@ mod styles {
 }
 
 /// A question, and what is done with each answer.
-pub struct AlertDialog<'a> {
-    pub title: &'a str,
+pub struct AlertDialog {
+    pub title: Accessor<String>,
     /// What the action does, and what is not taken back.
-    pub description: &'a str,
+    pub description: Accessor<String>,
     /// What the button that does it says.
-    pub action: &'a str,
-    /// The key that does it from the keyboard, shown beside its button.
-    pub action_key: Option<&'a str>,
+    pub action: Accessor<String>,
+    /// The key that does it from the keyboard, shown beside its button:
+    /// one of the keys the dialog takes, as it is made.
+    pub action_key: Option<String>,
     /// What the button that keeps things as they are says.
-    pub cancel: &'a str,
+    pub cancel: Accessor<String>,
     /// Whether the action ends or takes away something: its button is in
     /// the danger color.
     pub danger: bool,
@@ -61,7 +62,7 @@ enum At {
     Action,
 }
 
-impl Component for AlertDialog<'_> {
+impl Component for AlertDialog {
     fn view(self) -> El {
         let AlertDialog {
             title,
@@ -74,23 +75,26 @@ impl Component for AlertDialog<'_> {
             on_cancel,
         } = self;
         let (at, set_at) = signal(At::Cancel);
-        let typed = action_key.map(str::to_string);
-        let answer =
-            |label: &str, key: Option<&str>, which: At, kind: ButtonKind, press: Callback<()>| {
-                el("span")
-                    .class(styles::ANSWER)
-                    .class(move || (at.get() == which).then_some(styles::AT))
-                    .child(
-                        Button {
-                            label,
-                            key,
-                            kind,
-                            on_press: Some(press),
-                            ..Default::default()
-                        }
-                        .view(),
-                    )
-            };
+        let typed = action_key.clone();
+        let answer = |label: Accessor<String>,
+                      key: Option<Accessor<String>>,
+                      which: At,
+                      kind: ButtonKind,
+                      press: Callback<()>| {
+            el("span")
+                .class(styles::ANSWER)
+                .class(move || (at.get() == which).then_some(styles::AT))
+                .child(
+                    Button {
+                        label,
+                        key,
+                        kind,
+                        on_press: Some(press),
+                        ..Default::default()
+                    }
+                    .view(),
+                )
+        };
         let kind = match danger {
             true => ButtonKind::Danger,
             false => ButtonKind::Primary,
@@ -100,10 +104,9 @@ impl Component for AlertDialog<'_> {
             At::Action => on_action.run(()),
         };
         let mut keys = Vec::new();
-        if let Some(typed) = &typed {
-            keys.push(Key::new(typed, &action.to_lowercase(), move || {
-                on_action.run(())
-            }));
+        if let Some(typed) = &action_key {
+            let label = action.get_untracked().to_lowercase();
+            keys.push(Key::new(typed, &label, move || on_action.run(())));
         }
         keys.extend([
             Key::group("enter", "answer")
@@ -115,7 +118,9 @@ impl Component for AlertDialog<'_> {
                     At::Action => At::Cancel,
                 })
             }),
-            Key::new("esc", &cancel.to_lowercase(), move || on_cancel.run(())),
+            Key::new("esc", &cancel.get_untracked().to_lowercase(), move || {
+                on_cancel.run(())
+            }),
         ]);
         el("div")
             .class(styles::ALERT)
@@ -130,12 +135,18 @@ impl Component for AlertDialog<'_> {
                     .class(styles::ANSWERS)
                     .child(answer(
                         cancel,
-                        Some("Esc"),
+                        Some("Esc".into()),
                         At::Cancel,
                         ButtonKind::Plain,
                         on_cancel,
                     ))
-                    .child(answer(action, action_key, At::Action, kind, on_action)),
+                    .child(answer(
+                        action,
+                        typed.map(Accessor::value),
+                        At::Action,
+                        kind,
+                        on_action,
+                    )),
             )
             .focus()
     }

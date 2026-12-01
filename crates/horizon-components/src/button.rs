@@ -8,7 +8,7 @@
 //! were.
 
 use horizon_ui::keys::Key;
-use horizon_ui::{Callback, Component, El, el, prevent_default};
+use horizon_ui::{Accessor, Callback, Component, El, el, prevent_default};
 
 mod styles {
     horizon_ui::css_module! {"
@@ -61,12 +61,11 @@ pub enum Press {
 }
 
 /// A button saying `label`.
-#[derive(Default)]
-pub struct Button<'a> {
-    pub label: &'a str,
+pub struct Button {
+    pub label: Accessor<String>,
     /// The key that does the same, shown in the button before its label,
     /// as a band of keys says a key and then what it does.
-    pub key: Option<&'a str>,
+    pub key: Option<Accessor<String>>,
     pub kind: ButtonKind,
     pub size: ButtonSize,
     pub press: Press,
@@ -74,7 +73,22 @@ pub struct Button<'a> {
     pub on_press: Option<Callback<()>>,
 }
 
-impl Component for Button<'_> {
+/// A button that says nothing yet, of the plain kind, pressed by a click,
+/// that does nothing: what a button is made from with `..`.
+impl Default for Button {
+    fn default() -> Self {
+        Self {
+            label: Accessor::value(String::new()),
+            key: None,
+            kind: ButtonKind::default(),
+            size: ButtonSize::default(),
+            press: Press::default(),
+            on_press: None,
+        }
+    }
+}
+
+impl Component for Button {
     fn view(self) -> El {
         let kind = match self.kind {
             ButtonKind::Plain => None,

@@ -22,10 +22,18 @@ pub use reactive_graph::owner::{Owner, on_cleanup};
 /// function from others, or one that does not change. Made from a value
 /// or a function with `.into()` ([`Accessor::value`] for any value), and
 /// read with `get` and `with`: tracked, so that whatever reads it runs
-/// again as it changes; and the same untracked. One held or derived is
+/// again as it changes; and the same untracked. One that does not change
+/// is read as it is kept, with nothing tracked; one held or derived is
 /// read where it is kept; one a function makes is made again at each
 /// read. The name is Solid's.
-pub struct Accessor<T: 'static>(StoredValue<Box<Visit<T>>, LocalStorage>);
+pub struct Accessor<T: 'static>(Form<T>);
+
+/// What an accessor is: a value that does not change, or how a value that
+/// can is given.
+enum Form<T: 'static> {
+    Fixed(StoredValue<T, LocalStorage>),
+    Read(StoredValue<Box<Visit<T>>, LocalStorage>),
+}
 
 /// How an accessor gives its value: to what reads it, by reference.
 type Visit<T> = dyn Fn(&mut dyn FnMut(&T));
@@ -38,28 +46,53 @@ impl<T: 'static> Clone for Accessor<T> {
 
 impl<T: 'static> Copy for Accessor<T> {}
 
+impl<T: 'static> Clone for Form<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: 'static> Copy for Form<T> {}
+
 impl<T: 'static> Accessor<T> {
     fn visiting(visit: impl Fn(&mut dyn FnMut(&T)) + 'static) -> Self {
-        Self(StoredValue::new_local(Box::new(visit)))
+        Self(Form::Read(StoredValue::new_local(Box::new(visit))))
     }
 
     /// A value that does not change.
     pub fn value(value: T) -> Self {
-        Self::visiting(move |read| read(&value))
+        Self(Form::Fixed(StoredValue::new_local(value)))
+    }
+
+    /// Whether the value does not change: what reads it need not follow
+    /// it.
+    pub fn is_fixed(&self) -> bool {
+        matches!(self.0, Form::Fixed(_))
+    }
+
+    /// What `read` makes of the value, if it is still there (what made it
+    /// may have been let go of).
+    pub fn try_with<R>(&self, read: impl FnOnce(&T) -> R) -> Option<R> {
+        match self.0 {
+            Form::Fixed(value) => value.try_with_value(read),
+            Form::Read(visit) => {
+                let mut read = Some(read);
+                let mut made = None;
+                visit.try_with_value(|visit| {
+                    visit(&mut |value| {
+                        if let Some(read) = read.take() {
+                            made = Some(read(value));
+                        }
+                    })
+                })?;
+                made
+            }
+        }
     }
 
     /// What `read` makes of the value, tracked.
     pub fn with<R>(&self, read: impl FnOnce(&T) -> R) -> R {
-        let mut read = Some(read);
-        let mut made = None;
-        self.0.with_value(|visit| {
-            visit(&mut |value| {
-                if let Some(read) = read.take() {
-                    made = Some(read(value));
-                }
-            })
-        });
-        made.expect("an accessor gives its value")
+        self.try_with(read).expect("an accessor gives its value")
     }
 
     /// What `read` makes of the value, not tracked.
@@ -67,36 +100,10 @@ impl<T: 'static> Accessor<T> {
         untrack(|| self.with(read))
     }
 
-    /// What `read` makes of the value, tracked, if it is still there
-    /// (what made it may have been let go of).
-    pub fn try_with<R>(&self, read: impl FnOnce(&T) -> R) -> Option<R> {
-        let mut read = Some(read);
-        let mut made = None;
-        self.0.try_with_value(|visit| {
-            visit(&mut |value| {
-                if let Some(read) = read.take() {
-                    made = Some(read(value));
-                }
-            })
-        })?;
-        made
-    }
-
     /// What `read` makes of the value, not tracked, if it is still there
     /// (what made it may have been let go of).
     pub fn try_with_untracked<R>(&self, read: impl FnOnce(&T) -> R) -> Option<R> {
-        let mut read = Some(read);
-        let mut made = None;
-        untrack(|| {
-            self.0.try_with_value(|visit| {
-                visit(&mut |value| {
-                    if let Some(read) = read.take() {
-                        made = Some(read(value));
-                    }
-                })
-            })
-        })?;
-        made
+        untrack(|| self.try_with(read))
     }
 
     /// Tracked, as a read is, with nothing read: whatever does this runs
@@ -145,6 +152,12 @@ impl From<String> for Accessor<String> {
 impl From<&str> for Accessor<String> {
     fn from(value: &str) -> Self {
         Self::value(value.to_string())
+    }
+}
+
+impl<T: 'static> From<Vec<T>> for Accessor<Vec<T>> {
+    fn from(value: Vec<T>) -> Self {
+        Self::value(value)
     }
 }
 
