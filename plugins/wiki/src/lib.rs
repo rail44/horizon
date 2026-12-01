@@ -34,66 +34,54 @@ mod wiki {
     }
 
     pub mod pane {
-        use horizon_ui::Accessor;
-        use std::cell::Cell;
         use std::path::PathBuf;
 
-        use horizon_ui::effect;
-        use horizon_ui::{Callback, Component};
+        use horizon_ui::guest::Mounted;
+        use horizon_ui::{Accessor, Callback, Component, Setter};
 
         use crate::navigation::Navigation;
         use crate::view::Wiki;
 
         /// What a pane keeps: the file of the page it shows.
+        #[derive(Clone)]
         pub struct State {
             pub path: Option<String>,
         }
 
-        thread_local! {
-            /// Which page the pane shows, and the way back: what the view
-            /// is given, and what the pane's state reads.
-            static NAVIGATION: Cell<Option<Navigation>> = const { Cell::new(None) };
-        }
-
-        pub fn mount(state: Option<State>) -> u64 {
-            let path = state.and_then(|state| state.path).map(PathBuf::from);
-            let mounted = horizon_ui::guest::mount(|| {
-                let navigation = Navigation::new(path);
-                NAVIGATION.set(Some(navigation));
-                // The pane is titled for the page shown.
-                effect(move |_| {
-                    let path = navigation.path.get();
-                    if let Some(name) = path.as_deref().and_then(|path| path.file_name()) {
-                        horizon_ui::guest::set_title(&name.to_string_lossy());
-                    }
-                });
-                let open_url = Callback::new(|url: String| horizon_ui::guest::open_url(&url));
-                Some(
-                    Wiki {
-                        path: navigation.path,
-                        can_go_back: Accessor::from(move || navigation.can_go_back()),
-                        on_follow: Callback::new(move |path| navigation.follow(path)),
-                        on_back: Callback::new(move |()| navigation.back()),
-                        open_url,
-                    }
-                    .view(),
-                )
+        pub fn mount(state: Accessor<Option<State>>, set_state: Setter<Option<State>>) -> Mounted {
+            let path = Accessor::from(move || {
+                state.with(|state| state.as_ref()?.path.as_ref().map(PathBuf::from))
             });
-            mounted.unwrap_or_default()
-        }
-
-        /// (Read tracked: the host is told as it changes.)
-        pub fn state() -> State {
-            let path = NAVIGATION
-                .get()
-                .and_then(|navigation| navigation.path.get());
-            State {
-                path: path.map(|path| path.to_string_lossy().into_owned()),
+            let navigation = Navigation::new(
+                path,
+                Callback::new(move |path: PathBuf| {
+                    set_state.set(Some(State {
+                        path: Some(path.to_string_lossy().into_owned()),
+                    }))
+                }),
+            );
+            let open_url = Callback::new(|url: String| horizon_ui::guest::open_url(&url));
+            Mounted {
+                view: Wiki {
+                    path,
+                    can_go_back: Accessor::from(move || navigation.can_go_back()),
+                    on_follow: Callback::new(move |path| navigation.follow(path)),
+                    on_back: Callback::new(move |()| navigation.back()),
+                    open_url,
+                }
+                .view(),
+                // The pane is titled for the page shown.
+                title: Some(Accessor::from(move || {
+                    path.with(|path| {
+                        (path.as_deref().and_then(|path| path.file_name()))
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_default()
+                    })
+                })),
+                run: None,
             }
         }
 
-        /// A page of the wiki of the project the pane was asked for in: the
-        /// overview, unless a page is named.
         #[create]
         pub fn create(page: Option<String>, directory: WorkingDirectory) -> Result<State, String> {
             let page = page.unwrap_or_else(|| "index".to_string());

@@ -29,9 +29,12 @@ mod view;
 )]
 mod sessions {
     pub mod pane {
-        pub fn mount() -> u64 {
-            let mounted = horizon_ui::guest::mount(|| Some(crate::view::pane()));
-            mounted.unwrap_or_default()
+        pub fn mount() -> horizon_ui::guest::Mounted {
+            horizon_ui::guest::Mounted {
+                view: crate::view::pane(),
+                title: None,
+                run: None,
+            }
         }
     }
 

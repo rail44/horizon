@@ -9,7 +9,7 @@ use horizon_components::{Picker, PickerRow};
 use horizon_session_model::agent_model::{Choice, EffortSelection, ModelChoices};
 use horizon_ui::{Accessor, Callback, Component, Keyed, el, signal};
 
-use crate::shown::SHOWING;
+use crate::shown::Showing;
 
 mod styles {
     horizon_ui::css_module! {"
@@ -126,15 +126,10 @@ fn rows(
     }
 }
 
-/// Opens the picker over the session the pane shows; at its effort step
-/// when `at_effort` and the session has one.
-pub fn open(at_effort: bool) {
-    let Some((choices, session)) = SHOWING.with_borrow(|showing| {
-        let showing = showing.as_ref()?;
-        Some((showing.choices, showing.session.clone()))
-    }) else {
-        return;
-    };
+/// Opens the picker over the session the pane shows (`showing`); at its
+/// effort step when `at_effort` and the session has one.
+pub fn open(showing: &Showing, at_effort: bool) {
+    let (choices, session) = (showing.choices, showing.session.clone());
     let has_effort = choices.with_untracked(|(_, effort)| effort.is_some());
     horizon_ui::guest::modal(move |close| {
         let (stage, set_stage) = signal(match (at_effort, has_effort) {

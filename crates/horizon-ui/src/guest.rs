@@ -36,7 +36,7 @@ use reactive_graph::traits::{Get, Set};
 use crate::class::Classes;
 use crate::component::Component;
 use crate::list::Children;
-use crate::reactive::Accessor;
+use crate::reactive::{Accessor, Callback, Setter};
 use crate::value::{ClassList, Given, Value};
 
 #[doc(hidden)]
@@ -93,6 +93,9 @@ struct Kept {
     next_id: Cell<u64>,
     /// What the mounted view was made under.
     owner: RefCell<Option<Owner>>,
+    /// What carries out the mounted pane's commands (a `Callback` of the
+    /// pane's `Command`).
+    run: RefCell<Option<Rc<dyn std::any::Any>>>,
     /// What the view last put over the workspace was made under.
     over: RefCell<Option<Owner>>,
     /// The fields text is typed into among the nodes the plugin made: the
@@ -762,24 +765,143 @@ pub fn set_title(title: &str) {
     bindings::horizon::ui::pane::set_title(title);
 }
 
-/// Tells the host each time what `read` reads says otherwise, under the
-/// owner the view was mounted under: how the pane's state (`read`, the
-/// pane's `state`) reaches what the workspace keeps of the pane. Not as
-/// it starts: the host mounted it on that.
+/// What a pane's view is, as a plugin's `mount` makes it: the view, the
+/// pane's title as it follows what it shows (the plugin's title where
+/// there is none, or it is empty), and what carries out the pane's
+/// commands (`Command`, its variants marked `#[command(..)]`).
+pub struct Mounted<C: 'static = ()> {
+    pub view: El,
+    pub title: Option<Accessor<String>>,
+    pub run: Option<Callback<C>>,
+}
+
+/// A value as WAVE text, the form the host keeps a pane's state in: the
+/// plugin macro writes it for a pane's `State`.
+pub trait Wave {
+    fn wave(&self, into: &mut String);
+}
+
+impl Wave for String {
+    fn wave(&self, into: &mut String) {
+        into.push_str(&wave_string(self));
+    }
+}
+
+impl Wave for bool {
+    fn wave(&self, into: &mut String) {
+        into.push_str(if *self { "true" } else { "false" });
+    }
+}
+
+macro_rules! wave_as_written {
+    ($($number:ty),*) => {
+        $(
+            impl Wave for $number {
+                fn wave(&self, into: &mut String) {
+                    into.push_str(&self.to_string());
+                }
+            }
+        )*
+    };
+}
+
+wave_as_written!(u8, u16, u32, u64, i8, i16, i32, i64, f32, f64);
+
+impl<T: Wave> Wave for Option<T> {
+    fn wave(&self, into: &mut String) {
+        match self {
+            Some(value) => {
+                into.push_str("some(");
+                value.wave(into);
+                into.push(')');
+            }
+            None => into.push_str("none"),
+        }
+    }
+}
+
+impl<T: Wave> Wave for Vec<T> {
+    fn wave(&self, into: &mut String) {
+        into.push('[');
+        for (index, value) in self.iter().enumerate() {
+            if index > 0 {
+                into.push_str(", ");
+            }
+            value.wave(into);
+        }
+        into.push(']');
+    }
+}
+
+/// Mounts the view a pane's `mount` makes on the state the pane kept (the
+/// plugin macro's): the state as a signal, which goes back to the host as
+/// it is written, and the title the view says, to the host as it changes.
 #[doc(hidden)]
-pub fn follow_state(read: impl Fn() + 'static) {
-    let owner = KEPT.with(|kept| kept.owner.borrow().clone());
-    let follow = move || {
-        Effect::new(move |was: Option<()>| {
-            read();
-            if was.is_some() {
-                bindings::horizon::ui::pane::state_changed();
+pub fn mount_pane<S, C>(
+    kept: Option<S>,
+    make: impl FnOnce(Accessor<Option<S>>, Setter<Option<S>>) -> Mounted<C>,
+) -> u64
+where
+    S: Wave + 'static,
+    C: 'static,
+{
+    mount(move || {
+        let (state, set_state) = crate::reactive::signal(kept);
+        let mounted = make(state, set_state);
+        // (Not as it starts: the host mounted it on that.)
+        Effect::new(move |was: Option<Option<String>>| {
+            let now = state.with(|state| {
+                state.as_ref().map(|state| {
+                    let mut written = String::new();
+                    state.wave(&mut written);
+                    written
+                })
+            });
+            if let (Some(was), Some(written)) = (&was, &now)
+                && was.as_ref() != Some(written)
+            {
+                bindings::horizon::ui::pane::set_state(written);
+            }
+            now
+        });
+        Some(placed(mounted))
+    })
+    .unwrap_or_default()
+}
+
+/// [`mount_pane`] for a pane that keeps no state.
+#[doc(hidden)]
+pub fn mount_stateless<C: 'static>(make: impl FnOnce() -> Mounted<C>) -> u64 {
+    mount(move || Some(placed(make()))).unwrap_or_default()
+}
+
+/// The view of what `mount` made, its title followed and what carries out
+/// its commands kept.
+fn placed<C: 'static>(mounted: Mounted<C>) -> El {
+    let Mounted { view, title, run } = mounted;
+    if let Some(title) = title {
+        Effect::new(move |_| {
+            let title = title.get();
+            if !title.is_empty() {
+                set_title(&title);
             }
         });
-    };
-    match owner {
-        Some(owner) => owner.with(follow),
-        None => follow(),
+    }
+    if let Some(run) = run {
+        KEPT.with(|kept| *kept.run.borrow_mut() = Some(Rc::new(run)));
+    }
+    view
+}
+
+/// Carries out a command of the mounted pane (the plugin macro's).
+#[doc(hidden)]
+pub fn run_command<C: 'static>(command: C) {
+    let run = KEPT.with(|kept| kept.run.borrow().clone());
+    if let Some(run) = run
+        .as_ref()
+        .and_then(|run| run.downcast_ref::<Callback<C>>())
+    {
+        run.run(command);
     }
 }
 

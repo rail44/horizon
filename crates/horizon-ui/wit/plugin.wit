@@ -157,9 +157,10 @@ interface desktop {
 interface pane {
     /// The pane's title in the tab strip.
     set-title: func(title: string);
-    /// The pane's state (its `state`) says otherwise than it did: the
-    /// host reads it again, for what the workspace keeps of the pane.
-    state-changed: func();
+    /// The pane's state as it is now, as WAVE text of the plugin's
+    /// `pane-state`: what the workspace keeps of the pane, and gives its
+    /// `mount` when the pane is made again.
+    set-state: func(state: string);
 }
 
 /// What the host does for a plugin with files.

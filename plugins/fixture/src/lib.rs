@@ -57,27 +57,30 @@ mod fixture {
     }
 
     pub mod pane {
-        use std::cell::RefCell;
+        use horizon_ui::guest::Mounted;
+        use horizon_ui::{Accessor, Callback, Setter};
 
         /// What a pane keeps: which of the views it shows.
+        #[derive(Clone)]
         pub struct State {
             pub view: String,
         }
 
-        thread_local! {
-            static SHOWN: RefCell<String> = const { RefCell::new(String::new()) };
+        #[derive(Clone, Copy)]
+        pub enum Command {
+            #[command(title = "Show Over", description = "Put a view over the workspace.")]
+            ShowOver,
         }
 
-        pub fn mount(state: Option<State>) -> u64 {
-            let view = state.map_or_default(|state| state.view);
-            SHOWN.with(|shown| *shown.borrow_mut() = view.clone());
-            let mounted = horizon_ui::guest::mount(|| crate::views::view(&view));
-            mounted.unwrap_or_default()
-        }
-
-        pub fn state() -> State {
-            State {
-                view: SHOWN.with(|shown| shown.borrow().clone()),
+        pub fn mount(state: Accessor<Option<State>>, _: Setter<Option<State>>) -> Mounted<Command> {
+            let view = state.with_untracked(|state| state.as_ref().map(|state| state.view.clone()));
+            Mounted {
+                view: crate::views::view(&view.unwrap_or_default())
+                    .unwrap_or_else(|| horizon_ui::el("div")),
+                title: None,
+                run: Some(Callback::new(|command| match command {
+                    Command::ShowOver => crate::views::show_over(),
+                })),
             }
         }
 
@@ -87,11 +90,6 @@ mod fixture {
                 true => Ok(State { view }),
                 false => Err(format!("the fixture has no view named `{view}`")),
             }
-        }
-
-        #[command(title = "Show Over", description = "Put a view over the workspace.")]
-        pub fn show_over() {
-            crate::views::show_over();
         }
     }
 }

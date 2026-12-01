@@ -20,7 +20,9 @@ use serde_json::Value;
 use crate::agent::horizon_ext::agent::sessions;
 use crate::view::{AgentView, Asked};
 
-/// The session a pane shows, once it is held.
+/// The session a pane shows, once it is held: what its commands and its
+/// model picker reach it by.
+#[derive(Clone)]
 pub struct Showing {
     pub session: Rc<RefCell<Option<Rc<sessions::Session>>>>,
     /// The session as folded so far, for a command to read as it is
@@ -34,11 +36,6 @@ pub struct Showing {
 /// What a session offers to choose among: its models and its reasoning
 /// effort, where it has one.
 pub type Choices = (ModelChoices, Option<EffortSelection>);
-
-thread_local! {
-    /// The session this instance's pane shows.
-    pub static SHOWING: RefCell<Option<Showing>> = const { RefCell::new(None) };
-}
 
 /// An event of the fold from one message of the session's log.
 pub fn event_of(message: &str, own: &v2::SessionId) -> Option<AgentEvent> {
@@ -75,13 +72,20 @@ pub fn event_of(message: &str, own: &v2::SessionId) -> Option<AgentEvent> {
 }
 
 /// The pane's state for the session the agent names `id`, which follows
-/// it once it is held: the view of it, given that.
-pub fn live(id: String) -> AgentView {
+/// it once it is held: the view of it, given that, and what reaches the
+/// session.
+pub fn live(id: String) -> (AgentView, Showing) {
     let session: Rc<RefCell<Option<Rc<sessions::Session>>>> = Rc::default();
     let approvals: Rc<RefCell<Vec<(String, ToolCallIdentity)>>> = Rc::default();
     let model: Rc<RefCell<AgentModel>> = Rc::default();
     let (shown, set_shown) = signal(None);
     let (choices, set_choices) = signal(Choices::default());
+    let showing = Showing {
+        session: session.clone(),
+        model: model.clone(),
+        choices,
+    };
+    let picking = showing.clone();
     let (asking, known) = (session.clone(), approvals.clone());
     let ask = Callback::new(move |asked: Asked| {
         let held = asking.borrow();
@@ -106,15 +110,8 @@ pub fn live(id: String) -> AgentView {
                 }
             }
             Asked::Stop => session.cancel(),
-            Asked::SwitchModel => crate::picker::open(false),
+            Asked::SwitchModel => crate::picker::open(&picking, false),
         }
-    });
-    SHOWING.with_borrow_mut(|showing| {
-        *showing = Some(Showing {
-            session: session.clone(),
-            model: model.clone(),
-            choices,
-        })
     });
     horizon_ui::guest::spawn(async move {
         let held =
@@ -173,7 +170,7 @@ pub fn live(id: String) -> AgentView {
             held.changed().await;
         }
     });
-    AgentView { shown, ask }
+    (AgentView { shown, ask }, showing)
 }
 
 /// `units`, each one equal to the one in its place in `kept` being that

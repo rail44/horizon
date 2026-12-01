@@ -3,15 +3,20 @@
 //! On a module, it reads what the module declares:
 //!
 //! - `mod pane`: the view a pane shows, and what is that view's --
-//!   - `struct State`: what a pane keeps of the plugin, a WIT record;
-//!   - `fn mount` and `fn state`: the view on a state, and the state now
-//!     (a plugin whose panes keep nothing has no `State` and no `state`,
-//!     and its `mount` takes nothing);
+//!   - `struct State`: the pane's state, a WIT record: what the workspace
+//!     keeps of the pane and gives its `mount` when the pane is made
+//!     again -- not all the view holds, only what says what it shows;
+//!   - `fn mount`: the view, given the state as a signal (an
+//!     `Accessor<Option<State>>` and its `Setter`): what it writes goes
+//!     to the workspace. It gives a `horizon_ui::guest::Mounted`, the view
+//!     with its title and what carries out its commands. (A plugin whose
+//!     panes keep nothing has no `State`, and its `mount` takes nothing.)
+//!   - `enum Command`: the commands of a pane that shows the view, each a
+//!     variant marked `#[command(..)]`, carried out where the cursor's
+//!     pane does by the `run` its `mount` gave;
 //!   - a function marked `#[create(..)]`: what a new pane's state is made
 //!     from, its parameters being what the host asks for or gives (a
 //!     `File`, a `String` or an `Option<String>`, a `WorkingDirectory`);
-//!   - functions marked `#[command(..)]`: the commands of a pane that
-//!     shows the view, carried out where the cursor's pane does;
 //! - functions marked `#[command(..)]` beside it: the plugin's own
 //!   commands, which need no pane;
 //! - a function marked `#[open(types = [..])]` beside it: what a file of
@@ -68,18 +73,24 @@
 //! #[horizon_ui::plugin(name = "notes", title = "Notes", access(read = ["/"]))]
 //! mod notes {
 //!     pub mod pane {
+//!         #[derive(Clone)]
 //!         pub struct State {
 //!             pub path: Option<String>,
 //!         }
 //!
-//!         pub fn mount(state: Option<State>) -> u64 { .. }
-//!         pub fn state() -> State { .. }
+//!         #[derive(Clone, Copy)]
+//!         pub enum Command {
+//!             #[command(title = "Back", description = "Go back.")]
+//!             Back,
+//!         }
+//!
+//!         pub fn mount(
+//!             state: Accessor<Option<State>>,
+//!             set_state: Setter<Option<State>>,
+//!         ) -> Mounted<Command> { .. }
 //!
 //!         #[create(file(types = ["text/markdown"]))]
 //!         pub fn create(file: File) -> State { .. }
-//!
-//!         #[command(title = "Back", description = "Go back.")]
-//!         pub fn back() { .. }
 //!     }
 //!
 //!     #[command(title = "Find a Note", description = "Search the notes.")]
@@ -349,34 +360,78 @@ struct Commands {
     functions: Vec<Tokens>,
 }
 
+/// What a `#[command(..)]` attribute says: its title, its description,
+/// and whether it is destructive.
+fn command_of(attribute: &Attribute, function: syn::Ident) -> syn::Result<Command> {
+    let (mut title, mut description, mut destructive) = (None, None, false);
+    attribute.parse_nested_meta(|meta| {
+        if meta.path.is_ident("title") {
+            title = Some(meta.value()?.parse::<LitStr>()?.value());
+        } else if meta.path.is_ident("description") {
+            description = Some(meta.value()?.parse::<LitStr>()?.value());
+        } else if meta.path.is_ident("destructive") {
+            destructive = true;
+        } else {
+            return Err(meta.error("`title`, `description` or `destructive`"));
+        }
+        Ok(())
+    })?;
+    let said = |what: Option<String>, of: &str| what.ok_or_else(|| error(attribute.span(), of));
+    Ok(Command {
+        function,
+        title: said(title, "a command's `title`")?,
+        description: said(description, "a command's `description`")?,
+        destructive,
+    })
+}
+
+/// `name` (`UpperCamelCase`) in `snake_case`.
+fn snake(name: &str) -> String {
+    let mut written = String::new();
+    for (index, character) in name.chars().enumerate() {
+        if character.is_uppercase() && index > 0 {
+            written.push('_');
+        }
+        written.extend(character.to_lowercase());
+    }
+    written
+}
+
 impl Commands {
+    /// Takes the variants of a pane's `enum Command` in, each marked
+    /// `#[command(..)]`: carried out by what the mounted view gives
+    /// (`Mounted::run`).
+    fn take_variants(&mut self, declared: &mut syn::ItemEnum) -> syn::Result<()> {
+        for variant in &mut declared.variants {
+            let attribute = take(&mut variant.attrs, "command")
+                .ok_or_else(|| error(variant.ident.span(), "a command marked `#[command(..)]`"))?;
+            if !matches!(variant.fields, syn::Fields::Unit) {
+                return Err(error(variant.fields.span(), "a command that takes nothing"));
+            }
+            let function =
+                syn::Ident::new(&snake(&variant.ident.to_string()), variant.ident.span());
+            self.said.push(command_of(&attribute, function.clone())?);
+            self.lines
+                .push(format!("        {}: func();", kebab(&function.to_string())));
+            let variant = &variant.ident;
+            self.functions.push(quote! {
+                fn #function() {
+                    ::horizon_ui::guest::run_command(Command::#variant);
+                }
+            });
+        }
+        Ok(())
+    }
+
     /// Takes `function` in if it is marked `#[command(..)]`, and says
     /// whether it was.
     fn take(&mut self, function: &mut ItemFn) -> syn::Result<bool> {
         let Some(attribute) = take(&mut function.attrs, "command") else {
             return Ok(false);
         };
-        let (mut title, mut description, mut destructive) = (None, None, false);
-        attribute.parse_nested_meta(|meta| {
-            if meta.path.is_ident("title") {
-                title = Some(meta.value()?.parse::<LitStr>()?.value());
-            } else if meta.path.is_ident("description") {
-                description = Some(meta.value()?.parse::<LitStr>()?.value());
-            } else if meta.path.is_ident("destructive") {
-                destructive = true;
-            } else {
-                return Err(meta.error("`title`, `description` or `destructive`"));
-            }
-            Ok(())
-        })?;
-        let said = |what: Option<String>, of: &str| what.ok_or_else(|| error(attribute.span(), of));
         let (names, shape) = signature(function)?;
-        self.said.push(Command {
-            function: function.sig.ident.clone(),
-            title: said(title, "a command's `title`")?,
-            description: said(description, "a command's `description`")?,
-            destructive,
-        });
+        self.said
+            .push(command_of(&attribute, function.sig.ident.clone())?);
         let written = kebab(&function.sig.ident.to_string());
         self.lines.push(format!("        {written}: {shape};"));
         self.functions.push(forward(function, &names));
@@ -434,68 +489,79 @@ fn pane_of(module: ItemMod) -> syn::Result<Pane> {
     let mut functions = Vec::new();
     let mut commands = Commands::default();
     let mut asked = Vec::new();
-    let (mut mounts, mut states) = (false, false);
-    let mut mount = None::<(ItemFn, Vec<syn::Ident>)>;
+    let mut mounts = false;
 
     for item in items {
         match item {
             Item::Struct(declared) if declared.ident == "State" => record = Some(declared),
+            Item::Enum(mut declared) if declared.ident == "Command" => {
+                commands.take_variants(&mut declared)?;
+                kept.push(Item::Enum(declared));
+            }
             Item::Fn(mut function) => {
-                // (Only what is exported crosses: a function of the
-                // module's own takes whatever it likes.)
-                if commands.take(&mut function)? {
-                    kept.push(Item::Fn(function));
-                    continue;
+                if take(&mut function.attrs, "command").is_some() {
+                    return Err(error(
+                        function.sig.ident.span(),
+                        "a pane's commands are the variants of its `enum Command`",
+                    ));
+                }
+                let named = function.sig.ident.to_string();
+                if named == "state" {
+                    return Err(error(
+                        function.sig.ident.span(),
+                        "no `fn state`: `mount` is given the state as a signal",
+                    ));
                 }
                 let created = take(&mut function.attrs, "create");
-                let named = function.sig.ident.to_string();
-                if created.is_none() && named != "mount" && named != "state" {
+                if named == "mount" {
+                    mounts = true;
                     kept.push(Item::Fn(function));
                     continue;
                 }
+                // (Only what is exported crosses: a function of the
+                // module's own takes whatever it likes.)
+                let Some(attribute) = created else {
+                    kept.push(Item::Fn(function));
+                    continue;
+                };
                 let (names, shape) = signature(&function)?;
-                if let Some(attribute) = created {
-                    // (How each parameter is asked for: `file(types = [..])`.)
-                    if !matches!(attribute.meta, syn::Meta::Path(_)) {
-                        attribute.parse_nested_meta(|meta| {
-                            let parameter = (meta.path.get_ident())
-                                .ok_or_else(|| meta.error("a parameter's name"))?
-                                .to_string();
-                            let mut types = Vec::new();
-                            meta.parse_nested_meta(|meta| {
-                                if meta.path.is_ident("types") {
-                                    types = strings(&meta.value()?.parse::<ExprArray>()?)?;
-                                    Ok(())
-                                } else {
-                                    Err(meta.error("`types`"))
-                                }
-                            })?;
-                            if !names.iter().any(|name| *name == parameter) {
-                                return Err(meta.error("`create` has no such parameter"));
+                // (How each parameter is asked for: `file(types = [..])`.)
+                if !matches!(attribute.meta, syn::Meta::Path(_)) {
+                    attribute.parse_nested_meta(|meta| {
+                        let parameter = (meta.path.get_ident())
+                            .ok_or_else(|| meta.error("a parameter's name"))?
+                            .to_string();
+                        let mut types = Vec::new();
+                        meta.parse_nested_meta(|meta| {
+                            if meta.path.is_ident("types") {
+                                types = strings(&meta.value()?.parse::<ExprArray>()?)?;
+                                Ok(())
+                            } else {
+                                Err(meta.error("`types`"))
                             }
-                            asked.push(Asked {
-                                parameter: kebab(&parameter),
-                                types,
-                            });
-                            Ok(())
                         })?;
-                    }
-                    if named != "create" {
-                        return Err(error(function.sig.ident.span(), "named `create`"));
-                    }
+                        if !names.iter().any(|name| *name == parameter) {
+                            return Err(meta.error("`create` has no such parameter"));
+                        }
+                        asked.push(Asked {
+                            parameter: kebab(&parameter),
+                            types,
+                        });
+                        Ok(())
+                    })?;
                 }
-                mounts |= named == "mount";
-                states |= named == "state";
+                if named != "create" {
+                    return Err(error(function.sig.ident.span(), "named `create`"));
+                }
                 lines.push(format!("        {named}: {shape};"));
-                match named == "mount" {
-                    // (Made once whether the pane keeps a state is known.)
-                    true => mount = Some((function.clone(), names)),
-                    false => functions.push(forward(&function, &names)),
-                }
+                functions.push(forward(&function, &names));
                 kept.push(Item::Fn(function));
             }
             other => kept.push(other),
         }
+    }
+    if !mounts {
+        return Err(error(span, "`fn mount`"));
     }
     // (The record is the bindings' own: what is derived for `State` is
     // derived for that.)
@@ -508,37 +574,51 @@ fn pane_of(module: ItemMod) -> syn::Result<Pane> {
             })?;
         }
     }
-    // The view mounted, and, where the pane keeps a state, that state
-    // told to the host as it changes.
-    if let Some((function, names)) = &mount {
-        let (inputs, output) = (&function.sig.inputs, &function.sig.output);
-        let followed = states.then(|| {
-            quote! {
-                // (The module's, not the parameter of the same name.)
-                horizon_ui::guest::follow_state(|| {
-                    let _ = self::state();
+    // The view mounted on the state the pane kept, as a signal: the state
+    // goes back to the host as the view writes it.
+    let wave = match &record {
+        Some(record) => {
+            lines.push("        mount: func(state: option<pane-state>) -> u64;".to_string());
+            functions.push(quote! {
+                fn mount(state: Option<State>) -> u64 {
+                    ::horizon_ui::guest::mount_pane(state, self::mount)
+                }
+            });
+            // (Its WAVE text, as the host keeps it.)
+            let mut written = Vec::new();
+            for (index, field) in record.fields.iter().enumerate() {
+                let name = (field.ident.as_ref())
+                    .ok_or_else(|| error(field.span(), "a field with a name"))?;
+                let label = format!(
+                    "{}{}: ",
+                    if index > 0 { ", " } else { "" },
+                    kebab(&name.to_string())
+                );
+                written.push(quote! {
+                    into.push_str(#label);
+                    ::horizon_ui::guest::Wave::wave(&self.#name, into);
                 });
             }
-        });
-        functions.push(quote! {
-            fn mount(#inputs) #output {
-                let mounted = mount(#(#names),*);
-                #followed
-                mounted
-            }
-        });
-    }
-    // A pane keeps a state and says it, or keeps none.
-    match (&record, mounts, states) {
-        (Some(_), true, true) | (None, true, false) => {}
-        (Some(_), ..) => return Err(error(span, "`fn mount` and `fn state`")),
-        (None, ..) => {
-            return Err(error(
-                span,
-                "`fn mount`, and with a `struct State` a `fn state`",
-            ));
+            Some(quote! {
+                impl ::horizon_ui::guest::Wave for State {
+                    fn wave(&self, into: &mut String) {
+                        into.push('{');
+                        #(#written)*
+                        into.push('}');
+                    }
+                }
+            })
         }
-    }
+        None => {
+            lines.push("        mount: func() -> u64;".to_string());
+            functions.push(quote! {
+                fn mount() -> u64 {
+                    ::horizon_ui::guest::mount_stateless(self::mount)
+                }
+            });
+            None
+        }
+    };
 
     let mut declared = String::new();
     if let Some(record) = &record {
@@ -587,6 +667,8 @@ fn pane_of(module: ItemMod) -> syn::Result<Pane> {
             #state
 
             #(#kept)*
+
+            #wave
 
             impl super::exports::pane::Guest for super::HorizonPlugin {
                 #(#functions)*

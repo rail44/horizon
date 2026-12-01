@@ -335,98 +335,83 @@ mod agent {
 
     /// The view of an agent session: the workspace's pane of it.
     pub mod pane {
-        use std::cell::RefCell;
-
         use horizon_session_model::agent_model::actionable_pending_approval_identities_in;
+        use horizon_ui::guest::Mounted;
+        use horizon_ui::{Accessor, Callback, Component, Setter};
 
-        use crate::shown::SHOWING;
+        use crate::agent::horizon_ext::agent::sessions::Session;
+        use crate::shown::Showing;
 
         /// What a pane keeps: the session it shows, by the agent's name.
+        #[derive(Clone)]
         pub struct State {
             pub session: String,
         }
 
-        thread_local! {
-            static SHOWN: RefCell<String> = const { RefCell::new(String::new()) };
+        #[derive(Clone, Copy)]
+        pub enum Command {
+            #[command(
+                title = "Approve Pending Tool Call",
+                description = "Approve the pending tool call awaiting approval."
+            )]
+            ApproveToolCall,
+            #[command(
+                title = "Deny Pending Tool Call",
+                description = "Deny the pending tool call awaiting approval."
+            )]
+            DenyToolCall,
+            #[command(
+                title = "Cancel Agent Turn",
+                description = "Cancel the agent turn currently in flight."
+            )]
+            CancelAgentTurn,
+            #[command(
+                title = "Switch Model…",
+                description = "Switch the active agent session's provider and model."
+            )]
+            SwitchModel,
+            #[command(
+                title = "Switch Effort…",
+                description = "Switch how much the active agent session's model reasons."
+            )]
+            SwitchEffort,
         }
 
-        pub fn mount(state: Option<State>) -> u64 {
-            let session = state.map(|state| state.session).unwrap_or_default();
-            SHOWN.with_borrow_mut(|shown| *shown = session.clone());
-            let mounted = horizon_ui::guest::mount(|| {
-                Some(horizon_ui::Component::view(crate::shown::live(session)))
-            });
-            mounted.unwrap_or_default()
-        }
-
-        pub fn state() -> State {
-            State {
-                session: SHOWN.with_borrow(Clone::clone),
+        pub fn mount(state: Accessor<Option<State>>, _: Setter<Option<State>>) -> Mounted<Command> {
+            let session =
+                state.with_untracked(|state| state.as_ref().map(|state| state.session.clone()));
+            let (view, showing) = crate::shown::live(session.unwrap_or_default());
+            Mounted {
+                view: view.view(),
+                title: None,
+                run: Some(Callback::new(move |command| match command {
+                    Command::ApproveToolCall => {
+                        oldest(&showing, |session, identity| session.approve(identity))
+                    }
+                    Command::DenyToolCall => {
+                        oldest(&showing, |session, identity| session.deny(identity, None))
+                    }
+                    Command::CancelAgentTurn => {
+                        if let Some(session) = showing.session.borrow().as_ref() {
+                            session.cancel();
+                        }
+                    }
+                    Command::SwitchModel => crate::picker::open(&showing, false),
+                    Command::SwitchEffort => crate::picker::open(&showing, true),
+                })),
             }
         }
 
         /// The oldest approval the session waits on, and the session.
-        fn oldest(answer: impl FnOnce(&crate::agent::horizon_ext::agent::sessions::Session, &str)) {
-            SHOWING.with_borrow(|showing| {
-                let Some(showing) = showing else {
-                    return;
-                };
-                let pending = {
-                    let model = showing.model.borrow();
-                    actionable_pending_approval_identities_in(&model.frame.items)
-                };
-                let held = showing.session.borrow();
-                if let (Some(session), Some(identity)) = (held.as_ref(), pending.first()) {
-                    answer(session, &identity.occurrence_id);
-                }
-            });
-        }
-
-        #[command(
-            title = "Approve Pending Tool Call",
-            description = "Approve the pending tool call awaiting approval."
-        )]
-        pub fn approve_tool_call() {
-            oldest(|session, identity| session.approve(identity));
-        }
-
-        #[command(
-            title = "Deny Pending Tool Call",
-            description = "Deny the pending tool call awaiting approval."
-        )]
-        pub fn deny_tool_call() {
-            oldest(|session, identity| session.deny(identity, None));
-        }
-
-        #[command(
-            title = "Cancel Agent Turn",
-            description = "Cancel the agent turn currently in flight."
-        )]
-        pub fn cancel_agent_turn() {
-            SHOWING.with_borrow(|showing| {
-                let held = showing.as_ref().map(|showing| showing.session.clone());
-                if let Some(held) = held
-                    && let Some(session) = held.borrow().as_ref()
-                {
-                    session.cancel();
-                }
-            });
-        }
-
-        #[command(
-            title = "Switch Model…",
-            description = "Switch the active agent session's provider and model."
-        )]
-        pub fn switch_model() {
-            crate::picker::open(false);
-        }
-
-        #[command(
-            title = "Switch Effort…",
-            description = "Switch how much the active agent session's model reasons."
-        )]
-        pub fn switch_effort() {
-            crate::picker::open(true);
+        fn oldest(showing: &Showing, answer: impl FnOnce(&Session, &str)) {
+            let pending = {
+                let model = showing.model.borrow();
+                actionable_pending_approval_identities_in(&model.frame.items)
+            };
+            let held = showing.session.borrow();
+            if let (Some(session), Some(identity)) = (held.as_ref(), pending.first()) {
+                answer(session, &identity.occurrence_id);
+            }
         }
     }
 }

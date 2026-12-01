@@ -342,9 +342,14 @@ fn shape_of(compiled: &Compiled, provides: bool) -> Result<Shape, String> {
             ("pane", ComponentItem::ComponentInstance(instance)) => {
                 for (name, item) in instance.exports(engine) {
                     match (name, item.ty) {
-                        ("mount", ComponentItem::ComponentFunc(_)) => shape.pane = true,
-                        ("state", ComponentItem::ComponentFunc(function)) => {
-                            shape.state = function.results().next();
+                        // (Given the state kept, an `option` of it, where its
+                        // panes keep one.)
+                        ("mount", ComponentItem::ComponentFunc(function)) => {
+                            shape.pane = true;
+                            shape.state = (function.params().next()).and_then(|(_, ty)| match ty {
+                                Type::Option(kept) => Some(kept.ty()),
+                                _ => None,
+                            });
                         }
                         ("create", ComponentItem::ComponentFunc(function)) => {
                             shape.creates = Some(created(&function)?);
@@ -909,20 +914,6 @@ impl Running {
             Some(Val::U64(root)) => Ok(root),
             _ => Err("the view was not built".to_string()),
         }
-    }
-
-    /// What the pane keeps of it now, as text.
-    pub fn state(&self) -> Option<String> {
-        self.extension.state.as_ref()?;
-        let value = self.loaded.call(|plugin, accessor| {
-            Box::pin(async move {
-                let state = function(plugin, accessor, Some("pane"), "state")?;
-                let mut answer = [Val::Bool(false)];
-                state.call_concurrent(accessor, &[], &mut answer).await?;
-                Ok(answer[0].clone())
-            })
-        })?;
-        value.to_wave().ok()
     }
 
     /// Carries out the pane's command named `name`; `false` when there is

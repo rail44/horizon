@@ -14,9 +14,12 @@
 #[horizon_ui::plugin(name = "components", title = "Components")]
 mod gallery {
     pub mod pane {
-        pub fn mount() -> u64 {
-            let mounted = horizon_ui::guest::mount(|| Some(horizon_components::gallery()));
-            mounted.unwrap_or_default()
+        pub fn mount() -> horizon_ui::guest::Mounted {
+            horizon_ui::guest::Mounted {
+                view: horizon_components::gallery(),
+                title: None,
+                run: None,
+            }
         }
     }
 }

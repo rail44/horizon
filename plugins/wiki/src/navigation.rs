@@ -4,25 +4,26 @@
 
 use std::path::PathBuf;
 
-use horizon_ui::{Accessor, Setter, signal};
+use horizon_ui::{Accessor, Callback, Setter, signal};
 
 #[derive(Clone, Copy)]
 pub struct Navigation {
+    /// The page shown: the pane's state.
     pub path: Accessor<Option<PathBuf>>,
-    set_path: Setter<Option<PathBuf>>,
+    /// Told the page to show.
+    go: Callback<PathBuf>,
     /// The files left by following links, most recent last.
     history: Accessor<Vec<PathBuf>>,
     set_history: Setter<Vec<PathBuf>>,
 }
 
 impl Navigation {
-    /// At `path`, with no way back.
-    pub fn new(path: Option<PathBuf>) -> Self {
-        let (path, set_path) = signal(path);
+    /// At `path`, which `go` is told to move, with no way back.
+    pub fn new(path: Accessor<Option<PathBuf>>, go: Callback<PathBuf>) -> Self {
         let (history, set_history) = signal(Vec::new());
         Self {
             path,
-            set_path,
+            go,
             history,
             set_history,
         }
@@ -38,7 +39,7 @@ impl Navigation {
         if let Some(current) = self.path.get_untracked() {
             self.set_history.update(|history| history.push(current));
         }
-        self.set_path.set(Some(path));
+        self.go.run(path);
     }
 
     /// Goes back to the page a link was followed from, if there is one.
@@ -46,7 +47,7 @@ impl Navigation {
         let mut previous = None;
         self.set_history.update(|history| previous = history.pop());
         if let Some(previous) = previous {
-            self.set_path.set(Some(previous));
+            self.go.run(previous);
         }
     }
 }

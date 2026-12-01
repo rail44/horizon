@@ -10,9 +10,12 @@ mod view;
 #[horizon_ui::plugin(name = "theme-settings", title = "Theme Settings", uses = ["theme"])]
 mod theme_settings {
     pub mod pane {
-        pub fn mount() -> u64 {
-            let mounted = horizon_ui::guest::mount(|| Some(crate::view::view()));
-            mounted.unwrap_or_default()
+        pub fn mount() -> horizon_ui::guest::Mounted {
+            horizon_ui::guest::Mounted {
+                view: crate::view::view(),
+                title: None,
+                run: None,
+            }
         }
     }
 }
