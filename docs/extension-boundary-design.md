@@ -2,10 +2,10 @@
 
 Status: the layer of the boundary is decided and built ("Decided", board
 #76). What an extension is made of -- its instance, its views, its jobs --
-is decided again in "An extension's shape" (board #95, 2026-12-02) and
-is being built in stages; where a bullet of "Decided" says otherwise of
-those, it says what is built until its stage. The sections before them
-are the comparison the layer was decided from.
+is decided again in "An extension's shape" (board #95, 2026-12-02), and
+built for the extensions; the built-in views and an extension of
+several views of a pane are still to be. The sections before them are
+the comparison the layer was decided from.
 
 A view is a function that builds elements once and follows signals
 afterwards (`crates/horizon-ui`: `El`, `Page`). An extension is such a view
@@ -292,7 +292,10 @@ export's task that spawned it.
 
 ## An extension's shape
 
-Decided 2026-12-02 on board #95; built in the stages at the end.
+Decided 2026-12-02 on board #95; built for the extensions (stages 1 to
+3 at the end). Still to be: several views of a pane in one extension,
+with the names that tell them apart and which view of the status bar
+is shown, when the board becomes an extension; and stage 4.
 
 **One instance for each extension.** An extension's panes, its view at the
 bottom of the window, its jobs and what it provides to other extensions
@@ -387,9 +390,11 @@ resources and a template to clone are of the layer, and stay as they are
 until they are taken up.
 
 **Stages.** (1) One instance for each extension, the guest's layer
-keeping a root for each place it is shown in. (2) Views as components,
-their titles and commands in their document. (3) Jobs, `#[call]` gone.
-(4) The built-in views to the same shape.
+keeping a root for each place it is shown in: built. (2) Views as
+components, their titles and commands in their document: built. (3)
+Jobs, `#[call]` gone, a new pane's state and what is provided to other
+extensions in the one instance: built. (4) The built-in views to the
+same shape.
 
 ## Decided
 
@@ -524,8 +529,8 @@ The decisions and who made them are on board #76. What they come to:
   what the host offers (`offered`): a component imports what its code
   calls, and that alone is not a statement of what it is let do.
 - **The theme settings are the second extension** (`plugins/theme-settings`),
-  and the first whose panes keep nothing: an extension without a
-  `struct State` exports no `state`, and its `mount` takes nothing. It
+  and the first whose panes keep nothing: a view without a `struct
+  State` is given no state. It
   derives the colors it shows from the seed itself (`horizon-theme`, which
   builds for a guest), the same derivation the shell draws from.
 - **The wiki is the third extension** (`plugins/wiki`), and the first
@@ -562,9 +567,9 @@ The decisions and who made them are on board #76. What they come to:
   rows, in a component of its own that Escape and going to a session
   leave.
 - **The status bar is an extension** (`plugins/status-bar`, board #84),
-  and the first that a pane does not show: it exports
-  `horizon:ui/status-bar` (`mount`, its view's root), written
-  `#[status_bar]` beside the plugin's module, and the shell shows the
+  and the first that a pane does not show: its view is a module marked
+  `#[view(status_bar)]`, exported as `horizon:ui/status-bar`, and the
+  shell shows the
   view of the extension named `status-bar` in its place at the bottom of
   the window, made again when that extension is read again or another of
   its name is used in its place. What it says is read through
@@ -584,28 +589,24 @@ The decisions and who made them are on board #76. What they come to:
   (`plugins/gallery`), and what the host does for a guest is tested with
   a fixture extension (`plugins/fixture`).
 - **A pane's state is the extension's type.** The extension declares it
-  in WIT, says when it changed (`state-changed`), and gives it when asked
-  (`state()`). The workspace saves it under the extension's name and
-  hands it to `mount` when the pane is made again; another state is a
-  new `mount`, not a change to the mounted view.
-- **What the shell asks of a view is a function the extension exports.**
-  A command is an exported function. Which it is of is said by the
-  interface it is exported in: `pane-commands` are the commands of a
-  pane that shows the extension's view, carried out in that pane's
-  instance when the cursor is on it, and `commands` are the extension's
-  own, which need no pane. The view itself is the interface `pane`
-  (`mount`, `state`, `create`); an extension has a `pane`, a command of
-  its own, or both, and one without a `pane` is not among the views to
-  choose from. The shell lists its own commands, the cursor's pane's and
+  in WIT; the view is given it as a prop and has the workspace keep
+  another (`pane.set-state`, said of the view's root). The workspace
+  saves it under the extension's name and gives it to the view when the
+  pane is made again ("An extension's shape").
+- **An extension's own command is a function it exports** (`commands`),
+  which needs no pane; the commands of a pane are declared on its view's
+  elements and read from its document ("An extension's shape"). The view
+  itself is the interface `pane` (`mount`, `create`); an extension has a
+  `pane`, a command of its own, or both, and one without a `pane` is not
+  among the views to choose from. The shell lists its own commands, the
+  cursor's pane's and
   every extension's own as one (`Shell::commands`), which is what the
   palette, the key bindings and the command line read; a binding keeps a
   command's name and the command is looked for when the chord is pressed.
-- **An extension's own command is carried out in an instance made for
-  it.** The instance lasts for as long as it has a view over the
-  workspace: it is let go of when the command has ended with nothing
-  there, when its view is taken away, or when it stops, and what it had
-  there goes with it. Nothing is kept from one carrying out to the next.
-  What it said if it stopped is said on stderr.
+- **An extension's own command is carried out in its instance**, which
+  the command holds while it runs, and what it puts over the workspace
+  after ("An extension's shape"). What it said if it stopped is said on
+  stderr.
 - **An extension puts a view over the workspace by holding a resource**
   (`modal.modal`): the view is in the sheet the shell's own lists are in
   (`src/workspace/over.rs`), with the keys, for as long as the resource
@@ -613,10 +614,9 @@ The decisions and who made them are on board #76. What they come to:
   resource dropped, a press outside the sheet, Escape the view did not
   stop, or something else put over the workspace (one thing is there at
   a time). The view stays the extension's: the shell makes the sheet
-  around it and removes the sheet from around it. An instance of either
-  kind may hold one: a pane's, whose view over the workspace goes if the
-  pane does, or a command's. `horizon_ui::guest::modal` is the SDK's way
-  to it.
+  around it and removes the sheet from around it, and it holds the
+  extension's instance while it is there. One a view opens goes if that
+  view does. `horizon_ui::guest::modal` is the SDK's way to it.
 - **A command's parameters are read from its type.** The host reads the
   exported function's parameter types at run time and asks for each in
   the palette by its type (a choice for an `enum`, a field for a
@@ -640,9 +640,9 @@ The decisions and who made them are on board #76. What they come to:
   command line was run in, or the one the session under the cursor
   works in). Where nobody types -- the view chooser -- a text that may
   be left out is, and an extension with one that may not is made from
-  the command line only. The
-  extension is instantiated for the question, `create` is called with
-  what it takes, and the state it gives is what the new pane is mounted on
+  the command line only. `create` is called in the extension's instance
+  with what it takes, and the state it gives is what the new pane is
+  mounted on
   (`Extension::create`). The manifest's `create.<parameter>` says how a
   parameter is asked for: for a file, the `extensions` to choose among.
   An extension without `create` gets a pane with no state. The export
@@ -680,8 +680,8 @@ The decisions and who made them are on board #76. What they come to:
   it, as a custom section (`horizon:manifest`, JSON: nobody writes it,
   the SDK's macro does). The component's
   world includes `horizon-ui`'s `imports` world and declares only what
-  is its own: the interface `pane` (its state's type, `mount` and
-  `state` over it, `create`), `pane-commands` and `commands`. What every
+  is its own: the interface `pane` (its state's type, `mount` over it,
+  `create`) and `commands`. What every
   plugin exports
   (`horizon:ui/events`) the SDK implements and exports. The manifest gives the name, the title,
   the commands' titles and descriptions (WIT has no values, and doc
@@ -695,10 +695,10 @@ The decisions and who made them are on board #76. What they come to:
   handed out that way.
 - **An extension written in Rust says its shape once**
   (`horizon_ui::plugin`, `crates/horizon-ui-macros`): a module with a
-  `mod pane` (`struct State`, `fn mount`, `fn state`, a function marked
-  `#[create(..)]`, and functions marked `#[command(..)]` for the pane's
-  commands) and, beside it, functions marked `#[command(..)]` for the
-  extension's own. The macro
+  module for each view, marked with where it is shown (`#[view(pane)]`:
+  `struct State`, its component, a function marked `#[create(..)]`) and,
+  beside them, functions marked `#[command(..)]` for the extension's
+  own. The macro
   writes the WIT world those amount to, hands it to `wit-bindgen`,
   exports the functions through the bindings beside what every plugin
   exports, and puts the manifest in the wasm. A world, a manifest and
