@@ -99,7 +99,13 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 
 `oi-kit-agent` 0.1.0-alpha.16 は `goose-acp-types` を通して `agent-client-protocol-schema` を `=1.9.1` に固定し、`plugins/agent` は同じクレートを `=1.22.0` に固定しているので、二つは一つの lockfile に入らない。ランタイムは Horizon のワークスペースの外に、自分のワークスペース(`agent/`、自分の `Cargo.lock`)として置く。ビルドの出力はルートの `target/` に置くので、バイナリは `target/<profile>/horizon-agent` にできる。
 
-ランタイムの ACP は goose と同じ `agent-client-protocol` 2.2.0・schema 1.9.1 で話す。1.9.1 の v2 には `session/new`・`session/prompt`・cancel・`session/close`・`session/list`・`session/resume`(`replayFrom` を含む)と、最初の形が送る更新(`agent_message_chunk`・`agent_message`・状態)がある。`session/new` の `systemPrompt` と初期の config option、session の cursor と options は 1.9.1 に無い。`plugins/agent`(1.22.0)と通じないところが出たら、ACP のメッセージをランタイムが自分の serde の型で書く形に替える。
+ランタイムの ACP は goose と同じ `agent-client-protocol` 2.2.0・schema 1.9.1 で話す。1.9.1 の v2 には `session/new`・`session/prompt`・cancel・`session/close`・`session/list`・`session/resume`(`replayFrom` を含む)と、最初の形が送る更新(`agent_message_chunk`・`agent_message`・状態)がある。`session/new` の `systemPrompt` と初期の config option、session の cursor と options、終わった理由の `error` は 1.9.1 に無い。1.9.1 の v2 の型は知らない欄を捨てて読むので、無い欄は黙って落ちる。
+
+- `systemPrompt` は要求の JSON から後の schema の形で読み(`agent/src/acp/system_prompt.rs`)、`append` の文面を `instructions` という prompt の節にする。それ以外の mode と、テキスト以外の中身は、セッションを作らずにエラーで返す。initialize は `session.systemPrompt` を応答の JSON に足して広告する。
+- 失敗で終わったターンは `stopReason` を `"error"` として送り(1.22.0 は説明の無い失敗として読む)、理由は `Notice` で伝える。
+- 初期の config option(`tools = read-only`)は読まない。ツールが無いあいだは効きが無い。
+
+`plugins/agent`(1.22.0)と通じないところが出たら、ACP のメッセージをランタイムが自分の serde の型で書く形に替える。
 
 `cargo build --workspace` はランタイムを作らないので、ビルドの手順とゲート(`scripts/gate.sh`)は、ランタイムのワークスペースの build・clippy・テストを別に持つ。
 

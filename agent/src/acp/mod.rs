@@ -3,6 +3,7 @@
 //! sessions.
 
 mod rpc;
+mod system_prompt;
 mod updates;
 
 use std::collections::{HashMap, VecDeque};
@@ -20,7 +21,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::provider::Model;
-use crate::record::{self, Entry, Record};
+use crate::record::{self, Entry, Record, Section};
 use crate::turn::{self, Store, first_sections};
 use rpc::{Incoming, Out, RpcError};
 use updates::Stop;
@@ -94,10 +95,13 @@ struct Turns {
 impl Agent {
     fn request(self: &Arc<Self>, method: &str, params: Value) -> Result<Value, RpcError> {
         if method == METHODS.initialize {
-            return answer(self.initialize(read(params)?));
+            let mut answered = answer(self.initialize(read(params)?))?;
+            system_prompt::advertise(&mut answered);
+            return Ok(answered);
         }
         if method == METHODS.session_new {
-            return answer(self.new_session(read(params)?)?);
+            let instructions = system_prompt::read(&params)?;
+            return answer(self.new_session(read(params)?, instructions)?);
         }
         if method == METHODS.session_list {
             return answer(self.list());
@@ -132,16 +136,21 @@ impl Agent {
         .capabilities(v2::AgentCapabilities::new().session(v2::SessionCapabilities::new()))
     }
 
+    /// A new session in `request`'s directory, its system prompt the agent's
+    /// own sections and then, when the client gave them, `instructions`.
     fn new_session(
         &self,
         request: v2::NewSessionRequest,
+        instructions: Option<String>,
     ) -> Result<v2::NewSessionResponse, RpcError> {
         let id = uuid::Uuid::new_v4().to_string();
         let record = Record::create(&self.dir, &id, &request.cwd.0).map_err(internal)?;
-        (record.append([Entry::Prompt {
-            sections: first_sections(&request.cwd.0),
-        }]))
-        .map_err(internal)?;
+        let mut sections = first_sections(&request.cwd.0);
+        sections.extend(instructions.map(|text| Section {
+            name: "instructions".to_string(),
+            text: Some(text),
+        }));
+        (record.append([Entry::Prompt { sections }])).map_err(internal)?;
         self.hold(&id, record);
         Ok(v2::NewSessionResponse::new(v2::SessionId::new(id)))
     }

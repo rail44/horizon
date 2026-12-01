@@ -111,8 +111,14 @@ fn is_idle(message: &Value) -> bool {
 /// Serves one chat completion on OpenAI's wire, streamed as `pieces`, to
 /// each request; the URL to reach it at.
 fn serve_completions(pieces: &'static [&'static str]) -> String {
+    serve_completions_telling(pieces).0
+}
+
+/// [`serve_completions`], and the body of each request it is sent.
+fn serve_completions_telling(pieces: &'static [&'static str]) -> (String, mpsc::Receiver<Value>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
+    let (bodies, sent) = mpsc::channel();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { return };
@@ -130,6 +136,7 @@ fn serve_completions(pieces: &'static [&'static str]) -> String {
             }
             let mut body = vec![0; length];
             reader.read_exact(&mut body).unwrap();
+            let _ = bodies.send(serde_json::from_slice(&body).unwrap_or(Value::Null));
             let mut response = String::from(
                 "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
             );
@@ -150,7 +157,7 @@ fn serve_completions(pieces: &'static [&'static str]) -> String {
             stream.write_all(response.as_bytes()).unwrap();
         }
     });
-    format!("http://{address}/v1")
+    (format!("http://{address}/v1"), sent)
 }
 
 fn configure(dir: &Path, base_url: &str) {
@@ -299,5 +306,63 @@ fn a_method_this_agent_does_not_have_is_an_error() {
     agent.send(json!({ "jsonrpc": "2.0", "id": 1, "method": "session/teleport", "params": {} }));
     let answer = agent.next();
     assert_eq!(answer["error"]["code"], json!(-32601));
+    assert!(agent.end().success());
+}
+
+#[test]
+fn a_clients_system_prompt_is_appended_to_the_agents_and_reaches_the_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, bodies) = serve_completions_telling(&["ok"]);
+    configure(dir.path(), &url);
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    let initialized = agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    assert!(
+        initialized["capabilities"]["session"]["systemPrompt"].is_object(),
+        "{initialized}"
+    );
+
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": "/tmp", "mcpServers": [], "systemPrompt": { "mode": "append", "content": [
+            { "type": "text", "text": "Answer in Japanese." },
+        ] } }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "hello" }] }),
+        &mut heard,
+    );
+    agent.updates_until(&mut heard, is_idle);
+
+    let body = bodies.recv_timeout(Duration::from_secs(20)).unwrap();
+    let system = (body["messages"].as_array().unwrap().iter())
+        .find(|message| message["role"] == "system" || message["role"] == "developer")
+        .expect("a system message")
+        .to_string();
+    assert!(system.contains("You are a coding agent."), "{system}");
+    assert!(system.contains("Answer in Japanese."), "{system}");
+    assert!(
+        system.find("You are a coding agent.") < system.find("Answer in Japanese."),
+        "{system}"
+    );
+
+    // A mode this agent does not take is refused, and no session is made.
+    agent.send(
+        json!({ "jsonrpc": "2.0", "id": 99, "method": "session/new", "params": {
+        "cwd": "/tmp", "mcpServers": [],
+        "systemPrompt": { "mode": "override", "content": [{ "type": "text", "text": "x" }] },
+    } }),
+    );
+    let refused = agent.next();
+    assert_eq!(refused["error"]["code"], json!(-32602), "{refused}");
+    let listed = agent.ask("session/list", json!({}), &mut heard);
+    assert_eq!(listed["sessions"].as_array().unwrap().len(), 1);
     assert!(agent.end().success());
 }
