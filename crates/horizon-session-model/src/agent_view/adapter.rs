@@ -39,14 +39,25 @@ pub struct Adapted {
 
 /// The units of the turns that have ended, as last worded. Held by the
 /// pane and handed to every adaptation of the same session: an ended
-/// turn's wording depends on its own items alone, and those are settled
-/// until the frame's settled revision moves.
+/// turn's wording depends on its own items, settled until the frame's
+/// settled revision moves, and on the approvals pending on its calls,
+/// which a request or an answer elsewhere in the frame changes.
 #[derive(Debug, Default)]
 pub struct SettledUnits {
     revision: u64,
-    /// One entry per ended turn span, in frame order: the span's item
-    /// range and the units it reads as.
-    spans: Vec<(Range<usize>, Vec<Rc<Unit>>)>,
+    /// One entry per ended turn span, in frame order.
+    spans: Vec<Kept>,
+}
+
+/// An ended turn span as it was worded.
+#[derive(Debug)]
+struct Kept {
+    /// The span's items.
+    range: Range<usize>,
+    /// The approvals that were pending on its calls.
+    approvals: Vec<Approval>,
+    /// What it reads as.
+    units: Vec<Rc<Unit>>,
 }
 
 impl SettledUnits {
@@ -227,10 +238,12 @@ fn units(
             continue;
         }
         let range = span.start..span.end;
-        if let Some((held, kept)) = settled.spans.get(position)
-            && *held == range
+        let approvals = approvals_on(items, &range, pending);
+        if let Some(kept) = settled.spans.get(position)
+            && kept.range == range
+            && kept.approvals == approvals
         {
-            units.extend(kept.iter().cloned());
+            units.extend(kept.units.iter().cloned());
             continue;
         }
         settled.spans.truncate(position);
@@ -239,9 +252,33 @@ fn units(
             .map(Rc::new)
             .collect();
         units.extend(worded.iter().cloned());
-        settled.spans.push((range, worded));
+        settled.spans.push(Kept {
+            range,
+            approvals,
+            units: worded,
+        });
     }
     units
+}
+
+/// The approvals pending on the calls among `items[range]`, as their calls
+/// show them.
+fn approvals_on(
+    items: &[AgentFrameItem],
+    range: &Range<usize>,
+    pending: &[ToolCallIdentity],
+) -> Vec<Approval> {
+    (pending.iter())
+        .filter(|identity| {
+            items[range.clone()].iter().any(|item| {
+                matches!(item, AgentFrameItem::ToolCall(call) if call.occurrence_id == identity.occurrence_id)
+            })
+        })
+        .map(|identity| Approval {
+            id: approval_id(identity),
+            reason: permission_reason(items, identity).unwrap_or_default(),
+        })
+        .collect()
 }
 
 /// One turn span's units. A notice that arrives before the turn's first
@@ -529,6 +566,28 @@ mod tests {
     /// A fresh adaptation: nothing settled from before.
     fn adapt(model: &AgentModel, unreachable: bool, now_ms: u64) -> Adapted {
         super::adapt(model, unreachable, now_ms, &mut SettledUnits::default())
+    }
+
+    /// Whatever the session received, adapting with the turns kept from
+    /// the adaptations before gives what adapting afresh gives: the fold's
+    /// settled revision moves whenever a kept turn would be out of date.
+    #[ephyra::test(gen = crate::agent_model::properties::steps(), tests = 2_000)]
+    fn an_adaptation_with_the_kept_turns_is_a_fresh_one(
+        steps: Vec<crate::agent_model::properties::Step>,
+    ) -> Result<(), String> {
+        let mut model = AgentModel::default();
+        let mut settled = SettledUnits::default();
+        for (at, step) in steps.iter().enumerate() {
+            step.apply(&mut model);
+            let kept = super::adapt(&model, false, 0, &mut settled);
+            let fresh = adapt(&model, false, 0);
+            if kept != fresh {
+                return Err(format!(
+                    "after {step:?} (step {at}): {kept:?}, not {fresh:?}"
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// One asked-and-answered turn's items: the ask, a command that ran,
@@ -945,7 +1004,7 @@ mod tests {
         assert_eq!(first, adapt(&model, false, 0));
         assert_eq!(settled.len(), 3, "one entry per ended turn");
         let worded: Vec<Rc<Unit>> = (settled.spans.iter())
-            .flat_map(|(_, units)| units.iter().cloned())
+            .flat_map(|kept| kept.units.iter().cloned())
             .collect();
 
         // The open turn grows: the ended turns are not worded again, and
@@ -954,7 +1013,7 @@ mod tests {
         let again = super::adapt(&model, false, 0, &mut settled);
         assert_eq!(again, adapt(&model, false, 0));
         assert_eq!(settled.len(), 3);
-        let kept = (settled.spans.iter()).flat_map(|(_, units)| units.iter());
+        let kept = (settled.spans.iter()).flat_map(|kept| kept.units.iter());
         assert!(
             kept.zip(&worded)
                 .all(|(kept, worded)| Rc::ptr_eq(kept, worded))

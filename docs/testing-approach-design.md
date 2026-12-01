@@ -687,12 +687,33 @@ decision that a halted turn reads as failed, not a copy of the match.
 cargo-mutants over the crate: 83 missed of 371, none new. Tests: 45 and
 one ignored timing.
 
-Left for later: two facts written as examples are invariants over the
-generated streams (an adaptation with the kept turns equals a fresh
-one; `status()` as a function of the phase, the stop result and whether
-a message exists), and some facts nothing checks (`Permission::
-from_request`'s description and task session, a tool call's kind,
-locations and content from the fold, `words()` for a failed session).
+Two facts written as examples were then made properties over the same
+streams (owner decision 2026-12-01; the generator now gives tool calls
+a status too):
+
+- `status()` is the phase, a running one with a tool call in progress
+  read as running a tool, and, when idle, how the last turn ended or,
+  with none since it last ran, whether a message has come. The example
+  of it was deleted, and the status asserts of three others.
+- Adapting with the turns kept from before (`SettledUnits`) gives what
+  adapting afresh gives, after every step. Its first run failed, on
+  three steps: a tool call, a turn ended, then a permission request for
+  that call. An ended turn's wording depended on more than its items:
+  its calls show the approvals pending on them, which a request or an
+  answer elsewhere in the frame changes without the settled revision
+  moving, so a kept turn kept a stale approval (a `task` child's
+  approval, answerable across its parent's turns, is the case it would
+  meet). The adapter now keeps, with each ended turn, the approvals it
+  was worded with, and words it again when they differ (owner decision
+  2026-12-01: the adapter, not the fold's revision, as it is the
+  adapter's dependency). The failing input is in `.ephyra/regressions/`.
+
+cargo-mutants over the crate: 81 missed of 375, none new. Tests: 46 and
+one ignored timing.
+
+Left for later: facts nothing checks (`Permission::from_request`'s
+description and task session, a tool call's kind, locations and
+content from the fold, `words()` for a failed session).
 
 ## 5. Open
 

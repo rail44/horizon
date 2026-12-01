@@ -8,7 +8,7 @@ mod transcript;
 mod types;
 
 #[cfg(test)]
-mod properties;
+pub(crate) mod properties;
 #[cfg(test)]
 mod tests;
 

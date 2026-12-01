@@ -83,10 +83,9 @@ fn identity(occurrence: &str) -> ToolCallIdentity {
     }
 }
 
-/// A tool call is titled by its name until it is given a title, and runs
-/// while it is in progress.
+/// A tool call is titled by its name until it is given a title.
 #[test]
-fn a_tool_call_is_titled_by_its_name_and_runs_while_in_progress() {
+fn a_tool_call_is_titled_by_its_name_until_it_is_given_one() {
     let mut model = AgentModel::default();
     let request = tool_update("occ-1", Some(v2::ToolCallStatus::Pending), Some("bash"));
     apply(&mut model, v2::SessionUpdate::ToolCallUpdate(request));
@@ -94,21 +93,9 @@ fn a_tool_call_is_titled_by_its_name_and_runs_while_in_progress() {
     assert_eq!(views[0].title, "bash");
     assert!(!views[0].finished());
 
-    apply(
-        &mut model,
-        v2::SessionUpdate::ToolCallUpdate(tool_update(
-            "occ-1",
-            Some(v2::ToolCallStatus::InProgress),
-            None,
-        )),
-    );
-    apply(&mut model, running());
-    assert_eq!(model.frame.state(), Some(SessionState::ToolRunning));
-
     let finished = tool_update("occ-1", Some(v2::ToolCallStatus::Completed), None);
     apply(&mut model, v2::SessionUpdate::ToolCallUpdate(finished));
     assert!(build_tool_call_views(&model.frame.items)[0].is_success());
-    assert_eq!(model.frame.state(), Some(SessionState::Running));
 }
 
 #[test]
@@ -140,7 +127,6 @@ fn pending_approvals_are_the_unanswered_permission_requests_of_the_open_turn() {
     model.apply(requested("occ-1"));
     model.apply(requested("occ-2"));
     apply(&mut model, requires_action());
-    assert_eq!(model.frame.state(), Some(SessionState::WaitingForApproval));
     assert_eq!(
         actionable_pending_approval_identities_in(&model.frame.items),
         [identity("occ-1"), identity("occ-2")]
@@ -158,40 +144,6 @@ fn pending_approvals_are_the_unanswered_permission_requests_of_the_open_turn() {
     // A turn that ended leaves nothing actionable behind it.
     apply(&mut model, idle(Some(v2::StopReason::Cancelled)));
     assert!(actionable_pending_approval_identities_in(&model.frame.items).is_empty());
-}
-
-#[test]
-fn status_follows_state_updates_and_retains_the_stop_result() {
-    let mut model = AgentModel::default();
-    assert_eq!(model.frame.status(), None);
-    apply(&mut model, idle(None));
-    assert_eq!(model.frame.status(), Some(SessionStatus::Starting));
-    apply(&mut model, user_message("u1", "hello"));
-    apply(&mut model, idle(None));
-    assert_eq!(model.frame.status(), Some(SessionStatus::WaitingForInput));
-
-    for (reason, expected) in [
-        (v2::StopReason::EndTurn, SessionStatus::Completed),
-        (v2::StopReason::Cancelled, SessionStatus::Cancelled),
-        (v2::StopReason::MaxTurnRequests, SessionStatus::Paused),
-        (
-            v2::StopReason::Error(v2::ErrorStopReason::new()),
-            SessionStatus::Failed,
-        ),
-    ] {
-        apply(&mut model, running());
-        assert_eq!(model.frame.status(), Some(SessionStatus::Running));
-        apply(&mut model, idle(Some(reason)));
-        assert_eq!(model.frame.status(), Some(expected));
-    }
-    apply(&mut model, requires_action());
-    assert_eq!(
-        model.frame.status(),
-        Some(SessionStatus::WaitingForApproval)
-    );
-
-    model.apply(AgentEvent::Ended);
-    assert_eq!(model.frame.status(), Some(SessionStatus::Terminated));
 }
 
 /// The model is read from the option of the `model` category, whatever its
@@ -351,14 +303,12 @@ fn a_frame_says_in_a_line_what_its_session_does_or_asks() {
     assert_eq!(model.frame.words(), None);
     apply(&mut model, user_message("u1", "build it"));
     apply(&mut model, running());
-    assert_eq!(model.frame.status(), Some(SessionStatus::Running));
     assert_eq!(model.frame.words(), None);
 
     // A tool that runs: the tool, and what it is run on.
     let mut update = tool_update("occ-1", Some(v2::ToolCallStatus::InProgress), Some("bash"));
     update.raw_input = MaybeUndefined::Value(json!({"command": "cargo build\n--workspace"}));
     apply(&mut model, v2::SessionUpdate::ToolCallUpdate(update));
-    assert_eq!(model.frame.status(), Some(SessionStatus::ToolRunning));
     assert_eq!(model.frame.words().as_deref(), Some("bash: cargo build"));
 
     // A permission it waits for: what the request says.
@@ -384,7 +334,6 @@ fn a_frame_says_in_a_line_what_its_session_does_or_asks() {
         agent_chunk("a1", "\nBuilt.\nNothing else to do."),
     );
     apply(&mut model, idle(Some(v2::StopReason::EndTurn)));
-    assert_eq!(model.frame.status(), Some(SessionStatus::Completed));
     assert_eq!(model.frame.words().as_deref(), Some("Built."));
 }
 

@@ -1,6 +1,7 @@
 //! The fold's contract over generated streams of what an attachment
 //! receives. Each fact is written once, in [`Expected::step`]; the
-//! properties compare the fold with it after every step.
+//! properties compare the fold with it after every step. The streams are
+//! the adapter's too (`agent_view::adapter`'s tests).
 
 use agent_client_protocol_schema::MaybeUndefined;
 use agent_client_protocol_schema::v2;
@@ -15,7 +16,7 @@ fn word(least: usize) -> impl Gen<Value = String> {
 
 /// Who a message or a thought is from.
 #[derive(Clone, Copy, Debug, PartialEq, ephyra::Arbitrary)]
-enum Said {
+pub(crate) enum Said {
     User,
     Agent,
     Thought,
@@ -23,7 +24,7 @@ enum Said {
 
 /// What an update does to a text it names: leave it, empty it, or set it.
 #[derive(Clone, Debug, PartialEq, ephyra::Arbitrary)]
-enum Patch {
+pub(crate) enum Patch {
     Keep,
     Clear,
     Set {
@@ -33,15 +34,25 @@ enum Patch {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, ephyra::Arbitrary)]
-enum Stop {
+pub(crate) enum Stop {
     EndTurn,
     Cancelled,
     MaxTurns,
     Error,
 }
 
+/// A tool call's status as the agent reports it.
 #[derive(Clone, Copy, Debug, PartialEq, ephyra::Arbitrary)]
-enum Severity {
+pub(crate) enum Status {
+    Pending,
+    InProgress,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, ephyra::Arbitrary)]
+pub(crate) enum Severity {
     Info,
     Warning,
     Error,
@@ -50,7 +61,7 @@ enum Severity {
 /// One thing the attachment receives, or the fold starting over. Ids are
 /// few, so that steps name the same item again.
 #[derive(Clone, Debug, PartialEq, ephyra::Arbitrary)]
-enum Step {
+pub(crate) enum Step {
     Chunk {
         said: Said,
         #[ephyra(gen = gens::int(0u8..=2))]
@@ -67,6 +78,7 @@ enum Step {
     Tool {
         #[ephyra(gen = gens::int(0u8..=2))]
         id: u8,
+        status: Option<Status>,
         output: Patch,
     },
     Compaction {
@@ -101,7 +113,7 @@ enum Step {
     Restart,
 }
 
-fn steps() -> impl Gen<Value = Vec<Step>> {
+pub(crate) fn steps() -> impl Gen<Value = Vec<Step>> {
     gens::vec(Step::arbitrary()).len(0..=24)
 }
 
@@ -127,7 +139,7 @@ fn occurrence(id: u8) -> String {
 
 impl Step {
     /// The step done to the fold.
-    fn apply(&self, model: &mut AgentModel) {
+    pub(crate) fn apply(&self, model: &mut AgentModel) {
         let event = match self {
             Self::Chunk { said, id, text } => {
                 let chunk = v2::ContentChunk::new(text.as_str().into(), format!("m-{id}"));
@@ -151,8 +163,17 @@ impl Step {
                     ),
                 })
             }
-            Self::Tool { id, output } => {
+            Self::Tool { id, status, output } => {
                 let mut call = v2::ToolCallUpdate::new(occurrence(*id));
+                if let Some(status) = status {
+                    call.status = MaybeUndefined::Value(match status {
+                        Status::Pending => v2::ToolCallStatus::Pending,
+                        Status::InProgress => v2::ToolCallStatus::InProgress,
+                        Status::Completed => v2::ToolCallStatus::Completed,
+                        Status::Failed => v2::ToolCallStatus::Failed,
+                        Status::Cancelled => v2::ToolCallStatus::Cancelled,
+                    });
+                }
                 call.raw_output = match output {
                     Patch::Keep => MaybeUndefined::Undefined,
                     Patch::Clear => MaybeUndefined::Null,
@@ -244,6 +265,7 @@ enum Line {
     },
     Tool {
         id: String,
+        status: ToolCallStatus,
         output: Option<serde_json::Value>,
     },
     Compaction {
@@ -276,6 +298,7 @@ impl Line {
             },
             AgentFrameItem::ToolCall(call) => Self::Tool {
                 id: call.occurrence_id.clone(),
+                status: call.status,
                 output: call.output.clone(),
             },
             AgentFrameItem::Compaction(compaction) => Self::Compaction {
@@ -379,15 +402,31 @@ impl Expected {
                     _ => unreachable!("a message or a thought"),
                 }
             }
-            Step::Tool { id, output } => {
+            Step::Tool { id, status, output } => {
                 let id = occurrence(*id);
+                // A tool call is pending until its status says otherwise.
                 let new = Line::Tool {
                     id: id.clone(),
+                    status: ToolCallStatus::Pending,
                     output: None,
                 };
-                let Line::Tool { output: had, .. } = self.item("tool", &id, new) else {
+                let Line::Tool {
+                    status: had_status,
+                    output: had,
+                    ..
+                } = self.item("tool", &id, new)
+                else {
                     unreachable!("a tool call");
                 };
+                if let Some(status) = status {
+                    *had_status = match status {
+                        Status::Pending => ToolCallStatus::Pending,
+                        Status::InProgress => ToolCallStatus::InProgress,
+                        Status::Completed => ToolCallStatus::Completed,
+                        Status::Failed => ToolCallStatus::Failed,
+                        Status::Cancelled => ToolCallStatus::Cancelled,
+                    };
+                }
                 match output {
                     Patch::Keep => {}
                     Patch::Clear => *had = None,
@@ -583,6 +622,40 @@ fn the_phase_is_the_last_reported_and_a_turns_end_is_kept_until_it_runs(
                 "{seen:?}, not {:?}",
                 (expected.phase, expected.reason)
             )),
+        }
+    })
+}
+
+/// What the session's line says it is doing: what its phase is, a
+/// running one with a tool call in progress read as running a tool; and,
+/// when idle, how its last turn ended, or, with no turn ended since it
+/// last ran, whether it has been given a message yet.
+#[ephyra::test(gen = steps(), tests = 5_000)]
+fn the_status_is_the_phase_with_a_running_tool_or_how_the_turn_ended(
+    steps: Vec<Step>,
+) -> Result<(), String> {
+    walk(&steps, |model, expected| {
+        let tool_running = (expected.lines.iter()).any(|line| {
+            matches!(line, Line::Tool { status, .. } if *status == ToolCallStatus::InProgress)
+        });
+        let spoken = (expected.lines.iter()).any(|line| matches!(line, Line::Message { .. }));
+        let status = expected.phase.map(|phase| match phase {
+            SessionPhase::Running if tool_running => SessionStatus::ToolRunning,
+            SessionPhase::Running => SessionStatus::Running,
+            SessionPhase::RequiresAction => SessionStatus::WaitingForApproval,
+            SessionPhase::Terminated => SessionStatus::Terminated,
+            SessionPhase::Idle => match expected.reason {
+                Some(TurnEndReason::Completed) => SessionStatus::Completed,
+                Some(TurnEndReason::Cancelled) => SessionStatus::Cancelled,
+                Some(TurnEndReason::Failed) => SessionStatus::Failed,
+                Some(TurnEndReason::HaltedByIterationCap) => SessionStatus::Paused,
+                None if spoken => SessionStatus::WaitingForInput,
+                None => SessionStatus::Starting,
+            },
+        });
+        match model.frame.status() == status {
+            true => Ok(()),
+            false => Err(format!("{:?}, not {status:?}", model.frame.status())),
         }
     })
 }
