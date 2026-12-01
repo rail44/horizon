@@ -159,7 +159,11 @@ pub fn open(showing: &Showing, at_effort: bool) {
                 nothing: Some("Nothing matches".into()),
                 // Escape steps back to the groups, and from there leaves.
                 escape: (
-                    "back".to_string(),
+                    match at {
+                        Stage::Providers => "close",
+                        _ => "back",
+                    }
+                    .to_string(),
                     Some(Callback::new(move |()| match at {
                         Stage::Providers => leaving.close(),
                         _ => set_stage.set(Stage::Providers),

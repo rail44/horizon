@@ -440,9 +440,14 @@ fn the_model_picker_is_over_the_workspace_and_sets_what_is_picked() {
         opened.shell.modal().is_some() && opened.text().contains("low")
     });
     opened.settle();
+    // The keys' hints say what Escape does at each step.
+    assert!(opened.text().ends_with("escback"), "{}", opened.text());
     opened.press(NamedKey::Escape, Code::Escape, false);
     opened.until("the groups", || {
         opened.text().contains("Beta") && !opened.text().contains("low")
+    });
+    opened.until("Escape said to close", || {
+        opened.text().ends_with("escclose")
     });
     opened.press(NamedKey::Escape, Code::Escape, false);
     opened.until("the picker left", || opened.shell.modal().is_none());
