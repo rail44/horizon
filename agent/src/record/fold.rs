@@ -1,0 +1,125 @@
+//! The one reading of a record (docs/agent-oikit-runtime-design.md,
+//! "読み方"): the branch from the leaf back to the root, folded into the
+//! conversation oi-kit's loop is given, the system prompt's sections, and
+//! the last usage. Every reader of a session's conversation goes through
+//! here.
+
+use std::collections::HashMap;
+
+use oi_kit_provider_types::conversation::Conversation;
+use oi_kit_provider_types::conversation::message::{Message, MessageContent};
+use oi_kit_provider_types::conversation::token_usage::ProviderUsage;
+
+use super::{Entry, Line, MessageEdit, Section};
+
+/// A session's branch, folded.
+#[derive(Clone, Debug)]
+pub(crate) struct Folded {
+    pub(crate) conversation: Conversation,
+    /// The system prompt's sections, in order.
+    pub(crate) sections: Vec<(String, String)>,
+    pub(crate) usage: Option<ProviderUsage>,
+}
+
+/// Folds the branch that ends at the last of `lines`.
+pub(crate) fn fold(lines: &[Line]) -> Folded {
+    let branch = branch(lines);
+    let mut messages: Vec<Message> = Vec::new();
+    let mut sections: Vec<(String, String)> = Vec::new();
+    let mut usage = None;
+    for line in &branch {
+        match &line.entry {
+            Entry::Message { message } => messages.push(message.clone()),
+            Entry::MessageEdit { target_id, edit } => {
+                if let Some(message) = (messages.iter_mut())
+                    .rev()
+                    .find(|message| message.id.as_deref() == Some(target_id.as_str()))
+                {
+                    apply(message, edit);
+                }
+            }
+            Entry::Replace { conversation } => messages = conversation.clone(),
+            Entry::Prompt { sections: patch } => apply_sections(&mut sections, patch),
+            Entry::Usage { usage: used } => usage = Some((**used).clone()),
+        }
+    }
+    Folded {
+        conversation: Conversation::new_unvalidated(messages),
+        sections,
+        usage,
+    }
+}
+
+/// The entries from the root to the last line, following `parentId`.
+fn branch(lines: &[Line]) -> Vec<&Line> {
+    let by_id: HashMap<&str, &Line> = lines.iter().map(|line| (line.id.as_str(), line)).collect();
+    let mut branch = Vec::new();
+    let mut next = lines.last();
+    while let Some(line) = next {
+        branch.push(line);
+        next = (line.parent_id.as_deref()).and_then(|parent| by_id.get(parent).copied());
+    }
+    branch.reverse();
+    branch
+}
+
+fn apply(message: &mut Message, edit: &MessageEdit) {
+    match edit {
+        MessageEdit::Visibility {
+            user_visible,
+            agent_visible,
+        } => {
+            message.metadata.user_visible = *user_visible;
+            message.metadata.agent_visible = *agent_visible;
+        }
+        MessageEdit::Note {
+            operation,
+            key,
+            value,
+        } => (message.metadata).set_operation_note(operation, key, value.clone()),
+        MessageEdit::ToolMeta {
+            tool_call_id,
+            patch,
+        } => {
+            for content in &mut message.content {
+                if let MessageContent::ToolRequest(request) = content
+                    && request.id == *tool_call_id
+                {
+                    merge(
+                        request
+                            .tool_meta
+                            .get_or_insert_with(|| serde_json::json!({})),
+                        patch,
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Merges `patch`'s keys into `target` when both are objects; otherwise
+/// `patch` replaces it.
+fn merge(target: &mut serde_json::Value, patch: &serde_json::Value) {
+    match (target.as_object_mut(), patch.as_object()) {
+        (Some(target), Some(patch)) => {
+            for (key, value) in patch {
+                target.insert(key.clone(), value.clone());
+            }
+        }
+        _ => *target = patch.clone(),
+    }
+}
+
+fn apply_sections(sections: &mut Vec<(String, String)>, patch: &[Section]) {
+    for section in patch {
+        let at = sections.iter().position(|(name, _)| *name == section.name);
+        match (&section.text, at) {
+            (Some(text), Some(at)) => sections[at].1 = text.clone(),
+            (Some(text), None) => sections.push((section.name.clone(), text.clone())),
+            (None, Some(at)) => {
+                sections.remove(at);
+            }
+            (None, None) => {}
+        }
+    }
+}

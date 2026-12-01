@@ -1,0 +1,303 @@
+//! The agent's binary over ACP, as a client starts it: a process on its own
+//! standard input and output, its sessions in a directory of the test's,
+//! its model an OpenAI-wire endpoint the test serves.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::path::Path;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+/// The agent's process and what it says.
+struct Agent {
+    child: Child,
+    input: Option<ChildStdin>,
+    said: mpsc::Receiver<Value>,
+    next_id: u64,
+}
+
+impl Agent {
+    fn start(dir: &Path, key: Option<&str>) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_horizon-agent"));
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .env("HORIZON_CONFIG", dir.join("config.toml"))
+            .env("HORIZON_AGENT_SESSIONS_DIR", dir.join("sessions"))
+            .env_remove("HORIZON_TEST_AGENT_KEY");
+        if let Some(key) = key {
+            command.env("HORIZON_TEST_AGENT_KEY", key);
+        }
+        let mut child = command.spawn().expect("start horizon-agent");
+        let output = child.stdout.take().unwrap();
+        let (said_tx, said) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(output).lines() {
+                let Ok(line) = line else { return };
+                if said_tx.send(serde_json::from_str(&line).unwrap()).is_err() {
+                    return;
+                }
+            }
+        });
+        Self {
+            input: child.stdin.take(),
+            child,
+            said,
+            next_id: 0,
+        }
+    }
+
+    fn send(&mut self, message: Value) {
+        let input = self.input.as_mut().unwrap();
+        writeln!(input, "{message}").unwrap();
+        input.flush().unwrap();
+    }
+
+    /// Asks `method`; the result, the messages before it kept in `heard`.
+    fn ask(&mut self, method: &str, params: Value, heard: &mut Vec<Value>) -> Value {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+        loop {
+            let message = self.next();
+            if message["id"] == json!(id) {
+                assert!(message.get("error").is_none(), "{method}: {message}");
+                return message["result"].clone();
+            }
+            heard.push(message);
+        }
+    }
+
+    fn next(&self) -> Value {
+        self.said
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the agent said nothing more")
+    }
+
+    /// The session updates until one `stop` accepts, that one included.
+    fn updates_until(&self, heard: &mut Vec<Value>, stop: impl Fn(&Value) -> bool) {
+        loop {
+            let message = self.next();
+            let done = stop(&message);
+            heard.push(message);
+            if done {
+                return;
+            }
+        }
+    }
+
+    /// Closes its input and waits for it to end.
+    fn end(mut self) -> std::process::ExitStatus {
+        drop(self.input.take());
+        self.child.wait().unwrap()
+    }
+}
+
+fn update(message: &Value) -> &Value {
+    &message["params"]["update"]
+}
+
+fn kind(message: &Value) -> &str {
+    update(message)["sessionUpdate"].as_str().unwrap_or("")
+}
+
+fn is_idle(message: &Value) -> bool {
+    kind(message) == "state_update" && update(message)["state"] == "idle"
+}
+
+/// Serves one chat completion on OpenAI's wire, streamed as `pieces`, to
+/// each request; the URL to reach it at.
+fn serve_completions(pieces: &'static [&'static str]) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let mut response = String::from(
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+            );
+            for piece in pieces {
+                let chunk = json!({
+                    "id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "m",
+                    "choices": [{ "index": 0, "delta": { "role": "assistant", "content": piece },
+                                  "finish_reason": null }],
+                });
+                response.push_str(&format!("data: {chunk}\n\n"));
+            }
+            let last = json!({
+                "id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "m",
+                "choices": [{ "index": 0, "delta": {}, "finish_reason": "stop" }],
+                "usage": { "prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7 },
+            });
+            response.push_str(&format!("data: {last}\n\ndata: [DONE]\n\n"));
+            stream.write_all(response.as_bytes()).unwrap();
+        }
+    });
+    format!("http://{address}/v1")
+}
+
+fn configure(dir: &Path, base_url: &str) {
+    std::fs::write(
+        dir.join("config.toml"),
+        format!(
+            "default_model = {{ provider = \"local\", model = \"m\" }}\n\n\
+             [[providers]]\nname = \"local\"\nvendor = \"openai\"\n\
+             api_key_env = \"HORIZON_TEST_AGENT_KEY\"\nbase_url = \"{base_url}\"\n"
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_session_is_started_prompted_listed_and_resumed_by_another_process() {
+    let dir = tempfile::tempdir().unwrap();
+    configure(dir.path(), &serve_completions(&["Hel", "lo"]));
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+
+    let initialized = agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    assert_eq!(initialized["protocolVersion"], json!(2));
+    assert!(
+        initialized["capabilities"]["session"].is_object(),
+        "{initialized}"
+    );
+
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": "/tmp", "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    uuid::Uuid::parse_str(&session).expect("a session id is a UUID");
+
+    let accepted = agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "hello" }] }),
+        &mut heard,
+    );
+    assert!(accepted["messageId"].is_string(), "{accepted}");
+    agent.updates_until(&mut heard, is_idle);
+
+    let kinds: Vec<&str> = heard.iter().map(kind).collect();
+    assert_eq!(kinds.first(), Some(&"user_message"), "{kinds:?}");
+    assert!(kinds.contains(&"agent_message_chunk"), "{kinds:?}");
+    let streamed: String = (heard.iter())
+        .filter(|message| kind(message) == "agent_message_chunk")
+        .map(|message| update(message)["content"]["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(streamed, "Hello");
+    let answer = (heard.iter())
+        .find(|message| kind(message) == "agent_message")
+        .expect("the whole answer");
+    assert_eq!(update(answer)["content"][0]["text"], json!("Hello"));
+    let last = heard.last().unwrap();
+    assert_eq!(update(last)["stopReason"], json!("end_turn"), "{last}");
+    // The pieces and the whole answer are one message.
+    let chunk = heard
+        .iter()
+        .find(|message| kind(message) == "agent_message_chunk")
+        .unwrap();
+    assert_eq!(update(chunk)["messageId"], update(answer)["messageId"]);
+
+    let listed = agent.ask("session/list", json!({}), &mut heard);
+    assert_eq!(listed["sessions"][0]["sessionId"], json!(session));
+    assert_eq!(listed["sessions"][0]["cwd"], json!("/tmp"));
+    agent.ask("session/close", json!({ "sessionId": session }), &mut heard);
+    assert!(agent.end().success());
+
+    // Another process resumes it from its record: the conversation is sent
+    // again before the answer.
+    let mut again = Agent::start(dir.path(), Some("key"));
+    let mut replayed = Vec::new();
+    again.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut replayed,
+    );
+    again.ask(
+        "session/resume",
+        json!({ "sessionId": session, "cwd": "/tmp", "mcpServers": [] }),
+        &mut replayed,
+    );
+    let texts: Vec<(&str, &str)> = (replayed.iter())
+        .filter(|message| matches!(kind(message), "user_message" | "agent_message"))
+        .map(|message| {
+            (
+                kind(message),
+                update(message)["content"][0]["text"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        texts,
+        [("user_message", "hello"), ("agent_message", "Hello")]
+    );
+    assert!(again.end().success());
+}
+
+#[test]
+fn a_turn_without_a_model_to_run_on_fails_and_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    configure(dir.path(), "http://127.0.0.1:9/v1");
+    let mut agent = Agent::start(dir.path(), None);
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": "/", "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "hello" }] }),
+        &mut heard,
+    );
+    agent.updates_until(&mut heard, is_idle);
+    let notice = heard
+        .iter()
+        .find(|message| kind(message) == "notice")
+        .expect("a notice");
+    let why = update(notice)["description"].as_str().unwrap();
+    assert!(why.contains("HORIZON_TEST_AGENT_KEY"), "{why}");
+    assert_eq!(update(heard.last().unwrap())["stopReason"], json!("error"));
+    // What was sent is kept, as the person sent it.
+    assert_eq!(kind(&heard[0]), "user_message");
+    assert!(agent.end().success());
+}
+
+#[test]
+fn a_method_this_agent_does_not_have_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    configure(dir.path(), "http://127.0.0.1:9/v1");
+    let mut agent = Agent::start(dir.path(), None);
+    agent.send(json!({ "jsonrpc": "2.0", "id": 1, "method": "session/teleport", "params": {} }));
+    let answer = agent.next();
+    assert_eq!(answer["error"]["code"], json!(-32601));
+    assert!(agent.end().success());
+}

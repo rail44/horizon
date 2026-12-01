@@ -1,0 +1,4 @@
+# The runtime's binary lands beside the shell's (`target/<profile>/`), where
+# the shell and the tests that start it look for it.
+[build]
+target-dir = "../target"
