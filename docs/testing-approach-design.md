@@ -876,6 +876,50 @@ scheduling race); it is left as it is.
 cargo-mutants over `session_loop.rs` (61 mutants, 3 unviable): 21 missed
 before, 13 after, none new.
 
+## 10. The terminal's glyphs (2026-12-02)
+
+`horizon-shell-runtime`'s `terminal_glyphs.rs` (named in §2.2) draws the
+box-drawing, block, sextant and Braille characters as shapes. Its facts
+were written as properties and exhaustive checks, in
+`src/terminal_glyphs/properties.rs`, over every drawn character and
+generated cells (anywhere, at fractional places, sized for their font as
+a terminal's cells are):
+
+- a character is drawn as geometry exactly where `is_geometric` says;
+- a fill is whole pixels inside its cell;
+- two line characters side by side or stacked, facing arms of one style,
+  both reach the edge where a plain line of that style does, and plain
+  lines meet there, in as many strokes as the style has;
+- the 60 sextants are every pattern of six sixths but none, all, the left
+  and the right half, once, in order (the numbering's two gaps had no
+  test);
+- a rounded corner leaves its cell where a light line across that edge
+  does, as wide.
+
+The last failed at once: at a fractional place a rounded corner stood a
+pixel off the line beside it (`╭─` stepped), as its centre was laid on
+the cell rounded first while a line's edges are rounded each on the
+cell as given, and the shell's cells are at fractional places (an inset
+and a column times a fractional width). A rounded corner now runs where
+the light lines across its cell are drawn, and as wide (owner decision
+2026-12-02). The shell always passes a scale of one, its lengths being
+device pixels already, so the scale argument and the device-pixel
+snapping only it used were removed with their tests (owner decision
+2026-12-02).
+
+The 25 examples were then read as §6's were: three deleted (the lines
+reaching the cells' edges, which the meeting property holds with its
+strokes counted; blank Braille, a subset of another; a cell's bounds
+rounded, which restated the rounding), two renamed after what they
+check, rect counts dropped where they are the representation, Braille's
+dot one placed against the others rather than at the code's constants,
+the crossed diagonals' second stroke compared with `╲`'s, and comments
+left from GPUI mended.
+
+cargo-mutants over the file, the glyph tests only (the crate's other
+tests make Unix sockets whose paths outgrow the limit under the copy's
+directory): 193 missed of 646 before, 29 after, none new.
+
 ## 5. Open
 
 cargo-mutants is run by hand, not in the gate (owner decision

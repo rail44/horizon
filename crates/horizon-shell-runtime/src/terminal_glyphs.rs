@@ -2,8 +2,9 @@
 //! (U+2580-259F), Legacy-Computing sextant (U+1FB00-1FB3B), and Braille
 //! (U+2800-28FF) characters: a terminal view draws any character in these
 //! ranges from the shapes this module gives ([`glyph_shapes`]) instead of
-//! shaping it as a font glyph. Both shells' terminal views do; the module
-//! names no UI framework, and its lengths are plain numbers of pixels. A font's em box cannot fill a terminal cell
+//! shaping it as a font glyph (the shell's terminal view, `src/terminal`);
+//! the module names no UI framework, and its lengths are plain numbers of
+//! pixels. A font's em box cannot fill a terminal cell
 //! whose height exceeds it (line_height 18px vs. a 13px font), which is
 //! exactly the seam reported in ASCII-art rectangles -- see
 //! `docs/research/gpui-terminal-presentation-2026-07-18.md`'s "Box-drawing /
@@ -16,8 +17,8 @@
 //! `block_element_geometry`, the sextant/Braille decoders, and the
 //! rounded-corner/diagonal path builders), which that project's own doc
 //! comments describe as having zero coupling to its grid/row-cache types.
-//! Horizon's own `TerminalGrid`-equivalent paint-batching machinery was not
-//! ported; only the geometry.
+//! termy's paint-batching machinery (its `TerminalGrid`) was not ported;
+//! only the geometry.
 //!
 //! ```text
 //! MIT License
@@ -44,17 +45,11 @@
 //! WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 //! ```
 //!
-//! One piece is *not* ported: the device-pixel stroke-center snapping used
-//! by rounded corners (`snap_center_to_device_pixel` below) is an
-//! independent reimplementation against the window's scale factor. termy's
-//! own `snapped_stroke_center` rounds in logical-pixel space only (correct
-//! at 1x, but not at fractional HiDPI scale factors); the
-//! 2026-07-18 survey attributes the scale-aware technique to paneflow
-//! (GPL, read-only reference) -- that source was not read, only its
-//! documented approach ("snap stroke centers to device pixels against
-//! `scale_factor()`") re-derived from first principles here.
+//! One piece is *not* ported: a rounded corner's line is placed where a
+//! light line across its cell is drawn, laid on the pixels as that line
+//! is, so the corner joins the lines beside it at any place of the cell.
 
-/// A length in logical pixels.
+/// A length in pixels (the shell gives them in device pixels).
 pub type Pixels = f32;
 
 fn px(pixels: f32) -> Pixels {
@@ -99,8 +94,8 @@ const QUAD_LOWER_LEFT: u8 = 0b0100;
 const QUAD_LOWER_RIGHT: u8 = 0b1000;
 
 // ---------------------------------------------------------------------
-// Pure geometry: char + cell metrics -> cell-relative rects/paths. No
-// `Window` dependency; unit-tested directly below.
+// Pure geometry: char + cell metrics -> cell-relative rects/paths,
+// unit-tested directly below.
 // ---------------------------------------------------------------------
 
 /// A single rectangle within a cell, expressed as fractions of the cell's
@@ -982,7 +977,7 @@ pub struct DiagonalPathSpec {
     pub stroke_width: Pixels,
 }
 
-/// Snaps a cell's bounds to whole logical pixels, discarding
+/// Snaps a cell's bounds to whole pixels, discarding
 /// zero-area results.
 fn snapped_cell_bounds(cell_bounds: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
     let origin_x: f32 = cell_bounds.origin.x;
@@ -1011,7 +1006,7 @@ fn snapped_cell_bounds(cell_bounds: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
 }
 
 /// Resolves a cell-relative [`CellRect`] against a cell's absolute bounds,
-/// snapping every edge to a whole logical pixel so adjacent fills butt up
+/// snapping every edge to a whole pixel so adjacent fills butt up
 /// against each other with no anti-aliased seam. Discards zero-area
 /// results.
 fn snapped_rect_bounds(cell_bounds: Bounds<Pixels>, rect: CellRect) -> Option<Bounds<Pixels>> {
@@ -1040,56 +1035,45 @@ fn snapped_rect_bounds(cell_bounds: Bounds<Pixels>, rect: CellRect) -> Option<Bo
     })
 }
 
-/// Snaps the center of a stroke to the nearest *device* pixel rather than
-/// the nearest logical pixel: multiplies into device-pixel space, rounds,
-/// then divides back. At an integer `scale_factor` this is equivalent to
-/// rounding in logical space, but at a fractional factor (e.g. 1.5x) plain
-/// logical-pixel rounding can still leave a 1-device-pixel-wide stroke
-/// straddling two device pixels, blurring it under anti-aliasing. See this
-/// module's doc comment: independently derived from the survey's
-/// description of the technique, not ported from any GPL source.
-fn snap_center_to_device_pixel(
-    origin: Pixels,
-    size: Pixels,
-    stroke_width: Pixels,
-    scale_factor: f32,
-) -> Pixels {
-    let origin_px: f32 = origin;
-    let size_px: f32 = size;
-    let stroke_px: f32 = stroke_width;
-    let center_px = origin_px + size_px / 2.0;
-
-    let snap_edge = |value: f32| (value * scale_factor).round() / scale_factor;
-    let min_px = snap_edge(center_px - stroke_px / 2.0);
-    let max_px = snap_edge(center_px + stroke_px / 2.0);
-    px((min_px + max_px) / 2.0)
-}
-
-/// Stroke width for box-drawing lines, rounded corners, and diagonals: a
-/// fixed fraction of the font size, matching `box_draw_geometry`'s own
-/// light-stroke width so a rounded corner or diagonal joins a straight box
-/// line of the same weight without a visible step.
+/// Stroke width for diagonals: a fixed fraction of the font size, matching
+/// `box_draw_geometry`'s own light-stroke width.
 fn stroke_width_for_font_size(font_size: Pixels) -> Pixels {
     px((font_size * 0.0675).ceil().max(1.0))
 }
 
+/// Where the light line `line` (`─` or `│`) is drawn in `cell_bounds`.
+fn light_line(
+    cell_bounds: Bounds<Pixels>,
+    line: char,
+    font_size: Pixels,
+) -> Option<Bounds<Pixels>> {
+    let geometry = box_draw_geometry_for_char(
+        line,
+        cell_bounds.size.width,
+        cell_bounds.size.height,
+        font_size,
+    )?;
+    snapped_rect_bounds(cell_bounds, *geometry.rects().first()?)
+}
+
+/// A rounded corner's path: its line runs where the light lines across its
+/// cell are drawn, and as wide, so it joins them.
 fn rounded_corner_path_spec(
     cell_bounds: Bounds<Pixels>,
     glyph: char,
-    stroke_width: Pixels,
-    scale_factor: f32,
+    font_size: Pixels,
 ) -> Option<RoundedCornerPathSpec> {
+    let across = light_line(cell_bounds, '\u{2500}', font_size)?;
+    let down = light_line(cell_bounds, '\u{2502}', font_size)?;
     let cell_bounds = snapped_cell_bounds(cell_bounds)?;
     let origin = cell_bounds.origin;
     let width = cell_bounds.size.width;
     let height = cell_bounds.size.height;
-    let width_px: f32 = width;
-    let height_px: f32 = height;
-    let stroke_px: f32 = stroke_width;
-    let radius = px(((width_px.min(height_px) - stroke_px).max(0.0)) / 2.0);
+    let stroke_width = across.size.height;
+    let radius = px(((width.min(height) - stroke_width).max(0.0)) / 2.0);
     let ctrl_offset = radius / 4.0;
-    let center_x = snap_center_to_device_pixel(origin.x, width, stroke_width, scale_factor);
-    let center_y = snap_center_to_device_pixel(origin.y, height, stroke_width, scale_factor);
+    let center_x = down.origin.x + down.size.width / 2.0;
+    let center_y = across.origin.y + across.size.height / 2.0;
     let left_center = point(origin.x, center_y);
     let right_center = point(origin.x + width, center_y);
     let top_center = point(center_x, origin.y);
@@ -1181,7 +1165,7 @@ fn diagonal_path_specs(
 /// One thing to draw for a glyph, in the glyph's color.
 #[derive(Clone, Copy, Debug)]
 pub enum GlyphShape {
-    /// A filled box, its edges on whole logical pixels, at `alpha` of the
+    /// A filled box, its edges on whole pixels, at `alpha` of the
     /// color (a shaded block is less than all of it).
     Fill { bounds: Bounds<Pixels>, alpha: f32 },
     /// A stroked line to a curve to a line: a rounded corner.
@@ -1225,12 +1209,10 @@ pub fn glyph_shapes(
     cell_bounds: Bounds<Pixels>,
     ch: char,
     font_size: Pixels,
-    scale_factor: f32,
     draw: &mut dyn FnMut(GlyphShape),
 ) -> bool {
     if rounded_corner_char(ch) {
-        let stroke_width = stroke_width_for_font_size(font_size);
-        if let Some(spec) = rounded_corner_path_spec(cell_bounds, ch, stroke_width, scale_factor) {
+        if let Some(spec) = rounded_corner_path_spec(cell_bounds, ch, font_size) {
             draw(GlyphShape::RoundedCorner(spec));
         }
         return true;
@@ -1260,6 +1242,9 @@ pub fn glyph_shapes(
         None => false,
     }
 }
+
+#[cfg(test)]
+mod properties;
 
 #[cfg(test)]
 mod tests {
@@ -1297,9 +1282,7 @@ mod tests {
     }
 
     #[test]
-    fn fast_path_excludes_non_covered_glyphs() {
-        assert!(block_element_geometry('\u{2579}').is_none());
-        assert!(block_element_geometry('A').is_none());
+    fn a_letter_and_a_space_are_not_geometric() {
         assert!(!is_geometric('A'));
         assert!(!is_geometric(' '));
     }
@@ -1368,11 +1351,10 @@ mod tests {
     }
 
     #[test]
-    fn box_draw_light_cross_geometry_is_a_t_junction_pair() {
+    fn a_light_cross_is_a_full_vertical_and_a_full_horizontal_line() {
         let geometry =
             box_draw_geometry_for_char('\u{253C}', 10.0, 20.0, 14.0).expect("expected geometry");
 
-        assert_eq!(geometry.rect_count, 2);
         let vertical = geometry.rects()[0];
         assert_f32_eq(vertical.left, 0.45);
         assert_f32_eq(vertical.top, 0.0);
@@ -1421,27 +1403,6 @@ mod tests {
     }
 
     #[test]
-    fn box_draw_lines_extend_to_cell_edges() {
-        let vertical =
-            box_draw_geometry_for_char('\u{2551}', 10.0, 20.0, 14.0).expect("expected geometry");
-        assert!(
-            vertical
-                .rects()
-                .iter()
-                .all(|rect| rect.top == 0.0 && rect.bottom == 1.0)
-        );
-
-        let horizontal =
-            box_draw_geometry_for_char('\u{2550}', 10.0, 20.0, 14.0).expect("expected geometry");
-        assert!(
-            horizontal
-                .rects()
-                .iter()
-                .all(|rect| rect.left == 0.0 && rect.right == 1.0)
-        );
-    }
-
-    #[test]
     fn rounded_top_left_corner_uses_ghostty_style_cubic_path() {
         let bounds = Bounds {
             origin: point(px(0.0), px(0.0)),
@@ -1450,8 +1411,8 @@ mod tests {
                 height: px(20.0),
             },
         };
-        let spec = rounded_corner_path_spec(bounds, '\u{256D}', px(1.0), 1.0)
-            .expect("expected path points");
+        let spec =
+            rounded_corner_path_spec(bounds, '\u{256D}', 14.0).expect("expected path points");
 
         assert_f32_eq(spec.start.x, 5.5);
         assert_f32_eq(spec.start.y, 20.0);
@@ -1476,8 +1437,8 @@ mod tests {
                 height: px(10.0),
             },
         };
-        let spec = rounded_corner_path_spec(bounds, '\u{256F}', px(1.0), 1.0)
-            .expect("expected path points");
+        let spec =
+            rounded_corner_path_spec(bounds, '\u{256F}', 14.0).expect("expected path points");
 
         assert_f32_eq(spec.start.x, 10.5);
         assert_f32_eq(spec.start.y, 0.0);
@@ -1485,33 +1446,6 @@ mod tests {
         assert_f32_eq(spec.curve_end.y, 5.5);
         assert_f32_eq(spec.end.x, 0.0);
         assert_f32_eq(spec.end.y, 5.5);
-    }
-
-    /// The device-pixel-snapping discipline this module reimplements
-    /// independently of termy/paneflow (see the module doc comment): each
-    /// stroke *edge* -- not the unsnapped center -- is rounded to the
-    /// nearest device pixel (`value * scale_factor` is an integer), then
-    /// the two snapped edges are averaged. Golden value derived by hand:
-    /// center_px = 0.3 + 11.0/2 = 5.8; edges 5.3/6.3 scale to 7.95/9.45
-    /// device pixels, round to 8/9, and scale back to 5.333.../6.0; their
-    /// average is 5.666667. At a fractional scale factor this average is
-    /// not itself required to land on a device pixel (the two edges'
-    /// device-pixel distance can be odd), which is exactly why a
-    /// center-only alignment check would be the wrong invariant to test.
-    #[test]
-    fn stroke_center_snap_rounds_each_edge_to_a_device_pixel_independently() {
-        let center = snap_center_to_device_pixel(px(0.3), px(11.0), px(1.0), 1.5);
-        assert_f32_eq(center, 5.666_667);
-    }
-
-    /// At an integer scale factor, device-pixel snapping degenerates to
-    /// plain logical-pixel rounding -- parity with termy's own
-    /// (non-scale-aware) `snapped_stroke_center` at 1x.
-    #[test]
-    fn stroke_center_snap_matches_logical_rounding_at_1x_scale() {
-        let center = snap_center_to_device_pixel(px(0.3), px(11.0), px(1.0), 1.0);
-        // center_px = 0.3 + 5.5 = 5.8; edges 5.3/6.3 round to 5.0/6.0.
-        assert_f32_eq(center, 5.5);
     }
 
     #[test]
@@ -1542,21 +1476,20 @@ mod tests {
                 height: px(20.0),
             },
         };
-        let (primary, secondary) =
+        let (_, secondary) =
             diagonal_path_specs(bounds, '\u{2573}', px(1.0)).expect("expected path points");
         let secondary = secondary.expect("expected second diagonal");
-
-        assert_f32_eq(primary.start.x, 10.25);
-        assert_f32_eq(primary.start.y, -0.5);
-        assert_f32_eq(secondary.start.x, -0.25);
-        assert_f32_eq(secondary.start.y, -0.5);
+        // The second is the other diagonal, `╲`'s.
+        let (falling, _) =
+            diagonal_path_specs(bounds, '\u{2572}', px(1.0)).expect("expected path points");
+        assert_f32_eq(secondary.start.x, falling.start.x);
+        assert_f32_eq(secondary.start.y, falling.start.y);
+        assert_f32_eq(secondary.end.x, falling.end.x);
+        assert_f32_eq(secondary.end.y, falling.end.y);
     }
 
     #[test]
-    fn sextant_char_to_packed_matches_terminal_qr_decoding() {
-        assert_eq!(sextant_char_to_packed('\u{1FB00}'), Some(0b01_1111));
-        assert_eq!(sextant_char_to_packed('\u{1FB3B}'), Some(0b10_0000));
-        assert_eq!(sextant_char_to_packed('\u{2588}'), None);
+    fn the_sextants_are_their_range_only() {
         assert_eq!(sextant_char_to_packed('\u{1FAFF}'), None);
         assert_eq!(sextant_char_to_packed('\u{1FB3C}'), None);
     }
@@ -1581,38 +1514,17 @@ mod tests {
     }
 
     #[test]
-    fn braille_geometry_single_dot_lands_top_left() {
-        let geometry = braille_geometry('\u{2801}').expect("expected braille geometry");
-        assert_eq!(geometry.rect_count, 1);
-        let rect = geometry.rects()[0];
-        assert_f32_eq(rect.left, 0.22);
-        assert_f32_eq(rect.top, 0.08);
-    }
-
-    #[test]
-    fn blank_braille_does_not_emit_geometry() {
-        assert!(braille_geometry('\u{2800}').is_none());
-    }
-
-    #[test]
-    fn quad_bounds_are_pixel_snapped() {
-        let bounds = Bounds {
-            origin: point(px(3.4), px(7.6)),
-            size: Size {
-                width: px(9.2),
-                height: px(10.3),
-            },
+    fn braille_dot_one_is_left_of_dot_four_and_above_dot_two() {
+        let dot = |ch: char| {
+            let geometry = braille_geometry(ch).expect("expected braille geometry");
+            assert_eq!(geometry.rect_count, 1);
+            geometry.rects()[0]
         };
-
-        let snapped = snapped_cell_bounds(bounds).expect("expected bounds");
-        let x: f32 = snapped.origin.x;
-        let y: f32 = snapped.origin.y;
-        let width: f32 = snapped.size.width;
-        let height: f32 = snapped.size.height;
-        assert_eq!(x.fract(), 0.0);
-        assert_eq!(y.fract(), 0.0);
-        assert_eq!(width.fract(), 0.0);
-        assert_eq!(height.fract(), 0.0);
+        let (one, two, four) = (dot('\u{2801}'), dot('\u{2802}'), dot('\u{2808}'));
+        assert!(one.right <= four.left, "{one:?} {four:?}");
+        assert_f32_eq(one.top, four.top);
+        assert!(one.bottom <= two.top, "{one:?} {two:?}");
+        assert_f32_eq(one.left, two.left);
     }
 
     #[test]

@@ -26,6 +26,7 @@ uuid = { version = "1.18", features = ["v4", "v5", "serde"] }
 
 [dev-dependencies]
 anyhow = "1.0"
+ephyra = "0.0.1"
 # The tests run the clients on a multi-thread runtime.
 tokio = { version = "1.52", features = ["rt-multi-thread"] }
 

@@ -1103,58 +1103,52 @@ fn shapes(
             |point: drawn_glyphs::Point<f32>| (point.x as f64 - inset.0, point.y as f64 - inset.1);
         // (The lengths are device pixels already: the edges are snapped
         // to them.)
-        drawn_glyphs::glyph_shapes(
-            bounds,
-            *character,
-            font_size,
-            1.,
-            &mut |shape| match shape {
-                GlyphShape::Fill { bounds, alpha } => {
-                    let (left, top) = at(bounds.origin);
-                    let rect = Rect::new(
-                        left,
-                        top,
-                        left + bounds.size.width as f64,
-                        top + bounds.size.height as f64,
-                    );
-                    let alpha = (alpha.clamp(0., 1.) * 255.).round() as u8;
-                    scene.fill(
-                        Fill::NonZero,
-                        Affine::IDENTITY,
-                        Color::from_rgba8(*r, *g, *b, alpha),
-                        None,
-                        &rect,
-                        AntiAliasing::Enabled,
-                    );
-                }
-                GlyphShape::RoundedCorner(spec) => {
-                    let mut path = kurbo::BezPath::new();
-                    path.move_to(at(spec.start));
-                    path.line_to(at(spec.curve_start));
-                    path.curve_to(at(spec.control_a), at(spec.control_b), at(spec.curve_end));
-                    path.line_to(at(spec.end));
-                    scene.stroke(
-                        &Stroke::new(spec.stroke_width as f64),
-                        Affine::IDENTITY,
-                        Color::from_rgb8(*r, *g, *b),
-                        None,
-                        &path,
-                        AntiAliasing::Enabled,
-                    );
-                }
-                GlyphShape::Diagonal(spec) => {
-                    let path = kurbo::Line::new(at(spec.start), at(spec.end));
-                    scene.stroke(
-                        &Stroke::new(spec.stroke_width as f64),
-                        Affine::IDENTITY,
-                        Color::from_rgb8(*r, *g, *b),
-                        None,
-                        &path,
-                        AntiAliasing::Enabled,
-                    );
-                }
-            },
-        );
+        drawn_glyphs::glyph_shapes(bounds, *character, font_size, &mut |shape| match shape {
+            GlyphShape::Fill { bounds, alpha } => {
+                let (left, top) = at(bounds.origin);
+                let rect = Rect::new(
+                    left,
+                    top,
+                    left + bounds.size.width as f64,
+                    top + bounds.size.height as f64,
+                );
+                let alpha = (alpha.clamp(0., 1.) * 255.).round() as u8;
+                scene.fill(
+                    Fill::NonZero,
+                    Affine::IDENTITY,
+                    Color::from_rgba8(*r, *g, *b, alpha),
+                    None,
+                    &rect,
+                    AntiAliasing::Enabled,
+                );
+            }
+            GlyphShape::RoundedCorner(spec) => {
+                let mut path = kurbo::BezPath::new();
+                path.move_to(at(spec.start));
+                path.line_to(at(spec.curve_start));
+                path.curve_to(at(spec.control_a), at(spec.control_b), at(spec.curve_end));
+                path.line_to(at(spec.end));
+                scene.stroke(
+                    &Stroke::new(spec.stroke_width as f64),
+                    Affine::IDENTITY,
+                    Color::from_rgb8(*r, *g, *b),
+                    None,
+                    &path,
+                    AntiAliasing::Enabled,
+                );
+            }
+            GlyphShape::Diagonal(spec) => {
+                let path = kurbo::Line::new(at(spec.start), at(spec.end));
+                scene.stroke(
+                    &Stroke::new(spec.stroke_width as f64),
+                    Affine::IDENTITY,
+                    Color::from_rgb8(*r, *g, *b),
+                    None,
+                    &path,
+                    AntiAliasing::Enabled,
+                );
+            }
+        });
     }
 }
 
