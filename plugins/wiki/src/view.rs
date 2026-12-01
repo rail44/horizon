@@ -499,20 +499,13 @@ fn build(given: Wiki) -> El {
                 relayout();
             }
         }
-        if let Some(index) = laid.reveal.take() {
-            let block = laid.blocks.borrow().get(&index).copied();
-            if let (Some(block), Some(view)) = (
-                block.and_then(|block| page.bounds(block)),
-                page.bounds(scroll),
-            ) {
-                let above = block.y - view.y;
-                let below = (block.y + block.height) - (view.y + view.height);
-                if above < 0. {
-                    scroll.scroll_by(0., above);
-                } else if below > 0. {
-                    scroll.scroll_by(0., below);
-                }
-            }
+        // (The block as this layout has it: one being opened is built
+        // again for its marks.)
+        if let Some(index) = laid.reveal.take()
+            && let Some(block) = laid.blocks.borrow().get(&index)
+        {
+            block.scroll_into_view();
+            relayout();
         }
     });
     // The pieces and elements of blocks that are gone are let go of.

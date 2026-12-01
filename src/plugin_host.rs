@@ -627,6 +627,11 @@ impl Host for State {
         Ok(())
     }
 
+    fn scroll_into_view(&mut self, node: u64) -> wasmtime::Result<()> {
+        El(self.own(node)?).scroll_into_view();
+        Ok(())
+    }
+
     fn set_value(&mut self, node: u64, text: String) -> wasmtime::Result<()> {
         El(self.own(node)?).set_value(&text);
         Ok(())

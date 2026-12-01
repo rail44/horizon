@@ -259,6 +259,14 @@ impl El {
         self
     }
 
+    /// Scrolls what the element is inside, as little as it takes, for it
+    /// to be in view (`scrollIntoView`, nearest), once the document is next
+    /// laid out.
+    pub fn scroll_into_view(self) -> Self {
+        host::scroll_into_view(id(self));
+        self
+    }
+
     /// Replaces what a text field holds.
     pub fn set_value(self, text: &str) -> Self {
         host::set_value(id(self), text);

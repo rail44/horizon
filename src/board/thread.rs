@@ -177,9 +177,6 @@ pub struct BoardThread {
     set_typed: Setter<String>,
     status_typed: Accessor<String>,
     set_status_typed: Setter<String>,
-    /// The post to bring into view: the view does, and takes it.
-    reveal: Accessor<Option<usize>>,
-    set_reveal: Setter<Option<usize>>,
     /// Whether the keys are in the reply's field: the view puts them
     /// there or back in the thread as this changes, and tells it where
     /// they went.
@@ -300,7 +297,6 @@ impl BoardThread {
                 let next = step_post(self.posts(), cursor, forward);
                 if next != cursor {
                     self.set_cursor.set(next);
-                    self.set_reveal.set(next);
                 }
             }
             ThreadCommand::ToggleCurrentPost => {
@@ -588,7 +584,8 @@ fn post(
         },
     );
     let index = move || post.with(|post| post.index);
-    el("div")
+    let kept = current.clone();
+    let element = el("div")
         .class((styles::POST, voice))
         .class(move || current.is(&Some(index())).then_some(styles::CURRENT))
         .child(el("div").class(styles::BAR))
@@ -609,7 +606,14 @@ fn post(
                         stop_propagation();
                     })
             },
-        )
+        );
+    // The post the cursor is on is kept in view.
+    effect(move |_| {
+        if kept.is(&Some(index())) {
+            element.scroll_into_view();
+        }
+    });
+    element
 }
 
 impl BoardThread {
@@ -631,7 +635,6 @@ impl BoardThread {
         let (notice, set_notice) = signal(None);
         let (typed, set_typed) = signal(String::new());
         let (status_typed, set_status_typed) = signal(String::new());
-        let (reveal, set_reveal) = signal(None);
         let (composing, set_composing) = signal(false);
         let thread = BoardThread {
             task,
@@ -651,8 +654,6 @@ impl BoardThread {
             set_typed,
             status_typed,
             set_status_typed,
-            reveal,
-            set_reveal,
             composing,
             set_composing,
             held: Stored::new(Rc::new(Held {
@@ -956,23 +957,6 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
             ids.filter_map(|comment| Some((comment.id.clone(), *known.get(&comment.id)?)))
                 .collect()
         });
-        let reveal = state.reveal.get_untracked();
-        if reveal.is_some() {
-            // (Taken: what the view writes of the thread, until a post can
-            // be brought into view as it is chosen.)
-            state.set_reveal.set(None);
-        }
-        if let Some(index) = reveal
-            && let Some(bounds) = posts.get(index).and_then(|(_, post)| page.bounds(*post))
-        {
-            let above = bounds.y - view.y;
-            let below = (bounds.y + bounds.height) - (view.y + view.height);
-            if above < 0. {
-                column.scroll_by(0., above);
-            } else if below > 0. {
-                column.scroll_by(0., below);
-            }
-        }
         let read = state.item.with_untracked(|item| {
             let item = item.as_ref()?;
             Some(

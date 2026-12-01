@@ -16,7 +16,6 @@
 //! two are the same list ([`list`]) told what differs ([`Shown`]).
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -299,11 +298,12 @@ fn tone(session: &Session) -> Class {
 /// what the session comes to be. A click goes to the session; its menu, on its `⋯`
 /// or a right-click, does the rest to it. `within` is the list's scrolled
 /// element, which the menu stays inside.
-fn row(state: State, this: Accessor<Row>, rows: &Rows, run: Run, within: El) -> El {
+fn row(state: State, this: Accessor<Row>, run: Run, within: El) -> El {
     let id = this.with_untracked(|row| row.session.id.clone());
     let said = move |say: fn(&Session) -> String| move || this.with(|row| say(&row.session));
     let chosen = id.clone();
     let is_chosen = move || state.chosen.get().as_deref() == Some(chosen.as_str());
+    let kept = is_chosen.clone();
     let detail = move || this.with(|row| row.session.activity.as_ref()?.detail.clone());
     let picked = id.clone();
     // The menu opens on the chosen session.
@@ -426,13 +426,14 @@ fn row(state: State, this: Accessor<Row>, rows: &Rows, run: Run, within: El) -> 
             opening(true);
             prevent_default();
         });
-    rows.borrow_mut().insert(id, element);
+    // The chosen row is kept in view.
+    effect(move |_| {
+        if kept() {
+            element.scroll_into_view();
+        }
+    });
     element
 }
-
-/// The rows' elements, by their sessions: what a chosen row is brought
-/// into view by.
-type Rows = Rc<RefCell<HashMap<String, El>>>;
 
 /// The session the workspace's cursor is on, or else the one the focus is
 /// on: what the list's cursor follows. None where the cursor is on no
@@ -600,12 +601,10 @@ fn list(shown: Shown) -> El {
         Act::Search => state.set_searching.set(true),
     });
 
-    let elements: Rows = Rows::default();
-    let made = elements.clone();
     let by_rows = run.clone();
     let scrolled = el("div").class(styles::ROWS);
     let list = scrolled.children(groups.el_each(move |group: Accessor<Group>| {
-        let (made, run) = (made.clone(), by_rows.clone());
+        let run = by_rows.clone();
         el("div")
             .child(
                 el("div")
@@ -617,7 +616,7 @@ fn list(shown: Shown) -> El {
             )
             .children(
                 Accessor::from(move || group.with(|group| group.rows.clone()))
-                    .el_each(move |row| self::row(state, row, &made, run.clone(), scrolled)),
+                    .el_each(move |row| self::row(state, row, run.clone(), scrolled)),
             )
     }));
     let list = list.when(
@@ -631,27 +630,6 @@ fn list(shown: Shown) -> El {
                 })
         },
     );
-    // The chosen row is kept in view.
-    let brought = RefCell::new(None::<String>);
-    let held = elements.clone();
-    each_layout(move |page| {
-        let chosen = state.chosen.get_untracked();
-        if *brought.borrow() == chosen {
-            return;
-        }
-        *brought.borrow_mut() = chosen.clone();
-        let row = chosen.and_then(|chosen| held.borrow().get(&chosen).copied());
-        if let (Some(row), Some(view)) = (row.and_then(|row| page.bounds(row)), page.bounds(list)) {
-            let above = row.y - view.y;
-            let below = (row.y + row.height) - (view.y + view.height);
-            if above < 0. {
-                list.scroll_by(0., above);
-            } else if below > 0. {
-                list.scroll_by(0., below);
-            }
-        }
-    });
-
     let root = el("div").class(styles::SESSIONS).attr("tabindex", "0");
     // Where the chosen session is, the workspace shows as workspace mode
     // does, while the focus is in the list.

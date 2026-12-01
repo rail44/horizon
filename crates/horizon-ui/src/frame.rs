@@ -136,6 +136,11 @@ pub(crate) fn flush_pending_events(shared: &Rc<Shared>) {
 
 /// The work that follows a layout, and the changes it asked for.
 fn after_layout(shared: &Shared, document: &mut BaseDocument) {
+    // (Before the work that follows: a list that builds what is in view
+    // reads where it is scrolled to.)
+    for element in shared.revealing.take() {
+        reveal(document, element);
+    }
     // Taken out while it runs: work may register more, or retire some.
     let mut work = std::mem::take(&mut *shared.laid_out.borrow_mut());
     work.retain(|(id, _)| !shared.retired.borrow_mut().remove(id));
@@ -149,6 +154,48 @@ fn after_layout(shared: &Shared, document: &mut BaseDocument) {
     let later = std::mem::take(&mut *shared.later.borrow_mut());
     for change in later {
         change(document);
+    }
+}
+
+/// Scrolls each scrolling element `element` is inside, innermost first, as
+/// little as it takes for `element` to be in its view.
+fn reveal(document: &mut BaseDocument, element: NodeId) {
+    let mut at = document.get_node(element).and_then(|node| node.parent);
+    while let Some(id) = at {
+        let Some(node) = document.get_node(id) else {
+            return;
+        };
+        at = node.parent;
+        if !node.is_scroll_container() {
+            continue;
+        }
+        // (Blitz takes a box's own scroll off where it puts the box, as it
+        // does that of the boxes around: put back, it is where the view is.)
+        let scrolled = node.scroll_offset();
+        let (Some(target), Some(mut view)) = (
+            document.get_client_bounding_rect(element),
+            document.get_client_bounding_rect(id),
+        ) else {
+            return;
+        };
+        view.x += scrolled.x;
+        view.y += scrolled.y;
+        // The distance along one axis that brings the target in: none
+        // where it is in, or as big as the view and over it.
+        let by = |start: f64, size: f64, view_start: f64, view_size: f64| {
+            let before = start - view_start;
+            let after = (start + size) - (view_start + view_size);
+            match (before < 0., after > 0.) {
+                (true, false) => before,
+                (false, true) => after.min(before),
+                _ => 0.,
+            }
+        };
+        let x = by(target.x, target.width, view.x, view.width);
+        let y = by(target.y, target.height, view.y, view.height);
+        if x != 0. || y != 0. {
+            document.scroll_by(id, x, y, blitz_dom::ScrollBehavior::Instant);
+        }
     }
 }
 

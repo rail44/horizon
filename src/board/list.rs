@@ -138,10 +138,6 @@ pub struct BoardList {
     pub activity: Activity,
     typed: Accessor<String>,
     set_typed: Setter<String>,
-    /// The task whose row is to be brought into view: the view does, and
-    /// takes it.
-    reveal: Accessor<Option<u64>>,
-    set_reveal: Setter<Option<u64>>,
     held: Stored<Rc<Held>>,
 }
 
@@ -239,7 +235,6 @@ impl BoardList {
         let next = step_selection(&visible, selected, forward);
         if next != selected {
             self.set_chosen.set(next);
-            self.set_reveal.set(next);
         }
     }
 
@@ -267,7 +262,6 @@ impl BoardList {
                     });
                 } else if let Some(parent) = row.item.parent {
                     self.set_chosen.set(Some(parent));
-                    self.set_reveal.set(Some(parent));
                 }
             }
             ListCommand::ToggleExpansion(id) => {
@@ -370,7 +364,7 @@ fn row(
     marks: &Marks,
     row: Accessor<Row>,
 ) -> El {
-    let (marked, above, below) = (marks.clone(), marks.clone(), marks.clone());
+    let (marked, above, below, kept) = (marks.clone(), marks.clone(), marks.clone(), marks.clone());
     let id = row.with_untracked(|row| row.item.id);
     let has_children = move || row.with(|row| row.has_children);
     let disclosure = el("div")
@@ -441,7 +435,7 @@ fn row(
             chrome::row_meta(age.as_deref(), item.comments.len())
         })
     };
-    el("div")
+    let element = el("div")
         .class(LIST_ROW)
         .class(styles::ROW)
         .class(move || {
@@ -481,7 +475,14 @@ fn row(
         .when(
             move || below.indicator.is(&Some((id, DropHalf::Below))),
             || el("div").class((styles::LINE, styles::BELOW)),
-        )
+        );
+    // The selected row is kept in view.
+    effect(move |_| {
+        if kept.selected.is(&Some(id)) {
+            element.scroll_into_view();
+        }
+    });
+    element
 }
 
 impl BoardList {
@@ -514,7 +515,6 @@ impl BoardList {
         });
         let (notice, set_notice) = signal(None);
         let (typed, set_typed) = signal(String::new());
-        let (reveal, set_reveal) = signal(None);
         let list = BoardList {
             items,
             set_items,
@@ -531,8 +531,6 @@ impl BoardList {
             activity: sessions.activity,
             typed,
             set_typed,
-            reveal,
-            set_reveal,
             held: Stored::new(Rc::new(Held {
                 source: source.clone(),
                 background: background.clone(),
@@ -644,30 +642,10 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
         )
         .children(rows_of(true).el_each(task_row(known_in_band, marks)));
 
-    // The selection is kept in view: a step from the keyboard scrolls the
-    // rows as far as its row needs.
-    let revealing = elements.clone();
-    each_layout(move |page| {
+    // What the background finished is taken in.
+    each_layout(move |_| {
         if state.take_in() {
             relayout();
-        }
-        let Some(id) = state.reveal.get_untracked() else {
-            return;
-        };
-        // (Taken: what the view writes of the list, until a row can be
-        // brought into view as it is chosen.)
-        state.set_reveal.set(None);
-        let row = revealing.borrow().get(&id).copied();
-        let (Some(row), Some(view)) = (row.and_then(|row| page.bounds(row)), page.bounds(scroll))
-        else {
-            return;
-        };
-        let above = row.y - view.y;
-        let below = (row.y + row.height) - (view.y + view.height);
-        if above < 0. {
-            scroll.scroll_by(0., above);
-        } else if below > 0. {
-            scroll.scroll_by(0., below);
         }
     });
 

@@ -219,6 +219,16 @@ impl El {
         self
     }
 
+    /// Scrolls what the element is inside, as little as it takes, for it
+    /// to be in view (`scrollIntoView`, nearest): once the document is next
+    /// laid out, when where the element is is known.
+    pub fn scroll_into_view(self) -> Self {
+        let shared = shared();
+        shared.revealing.borrow_mut().push(self.0);
+        shared.written.set(true);
+        self
+    }
+
     /// Replaces what a text field holds.
     pub fn set_value(self, text: &str) -> Self {
         let text = text.to_string();

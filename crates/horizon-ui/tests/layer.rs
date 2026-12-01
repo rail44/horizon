@@ -455,3 +455,42 @@ fn only_the_rows_a_mark_leaves_and_reaches_are_told_of_it() {
         .collect();
     assert_eq!(ran, [1, 0, 0, 1, 0]);
 }
+
+#[test]
+fn an_element_scrolled_into_view_is_in_its_scrolling_box_and_no_further() {
+    const CSS: &str = "
+        .list { height: 100px; overflow-y: scroll; }
+        .row { height: 20px; }
+    ";
+    let mut found = None;
+    let app = App::new(400, 300, "Test", CSS, || {
+        let rows: Vec<El> = (0..50).map(|_| el("div").class("row")).collect();
+        found = Some((rows[30], rows[2]));
+        el("div").class("list").children(rows)
+    });
+    let (far, near) = found.unwrap();
+    app.resolve();
+    let scrolled = |app: &App| {
+        let document = app.document();
+        let document = document.borrow();
+        let list = document.get_node(far.0).unwrap().parent.unwrap();
+        document.get_node(list).unwrap().scroll_offset().y
+    };
+    assert_eq!(scrolled(&app), 0.);
+
+    // The row's bottom at the box's bottom: rows 26 to 30 in view.
+    far.scroll_into_view();
+    app.resolve();
+    assert_eq!(scrolled(&app), 31. * 20. - 100.);
+
+    // A row above: its top at the box's top.
+    near.scroll_into_view();
+    app.resolve();
+    assert_eq!(scrolled(&app), 2. * 20.);
+
+    // One in view already: nothing moves.
+    let in_view = near;
+    in_view.scroll_into_view();
+    app.resolve();
+    assert_eq!(scrolled(&app), 2. * 20.);
+}

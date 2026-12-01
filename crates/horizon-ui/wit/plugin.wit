@@ -31,6 +31,9 @@ interface document {
     scroll-to: func(node: u64, x: f64, y: f64);
     scroll-by: func(node: u64, x: f64, y: f64);
     set-value: func(node: u64, text: string);
+    /// Scrolls what a node is inside, as little as it takes, for the node
+    /// to be in view once the document is next laid out.
+    scroll-into-view: func(node: u64);
     /// Gives a node the keys at the next layout: itself, or the first
     /// thing inside it that takes them.
     focus: func(node: u64, within: bool);

@@ -55,6 +55,8 @@ pub(crate) struct Shared {
     /// What is to have the keyboard focus once the document is next laid
     /// out ([`Focus`]).
     pub(crate) focus: Cell<Option<Focus>>,
+    /// The elements to bring into view once the document is laid out.
+    pub(crate) revealing: RefCell<Vec<NodeId>>,
     /// Whether a handler of the input event being dispatched asked the
     /// document not to do what it would have done with it.
     pub(crate) prevented: Cell<bool>,
@@ -114,6 +116,7 @@ impl Shared {
             later: RefCell::default(),
             dispatched: RefCell::default(),
             focus: Cell::new(None),
+            revealing: RefCell::default(),
             prevented: Cell::new(false),
             relayout: Cell::new(false),
             text_targets: RefCell::default(),
