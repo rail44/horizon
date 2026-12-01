@@ -95,6 +95,14 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 - ACP の外側のクレートは残す: `horizon-session-model`(ACP の更新を畳むクライアント側)、`horizon-scripted-agent`(ビューのテストの ACP エージェント)、`horizon-agent-probe`(バイナリを子として動かして見る道具)、`horizon-daemon-testkit`(バイナリを子として動かすテストの支え)。
 - バイナリの名前が変わるので、`[agent] command` の既定(`src/agent_program.rs` が実行ファイルの隣に探すもの)、probe と testkit が起動するもの、`.config/nextest.toml` の `sandboxed` profile、`AGENTS.md` の説明が追って変わる。
 
+### ワークスペースと ACP の版
+
+`oi-kit-agent` 0.1.0-alpha.16 は `goose-acp-types` を通して `agent-client-protocol-schema` を `=1.9.1` に固定し、`plugins/agent` は同じクレートを `=1.22.0` に固定しているので、二つは一つの lockfile に入らない。ランタイムは Horizon のワークスペースの外に、自分のワークスペース(`agent/`、自分の `Cargo.lock`)として置く。ビルドの出力はルートの `target/` に置くので、バイナリは `target/<profile>/horizon-agent` にできる。
+
+ランタイムの ACP は goose と同じ `agent-client-protocol` 2.2.0・schema 1.9.1 で話す。1.9.1 の v2 には `session/new`・`session/prompt`・cancel・`session/close`・`session/list`・`session/resume`(`replayFrom` を含む)と、最初の形が送る更新(`agent_message_chunk`・`agent_message`・状態)がある。`session/new` の `systemPrompt` と初期の config option、session の cursor と options は 1.9.1 に無い。`plugins/agent`(1.22.0)と通じないところが出たら、ACP のメッセージをランタイムが自分の serde の型で書く形に替える。
+
+`cargo build --workspace` はランタイムを作らないので、ビルドの手順とゲート(`scripts/gate.sh`)は、ランタイムのワークスペースの build・clippy・テストを別に持つ。
+
 ### 置き換えに伴って変わるもの
 
 - 本物のランタイムの上で動くテスト(`tests/extension.rs`、`crates/horizon-agent-acp/tests/e2e.rs`)は、新しいランタイムの上で書き直す。
