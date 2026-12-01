@@ -56,8 +56,10 @@ core's own entry types, extensions' records as typed variants the runtime
 lists). The new runtime replaces the current one rather than growing out of
 it, discarding the current records, and `horizon-agent`, `horizon-agent-host`
 and `horizon-agent-acp` become one crate and one binary, `horizon-agent`.
-Open: where each Horizon-specific piece goes, and which mechanisms become
-switchable. See
+It starts as the least that runs under the agent view over ACP (one model,
+no tools), and the current features are then carried over one at a time onto
+its operations, tools, approval and record types. Open: which mechanisms
+become switchable. See
 [the oi-kit runtime design](agent-oikit-runtime-design.md).
 
 Subagents are one delegation tool with a read and a write mode: `task`

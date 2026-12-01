@@ -101,11 +101,42 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 - DuckDB を使わなくなる。`AGENTS.md` の DuckDB の導入(`scripts/install-duckdb-prefix.sh`、rpath)は要らなくなり、DuckDB の上の recall は載せるまで無い。
 - `[[providers]]` は rig の vendor の名前で書いているので、`oi-kit-providers` の書き方に変わる(`horizon-config`、`config.example.toml`)。
 
+### 最初の形
+
+最初のランタイムは、ACP ビュー(`plugins/agent`)の上でエージェントが動く最小の形とする。
+
+- **ACP**: `initialize`、`session/new`、`session/prompt`、cancel、`session/close`、`session/list`、`session/resume`。応答は `agent_message_chunk` で流し、`agent_message` と状態の更新で終える。`list`・`resume` は、Horizon が再起動のときにペインを戻すのに使う。
+- **ループ**: `StateMachine` に inference だけを置く。ツールは無い。
+- **プロバイダ**: `oi-kit-providers` で、`config.toml` の既定のモデル一つ。モデルと effort の config option はまだ出さない。
+- **記録**: 上の「記録」の形で、使う種類は `message`・`usage`・`prompt`。
+- 承認、Fence、MCP、config option、fork と cursor は入れない。
+
+今のランタイムを消すと、本物のランタイムの上で動くテスト(上の「置き換えに伴って変わるもの」)が通らなくなるので、最初の形を入れるときに新しいランタイムの上で書き直す。
+
+### 移植
+
+最初の形の後は、今のコードを参考にしながら、機能ごとにこの設計の口(operation・ツール・承認・記録の型)に合わせて載せる。順番は前もって決めず、要るものから選ぶ。載せる口の目安は次のとおり(goose の欄は、同じ役割のものが goose の commit 8c075f5 にあるか)。
+
+| 今の機能 | 載せる口の目安 | goose にあるもの |
+|---|---|---|
+| Fence の `bash` | ランタイムの bash ツール(`ToolProvider`)が Fence の中で動かす。`[grants]` とネットワークのドメインの許可もツールの側 | なし |
+| 封じ込めの tier による承認 | `ToolApproval::check` が、一つの応答の tool call をまとめてセッションの状態から判定する | 承認のモード(Approve・SmartApprove) |
+| judge | 同じ `check` の中で判定モデルを待つ。判定は記録の型(`Ext`)に残す | `permission/permission_judge.rs`(読み取りだけの呼び出しを LLM で見分ける) |
+| 継続の判断(decision model) | inference の後、ターンが終わったときに継続のメッセージを足す operation。判定は記録の型に残す | `StopHookOperation` |
+| clearing | 古いツールの結果の表示を切り替える operation(`message_edit` に残る) | `ToolPairCompactionOperation`、oi-kit の `CompactionOperation` |
+| 先頭部分の固定とキャッシュ | `InferenceRequestPreparer` と記録の `prompt`。`cache_control` は oi-kit の anthropic の形にある | — |
+| `worktree_enter` | セッションの作業場所を変えるツール。変わった節は `prompt` の差分で伝わる | — |
+| ACP の fork と cursor | ランタイムの ACP の部分。cursor は記録の行の `id`、fork は枝を新しいファイルに写す | ACP の `session/fork`(写して時刻で切り詰める。initialize では広告していない) |
+| ファイルの記録(checkpoint) | 決着した位置で git の commit を作り、記録の型に残す拡張 | なし |
+| `task` の子 | `SubagentOperation` と `SubagentRunner`。子は前景で動き、親のターンはその完了を待つ | 同じ |
+| クライアントが渡すツール | `ExtensionOperation`(stdio の MCP)。`plugins/agent` は `session/new` の `mcpServers` で渡している | 同じ |
+
+ほかに、fs のツール(read・edit の正規化・grep)、web の検索と取得、role、skill(oi-kit に `SkillOperation`)、knowledge、recall、タイトルの生成がある。
+
 ## 今の設計との関係
 
-`docs/agent-core-extension-design.md` の「段」(`modules::SessionModule`)と「ツール」(`tools::tool::Tool`)は、ここの operation・`ToolProvider`・`ToolApproval` に置き換わる。同じ文書の「会話」(entry の木)は上の「記録」で表す。分岐の操作(ACP の fork と cursor)とファイルの記録(checkpoint)をどう載せるかは、下の未決に含む。
+`docs/agent-core-extension-design.md` の「段」(`modules::SessionModule`)と「ツール」(`tools::tool::Tool`)は、ここの operation・`ToolProvider`・`ToolApproval` に置き換わる。同じ文書の「会話」(entry の木)は上の「記録」で表し、分岐の操作(ACP の fork と cursor)とファイルの記録(checkpoint)は「移植」で載せる。
 
 ## 未決
 
-- **Horizon 固有の機能の移し先**: judge、継続の判断(decision model)、clearing、Fence の `bash`、`worktree_enter`、ACP の fork と cursor、ファイルの記録(checkpoint)、`task` の子、クライアントが渡すツール、先頭部分の固定を、どの operation・ツール・承認・記録の型にするか。
 - **実行時の切り替えの形**: どの機構を config option として出すか。
