@@ -54,8 +54,6 @@ pub(super) struct Held {
     /// the item's slot. And each slot's element.
     pub(super) beside: RefCell<Vec<(usize, String)>>,
     pub(super) asides: RefCell<HashMap<String, El>>,
-    /// The block to bring into view at the next layout.
-    pub(super) reveal: Cell<Option<usize>>,
     /// Who comments here: the installation's owner.
     pub(super) owner: Cell<Option<uuid::Uuid>>,
 }
@@ -247,7 +245,6 @@ impl State {
                 blocks: RefCell::default(),
                 beside: RefCell::default(),
                 asides: RefCell::default(),
-                reveal: Cell::new(None),
                 owner: Cell::new(None),
             })),
             element: el("div").class(styles::WIKI).attr("tabindex", "0"),
@@ -357,9 +354,6 @@ impl State {
             expanded.insert(root.clone());
         });
         self.set_focused.set(Some(root.clone()));
-        self.held()
-            .reveal
-            .set(self.placed(&root).and_then(|placed| placed.block));
         self.set_target.set(Some(Target::Thread(root)));
     }
 

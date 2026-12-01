@@ -293,6 +293,21 @@ fn build(given: Wiki) -> El {
                 let (element, pieces) = render::block(&page, range, &marks, on_link);
                 drawing.pieces.borrow_mut().insert(*index, pieces);
                 drawing.blocks.borrow_mut().insert(*index, element);
+                // The block of the thread worked on is kept in view: the
+                // passage of one being opened, built again for its marks.
+                let index = *index;
+                effect(move |_| {
+                    let worked_on = state.target.with(|target| match target {
+                        Some(Target::Thread(root)) => Some(root.clone()),
+                        _ => None,
+                    });
+                    let block = worked_on
+                        .and_then(|root| untrack(|| state.placed(&root)))
+                        .and_then(|placed| placed.block);
+                    if block == Some(index) {
+                        element.scroll_into_view();
+                    }
+                });
                 element
             }
             // (Pressed, not clicked: the press itself would take the
@@ -500,14 +515,6 @@ fn build(given: Wiki) -> El {
                 state.set_reach.set(cursor);
                 relayout();
             }
-        }
-        // (The block as this layout has it: one being opened is built
-        // again for its marks.)
-        if let Some(index) = laid.reveal.take()
-            && let Some(block) = laid.blocks.borrow().get(&index)
-        {
-            block.scroll_into_view();
-            relayout();
         }
     });
     // The pieces and elements of blocks that are gone are let go of.

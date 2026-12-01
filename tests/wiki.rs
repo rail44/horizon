@@ -534,3 +534,29 @@ fn threads_move_between_the_margin_and_the_text_as_the_pane_is_resized() {
     opened.click(opened.all("head")[0]);
     assert_eq!(opened.all("thread").len(), 2);
 }
+
+#[test]
+fn a_thread_gone_to_by_its_key_has_its_passage_brought_into_view() {
+    let opened = open("reveal");
+    let filler: String = (1..=40)
+        .map(|number| format!("Paragraph {number} of what follows.\n\n"))
+        .collect();
+    let page = format!("---\ntitle: Long\n---\nThe **helper** runs first.\n\n{filler}");
+    opened.store.write_page("long", &page).unwrap();
+    let answer = opened.new_wiki(&["long"]);
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.until("the long page", || opened.text().contains("Paragraph 1 "));
+    opened.comment_on("helper", "Which helper?");
+    // Scrolled away from the passage, and back to it by the key for the
+    // next thread.
+    let shown = |opened: &Opened| {
+        let (_, y, _, height) = opened.bounds(opened.all("block")[0]);
+        y + height > 0. && y < 700.
+    };
+    for _ in 0..4 {
+        opened.key(Key::Character(" ".into()));
+    }
+    opened.until("the passage scrolled away", || !shown(&opened));
+    opened.key(Key::Character("n".into()));
+    opened.until("the passage in view", || shown(&opened));
+}
