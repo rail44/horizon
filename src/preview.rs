@@ -14,12 +14,14 @@
 //! into it goes on for longer than [`CALL_LIMIT`].
 
 use horizon_ui::Accessor;
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use horizon_ui::blitz_dom::NodeId;
-use horizon_ui::{El, each_layout, el, relayout};
-use horizon_ui::{Setter, effect, signal};
+use horizon_ui::{El, each_layout, el};
+use horizon_ui::{Resource, effect, signal};
 
 use crate::background::Background;
 use crate::extension::Extension;
@@ -76,7 +78,8 @@ fn build(path: &std::path::Path) -> Result<Built, String> {
     Extension::load(path).map(Arc::new)
 }
 
-/// A target as last read, or why it could not be.
+/// A target as last read, which read of it it was, and what it was read
+/// as or why it could not be.
 type Read = (Target, u32, Result<Built, String>);
 
 /// A preview pane's state, for whoever placed it to drive.
@@ -84,17 +87,14 @@ type Read = (Target, u32, Result<Built, String>);
 pub struct Preview {
     /// What the pane is given to show: it follows it.
     target: Accessor<Option<Target>>,
-    /// Moves when the file is to be read again.
-    reads: Accessor<u32>,
-    set_reads: Setter<u32>,
-    read: Accessor<Option<Read>>,
-    set_read: Setter<Option<Read>>,
+    /// The target as last read: compiled off the UI thread.
+    read: Resource<Option<Read>>,
 }
 
 impl Preview {
     /// Reads the file again.
     pub fn reload(&self) {
-        self.set_reads.update(|reads| *reads += 1);
+        self.read.refetch();
     }
 }
 
@@ -147,39 +147,24 @@ pub fn view(
     limits: Limits,
     wake: Wake,
 ) -> (El, Preview) {
-    let (reads, set_reads) = signal(0);
-    let (read, set_read) = signal(None);
-    let state = Preview {
-        target,
-        reads,
-        set_reads,
-        read,
-        set_read,
-    };
-    let compiling = background.clone();
-    let shown_wake = wake.clone();
-    effect(move |_| {
-        let (Some(target), reads) = (state.target.get(), state.reads.get()) else {
-            return;
-        };
-        let path = target.path.clone();
-        compiling.run(
-            move || build(&path),
-            move |built| {
-                // (The pane may be gone by now.)
-                state.set_read.try_set(Some((target, reads, built)));
-            },
-        );
-    });
-    // Whether what is shown is not yet what was asked for.
-    let reading = move || {
-        let asked = (state.target.get()).map(|target| (target, state.reads.get()));
-        let read = (state.read).with(|read| {
-            read.as_ref()
-                .map(|(target, reads, _)| (target.clone(), *reads))
+    // Each read counted, so that a file read again is shown again.
+    let reads = Rc::new(Cell::new(0u32));
+    let read = target.load(move |target| {
+        let compiled = target.clone().map(|target| {
+            let path = target.path.clone();
+            (target, background.run(move || build(&path)))
         });
-        asked.is_some() && asked != read
-    };
+        let read = reads.get() + 1;
+        reads.set(read);
+        async move {
+            let (target, compiled) = compiled?;
+            Some((target, read, compiled.await))
+        }
+    });
+    let state = Preview { target, read };
+    let shown_wake = wake.clone();
+    // Whether what is shown is not yet what was asked for.
+    let reading = move || state.target.with(Option::is_some) && state.read.loading();
     // What was last put in the pane.
     let (placed, arrived) = signal(None::<El>);
     let root = el("div")
@@ -202,7 +187,7 @@ pub fn view(
             Accessor::from(move || {
                 (state.read)
                     .with(|read| {
-                        read.as_ref()
+                        read.and_then(Option::as_ref)
                             .map(|(target, reads, _)| (target.clone(), *reads))
                     })
                     .into_iter()
@@ -210,8 +195,10 @@ pub fn view(
             })
             .el_each(move |item| {
                 let (target, _) = &item.get();
-                let built = (state.read)
-                    .with_untracked(|read| read.as_ref().map(|(_, _, built)| built.clone()));
+                let built = (state.read).with_untracked(|read| {
+                    read.and_then(Option::as_ref)
+                        .map(|(_, _, built)| built.clone())
+                });
                 let shown = shown(
                     built.unwrap_or_else(|| Err("nothing was read".to_string())),
                     target,
@@ -247,14 +234,10 @@ pub fn view(
             shown.focus_within();
         }
     });
+    // (A change is taken as the file settles, with each layout.)
     each_layout(move |_| {
-        let mut again = background.take_in();
         if changed.settled() {
             state.reload();
-            again = true;
-        }
-        if again {
-            relayout();
         }
     });
     (root, state)

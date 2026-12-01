@@ -58,6 +58,7 @@ fn titles(app: &App, root: NodeId) -> Vec<String> {
 fn until(app: &App, what: &str, met: impl Fn() -> bool) {
     let started = Instant::now();
     loop {
+        app.run_effects();
         app.resolve();
         if met() {
             return;

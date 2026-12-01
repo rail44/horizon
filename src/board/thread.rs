@@ -18,7 +18,7 @@ use horizon_ui::{
     Callback, Component, El, OneOf, dispatched, each_layout, el, prevent_default, relayout,
     stop_propagation,
 };
-use horizon_ui::{Setter, Stored, effect, on_cleanup, signal};
+use horizon_ui::{Resource, Setter, Stored, effect, on_cleanup, signal};
 use horizon_workspace::SessionId;
 
 use super::activity::task_session_state;
@@ -158,19 +158,24 @@ struct Held {
 #[derive(Clone, Copy)]
 pub struct BoardThread {
     pub task: Accessor<u64>,
-    set_task: Setter<u64>,
+    /// The task as last read, by the task it was read for.
+    read: Resource<(u64, Result<Read, String>)>,
     item: Accessor<Option<Item>>,
-    set_item: Setter<Option<Item>>,
     positions: Accessor<HashMap<u64, String>>,
-    set_positions: Setter<HashMap<u64, String>>,
+    /// Where the owner's reading of a task was moved to here, before the
+    /// store is read again.
+    set_marked: Setter<HashMap<u64, String>>,
     /// The post the keyboard is on.
     pub cursor: Accessor<Option<usize>>,
-    set_cursor: Setter<Option<usize>>,
+    /// The post chosen, with the task it was chosen in.
+    set_chosen: Setter<(u64, Option<usize>)>,
     /// The long posts opened in full.
     expanded: Accessor<HashSet<String>>,
-    set_expanded: Setter<HashSet<String>>,
+    /// The posts opened, with the task they were opened in.
+    set_opened: Setter<(u64, HashSet<String>)>,
     pub notice: Accessor<Option<String>>,
-    set_notice: Setter<Option<String>>,
+    /// What went wrong last, with the task it went wrong in.
+    set_said: Setter<Option<(u64, String)>>,
     /// What the sessions the task is bound to are doing.
     pub activity: Activity,
     typed: Accessor<String>,
@@ -194,66 +199,28 @@ impl BoardThread {
 
     /// Says what went wrong with something asked for, on the notice line.
     fn failed(&self) -> Callback<String> {
-        let notice = self.set_notice;
-        Callback::new(move |error| notice.set(Some(error)))
+        let (said, task) = (self.set_said, self.task);
+        Callback::new(move |error| said.set(Some((task.get_untracked(), error))))
     }
 
     /// Reads the task again.
     pub fn load(&self) {
-        let (this, held) = (*self, self.held());
-        let id = self.task.get_untracked();
-        let read = move |store: horizon_board::Store| -> Job<Read> {
-            Box::pin(async move { Ok((store.show(id)?, store.read_positions("owner")?)) })
-        };
-        run(&held.background, held.source.clone(), read, move |read| {
-            match read {
-                Ok((item, positions)) => {
-                    // (A task shown since the read began is not this one.)
-                    if this.task.get_untracked() != id {
-                        return;
-                    }
-                    let posts = item.as_ref().map_or(0, |item| item.comments.len());
-                    this.set_item.set(item);
-                    this.set_positions.set(positions);
-                    let cursor = match (this.cursor.get_untracked(), posts) {
-                        (_, 0) => None,
-                        (Some(index), posts) => Some(index.min(posts - 1)),
-                        (None, _) => Some(0),
-                    };
-                    this.set_cursor.set(cursor);
-                }
-                Err(error) => this.set_notice.set(Some(error.to_string())),
-            }
-        });
+        self.read.refetch();
     }
 
     fn mutate(&self, job: impl FnOnce(horizon_board::Store) -> Job<()> + Send + 'static) {
         let (this, held) = (*self, self.held());
-        run(
-            &held.background,
-            held.source.clone(),
-            job,
-            move |wrote| match wrote {
+        let wrote = run(&held.background, held.source.clone(), job);
+        let task = self.task.get_untracked();
+        horizon_ui::spawn(async move {
+            match wrote.await {
                 Ok(()) => {
-                    this.set_notice.set(None);
+                    this.set_said.set(None);
                     this.load();
                 }
-                Err(error) => this.set_notice.set(Some(write_refusal(&error))),
-            },
-        );
-    }
-
-    /// Shows another task in the same view.
-    fn show_task(&self, task: u64) {
-        if self.task.get_untracked() == task {
-            return;
-        }
-        self.set_task.set(task);
-        self.set_item.set(None);
-        self.set_cursor.set(None);
-        self.set_expanded.set(HashSet::new());
-        self.set_notice.set(None);
-        self.load();
+                Err(error) => this.set_said.set(Some((task, write_refusal(&error)))),
+            }
+        });
     }
 
     /// The agent session bound to the task.
@@ -279,14 +246,15 @@ impl BoardThread {
         let Some(id) = advanced else {
             return;
         };
-        self.set_positions.update(|positions| {
-            positions.insert(id, message.clone());
+        self.set_marked.update(|marked| {
+            marked.insert(id, message.clone());
         });
         let held = self.held();
         let mark = move |store: horizon_board::Store| -> Job<()> {
             Box::pin(async move { store.mark_read(id, "owner", &message).await })
         };
-        run(&held.background, held.source.clone(), mark, |_| {});
+        let marking = run(&held.background, held.source.clone(), mark);
+        horizon_ui::spawn(async move { _ = marking.await });
     }
 
     pub fn execute(&self, command: ThreadCommand) {
@@ -296,7 +264,7 @@ impl BoardThread {
                 let cursor = self.cursor.get_untracked();
                 let next = step_post(self.posts(), cursor, forward);
                 if next != cursor {
-                    self.set_cursor.set(next);
+                    self.set_chosen.set((self.task.get_untracked(), next));
                 }
             }
             ThreadCommand::ToggleCurrentPost => {
@@ -308,14 +276,22 @@ impl BoardThread {
                     self.execute(ThreadCommand::TogglePost(id));
                 }
             }
-            ThreadCommand::TogglePost(id) => self.set_expanded.update(|expanded| {
-                if !expanded.remove(&id) {
-                    expanded.insert(id);
-                }
-            }),
+            ThreadCommand::TogglePost(id) => {
+                let task = self.task.get_untracked();
+                self.set_opened.update(|(of, opened)| {
+                    if *of != task {
+                        *of = task;
+                        opened.clear();
+                    }
+                    if !opened.remove(&id) {
+                        opened.insert(id);
+                    }
+                });
+            }
             ThreadCommand::SelectPost(index) => {
                 if index < self.posts() {
-                    self.set_cursor.set(Some(index));
+                    self.set_chosen
+                        .set((self.task.get_untracked(), Some(index)));
                     self.set_composing.set(false);
                 }
             }
@@ -627,28 +603,93 @@ impl BoardThread {
         sessions: Sessions,
         ask: impl Fn(Asked) + 'static,
     ) -> Self {
-        let (task, set_task) = signal(given.get_untracked());
-        let (item, set_item) = signal(None);
-        let (positions, set_positions) = signal(HashMap::new());
-        let (cursor, set_cursor) = signal(None);
-        let (expanded, set_expanded) = signal(HashSet::new());
-        let (notice, set_notice) = signal(None);
+        // The task given, read at once and again as asked; what was read
+        // of it stays until what is read next comes.
+        let (reading, from) = (background.clone(), source.clone());
+        let read = given.load(move |id| {
+            let read = move |store: horizon_board::Store| -> Job<Read> {
+                Box::pin(async move { Ok((store.show(id)?, store.read_positions("owner")?)) })
+            };
+            let reading = run(&reading, from.clone(), read);
+            async move { (id, reading.await.map_err(|error| error.to_string())) }
+        });
+        let item = memo(move |was: Option<&Option<Item>>| {
+            let now = given.get();
+            read.with(|read| match read {
+                Some((id, Ok((item, _)))) if *id == now => item.clone(),
+                // (A read that failed leaves the task as it was.)
+                Some((id, Err(_))) if *id == now => {
+                    was.cloned().flatten().filter(|item| item.id == now)
+                }
+                _ => None,
+            })
+        });
+        let (marked, set_marked) = signal(HashMap::<u64, String>::new());
+        let positions = memo(move |was: Option<&HashMap<u64, String>>| {
+            let mut positions = read.with(|read| match read {
+                Some((_, Ok((_, positions)))) => positions.clone(),
+                _ => was.cloned().unwrap_or_default(),
+            });
+            // Moved here further than the store says: as moved.
+            if let Some(item) = item.get()
+                && let Some(moved) = marked.with(|marked| marked.get(&item.id).cloned())
+            {
+                let current = positions.get(&item.id).cloned();
+                if read_position_advances(&item, current.as_deref(), &moved) {
+                    positions.insert(item.id, moved);
+                }
+            }
+            positions
+        });
+        let (chosen, set_chosen) = signal((given.get_untracked(), None::<usize>));
+        let cursor = memo(move |_| {
+            let posts = item.with(|item| item.as_ref().map_or(0, |item| item.comments.len()));
+            let now = given.get();
+            let chosen = chosen.with(|(task, chosen)| chosen.filter(|_| *task == now));
+            match (chosen, posts) {
+                (_, 0) => None,
+                (Some(index), posts) => Some(index.min(posts - 1)),
+                (None, _) => Some(0),
+            }
+        });
+        let (opened, set_opened) = signal((given.get_untracked(), HashSet::new()));
+        let expanded = memo(move |_| {
+            let now = given.get();
+            opened.with(|(task, opened)| match *task == now {
+                true => opened.clone(),
+                false => HashSet::new(),
+            })
+        });
+        let (said, set_said) = signal(None::<(u64, String)>);
+        let notice = memo(move |_| {
+            let now = given.get();
+            let said = said.with(|said| {
+                (said.as_ref())
+                    .filter(|(task, _)| *task == now)
+                    .map(|(_, said)| said.clone())
+            });
+            said.or_else(|| {
+                read.with(|read| match read {
+                    Some((id, Err(error))) if *id == now => Some(error.clone()),
+                    _ => None,
+                })
+            })
+        });
         let (typed, set_typed) = signal(String::new());
         let (status_typed, set_status_typed) = signal(String::new());
         let (composing, set_composing) = signal(false);
         let thread = BoardThread {
-            task,
-            set_task,
+            task: given,
+            read,
             item,
-            set_item,
             positions,
-            set_positions,
+            set_marked,
             cursor,
-            set_cursor,
+            set_chosen,
             expanded,
-            set_expanded,
+            set_opened,
             notice,
-            set_notice,
+            set_said,
             activity: sessions.activity,
             typed,
             set_typed,
@@ -670,19 +711,11 @@ impl BoardThread {
                 })
             }));
         });
-        // Another task given from outside is shown in the same thread.
-        effect(move |_| thread.show_task(given.get()));
-        thread.load();
         if let Source::Root(root) = source {
             let stop = follow(root, background, move || thread.load());
             on_cleanup(move || drop(stop));
         }
         thread
-    }
-
-    /// Takes in what the background has finished: whether there was any.
-    fn take_in(&self) -> bool {
-        self.held().background.take_in()
     }
 }
 
@@ -940,9 +973,6 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
     // keyboard moved to brought into view, and the posts in view read.
     let laid = elements.clone();
     each_layout(move |page| {
-        if state.take_in() {
-            relayout();
-        }
         // (Not drawn, the column's box is whatever it last was.)
         if state.item.with_untracked(Option::is_none) {
             return;

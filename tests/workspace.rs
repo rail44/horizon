@@ -157,6 +157,15 @@ impl Opened {
         }
     }
 
+    /// [`until`](Self::until), with what the page waits on (a store read
+    /// off the UI thread) taken in as the shell's poll takes it.
+    fn until_read(&self, what: &str, met: impl Fn() -> bool) {
+        self.until(what, || {
+            self.app.run_effects();
+            met()
+        });
+    }
+
     fn wait(&self, pane: PaneId, what: &str, met: impl Fn(&str) -> bool) {
         self.until(what, || met(&self.text(pane)));
     }
@@ -1158,7 +1167,7 @@ fn the_board_opens_in_a_tab_and_a_task_s_thread_beside_its_list() {
     assert_eq!(shown(&opened), ["board-list"]);
     assert_eq!(plugins(&opened), [Some("board-list")]);
     let list_pane = opened.panes()[0];
-    opened.until("the tasks", || {
+    opened.until_read("the tasks", || {
         horizon_ui::testing::text(&opened.app).contains("second")
     });
 
@@ -1171,7 +1180,7 @@ fn the_board_opens_in_a_tab_and_a_task_s_thread_beside_its_list() {
         Some(serde_json::json!({"task": 1}))
     );
     assert!(opened.model(|model| model.is_active_pane(thread_pane)));
-    opened.until("the task", || opened.all("actions").len() == 1);
+    opened.until_read("the task", || opened.all("actions").len() == 1);
 
     // The palette lists the commands of the plugin the cursor's pane
     // shows, and not another plugin's.

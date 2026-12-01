@@ -16,10 +16,9 @@ use crate::board::model::{
 use horizon_board::{Item, Position};
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::{
-    Callback, Component, El, OneOf, dispatched, each_layout, el, prevent_default, relayout,
-    stop_propagation,
+    Callback, Component, El, OneOf, dispatched, el, prevent_default, stop_propagation,
 };
-use horizon_ui::{Setter, Stored, effect, memo, signal, untrack};
+use horizon_ui::{Resource, Setter, Stored, effect, memo, signal, untrack};
 use keyboard_types::{Key, NamedKey};
 
 use super::activity::task_session_state;
@@ -116,9 +115,9 @@ struct Held {
 /// change it; the view ([`BoardListView`]) is given it and follows it.
 #[derive(Clone, Copy)]
 pub struct BoardList {
+    /// The store as last read.
+    read: Resource<Result<Read, String>>,
     items: Accessor<Vec<Item>>,
-    set_items: Setter<Vec<Item>>,
-    set_positions: Setter<HashMap<u64, String>>,
     /// The rows, as the tasks, the read positions and what is folded say.
     rows: Accessor<Vec<Row>>,
     /// The parents whose children are folded away.
@@ -133,7 +132,8 @@ pub struct BoardList {
     set_finished_expanded: Setter<bool>,
     /// A line above the field: a write refused, a store that did not open.
     pub notice: Accessor<Option<String>>,
-    set_notice: Setter<Option<String>>,
+    /// The write refused last, until one is not.
+    set_refused: Setter<Option<String>>,
     /// What the sessions the tasks are bound to are doing.
     pub activity: Activity,
     typed: Accessor<String>,
@@ -178,45 +178,23 @@ impl BoardList {
 
     /// Reads the store again.
     pub fn load(&self) {
-        let (this, held) = (*self, self.held());
-        let read: fn(horizon_board::Store) -> Job<Read> = |store| {
-            Box::pin(async move {
-                Ok((
-                    store.list(None, true)?.items,
-                    store.read_positions("owner")?,
-                ))
-            })
-        };
-        run(
-            &held.background,
-            held.source.clone(),
-            read,
-            move |read| match read {
-                Ok((items, positions)) => {
-                    this.set_items.set(items);
-                    this.set_positions.set(positions);
-                }
-                Err(error) => this.set_notice.set(Some(error.to_string())),
-            },
-        );
+        self.read.refetch();
     }
 
     /// Writes to the store, then reads it again; a write refused is said
     /// on the notice line.
     fn mutate(&self, job: impl FnOnce(horizon_board::Store) -> Job<()> + Send + 'static) {
         let (this, held) = (*self, self.held());
-        run(
-            &held.background,
-            held.source.clone(),
-            job,
-            move |wrote| match wrote {
+        let wrote = run(&held.background, held.source.clone(), job);
+        horizon_ui::spawn(async move {
+            match wrote.await {
                 Ok(()) => {
-                    this.set_notice.set(None);
+                    this.set_refused.set(None);
                     this.load();
                 }
-                Err(error) => this.set_notice.set(Some(write_refusal(&error))),
-            },
-        );
+                Err(error) => this.set_refused.set(Some(write_refusal(&error))),
+            }
+        });
     }
 
     /// The tasks whose rows are shown, in order.
@@ -493,8 +471,33 @@ impl BoardList {
         sessions: Sessions,
         ask: impl Fn(Asked) + 'static,
     ) -> Self {
-        let (items, set_items) = signal(Vec::new());
-        let (positions, set_positions) = signal(HashMap::new());
+        // Read at once, and again as asked; what was read stays until
+        // what is read next comes.
+        let reading = background.clone();
+        let read = Accessor::value(source.clone()).load(move |source| {
+            let read: fn(horizon_board::Store) -> Job<Read> = |store| {
+                Box::pin(async move {
+                    Ok((
+                        store.list(None, true)?.items,
+                        store.read_positions("owner")?,
+                    ))
+                })
+            };
+            let reading = run(&reading, source, read);
+            async move { reading.await.map_err(|error| error.to_string()) }
+        });
+        let items = memo(move |was: Option<&Vec<Item>>| {
+            read.with(|read| match read {
+                Some(Ok((items, _))) => items.clone(),
+                _ => was.cloned().unwrap_or_default(),
+            })
+        });
+        let positions = memo(move |was: Option<&HashMap<u64, String>>| {
+            read.with(|read| match read {
+                Some(Ok((_, positions))) => positions.clone(),
+                _ => was.cloned().unwrap_or_default(),
+            })
+        });
         let (collapsed, set_collapsed) = signal(HashSet::new());
         let (chosen, set_chosen) = signal(None);
         let (finished_expanded, set_finished_expanded) = signal(false);
@@ -512,12 +515,15 @@ impl BoardList {
                 _ => visible.first().copied(),
             }
         });
-        let (notice, set_notice) = signal(None);
+        let (refused, set_refused) = signal(None::<String>);
+        let notice = memo(move |_| {
+            let unread = read.with(|read| read.and_then(|read| read.as_ref().err().cloned()));
+            refused.get().or(unread)
+        });
         let (typed, set_typed) = signal(String::new());
         let list = BoardList {
+            read,
             items,
-            set_items,
-            set_positions,
             rows,
             collapsed,
             set_collapsed,
@@ -526,7 +532,7 @@ impl BoardList {
             finished_expanded,
             set_finished_expanded,
             notice,
-            set_notice,
+            set_refused,
             activity: sessions.activity,
             typed,
             set_typed,
@@ -540,17 +546,11 @@ impl BoardList {
         effect(move |_| {
             (sessions.bound).set(list.items.with(|items| model::bound_sessions(items)));
         });
-        list.load();
         if let Source::Root(root) = source {
             let stop = follow(root, background, move || list.load());
             horizon_ui::on_cleanup(move || drop(stop));
         }
         list
-    }
-
-    /// Takes in what the background has finished: whether there was any.
-    fn take_in(&self) -> bool {
-        self.held().background.take_in()
     }
 }
 
@@ -641,13 +641,6 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
             },
         )
         .children(rows_of(true).el_each(task_row(known_in_band, marks)));
-
-    // What the background finished is taken in.
-    each_layout(move |_| {
-        if state.take_in() {
-            relayout();
-        }
-    });
 
     let dragged = elements.clone();
     root.keys(keyed(LIST_KEYS, on_command))

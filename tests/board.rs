@@ -113,6 +113,7 @@ impl Opened {
     fn until(&self, what: &str, met: impl Fn() -> bool) {
         let started = Instant::now();
         loop {
+            self.app.run_effects();
             self.app.resolve();
             if met() {
                 return;

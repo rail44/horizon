@@ -19,7 +19,7 @@ use horizon_ui::{Component, El};
 use horizon_ui::{Setter, signal};
 use horizon_workspace::SessionId;
 
-use crate::background::Background;
+use crate::background::{Background, Coming};
 use horizon_components::{Chip, Tone};
 
 pub mod activity;
@@ -61,24 +61,20 @@ impl Source {
 /// A read or a write of the store.
 type Job<T> = Pin<Box<dyn Future<Output = Result<T, StoreError>> + Send>>;
 
-/// Runs `job` over `source`'s store on a thread of its own, and `then` on
-/// the UI thread with its answer.
+/// Runs `job` over `source`'s store on a thread of its own: its answer,
+/// for the UI thread to wait on.
 fn run<T: Send + 'static>(
     background: &Background,
     source: Source,
     job: impl FnOnce(Store) -> Job<T> + Send + 'static,
-    then: impl FnOnce(Result<T, StoreError>) + Send + 'static,
-) {
-    background.run(
-        move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(StoreError::Io)?;
-            runtime.block_on(job(source.open()?))
-        },
-        then,
-    );
+) -> Coming<Result<T, StoreError>> {
+    background.run(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(StoreError::Io)?;
+        runtime.block_on(job(source.open()?))
+    })
 }
 
 /// Calls `written` on the UI thread whenever the log of the store at
@@ -87,9 +83,10 @@ fn run<T: Send + 'static>(
 fn follow(
     root: PathBuf,
     background: Background,
-    written: impl Fn() + Send + Sync + 'static,
+    written: impl Fn() + 'static,
 ) -> tokio::sync::oneshot::Sender<()> {
     let (stop, mut stopped) = tokio::sync::oneshot::channel::<()>();
+    let written = background.listen(move |()| written());
     std::thread::spawn(move || {
         let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -97,7 +94,6 @@ fn follow(
         else {
             return;
         };
-        let written = std::sync::Arc::new(written);
         runtime.block_on(async move {
             let Ok(store) = Store::from_dir(&root) else {
                 return;
@@ -116,17 +112,13 @@ fn follow(
             if !matches!(lines.next_line().await, Ok(Some(_))) {
                 return;
             }
-            let read_again = written.clone();
-            background.tell(move || read_again());
+            written.tell(());
             loop {
                 tokio::select! {
                     biased;
                     _ = &mut stopped => return,
                     line = lines.next_line() => match line {
-                        Ok(Some(_)) => {
-                            let written = written.clone();
-                            background.tell(move || written());
-                        }
+                        Ok(Some(_)) => written.tell(()),
                         _ => return,
                     },
                 }

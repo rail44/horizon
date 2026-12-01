@@ -39,6 +39,7 @@ pub mod host;
 mod input_method;
 pub mod keys;
 mod list;
+mod load;
 mod one_of;
 #[cfg(not(target_family = "wasm"))]
 mod page;
@@ -79,6 +80,7 @@ pub use class::{Class, Classes, Sheet};
 pub use component::Component;
 pub use horizon_ui_macros::{css_module, plugin};
 pub use list::{Children, Each, Keyed};
+pub use load::{Resource, spawn};
 pub use one_of::OneOf;
 pub use reactive::{
     Accessor, Callback, Owner, Setter, Stored, effect, memo, on_cleanup, signal, untrack,
