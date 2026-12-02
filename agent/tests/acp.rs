@@ -1492,3 +1492,155 @@ fn a_reply_that_announces_a_step_without_taking_it_goes_on_once_the_model_should
     );
     assert!(agent.end().success());
 }
+
+/// The names of the tools a request offers.
+fn offered(body: &Value) -> Vec<String> {
+    (body["tools"].as_array().into_iter().flatten())
+        .filter_map(|tool| tool["function"]["name"].as_str())
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn a_task_runs_as_a_session_of_its_own_and_its_reply_comes_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let (url, bodies) = serve_script(vec![
+        Reply::Call(
+            "call_task",
+            "task",
+            json!({ "description": "find the greeting", "prompt": "Find where hello is said." }),
+        ),
+        // The child's one reply.
+        Reply::Text(&["hello is in a.txt"]),
+        Reply::Text(&["done"]),
+    ]);
+    configure(dir.path(), &url);
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": work, "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    prompt(&mut agent, &session, "where is hello?", &mut heard);
+
+    // The client was told of the child on the parent's session.
+    let told: Vec<&Value> = (heard.iter())
+        .filter(|message| kind(message) == "subagent_update")
+        .collect();
+    assert!(!told.is_empty());
+    assert!(
+        told.iter()
+            .all(|message| message["params"]["sessionId"] == json!(session))
+    );
+    let child = update(told[0])["sessionId"].as_str().unwrap().to_string();
+    assert_eq!(update(told[0])["title"], json!("find the greeting"));
+    assert_eq!(
+        update(told.last().unwrap())["state"]["state"],
+        json!("idle")
+    );
+
+    let sent: Vec<Value> = bodies.try_iter().collect();
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    // The parent was offered `task`; the child was not, nor any writing tool.
+    assert!(offered(&sent[0]).contains(&"task".to_string()));
+    let child_tools = offered(&sent[1]);
+    assert_eq!(
+        child_tools,
+        ["fs_read", "fs_glob", "fs_grep", "bash"],
+        "{child_tools:?}"
+    );
+    let child_request = sent[1].to_string();
+    assert!(child_request.contains("Find where hello is said."));
+    assert!(child_request.contains("write nowhere"));
+    assert!(
+        !child_request.contains("where is hello?"),
+        "the child sees only its prompt"
+    );
+    // Its reply came back to the parent.
+    let last = sent[2].to_string();
+    assert!(
+        last.contains(&format!("Subagent {child} completed: hello is in a.txt")),
+        "{last}"
+    );
+    assert_eq!(
+        update(heard.last().unwrap())["stopReason"],
+        json!("end_turn")
+    );
+
+    // Only the parent is listed; the child is recorded, naming it.
+    let listed = agent.ask("session/list", json!({}), &mut heard);
+    assert_eq!(listed["sessions"].as_array().unwrap().len(), 1);
+    let record =
+        std::fs::read_to_string(dir.path().join("sessions").join(format!("{child}.jsonl")))
+            .unwrap();
+    let header: Value = serde_json::from_str(record.lines().next().unwrap()).unwrap();
+    assert_eq!(header["task"]["parent"], json!(session));
+    assert_eq!(header["task"]["role"], json!("explore"));
+    assert!(agent.end().success());
+}
+
+#[test]
+fn a_task_asks_a_person_under_its_own_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let (url, _bodies) = serve_script(vec![
+        Reply::Call(
+            "call_task",
+            "task",
+            json!({ "description": "run it", "prompt": "Run echo.", "role": "general" }),
+        ),
+        Reply::Call(
+            "call_bash",
+            "bash",
+            json!({ "command": "echo from-the-child", "outside_sandbox": true }),
+        ),
+        Reply::Text(&["ran it"]),
+        Reply::Text(&["done"]),
+    ]);
+    configure(dir.path(), &url);
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": work, "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "go" }] }),
+        &mut heard,
+    );
+    agent.updates_until(&mut heard, |message| {
+        message["method"] == json!("session/request_permission")
+    });
+    let child = (heard.iter())
+        .find(|message| kind(message) == "subagent_update")
+        .map(|message| update(message)["sessionId"].clone())
+        .expect("the child was told of first");
+    let asked = heard.last().unwrap().clone();
+    assert_eq!(asked["params"]["sessionId"], child);
+    agent.send(json!({ "jsonrpc": "2.0", "id": asked["id"],
+                       "result": { "outcome": { "outcome": "selected", "optionId": "allow_once" } } }));
+    agent.updates_until(&mut heard, is_idle);
+    assert_eq!(
+        update(heard.last().unwrap())["stopReason"],
+        json!("end_turn")
+    );
+    assert!(agent.end().success());
+}

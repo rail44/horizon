@@ -5,6 +5,7 @@
 mod options;
 mod rpc;
 mod system_prompt;
+mod tasks;
 mod tool_calls;
 mod turns;
 mod updates;
@@ -197,7 +198,9 @@ impl Agent {
     /// The sessions recorded here, each in the directory it works in: one
     /// held here that entered a worktree, in the worktree.
     fn list(&self) -> v2::ListSessionsResponse {
+        // A task's session is shown through the session that started it.
         let sessions = (record::sessions(&self.dir).into_iter())
+            .filter(|header| header.task.is_none())
             .map(|header| {
                 let cwd = (self.held(&header.id)).map_or(header.cwd, |session| {
                     session.store.place().root().to_path_buf()
@@ -406,6 +409,30 @@ impl Agent {
         (self.sessions.lock().unwrap_or_else(PoisonError::into_inner))
             .insert(id.to_string(), session.clone());
         session
+    }
+
+    /// Holds child `id` of a session, working in `cwd` with `handed`, its
+    /// parent's client tools when it shares them.
+    fn hold_task(
+        &self,
+        id: &str,
+        record: Record,
+        cwd: &std::path::Path,
+        handed: Option<Arc<crate::client_tools::ClientTools>>,
+    ) -> Arc<Session> {
+        let store = Store::new(id, record, self.places.clone(), cwd, handed);
+        let session = Arc::new(Session {
+            store: Arc::new(store),
+            turns: Mutex::default(),
+        });
+        (self.sessions.lock().unwrap_or_else(PoisonError::into_inner))
+            .insert(id.to_string(), session.clone());
+        session
+    }
+
+    /// Lets session `id` go.
+    fn release(&self, id: &str) {
+        (self.sessions.lock().unwrap_or_else(PoisonError::into_inner)).remove(id);
     }
 
     fn held(&self, id: &str) -> Option<Arc<Session>> {
