@@ -389,8 +389,8 @@ command surface: `:` works directly there, no `ctrl+'` first, and it
 shows the view chooser, which what is typed searches. Session
 management (attach/terminate detached sessions) is a separate modal
 opened via its "Manage Sessions" command. See
-README.md for the manual command checklist (`new tab`, `split pane`,
-`detached`, `manage sessions`, ...).
+README.md's "Using it" for the keys and the commands worth a manual
+check (`New Tab…`, `Split Right…`, `Manage Sessions`, ...).
 
 ## Module Map (`src/`)
 
