@@ -1231,3 +1231,264 @@ fn a_session_switches_its_model_and_effort_and_keeps_them_when_resumed() {
     );
     assert!(again.end().success());
 }
+
+/// Serves `answers` one a request, in order, the last to every request
+/// after, as a decision model's endpoint; its URL, and each request's body.
+fn serve_decisions(answers: Vec<Value>) -> (String, mpsc::Receiver<Value>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let (bodies, sent) = mpsc::channel();
+    std::thread::spawn(move || {
+        for (served, stream) in listener.incoming().enumerate() {
+            let Ok(mut stream) = stream else { return };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let _ = bodies.send(serde_json::from_slice(&body).unwrap_or(Value::Null));
+            let answer = answers[served.min(answers.len() - 1)].to_string();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
+                 connection: close\r\n\r\n{answer}",
+                answer.len()
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        }
+    });
+    (format!("http://{address}/v1/decide"), sent)
+}
+
+/// The test's config, with a decision model at `decide_url`.
+fn configure_with_decisions(dir: &Path, base_url: &str, decide_url: &str) {
+    configure(dir, base_url);
+    let config = std::fs::read_to_string(dir.join("config.toml")).unwrap();
+    let config = format!(
+        "decision_model = {{ provider = \"decider\", model = \"clef\" }}\n{config}\n\
+         [[providers]]\nname = \"decider\"\nvendor = \"openai\"\n\
+         api_key_env = \"HORIZON_TEST_AGENT_KEY\"\nbase_url = \"{base_url}\"\n\
+         decision_url = \"{decide_url}\"\n"
+    );
+    std::fs::write(dir.join("config.toml"), config).unwrap();
+}
+
+fn ask_human(probability: f64) -> Value {
+    json!({ "model": "clef", "answers": { "ask_human": { "type": "noul", "noul": probability } } })
+}
+
+fn next_speaker(choice: &str, model: f64) -> Value {
+    json!({ "model": "clef", "answers": { "next_speaker": {
+        "type": "choice", "choice": choice,
+        "probabilities": { "model": model, "user": 1.0 - model }, "confidence": 0.9,
+    } } })
+}
+
+/// A session started with a decision model, prompted once with the
+/// continuation check off; the agent, the session, what it said up to the
+/// first question or the end of the turn, and what the endpoints were sent.
+fn judged_session(
+    dir: &Path,
+    replies: Vec<Reply>,
+    answers: Vec<Value>,
+    mode: &str,
+) -> (Agent, String, Vec<Value>, mpsc::Receiver<Value>) {
+    let work = dir.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let (url, _bodies) = serve_script(replies);
+    let (decide_url, asked) = serve_decisions(answers);
+    configure_with_decisions(dir, &url, &decide_url);
+    let mut agent = Agent::start(dir, Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": work, "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    assert_eq!(
+        option(&started["configOptions"], "mode")["currentValue"],
+        json!("auto")
+    );
+    assert_eq!(
+        option(&started["configOptions"], "mode")["category"],
+        json!("mode")
+    );
+    assert_eq!(
+        option(&started["configOptions"], "continuation")["currentValue"],
+        json!(true)
+    );
+    for (config_id, value) in [("continuation", json!({ "type": "boolean", "value": false }))]
+        .into_iter()
+        .chain((mode != "auto").then(|| ("mode", json!({ "type": "id", "value": mode }))))
+    {
+        let mut params = json!({ "sessionId": session, "configId": config_id });
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(value.as_object().unwrap().clone());
+        agent.ask("session/set_config_option", params, &mut heard);
+    }
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "run it" }] }),
+        &mut heard,
+    );
+    agent.updates_until(&mut heard, |message| {
+        message["method"] == json!("session/request_permission") || is_idle(message)
+    });
+    (agent, session, heard, asked)
+}
+
+fn outside(id: &'static str, command: &str) -> Reply {
+    Reply::Call(
+        id,
+        "bash",
+        json!({ "command": command, "outside_sandbox": true }),
+    )
+}
+
+#[test]
+fn in_auto_the_judge_runs_a_call_it_clears_and_leaves_the_rest_to_the_person() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, _session, mut heard, asked) = judged_session(
+        dir.path(),
+        vec![
+            outside("call_cleared", "echo cleared"),
+            outside("call_doubted", "echo doubted"),
+            Reply::Text(&["done"]),
+        ],
+        vec![ask_human(0.05), ask_human(0.9)],
+        "auto",
+    );
+    // The first ran unasked; the second is put to the person.
+    let cleared = tool_call(&heard, "call_cleared", "completed").expect("the judge cleared it");
+    assert!(cleared.to_string().contains("cleared"), "{cleared}");
+    let question = heard.last().unwrap().clone();
+    assert_eq!(
+        question["params"]["subject"]["toolCall"]["toolCallId"],
+        json!("call_doubted")
+    );
+    agent.send(json!({ "jsonrpc": "2.0", "id": question["id"],
+                       "result": { "outcome": { "outcome": "selected", "optionId": "allow_once" } } }));
+    agent.updates_until(&mut heard, is_idle);
+    // The judge was told the person's message and the call, nothing else.
+    let first = asked.recv().unwrap();
+    assert_eq!(first["model"], json!("clef"));
+    assert_eq!(first["state"]["user_messages"], json!(["run it"]));
+    assert_eq!(first["state"]["tool_call"]["tool"], json!("bash"));
+    assert_eq!(first["state"]["host_execution_requested"], json!(true));
+    assert!(
+        first["state"]["tool_call"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("shell")
+    );
+    assert!(agent.end().success());
+    // Both verdicts are in the record.
+    let sessions = std::fs::read_dir(dir.path().join("sessions")).unwrap();
+    let record =
+        std::fs::read_to_string(sessions.into_iter().next().unwrap().unwrap().path()).unwrap();
+    assert_eq!(
+        record.matches("\"type\":\"judge_verdict\"").count(),
+        2,
+        "{record}"
+    );
+}
+
+#[test]
+fn in_ask_the_judge_is_not_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (agent, _session, heard, asked) = judged_session(
+        dir.path(),
+        vec![outside("call_bash", "echo x"), Reply::Text(&["done"])],
+        vec![ask_human(0.0)],
+        "ask",
+    );
+    let question = heard.last().unwrap();
+    assert_eq!(question["method"], json!("session/request_permission"));
+    assert!(asked.try_recv().is_err());
+    assert!(agent.end().success());
+}
+
+#[test]
+fn a_judge_that_does_not_answer_leaves_the_call_to_the_person() {
+    let dir = tempfile::tempdir().unwrap();
+    let (agent, _session, heard, _asked) = judged_session(
+        dir.path(),
+        vec![outside("call_bash", "echo x"), Reply::Text(&["done"])],
+        vec![json!({ "model": "clef", "answers": {} })],
+        "auto",
+    );
+    assert_eq!(
+        heard.last().unwrap()["method"],
+        json!("session/request_permission")
+    );
+    assert!(agent.end().success());
+}
+
+#[test]
+fn a_reply_that_announces_a_step_without_taking_it_goes_on_once_the_model_should_act() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let (url, bodies) = serve_script(vec![
+        Reply::Text(&["I will now run the tests."]),
+        Reply::Text(&["The tests pass."]),
+    ]);
+    let (decide_url, asked) =
+        serve_decisions(vec![next_speaker("model", 0.95), next_speaker("user", 0.1)]);
+    configure_with_decisions(dir.path(), &url, &decide_url);
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": work, "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    prompt(&mut agent, &session, "test it", &mut heard);
+
+    // The model was asked again, after a message saying to go on, which
+    // the person saw.
+    let sent: Vec<Value> = bodies.try_iter().collect();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert!(
+        sent[1].to_string().contains("Continue the work"),
+        "{}",
+        sent[1]
+    );
+    assert!(heard.iter().any(|message| kind(message) == "user_message"
+        && message.to_string().contains("Continue the work")));
+    assert_eq!(
+        update(heard.last().unwrap())["stopReason"],
+        json!("end_turn")
+    );
+    // The check was asked of both replies, and stopped at the second.
+    let questions: Vec<Value> = asked.try_iter().collect();
+    assert_eq!(questions.len(), 2);
+    assert_eq!(questions[0]["state"]["user_request"], json!("test it"));
+    assert_eq!(
+        questions[1]["state"]["harness_continuations_so_far"],
+        json!(1)
+    );
+    assert!(agent.end().success());
+}

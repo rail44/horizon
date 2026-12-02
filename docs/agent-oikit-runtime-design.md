@@ -1,6 +1,6 @@
 # エージェントランタイムを oi-kit の上に組む
 
-Status: 「最初の形」と、移植の「ファイルのツール・bash・封じ込めの承認」「文脈の管理」「クライアントが渡すツール」「worktree と主チェックアウト」「実行時の切り替え」(モデルと effort)を実装した(`agent/`)。ほかは移植の途中で、未決は末尾。読んだのは goose のリポジトリ(`github.com/aaif-goose/goose`)の commit 8c075f5(2026-12-01)にある `crates/oi-kit-agent`(crates.io では 0.1.0-alpha.16)と、その周りの `oi-kit-provider-types`・`oi-kit-providers`・`goose`。ビルドと実行はしていない。
+Status: 「最初の形」と、移植の「ファイルのツール・bash・封じ込めの承認」「文脈の管理」「クライアントが渡すツール」「worktree と主チェックアウト」「実行時の切り替え」(モデルと effort)「judge と承認の方針」を実装した(`agent/`)。ほかは移植の途中で、未決は末尾。読んだのは goose のリポジトリ(`github.com/aaif-goose/goose`)の commit 8c075f5(2026-12-01)にある `crates/oi-kit-agent`(crates.io では 0.1.0-alpha.16)と、その周りの `oi-kit-provider-types`・`oi-kit-providers`・`goose`。ビルドと実行はしていない。
 
 ## 目的
 
@@ -156,6 +156,18 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 - **`bash` の実行**: 前景で、時間と出力に上限があり、cancel でプロセスグループごと止める。バックグラウンドのジョブ、sandbox に拒まれた後で聞き直す仕組み(`docs/containment-denial-narrow-grants-design.md`)は後で載せる。
 - oi-kit の `ToolOperation`・`ToolApprovalOperation`・`UnhandledToolCallsOperation` と `subprocess`(`configure_subprocess`・`git_command`)を使う。goose 本体の開発用ツール(`developer`)は goose の crate の内部に依存し、名前と形も違うので使わない。
 
+#### judge と承認の方針
+
+六つ目に載せたまとまり(`agent/src/judge.rs`・`agent/src/continuation.rs`・`agent/src/decision.rs`、ビューは `plugins/agent/src/options.rs`)。形は、Claude Code・Codex・goose・Gemini CLI・OpenCode・Cline・Roo・Kilo・Amp・Cursor・VS Code の承認のモードと自動の判定、同じく 15 ほどの実装のターンの継続、旧版(`131ed36d^` と `docs/agent-decision-model-design.md`)を調べて決めた(2026-12-02 時点)。多くが同じなのは、人が選ぶ少数の名前つきのモードを分類 `mode` の option で切り替えること、決まった規則と安価な自動の許可を先にし、人に聞くことになる呼び出しだけを自動の判定に回すこと、判定は安全の境界ではなく sandbox と並べること、失敗は閉じる側に倒すこと、LLM でターンの継続を判断するものは少なく、続ける回数に上限を置くこと。分かれるのは、判定に渡すもの(ツールの結果を渡すか)、答えの種類(拒むか、許すか人に聞くか)、判定のモデル。
+
+- **判定のモデル**: `config.toml` の `decision_model` を、そのプロバイダの項目の `decision_url`(System One の形、Clef が答える)で呼ぶ。鍵はプロバイダの `api_key_env` で、プロセスの始めに一度読む。設定がない、または届かないときは、judge も継続の判断もない(届かないときは標準エラーに書く)。
+- **モード**: id `mode`、分類 `mode`、値は `ask`(封じ込めの tier が聞くものは人に聞く)と `auto`(人に聞く前に judge が判定する)。既定は `auto`。判定のモデルがないときは option を出さず、`ask` で動く。読み取りだけのモードと、何も聞かないモードは後で足す。
+- **judge**: `auto` のとき、tier が聞く呼び出しをすべて判定に回す。問いは一つ `ask_human`(人が承認すべき確率、`noul`)で、0.2 以下なら聞かずに実行し、それより上、答えがない、失敗、60 秒のタイムアウトは人に聞く。judge は自分では拒まない。渡すのは、人の発言(新しい方から 40,000 文字)、呼び出しの名前と引数、説明(組み込みのツールの説明か、クライアントが `_meta.horizon.trustedDescriptions` で保証するサーバーのツールの説明)、届く host、sandbox の外で動くか。モデルの文章とツールの結果は渡さない。指示文は Horizon の固定の文で、呼び出しの中身は state にだけ入れる(旧版の文のまま。主チェックアウトと `.git` への書き込みを境界の例に足した)。判定は記録の `judge_verdict` に残す(較正の材料)。
+- **継続の判断**: 真偽値の option `continuation`(分類なし、既定はオン、判定のモデルがあるときだけ)。モデルがツールを呼ばずに文章で返事を終えたとき、判定のモデルに `next_speaker`(`user` か `model`)を聞き、`model` の確率が 0.8 以上なら、「続けよ」という user メッセージ(人にも見える)を足してターンを続ける。1 ターンに 3 回まで、待つのは 10 秒まで。続けないと決めた返事の後には隠れた印を置き、同じ返事についてもう一度聞かない。判定は記録の `continuation_verdict` に残す。oi-kit の operation として推論の前に置く。
+- **記録**: mode と continuation の変更は `option_change`(option の id と値)で、ほかの機構の option も同じ型で残す。`judge_verdict`・`continuation_verdict` は会話には入らない。拡張の記録の型(`Ext`)はまだ作らず、コアの型として持つ。
+- **ビュー**: `plugins/agent` に「Session Options…」(`session-options`)を足した。モデルと effort 以外の option を並べ、選択式は値を選び、真偽値は選ぶと切り替わる(Zed の「その他」メニュー、CodeCompanion の一覧と同じ形)。`horizon-session-model` の fold は、それらを `other_options` として持つ。
+- 閾値(0.2、0.8)は旧版の初期値のままで、較正していない。
+
 #### 実行時の切り替え
 
 五つ目に載せたまとまりで、最初はモデルと effort(`agent/src/acp/options.rs`、`agent/src/provider.rs`)。形は、ACP の仕様(schema 1.22.0 と変更履歴)と、claude-agent-acp・codex-acp・goose・OpenCode・Qwen Code・Cline・pi-acp・Gemini CLI・Kimi CLI、クライアントの Zed・CodeCompanion・avante を調べて決めた(2026-12-02 時点)。多くが同じなのは、option をセッションごとに持ち、変わるたびに全部を `config_option_update` で送ること、モデルは id・分類とも `model` の選択式、effort はモデルとは別の分類 `thought_level` の選択式で、モデルを替えると作り直すこと、承認の方針は分類 `mode` に置くこと。分かれるのは、effort の id、「既定」の選択肢を置くか、resume をまたいで持ち越すか。
@@ -211,4 +223,4 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 
 ## 未決
 
-- **機構の切り替えの形**: モデルと effort のほかに、どの機構を config option として出すか(承認の方針を分類 `mode` にするか、clearing・圧縮・worktree の始め方)と、ビューの汎用の画面。
+- **機構の切り替えの形**: 承認のモードと継続の判断のほかに、どの機構を config option として出すか(clearing・圧縮・worktree の始め方、読み取りだけのモード)。

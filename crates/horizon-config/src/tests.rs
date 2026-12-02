@@ -669,8 +669,7 @@ fn an_absent_decision_model_warns_naming_the_key_and_the_disabled_checks() {
     let error = config.resolved_decision_model().unwrap_err();
     assert!(error.starts_with("decision_model: not set"));
     assert!(error.contains(
-        "approval judgments fall back to small_model's chat judge and turn-continuation checks \
-         are disabled"
+        "approval judgments and turn-continuation checks are disabled: calls are put to a person"
     ));
     assert!(
         provider_config_warnings(&config)
@@ -759,10 +758,11 @@ fn a_decision_model_on_an_entry_without_a_decision_url_is_rejected() {
 }
 
 #[test]
-fn small_model_errors_name_titles_and_the_fallback_judge_as_the_consequence() {
+fn small_model_errors_name_titles_as_the_consequence() {
     let config = parse("[[providers]]\nname = \"ollama\"\n").unwrap();
     let error = config.resolved_small_model().unwrap_err();
-    assert!(error.contains("titles are disabled, and so is the fallback judge"));
+    assert!(error.contains("titles are disabled"));
+    assert!(!error.contains("judge"));
     assert!(!error.contains("turn-continuation"));
 }
 

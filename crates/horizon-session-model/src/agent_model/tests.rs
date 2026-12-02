@@ -237,6 +237,56 @@ fn the_effort_option_sets_the_effort_and_its_absence_clears_it() {
     assert_eq!(model.effort, None);
 }
 
+#[test]
+fn the_other_options_are_kept_whole_beside_the_model_and_the_effort() {
+    let mut model = AgentModel::default();
+    let entries = ["ask", "auto"]
+        .map(|mode| v2::SessionConfigSelectOption::new(mode, mode))
+        .to_vec();
+    let options = vec![
+        v2::SessionConfigOption::select(
+            "model",
+            "Model",
+            "m",
+            vec![v2::SessionConfigSelectOption::new("m", "m")],
+        )
+        .category(v2::SessionConfigOptionCategory::Model),
+        v2::SessionConfigOption::select("mode", "Approval", "auto", entries)
+            .category(v2::SessionConfigOptionCategory::Mode),
+        v2::SessionConfigOption::boolean("continuation", "Continue the turn", true)
+            .description("Go on when the reply announces a step".to_string()),
+    ];
+    apply(
+        &mut model,
+        v2::SessionUpdate::ConfigOptionUpdate(v2::ConfigOptionUpdate::new(options)),
+    );
+    assert_eq!(
+        model.options,
+        [
+            OtherOption {
+                config_id: "mode".into(),
+                name: "Approval".into(),
+                description: None,
+                value: OptionValue::Select {
+                    current: choice("auto"),
+                    choices: vec![choice("ask"), choice("auto")],
+                },
+            },
+            OtherOption {
+                config_id: "continuation".into(),
+                name: "Continue the turn".into(),
+                description: Some("Go on when the reply announces a step".into()),
+                value: OptionValue::Boolean(true),
+            },
+        ]
+    );
+    apply(
+        &mut model,
+        v2::SessionUpdate::ConfigOptionUpdate(v2::ConfigOptionUpdate::new(vec![])),
+    );
+    assert!(model.options.is_empty());
+}
+
 fn subagent(id: &str, state: Option<v2::StateUpdate>, title: Option<&str>) -> v2::SessionUpdate {
     let mut update = v2::SubagentUpdate::new(id.to_string());
     if let Some(state) = state {

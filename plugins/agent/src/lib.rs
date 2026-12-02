@@ -6,6 +6,7 @@
 #![cfg(target_family = "wasm")]
 
 mod client;
+mod options;
 mod picker;
 mod rpc;
 mod shown;
@@ -62,6 +63,12 @@ mod agent {
                 session: Holding::new(session),
                 seen: Cell::new(0),
             })
+        }
+
+        /// Turns the session's boolean option `id` on or off: the
+        /// extension's own views set what the interface does not carry.
+        pub async fn set_switch(&self, id: String, on: bool) -> Result<(), String> {
+            self.session.0.set_switch(id, on).await
         }
     }
 
@@ -349,7 +356,7 @@ mod agent {
                 let (view, showing) = crate::shown::live(session);
                 let (approving, denying, cancelling) =
                     (showing.clone(), showing.clone(), showing.clone());
-                let (models, efforts) = (showing.clone(), showing);
+                let (models, efforts, others) = (showing.clone(), showing.clone(), showing);
                 view.view().commands(vec![
                     Command::new(
                         "approve-tool-call",
@@ -381,6 +388,13 @@ mod agent {
                         crate::picker::open(&efforts, true)
                     })
                     .description("Switch how much the active agent session's model reasons."),
+                    Command::new("session-options", "Session Options…", move || {
+                        crate::options::open(&others)
+                    })
+                    .description(
+                        "Switch the active agent session's other options, such as its \
+                         approval mode.",
+                    ),
                 ])
             }
         }

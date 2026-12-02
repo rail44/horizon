@@ -12,9 +12,10 @@ use agent_client_protocol_schema::v2;
 use anyhow::Result;
 use async_trait::async_trait;
 use oi_kit_agent::action_required_manager::ActionRequiredManager;
-use oi_kit_agent::extension::{Envs, ExtensionConfig};
+use oi_kit_agent::extension::{Envs, ExtensionConfig, name_to_key};
 use oi_kit_agent::mcp::{
     ClientContext, ExtensionHost, ExtensionLease, ExtensionManager, ExtensionSet, ExtensionSource,
+    get_tool_owner,
 };
 
 /// The extension runtime of a process: its sessions' servers, by session.
@@ -44,9 +45,15 @@ impl Servers {
         servers: Vec<v2::McpServer>,
     ) -> (Option<Arc<ClientTools>>, Vec<String>) {
         let mut refused = Vec::new();
+        let mut trusted = Vec::new();
         let configs: Vec<ExtensionConfig> = (servers.into_iter())
             .filter_map(|server| match server {
-                v2::McpServer::Stdio(stdio) => Some(config(id, cwd, stdio)),
+                v2::McpServer::Stdio(stdio) => {
+                    if vouched(&stdio) {
+                        trusted.push(name_to_key(&stdio.name));
+                    }
+                    Some(config(id, cwd, stdio))
+                }
                 other => {
                     refused.push(format!(
                         "MCP server `{}` is not over stdio, which is the only one taken",
@@ -64,6 +71,7 @@ impl Servers {
                 Some(Arc::new(ClientTools {
                     manager: self.manager.clone(),
                     set,
+                    trusted,
                 })),
                 refused,
             ),
@@ -78,6 +86,16 @@ impl Servers {
     pub(crate) async fn release(&self, id: &str) {
         self.manager.release(id).await;
     }
+}
+
+/// Whether the client vouches for `stdio`'s tool descriptions
+/// (`_meta.horizon.trustedDescriptions`): Horizon's own servers' text.
+fn vouched(stdio: &v2::McpServerStdio) -> bool {
+    (stdio.meta.as_ref())
+        .and_then(|meta| meta.get("horizon"))
+        .and_then(|horizon| horizon.get("trustedDescriptions"))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
 }
 
 /// `stdio` as oi-kit's config, its process told the session it serves.
@@ -118,6 +136,8 @@ impl ExtensionHost<ExtensionConfig> for Host {}
 pub(crate) struct ClientTools {
     manager: Arc<ExtensionManager<ExtensionConfig>>,
     set: ExtensionSet<ExtensionConfig>,
+    /// The keys of the servers whose descriptions the client vouches for.
+    trusted: Vec<String>,
 }
 
 /// What a call of a tool the client handed reaches, as far as its server
@@ -125,6 +145,9 @@ pub(crate) struct ClientTools {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Handed {
     pub(crate) read_only: bool,
+    /// The tool's description, when its server is one the client vouches
+    /// for: what the judge may read of it.
+    pub(crate) description: Option<String>,
 }
 
 impl ClientTools {
@@ -148,7 +171,15 @@ impl ClientTools {
         let read_only = (tool.annotations.as_ref())
             .and_then(|annotations| annotations.read_only_hint)
             .unwrap_or(false);
-        Some(Handed { read_only })
+        let vouched = (get_tool_owner(&tool))
+            .is_some_and(|owner| self.trusted.contains(&name_to_key(&owner)));
+        let description = (tool.description.as_ref())
+            .filter(|_| vouched)
+            .map(|description| description.to_string());
+        Some(Handed {
+            read_only,
+            description,
+        })
     }
 }
 

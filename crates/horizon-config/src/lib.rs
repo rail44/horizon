@@ -56,18 +56,16 @@ pub struct RawConfig {
     /// not resolve) means no model at all: sessions start without one.
     #[serde(deserialize_with = "deserialize_lenient_model_pair")]
     pub default_model: Option<RawModelPair>,
-    /// `small_model = { provider, model }`: the model titles, and approval
-    /// judgments when no decision model is available, run on. The provider's
-    /// vendor must speak OpenAI's wire (`horizon-agent` checks it); `None`
-    /// (or an invalid pair) disables titles and that fallback judge.
+    /// `small_model = { provider, model }`: the model titles run on. The
+    /// provider's vendor must speak OpenAI's wire; `None` (or an invalid
+    /// pair) disables titles.
     #[serde(deserialize_with = "deserialize_lenient_model_pair")]
     pub small_model: Option<RawModelPair>,
     /// `decision_model = { provider, model }`: the System One decision model
     /// approval judgments and turn-continuation checks ask. The provider
-    /// must be an entry with a `decision_url`; `None` (or
-    /// an invalid pair) disables
-    /// turn-continuation checks, and approval judgments fall back to
-    /// `small_model`'s chat judge.
+    /// must be an entry with a `decision_url`; `None` (or an invalid pair)
+    /// disables both: every call the containment tiers ask about is put to
+    /// a person, and a turn ends where the model ends it.
     #[serde(deserialize_with = "deserialize_lenient_model_pair")]
     pub decision_model: Option<RawModelPair>,
     pub terminal: RawTerminalConfig,
@@ -379,10 +377,10 @@ fn pair_consequence(key: &str) -> &'static str {
     match key {
         DEFAULT_MODEL_KEY => "sessions start without a model",
         DECISION_MODEL_KEY => {
-            "approval judgments fall back to small_model's chat judge and turn-continuation \
-             checks are disabled"
+            "approval judgments and turn-continuation checks are disabled: calls are put to a \
+             person"
         }
-        _ => "titles are disabled, and so is the fallback judge",
+        _ => "titles are disabled",
     }
 }
 

@@ -29,6 +29,8 @@ pub(crate) struct Folded {
     pub(crate) model: Option<(String, String)>,
     /// The effort the session switched to last.
     pub(crate) effort: Option<String>,
+    /// The mechanism options set last, by id.
+    pub(crate) options: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 /// Folds the branch that ends at the last of `lines`.
@@ -40,6 +42,7 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
     let mut cleared_chars = 0;
     let mut model = None;
     let mut effort = None;
+    let mut options = std::collections::BTreeMap::new();
     for line in &branch {
         match &line.entry {
             Entry::Message { message } => messages.push(message.clone()),
@@ -76,6 +79,11 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
                 model: id,
             } => model = Some((provider.clone(), id.clone())),
             Entry::ThinkingLevelChange { level } => effort = Some(level.clone()),
+            Entry::OptionChange { config_id, value } => {
+                options.insert(config_id.clone(), value.clone());
+            }
+            // Kept for what was decided, not for the conversation.
+            Entry::JudgeVerdict { .. } | Entry::ContinuationVerdict { .. } => {}
             Entry::Usage { usage: used } => {
                 usage = Some((**used).clone());
                 cleared_chars = 0;
@@ -89,6 +97,7 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
         cleared_chars,
         model,
         effort,
+        options,
     }
 }
 

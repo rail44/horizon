@@ -8,8 +8,9 @@ description: Drive and observe Horizon's built-in agent sessions from a Claude C
 > Written for the agent runtime before oi-kit, which was removed
 > (`docs/agent-oikit-runtime-design.md`). The agent now has the file
 > tools, `bash` in the sandbox, the containment tiers' approvals, the
-> board and wiki MCP tools and `worktree_enter`, and no judge or
-> subagents yet: they are carried over one at a time. What follows of the
+> board and wiki MCP tools, `worktree_enter`, the approval judge and
+> the turn-continuation check, and no subagents yet: they are carried
+> over one at a time. What follows of the
 > CLI control plane still holds; what it says of the parts not carried
 > over does not.
 

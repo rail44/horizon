@@ -6,6 +6,9 @@ mod acp;
 mod approval;
 mod client_tools;
 mod context;
+mod continuation;
+mod decision;
+mod judge;
 mod places;
 mod provider;
 mod record;
@@ -23,8 +26,13 @@ pub use tools::place::Places;
 pub struct Start {
     pub sessions: PathBuf,
     pub model: Result<ModelChoice, String>,
+    /// The decision model, when one is configured; why it is not reached.
+    pub decisions: Option<Result<DecisionModel, String>>,
     pub places: Places,
 }
+
+/// The decision model the judge and the continuation check ask.
+pub struct DecisionModel(decision::Decisions);
 
 /// The models sessions run on.
 pub struct ModelChoice(provider::Models);
@@ -36,6 +44,8 @@ impl Start {
         Self {
             sessions: places::sessions_dir(&var),
             model: provider::Models::read(config, &var).map(ModelChoice),
+            decisions: decision::Decisions::read(config, &var, judge::TIMEOUT)
+                .map(|reached| reached.map(DecisionModel)),
             places: Places::new(
                 horizon_config::project_grants(config),
                 Arc::new(FenceRuntime::new(fence)),
@@ -63,6 +73,14 @@ pub async fn serve_stdio(start: Start) -> anyhow::Result<()> {
         tokio::io::stdout(),
         start.sessions,
         start.model.map(|ModelChoice(model)| model),
+        match start.decisions {
+            Some(Ok(DecisionModel(decisions))) => Some(decisions),
+            Some(Err(why)) => {
+                eprintln!("horizon-agent: no decision model: {why}");
+                None
+            }
+            None => None,
+        },
         start.places,
     )
     .await

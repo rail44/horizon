@@ -9,8 +9,8 @@ use std::rc::Rc;
 use agent_client_protocol_schema::v2;
 use horizon_session_model::agent_display::Unit;
 use horizon_session_model::agent_model::{
-    AgentEvent, AgentModel, EffortSelection, ModelChoices, Permission, PermissionDecision,
-    ToolCallIdentity,
+    AgentEvent, AgentModel, EffortSelection, ModelChoices, OtherOption, Permission,
+    PermissionDecision, ToolCallIdentity,
 };
 use horizon_session_model::agent_view::adapter::{SettledUnits, adapt, unix_epoch_ms};
 use horizon_ui::signal;
@@ -32,6 +32,8 @@ pub struct Showing {
     /// The models and the reasoning effort the session offers, as they
     /// change.
     pub choices: Accessor<Choices>,
+    /// The session's other options, as they change.
+    pub options: Accessor<Vec<OtherOption>>,
 }
 
 /// What a session offers to choose among: its models and its reasoning
@@ -81,10 +83,12 @@ pub fn live(id: String) -> (AgentView, Showing) {
     let model: Rc<RefCell<AgentModel>> = Rc::default();
     let (shown, set_shown) = signal(None);
     let (choices, set_choices) = signal(Choices::default());
+    let (options, set_options) = signal(Vec::<OtherOption>::new());
     let showing = Showing {
         session: session.clone(),
         model: model.clone(),
         choices,
+        options,
     };
     let picking = showing.clone();
     let (asking, known) = (session.clone(), approvals.clone());
@@ -154,9 +158,13 @@ pub fn live(id: String) -> (AgentView, Showing) {
                 }
                 let adapted = adapt(&folded, false, unix_epoch_ms(), &mut settled);
                 let offered = (folded.models.clone(), folded.effort.clone());
+                let others = folded.options.clone();
                 drop(folded);
                 if choices.with_untracked(|was| *was != offered) {
                     set_choices.set(offered);
+                }
+                if options.with_untracked(|was| *was != others) {
+                    set_options.set(others);
                 }
                 let mut pending: Vec<(String, ToolCallIdentity)> =
                     adapted.approvals.into_iter().collect();

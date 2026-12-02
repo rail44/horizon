@@ -283,6 +283,28 @@ impl ModelChoices {
     }
 }
 
+/// One of the session's config options that is neither its model nor its
+/// effort (its approval mode, an agent's own switch): what a list of them
+/// shows and changes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OtherOption {
+    pub config_id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub value: OptionValue,
+}
+
+/// What an [`OtherOption`] is set to, and what it can be set to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OptionValue {
+    /// One of its entries, every group's in order.
+    Select {
+        current: Choice,
+        choices: Vec<Choice>,
+    },
+    Boolean(bool),
+}
+
 /// The session's reasoning effort, read from its config option of the
 /// `thought_level` category: its id, the current entry, and the entries.
 #[derive(Clone, Debug, PartialEq, Eq)]

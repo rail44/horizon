@@ -535,11 +535,18 @@ impl Session {
     }
 
     pub async fn set_option(&self, id: String, value: String) -> Result<(), String> {
-        let request = v2::SetSessionConfigOptionRequest::new(
-            v2::SessionId::new(self.id.clone()),
-            id,
-            v2::SessionConfigOptionValue::id(value),
-        );
+        self.set(id, v2::SessionConfigOptionValue::id(value)).await
+    }
+
+    /// Turns the boolean option `id` on or off.
+    pub async fn set_switch(&self, id: String, on: bool) -> Result<(), String> {
+        self.set(id, v2::SessionConfigOptionValue::boolean(on))
+            .await
+    }
+
+    async fn set(&self, id: String, value: v2::SessionConfigOptionValue) -> Result<(), String> {
+        let request =
+            v2::SetSessionConfigOptionRequest::new(v2::SessionId::new(self.id.clone()), id, value);
         (self.generation.connection)
             .request::<Value>(AGENT_METHOD_NAMES.session_set_config_option, &request)
             .await

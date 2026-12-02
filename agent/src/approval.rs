@@ -1,6 +1,8 @@
 //! The containment tiers (docs/agent-oikit-runtime-design.md, "ファイルの
 //! ツール・bash・封じ込めの承認"): from what a call reaches alone, whether it
-//! runs or a person is asked. Nothing here knows how a tool runs.
+//! runs or a person is asked. Nothing here knows how a tool runs. In the
+//! `auto` mode a call the tiers would ask about is put to the judge first
+//! ("judge と承認の方針").
 
 use async_trait::async_trait;
 use oi_kit_agent::tool_approval::{ApprovalDecision, ToolApproval};
@@ -9,24 +11,93 @@ use oi_kit_provider_types::conversation::message::ToolRequest;
 use oi_kit_provider_types::permission::Permission;
 use serde_json::Value;
 
+use std::sync::Arc;
+
+use rmcp::model::Role;
+
+use crate::judge::{self, Judge};
+use crate::record::{Entry, Record};
 use crate::tools::{self, HasPlace, Reach};
 
-/// The tiers as oi-kit's tool approval.
-pub(crate) struct Tiers;
+/// The tiers as oi-kit's tool approval, with the judge when the session
+/// runs in the `auto` mode, its verdicts kept in `record`.
+pub(crate) struct Tiers {
+    judge: Option<Arc<Judge>>,
+    record: Record,
+}
+
+impl Tiers {
+    pub(crate) fn new(judge: Option<Arc<Judge>>, record: Record) -> Self {
+        Self { judge, record }
+    }
+
+    /// What `judge` decides of a call the tiers would ask about: the call
+    /// runs when it clears it, and is asked about otherwise.
+    async fn judged(
+        &self,
+        judge: &Judge,
+        conversation: &Conversation,
+        request: &ToolRequest,
+        reach: &Reach,
+        asked: ApprovalDecision,
+    ) -> ApprovalDecision {
+        let Ok(call) = &request.tool_call else {
+            return asked;
+        };
+        let description = match &reach.handed {
+            Some(handed) => handed.description.clone(),
+            None => tools::description(&call.name),
+        };
+        let call = judge::Call {
+            user_messages: user_messages(conversation),
+            tool: call.name.to_string(),
+            description,
+            args: Value::Object(call.arguments.clone().unwrap_or_default()),
+            requested_domains: reach.hosts.clone(),
+            host_execution: reach.runs_on_host,
+        };
+        let verdict = judge.review(&request.id, &call).await;
+        let allowed = verdict.allowed;
+        // A verdict that is not kept still decides the call.
+        let _ = self.record.append([Entry::JudgeVerdict { verdict }]);
+        if allowed {
+            ApprovalDecision::Allow
+        } else {
+            asked
+        }
+    }
+}
+
+/// The person's own messages in `conversation`, oldest first.
+fn user_messages(conversation: &Conversation) -> Vec<String> {
+    (conversation.iter())
+        .filter(|message| {
+            message.role == Role::User && message.is_user_visible() && !message.is_tool_response()
+        })
+        .map(|message| message.as_concat_text())
+        .filter(|text| !text.trim().is_empty())
+        .collect()
+}
 
 #[async_trait]
 impl<S: HasPlace + Send + Sync + 'static> ToolApproval<S> for Tiers {
     async fn check(
         &self,
         session: &S,
-        _conversation: &Conversation,
+        conversation: &Conversation,
         requests: &[&ToolRequest],
     ) -> anyhow::Result<Vec<ApprovalDecision>> {
         let mut decisions = Vec::with_capacity(requests.len());
         for request in requests {
             let decision = match &request.tool_call {
                 Ok(call) => match reach(session, &call.name, &call.arguments).await {
-                    Some(reach) => verdict(&call.name, &reach),
+                    Some(reach) => match (verdict(&call.name, &reach), &self.judge) {
+                        (asked @ ApprovalDecision::Ask { .. }, Some(judge)) => {
+                            self.judged(judge, conversation, request, &reach, asked)
+                                .await
+                        }
+                        (decided, _) => decided,
+                    },
                     // No tool's, or not readable: what answers it is an
                     // error, which runs nothing.
                     None => ApprovalDecision::Allow,
@@ -191,7 +262,10 @@ mod tests {
     #[test]
     fn a_tool_the_client_handed_runs_unasked_only_when_its_server_says_it_only_reads() {
         let handed = |read_only| Reach {
-            handed: Some(crate::client_tools::Handed { read_only }),
+            handed: Some(crate::client_tools::Handed {
+                read_only,
+                description: None,
+            }),
             ..Reach::default()
         };
         assert!(asks(verdict("board__board_read", &handed(true))).is_none());

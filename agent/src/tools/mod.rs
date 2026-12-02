@@ -163,6 +163,13 @@ fn schema<T: schemars::JsonSchema>() -> Arc<JsonObject> {
     })
 }
 
+/// What the built-in tool `name` says of itself, as the model is told it.
+pub(crate) fn description(name: &str) -> Option<String> {
+    (definitions().into_iter())
+        .find(|tool| tool.name == name)
+        .and_then(|tool| tool.description.map(|description| description.to_string()))
+}
+
 fn definitions() -> Vec<Tool> {
     let tool = |name: &'static str, description: String, schema: Arc<JsonObject>| {
         Tool::new(name, description, schema)

@@ -24,7 +24,9 @@ pub(crate) fn pieces(message: &Message, root: &Path) -> Vec<v2::SessionUpdate> {
         _ => None,
     });
     if !is_assistant(message) {
-        return calls.collect();
+        // A message the agent says for the person (a continuation's) is
+        // shown whole; the person's own are shown as they send them.
+        return whole(message).into_iter().chain(calls).collect();
     }
     let id = message_id(message);
     (message.content.iter())

@@ -31,6 +31,9 @@ use oi_kit_agent::mcp::{ExtensionOperation, ExtensionSource};
 use crate::approval::Tiers;
 use crate::client_tools::ClientTools;
 use crate::context::{CHARS_PER_TOKEN, Cleared, Clearing, Compaction};
+use crate::continuation::{self, Continuation, Decided};
+use crate::decision::Decisions;
+use crate::judge::Judge;
 use crate::provider::Model;
 use crate::record::{Entry, Folded, MessageEdit, Record, Section, fold};
 use crate::tools::place::{Place, Places};
@@ -42,6 +45,13 @@ pub(crate) enum Effect {
     Conversation(ConversationEffect),
     Usage(Box<ProviderUsage>),
     Clear(Cleared),
+    Continuation(Box<continuation::Verdict>),
+}
+
+impl From<Decided> for Effect {
+    fn from(Decided(verdict): Decided) -> Self {
+        Self::Continuation(Box::new(verdict))
+    }
 }
 
 impl From<ConversationEffect> for Effect {
@@ -276,6 +286,9 @@ fn entries(conversation: &Conversation, effects: &[Effect]) -> Vec<Entry> {
                     placeholders: cleared.placeholders.clone(),
                 },
             },
+            Effect::Continuation(verdict) => Entry::ContinuationVerdict {
+                verdict: (**verdict).clone(),
+            },
         };
         flush(&mut messages, &mut entries);
         entries.push(entry);
@@ -349,22 +362,33 @@ impl InferenceRequestPreparer<Loaded> for RecordedPrompt {
     }
 }
 
+/// What a turn runs on: the model and the effort the session chose, and,
+/// when it has a decision model, the approval judge (in the `auto` mode)
+/// and the continuation check (when it is on).
+pub(crate) struct Run {
+    pub(crate) model: Model,
+    /// The word the effort is sent as.
+    pub(crate) effort: Option<String>,
+    pub(crate) judge: Option<Arc<Judge>>,
+    pub(crate) continuation: Option<Arc<Decisions>>,
+}
+
 /// Runs the machine over `store` until it yields or `cancel` stops it; the
 /// session as it was left.
 pub(crate) async fn run(
     store: &Store,
-    model: &Model,
-    effort: Option<&str>,
+    run: &Run,
     cancel: CancellationToken,
     emit: &Emitter,
 ) -> Result<Loaded> {
+    let model = &run.model;
     // The effort goes as the request's own `reasoning_effort`, which
     // OpenAI's wire carries for any model.
-    let config = match effort {
+    let config = match &run.effort {
         Some(word) => (model.config.clone()).with_merged_request_params(
             [(
                 "reasoning_effort".to_string(),
-                serde_json::Value::from(word),
+                serde_json::Value::from(word.as_str()),
             )]
             .into(),
         ),
@@ -376,7 +400,8 @@ pub(crate) async fn run(
     // before the exit on an error, as it recovers from a request too long
     // for the window. The approval before the tools, so no call it
     // would ask about runs unasked; the unclaimed calls answered before the
-    // model is asked again.
+    // model is asked again; the continuation check before the model is
+    // asked, on a reply that ended the turn.
     let mut steps: Vec<Step<'_, Loaded, Effect>> = Vec::new();
     if let Some(window) = model.window.tokens().await {
         let summarizer = Arc::new(ProviderModel::new(
@@ -388,9 +413,10 @@ pub(crate) async fn run(
             summarizer, window,
         ))));
     }
+    let tiers = Tiers::new(run.judge.clone(), store.record.clone());
     steps.extend([
         Step::Operation(Arc::new(ExitOnErrorOperation)),
-        Step::Operation(Arc::new(ToolApprovalOperation::new(Arc::new(Tiers)))),
+        Step::Operation(Arc::new(ToolApprovalOperation::new(Arc::new(tiers)))),
         Step::Operation(Arc::new(
             ToolOperation::new().with_provider(Arc::new(BuiltIn)),
         )),
@@ -399,10 +425,15 @@ pub(crate) async fn run(
         let source: Arc<dyn ExtensionSource<Loaded, ExtensionConfig>> = client_tools.clone();
         steps.push(Step::Operation(Arc::new(ExtensionOperation::new(source))));
     }
-    steps.extend([
-        Step::Operation(Arc::new(UnhandledToolCallsOperation::new())),
-        Step::Inference(Arc::new(inference)),
-    ]);
+    steps.push(Step::Operation(
+        Arc::new(UnhandledToolCallsOperation::new()),
+    ));
+    if let Some(decisions) = &run.continuation {
+        steps.push(Step::Operation(Arc::new(Continuation::new(
+            decisions.clone(),
+        ))));
+    }
+    steps.push(Step::Inference(Arc::new(inference)));
     StateMachine::new(steps, cancel)
         .run(store, &store.id, emit)
         .await

@@ -18,8 +18,7 @@
 # in this file.
 #
 # Models are chosen by three top-level { provider, model } pairs:
-# default_model for conversation sessions, small_model for AI titles (and
-# approval judgments when no decision model is available), and
+# default_model for conversation sessions, small_model for AI titles, and
 # decision_model for automatic approval judgments and turn-continuation
 # checks. [[providers]] entries describe endpoints and
 # credentials only. See docs/provider-configuration.md. Without provider
@@ -68,10 +67,14 @@
 #   and max (none, minimal and xhigh take the nearest). A session switches
 #   its model and effort from the agent's model picker, among the models
 #   each [[providers]] entry's /models lists.
-# - small_model and decision_model: read by no part of the agent yet. Its
-#   titles, approval judgments and turn-continuation checks are carried
-#   over to the agent on oi-kit one at a time
-#   (docs/agent-oikit-runtime-design.md).
+# - decision_model: what the agent's approval judge and turn-continuation
+#   check ask, at its entry's decision_url; read when the agent starts.
+#   With it a session runs in the auto approval mode (the judge decides a
+#   call before a person is asked) and checks whether a turn goes on;
+#   both are switched from the agent's "Session Options…". Without it
+#   every such call is put to a person
+#   (docs/agent-oikit-runtime-design.md, "judge と承認の方針").
+# - small_model: read by no part of the agent yet (titles).
 #
 # default_model  = { provider = "synthetic", model = "hf:deepseek-ai/DeepSeek-V4.1-Flash", effort = "high" }
 #
@@ -101,7 +104,7 @@
 #   (https://api.openai.com/v1 for openai, http://localhost:11434/v1 for
 #   ollama). No environment variable overrides it.
 # - decision_url: the full URL of the entry's System One decision route,
-#   for decision_model; read by no part of the agent yet.
+#   for decision_model.
 #
 # [[providers]]
 # name = "synthetic"

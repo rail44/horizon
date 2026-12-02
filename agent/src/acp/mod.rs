@@ -23,6 +23,7 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
 use crate::client_tools::Servers;
+use crate::decision::Decisions;
 use crate::provider::Models;
 use crate::record::{self, Entry, Record, Section};
 use crate::tools::place::Places;
@@ -38,6 +39,7 @@ pub async fn serve(
     mut output: impl AsyncWrite + Unpin + Send + 'static,
     sessions: PathBuf,
     models: Result<Models, String>,
+    decisions: Option<Decisions>,
     places: Places,
 ) -> anyhow::Result<()> {
     let (out, mut outgoing) = Out::new();
@@ -53,6 +55,7 @@ pub async fn serve(
     let agent = Arc::new(Agent {
         dir: sessions,
         models: models.map(Arc::new),
+        decisions: decisions.map(Arc::new),
         places,
         servers: Arc::default(),
         out,
@@ -80,6 +83,8 @@ pub async fn serve(
 struct Agent {
     dir: PathBuf,
     models: Result<Arc<Models>, String>,
+    /// The decision model the judge and the continuation check ask.
+    decisions: Option<Arc<Decisions>>,
     places: Places,
     /// The MCP servers the client hands its sessions.
     servers: Arc<Servers>,
@@ -300,8 +305,10 @@ impl Agent {
         let Ok(loaded) = session.store.load() else {
             return Vec::new();
         };
-        let selection = options::selection(models, &loaded.folded);
-        options::options(models, &selection, models.groups_read().unwrap_or_default())
+        let judging = self.decisions.is_some();
+        let selection = options::selection(models, &loaded.folded, judging);
+        let groups = models.groups_read().unwrap_or_default();
+        options::options(models, &selection, groups, judging)
     }
 
     /// Reads the models the providers list, when they were not read yet,
@@ -335,8 +342,15 @@ impl Agent {
         let models = (self.models.as_ref())
             .map_err(|why| RpcError::invalid_params(format!("no option to set: {why}")))?;
         let loaded = session.store.load().map_err(internal)?;
-        let selection = options::selection(models, &loaded.folded);
-        let entry = options::change(models, &selection, &request.config_id.0, &request.value)?;
+        let judging = self.decisions.is_some();
+        let selection = options::selection(models, &loaded.folded, judging);
+        let entry = options::change(
+            models,
+            &selection,
+            judging,
+            &request.config_id.0,
+            &request.value,
+        )?;
         (session.store.record.append([entry])).map_err(internal)?;
         let options = self.config_options(&id);
         self.update(&id, updates::options(options.clone()));

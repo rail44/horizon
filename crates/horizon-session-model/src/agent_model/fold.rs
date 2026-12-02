@@ -40,6 +40,8 @@ pub struct AgentModel {
     pub effort: Option<EffortSelection>,
     /// The models the session can be switched to.
     pub models: ModelChoices,
+    /// The session's other config options, in the order it gives them.
+    pub options: Vec<OtherOption>,
     /// The session's subagents with work under way, in the order they were
     /// first announced.
     pub subagents: Vec<Subagent>,
@@ -167,6 +169,7 @@ impl AgentModel {
                 // Every update carries the whole set: a model that takes
                 // no effort comes without the option.
                 self.effort = effort_selection(&update.config_options);
+                self.options = other_options(&update.config_options);
             }
             _ => {}
         }
@@ -582,6 +585,60 @@ pub fn effort_selection(options: &[v2::SessionConfigOption]) -> Option<EffortSel
         current,
         choices,
     })
+}
+
+/// The options of the set that are neither the model's nor the effort's,
+/// those of a kind this client can set (a select or a boolean).
+pub fn other_options(options: &[v2::SessionConfigOption]) -> Vec<OtherOption> {
+    let taken = [
+        v2::SessionConfigOptionCategory::Model,
+        v2::SessionConfigOptionCategory::ThoughtLevel,
+    ];
+    (options.iter())
+        .filter(|option| {
+            !(option.category.as_ref()).is_some_and(|category| taken.contains(category))
+        })
+        .filter_map(|option| {
+            let value = match &option.kind {
+                v2::SessionConfigKind::Select(select) => {
+                    let choices: Vec<Choice> = match &select.options {
+                        v2::SessionConfigSelectOptions::Ungrouped(entries) => {
+                            entries.iter().collect()
+                        }
+                        v2::SessionConfigSelectOptions::Grouped(groups) => {
+                            groups.iter().flat_map(|group| &group.options).collect()
+                        }
+                        _ => Vec::new(),
+                    }
+                    .into_iter()
+                    .map(|entry| Choice {
+                        value: entry.value.0.to_string(),
+                        name: entry.name.clone(),
+                    })
+                    .collect();
+                    let value = select.current_value.0.to_string();
+                    let current = (choices.iter())
+                        .find(|choice| choice.value == value)
+                        .cloned()
+                        .unwrap_or(Choice {
+                            name: value.clone(),
+                            value,
+                        });
+                    OptionValue::Select { current, choices }
+                }
+                v2::SessionConfigKind::Boolean(boolean) => {
+                    OptionValue::Boolean(boolean.current_value)
+                }
+                _ => return None,
+            };
+            Some(OtherOption {
+                config_id: option.config_id.0.to_string(),
+                name: option.name.clone(),
+                description: option.description.clone(),
+                value,
+            })
+        })
+        .collect()
 }
 
 /// What the session's option of the `model` category offers, if the set

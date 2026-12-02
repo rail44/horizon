@@ -76,6 +76,18 @@ pub(crate) enum Entry {
     /// The reasoning effort the session runs with from here (`off`, `low`,
     /// `medium`, `high`, `max`).
     ThinkingLevelChange { level: String },
+    /// A config option of the agent's own mechanisms set to `value` from
+    /// here (`mode`, `continuation`).
+    OptionChange {
+        config_id: String,
+        value: serde_json::Value,
+    },
+    /// What the approval judge decided of a call.
+    JudgeVerdict { verdict: crate::judge::Verdict },
+    /// What the turn-continuation check decided at the end of a reply.
+    ContinuationVerdict {
+        verdict: crate::continuation::Verdict,
+    },
 }
 
 /// One named part of the system prompt in a `prompt` entry.
