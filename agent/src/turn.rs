@@ -37,9 +37,11 @@ use crate::decision::Decisions;
 use crate::judge::Judge;
 use crate::provider::Model;
 use crate::record::{Entry, Folded, MessageEdit, Record, Section, Task, fold};
+use crate::skills;
 use crate::tools::place::{Place, Places};
 use crate::tools::worktree::{self, Entered};
 use crate::tools::{BuiltIn, HasPlace};
+use oi_kit_agent::skills::SkillOperation;
 use oi_kit_agent::subagent::{SubagentOperation, SubagentRunner};
 use oi_kit_agent::tool::ToolProvider;
 
@@ -431,8 +433,10 @@ pub(crate) async fn run(
     // would ask about runs unasked; the unclaimed calls answered before the
     // model is asked again; the continuation check before the model is
     // asked, on a reply that ended the turn.
+    let window = model.window.tokens().await;
+    let has_skills = list_skills(store, window)?;
     let mut steps: Vec<Step<'_, Loaded, Effect>> = Vec::new();
-    if let Some(window) = model.window.tokens().await {
+    if let Some(window) = window {
         let summarizer = Arc::new(ProviderModel::new(
             model.provider.clone(),
             model.config.clone(),
@@ -456,6 +460,11 @@ pub(crate) async fn run(
         let source: Arc<dyn ExtensionSource<Loaded, ExtensionConfig>> = client_tools.clone();
         steps.push(Step::Operation(Arc::new(ExtensionOperation::new(source))));
     }
+    if has_skills {
+        steps.push(Step::Operation(Arc::new(SkillOperation::new(Arc::new(
+            skills::Found,
+        )))));
+    }
     // The children the tools started, waited for before the model is asked
     // again.
     if let Some(tasks) = &run.tasks {
@@ -475,6 +484,28 @@ pub(crate) async fn run(
     StateMachine::new(steps, cancel)
         .run(store, &store.id, emit)
         .await
+}
+
+/// Records the section listing the skills the session has now, when it
+/// is not what the record holds: the skills are found again at each turn.
+/// Whether it has any.
+fn list_skills(store: &Store, window: Option<usize>) -> Result<bool> {
+    let loaded = store.load()?;
+    let place = loaded.place();
+    let listed = skills::section(&place.user_skills().find(place.root()), window);
+    let held = (loaded.folded.sections.iter())
+        .find(|(name, _)| name == skills::SECTION)
+        .map(|(_, text)| text.clone());
+    let has_skills = listed.is_some();
+    if listed != held {
+        store.record.append([Entry::Prompt {
+            sections: vec![Section {
+                name: skills::SECTION.to_string(),
+                text: listed,
+            }],
+        }])?;
+    }
+    Ok(has_skills)
 }
 
 #[cfg(test)]

@@ -28,7 +28,9 @@ impl Agent {
             .env("HORIZON_CONFIG", dir.join("config.toml"))
             .env("HORIZON_AGENT_SESSIONS_DIR", dir.join("sessions"))
             .env_remove("HORIZON_TEST_AGENT_KEY")
-            .env_remove("EXA_API_KEY");
+            .env_remove("EXA_API_KEY")
+            // The user's skills are the test's own.
+            .env("HOME", dir.join("home"));
         if let Some(key) = key {
             command.env("HORIZON_TEST_AGENT_KEY", key);
         }
@@ -1709,5 +1711,73 @@ fn a_host_web_fetch_is_let_reach_stays_open_for_the_session() {
     let first = bodies.recv().unwrap().to_string();
     assert!(first.contains("\"web_fetch\""), "{first}");
     assert!(!first.contains("\"web_search\""), "{first}");
+    assert!(agent.end().success());
+}
+
+#[test]
+fn a_projects_skill_is_listed_and_loaded_with_its_files_unasked() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("work");
+    let skill = work.join(".agents/skills/greet");
+    std::fs::create_dir_all(skill.join("references")).unwrap();
+    std::fs::create_dir_all(work.join(".git")).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: greet\ndescription: Greets the reader by name.\n---\n\nSay hello warmly.\n",
+    )
+    .unwrap();
+    std::fs::write(skill.join("references/names.md"), "Use the given name.\n").unwrap();
+    let (url, bodies) = serve_script(vec![
+        Reply::Call("call_skill", "load_skill", json!({ "name": "greet" })),
+        Reply::Call(
+            "call_file",
+            "load_skill",
+            json!({ "name": "greet/references/names.md" }),
+        ),
+        Reply::Text(&["hello"]),
+    ]);
+    configure(dir.path(), &url);
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": work, "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "greet me" }] }),
+        &mut heard,
+    );
+    agent.updates_until(&mut heard, is_idle);
+    assert!(
+        !(heard.iter()).any(|message| message["method"] == json!("session/request_permission")),
+        "loading a skill is not asked about"
+    );
+    assert!(tool_call(&heard, "call_skill", "completed").is_some());
+    assert!(
+        tool_call(&heard, "call_skill", "pending")
+            .is_some_and(|pending| pending["title"] == json!("Load skill greet"))
+    );
+    let sent: Vec<Value> = bodies.try_iter().collect();
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    let system = sent[0]["messages"][0]["content"].to_string();
+    assert!(system.contains("# Skills"), "{system}");
+    assert!(
+        system.contains("greet: Greets the reader by name."),
+        "{system}"
+    );
+    assert!(offered(&sent[0]).contains(&"load_skill".to_string()));
+    let after_skill = sent[1].to_string();
+    assert!(after_skill.contains("Say hello warmly."), "{after_skill}");
+    assert!(after_skill.contains("references/names.md"), "{after_skill}");
+    let after_file = sent[2].to_string();
+    assert!(after_file.contains("Use the given name."), "{after_file}");
     assert!(agent.end().success());
 }

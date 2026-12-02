@@ -100,13 +100,17 @@ pub(crate) fn title(name: &str, input: &Value) -> String {
             str_field(input, "query").unwrap_or_default()
         ),
         "web_fetch" => format!("Fetch {}", str_field(input, "url").unwrap_or_default()),
+        "load_skill" => format!(
+            "Load skill {}",
+            str_field(input, "name").unwrap_or_default()
+        ),
         other => other.to_string(),
     }
 }
 
 fn kind(name: &str) -> v2::ToolKind {
     match name {
-        "fs_read" => v2::ToolKind::Read,
+        "fs_read" | "load_skill" => v2::ToolKind::Read,
         "fs_write" | "fs_edit" => v2::ToolKind::Edit,
         "bash" => v2::ToolKind::Execute,
         "fs_grep" | "fs_glob" | "web_search" => v2::ToolKind::Search,
