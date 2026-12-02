@@ -76,8 +76,9 @@ mod styles {
                  text-overflow: ellipsis; font-size: var(--meta-size);
                  line-height: var(--meta-line); color: var(--text-muted); }
     }
-    .over { width: 720px; height: 480px; display: flex; }
-    .over > .sessions { flex: 1; }
+    /* Over the workspace, as large as the shell's lists there are. */
+    .over { width: 560px; max-height: 400px; display: flex; flex-direction: column; }
+    .over > .sessions { flex: 1; min-height: 0; }
     @keyframes turn { to { transform: rotate(1turn); } }
     "}
 }

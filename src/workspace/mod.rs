@@ -211,18 +211,20 @@ pub(crate) mod styles {
         .empty { flex: 1; display: flex; align-items: center; justify-content: center;
                  color: var(--text-muted); outline: none; }
         /* What a workspace with no tab shows: the views a tab can show, to
-           search and pick from, framed as a card is. */
-        .choices { width: 380px; display: flex; overflow: hidden;
+           search and pick from, framed as a card is, as large as the list
+           is over the workspace (`.picker`). */
+        .choices { display: flex; overflow: hidden;
                    border: var(--line) solid var(--border); border-radius: var(--radius-large);
                    background: var(--background); color: var(--text); }
-        .choices > .picker { width: 100%; max-height: 320px; }
 
         /* What is over the workspace: a dialog, over all of it. */
         .over-workspace { z-index: 100; }
         .sheet { display: flex; }
         /* The shell's lists to pick from (`horizon_components::Picker`,
            whose own class is its sheet's): this class is put on each, and
-           sizes it, whatever its rows say. */
+           sizes it, whatever its rows say. What else is over the workspace
+           (the finder, the list of sessions, the agent's model picker) is
+           this size too. */
         .picker { width: 560px; max-height: 400px; }
     }
 "}

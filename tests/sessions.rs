@@ -1039,6 +1039,13 @@ fn the_session_manager_is_the_list_over_the_workspace() {
         opened.titles(),
         ["build", "tests", "measure", "shell", "wiki"]
     );
+    // As large as the shell's lists over the workspace are.
+    let over = horizon_ui::testing::find_one(&opened.app, opened.root, "over");
+    let bounds = (opened.app.document().borrow())
+        .get_client_bounding_rect(over)
+        .expect("a box");
+    assert_eq!(bounds.width, 560.);
+    assert!(bounds.height <= 400., "{bounds:?}");
     opened.until("the list's keys in the bar", || {
         let bar = opened.bar();
         bar.starts_with("j/kmove") && bar.ends_with("escclose")
