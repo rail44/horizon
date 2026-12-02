@@ -8,7 +8,7 @@ use horizon_components::{Picker, PickerRow};
 use horizon_ui::{Callback, Component, El};
 use horizon_workspace::{PluginPane, SessionKind};
 
-use super::{Modal, Placement, Shell, plugins};
+use super::{Modal, Placement, Shell, plugins, styles};
 use crate::extension::Extension;
 use std::sync::Arc;
 
@@ -101,4 +101,5 @@ pub(super) fn view(shell: Shell, placement: Placement) -> El {
         escape: ("close".to_string(), None),
     }
     .view()
+    .class(styles::PICKER)
 }

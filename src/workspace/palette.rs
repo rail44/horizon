@@ -6,8 +6,8 @@ use horizon_components::{Picker, PickerRow};
 use horizon_ui::{Callback, Component, El};
 use horizon_workspace::Workspace;
 
-use super::Shell;
 use super::commands::Listed;
+use super::{Shell, styles};
 
 /// The commands that match `query`, in the palette's order: by a
 /// command's title, its description, or what the shell sorts it under.
@@ -56,4 +56,5 @@ pub(super) fn view(shell: Shell) -> El {
         escape: ("close".to_string(), None),
     }
     .view()
+    .class(styles::PICKER)
 }
