@@ -45,8 +45,12 @@ The element hears them (`keydown`) and keeps them, spelled and named, in
 an attribute (`data-keys`); `El::keys_alone` (the alert dialog) is one
 that takes every key, and marks it so (`data-keys-alone`). Keys are
 spelled as a key binding is (`horizon_ui::Chord`): `enter`, `j`,
-`shift+x`, `ctrl+shift+c`. A plugin's view keeps them through the
-document's `set-attribute`, as any other attribute.
+`shift+x`, `ctrl+shift+c`. Keys whose doing changes with the view's
+state are given as a function (`.keys(move || vec![..])`): the element
+hears, and the attribute says, what the function gives now (the agent's
+composer: Enter approves and Escape denies while an approval waits with
+nothing typed, and send and leave otherwise). A plugin's view keeps them
+through the document's `set-attribute`, as any other attribute.
 
 The shell keeps its own keys the same way, so the bar knows nothing of
 workspace mode or of sheets:

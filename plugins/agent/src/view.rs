@@ -164,6 +164,13 @@ impl Agent {
         self.ask(Asked::Send(text));
     }
 
+    /// Whether Enter and Escape answer an approval: one is waited on, and
+    /// nothing is typed. (Followed where it is read.)
+    fn answering(&self) -> bool {
+        matches!(self.composer.get(), ComposerMode::Approval { .. })
+            && self.typed.with(|typed| typed.trim().is_empty())
+    }
+
     /// Denies the pending approval when nothing is typed; whether it did.
     fn deny_pending(&self) -> bool {
         let ComposerMode::Approval { id } = self.composer.get_untracked() else {
@@ -350,20 +357,28 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
                 }
             });
         })
-        .keys(vec![
-            // (Shift+Enter is a line.)
-            Key::new("enter", "send", move || {
-                state.submit();
-                set_rows.set(1);
-            }),
-            // Waiting on an approval with nothing typed, Escape denies it;
-            // otherwise it leaves the field for the view.
-            Key::new("esc", "deny or leave", move || {
-                if !state.deny_pending() {
-                    root.focus();
-                }
-            }),
-        ]);
+        // Waiting on an approval with nothing typed, Enter approves it and
+        // Escape denies it; otherwise Enter sends what is typed and Escape
+        // leaves the field for the view. The bar says which.
+        .keys(move || {
+            let answering = state.answering();
+            vec![
+                // (Shift+Enter is a line.)
+                Key::new(
+                    "enter",
+                    if answering { "approve" } else { "send" },
+                    move || {
+                        state.submit();
+                        set_rows.set(1);
+                    },
+                ),
+                Key::new("esc", if answering { "deny" } else { "leave" }, move || {
+                    if !state.deny_pending() {
+                        root.focus();
+                    }
+                }),
+            ]
+        });
 
     let composer = el("div").class(styles::COMPOSER).child(
         el("div")
@@ -393,10 +408,18 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
     );
 
     root.class(styles::AGENT)
-        .keys(vec![
-            Key::new("enter", "write", move || _ = state.field.focus()),
-            Key::when("esc", "deny", move || state.deny_pending()).hidden(),
-        ])
+        // (Escape denies an approval waited on with nothing typed, and is
+        // said while it does.)
+        .keys(move || {
+            let deny = Key::when("esc", "deny", move || state.deny_pending());
+            vec![
+                Key::new("enter", "write", move || _ = state.field.focus()),
+                match state.answering() {
+                    true => deny,
+                    false => deny.hidden(),
+                },
+            ]
+        })
         // Any character key moves into the field, for the typing that
         // follows.
         .on("keydown", move |event| {
@@ -688,10 +711,7 @@ fn approval_block(approval: &Approval, state: Agent) -> El {
             text: chrome::APPROVAL_NEEDED.into(),
         })
         .child(el("span").class(styles::REASON).text(&approval.reason))
-        .child(Chip {
-            tone: components::Tone::Muted.into(),
-            text: "Enter".into(),
-        })
+        // (Its keys, Enter and Esc, are said by the bar at the bottom.)
         .child(
             Button {
                 label: chrome::APPROVE.into(),
@@ -704,10 +724,6 @@ fn approval_block(approval: &Approval, state: Agent) -> El {
             }
             .class("approve"),
         )
-        .child(Chip {
-            tone: components::Tone::Muted.into(),
-            text: "Esc".into(),
-        })
         .child(
             Button {
                 label: chrome::DENY.into(),

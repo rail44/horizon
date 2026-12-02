@@ -703,3 +703,24 @@ fn a_rebuilt_agent_takes_the_new_sessions_and_the_older_one_ends() {
     assert_eq!(agents_of(&program).len(), 1, "the newer agent goes on");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// While an approval waits with nothing typed, the bar says that Enter
+/// approves and Escape denies; once something is typed, that Enter sends
+/// it and Escape leaves the field.
+#[test]
+fn the_bar_says_what_enter_and_escape_do_while_an_approval_waits() {
+    let opened = open(1);
+    opened.send("ask");
+    opened.until("the approval", || !opened.all("approval").is_empty());
+    opened.click(opened.field());
+    // (The bar's text runs each key into what it does.)
+    opened.until("the approval's keys", || {
+        let text = opened.text();
+        text.contains("enterapprove") && text.contains("escdeny")
+    });
+    opened.commit("a reason");
+    opened.until("the field's keys", || {
+        let text = opened.text();
+        text.contains("entersend") && text.contains("escleave") && !text.contains("enterapprove")
+    });
+}

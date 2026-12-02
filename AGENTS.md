@@ -496,8 +496,10 @@ their wiring:
 - **A view's keys are registered with `El::keys`.** Each key with what it
   does (`horizon_ui::keys::Key`), once on the element that hears it: the
   bar at the bottom of the window says the keys of the elements the focus
-  is in, from that registration (`docs/status-bar-design.md`). A key a
-  `keydown` handler of its own hears is not said there.
+  is in, from that registration (`docs/status-bar-design.md`). Where what
+  a key does changes with the view's state, the keys are given as a
+  function, which the registration follows. A key a `keydown` handler of
+  its own hears is not said there.
 - **Close vs. terminate are distinct.** Closing a pane/tab detaches sessions;
   `Terminate Active Session` is the explicit destructive command. Preserve
   this separation (see `docs/ux-principles.md`).
