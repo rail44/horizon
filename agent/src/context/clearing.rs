@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use anyhow::Result;
 use async_trait::async_trait;
-use oi_kit_agent::compaction::{awaits_compaction_reply, proactive_compaction_tokens};
+use oi_kit_agent::compaction::proactive_compaction_tokens;
 use oi_kit_agent::machine::MachineSession;
 use oi_kit_agent::operation::{Emitter, Operation, OperationResult, applied, not_applicable};
 use oi_kit_provider_types::conversation::Conversation;
@@ -81,11 +81,6 @@ where
         conversation: &Conversation,
         _emit: &Emitter,
     ) -> Result<OperationResult<E>> {
-        // A summary the model is writing is written over what it was asked
-        // with.
-        if awaits_compaction_reply(conversation) {
-            return not_applicable();
-        }
         let threshold = super::threshold(self.window, self.reserve);
         let over =
             proactive_compaction_tokens(session, conversation, &Chars, self.window, threshold)

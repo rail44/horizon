@@ -726,11 +726,22 @@ fn old_tool_results_are_cleared_near_the_window_and_the_conversation_is_compacte
 
     prompt(&mut agent, &session, "go on", &mut heard);
     let bodies_now: Vec<Value> = bodies.try_iter().collect();
-    // The model was asked for a summary, then sent it in place of the
-    // conversation.
-    let last = bodies_now.last().unwrap().to_string();
+    // The model was asked for a summary of the older conversation in a
+    // request of its own, then sent it in that part's place, with the
+    // recent part (the two newest reads) as it was.
+    let [asked, last] = &bodies_now[..] else {
+        panic!("{bodies_now:?}")
+    };
+    let asked = asked.to_string();
+    assert!(
+        asked.contains("Please summarize the conversation history"),
+        "{asked}"
+    );
+    assert!(!asked.contains("FILE-E"), "{asked}");
+    let last = last.to_string();
     assert!(last.contains("SUMMARY-TEXT"), "{last}");
-    assert!(!last.contains("FILE-E"), "{last}");
+    assert!(last.contains("FILE-D") && last.contains("FILE-E"), "{last}");
+    assert!(!last.contains("An old tool result was cleared"), "{last}");
     let compacted = (heard.iter())
         .filter(|message| kind(message) == "compaction_update")
         .map(update)

@@ -22,12 +22,11 @@ use oi_kit_agent::tool::ToolOperation;
 use oi_kit_agent::tool_approval::ToolApprovalOperation;
 use oi_kit_agent::unhandled_tool_calls::UnhandledToolCallsOperation;
 
-use oi_kit_agent::compaction::{CompactionEffect, CompactionOperation};
 use oi_kit_agent::events::AgentEvent;
 use oi_kit_context_management::ProviderModel;
 
 use crate::approval::Tiers;
-use crate::context::{self, CHARS_PER_TOKEN, COMPACTION_RESERVE, Chars, Cleared, Clearing};
+use crate::context::{CHARS_PER_TOKEN, Cleared, Clearing, Compaction};
 use crate::provider::Model;
 use crate::record::{Entry, Folded, MessageEdit, Record, Section, fold};
 use crate::tools::place::Place;
@@ -51,8 +50,6 @@ impl From<Cleared> for Effect {
         Self::Clear(cleared)
     }
 }
-
-impl CompactionEffect for Effect {}
 
 impl MachineEffect for Effect {
     fn ensure_message_ids(&mut self) {
@@ -303,8 +300,7 @@ pub(crate) async fn run(
         .with_request_preparer(Arc::new(RecordedPrompt));
     // Clearing before compaction, which then reads what is left. Compaction
     // before the exit on an error, as it recovers from a request too long
-    // for the window, and before the tools, as it takes the summary in from
-    // the reply that wrote it. The approval before the tools, so no call it
+    // for the window. The approval before the tools, so no call it
     // would ask about runs unasked; the unclaimed calls answered before the
     // model is asked again.
     let mut steps: Vec<Step<'_, Loaded, Effect>> = Vec::new();
@@ -314,11 +310,8 @@ pub(crate) async fn run(
             model.config.clone(),
         ));
         steps.push(Step::Operation(Arc::new(Clearing::new(window))));
-        steps.push(Step::Operation(Arc::new(CompactionOperation::new(
-            summarizer,
-            Arc::new(Chars),
-            window,
-            context::threshold(window, COMPACTION_RESERVE),
+        steps.push(Step::Operation(Arc::new(Compaction::new(
+            summarizer, window,
         ))));
     }
     steps.extend([

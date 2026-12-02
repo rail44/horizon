@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use oi_kit_agent::machine::MachineSession;
 use oi_kit_agent::operation::{Emitter, Operation, OperationResult};
@@ -10,6 +11,7 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use super::clearing::plan;
+use super::compaction::cut;
 use super::*;
 use crate::record::{Entry, MessageEdit, Record, fold};
 
@@ -168,4 +170,141 @@ async fn clearing_runs_once_within_the_reserve_of_the_window_and_only_when_it_ta
     // Too little to take out.
     let small = conversation(&[("a", 4_000), ("b", 20_000)]);
     assert!(clear(&clearing, 81_000, small).await.is_empty());
+}
+
+#[test]
+fn the_recent_part_is_cut_off_where_no_call_is_parted_from_its_result() {
+    let messages = conversation(&[("a", 4_000), ("b", 4_000)]);
+    // The last result alone fills the tail; its call stays with it.
+    assert_eq!(cut(&messages, 1_000), Some(3));
+    assert_eq!(messages[3].id.as_deref(), Some("ask-b"));
+    // A tail that holds everything leaves nothing to summarize.
+    assert_eq!(cut(&messages, 100_000), None);
+}
+
+/// A model that summarizes with `SUMMARY`.
+struct Summarizing;
+
+#[async_trait]
+impl oi_kit_context_management::CompactionModel for Summarizing {
+    async fn complete(
+        &self,
+        _system: &str,
+        _messages: &[Message],
+    ) -> Result<(Message, ProviderUsage), oi_kit_provider_types::errors::ProviderError> {
+        Ok((
+            Message::assistant().with_text("SUMMARY"),
+            ProviderUsage::new("m".into(), Usage::default()),
+        ))
+    }
+}
+
+/// What a test of compaction reads of its effects: the conversation it
+/// replaced, if any.
+enum Effect {
+    Replaced(Conversation),
+    Other,
+}
+
+impl From<Message> for Effect {
+    fn from(_message: Message) -> Self {
+        Self::Other
+    }
+}
+
+impl From<oi_kit_agent::operation::ConversationEffect> for Effect {
+    fn from(effect: oi_kit_agent::operation::ConversationEffect) -> Self {
+        match effect {
+            oi_kit_agent::operation::ConversationEffect::ReplaceConversation(replaced) => {
+                Self::Replaced(replaced)
+            }
+            _ => Self::Other,
+        }
+    }
+}
+
+impl oi_kit_agent::inference::InferenceEffect for Effect {
+    fn record_usage(_usage: ProviderUsage) -> Self {
+        Self::Other
+    }
+}
+
+/// The conversation `compaction` replaces `messages` with once the last
+/// request used `tokens`; `None` when it does not.
+async fn compact(
+    compaction: &Compaction,
+    tokens: i64,
+    messages: Vec<Message>,
+) -> Option<Conversation> {
+    let (events, _heard) = tokio::sync::mpsc::unbounded_channel();
+    let emit = Emitter::new(events, CancellationToken::new());
+    let session = Used {
+        tokens: Some(tokens),
+    };
+    let conversation = Conversation::new_unvalidated(messages);
+    let result = Operation::<Used, Effect>::run(compaction, &session, &conversation, &emit)
+        .await
+        .unwrap();
+    let OperationResult::Applied(step) = result else {
+        return None;
+    };
+    step.effects.into_iter().find_map(|effect| match effect {
+        Effect::Replaced(replaced) => Some(replaced),
+        Effect::Other => None,
+    })
+}
+
+fn sent(conversation: &Conversation) -> Vec<String> {
+    (conversation.agent_visible_messages().into_iter())
+        .map(|message| match message.id {
+            Some(id) => id,
+            None => message.as_concat_text(),
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn compaction_sends_the_summary_the_prompt_again_and_the_recent_part_as_it_was() {
+    // A window of 100k tokens, compacted within 20k of it, keeping 250
+    // tokens (1k characters) of the recent conversation.
+    let compaction = Compaction::with(Arc::new(Summarizing), 100_000, 20_000, 250);
+    let messages = conversation(&[("a", 4_000), ("b", 4_000)]);
+    assert!(
+        compact(&compaction, 70_000, messages.clone())
+            .await
+            .is_none()
+    );
+
+    let compacted = compact(&compaction, 81_000, messages).await.unwrap();
+    let sent = sent(&compacted);
+    assert!(sent[0].contains("SUMMARY"), "{sent:?}");
+    assert_eq!(sent[1..], ["go", "ask-b", "got-b"]);
+    // The person still sees all of it.
+    let shown: Vec<String> = (compacted.iter())
+        .filter(|message| message.is_user_visible())
+        .filter_map(|message| message.id.clone())
+        .collect();
+    assert_eq!(shown, ["prompt", "ask-a", "got-a", "ask-b", "got-b"]);
+}
+
+#[tokio::test]
+async fn a_request_refused_as_too_long_is_compacted_and_the_refusal_is_not_kept() {
+    let compaction = Compaction::with(Arc::new(Summarizing), 100_000, 20_000, 250);
+    let mut messages = conversation(&[("a", 4_000), ("b", 4_000)]);
+    messages.push(
+        Message::assistant()
+            .with_error(
+                oi_kit_provider_types::conversation::message::MessageErrorKind::ContextLengthExceeded,
+                "too long",
+            )
+            .with_id("refused"),
+    );
+    // Whatever the last request used.
+    let compacted = compact(&compaction, 10, messages).await.unwrap();
+    assert!(
+        compacted
+            .iter()
+            .all(|message| message.id.as_deref() != Some("refused"))
+    );
+    assert_eq!(sent(&compacted)[1..], ["go", "ask-b", "got-b"]);
 }

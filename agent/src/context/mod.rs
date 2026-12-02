@@ -2,10 +2,12 @@
 //! (docs/agent-oikit-runtime-design.md, "文脈の管理"). Two operations,
 //! each run once the context comes within a reserve of the window:
 //! clearing, which hides the bodies of old tool results from the model and
-//! can be undone, and oi-kit's compaction, which has the model summarize
-//! the conversation and sends the summary in its place.
+//! can be undone, and compaction, which has the model summarize the older
+//! conversation and sends the summary in its place, with the recent part
+//! as it was.
 
 mod clearing;
+mod compaction;
 pub(crate) mod window;
 
 use async_trait::async_trait;
@@ -13,6 +15,7 @@ use oi_kit_context_management::TokenEstimator;
 use oi_kit_provider_types::conversation::message::{Message, MessageContent, ToolResponse};
 
 pub(crate) use clearing::{Cleared, Clearing, cleared_copy};
+pub(crate) use compaction::Compaction;
 pub(crate) use window::Window;
 
 /// Characters counted as one token where a count is estimated.
@@ -24,6 +27,9 @@ pub(crate) const CLEARING_RESERVE: usize = 49_152;
 pub(crate) const COMPACTION_RESERVE: usize = 16_384;
 /// The most recent tool results, about this many tokens of them, are kept.
 pub(crate) const CLEARING_TAIL: usize = 16_384;
+/// Compaction keeps about this many tokens of the most recent
+/// conversation as it was.
+pub(crate) const COMPACTION_TAIL: usize = 20_000;
 /// Clearing runs only when it takes out at least this many tokens.
 pub(crate) const CLEARING_FLOOR: usize = 16_384;
 

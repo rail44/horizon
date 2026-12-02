@@ -52,7 +52,7 @@ goose 本体(`goose` crate)にある hooks(Open Plugins の形式のコマンド
 |---|---|---|
 | `message` | oi-kit の `Message`。1 メッセージ 1 行 | `ConversationEffect::AppendMessage` |
 | `message_edit` | `targetId`(対象のメッセージの oi-kit の id。`replace` の後のメッセージも同じ規則で指せる)と、表示の可否・operation のメモ・tool call の meta の書き換え・clearing(`cleared`: 伏せる tool call の id ごとに、代わりに送る文)のどれか | `SetMessageVisibility`・`SetMessageOperationNote`・`PatchToolRequestMeta`・clearing |
-| `replace` | 会話を丸ごと | `ReplaceConversation`。oi-kit の圧縮もこれで書く |
+| `replace` | 会話を丸ごと | `ReplaceConversation`。圧縮もこれで書く |
 | `prompt` | system prompt の節(名前ごと、`null` で外す)と、足したツール・外したツール。最初の要求で全部、以降は変わった分 | ランタイムの `InferenceRequestPreparer` |
 | `model_change`・`thinking_level_change` | モデル、reasoning effort | ACP の `session/set_config_option` |
 | `usage` | 一回の要求の usage | `InferenceEffect::record_usage` |
@@ -77,7 +77,7 @@ goose 本体(`goose` crate)にある hooks(Open Plugins の形式のコマンド
 ### 実装の最初に確かめること
 
 - ストリーミングの断片が同じメッセージの `id` を持つか。oi-kit の inference は受け取った断片ごとに `AppendMessage` を出す。同じ `id` なら、一ステップの効果を書くときに一行にまとめる。
-- oi-kit の圧縮(`standalone`・`complete`)が `compact` に渡す会話から、要約と残す範囲を取り出せるか。→ 取り出す形をとらず `replace` で書く。oi-kit の `compact` が渡すのは、前のメッセージをすべてモデルから隠し、要約・続きの指示・最後の依頼の写しを足した会話で、隠し方を自前で写すとずれる恐れがある。圧縮は窓の近くでしか起きない。
+- oi-kit の圧縮(`standalone`・`complete`)が `compact` に渡す会話から、要約と残す範囲を取り出せるか。→ 圧縮は oi-kit の `CompactionOperation` を使わず自前の operation にし(「文脈の管理」)、`replace` で書く。圧縮は窓の近くでしか起きない。
 
 セッションをまたいだ索引(recall、一覧)は記録に持たない。要るときは、記録から作り直せる読み手として足す。
 
@@ -163,8 +163,10 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 - **窓**: `default_model` の `context_window`、なければプロバイダの `/models` の一覧でそのモデルの項目が申告する値(`context_length`・`metadata.context_length`・`context_window`・`max_context_length` の順に、正の数)、なければ oi-kit のモデルのカタログ(項目の名前、vendor の順に引く)。どれもなければ、文脈を管理しない。プロセスごとに最初のターンで一度調べる。OpenAI 互換の面に窓を申告する標準の欄はなく、OpenAI 本家・Gemini の互換の口・Ollama の `/v1/models` は申告しない。Ollama の `/api/show` のようなプロバイダ固有の API は読まない。
 - **文脈の大きさ**: 最後の要求の usage(`total_tokens`)に、その後のツールの結果の見積もり(文字数 / 4)を足し、その後 clearing が取り除いた分を引く。圧縮の後は usage を捨て、見えるメッセージの見積もりで数える。見積もりは要求が実際に送るもの(ツールの結果は content、構造化された写しは送らない)で数える。
 - **clearing**(`agent/src/context/clearing.rs`): `窓 − 49,152` を超えたら、直近の約 16,384 トークンを除いた古いツールの結果を、ツール名・引数の要点・元の大きさ・「もう一度実行すれば見られる」を書いた一行に置き換えて送る。取り除けるのが 16,384 トークンに満たなければ動かない(プロンプトのキャッシュが崩れるのを、たまに一度に留める)。記録には `message_edit` の `cleared` として残り、元の結果は記録にも、ACP で読み返したときの表示にも残る。oi-kit の要約の返事を待っている間は動かない。
-- **圧縮**: oi-kit の `CompactionOperation` を、同じプロバイダとモデル(`ProviderModel`)、in-band(今の会話の先頭を保ったまま要約を頼む)で使う。`窓 − 16,384`(要約を書く余地)を超えたら動く。文脈の長さの超過で要求が断られたときも、ツールの結果を減らしながら別の要求で要約する(oi-kit の standalone)。要約は oi-kit の構造化されたテンプレート(目的・概念・ファイルとコード・エラー・利用者の発言・残りの作業・今の作業)で、要約の後の会話は、要約・続きの指示・最後の依頼の写しになる。
-- **並べ方**: clearing、圧縮、`ExitOnError` の順で、承認とツールより前。圧縮は文脈の超過のエラーから回復し、要約の返事をツールより先に受け取るので、エラーで止める operation とツールの前に置く。
+- **圧縮**(`agent/src/context/compaction.rs`): `窓 − 16,384`(要約を書く余地)を超えたら動く。末尾の約 20,000 トークンを原文のまま残し(切る位置は、ツールの結果の途中にならないよう前へずらす)、それより前を、同じプロバイダとモデル(oi-kit の `ProviderModel`)への別の要求で、oi-kit の `summarize` とその構造化されたテンプレート(目的・概念・ファイルとコード・エラー・利用者の発言・残りの作業・今の作業)で要約する。要約が文脈に収まらなければ、`summarize` がツールの結果を減らしてやり直す。要約の後にモデルへ送るのは、要約、今のターンの依頼の写し(依頼が要約した側にあるときだけ)、原文の直近。前の部分はモデルから隠すだけで会話に残り、利用者には見える。前の要約がある部分を要約するときは、その要約も要約の入力に入る。要約の後、モデルが一度答えるまでは再び圧縮しない。答えを待っているツールの呼び出しがある間も圧縮しない。要約に失敗したら、エラーのメッセージでターンを止める。
+- **文脈の長さの超過からの回復**: 要求が文脈の長さの超過で断られたら、同じ形で圧縮し、断られたというエラーのメッセージを置き換えた会話から外して続ける(記録の前の行には残る)。一つのターンで 2 回まで。
+- **直近を残す形**: oi-kit の `CompactionOperation` は直近を原文で残さず、要約・続きの指示・最後の依頼の写しだけを送る。pi・Flue・eve は直近(pi 20,000、Flue 8,000、eve 最大 20,000 トークンと直近 10 件)を原文で残す(`docs/research/agent-frameworks-core-and-extension-2026-11-23.md` §8)ので、その形にそろえた。要約を別の要求でするので、要約の要求にはプロンプトのキャッシュが効かない。
+- **並べ方**: clearing、圧縮、`ExitOnError` の順で、承認とツールより前。圧縮は文脈の超過のエラーから回復するので、エラーで止める operation の前に置く。
 - **ACP**: 記録に `replace` を書いたときに `AgentEvent::HistoryReplaced` を出し、ACP の側で `compaction_update`(completed と要約の本文、id は要約のメッセージの id)にする。resume で読み返すときは、会話の中の要約のメッセージの位置に同じ区切りを出す。モデルにだけ見えるメッセージ(clearing の写し)のツールの結果は読み返さない。
 - 予約・直近の量・下限は、コードで operation を組むときの値(`agent/src/context/mod.rs`)で、`config.toml` の鍵にはしない。
 - 手で圧縮する命令(oi-kit の `compact`)と、clearing をビューに区切りとして出すことは、まだ載せていない。
@@ -176,4 +178,3 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 ## 未決
 
 - **実行時の切り替えの形**: どの機構を config option として出すか。
-- **圧縮の後に直近を原文で残すか**: oi-kit の圧縮は直近のメッセージを原文で残さず、要約(利用者の発言の書き写しと今の作業を含む)と最後の依頼の写しだけを送る。pi・Flue・eve は直近(pi 20,000、Flue 8,000、eve 最大 20,000 トークンと直近 10 件)を原文で残す(`docs/research/agent-frameworks-core-and-extension-2026-11-23.md` §8)。残すなら、oi-kit の `summarize` とテンプレートを使う自前の operation になる。
