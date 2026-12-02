@@ -1,224 +1,127 @@
 # Horizon
 
-Horizon is a keyboard-first command workspace for the desktop: one window of
-tabs and split panes in which terminals, AI agent sessions and extension
-views run side by side as sessions attached to panes. Every operation is a
-command, reachable from the keyboard, the palette, or the `horizon` CLI.
+**A keyboard-first workspace for terminals and AI agents.**
 
-Horizon is not a terminal emulator, an AI chat app or an IDE; it is the
-workspace those run in (`docs/ux-principles.md`).
+Horizon is a desktop app: one window of tabs and split panes, where each
+pane shows a *session* — a terminal, an agent conversation, or a view an
+extension provides. You arrange it and drive it with commands, from the
+keyboard, a palette, or the `horizon` command line.
 
-> **Status:** early and moving fast. Runs on Linux and macOS.
-> `docs/roadmap.md` holds the open work.
+It runs on Linux and macOS. It is early, and changes quickly.
 
-## What it does
+## Ideas
 
-- **Workspace.** One tree of panes, splits and tab groups, driven from
-  *workspace mode* (`ctrl+'`) with vim-like keys or with the pointer. The
-  workspace — tabs, weighted splits, focus, which session each pane shows —
-  is restored on the next start.
-- **Sessions outlive panes.** Closing a pane or tab *detaches* its session;
-  only `Terminate Active Session` ends one. Detached sessions can be
-  attached again anywhere.
-- **Terminals** are owned by a daemon, `horizon-terminald`, so they survive
-  the window closing, and a rebuilt daemon takes them over without ending
-  them (`Reload Terminal Runtime`). The engine is libghostty-vt, with Kitty
-  keyboard protocol support.
-- **Agent sessions** run in `horizon-agent`, an [ACP](https://agentclientprotocol.com)
-  agent built on goose's oi-kit, started as Horizon's child. Its shell
-  commands run contained by [Fence](https://github.com/fencesandbox/fence);
-  what crosses the boundary asks for approval. Sessions are recorded as
-  JSONL and resume when the agent restarts.
-- **Extensions** are WebAssembly components (`wasm32-wasip2`) that put a
-  view in a pane: the agent's view, the list of sessions, a Markdown view,
-  the project wiki, the theme settings, an image viewer and the status bar
-  all ship this way (`plugins/`). A component rebuilt while Horizon runs is
-  loaded again with no restart.
-- **A task board** of the project's work, as a list and a thread view, also
-  reachable from the CLI (`horizon board ...`).
-- **A CLI control plane.** `horizon <subcommand>` drives a running Horizon
-  over a Unix socket, so scripts — and agents inside its panes — can open
-  panes, send prompts, approve tool calls and read the workspace's state.
+**A pane is not its session.** Closing a pane or a tab only detaches the
+session it showed; the session goes on, and can be put back in any pane.
+Ending one is a separate, explicit command.
 
-The window is drawn with [Blitz](https://github.com/DioxusLabs/blitz)
-(Stylo, Taffy, Parley, Vello): each view builds a CSS document once and
-follows signals afterwards (`docs/ui-foundation-migration-design.md`).
+**Closing the window loses nothing.** Terminals live in a daemon of their
+own, so whatever runs in them keeps running, and agent conversations are
+recorded; the next start opens the same panes over the same sessions. A
+rebuilt terminal daemon takes the running terminals over instead of ending
+them.
 
-## Architecture at a glance
+**Everything is a command.** Keys, the palette and the CLI are bindings to
+one set of commands. A shell script — or an agent working in one of the
+panes — can open panes, send an agent a prompt, or answer its approvals the
+same way a person does.
 
-```
-horizon (the window: workspace, views, command model)
- ├── horizon-terminald   daemon owning every PTY; spawned on demand,
- │                       outlives the window          (crates/horizon-terminald)
- ├── horizon-logd        daemon writing the task board's event log
- │                                                    (crates/horizon-logd)
- ├── horizon-agent       ACP agent over stdio; Horizon's child,
- │                       restarted when it ends       (agent/, its own workspace)
- └── extensions          wasm components loaded into panes  (plugins/*)
-```
+**Views are extensions.** Most of what a pane can show is a WebAssembly
+component loaded at run time, and one rebuilt while Horizon runs is loaded
+again, with no restart.
 
-Domain logic lives in crates with no UI in them (`crates/horizon-workspace`,
-`crates/horizon-terminal-core`, `crates/horizon-board`, ...); `src/` holds
-the views and their wiring. `AGENTS.md` has the module map.
+## What is in it
 
-## Requirements
+- **Terminal** — the libghostty-vt engine; PTYs owned by the
+  `horizon-terminald` daemon.
+- **Agent** — `horizon-agent`, an [ACP](https://agentclientprotocol.com)
+  agent whose loop is goose's oi-kit, started as Horizon's child. It reads,
+  writes and searches files, runs shell commands inside a
+  [Fence](https://github.com/fencesandbox/fence) sandbox, and asks before
+  anything that reaches beyond it. Every session also gets the project's
+  task board and wiki as tools. Any other ACP agent can take its place
+  (`[agent] command` in the configuration).
+- **Task board** — the project's tasks, as a ranked list and a thread per
+  task; also `horizon board ...` from a shell.
+- **Extensions that ship with it** — the agent's view, the list of
+  sessions, a Markdown viewer, the project wiki, theme settings, an image
+  viewer, and the status bar that shows the keys of whatever has the focus.
 
-- Rust (stable) with the `wasm32-wasip2` target:
-  `rustup target add wasm32-wasip2`.
-- [Zig](https://ziglang.org) 0.17, which builds the terminal engine from
-  source (e.g. `proto install zig 0.17.1 --pin global`).
+## Getting started
+
+### Requirements
+
+- Rust, with the WebAssembly target: `rustup target add wasm32-wasip2`
+- [Zig](https://ziglang.org) 0.17, which builds the terminal engine
 - [Fence](https://github.com/fencesandbox/fence) for the agent's sandbox
-  (on Linux it also needs `bwrap` and `socat`). Optional: without it,
+  (on Linux, also `bwrap` and `socat`). Without it Horizon still runs, and
   every shell command the agent runs asks to run unsandboxed.
-- Optional, for development: [`just`](https://github.com/casey/just),
-  [`cargo-nextest`](https://nexte.st), the
-  [`quint`](https://github.com/informalsystems/quint) CLI for the model
-  test, and [kache](https://crates.io/crates/kache) to share build outputs
-  across worktrees. `AGENTS.md` ("Build setup") has the details.
 
-## Build and run
+### Build and run
 
-Horizon is four builds: the workspace, the agent (a workspace of its own)
-and the extensions (built for wasm).
+Horizon is three builds — the app and its daemons, the agent (a Cargo
+workspace of its own), and the extensions:
 
 ```sh
-cargo build --workspace            # horizon, horizon-terminald, horizon-logd, ...
-./scripts/agent.sh build           # horizon-agent, into the same target/
-./scripts/extensions.sh build      # the extensions, into target/wasm32-wasip2/
+cargo build --workspace
+./scripts/agent.sh build
+./scripts/extensions.sh build
 ./target/debug/horizon
 ```
 
-`just dev` does all four (and `just dev-release` the same in release).
-Prefer it to `cargo run`, which rebuilds only the `horizon` binary: a
-runtime that was never built, or is stale, makes its panes fail to start,
-and a missing extension means that view is simply not there.
+or, with [just](https://github.com/casey/just), `just dev` (`just
+dev-release` for an optimized build). The agent's pane is an extension too:
+without the third build, Horizon starts with no agent and none of the views
+listed above as extensions.
 
-After a change:
+### Pick a model
 
-- **Agent** (`agent/`): rebuild it; new or reopened agent sessions start on
-  the new binary, no restart needed.
-- **Terminal runtime**: rebuild, then run `Reload Terminal Runtime`; running
-  terminals carry over. A terminal *protocol version* bump needs a full
-  Horizon restart instead.
-- **Extensions**: rebuild; the running Horizon loads them again by itself.
-
-## Configuration
-
-Horizon reads one optional file, `$XDG_CONFIG_HOME/horizon/config.toml`
-(falling back to `~/.config/horizon/config.toml`; `HORIZON_CONFIG`
-overrides the path). `config.example.toml` is the reference for every key,
-what `Reload Config` applies live, and what needs a restart.
-
-The agent needs a model to run on. Name a provider and a model:
+The agent needs a model. In `~/.config/horizon/config.toml`:
 
 ```toml
-default_model = { provider = "synthetic", model = "hf:deepseek-ai/DeepSeek-V4.1-Flash" }
+default_model = { provider = "ollama", model = "gpt-oss:20b" }
 
 [[providers]]
-name = "synthetic"
-base_url = "https://api.synthetic.new/openai/v1"
-api_key_env = "SYNTHETIC_API_KEY"
+name = "ollama"
+vendor = "ollama"   # a local Ollama; "openai" for any OpenAI-compatible endpoint
 ```
 
-Providers are reached on OpenAI's chat-completions wire (`vendor =
-"openai"`, the default, or `"ollama"`). Keys are read from the environment
-variable `api_key_env` names — never from the file. Without
-`default_model`, an agent turn fails at once and says why.
+A provider is reached on OpenAI's chat-completions API. Its key is read from
+an environment variable (the one `api_key_env` names), never from the file.
+`config.example.toml` lists every setting.
 
-## Using it
+### First steps
 
-Press `ctrl+'` to enter **workspace mode**, and `:` there to open the
-command palette. An empty workspace is a command surface of its own: `:`
-works there directly and opens the view chooser.
+`ctrl+'` enters *workspace mode*, where single keys act on the panes:
 
-| Key (workspace mode)   | Does |
-|------------------------|------|
-| `h` `j` `k` `l` / arrows | move the cursor between panes (`k` from a group's top pane reaches its tab strip) |
-| `H` `J` `K` `L` / Shift+arrows | swap the pane (or, on a tab strip, the tab group) with its neighbor |
-| `t` / `s`              | new tab / split, through the view chooser |
-| `a`                    | new agent session |
-| `x`                    | close (the session is detached, not ended) |
-| `m`                    | move the pane to another tab, or a new one |
-| `tab` / `shift+tab`    | next / previous tab |
-| `<` `>` `-` `+` `=`    | narrow, widen, shorten, heighten, even out the split |
-| `:`                    | command palette |
-| `enter` / `esc`        | go to the pane under the cursor / leave the mode |
+| Key | |
+|---|---|
+| `h` `j` `k` `l` | move between panes |
+| `H` `J` `K` `L` | swap a pane with its neighbor |
+| `t` / `s` | new tab / split to the right |
+| `a` | new agent session |
+| `x` | close the pane (its session is detached) |
+| `<` `>` `-` `+` `=` | resize the split, or even it out |
+| `:` | the command palette |
+| `enter` / `esc` | go to the pane / go back |
 
-With the pointer, a view is dragged by its tab's label (or the name tag in
-its pane's corner): onto another view to swap, onto its edge to go beside
-it, onto a tab strip to become a tab. Split boundaries drag too.
+From the palette, `Manage Sessions` lists every session, detached ones
+included. The bar at the bottom of the window shows the keys available
+wherever you are.
 
-The bar at the bottom of the window always shows the keys of what has the
-focus.
-
-### Commands
-
-The palette lists every command; the ones worth a first try:
-
-- `New Tab…`, `Split Right…` / `Left…` / `Down…` / `Up…` — open a view
-  (Terminal, Agent, an extension's view) from the view chooser.
-- `Close Active Pane`, `Close Active Tab` — detach, don't end.
-- `Terminate Active Session`, `Terminate All Detached Sessions` — end.
-- `Manage Sessions` — the list of sessions over the workspace: grouped by
-  project, what waits on you first. `Enter` goes to a session (a detached
-  one is put in a split), `n` jumps to the next one waiting, `/` searches,
-  `t` opens a terminal in its directory, `x` / `X` terminate it (and what
-  was derived from it). `horizon new sessions` puts the same list in a pane.
-- `Move to Tab…`, `Apply Layout…` (layouts named in `config.toml`'s
-  `[layouts.<name>]`; `startup_layout` applies one at start).
-- `Open Board`, `Open Terminal in Session Directory`.
-- `Reload Config`, `Reload Terminal Runtime`, `Reset Extensions`.
-- `Increase Font Size`, `Decrease Font Size`, `Reset Font Size`.
-
-### The CLI
-
-`horizon` with no arguments launches the window; with a subcommand it is a
-client of a running Horizon. Inside a pane, `HORIZON_SOCKET` and
-`HORIZON_SESSION_ID` are set, so commands target the enclosing Horizon and
-a bare `--split` means "next to this pane".
+From a shell inside a pane, `horizon` drives the window it runs in:
 
 ```sh
-horizon new terminal --split               # a terminal beside this pane
-horizon new agent --prompt "Explain src/"  # an agent session with a first prompt
+horizon new agent --prompt "Explain this repository" --split
 horizon new markdown README.md
-horizon sessions                           # the sessions, with their ids
-horizon send <session-id> "and now the tests"
-horizon approve <session-id> <occurrence-id>
-horizon state --json                       # the workspace, as data
-horizon board list                         # the task board
+horizon sessions
 ```
 
-A mistyped command prints the usage with every subcommand;
-`docs/cli-control-plane-design.md` is the full contract.
+## Working on Horizon
 
-## Development
-
-`AGENTS.md` is the guide for working in this repository, by people and
-agents alike: build setup, conventions, and the **quality gate** that must
-be clean before work is finished (`scripts/gate.sh` runs it). There is no
-CI.
-
-Views are tested without a window: tests build a view or the whole shell
-into a document, feed it input events, assert on the document, and paint
-it to pixels on the CPU when what is drawn matters (`tests/`). Other
-tests run the shell over the real `horizon-terminald`, `horizon-logd` and
-`horizon-agent`.
-
-```sh
-cargo nextest run --workspace       # the root workspace's tests
-./scripts/agent.sh nextest run      # the agent's
-```
-
-An extension being written can be shown in the running Horizon from its
-component file: `horizon new preview <extension.wasm>` reloads it on every
-build (`docs/preview-pane-design.md`).
-
-## Documentation
-
-- `docs/ux-principles.md` — what Horizon is for, and what it is not.
-- `docs/roadmap.md` — the current position and the open work.
-- `docs/*-design.md` — one design record per decision, e.g.
-  `workspace-mode-design.md`, `terminald-split-design.md`,
-  `agent-oikit-runtime-design.md`, `extension-boundary-design.md`,
-  `theme-design.md`.
-- `config.example.toml` — every configuration key.
+[`AGENTS.md`](AGENTS.md) is the guide to this repository, for people and
+coding agents alike: setup, conventions, testing, and the quality gate
+every change passes before it lands (there is no CI). Design decisions are
+recorded under [`docs/`](docs/); [`docs/ux-principles.md`](docs/ux-principles.md)
+says what Horizon is meant to be, and [`docs/roadmap.md`](docs/roadmap.md)
+what is being worked on.
