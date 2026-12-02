@@ -39,16 +39,15 @@ pub(crate) mod styles {
              font-family: var(--font-family); font-size: var(--body-size);
              line-height: var(--body-line);
         .column { flex: 1; min-height: 0; overflow-y: scroll;
-                  padding: var(--u24) 1px var(--u32) 1px; }
+                  padding: var(--u24) var(--u16) var(--u32) var(--u16); }
         .unit { padding-bottom: var(--u8); }
-        .user { margin-left: var(--u24); padding: var(--u8) var(--u16); border-radius: var(--radius);
+        .user { margin-left: auto; width: fit-content; max-width: 80%;
+                padding: var(--u8) var(--u16); border-radius: var(--radius);
                 background: var(--band); white-space: pre-wrap; }
         .user.muted { color: var(--text-muted); }
-        .turn { position: relative; display: flex; flex-direction: column;
+        .turn { display: flex; flex-direction: column;
                 gap: var(--u4); padding: var(--u8) var(--u16);
                 border: var(--line) solid var(--border); border-radius: var(--radius); }
-        .bar { position: absolute; left: 0; top: 0; bottom: 0; width: var(--line-strong);
-               background: var(--accent); }
         .notice { padding: 0 var(--u16); }
         .task { padding: 0 var(--u16); font-size: var(--meta-size);
                 line-height: var(--meta-line); color: var(--text-muted); }
@@ -97,7 +96,7 @@ pub(crate) mod styles {
         .thinking .d { animation: thinking 1.2s linear infinite; }
         .thinking .d1 { animation-delay: -0.8s; }
         .thinking .d2 { animation-delay: -0.4s; }
-        .composer { flex: none; padding: 0 var(--u24) var(--u12) var(--u24); }
+        .composer { flex: none; padding: 0 var(--u16) var(--u12) var(--u16); }
         .box { display: flex; flex-direction: column; gap: var(--u4);
                padding: var(--u8) var(--u16); border: var(--line) solid var(--border);
                border-radius: var(--radius); }
@@ -498,9 +497,6 @@ fn turn_card(turn: &Turn, state: Agent) -> El {
     let carried = move || running && state.status.get().running();
     let carrier = running_receipt(turn).map(|receipt| receipt.key);
     let card = el("div").class(styles::TURN);
-    if running {
-        card.child(el("div").class(styles::BAR));
-    }
     for part in &turn.parts {
         match part {
             TurnPart::Text(text) => {
