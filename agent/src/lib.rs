@@ -26,8 +26,8 @@ pub struct Start {
     pub places: Places,
 }
 
-/// The model sessions run on.
-pub struct ModelChoice(provider::Model);
+/// The models sessions run on.
+pub struct ModelChoice(provider::Models);
 
 impl Start {
     /// `config` and the environment `var` reads.
@@ -35,7 +35,7 @@ impl Start {
         let fence = (config.sandbox.fence_path()).unwrap_or_else(|| fence_on_path(&var));
         Self {
             sessions: places::sessions_dir(&var),
-            model: provider::default_model(config, &var).map(ModelChoice),
+            model: provider::Models::read(config, &var).map(ModelChoice),
             places: Places::new(
                 horizon_config::project_grants(config),
                 Arc::new(FenceRuntime::new(fence)),

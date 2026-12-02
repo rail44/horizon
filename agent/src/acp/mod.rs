@@ -2,6 +2,7 @@
 //! client, which starts, lists, resumes, prompts, cancels and closes
 //! sessions.
 
+mod options;
 mod rpc;
 mod system_prompt;
 mod tool_calls;
@@ -22,7 +23,7 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
 use crate::client_tools::Servers;
-use crate::provider::Model;
+use crate::provider::Models;
 use crate::record::{self, Entry, Record, Section};
 use crate::tools::place::Places;
 use crate::tools::worktree;
@@ -30,13 +31,13 @@ use crate::turn::{Store, first_sections};
 use rpc::{Incoming, Out, RpcError};
 
 /// Serves the client that writes `input` and reads `output` until it closes
-/// `input`. Sessions are recorded in `sessions`; their turns run on
-/// `model`, or end at once with why there is none.
+/// `input`. Sessions are recorded in `sessions`; their turns run on one of
+/// `models`, or end at once with why there is none.
 pub async fn serve(
     input: impl AsyncBufRead + Unpin,
     mut output: impl AsyncWrite + Unpin + Send + 'static,
     sessions: PathBuf,
-    model: Result<crate::provider::Model, String>,
+    models: Result<Models, String>,
     places: Places,
 ) -> anyhow::Result<()> {
     let (out, mut outgoing) = Out::new();
@@ -51,7 +52,7 @@ pub async fn serve(
     });
     let agent = Arc::new(Agent {
         dir: sessions,
-        model,
+        models: models.map(Arc::new),
         places,
         servers: Arc::default(),
         out,
@@ -78,7 +79,7 @@ pub async fn serve(
 
 struct Agent {
     dir: PathBuf,
-    model: Result<Model, String>,
+    models: Result<Arc<Models>, String>,
     places: Places,
     /// The MCP servers the client hands its sessions.
     servers: Arc<Servers>,
@@ -134,6 +135,9 @@ impl Agent {
         if method == METHODS.session_prompt {
             return answer(self.prompt(read(params)?)?);
         }
+        if method == METHODS.session_set_config_option {
+            return answer(self.set_config_option(read(params)?)?);
+        }
         if method == METHODS.session_close {
             return answer(self.close(read(params)?));
         }
@@ -166,7 +170,7 @@ impl Agent {
     /// A new session in `request`'s directory, its system prompt the agent's
     /// own sections and then, when the client gave them, `instructions`.
     fn new_session(
-        &self,
+        self: &Arc<Self>,
         request: v2::NewSessionRequest,
         instructions: Option<String>,
     ) -> Result<v2::NewSessionResponse, RpcError> {
@@ -180,7 +184,9 @@ impl Agent {
         }));
         (record.append([Entry::Prompt { sections }])).map_err(internal)?;
         self.hold(&id, record, &cwd, request.mcp_servers);
-        Ok(v2::NewSessionResponse::new(v2::SessionId::new(id)))
+        let options = self.config_options(&id);
+        self.list_models_for(&id);
+        Ok(v2::NewSessionResponse::new(v2::SessionId::new(id)).config_options(options))
     }
 
     /// The sessions recorded here, each in the directory it works in: one
@@ -215,6 +221,11 @@ impl Agent {
             }
         };
         let loaded = session.store.load().map_err(internal)?;
+        // Its options, before its history: the client reads them from the
+        // update.
+        let options = self.config_options(&id);
+        self.update(&id, updates::options(options.clone()));
+        self.list_models_for(&id);
         let root = session.store.place().root().to_path_buf();
         for update in updates::replay(&loaded.folded.conversation, &root) {
             self.update(&id, update);
@@ -222,7 +233,7 @@ impl Agent {
         // Calls that waited for a person when the session stopped are put to
         // the client again.
         if session.busy() {
-            return Ok(v2::ResumeSessionResponse::new());
+            return Ok(v2::ResumeSessionResponse::new().config_options(options.clone()));
         }
         let waits = (loaded.folded.conversation.iter()).any(|message| {
             (message.content.iter())
@@ -234,10 +245,10 @@ impl Agent {
             self.update(&id, updates::moved());
         }
         if waits && self.start(&id, &session, Work::Settle) {
-            return Ok(v2::ResumeSessionResponse::new());
+            return Ok(v2::ResumeSessionResponse::new().config_options(options.clone()));
         }
         self.update(&id, updates::idle(None));
-        Ok(v2::ResumeSessionResponse::new())
+        Ok(v2::ResumeSessionResponse::new().config_options(options.clone()))
     }
 
     fn prompt(
@@ -278,6 +289,58 @@ impl Agent {
             }
         }
         v2::CloseSessionResponse::new()
+    }
+
+    /// Session `id`'s config options; none when there is no model to run
+    /// on, or no such session here.
+    fn config_options(&self, id: &str) -> Vec<v2::SessionConfigOption> {
+        let (Ok(models), Some(session)) = (&self.models, self.held(id)) else {
+            return Vec::new();
+        };
+        let Ok(loaded) = session.store.load() else {
+            return Vec::new();
+        };
+        let selection = options::selection(models, &loaded.folded);
+        options::options(models, &selection, models.groups_read().unwrap_or_default())
+    }
+
+    /// Reads the models the providers list, when they were not read yet,
+    /// and then tells session `id` its options again.
+    fn list_models_for(self: &Arc<Self>, id: &str) {
+        let Ok(models) = &self.models else {
+            return;
+        };
+        if models.groups_read().is_some() {
+            return;
+        }
+        let (agent, models, id) = (self.clone(), models.clone(), id.to_string());
+        tokio::spawn(async move {
+            models.groups().await;
+            let options = agent.config_options(&id);
+            if !options.is_empty() {
+                agent.update(&id, updates::options(options));
+            }
+        });
+    }
+
+    /// Records the change `request` asks for, from the session's next turn
+    /// on; the options as they are then, told first as an update.
+    fn set_config_option(
+        &self,
+        request: v2::SetSessionConfigOptionRequest,
+    ) -> Result<v2::SetSessionConfigOptionResponse, RpcError> {
+        let id = request.session_id.0.to_string();
+        let session = (self.held(&id))
+            .ok_or_else(|| RpcError::invalid_params(format!("no session {id} here")))?;
+        let models = (self.models.as_ref())
+            .map_err(|why| RpcError::invalid_params(format!("no option to set: {why}")))?;
+        let loaded = session.store.load().map_err(internal)?;
+        let selection = options::selection(models, &loaded.folded);
+        let entry = options::change(models, &selection, &request.config_id.0, &request.value)?;
+        (session.store.record.append([entry])).map_err(internal)?;
+        let options = self.config_options(&id);
+        self.update(&id, updates::options(options.clone()));
+        Ok(v2::SetSessionConfigOptionResponse::new(options))
     }
 
     /// Queues `work` for `session`; whether this started the task that

@@ -19,7 +19,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::updates::{self, Stop};
-use super::{Agent, Session, Work, send_update, tool_calls};
+use super::{Agent, Session, Work, options, send_update, tool_calls};
 use crate::record::Entry;
 use crate::tools::output;
 use crate::turn;
@@ -100,15 +100,25 @@ impl Agent {
         after: Option<String>,
         cancel: &CancellationToken,
     ) -> Stop {
-        let model = match &self.model {
-            Ok(model) => model,
+        let models = match &self.models {
+            Ok(models) => models,
             Err(why) => return Stop::Failed(why.clone()),
         };
         loop {
-            let pending = match session.store.load() {
-                Ok(loaded) => unanswered(&loaded.folded.conversation),
+            let (pending, selection) = match session.store.load() {
+                Ok(loaded) => (
+                    unanswered(&loaded.folded.conversation),
+                    options::selection(models, &loaded.folded),
+                ),
                 Err(error) => return Stop::Failed(error.to_string()),
             };
+            // The model and effort switched to last, as the turn starts.
+            let model = match models.model(&selection.choice) {
+                Ok(model) => model,
+                Err(why) => return Stop::Failed(why),
+            };
+            let effort =
+                (selection.effort).map(|effort| models.wire_effort(&selection.choice, effort));
             if !pending.is_empty() {
                 self.update(id, updates::requires_action());
                 for confirmation in pending {
@@ -153,7 +163,14 @@ impl Agent {
             });
             let emit = Emitter::new(events, cancel.clone());
             let before = session.store.place().root().to_path_buf();
-            let ran = turn::run(&session.store, model, cancel.clone(), &emit).await;
+            let ran = turn::run(
+                &session.store,
+                &model,
+                effort.as_deref(),
+                cancel.clone(),
+                &emit,
+            )
+            .await;
             drop(emit);
             let _ = forward.await;
             // The session moved into a worktree: the client reads its

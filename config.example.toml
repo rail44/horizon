@@ -63,10 +63,15 @@
 # - default_model: what every agent session runs on. Unset, or naming no
 #   [[providers]] entry, or its entry's key variable unset: there is no
 #   model, and a turn fails at once saying why.
-# - small_model, decision_model, and default_model's third key, effort:
-#   read by no part of the agent yet. Its titles, approval judgments,
-#   turn-continuation checks and reasoning effort are carried over to the
-#   agent on oi-kit one at a time (docs/agent-oikit-runtime-design.md).
+# - default_model's effort: the reasoning effort a session starts with,
+#   when its model reasons; the agent's levels are off, low, medium, high
+#   and max (none, minimal and xhigh take the nearest). A session switches
+#   its model and effort from the agent's model picker, among the models
+#   each [[providers]] entry's /models lists.
+# - small_model and decision_model: read by no part of the agent yet. Its
+#   titles, approval judgments and turn-continuation checks are carried
+#   over to the agent on oi-kit one at a time
+#   (docs/agent-oikit-runtime-design.md).
 #
 # default_model  = { provider = "synthetic", model = "hf:deepseek-ai/DeepSeek-V4.1-Flash", effort = "high" }
 #

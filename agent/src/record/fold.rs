@@ -25,6 +25,10 @@ pub(crate) struct Folded {
     /// The characters clearing took out of what the model is sent since
     /// that request.
     pub(crate) cleared_chars: usize,
+    /// The model the session switched to last: provider and model.
+    pub(crate) model: Option<(String, String)>,
+    /// The effort the session switched to last.
+    pub(crate) effort: Option<String>,
 }
 
 /// Folds the branch that ends at the last of `lines`.
@@ -34,6 +38,8 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
     let mut sections: Vec<(String, String)> = Vec::new();
     let mut usage = None;
     let mut cleared_chars = 0;
+    let mut model = None;
+    let mut effort = None;
     for line in &branch {
         match &line.entry {
             Entry::Message { message } => messages.push(message.clone()),
@@ -65,6 +71,11 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
                 cleared_chars = 0;
             }
             Entry::Prompt { sections: patch } => apply_sections(&mut sections, patch),
+            Entry::ModelChange {
+                provider,
+                model: id,
+            } => model = Some((provider.clone(), id.clone())),
+            Entry::ThinkingLevelChange { level } => effort = Some(level.clone()),
             Entry::Usage { usage: used } => {
                 usage = Some((**used).clone());
                 cleared_chars = 0;
@@ -76,6 +87,8 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
         sections,
         usage,
         cleared_chars,
+        model,
+        effort,
     }
 }
 

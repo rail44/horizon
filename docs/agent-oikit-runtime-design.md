@@ -1,6 +1,6 @@
 # エージェントランタイムを oi-kit の上に組む
 
-Status: 「最初の形」と、移植の「ファイルのツール・bash・封じ込めの承認」「文脈の管理」「クライアントが渡すツール」「worktree と主チェックアウト」を実装した(`agent/`)。ほかは移植の途中で、未決は末尾。読んだのは goose のリポジトリ(`github.com/aaif-goose/goose`)の commit 8c075f5(2026-12-01)にある `crates/oi-kit-agent`(crates.io では 0.1.0-alpha.16)と、その周りの `oi-kit-provider-types`・`oi-kit-providers`・`goose`。ビルドと実行はしていない。
+Status: 「最初の形」と、移植の「ファイルのツール・bash・封じ込めの承認」「文脈の管理」「クライアントが渡すツール」「worktree と主チェックアウト」「実行時の切り替え」(モデルと effort)を実装した(`agent/`)。ほかは移植の途中で、未決は末尾。読んだのは goose のリポジトリ(`github.com/aaif-goose/goose`)の commit 8c075f5(2026-12-01)にある `crates/oi-kit-agent`(crates.io では 0.1.0-alpha.16)と、その周りの `oi-kit-provider-types`・`oi-kit-providers`・`goose`。ビルドと実行はしていない。
 
 ## 目的
 
@@ -156,6 +156,16 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 - **`bash` の実行**: 前景で、時間と出力に上限があり、cancel でプロセスグループごと止める。バックグラウンドのジョブ、sandbox に拒まれた後で聞き直す仕組み(`docs/containment-denial-narrow-grants-design.md`)は後で載せる。
 - oi-kit の `ToolOperation`・`ToolApprovalOperation`・`UnhandledToolCallsOperation` と `subprocess`(`configure_subprocess`・`git_command`)を使う。goose 本体の開発用ツール(`developer`)は goose の crate の内部に依存し、名前と形も違うので使わない。
 
+#### 実行時の切り替え
+
+五つ目に載せたまとまりで、最初はモデルと effort(`agent/src/acp/options.rs`、`agent/src/provider.rs`)。形は、ACP の仕様(schema 1.22.0 と変更履歴)と、claude-agent-acp・codex-acp・goose・OpenCode・Qwen Code・Cline・pi-acp・Gemini CLI・Kimi CLI、クライアントの Zed・CodeCompanion・avante を調べて決めた(2026-12-02 時点)。多くが同じなのは、option をセッションごとに持ち、変わるたびに全部を `config_option_update` で送ること、モデルは id・分類とも `model` の選択式、effort はモデルとは別の分類 `thought_level` の選択式で、モデルを替えると作り直すこと、承認の方針は分類 `mode` に置くこと。分かれるのは、effort の id、「既定」の選択肢を置くか、resume をまたいで持ち越すか。
+
+- **モデル**: id `model`、分類 `model`。プロバイダの項目ごとのグループ(group の id と名前はプロバイダの名前。ビューの `horizon set-model` はこの名前で探す)で、値は `プロバイダ/モデル`(最初の `/` で分ける)。一覧は、鍵があって届く項目ごとの `/models` の `data[].id`(または配列そのもの)を、プロセスごとに一度、最初の `session/new` か `session/resume` の後で要求とは別に読み、読めたらそのセッションに `config_option_update` を送る。読めない項目は空。セッションの今のモデルは、一覧になくても足す。届く項目のモデルなら、一覧になくても選べる。
+- **effort**: id `effort`、分類 `thought_level`、値は oi-kit の段階 `off`・`low`・`medium`・`high`・`max`。カタログ(項目の名前、vendor の順に引く)が推論しないとするモデルには出さず、知らないモデルにはすべての段階を出す。既定は `default_model` の `effort`(`none` は `off`、`minimal` は `low`、`xhigh` は `high` に寄せる)、なければ `medium`。送るときは要求の `reasoning_effort` として渡し、言葉はカタログがそのモデルについて挙げる言葉から oi-kit の好みの順で選ぶ(挙げていなければ段階の最初の言葉)。oi-kit の OpenAI の形は、OpenAI の推論モデルと認めたものにしか effort を送らず、その判定は system の役割なども変えるので、それには頼らない。
+- **変えたとき**: `session/set_config_option`(値は `type: "id"` の形)で、記録に `model_change` か `thinking_level_change` を書き、`config_option_update` を送ってから、その時点の option を返す。知らない id、届かない項目のモデル、そのモデルが取らない effort は `-32602` で断る。効くのは次のターンから(ターンの始めに、記録の最後の選択でモデルを組む)。窓の大きさはモデルごとに調べる。
+- **始めと resume**: `session/new` と `session/resume` の返事に option を入れる。resume では返事の前に `config_option_update` も送る(ビューは resume の返事の option を読まず、更新を読む)。記録の最後の選択から戻し、届かなくなった項目のモデルは既定に、取らない effort は既定の effort に戻す。
+- **まだ出さないもの**: 機構の option(承認の方針を `mode` にするか、clearing・圧縮・worktree をどう出すか)と、ビューにそれを出す汎用の画面は、judge などの機構を載せるときにまとめて決める。`session/options` と、`session/new` で最初の値を渡す口は 1.9.1 にないので、ビューが送る `tools = read-only` は読まない。
+
 #### worktree と主チェックアウト
 
 四つ目に載せたまとまり(`agent/src/tools/worktree.rs`)。形は旧版の仕様をなぞらず、ほかの実装を調べて決めた(2026-12-02 時点。CLI の Claude Code・Codex・Gemini CLI・OpenCode・Kilo・Cline・Roo・goose・pi・Aider・Amp と、並列実行の Cursor・Conductor・VS Code・Zed・Vibe Kanban・Sculptor・claude-squad・container-use など)。多くが同じなのは、同じリポジトリへの素の `git worktree add`、作業ツリーの中身の外への置き場所、無視されたファイルは `.worktreeinclude` で名指したものだけ持ち込むこと、変更のある worktree を聞かずに消さないこと、取り込みは普通の git の操作であること。分かれるのは、モデルが自分で入れるか、もとにするもの(リモートの既定ブランチか今の `HEAD` か)、名前つきのブランチか detached HEAD か、主チェックアウトを仕組みで守るか。
@@ -201,4 +211,4 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 
 ## 未決
 
-- **実行時の切り替えの形**: どの機構を config option として出すか。
+- **機構の切り替えの形**: モデルと effort のほかに、どの機構を config option として出すか(承認の方針を分類 `mode` にするか、clearing・圧縮・worktree の始め方)と、ビューの汎用の画面。

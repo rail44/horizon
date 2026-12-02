@@ -70,6 +70,12 @@ pub(crate) enum Entry {
     Prompt { sections: Vec<Section> },
     /// What one request used.
     Usage { usage: Box<ProviderUsage> },
+    /// The model the session runs on from here: a `[[providers]]` entry's
+    /// name and a model id.
+    ModelChange { provider: String, model: String },
+    /// The reasoning effort the session runs with from here (`off`, `low`,
+    /// `medium`, `high`, `max`).
+    ThinkingLevelChange { level: String },
 }
 
 /// One named part of the system prompt in a `prompt` entry.

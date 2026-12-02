@@ -835,10 +835,15 @@ fn the_tools_the_client_hands_are_offered_and_run_asking_for_those_that_change()
         &mut heard,
     );
     let session = started["sessionId"].as_str().unwrap().to_string();
-    // The server that does not start is told of; the session goes on.
-    agent.updates_until(&mut heard, |message| kind(message) == "notice");
-    let notice = heard.last().unwrap().to_string();
-    assert!(notice.contains("`broken`"), "{notice}");
+    // The server that does not start is told of, maybe before the session
+    // is answered; the session goes on.
+    if !heard.iter().any(|message| kind(message) == "notice") {
+        agent.updates_until(&mut heard, |message| kind(message) == "notice");
+    }
+    let notice = (heard.iter())
+        .find(|message| kind(message) == "notice")
+        .unwrap();
+    assert!(notice.to_string().contains("`broken`"), "{notice}");
 
     agent.ask(
         "session/prompt",
@@ -1071,4 +1076,158 @@ fn once_a_person_allows_a_write_in_the_primary_checkout_the_session_writes_it_un
     assert_eq!(asks, 1);
     assert!(repo.join("b.txt").is_file() && repo.join("c.txt").is_file());
     assert!(agent.end().success());
+}
+
+impl Agent {
+    /// Asks `method`; the error it is answered with.
+    fn ask_refused(&mut self, method: &str, params: Value) -> Value {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+        loop {
+            let message = self.next();
+            if message["id"] == json!(id) {
+                return message["error"].clone();
+            }
+        }
+    }
+}
+
+/// The option `id` of `options`.
+fn option<'a>(options: &'a Value, id: &str) -> &'a Value {
+    (options.as_array().unwrap().iter())
+        .find(|option| option["configId"] == json!(id))
+        .unwrap_or_else(|| panic!("no option {id} in {options}"))
+}
+
+/// The values of a grouped select option.
+fn values(option: &Value) -> Vec<String> {
+    (option["options"].as_array().unwrap().iter())
+        .flat_map(|group| group["options"].as_array().unwrap().iter())
+        .map(|entry| entry["value"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn a_session_switches_its_model_and_effort_and_keeps_them_when_resumed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, bodies) = serve_endpoint(
+        vec![Reply::Text(&["ok"])],
+        json!({ "data": [{ "id": "m" }, { "id": "n" }] }),
+    );
+    configure(dir.path(), &url);
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": "/", "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    // It starts on the default model, with the default effort.
+    let model = option(&started["configOptions"], "model");
+    assert_eq!(model["category"], json!("model"));
+    assert_eq!(model["currentValue"], json!("local/m"));
+    let effort = option(&started["configOptions"], "effort");
+    assert_eq!(effort["category"], json!("thought_level"));
+    assert_eq!(effort["currentValue"], json!("medium"));
+    // Once the provider's listing is read, its models are told, maybe
+    // before the session is answered.
+    let is_update = |message: &Value| kind(message) == "config_option_update";
+    if !heard.iter().any(is_update) {
+        agent.updates_until(&mut heard, is_update);
+    }
+    let listed = &update(heard.iter().find(|message| is_update(message)).unwrap())["configOptions"];
+    assert_eq!(values(option(listed, "model")), ["local/m", "local/n"]);
+
+    // A switch is told as an update before it is answered.
+    let mut told = Vec::new();
+    let switched = agent.ask(
+        "session/set_config_option",
+        json!({ "sessionId": session, "configId": "model",
+                "type": "id", "value": "local/n" }),
+        &mut told,
+    );
+    assert_eq!(
+        option(&switched["configOptions"], "model")["currentValue"],
+        json!("local/n")
+    );
+    assert!(
+        told.iter()
+            .any(|message| kind(message) == "config_option_update")
+    );
+    let switched = agent.ask(
+        "session/set_config_option",
+        json!({ "sessionId": session, "configId": "effort",
+                "type": "id", "value": "high" }),
+        &mut told,
+    );
+    assert_eq!(
+        option(&switched["configOptions"], "effort")["currentValue"],
+        json!("high")
+    );
+    // What it does not have, or does not take, is refused.
+    let unknown = agent.ask_refused(
+        "session/set_config_option",
+        json!({ "sessionId": session, "configId": "speed",
+                "type": "id", "value": "fast" }),
+    );
+    assert_eq!(unknown["code"], json!(-32602));
+    let huge = agent.ask_refused(
+        "session/set_config_option",
+        json!({ "sessionId": session, "configId": "effort",
+                "type": "id", "value": "huge" }),
+    );
+    assert_eq!(huge["code"], json!(-32602));
+    let elsewhere = agent.ask_refused(
+        "session/set_config_option",
+        json!({ "sessionId": session, "configId": "model",
+                "type": "id", "value": "missing/x" }),
+    );
+    assert_eq!(elsewhere["code"], json!(-32602));
+
+    // The next turn runs on them.
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "go" }] }),
+        &mut heard,
+    );
+    agent.updates_until(&mut heard, is_idle);
+    let sent = bodies.recv().unwrap();
+    assert_eq!(sent["model"], json!("n"), "{sent}");
+    assert_eq!(sent["reasoning_effort"], json!("high"), "{sent}");
+    assert!(agent.end().success());
+
+    // Resumed by another process, the session has them still.
+    let mut again = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    again.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let resumed = again.ask(
+        "session/resume",
+        json!({ "sessionId": session, "cwd": "/", "mcpServers": [] }),
+        &mut heard,
+    );
+    assert_eq!(
+        option(&resumed["configOptions"], "model")["currentValue"],
+        json!("local/n")
+    );
+    assert_eq!(
+        option(&resumed["configOptions"], "effort")["currentValue"],
+        json!("high")
+    );
+    assert!(
+        heard
+            .iter()
+            .any(|message| kind(message) == "config_option_update")
+    );
+    assert!(again.end().success());
 }

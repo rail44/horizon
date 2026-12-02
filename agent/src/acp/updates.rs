@@ -159,6 +159,11 @@ pub(crate) fn worktree_kept(why: &str) -> v2::SessionUpdate {
     )
 }
 
+/// The session's config options, whole.
+pub(crate) fn options(options: Vec<v2::SessionConfigOption>) -> v2::SessionUpdate {
+    v2::SessionUpdate::ConfigOptionUpdate(v2::ConfigOptionUpdate::new(options))
+}
+
 /// What the person is told of a failure.
 pub(crate) fn failure(why: &str) -> v2::SessionUpdate {
     v2::SessionUpdate::Notice(

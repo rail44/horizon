@@ -354,10 +354,23 @@ impl InferenceRequestPreparer<Loaded> for RecordedPrompt {
 pub(crate) async fn run(
     store: &Store,
     model: &Model,
+    effort: Option<&str>,
     cancel: CancellationToken,
     emit: &Emitter,
 ) -> Result<Loaded> {
-    let inference = InferenceRunner::new(model.provider.clone(), model.config.clone())
+    // The effort goes as the request's own `reasoning_effort`, which
+    // OpenAI's wire carries for any model.
+    let config = match effort {
+        Some(word) => (model.config.clone()).with_merged_request_params(
+            [(
+                "reasoning_effort".to_string(),
+                serde_json::Value::from(word),
+            )]
+            .into(),
+        ),
+        None => model.config.clone(),
+    };
+    let inference = InferenceRunner::new(model.provider.clone(), config)
         .with_request_preparer(Arc::new(RecordedPrompt));
     // Clearing before compaction, which then reads what is left. Compaction
     // before the exit on an error, as it recovers from a request too long

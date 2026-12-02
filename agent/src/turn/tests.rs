@@ -102,7 +102,7 @@ async fn a_turn_answers_the_recorded_conversation_with_the_recorded_prompt_and_r
     let cancel = CancellationToken::new();
     let emit = Emitter::new(events, cancel.clone());
 
-    let left = run(&store, &model, cancel, &emit).await.unwrap();
+    let left = run(&store, &model, None, cancel, &emit).await.unwrap();
 
     let texts: Vec<String> = (left.folded.conversation.iter())
         .map(Message::as_concat_text)

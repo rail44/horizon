@@ -1,20 +1,51 @@
-//! The model a session runs on: `config.toml`'s `default_model` and the
-//! `[[providers]]` entry it names, reached through oi-kit-providers.
+//! The models sessions run on: each `[[providers]]` entry of `config.toml`
+//! the agent reaches, the models each one lists, and `default_model`, which
+//! a session starts on (docs/agent-oikit-runtime-design.md, "実行時の切り替え").
+//! A session switches among them through its config options.
 //!
 //! An entry is reached on OpenAI's chat-completions wire at its `base_url`
 //! (the vendor's own endpoint when it has none), with the key from its
 //! `api_key_env` (the vendor's own variable when it names none). Vendors
 //! with a wire of their own (`anthropic`) are not carried over yet.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use horizon_config::{RawConfig, ResolvedProviderConfig};
 use oi_kit_provider_types::base::Provider;
+use oi_kit_provider_types::canonical::{CanonicalModel, maybe_get_canonical_model};
 use oi_kit_provider_types::model::ModelConfig;
+use oi_kit_provider_types::thinking::ThinkingEffort;
 use oi_kit_providers::api_client::{ApiClient, AuthMethod};
 use oi_kit_providers::openai_compatible::OpenAiCompatibleProvider;
+use serde_json::Value;
+use tokio::sync::OnceCell;
 
 use crate::context::{Window, window};
+
+/// A model of a provider entry, as a session names it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Choice {
+    pub(crate) provider: String,
+    pub(crate) model: String,
+}
+
+impl Choice {
+    /// The value a config option gives it: `provider/model`.
+    pub(crate) fn value(&self) -> String {
+        format!("{}/{}", self.provider, self.model)
+    }
+
+    /// The choice a config option's `value` names; a provider's name has no
+    /// `/`, a model's may.
+    pub(crate) fn of_value(value: &str) -> Option<Self> {
+        let (provider, model) = value.split_once('/')?;
+        (!provider.is_empty() && !model.is_empty()).then(|| Self {
+            provider: provider.to_string(),
+            model: model.to_string(),
+        })
+    }
+}
 
 /// A provider, the model asked of it, and the model's context window.
 #[derive(Clone)]
@@ -24,36 +55,244 @@ pub(crate) struct Model {
     pub(crate) window: Arc<Window>,
 }
 
-/// The `default_model` of `config`, its key read by `key`, or why there is
-/// none to run on.
-pub(crate) fn default_model(
-    config: &RawConfig,
-    key: impl Fn(&str) -> Option<String>,
-) -> Result<Model, String> {
-    let pair = config.resolved_default_model()?;
-    let entry = (config.resolved_providers().providers.into_iter())
-        .find(|entry| entry.name == pair.provider)
-        .ok_or_else(|| format!("no [[providers]] entry named `{}`", pair.provider))?;
-    let (host, secret) = reach(&entry, key)?;
-    // The listing is read with the provider's own key; a client that cannot
-    // be built leaves the window to the catalog.
-    let listing = ApiClient::with_timeout_and_tls(
-        host.clone(),
-        auth(secret.clone()),
+/// A provider entry the agent reaches, and the models it lists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Group {
+    pub(crate) provider: String,
+    pub(crate) models: Vec<String>,
+}
+
+/// An entry the agent reaches: where, and with which key.
+struct Reached {
+    entry: ResolvedProviderConfig,
+    host: String,
+    secret: Option<String>,
+}
+
+/// Every model a session can run on, and the one it starts on.
+pub(crate) struct Models {
+    reached: Vec<Reached>,
+    default: Choice,
+    default_effort: Option<ThinkingEffort>,
+    /// `default_model`'s `context_window`.
+    default_window: Option<usize>,
+    built: Mutex<HashMap<Choice, Model>>,
+    listed: OnceCell<Vec<Group>>,
+}
+
+impl Models {
+    /// The models of `config`, keys read by `key`; or why there is none to
+    /// run on: no `default_model`, or its entry not reached.
+    pub(crate) fn read(
+        config: &RawConfig,
+        key: impl Fn(&str) -> Option<String>,
+    ) -> Result<Self, String> {
+        let pair = config.resolved_default_model()?;
+        let entries = config.resolved_providers().providers;
+        let default_entry = (entries.iter())
+            .find(|entry| entry.name == pair.provider)
+            .ok_or_else(|| format!("no [[providers]] entry named `{}`", pair.provider))?;
+        reach(default_entry, &key)?;
+        let reached = (entries.into_iter())
+            .filter_map(|entry| {
+                let (host, secret) = reach(&entry, &key).ok()?;
+                Some(Reached {
+                    entry,
+                    host,
+                    secret,
+                })
+            })
+            .collect();
+        Ok(Self {
+            reached,
+            default: Choice {
+                provider: pair.provider,
+                model: pair.model,
+            },
+            default_effort: pair.effort.as_deref().and_then(effort_of_word),
+            default_window: pair.context_window,
+            built: Mutex::default(),
+            listed: OnceCell::new(),
+        })
+    }
+
+    /// The model a session starts on.
+    pub(crate) fn default_choice(&self) -> &Choice {
+        &self.default
+    }
+
+    /// The effort a session starts with, when its model takes one.
+    pub(crate) fn default_effort(&self) -> ThinkingEffort {
+        self.default_effort.unwrap_or(ThinkingEffort::Medium)
+    }
+
+    /// Whether `choice` names an entry the agent reaches.
+    pub(crate) fn reaches(&self, choice: &Choice) -> bool {
+        (self.reached.iter()).any(|reached| reached.entry.name == choice.provider)
+    }
+
+    /// `choice` as a model to run on; or why it is not.
+    pub(crate) fn model(&self, choice: &Choice) -> Result<Model, String> {
+        let mut built = self.built.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(model) = built.get(choice) {
+            return Ok(model.clone());
+        }
+        let reached = (self.reached.iter())
+            .find(|reached| reached.entry.name == choice.provider)
+            .ok_or_else(|| format!("provider `{}` is not reached", choice.provider))?;
+        // The listing is read with the provider's own key; a client that
+        // cannot be built leaves the window to the catalog.
+        let listing = ApiClient::with_timeout_and_tls(
+            reached.host.clone(),
+            auth(reached.secret.clone()),
+            window::LISTING_TIMEOUT,
+            None,
+        )
+        .ok();
+        let configured = (*choice == self.default)
+            .then_some(self.default_window)
+            .flatten();
+        let model = Model {
+            provider: provider(&reached.entry, reached.host.clone(), reached.secret.clone())?,
+            config: ModelConfig::new(&choice.model),
+            window: Arc::new(Window::new(
+                &choice.model,
+                configured,
+                listing,
+                vec![reached.entry.name.clone(), reached.entry.vendor.clone()],
+            )),
+        };
+        built.insert(choice.clone(), model.clone());
+        Ok(model)
+    }
+
+    /// The models each reached entry lists, read once a process; an entry
+    /// whose listing does not read lists none.
+    pub(crate) async fn groups(&self) -> &[Group] {
+        self.listed
+            .get_or_init(|| async {
+                let mut groups = Vec::new();
+                for reached in &self.reached {
+                    groups.push(Group {
+                        provider: reached.entry.name.clone(),
+                        models: listed(reached).await,
+                    });
+                }
+                groups
+            })
+            .await
+    }
+
+    /// The groups, when they were read already.
+    pub(crate) fn groups_read(&self) -> Option<&[Group]> {
+        self.listed.get().map(Vec::as_slice)
+    }
+
+    /// The efforts `choice` takes; none when the catalog says it does not
+    /// reason, every level when the catalog does not know it.
+    pub(crate) fn efforts(&self, choice: &Choice) -> Vec<ThinkingEffort> {
+        if self.catalog(choice).and_then(|model| model.reasoning) == Some(false) {
+            return Vec::new();
+        }
+        EFFORTS.to_vec()
+    }
+
+    /// The word `effort` is sent as for `choice`: the first of the words
+    /// that level prefers that the catalog lists for the model, or the
+    /// first word when it lists none.
+    pub(crate) fn wire_effort(&self, choice: &Choice, effort: ThinkingEffort) -> String {
+        let preferred = preferred_words(effort);
+        let listed = self
+            .catalog(choice)
+            .and_then(|model| model.reasoning_efforts);
+        (listed.as_deref())
+            .and_then(|listed| {
+                (preferred.iter()).find(|word| listed.iter().any(|value| value == *word))
+            })
+            .unwrap_or(&preferred[0])
+            .to_string()
+    }
+
+    fn catalog(&self, choice: &Choice) -> Option<CanonicalModel> {
+        let reached = (self.reached.iter()).find(|reached| reached.entry.name == choice.provider);
+        let names = (reached.into_iter())
+            .flat_map(|reached| [reached.entry.name.as_str(), reached.entry.vendor.as_str()]);
+        names
+            .into_iter()
+            .find_map(|name| maybe_get_canonical_model(name, &choice.model))
+    }
+}
+
+/// The levels of effort, lowest first.
+pub(crate) const EFFORTS: [ThinkingEffort; 5] = [
+    ThinkingEffort::Off,
+    ThinkingEffort::Low,
+    ThinkingEffort::Medium,
+    ThinkingEffort::High,
+    ThinkingEffort::Max,
+];
+
+/// The word an effort's config option value is.
+pub(crate) fn effort_word(effort: ThinkingEffort) -> &'static str {
+    match effort {
+        ThinkingEffort::Off => "off",
+        ThinkingEffort::Low => "low",
+        ThinkingEffort::Medium => "medium",
+        ThinkingEffort::High => "high",
+        ThinkingEffort::Max => "max",
+    }
+}
+
+/// The effort a word names: a config option's value, or `config.toml`'s
+/// `effort`, whose `none`, `minimal` and `xhigh` take the nearest level.
+pub(crate) fn effort_of_word(word: &str) -> Option<ThinkingEffort> {
+    match word {
+        "off" | "none" => Some(ThinkingEffort::Off),
+        "low" | "minimal" => Some(ThinkingEffort::Low),
+        "medium" => Some(ThinkingEffort::Medium),
+        "high" | "xhigh" => Some(ThinkingEffort::High),
+        "max" => Some(ThinkingEffort::Max),
+        _ => None,
+    }
+}
+
+/// The words a level is sent as on OpenAI's wire, most preferred first:
+/// oi-kit's own order.
+fn preferred_words(effort: ThinkingEffort) -> &'static [&'static str] {
+    match effort {
+        ThinkingEffort::Off => &["none", "minimal", "low"],
+        ThinkingEffort::Low => &["low", "minimal", "medium", "high", "xhigh"],
+        ThinkingEffort::Medium => &["medium", "high", "low", "xhigh"],
+        ThinkingEffort::High => &["high", "medium", "xhigh", "low"],
+        ThinkingEffort::Max => &["max", "xhigh", "high", "medium", "low"],
+    }
+}
+
+/// The models `reached`'s `/models` lists, in its order.
+async fn listed(reached: &Reached) -> Vec<String> {
+    let Ok(client) = ApiClient::with_timeout_and_tls(
+        reached.host.clone(),
+        auth(reached.secret.clone()),
         window::LISTING_TIMEOUT,
         None,
-    )
-    .ok();
-    Ok(Model {
-        provider: provider(&entry, host, secret)?,
-        config: ModelConfig::new(&pair.model),
-        window: Arc::new(Window::new(
-            &pair.model,
-            pair.context_window,
-            listing,
-            vec![entry.name.clone(), entry.vendor.clone()],
-        )),
-    })
+    ) else {
+        return Vec::new();
+    };
+    match client.api_get("models").await {
+        Ok(response) if response.status.is_success() => {
+            response.payload.as_ref().map(model_ids).unwrap_or_default()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The ids of a `/models` listing: its entries under `data`, or the
+/// listing itself.
+pub(crate) fn model_ids(listing: &Value) -> Vec<String> {
+    let entries = listing.get("data").unwrap_or(listing);
+    (entries.as_array().into_iter().flatten())
+        .filter_map(|entry| entry.get("id")?.as_str().map(str::to_string))
+        .collect()
 }
 
 /// Where `entry` is reached, and its key as `key` reads it; or why it is
@@ -128,6 +367,55 @@ impl Endpoint {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn models(text: &str) -> Models {
+        let config = horizon_config::parse(text).unwrap();
+        Models::read(&config, |_| Some("key".to_string())).unwrap()
+    }
+
+    const TWO_PROVIDERS: &str = "default_model = { provider = \"local\", model = \"m\", effort = \"xhigh\" }\n\
+         [[providers]]\nname = \"local\"\nvendor = \"openai\"\nbase_url = \"http://127.0.0.1:9/v1\"\n\
+         [[providers]]\nname = \"other\"\nvendor = \"openai\"\nbase_url = \"http://127.0.0.1:9/v1\"\n";
+
+    #[test]
+    fn a_choice_is_its_provider_and_model_split_at_the_first_slash() {
+        let choice = Choice::of_value("local/org/model").unwrap();
+        assert_eq!(choice.provider, "local");
+        assert_eq!(choice.model, "org/model");
+        assert_eq!(choice.value(), "local/org/model");
+        assert!(Choice::of_value("no-slash").is_none());
+        assert!(Choice::of_value("/m").is_none());
+    }
+
+    #[test]
+    fn the_configured_effort_takes_the_nearest_level() {
+        assert_eq!(effort_of_word("none"), Some(ThinkingEffort::Off));
+        assert_eq!(effort_of_word("minimal"), Some(ThinkingEffort::Low));
+        assert_eq!(effort_of_word("xhigh"), Some(ThinkingEffort::High));
+        assert_eq!(effort_of_word("huge"), None);
+        let models = models(TWO_PROVIDERS);
+        assert_eq!(models.default_effort(), ThinkingEffort::High);
+    }
+
+    #[test]
+    fn every_reached_entry_is_a_choice_and_an_unknown_model_takes_every_level() {
+        let models = models(TWO_PROVIDERS);
+        let other = Choice::of_value("other/n").unwrap();
+        assert!(models.reaches(&other));
+        assert!(!models.reaches(&Choice::of_value("missing/n").unwrap()));
+        assert_eq!(models.efforts(&other), EFFORTS);
+        // With no catalog entry, a level goes as its first word.
+        assert_eq!(models.wire_effort(&other, ThinkingEffort::Off), "none");
+        assert_eq!(models.wire_effort(&other, ThinkingEffort::Max), "max");
+    }
+
+    #[test]
+    fn a_listing_names_its_models_under_data_or_as_itself() {
+        let listing = serde_json::json!({ "data": [{ "id": "a" }, { "id": "b" }, { "no": 1 }] });
+        assert_eq!(model_ids(&listing), ["a", "b"]);
+        assert_eq!(model_ids(&serde_json::json!([{ "id": "c" }])), ["c"]);
+        assert!(model_ids(&serde_json::json!({ "object": "list" })).is_empty());
+    }
 
     fn entry(
         vendor: &str,
