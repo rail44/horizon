@@ -253,6 +253,20 @@ pub struct View {
 }
 
 impl View {
+    /// Whether a new pane of it is made with nothing typed: its `create`
+    /// takes no text that may not be left out.
+    pub fn made_where_nobody_types(&self) -> bool {
+        !(self.creates.iter().flatten()).any(|parameter| {
+            matches!(
+                parameter,
+                Parameter::Text {
+                    optional: false,
+                    ..
+                }
+            )
+        })
+    }
+
     /// The interface it is exported in.
     fn interface(&self) -> String {
         format!("pane-{}", self.name)
@@ -1075,13 +1089,15 @@ fn function(
 
 /// The components of the extensions that come with the shell, by their
 /// files' names and the packages they are built from.
-const OWN: [(&str, &str); 7] = [
+const OWN: [(&str, &str); 8] = [
     ("horizon_markdown_plugin.wasm", "horizon-markdown-plugin"),
     (
         "horizon_theme_settings_plugin.wasm",
         "horizon-theme-settings-plugin",
     ),
     ("horizon_wiki_plugin.wasm", "horizon-wiki-plugin"),
+    // The board's task list and threads (`docs/board-as-extension-design.md`).
+    ("horizon_board_plugin.wasm", "horizon-board-plugin"),
     ("horizon_sessions_plugin.wasm", "horizon-sessions-plugin"),
     ("horizon_image_plugin.wasm", "horizon-image-plugin"),
     (

@@ -246,7 +246,7 @@ mod tests {
             args: serde_json::json!({
                 "plugin": "preview",
                 "arguments": ["a.wasm", "README.md"],
-                "named": {"name": "board-list"},
+                "named": {"name": "board.list"},
                 "directory": "/work",
             }),
         })
@@ -261,7 +261,7 @@ mod tests {
             panic!("a new pane");
         };
         assert_eq!(arguments, ["a.wasm", "README.md"]);
-        assert_eq!(named["name"], "board-list");
+        assert_eq!(named["name"], "board.list");
         assert_eq!(directory, std::path::PathBuf::from("/work"));
     }
 

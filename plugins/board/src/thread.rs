@@ -6,8 +6,8 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::board::chrome;
-use crate::board::model::{
+use crate::chrome;
+use crate::model::{
     self, THREAD_KEYS, ThreadCommand, Voice, fold_preview, read_through, status_text, step_post,
     task_session_id, unread_count, voice,
 };
@@ -17,13 +17,11 @@ use horizon_ui::{
     Callback, Component, El, OneOf, dispatched, each_layout, el, relayout, stop_propagation,
 };
 use horizon_ui::{Resource, Setter, Stored, effect, on_cleanup, signal};
-use horizon_workspace::SessionId;
 
-use super::activity::task_session_state;
+use crate::activity::task_session_state;
 use horizon_ui::keys::Key;
 
-use super::{Activity, Job, Sessions, Source, activity_chip, follow, run, tone, write_refusal};
-use crate::background::Background;
+use crate::views::{Activity, Job, Source, activity_chip, follow, run, tone, write_refusal};
 use horizon_components::markdown::{Headings, render};
 use horizon_components::{Button, ButtonKind, Chip, Field, Notice, NoticeTone, Prompt, Tone};
 
@@ -103,14 +101,14 @@ pub enum Asked {
     /// The agent session bound to the task, in a pane. `failed` is told
     /// what went wrong.
     OpenSession {
-        session: SessionId,
+        session: String,
         failed: Callback<String>,
     },
     /// `text` to the task's session, `session` when it has one, else a new
     /// one; its answer goes to the task's thread (board #117).
     Consult {
         task: u64,
-        session: Option<SessionId>,
+        session: Option<String>,
         text: String,
         failed: Callback<String>,
     },
@@ -145,7 +143,6 @@ impl PartialEq for Asked {
 /// What the thread keeps that is not a signal.
 struct Held {
     source: Source,
-    background: Background,
     ask: Box<dyn Fn(Asked)>,
 }
 
@@ -208,7 +205,7 @@ impl BoardThread {
 
     fn mutate(&self, job: impl FnOnce(horizon_board::Store) -> Job<()> + Send + 'static) {
         let (this, held) = (*self, self.held());
-        let wrote = run(&held.background, held.source.clone(), job);
+        let wrote = run(held.source.clone(), job);
         let task = self.task.get_untracked();
         horizon_ui::spawn(async move {
             match wrote.await {
@@ -222,7 +219,7 @@ impl BoardThread {
     }
 
     /// The agent session bound to the task.
-    pub fn task_session(&self) -> Option<SessionId> {
+    pub fn task_session(&self) -> Option<String> {
         self.item
             .with_untracked(|item| item.as_ref().and_then(task_session_id))
     }
@@ -251,7 +248,7 @@ impl BoardThread {
         let mark = move |store: horizon_board::Store| -> Job<()> {
             Box::pin(async move { store.mark_read(id, "owner", &message).await })
         };
-        let marking = run(&held.background, held.source.clone(), mark);
+        let marking = run(held.source.clone(), mark);
         horizon_ui::spawn(async move { _ = marking.await });
     }
 
@@ -586,20 +583,19 @@ impl BoardThread {
     /// whenever its log takes a write; `ask` hears what it asks for.
     pub fn new(
         source: Source,
-        background: Background,
         // The task the thread is of: it follows it.
         given: Accessor<u64>,
-        sessions: Sessions,
+        activity: Activity,
         ask: impl Fn(Asked) + 'static,
     ) -> Self {
         // The task given, read at once and again as asked; what was read
         // of it stays until what is read next comes.
-        let (reading, from) = (background.clone(), source.clone());
+        let from = source.clone();
         let read = given.load(move |id| {
             let read = move |store: horizon_board::Store| -> Job<Read> {
                 Box::pin(async move { Ok((store.show(id)?, store.read_positions("owner")?)) })
             };
-            let reading = run(&reading, from.clone(), read);
+            let reading = run(from.clone(), read);
             async move { (id, reading.await.map_err(|error| error.to_string())) }
         });
         let item = memo(move |was: Option<&Option<Item>>| {
@@ -679,7 +675,7 @@ impl BoardThread {
             set_opened,
             notice,
             set_said,
-            activity: sessions.activity,
+            activity,
             typed,
             set_typed,
             status_typed,
@@ -688,23 +684,11 @@ impl BoardThread {
             set_composing,
             held: Stored::new(Rc::new(Held {
                 source: source.clone(),
-                background: background.clone(),
                 ask: Box::new(ask),
             })),
         };
-        // Whoever placed the thread is told which sessions its task names.
-        let bound = memo(move |_| {
-            thread.item.with(|item| {
-                (item.as_ref()).map_or_else(Vec::new, |item| {
-                    crate::board::model::bound_sessions(std::slice::from_ref(item))
-                })
-            })
-        });
-        effect(move |_| sessions.on_bound.run(bound.get()));
-        if let Source::Root(root) = source {
-            let stop = follow(root, background, move || thread.load());
-            on_cleanup(move || drop(stop));
-        }
+        let stop = follow(&source, move || thread.load());
+        on_cleanup(move || drop(stop));
         thread
     }
 }

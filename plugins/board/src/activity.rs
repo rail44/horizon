@@ -1,11 +1,9 @@
 //! What a board row reports about the session bound to it: the states and
-//! how each one reads. No agent-runtime types appear here; a shell turns
-//! its live agent sessions into these.
+//! how each one reads, from what the workspace says a session is doing.
 
 use std::collections::HashMap;
 
 use horizon_board::Item;
-use horizon_workspace::SessionId;
 
 use super::chrome;
 
@@ -40,6 +38,25 @@ impl horizon_ui::Keyed for BoardSessionActivity {
 }
 
 impl BoardSessionActivity {
+    /// What a board row says of a session the workspace says is doing
+    /// `state` (`horizon:ui/sessions`' `activity`, in its runtime's word).
+    pub fn of(state: &str) -> Self {
+        match state {
+            "unavailable" => Self::Unavailable,
+            "starting" => Self::Starting,
+            "running" => Self::Running,
+            "running-a-tool" => Self::ToolRunning,
+            "waiting-for-input" => Self::WaitingForInput,
+            "waiting-for-approval" => Self::WaitingForApproval,
+            "cancelled" => Self::Cancelled,
+            "completed" => Self::Completed,
+            "failed" => Self::Failed,
+            "paused" => Self::Paused,
+            "terminated" => Self::Terminated,
+            _ => Self::Loading,
+        }
+    }
+
     /// Which of an item's two bound sessions the row shows when both are
     /// bound: the higher number wins.
     fn priority(self) -> u8 {
@@ -79,19 +96,16 @@ impl BoardSessionActivity {
 /// reported on yet is still being resolved.
 fn session_activity(
     id: &str,
-    states: &HashMap<SessionId, BoardSessionActivity>,
+    states: &HashMap<String, BoardSessionActivity>,
 ) -> BoardSessionActivity {
-    uuid::Uuid::parse_str(id)
-        .ok()
-        .and_then(|id| states.get(&SessionId::from_uuid(id)).copied())
-        .unwrap_or(BoardSessionActivity::Loading)
+    (states.get(id).copied()).unwrap_or(BoardSessionActivity::Loading)
 }
 
 /// The one activity a row shows for an item that may be bound to both a task
 /// session and a reviewer session.
 pub fn task_session_state(
     item: &Item,
-    states: &HashMap<SessionId, BoardSessionActivity>,
+    states: &HashMap<String, BoardSessionActivity>,
 ) -> Option<BoardSessionActivity> {
     [
         item.session_id.as_deref(),
@@ -107,16 +121,14 @@ pub fn task_session_state(
 mod tests {
     use super::{BoardSessionActivity, task_session_state};
     use horizon_board::Item;
-    use horizon_workspace::SessionId;
     use std::collections::HashMap;
 
     #[test]
     fn list_prioritizes_failure_approval_running_then_waiting_across_both_sessions() {
-        let task = SessionId::new();
-        let review = SessionId::new();
+        let (task, review) = ("task".to_string(), "review".to_string());
         let mut item = Item {
-            session_id: Some(task.as_uuid().to_string()),
-            review_session_id: Some(review.as_uuid().to_string()),
+            session_id: Some(task.clone()),
+            review_session_id: Some(review.clone()),
             ..Default::default()
         };
         let mut states = HashMap::new();
@@ -147,8 +159,8 @@ mod tests {
                 BoardSessionActivity::WaitingForInput,
             ),
         ] {
-            states.insert(task, task_state);
-            states.insert(review, review_state);
+            states.insert(task.clone(), task_state);
+            states.insert(review.clone(), review_state);
             assert_eq!(task_session_state(&item, &states), Some(expected));
             assert!(!item.is_closed);
         }
@@ -162,11 +174,37 @@ mod tests {
         assert_eq!(task_session_state(&item, &states), None);
     }
 
+    /// What the workspace says a session is doing, in its runtime's word,
+    /// is what a row says; a word it does not know is still being found.
+    #[test]
+    fn a_runtimes_word_is_what_a_row_says() {
+        assert_eq!(
+            BoardSessionActivity::of("running"),
+            BoardSessionActivity::Running
+        );
+        assert_eq!(
+            BoardSessionActivity::of("running-a-tool"),
+            BoardSessionActivity::ToolRunning
+        );
+        assert_eq!(
+            BoardSessionActivity::of("waiting-for-approval"),
+            BoardSessionActivity::WaitingForApproval
+        );
+        assert_eq!(
+            BoardSessionActivity::of("failed"),
+            BoardSessionActivity::Failed
+        );
+        assert_eq!(
+            BoardSessionActivity::of("idle"),
+            BoardSessionActivity::Loading
+        );
+    }
+
     /// A bound id nothing has reported on is still resolving, not missing.
     #[test]
     fn an_unreported_binding_reads_as_loading() {
         let item = Item {
-            session_id: Some(SessionId::new().as_uuid().to_string()),
+            session_id: Some("unreported".to_string()),
             ..Default::default()
         };
         assert_eq!(

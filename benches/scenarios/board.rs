@@ -1,12 +1,18 @@
-//! The board's list and a task's thread over a store handed in whole,
-//! with several numbers of tasks and of posts.
+//! The board's list and a task's thread, the board extension's
+//! (`plugins/board`), in a pane of the whole shell over a project's store
+//! on disk, with several numbers of tasks and of posts.
+//!
+//! The extension is built before these run: `scripts/extensions.sh build`.
 
-use horizon::background::Background;
-use horizon::board::Source;
-use horizon_board::{BoardEvent, Comment, Item, Store, sample_envelopes};
-use horizon_theme_css::{Theme, themed};
+use std::path::{Path, PathBuf};
 
-use crate::{Frame, Scenario, Stage, character, wheel};
+use horizon::workspace::{Opening, Shell, Spawn, css, view};
+use horizon_board::{BoardEvent, Comment, Item, sample_envelopes};
+use horizon_control::contract::{EnvelopeBody, Invoke};
+use horizon_control::host::executor::ControlRequest;
+use horizon_terminal_core::TerminalSize;
+
+use crate::{Frame, Scenario, Stage, character, support, wheel};
 
 pub fn scenarios() -> Vec<Scenario> {
     vec![
@@ -37,9 +43,69 @@ pub fn scenarios() -> Vec<Scenario> {
     ]
 }
 
-fn source(items: Vec<Item>) -> Source {
-    let events = (items.into_iter()).map(|item| BoardEvent::ItemStored { id: item.id, item });
-    Source::Ready(Store::in_memory(sample_envelopes(events)))
+/// A shell `width` wide with the extensions it comes with, over a project
+/// (a repository) in a directory of its own whose board holds `items`,
+/// and a pane of the board's view `given` (`horizon new ..`) made there.
+fn board(width: u32, items: Vec<Item>, given: &[&str]) -> Stage {
+    let scratch = std::env::temp_dir().join(format!("hzb-scenario-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    let project = scratch.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    // SAFETY: the scenarios run one at a time, on this thread; the shell
+    // reads it as it lends the extension its data.
+    unsafe { std::env::set_var("HORIZON_DATA_HOME", scratch.join("data")) };
+    let made = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&project)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .status()
+        .unwrap();
+    assert!(made.success());
+    write(&project, &scratch.join("data"), items);
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let extensions = horizon::extension::own_in(&root.join("target/debug"));
+    let mut shell = None::<Shell>;
+    let mut stage = Stage::new(width, 800, css(), || {
+        let spawn: Spawn = Box::new(|_| support::shell("sh", TerminalSize::new(80, 24)));
+        let (root, built) = view(
+            spawn,
+            Opening {
+                extensions,
+                ..Opening::default()
+            },
+        );
+        shell = Some(built);
+        root
+    });
+    let shell = shell.unwrap();
+    stage.until("the extensions", || shell.extensions_read());
+    let answer = shell.control(&ControlRequest::Invoke(Invoke {
+        command: "new".to_string(),
+        args: serde_json::json!({
+            "plugin": given[0],
+            "arguments": &given[1..],
+            "directory": project,
+            "activate": true,
+        }),
+    }));
+    assert!(matches!(answer, EnvelopeBody::Ok { .. }), "{answer:?}");
+    stage
+}
+
+/// `items` as the store of `project`'s board under the data home `data`.
+fn write(project: &Path, data: &Path, items: Vec<Item>) {
+    let root: PathBuf = horizon_project::project_root(project).expect("the project");
+    let events = horizon_board::events_path_in(data, &root);
+    std::fs::create_dir_all(events.parent().unwrap()).unwrap();
+    let envelopes = sample_envelopes(
+        (items.into_iter()).map(|item| BoardEvent::ItemStored { id: item.id, item }),
+    );
+    let written: String = (envelopes.iter())
+        .map(|envelope| serde_json::to_string(envelope).unwrap() + "\n")
+        .collect();
+    std::fs::write(events, written).unwrap();
 }
 
 /// `count` open tasks, every tenth with two children.
@@ -73,29 +139,8 @@ fn tasks(count: usize) -> Vec<Item> {
 }
 
 fn list(count: usize) -> Stage {
-    use horizon::board::{BoardList, BoardListView};
-    use horizon_ui::Component;
-    let source = source(tasks(count));
-    let mut list = None;
-    let css = horizon_theme_css::CSS;
-    let mut stage = Stage::new(600, 800, css, || {
-        let state = BoardList::new(
-            source,
-            Background::default(),
-            horizon::board::Sessions::untold(),
-            |_| {},
-        );
-        let root = BoardListView {
-            list: state,
-            on_command: horizon_ui::Callback::new(move |command| state.execute(command)),
-        }
-        .view();
-        list = Some(state);
-        themed(Theme::built_in, root.focus())
-    });
-    let list = list.unwrap();
-    // The store is read off the UI thread.
-    stage.until("the tasks", || !list.tasks().is_empty());
+    let mut stage = board(600, tasks(count), &["board.list"]);
+    stage.until_text("the tasks", "1 番目のタスク");
     stage
 }
 
@@ -118,8 +163,6 @@ fn list_scroll(count: usize) -> Vec<Frame> {
 
 /// A task's thread of `posts` posts, laid out.
 fn thread(posts: usize) -> Stage {
-    use horizon::board::{BoardThread, BoardThreadView};
-    use horizon_ui::Component;
     let mut task = Item {
         id: 1,
         title: "投稿の多いタスク".to_string(),
@@ -138,22 +181,7 @@ fn thread(posts: usize) -> Stage {
             source: None,
         });
     }
-    let source = source(vec![task]);
-    let mut stage = Stage::new(700, 800, horizon_theme_css::CSS, || {
-        let thread = BoardThread::new(
-            source,
-            Background::default(),
-            horizon_ui::Accessor::value(1),
-            horizon::board::Sessions::untold(),
-            |_| {},
-        );
-        let root = BoardThreadView {
-            thread,
-            on_command: horizon_ui::Callback::new(move |command| thread.execute(command)),
-        }
-        .view();
-        themed(Theme::built_in, root.focus())
-    });
+    let mut stage = board(700, vec![task], &["board.thread", "1"]);
     stage.until_text("the page", "投稿の多いタスク");
     for _ in 0..4 {
         stage.settle();

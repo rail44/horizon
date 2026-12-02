@@ -10,7 +10,6 @@
 //! own: a call's answer is taken in once the page's effects run after it
 //! has come.
 
-use horizon_ui::signal;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -109,26 +108,6 @@ impl Summary {
             }
         }
         Some(summary)
-    }
-}
-
-/// What a board row says of a session doing what the agent extension
-/// calls `doing`.
-fn board_activity(doing: &str) -> crate::board::activity::BoardSessionActivity {
-    use crate::board::activity::BoardSessionActivity as Told;
-    match doing {
-        "unavailable" => Told::Unavailable,
-        "starting" => Told::Starting,
-        "running" => Told::Running,
-        "running-a-tool" => Told::ToolRunning,
-        "waiting-for-input" => Told::WaitingForInput,
-        "waiting-for-approval" => Told::WaitingForApproval,
-        "cancelled" => Told::Cancelled,
-        "completed" => Told::Completed,
-        "failed" => Told::Failed,
-        "paused" => Told::Paused,
-        "terminated" => Told::Terminated,
-        _ => Told::Loading,
     }
 }
 
@@ -342,9 +321,6 @@ impl Shell {
         let now_ms = (std::time::SystemTime::now())
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as u64);
-        // What a board row says of a session bound to its task.
-        let told = board_activity(&summary.doing);
-        (self.kept().set_board_activity).update(|known| _ = known.insert(session, told));
         let doing = Some(Doing::Hosted(HostedActivity {
             state: summary.doing.clone(),
             attention: summary.attention,
@@ -483,7 +459,7 @@ impl Shell {
             title: String::new(),
             state: serde_json::Value::String(format!("{{session: \"{}\"}}", session.as_uuid())),
         };
-        self.mount_plugin(pane, &shown, signal(Vec::new()).1)
+        self.mount_plugin(pane, &shown)
     }
 
     /// Keeps the workspace's hosted sessions, and ends those it no longer

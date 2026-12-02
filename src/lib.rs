@@ -4,7 +4,6 @@
 pub mod agent_program;
 pub mod application;
 pub mod background;
-pub mod board;
 pub mod control;
 pub mod desktop_notify;
 pub mod extension;

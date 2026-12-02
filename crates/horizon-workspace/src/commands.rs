@@ -61,12 +61,6 @@ command_ids! {
         /// 4a) -- v1's "hunt down the agent's worktree and cd there" fix,
         /// scoped to the active session only.
         OpenTerminalInSessionDirectory,
-        /// Opens the board's task list (the `board-list` plugin): a
-        /// session-less first-party view over the `horizon-board` event store where the owner
-        /// can browse the ranked task hierarchy. The pane is placed as a new
-        /// tab or split via the view chooser's placement flow. Palette-only --
-        /// no default keybinding (binding id `"open-board"`).
-        OpenBoard,
         /// Moves the live terminal font size up one step (the shell crate's
         /// `terminal::FONT_SIZE_STEP` px, clamped). Affects the terminal grid
         /// and the agent transcript's base text size without a restart.
@@ -237,12 +231,6 @@ impl CommandId {
                 CommandCategory::Workspace,
                 "Open a new terminal whose working directory is the active session's directory.",
             ),
-            CommandId::OpenBoard => (
-                "open-board",
-                "Open Board",
-                CommandCategory::Workspace,
-                "Browse the task board's ranked task list.",
-            ),
             CommandId::IncreaseFontSize => (
                 "increase-font-size",
                 "Increase Font Size",
@@ -295,7 +283,6 @@ pub fn command_enabled(command_id: CommandId, state: CommandState) -> bool {
         | CommandId::ReloadConfig
         | CommandId::ApplyLayout
         | CommandId::ResetExtensions
-        | CommandId::OpenBoard
         | CommandId::IncreaseFontSize
         | CommandId::DecreaseFontSize
         | CommandId::ResetFontSize => true,

@@ -61,7 +61,7 @@ The focus is in the root in the mode, and the root is around every view,
 so its keys are the last read; under a sheet nothing past the sheet is.
 
 What registers its keys this way: the board's two views (their key
-tables, `src/board/model.rs`), the shell's sheets (the picker and the
+tables, `plugins/board/src/model.rs`), the shell's sheets (the picker and the
 finder), the alert dialog, and the list of sessions. A view that hears a
 key with a `keydown` handler of its own does not have it said.
 

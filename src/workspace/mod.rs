@@ -7,11 +7,11 @@
 //! pane, and lives until the model lets the pane go. Splitting, closing,
 //! resizing and changing tab change only the boxes around it.
 //!
-//! A pane shows a terminal, an agent, a Markdown file, a page of the
-//! project wiki, the theme settings, or a plugin's view (the board's task
-//! list, or one task's thread). Creating one asks which,
-//! in a shell with an agent runtime; a Markdown file is opened by naming
-//! it (`horizon new markdown <path>`), and a thread from the list.
+//! A pane shows a terminal, a preview, or a view of an extension's (an
+//! agent's session, a Markdown file, a page of the project wiki, the
+//! board's task list or one task's thread, ...). Creating one asks which;
+//! a Markdown file is opened by naming it (`horizon new markdown <path>`),
+//! and a thread from the list.
 //!
 //! Closing a pane lets go of its view and keeps its session, which the
 //! session manager lists and puts back in a pane; a session ends when it
@@ -33,7 +33,6 @@ use horizon_ui::{Owner, Setter, Stored, effect, memo, signal};
 use horizon_workspace::title::derive_session_title;
 use horizon_workspace::{PaneId, SessionId, SessionKind, Side, SplitAxis, Workspace};
 
-use crate::board;
 use crate::plugin::Plugin;
 use crate::plugin_host::OpenUrl;
 use crate::terminal::plugin::TerminalPlugin;
@@ -242,7 +241,7 @@ pub struct Starting {
     pub from: Option<SessionId>,
     pub directory: Option<PathBuf>,
     /// What the session's client gives it as instructions (ACP's
-    /// `systemPrompt`): an agent session the board starts for a task.
+    /// `systemPrompt`): an agent session the wiki starts for a thread.
     pub instructions: Option<String>,
     /// Its built-in tools limited to those that change nothing.
     pub read_only_tools: bool,
@@ -306,9 +305,6 @@ pub struct Opening {
     /// The agent's program, for the extension that is its client.
     pub agent_program: Option<Arc<crate::agent_program::AgentProgram>>,
     pub reload_terminals: Option<ReloadTerminals>,
-    /// The board's store, in place of the one of the project a board pane
-    /// is opened in: a test's.
-    pub board: Option<board::Source>,
     /// Writes a theme's seed to the config file, in place of
     /// `horizon-theme`'s own writing of it: a test's.
     pub save_theme: Option<SaveTheme>,
@@ -335,7 +331,6 @@ impl Default for Opening {
             notify: None,
             agent_program: None,
             reload_terminals: None,
-            board: None,
             save_theme: None,
             save: None,
             extensions: Vec::new(),
@@ -526,11 +521,6 @@ struct Kept {
     hosted: RefCell<HashMap<SessionId, hosted::Hosted>>,
     /// The answers awaited from hosting extensions.
     hosting: RefCell<Vec<hosted::Answering>>,
-    /// What the sessions the board views name are doing: every board view
-    /// is given it.
-    board_activity: Accessor<HashMap<SessionId, crate::board::activity::BoardSessionActivity>>,
-    set_board_activity: Setter<HashMap<SessionId, crate::board::activity::BoardSessionActivity>>,
-    board: Option<board::Source>,
     /// The configuration in use: what a theme's seed is read from, and
     /// what one being edited replaces the theme of.
     config: RefCell<RawConfig>,
@@ -716,8 +706,7 @@ impl Shell {
                 }
                 None => {
                     let shown = (self.model).with_untracked(|model| model.pane_plugin(id).cloned());
-                    let (_, named) = signal(Vec::new());
-                    let mounted = shown.and_then(|shown| self.mount_plugin(id, &shown, named));
+                    let mounted = shown.and_then(|shown| self.mount_plugin(id, &shown));
                     match mounted {
                         Some((root, plugin)) => {
                             shown_plugin = Some(plugin);
@@ -1012,23 +1001,6 @@ impl Shell {
         });
     }
 
-    /// The store a board pane made now reads: the one handed in, else
-    /// that of the project the active session works in, else the one
-    /// this shell was started in.
-    fn board_source(&self) -> board::Source {
-        if let Some(source) = self.kept().board.clone() {
-            return source;
-        }
-        let directory = self.model.with_untracked(|model| {
-            let session = model.active_session_id()?;
-            model.session_directory(session).map(PathBuf::from)
-        });
-        match directory.or_else(|| std::env::current_dir().ok()) {
-            Some(directory) => board::Source::Root(directory),
-            None => board::Source::Ready(horizon_board::Store::in_memory(Vec::new())),
-        }
-    }
-
     /// Whether the extensions have been read since the shell was
     /// started: they are read once it is drawn, and a pane of one is
     /// there to make from then.
@@ -1089,17 +1061,23 @@ impl Shell {
             state: serde_json::Value::String(show.state),
         };
         let from = from.or_else(|| self.model.with_untracked(Workspace::cursor_pane_id));
-        // The pane made again on the state, if one is.
+        // The pane made again on the state, if one is. (One that shows
+        // that already is only given the keys.)
         let again = match (show.place, from) {
             (Place::Here, Some(from)) => Some(from),
             (Place::Beside, Some(from)) => self.tab_plugin_pane(from, view.named),
             _ => None,
         };
+        let same = again.is_some_and(|again| {
+            (self.model).with_untracked(|model| model.pane_plugin(again) == Some(&made))
+        });
         self.change(|model| {
             model.exit_workspace_mode();
             match (again, from) {
                 (Some(again), _) => {
-                    model.set_pane_plugin(again, made);
+                    if !same {
+                        model.set_pane_plugin(again, made);
+                    }
                     model.activate_pane(again);
                 }
                 (None, Some(from)) if show.place == Place::Beside => {
@@ -1109,46 +1087,10 @@ impl Shell {
                 _ => _ = model.open_tab_with_view_activated(made, true),
             }
         });
-        if let Some(again) = again {
+        if let Some(again) = again.filter(|_| !same) {
             self.remake_pane(again);
         }
         self.focus_active();
-    }
-
-    /// Shows `task`'s thread beside the list in `list`'s tab: in the
-    /// tab's thread pane if it has one, made again on the task, else in a
-    /// split of the list's. The thread takes the focus.
-    fn open_thread(&self, list: PaneId, task: u64) {
-        let thread = self.tab_plugin_pane(list, plugins::THREAD);
-        self.change(|model| {
-            model.exit_workspace_mode();
-            model.activate_pane(list);
-            match thread {
-                Some(thread) => {
-                    model.set_pane_plugin(thread, plugins::thread_on(task));
-                    model.activate_pane(thread);
-                }
-                None => {
-                    model.split_active_tab_with_view(
-                        plugins::thread_on(task),
-                        SplitAxis::Horizontal,
-                    );
-                }
-            }
-        });
-        if let Some(thread) = thread {
-            self.remake_pane(thread);
-        }
-    }
-
-    /// From the thread in `thread`, back to the list in its tab.
-    fn back_to_board_list(&self, thread: PaneId) {
-        if let Some(list) = self.tab_plugin_pane(thread, plugins::LIST) {
-            self.change(|model| {
-                model.exit_workspace_mode();
-                model.activate_pane(list);
-            });
-        }
     }
 
     /// Goes to a session's pane, or puts a session no pane shows in one
@@ -1255,7 +1197,6 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
     let (moving, set_moving) = signal(None);
     let (remade, set_remade) = signal(HashMap::new());
     let (status_asked, set_status_asked) = signal(0);
-    let (board_activity, set_board_activity) = signal(HashMap::new());
     let shell = Shell {
         model,
         set_model,
@@ -1315,9 +1256,6 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
             unreachable: RefCell::default(),
             hosted: RefCell::default(),
             hosting: RefCell::default(),
-            board_activity,
-            set_board_activity,
-            board: opening.board,
             config: RefCell::new(opening.config.clone()),
             startup_layout_applied: Cell::new(false),
             save_theme: opening.save_theme,

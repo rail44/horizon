@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::commands::Declared;
-use horizon_ui::{Accessor, Setter, effect, signal};
-use horizon_ui::{Callback, Component, El, el};
+use horizon_ui::{Accessor, effect, signal};
+use horizon_ui::{Component, El, el};
 
 mod styles {
     horizon_ui::css_module! {"
@@ -20,45 +20,18 @@ mod styles {
 "}
 }
 
-use horizon_workspace::{PaneId, PluginPane, SessionId};
+use horizon_workspace::{PaneId, PluginPane};
 
 use super::Shell;
 use super::instances::Hold;
 use crate::background::Background;
-use crate::board::plugin::{
-    BoardListPlugin, BoardThreadPlugin, ListAsked, ThreadAsked, ThreadState,
-};
-use crate::board::{list, thread};
 use crate::extension::Extension;
-use crate::plugin::{Given, Mounted, MountedPlugin, Plugin};
+use crate::plugin::{Given, Plugin};
 use crate::plugin_host::{Failure, Limits, ThemeAsks};
 use crate::preview::{Preview, PreviewPlugin, PreviewView, Target};
 use crate::terminal::plugin::TerminalPlugin;
 use horizon_theme::seed::{ResolvedFallback, Seed};
 use horizon_theme_css::Theme;
-
-/// A plugin's command, as the palette lists it and a key binding names
-/// it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Listed {
-    pub plugin: &'static str,
-    pub name: &'static str,
-    pub title: &'static str,
-    pub description: &'static str,
-    pub destructive: bool,
-}
-
-fn listed<P: MountedPlugin>() -> Vec<Listed> {
-    (P::commands().into_iter())
-        .map(|command| Listed {
-            plugin: P::NAME,
-            name: command.name,
-            title: command.title,
-            description: command.description,
-            destructive: command.destructive,
-        })
-        .collect()
-}
 
 thread_local! {
     /// The extensions this shell loaded: its own, and `config.toml`'s
@@ -106,14 +79,6 @@ pub(super) fn extension(name: &str) -> Option<Arc<Extension>> {
     })
 }
 
-/// The commands of the plugins that list them apart from their views
-/// (the board's), in the order the palette lists them.
-pub(super) fn commands() -> Vec<Listed> {
-    let mut commands = listed::<BoardListPlugin>();
-    commands.extend(listed::<BoardThreadPlugin>());
-    commands
-}
-
 /// A pane of `P` on `state`, as the model keeps it.
 pub(super) fn pane<P: Plugin>(state: P::State) -> PluginPane {
     PluginPane {
@@ -123,9 +88,6 @@ pub(super) fn pane<P: Plugin>(state: P::State) -> PluginPane {
     }
 }
 
-/// The board's two plugins, by name.
-pub(super) const LIST: &str = BoardListPlugin::NAME;
-pub(super) const THREAD: &str = BoardThreadPlugin::NAME;
 pub(super) const PREVIEW: &str = PreviewPlugin::NAME;
 
 /// What a pane keeps of the plugin it shows.
@@ -133,10 +95,8 @@ pub(super) const PREVIEW: &str = PreviewPlugin::NAME;
 pub(super) struct Shown {
     pub plugin: &'static str,
     run: Rc<dyn Fn(&str) -> bool>,
-    enabled: Rc<dyn Fn(&str) -> bool>,
-    /// The commands the view declares in its document, where it says them
-    /// there; the board's are its `commands()`.
-    declared: Option<Accessor<Vec<Declared>>>,
+    /// The commands the view declares in its document.
+    declared: Accessor<Vec<Declared>>,
 }
 
 impl Shown {
@@ -145,8 +105,7 @@ impl Shown {
         Self {
             plugin,
             run: Rc::new(|_: &str| false),
-            enabled: Rc::new(|_: &str| false),
-            declared: None,
+            declared: Accessor::value(Vec::new()),
         }
     }
 
@@ -181,14 +140,13 @@ impl Shown {
                 });
                 at.is_some_and(|element| run_at(element, command))
             }),
-            enabled: Rc::new(|_: &str| true),
-            declared: Some(Accessor::from(move || {
+            declared: Accessor::from(move || {
                 declared.with(|declared| {
                     (declared.iter())
                         .map(|(_, command)| command.clone())
                         .collect()
                 })
-            })),
+            }),
         };
         (shown, title)
     }
@@ -199,10 +157,9 @@ impl Shown {
         Self::of_document(plugin, root, horizon_ui::commands::run)
     }
 
-    /// The commands the view declares now, where it says them in its
-    /// document.
-    pub fn declared(&self) -> Option<Vec<Declared>> {
-        self.declared.map(|declared| declared.get_untracked())
+    /// The commands the view declares now.
+    pub fn declared(&self) -> Vec<Declared> {
+        self.declared.get_untracked()
     }
 
     /// Carries out the command named `name`; `false` when the plugin has
@@ -210,72 +167,22 @@ impl Shown {
     pub fn run(&self, name: &str) -> bool {
         (self.run)(name)
     }
-
-    /// Whether the command named `name` can be carried out now.
-    pub fn enabled(&self, name: &str) -> bool {
-        (self.enabled)(name)
-    }
 }
 
 impl Shell {
     /// The view of the plugin `shown` names, on its state: `None` when no
     /// plugin has that name or the state is not one it keeps.
-    pub(super) fn mount_plugin(
-        &self,
-        pane: PaneId,
-        shown: &PluginPane,
-        bound: Setter<Vec<SessionId>>,
-    ) -> Option<(El, Shown)> {
-        let shell = *self;
+    pub(super) fn mount_plugin(&self, pane: PaneId, shown: &PluginPane) -> Option<(El, Shown)> {
         let kept = self.kept();
-        let background = || Background::new(kept.wake.clone());
-        let activity = kept.board_activity;
         let state = &shown.state;
         match shown.name.as_str() {
-            BoardListPlugin::NAME => {
-                let source = self.board_source();
-                let plugin = BoardListPlugin {
-                    source,
-                    background: background(),
-                    activity,
-                };
-                self.mount(pane, plugin, state, move |asked| match asked {
-                    ListAsked::View(list::Asked::OpenThread(task)) => {
-                        shell.open_thread(pane, task);
-                    }
-                    ListAsked::Bound(sessions) => bound.set(sessions),
-                })
-            }
-            BoardThreadPlugin::NAME => {
-                let source = self.board_source();
-                let plugin = BoardThreadPlugin {
-                    source,
-                    background: background(),
-                    activity,
-                };
-                self.mount(pane, plugin, state, move |asked| match asked {
-                    // (A task's session the workspace has is shown.)
-                    ThreadAsked::View(thread::Asked::OpenSession { session, failed }) => {
-                        let known = (shell.model)
-                            .with_untracked(|model| model.session_kind(session).is_some());
-                        match known {
-                            true => shell.show_session(session),
-                            false => failed.run("the workspace has no such session".to_string()),
-                        }
-                    }
-                    // (Sending a task's session what was written is not the
-                    // board's now: board #114, 2026-11-28.)
-                    ThreadAsked::View(thread::Asked::Consult { failed, .. }) => {
-                        failed.run("the board no longer sends a task's session".to_string());
-                    }
-                    ThreadAsked::Bound(sessions) => bound.set(sessions),
-                    ThreadAsked::BackToList => shell.back_to_board_list(pane),
-                })
-            }
             PreviewPlugin::NAME => {
                 let target: Option<Target> = serde_json::from_value(state.clone()).ok()?;
-                let preview =
-                    Preview::new(Accessor::value(target), background(), kept.wake.clone());
+                let preview = Preview::new(
+                    Accessor::value(target),
+                    Background::new(kept.wake.clone()),
+                    kept.wake.clone(),
+                );
                 let root = PreviewView {
                     preview,
                     limits: Limits::default(),
@@ -291,47 +198,6 @@ impl Shell {
                 Some(self.mount_extension(pane, extension, view, shown))
             }
         }
-    }
-
-    /// `plugin`'s view on `state`, whose state the model keeps for the
-    /// pane as it changes.
-    fn mount<P: MountedPlugin>(
-        &self,
-        _pane: PaneId,
-        plugin: P,
-        state: &serde_json::Value,
-        ask: impl Fn(P::Asked) + 'static,
-    ) -> Option<(El, Shown)> {
-        let state: P::State = serde_json::from_value(state.clone()).ok()?;
-        Some(self.shown::<P>(plugin.mount(state, Callback::new(ask))))
-    }
-
-    /// What a pane keeps of `P`'s view: its element, and its commands.
-    fn shown<P: MountedPlugin>(&self, mounted: Mounted<P::Command>) -> (El, Shown) {
-        let Mounted { view, run, enabled } = mounted;
-        let commands = Rc::new(P::commands());
-        let named = commands.clone();
-        let run = move |name: &str| {
-            let command = named.iter().find(|command| command.name == name);
-            command.map(|command| run.run(command.command)).is_some()
-        };
-        let enabled = move |name: &str| {
-            let Some(command) = commands.iter().find(|command| command.name == name) else {
-                return false;
-            };
-            enabled
-                .as_ref()
-                .is_none_or(|enabled| enabled.run(command.command))
-        };
-        (
-            view,
-            Shown {
-                plugin: P::NAME,
-                run: Rc::new(run),
-                enabled: Rc::new(enabled),
-                declared: None,
-            },
-        )
     }
 
     /// Keeps in the model, for `pane`, what its plugin's view keeps: the
@@ -491,12 +357,7 @@ impl Shell {
 }
 
 /// The names of the plugins this shell has of its own.
-pub(super) const NAMES: [&str; 4] = [
-    TerminalPlugin::NAME,
-    BoardListPlugin::NAME,
-    BoardThreadPlugin::NAME,
-    PreviewPlugin::NAME,
-];
+pub(super) const NAMES: [&str; 2] = [TerminalPlugin::NAME, PreviewPlugin::NAME];
 
 /// The pane the view plugin `name` of this shell's own makes from what
 /// was `given` for it; `None` when no such plugin has the name (a
@@ -506,8 +367,6 @@ pub(super) fn created(name: &str, given: Given) -> Option<Result<PluginPane, Str
         Ok(pane::<P>(P::create(given)?))
     }
     Some(match name {
-        BoardListPlugin::NAME => made::<BoardListPlugin>(given),
-        BoardThreadPlugin::NAME => made::<BoardThreadPlugin>(given),
         PreviewPlugin::NAME => made::<PreviewPlugin>(given),
         _ => return None,
     })
@@ -521,14 +380,4 @@ pub(super) fn preview_of(target: Option<Target>) -> PluginPane {
 /// What a preview pane shows, as the model keeps it.
 pub(super) fn previewed(plugin: &PluginPane) -> Option<Option<Target>> {
     (plugin.name == PREVIEW).then(|| serde_json::from_value(plugin.state.clone()).ok().flatten())
-}
-
-/// A list pane.
-pub(super) fn list() -> PluginPane {
-    pane::<BoardListPlugin>(())
-}
-
-/// A thread pane on `task`.
-pub(super) fn thread_on(task: u64) -> PluginPane {
-    pane::<BoardThreadPlugin>(ThreadState { task })
 }

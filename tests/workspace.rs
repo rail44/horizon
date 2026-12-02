@@ -794,7 +794,6 @@ fn a_workspace_with_no_tab_shows_the_views_a_tab_can_show_to_pick_from() {
     };
     let every = names();
     assert!(every.iter().any(|name| name == "Terminal"), "{every:?}");
-    assert!(every.iter().any(|name| name == "Board"), "{every:?}");
 
     // `:` is still the commands', and what is typed into them is theirs.
     opened.character(":");
@@ -804,11 +803,11 @@ fn a_workspace_with_no_tab_shows_the_views_a_tab_can_show_to_pick_from() {
     opened.named(NamedKey::Escape);
     assert_eq!(opened.shell.modal(), None);
 
-    // What is typed searches the views, not the mode's keys (`t`, `a`).
-    for character in ["b", "o", "a"] {
+    // What is typed searches the views, not the mode's keys (`t`).
+    for character in ["t", "e", "r"] {
         opened.character(character);
     }
-    assert_eq!(names(), ["Board"]);
+    assert_eq!(names(), ["Terminal"]);
     assert_eq!(opened.model(Workspace::tab_count), 0);
     // Enter opens the one chosen, in a tab.
     opened.named(NamedKey::Enter);
@@ -1101,98 +1100,6 @@ fn the_control_plane_makes_lists_attaches_and_ends_sessions() {
         let answer = invoke(command, args);
         std::assert_matches!(answer, EnvelopeBody::Error(_), "{command}: {answer:?}");
     }
-}
-
-#[test]
-fn the_board_opens_in_a_tab_and_a_task_s_thread_beside_its_list() {
-    use horizon_board::{BoardEvent, Item, Store, sample_envelopes};
-
-    let tasks = [(1, "first", "a"), (2, "second", "b")].map(|(id, title, rank)| Item {
-        id,
-        title: title.to_string(),
-        rank: rank.to_string(),
-        ..Item::default()
-    });
-    let events = tasks
-        .into_iter()
-        .map(|item| BoardEvent::ItemStored { id: item.id, item });
-    let opened = open_with(Opening {
-        board: Some(horizon::board::Source::Ready(Store::in_memory(
-            sample_envelopes(events),
-        ))),
-        ..Opening::default()
-    });
-    let shown = |opened: &Opened| -> Vec<String> {
-        opened.model(|model| {
-            (model.visible_panes().iter())
-                .map(|pane| pane.plugin.name.clone())
-                .collect()
-        })
-    };
-    let plugins = |opened: &Opened| -> Vec<_> {
-        (opened.panes().into_iter())
-            .map(|pane| opened.shell.plugin(pane))
-            .collect()
-    };
-    let task = |opened: &Opened, pane| {
-        opened.model(|model| model.pane_plugin(pane).map(|plugin| plugin.state.clone()))
-    };
-
-    // The board's list, in a tab of its own, with the keys.
-    opened.chord();
-    opened.character(":");
-    opened.commit("open board");
-    opened.named(NamedKey::Enter);
-    assert_eq!(opened.model(Workspace::tab_count), 2);
-    assert_eq!(shown(&opened), ["board-list"]);
-    assert_eq!(plugins(&opened), [Some("board-list")]);
-    let list_pane = opened.panes()[0];
-    opened.until("the tasks", || {
-        horizon_ui::testing::text(&opened.app).contains("second")
-    });
-
-    // Enter on a task: its thread, beside the list, with the focus.
-    opened.named(NamedKey::Enter);
-    assert_eq!(plugins(&opened), [Some("board-list"), Some("board-thread")]);
-    let thread_pane = opened.panes()[1];
-    assert_eq!(
-        task(&opened, thread_pane),
-        Some(serde_json::json!({"task": 1}))
-    );
-    assert!(opened.model(|model| model.is_active_pane(thread_pane)));
-    opened.until("the task", || opened.all("actions").len() == 1);
-
-    // The palette lists the commands of the plugin the cursor's pane
-    // shows, and not another plugin's.
-    opened.chord();
-    opened.character(":");
-    opened.commit("add board task");
-    assert_eq!(opened.all("item").len(), 0);
-    opened.named(NamedKey::Escape);
-    // Back to the list from it, and the next task's thread takes the
-    // same pane.
-    opened.character(":");
-    opened.commit("back to task list");
-    assert_eq!(opened.all("item").len(), 1);
-    opened.named(NamedKey::Enter);
-    opened.app.run_effects();
-    opened.app.resolve();
-    assert!(!opened.mode());
-    assert!(opened.model(|model| model.is_active_pane(list_pane)));
-    opened.character("j");
-    opened.named(NamedKey::Enter);
-    opened.app.run_effects();
-    opened.app.resolve();
-    assert_eq!(opened.panes(), vec![list_pane, thread_pane]);
-    assert_eq!(
-        task(&opened, thread_pane),
-        Some(serde_json::json!({"task": 2}))
-    );
-    assert_eq!(plugins(&opened), [Some("board-list"), Some("board-thread")]);
-    assert!(opened.model(|model| model.is_active_pane(thread_pane)));
-    opened.until("the thread, made again", || {
-        opened.all("actions").len() == 1
-    });
 }
 
 /// A file whose making tells a program in a test's terminal to go on:
@@ -1990,48 +1897,6 @@ fn a_shell_with_nothing_happening_has_nothing_to_draw() {
         turn(&mut live);
         std::thread::sleep(Duration::from_millis(5));
     }
-}
-
-#[test]
-fn a_tab_with_a_tasks_thread_open_is_left_and_come_back_to() {
-    use horizon_board::{BoardEvent, Item, Store, sample_envelopes};
-    let tasks = [(1, "first", "a"), (2, "second", "b")].map(|(id, title, rank)| Item {
-        id,
-        title: title.to_string(),
-        rank: rank.to_string(),
-        ..Item::default()
-    });
-    let events = tasks
-        .into_iter()
-        .map(|item| BoardEvent::ItemStored { id: item.id, item });
-    let opened = open_with(Opening {
-        board: Some(horizon::board::Source::Ready(Store::in_memory(
-            sample_envelopes(events),
-        ))),
-        ..Opening::default()
-    });
-    opened.chord();
-    opened.character(":");
-    opened.commit("open board");
-    opened.named(NamedKey::Enter);
-    opened.until("the tasks", || {
-        horizon_ui::testing::text(&opened.app).contains("second")
-    });
-    opened.named(NamedKey::Enter);
-    opened.until("the task", || opened.all("actions").len() == 1);
-
-    // Away from it: the thread, off the page in a split whose boxes are
-    // gone, goes on being laid out after.
-    opened.chord();
-    opened.named(NamedKey::Tab);
-    assert_eq!(opened.model(Workspace::active_tab_index), 0);
-    assert!(opened.all("actions").is_empty());
-    opened.app.resolve();
-
-    // And back: the thread is shown as it was.
-    opened.named(NamedKey::Tab);
-    assert_eq!(opened.model(Workspace::active_tab_index), 1);
-    assert_eq!(opened.all("actions").len(), 1);
 }
 
 /// A terminal on a tab that is not shown keeps no terminal of its

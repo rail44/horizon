@@ -1,6 +1,9 @@
 # The board as an extension
 
-Status: decided 2026-12-02 (board #95); stages 1 to 3 built.
+Status: decided 2026-12-02 (board #95); stages 1 to 4 built. Stage 5
+-- the command line and the MCP tools writing through Horizon, and logd
+gone -- is still to be: until then they write through logd, beside the
+extension's instance.
 
 The board's two views -- the task list and a task's thread -- leave the
 shell for an extension of their own, `board` (`plugins/board`), written

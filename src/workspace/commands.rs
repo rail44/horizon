@@ -47,38 +47,17 @@ impl Shell {
     /// then each extension's own.
     pub(super) fn commands(&self) -> Vec<Listed> {
         let pane = self.model.with_untracked(Workspace::cursor_pane_id);
-        let shown = pane.and_then(|pane| {
-            let plugin = self.plugin(pane)?;
-            let shown = self.view_of(pane)?.plugin?;
-            Some((plugin, shown))
-        });
-        let of_pane = shown.into_iter().flat_map(|(plugin, shown)| {
-            match shown.declared() {
-                // (An extension's view says its commands in its document.)
-                Some(declared) => (declared.into_iter())
-                    .map(|command| Listed {
-                        name: command.name,
-                        title: command.title,
-                        description: command.description,
-                        category: None,
-                        destructive: command.destructive,
-                        enabled: true,
-                        by: By::Pane,
-                    })
-                    .collect::<Vec<_>>(),
-                None => (plugins::commands().into_iter())
-                    .filter(|listed| listed.plugin == plugin)
-                    .map(|listed| Listed {
-                        name: listed.name.to_string(),
-                        title: listed.title.to_string(),
-                        description: listed.description.to_string(),
-                        category: None,
-                        destructive: listed.destructive,
-                        enabled: shown.enabled(listed.name),
-                        by: By::Pane,
-                    })
-                    .collect(),
-            }
+        let shown = pane.and_then(|pane| self.view_of(pane)?.plugin);
+        let of_pane = shown.into_iter().flat_map(|shown| {
+            (shown.declared().into_iter()).map(|command| Listed {
+                name: command.name,
+                title: command.title,
+                description: command.description,
+                category: None,
+                destructive: command.destructive,
+                enabled: true,
+                by: By::Pane,
+            })
         });
         let own = (command_entries(self.command_state()).into_iter()).map(|entry| Listed {
             name: entry.spec.name.to_string(),
@@ -246,7 +225,6 @@ impl Shell {
                     model.terminate_session(session.id);
                 }
             }),
-            CommandId::OpenBoard => self.create_plugin(plugins::list(), Placement::NewTab),
             // A file that cannot be read leaves what is in use as it is.
             CommandId::ApplyLayout => self.open(Modal::Layouts),
             CommandId::ResetExtensions => _ = self.reset_extensions(None, |_| {}),

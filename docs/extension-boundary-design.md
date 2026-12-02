@@ -3,10 +3,9 @@
 Status: the layer of the boundary is decided and built ("Decided", board
 #76). What an extension is made of -- its instance, its views, its jobs --
 is decided again in "An extension's shape" (board #95, 2026-12-02), and
-built for the extensions, the terminal and the preview; the board's
-views, which are to be an extension's (`docs/board-as-extension-design.md`),
-are still to be. The sections before them are the comparison the layer
-was decided from.
+built: the extensions, the board among them
+(`docs/board-as-extension-design.md`), the terminal and the preview. The
+sections before them are the comparison the layer was decided from.
 
 A view is a function that builds elements once and follows signals
 afterwards (`crates/horizon-ui`: `El`, `Page`). An extension is such a view
@@ -295,8 +294,8 @@ export's task that spawned it.
 
 Decided 2026-12-02 on board #95; built (the stages at the end), several
 views of a pane in one extension with their names and `guest::show`
-included, but for the board. Still to be: which view of the status bar
-is shown, when an extension has two.
+included. Still to be: which view of the status bar is shown, when an
+extension has two.
 
 **One instance for each extension.** An extension's panes, its view at the
 bottom of the window, its jobs and what it provides to other extensions
@@ -398,8 +397,8 @@ keeping a root for each place it is shown in: built. (2) Views as
 components, their titles and commands in their document: built. (3)
 Jobs, `#[call]` gone, a new pane's state and what is provided to other
 extensions in the one instance: built. (4) The built-in views to the
-same shape: the terminal and the preview, built; the board's two are
-not, as the board is to be an extension (board #95).
+same shape: the terminal and the preview, built; the board is an
+extension (`docs/board-as-extension-design.md`).
 
 ## Decided
 
@@ -670,9 +669,7 @@ The decisions and who made them are on board #76. What they come to:
 - **The built-in views are written to the same shape** (`src/plugin.rs`'s
   `Plugin`: a name, a state type, `create`; the view a component that
   declares its commands and title in its document, which the shell reads
-  as it reads an extension's). The board's two are still mounted with
-  their commands listed apart (`MountedPlugin`) until the board is an
-  extension. The terminal is built in and runs in the shell's process,
+  as it reads an extension's). The terminal is built in and runs in the shell's process,
   while its sessions stay in `horizon-terminald`. A pane is a plugin and,
   for the terminal, the session it shows; the session is the host's and
   is given to the plugin apart from its state. What the host needs of a kind of session -- the

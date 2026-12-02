@@ -1,0 +1,26 @@
+[package]
+name = "horizon-board-plugin"
+description = "The board -- the task list and a task's thread -- an extension: a wasm component a pane loads."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Built for `wasm32-wasip2` (`scripts/extensions.sh`); for any other
+# target the crate is what the views decide from, which has no UI in it
+# and is tested there.
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# The board's store, which this extension is the one writer of.
+horizon-board = { path = "../../crates/horizon-board" }
+horizon-ui = { path = "../../crates/horizon-ui" }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+horizon-components = { path = "../../crates/horizon-components" }
+horizon-project = { path = "../../crates/horizon-project" }
+keyboard-types = "0.8"
+wit-bindgen = { version = "0.63", features = ["async", "async-spawn", "inter-task-wakeup"] }
+
+[lints]
+workspace = true

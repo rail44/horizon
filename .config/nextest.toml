@@ -24,10 +24,10 @@
 # serializing them against each other -- not just within each binary -- is
 # what removes self-contention as a variable.
 [[profile.default.overrides]]
-# The shell's own tests over real daemons (`tests/terminald.rs`,
-# `tests/board_logd.rs`) are in the group for the same
-# reason: each starts a daemon and waits on it against a wall clock.
-filter = 'binary_id(horizon-terminald::e2e) + binary_id(horizon-logd::e2e) + binary_id(horizon::terminald) + binary_id(horizon::board_logd)'
+# The shell's own tests over a real daemon (`tests/terminald.rs`) are in
+# the group for the same reason: each starts a daemon and waits on it
+# against a wall clock.
+filter = 'binary_id(horizon-terminald::e2e) + binary_id(horizon-logd::e2e) + binary_id(horizon::terminald)'
 test-group = 'daemon-e2e'
 
 # Three at once, not one (2026-11-19): one at a time, the group's 53 tests
@@ -42,7 +42,7 @@ max-threads = 3
 
 # The shell's tests with wasm guests in them -- the extensions it comes with
 # (`tests/extension.rs`, `tests/agent_view.rs`, `tests/sessions.rs`, `tests/wiki.rs`,
-# `tests/status_bar.rs`, `tests/image.rs`) and the
+# `tests/board.rs`, `tests/status_bar.rs`, `tests/image.rs`) and the
 # preview's fixture (`tests/preview.rs`) -- each run 30 to 60 threads of
 # their own: wasmtime compiles a component on a rayon pool, and
 # wasmtime-wasi runs a tokio runtime of its own, each one thread per core.
@@ -51,7 +51,7 @@ max-threads = 3
 # run, against its 20 s wait for the extensions, and the tests beside it
 # slow down with it. The group lets only a few run at once.
 [[profile.default.overrides]]
-filter = 'binary_id(horizon::extension) + binary_id(horizon::agent_view) + binary_id(horizon::sessions) + binary_id(horizon::wiki) + binary_id(horizon::preview) + binary_id(horizon::status_bar) + binary_id(horizon::image)'
+filter = 'binary_id(horizon::extension) + binary_id(horizon::agent_view) + binary_id(horizon::sessions) + binary_id(horizon::wiki) + binary_id(horizon::board) + binary_id(horizon::preview) + binary_id(horizon::status_bar) + binary_id(horizon::image)'
 test-group = 'wasm-guests'
 
 [test-groups.wasm-guests]
@@ -115,9 +115,9 @@ slow-timeout = { period = "60s", terminate-after = 3 }
 # real `fence` binary, whose bubblewrap cannot create its namespaces
 # inside another sandbox.
 #
-# The shell's tests over real daemons -- `binary_id(horizon::terminald)`,
-# `binary_id(horizon::board_logd)`. Each binds sockets under /tmp and spawns a
-# real daemon, as the daemons' own `e2e` binaries do.
+# The shell's tests over a real daemon -- `binary_id(horizon::terminald)`.
+# It binds sockets under /tmp and spawns a real daemon, as the daemons' own
+# `e2e` binaries do.
 #
 # `horizon-shell-runtime`'s `tests::` -- the runtime clients' tests bind
 # sockets, and fail under containment with the SUN_LEN `InvalidInput` bind
@@ -126,7 +126,7 @@ slow-timeout = { period = "60s", terminate-after = 3 }
 # `runtime::tests::` until the clients moved to a crate of their own.
 # The shell's view tests that show a terminal (`horizon::terminal`,
 # `horizon::workspace`, `horizon::preview`, `horizon::extension`,
-# `horizon::status_bar`) open a real PTY
+# `horizon::status_bar`, `horizon::board`) open a real PTY
 # through `tests/support`'s `openpty`, which the sandbox denies before the test's
 # own code runs ("failed to openpty: Operation not permitted"). They are boundary
 # tests: they stay out of this profile and run in the default one.
@@ -136,7 +136,6 @@ default-filter = '''
         binary_id(horizon-terminald::e2e)
         + binary_id(horizon-logd::e2e)
         + binary_id(horizon::terminald)
-        + binary_id(horizon::board_logd)
         + (binary_id(horizon-shell-runtime) & test(/^tests::/))
         + binary_id(horizon-cli::integration)
         + binary_id(horizon::terminal)
@@ -145,6 +144,7 @@ default-filter = '''
         + binary_id(horizon::extension)
         + binary_id(horizon::agent_view)
         + binary_id(horizon::status_bar)
+        + binary_id(horizon::board)
         + test(/^host::listener::tests::/)
         + (binary_id(horizon-control) & test(/^client::tests::/))
         + binary_id(horizon-sandbox::fence)

@@ -8,8 +8,8 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::board::chrome;
-use crate::board::model::{
+use crate::chrome;
+use crate::model::{
     self, DropHalf, Keyed, LIST_KEYS, ListCommand, Row, drop_position_from_half, finished_summary,
     parse_new_task, sibling_move, status_text, step_selection, tree_rows, visible_rows,
 };
@@ -19,10 +19,8 @@ use horizon_ui::keys::Key;
 use horizon_ui::{Callback, Component, El, OneOf, dispatched, el, stop_propagation};
 use horizon_ui::{Resource, Setter, Stored, effect, memo, signal, untrack};
 
-use super::activity::task_session_state;
-use super::follow;
-use super::{Activity, Job, Sessions, Source, activity_chip, run, tone, write_refusal};
-use crate::background::Background;
+use crate::activity::task_session_state;
+use crate::views::{Activity, Job, Source, activity_chip, follow, run, tone, write_refusal};
 use horizon_components::{Chip, Field, LIST_ROW, Notice, NoticeTone, Prompt, ROW_SELECTED, Tone};
 
 // The measurements are in the theme's scaled lengths (`--u8` is 8 px at
@@ -104,7 +102,6 @@ pub enum Asked {
 /// What the list keeps that is not a signal.
 struct Held {
     source: Source,
-    background: Background,
     ask: Box<dyn Fn(Asked)>,
 }
 
@@ -118,8 +115,7 @@ pub struct BoardList {
     items: Accessor<Vec<Item>>,
     /// The rows, as the tasks, the read positions and what is folded say.
     rows: Accessor<Vec<Row>>,
-    /// The parents whose children are folded away.
-    pub collapsed: Accessor<HashSet<u64>>,
+    /// Sets the parents whose children are folded away.
     set_collapsed: Setter<HashSet<u64>>,
     /// Sets the task chosen, shown or not.
     set_chosen: Setter<Option<u64>>,
@@ -183,7 +179,7 @@ impl BoardList {
     /// on the notice line.
     fn mutate(&self, job: impl FnOnce(horizon_board::Store) -> Job<()> + Send + 'static) {
         let (this, held) = (*self, self.held());
-        let wrote = run(&held.background, held.source.clone(), job);
+        let wrote = run(held.source.clone(), job);
         horizon_ui::spawn(async move {
             match wrote.await {
                 Ok(()) => {
@@ -297,11 +293,6 @@ impl BoardList {
         self.mutate(move |store| {
             Box::pin(async move { store.move_item(id, position).await.map(|_| ()) })
         });
-    }
-
-    /// The task ids the list was last read with, in store order.
-    pub fn tasks(&self) -> Vec<u64> {
-        (self.items).with_untracked(|items| items.iter().map(|item| item.id).collect())
     }
 }
 
@@ -463,15 +454,9 @@ fn row(
 impl BoardList {
     /// The list over `source`'s store, read at once and again whenever
     /// its log takes a write; `ask` hears what the list asks for.
-    pub fn new(
-        source: Source,
-        background: Background,
-        sessions: Sessions,
-        ask: impl Fn(Asked) + 'static,
-    ) -> Self {
+    pub fn new(source: Source, activity: Activity, ask: impl Fn(Asked) + 'static) -> Self {
         // Read at once, and again as asked; what was read stays until
         // what is read next comes.
-        let reading = background.clone();
         let read = Accessor::value(source.clone()).load(move |source| {
             let read: fn(horizon_board::Store) -> Job<Read> = |store| {
                 Box::pin(async move {
@@ -481,7 +466,7 @@ impl BoardList {
                     ))
                 })
             };
-            let reading = run(&reading, source, read);
+            let reading = run(source, read);
             async move { reading.await.map_err(|error| error.to_string()) }
         });
         let items = memo(move |was: Option<&Vec<Item>>| {
@@ -523,7 +508,6 @@ impl BoardList {
             read,
             items,
             rows,
-            collapsed,
             set_collapsed,
             set_chosen,
             selected,
@@ -531,22 +515,16 @@ impl BoardList {
             set_finished_expanded,
             notice,
             set_refused,
-            activity: sessions.activity,
+            activity,
             typed,
             set_typed,
             held: Stored::new(Rc::new(Held {
                 source: source.clone(),
-                background: background.clone(),
                 ask: Box::new(ask),
             })),
         };
-        // Whoever placed the list is told which sessions its tasks name.
-        let bound = memo(move |_| list.items.with(|items| model::bound_sessions(items)));
-        effect(move |_| sessions.on_bound.run(bound.get()));
-        if let Source::Root(root) = source {
-            let stop = follow(root, background, move || list.load());
-            horizon_ui::on_cleanup(move || drop(stop));
-        }
+        let stop = follow(&source, move || list.load());
+        horizon_ui::on_cleanup(move || drop(stop));
         list
     }
 }

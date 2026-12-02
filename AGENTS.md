@@ -161,8 +161,8 @@ so a filter by crate does not see them: the extensions (`plugins/*`) are
 tested by the root package's tests that load them (`tests/extension.rs`,
 `tests/wiki.rs`, ...), and the processes (`horizon-agent`,
 `horizon-terminald`, `horizon-logd`) by the root package's tests that
-spawn them (`tests/terminald.rs`, `tests/board_logd.rs`, and
-`tests/extension.rs`'s agent extension over the real `horizon-agent`).
+spawn them (`tests/terminald.rs`, and `tests/extension.rs`'s agent
+extension over the real `horizon-agent`).
 A change to `Cargo.lock`, `.cargo/` or `.config/nextest.toml` reaches
 everything. The agent's own tests are `./scripts/agent.sh nextest run`.
 
@@ -344,10 +344,10 @@ The display's scale matters to what is drawn: a test about pixels at a
 scale other than one sets the document's viewport to it and paints at it
 (`block_art_has_no_seams_in_either_pane_of_a_split_at_a_fractional_scale`).
 
-`tests/terminald.rs` and `tests/board_logd.rs` run the shell over the
-real runtimes, each started for the test with a data home of its own: a
-session created and typed into, the workspace coming back after the
-shell is closed, a runtime reloaded. `tests/extension.rs` runs the agent
+`tests/terminald.rs` runs the shell over the real terminal runtime,
+started for the test with a data home of its own: a session created and
+typed into, the workspace coming back after the shell is closed, the
+runtime reloaded. `tests/extension.rs` runs the agent
 extension over the real `horizon-agent` with a provider whose key is
 unset (a turn fails at once and says why). The agent's own
 `agent/tests/acp.rs` runs its binary over ACP against an endpoint the test
@@ -379,8 +379,8 @@ place of the one of its name instead: `horizon extension use
 <extension.wasm>`, until `horizon extension reset` or a restart
 (`docs/cli-control-plane-design.md`). What the host does for a guest is tested through
 the preview pane with the fixture extension (`plugins/fixture`,
-`tests/preview.rs`). A view of the shell's own (the board, the terminal,
-the agent) is not shown this way.
+`tests/preview.rs`). A view of the shell's own (the terminal) is not
+shown this way.
 
 Manual smoke after `cargo run`: press `ctrl+'` to enter workspace mode
 (`docs/workspace-mode-design.md`), then `:` to open the control surface —
@@ -437,10 +437,6 @@ their wiring:
   ACP agent over its standard input and output whose loop is goose's
   oi-kit, its sessions recorded as JSONL — see
   `docs/agent-oikit-runtime-design.md` and `docs/agent-as-extension-design.md`.
-- `board/` — the task board as two session-less views, the list and the
-  thread, over `crates/horizon-board`; what they decide from, with no
-  UI in it, is beside them (`model.rs`, `activity.rs`, `chrome.rs`,
-  `measure.rs`). See `docs/board-redesign-design.md`.
 - `finder/` — a file found by typing: the list, the matching, and the
   listing of a directory's files off the UI thread.
 - `watch.rs` — the watch on the one file a view shows, which a preview,
@@ -451,12 +447,15 @@ their wiring:
   it, `docs/project-wiki-design.md`), the theme settings
   (`horizon new theme-settings`) and the list of sessions
   (`horizon new sessions`, and over the workspace by its own command,
-  `Manage Sessions`), the image viewer (a `file://` link to an image
+  `Manage Sessions`), the board (`horizon new board.list`, `horizon new
+  board.thread <task>`, and `Open Board`; its instance the one writer of
+  a project's store, `docs/board-as-extension-design.md`), the image viewer (a `file://` link to an image
   followed in a terminal, `docs/image-viewer-design.md`) and the status
   bar (at the bottom of the window, `docs/status-bar-design.md`) are not
   here: they are extensions, whole in `plugins/markdown`, `plugins/wiki`,
-  `plugins/theme-settings`, `plugins/sessions`, `plugins/image` and
-  `plugins/status-bar`, over `horizon-ui` and `horizon-components`.
+  `plugins/theme-settings`, `plugins/sessions`, `plugins/board`,
+  `plugins/image` and `plugins/status-bar`, over `horizon-ui` and
+  `horizon-components`.
 - `preview.rs` — the preview pane: an extension still being written,
   shown from its component's file. See `docs/preview-pane-design.md`.
 - `control.rs` — the bridge from the CLI control plane's listener to the

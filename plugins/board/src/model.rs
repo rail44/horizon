@@ -419,31 +419,9 @@ pub fn drop_position_from_half(
 // The sessions a board binds
 // ---------------------------------------------------------------------------
 
-/// Every session id the board's tasks name, task bindings and reviewer
-/// bindings alike, each reported once. An id that is not a uuid names no
-/// session the shell can resolve, so it is dropped here.
-pub fn bound_sessions(items: &[Item]) -> Vec<horizon_workspace::SessionId> {
-    let mut seen = HashSet::new();
-    items
-        .iter()
-        .flat_map(|item| {
-            [
-                item.session_id.as_deref(),
-                item.review_session_id.as_deref(),
-            ]
-        })
-        .flatten()
-        .filter_map(|id| uuid::Uuid::parse_str(id).ok())
-        .map(horizon_workspace::SessionId::from_uuid)
-        .filter(|id| seen.insert(*id))
-        .collect()
-}
-
 /// The session id a task's own binding names, if it has one.
-pub fn task_session_id(item: &Item) -> Option<horizon_workspace::SessionId> {
-    uuid::Uuid::parse_str(item.session_id.as_deref()?)
-        .ok()
-        .map(horizon_workspace::SessionId::from_uuid)
+pub fn task_session_id(item: &Item) -> Option<String> {
+    item.session_id.clone()
 }
 
 // ---------------------------------------------------------------------------

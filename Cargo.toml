@@ -27,6 +27,7 @@ members = [
     "plugins/markdown",
     "plugins/theme-settings",
     "plugins/wiki",
+    "plugins/board",
     "plugins/sessions",
     "plugins/image",
     "plugins/status-bar",
@@ -120,7 +121,6 @@ publish = false
 [dependencies]
 horizon-ui = { path = "crates/horizon-ui" }
 horizon-components = { path = "crates/horizon-components" }
-horizon-board = { path = "crates/horizon-board" }
 horizon-workspace = { path = "crates/horizon-workspace" }
 keyboard-types = "0.8"
 pulldown-cmark = "0.13"
@@ -195,6 +195,8 @@ anyrender_vello_cpu = "0.19"
 # The wiki a test of the wiki's extension is shown over.
 horizon-wiki = { path = "crates/horizon-wiki" }
 horizon-project = { path = "crates/horizon-project" }
+# A board's store, written for the board extension's tests and scenarios.
+horizon-board = { path = "crates/horizon-board" }
 # An image larger than the window, written for the image viewer's test.
 png = "0.18"
 # A component written as text, for what the host says of one it cannot

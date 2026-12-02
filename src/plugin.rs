@@ -6,18 +6,13 @@
 //! module has (`docs/extension-boundary-design.md`, "An extension's
 //! shape"): a name, a state and `create`. Its view is a component the
 //! workspace makes, which says its commands and its title in its
-//! document as an extension's does. The board's views are mounted with
-//! their commands apart ([`MountedPlugin`]) until the board is an
-//! extension.
+//! document as an extension's does.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use horizon_ui::El;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-
-pub use horizon_ui::Callback;
 
 /// What a new pane is made from, as it was given: on the command line
 /// (`horizon new <plugin> ..`), or by whoever chose the plugin.
@@ -76,45 +71,6 @@ pub trait Plugin {
     /// The state of a new pane, made from what was given for it.
     fn create(given: Given) -> Result<Self::State, String>;
 }
-
-/// A plugin mounted on its state, whose commands are listed apart from
-/// its view's document: the board's two, until the board is an extension.
-pub trait MountedPlugin: Plugin {
-    /// The commands it carries out.
-    type Command: Copy + 'static;
-    /// What it asks of whoever shows it.
-    type Asked: 'static;
-
-    /// Its commands, in the order the palette lists them.
-    fn commands() -> Vec<Command<Self::Command>>;
-
-    /// A pane's view, on `state`. `ask` hears what the view asks for.
-    fn mount(self, state: Self::State, ask: Callback<Self::Asked>) -> Mounted<Self::Command>;
-}
-
-/// A command as the palette lists it and a key binding names it.
-#[derive(Clone, Debug)]
-pub struct Command<C> {
-    /// The command's stable kebab-case id.
-    pub name: &'static str,
-    pub title: &'static str,
-    pub description: &'static str,
-    pub destructive: bool,
-    pub command: C,
-}
-
-/// A pane's view and the commands it carries out. (What the pane keeps
-/// is the state it was mounted on, which the workspace's model holds.)
-pub struct Mounted<C: 'static> {
-    pub view: El,
-    pub run: Callback<C>,
-    /// Whether a command can be carried out now; every one can when
-    /// `None`.
-    pub enabled: Option<Enabled<C>>,
-}
-
-/// Says whether a command can be carried out now.
-pub type Enabled<C> = horizon_ui::Callback<C, bool>;
 
 /// A plugin whose panes show sessions of one kind, which run in a runtime
 /// of their own: what the host asks of it to list the sessions the

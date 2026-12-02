@@ -227,7 +227,7 @@ mod tests {
             r#"
             tabs = [
               { view = "wiki", arguments = ["index"] },
-              { split = "vertical", children = [{ view = "board-list" }, { workspace = true }] },
+              { split = "vertical", children = [{ view = "board.list" }, { workspace = true }] },
             ]
             "#,
         )

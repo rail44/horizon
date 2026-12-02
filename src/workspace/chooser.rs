@@ -1,7 +1,7 @@
 //! The view chooser: which view a new pane shows. A terminal, a session
-//! of an extension that hosts them (the agent's), the board, or an
-//! extension (the Markdown view, the wiki and the theme settings
-//! are extensions the shell comes with); an extension that
+//! of an extension that hosts them (the agent's), or a view of an
+//! extension's (the board, the Markdown view, the wiki and the theme
+//! settings are extensions the shell comes with); an extension that
 //! makes its pane on a file has the file found next.
 
 use horizon_components::{Picker, PickerRow};
@@ -15,7 +15,6 @@ use std::sync::Arc;
 /// What a new pane shows.
 enum Choice {
     Session(SessionKind),
-    Plugin(PluginPane),
     /// An extension's view of a pane, by its name.
     Extension(Arc<Extension>, &'static str),
 }
@@ -36,11 +35,11 @@ fn matching(query: &str) -> Vec<(String, Choice)> {
         let kind = SessionKind::hosted(extension.name);
         choices.push((extension.title.clone(), Choice::Session(kind)));
     }
-    choices.push(("Board".to_string(), Choice::Plugin(plugins::list())));
     // Each view of a pane of each extension. (One with none is its
     // commands only.)
     for extension in (extensions.into_iter()).filter(|extension| !super::hosted::hosts(extension)) {
-        for view in &extension.views {
+        // (One made from a text the command line gives is made there.)
+        for view in (extension.views.iter()).filter(|view| view.made_where_nobody_types()) {
             let choice = Choice::Extension(extension.clone(), view.name);
             choices.push((view.title.clone(), choice));
         }
@@ -69,7 +68,6 @@ pub(super) fn view(shell: Shell, placement: Placement) -> El {
             shell.set_modal.set(None);
             match choice {
                 Choice::Session(kind) => shell.create(kind, placement),
-                Choice::Plugin(plugin) => shell.create_plugin(plugin, placement),
                 Choice::Extension(extension, view) if extension.file_asked_for(view).is_some() => {
                     shell.open(Modal::Finder(extension.name, view, placement));
                 }

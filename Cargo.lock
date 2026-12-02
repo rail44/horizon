@@ -2277,6 +2277,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "horizon-board-plugin"
+version = "0.1.0"
+dependencies = [
+ "horizon-board",
+ "horizon-components",
+ "horizon-project",
+ "horizon-ui",
+ "keyboard-types",
+ "wit-bindgen 0.63.0",
+]
+
+[[package]]
 name = "horizon-cli"
 version = "0.1.0"
 dependencies = [

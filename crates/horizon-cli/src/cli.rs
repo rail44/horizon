@@ -172,7 +172,7 @@ Subcommands:\n  \
       new markdown <path>\n  \
       new wiki [<page>]\n  \
       new preview <extension.wasm> [<argument>...]\n  \
-      new board-list | board-thread <task> | theme-settings | sessions\n  \
+      new board.list | board.thread <task> | theme-settings | sessions\n  \
       new <extension's name> [<argument>...]\n  \
   attach <session-id> [--active]\n  \
   terminate-session <session-id>\n  \
@@ -559,7 +559,7 @@ mod tests {
                 "preview",
                 &["target/x.wasm", "README.md"],
             ),
-            (&["new", "board-thread", "76"], "board-thread", &["76"]),
+            (&["new", "board.thread", "76"], "board.thread", &["76"]),
         ] {
             assert_eq!(
                 parse(&args(typed)).unwrap().subcommand,
