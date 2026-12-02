@@ -104,7 +104,6 @@ async fn a_turn_answers_the_recorded_conversation_with_the_recorded_prompt_and_r
 
     let run = Run {
         model,
-        effort: None,
         judge: None,
         continuation: None,
     };

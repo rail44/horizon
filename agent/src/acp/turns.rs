@@ -118,10 +118,12 @@ impl Agent {
                 Ok(model) => model,
                 Err(why) => return Stop::Failed(why),
             };
+            let mut model = model;
+            if let Some(effort) = selection.effort {
+                model.config = models.with_effort(&selection.choice, model.config, effort);
+            }
             let run = turn::Run {
                 model,
-                effort: (selection.effort)
-                    .map(|effort| models.wire_effort(&selection.choice, effort)),
                 judge: (self.decisions.clone())
                     .filter(|_| selection.auto)
                     .map(|decisions| Arc::new(Judge::new(decisions))),

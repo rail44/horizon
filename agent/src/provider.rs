@@ -17,6 +17,7 @@ use oi_kit_provider_types::canonical::{CanonicalModel, maybe_get_canonical_model
 use oi_kit_provider_types::model::ModelConfig;
 use oi_kit_provider_types::thinking::ThinkingEffort;
 use oi_kit_providers::api_client::{ApiClient, AuthMethod};
+use oi_kit_providers::openai::OpenAiProviderBuilder;
 use oi_kit_providers::openai_compatible::OpenAiCompatibleProvider;
 use serde_json::Value;
 use tokio::sync::OnceCell;
@@ -197,6 +198,28 @@ impl Models {
         EFFORTS.to_vec()
     }
 
+    /// `config` asking for `effort`. OpenAI's own endpoint is given it as
+    /// oi-kit's effort, which its provider sends the way each model takes
+    /// it (the Responses API's for those that need it); any other endpoint,
+    /// as the request's `reasoning_effort`, which OpenAI's chat-completions
+    /// wire carries for any model.
+    pub(crate) fn with_effort(
+        &self,
+        choice: &Choice,
+        config: ModelConfig,
+        effort: ThinkingEffort,
+    ) -> ModelConfig {
+        let native = (self.reached.iter())
+            .any(|reached| reached.entry.name == choice.provider && is_openai(reached));
+        if native {
+            return config.with_thinking_effort(effort);
+        }
+        let word = self.wire_effort(choice, effort);
+        config.with_merged_request_params(
+            [("reasoning_effort".to_string(), Value::from(word))].into(),
+        )
+    }
+
     /// The word `effort` is sent as for `choice`: the first of the words
     /// that level prefers that the catalog lists for the model, or the
     /// first word when it lists none.
@@ -324,13 +347,38 @@ fn provider(
     host: String,
     secret: Option<String>,
 ) -> Result<Arc<dyn Provider>, String> {
-    let client = ApiClient::new_with_tls(host, auth(secret), None)
-        .map_err(|error| format!("provider `{}`: {error}", entry.name))?;
+    let failed = |error: anyhow::Error| format!("provider `{}`: {error}", entry.name);
+    // OpenAI itself is reached by oi-kit's own provider of it, which sends
+    // a model that needs the Responses API there.
+    if entry.vendor == "openai" && is_openai_host(&host) {
+        let client = ApiClient::new_with_tls(OPENAI_ORIGIN.to_string(), auth(secret), None)
+            .map_err(failed)?;
+        let provider = OpenAiProviderBuilder::new(client)
+            .name(entry.name.clone())
+            .native_openai(true)
+            .build();
+        return Ok(Arc::new(provider));
+    }
+    let client = ApiClient::new_with_tls(host, auth(secret), None).map_err(failed)?;
     Ok(Arc::new(OpenAiCompatibleProvider::new(
         entry.name.clone(),
         client,
         String::new(),
     )))
+}
+
+/// OpenAI's own endpoint, which its provider adds its paths to.
+const OPENAI_ORIGIN: &str = "https://api.openai.com";
+
+/// Whether `host` is OpenAI's own endpoint.
+fn is_openai_host(host: &str) -> bool {
+    host.trim_end_matches('/')
+        .strip_prefix(OPENAI_ORIGIN)
+        .is_some_and(|rest| rest.is_empty() || rest == "/v1")
+}
+
+fn is_openai(reached: &Reached) -> bool {
+    reached.entry.vendor == "openai" && is_openai_host(&reached.host)
 }
 
 /// Where a vendor is reached when its entry says nothing more.
@@ -376,6 +424,44 @@ mod tests {
     const TWO_PROVIDERS: &str = "default_model = { provider = \"local\", model = \"m\", effort = \"xhigh\" }\n\
          [[providers]]\nname = \"local\"\nvendor = \"openai\"\nbase_url = \"http://127.0.0.1:9/v1\"\n\
          [[providers]]\nname = \"other\"\nvendor = \"openai\"\nbase_url = \"http://127.0.0.1:9/v1\"\n";
+
+    #[test]
+    fn openai_itself_is_told_apart_from_endpoints_that_speak_its_wire() {
+        assert!(is_openai_host("https://api.openai.com/v1"));
+        assert!(is_openai_host("https://api.openai.com/v1/"));
+        assert!(is_openai_host("https://api.openai.com"));
+        assert!(!is_openai_host("https://api.deepinfra.com/v1/openai"));
+        assert!(!is_openai_host("https://api.openai.com.example/v1"));
+    }
+
+    #[test]
+    fn openai_itself_takes_the_effort_as_oi_kits_and_other_endpoints_as_reasoning_effort() {
+        let models = models(
+            "default_model = { provider = \"openai\", model = \"gpt-6.2-sol\" }\n\
+             [[providers]]\nname = \"openai\"\nvendor = \"openai\"\n\
+             [[providers]]\nname = \"deepinfra\"\nvendor = \"openai\"\n\
+             base_url = \"https://api.deepinfra.com/v1/openai\"\n",
+        );
+        let native = Choice::of_value("openai/gpt-6.2-sol").unwrap();
+        let config = models.with_effort(
+            &native,
+            ModelConfig::new("gpt-6.2-sol"),
+            ThinkingEffort::High,
+        );
+        let params = config.request_params.unwrap_or_default();
+        assert!(params.contains_key("thinking_effort"), "{params:?}");
+        assert!(!params.contains_key("reasoning_effort"), "{params:?}");
+
+        let other = Choice::of_value("deepinfra/deepseek-ai/DeepSeek-V4.1-Flash").unwrap();
+        let config = models.with_effort(&other, ModelConfig::new("m"), ThinkingEffort::High);
+        let params = config.request_params.unwrap_or_default();
+        assert_eq!(
+            params.get("reasoning_effort"),
+            Some(&Value::from("high")),
+            "{params:?}"
+        );
+        assert!(!params.contains_key("thinking_effort"), "{params:?}");
+    }
 
     #[test]
     fn a_choice_is_its_provider_and_model_split_at_the_first_slash() {

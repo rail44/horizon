@@ -362,13 +362,11 @@ impl InferenceRequestPreparer<Loaded> for RecordedPrompt {
     }
 }
 
-/// What a turn runs on: the model and the effort the session chose, and,
-/// when it has a decision model, the approval judge (in the `auto` mode)
-/// and the continuation check (when it is on).
+/// What a turn runs on: the model the session chose, asking for the effort
+/// it chose, and, when it has a decision model, the approval judge (in the
+/// `auto` mode) and the continuation check (when it is on).
 pub(crate) struct Run {
     pub(crate) model: Model,
-    /// The word the effort is sent as.
-    pub(crate) effort: Option<String>,
     pub(crate) judge: Option<Arc<Judge>>,
     pub(crate) continuation: Option<Arc<Decisions>>,
 }
@@ -382,19 +380,7 @@ pub(crate) async fn run(
     emit: &Emitter,
 ) -> Result<Loaded> {
     let model = &run.model;
-    // The effort goes as the request's own `reasoning_effort`, which
-    // OpenAI's wire carries for any model.
-    let config = match &run.effort {
-        Some(word) => (model.config.clone()).with_merged_request_params(
-            [(
-                "reasoning_effort".to_string(),
-                serde_json::Value::from(word.as_str()),
-            )]
-            .into(),
-        ),
-        None => model.config.clone(),
-    };
-    let inference = InferenceRunner::new(model.provider.clone(), config)
+    let inference = InferenceRunner::new(model.provider.clone(), model.config.clone())
         .with_request_preparer(Arc::new(RecordedPrompt));
     // Clearing before compaction, which then reads what is left. Compaction
     // before the exit on an error, as it recovers from a request too long
