@@ -8,7 +8,7 @@ use horizon_config::{Layout, LayoutAxis};
 use horizon_ui::{Callback, Component, El};
 use horizon_workspace::{Arrangement, SplitAxis};
 
-use super::Shell;
+use super::{Shell, styles};
 use crate::plugin::{Given, Plugin};
 use crate::terminal::plugin::TerminalPlugin;
 
@@ -130,4 +130,5 @@ pub(super) fn view(shell: Shell) -> El {
         escape: ("close".to_string(), None),
     }
     .view()
+    .class(styles::PICKER)
 }

@@ -7,7 +7,7 @@ use horizon_components::{Picker, PickerRow};
 use horizon_ui::{Callback, Component, El};
 use horizon_workspace::types::TabId;
 
-use super::Shell;
+use super::{Shell, styles};
 
 /// One place the pane can go to.
 #[derive(Clone)]
@@ -61,4 +61,5 @@ pub(super) fn view(shell: Shell) -> El {
         escape: ("close".to_string(), None),
     }
     .view()
+    .class(styles::PICKER)
 }

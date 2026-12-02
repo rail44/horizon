@@ -220,6 +220,9 @@ pub(crate) mod styles {
         /* What is over the workspace: a dialog, over all of it. */
         .over-workspace { z-index: 100; }
         .sheet { display: flex; }
+        /* The shell's lists to pick from (`horizon_components::Picker`,
+           whose own class is its sheet's): this class is put on each, and
+           sizes it, whatever its rows say. */
         .picker { width: 560px; max-height: 400px; }
     }
 "}

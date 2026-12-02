@@ -632,6 +632,46 @@ fn the_palette_runs_the_command_chosen_from_what_is_typed() {
 }
 
 #[test]
+fn the_palette_keeps_its_width_and_its_rows_their_lines_as_what_is_typed_narrows_it() {
+    let opened = open();
+    opened.chord();
+    opened.character(":");
+    let picker = opened.all("picker");
+    assert_eq!(picker.len(), 1);
+    // Each row's words are laid out in the box the row has: lines broken
+    // at another width would be painted out of it, over the rows below.
+    let held = || {
+        let document = opened.app.document();
+        let document = document.borrow();
+        for class in ["name", "about"] {
+            for node in opened.all(class) {
+                let text = (document.get_node(node).and_then(|node| node.element_data()))
+                    .and_then(|element| element.inline_layout_data.as_ref())
+                    .expect("words");
+                let height = document
+                    .get_client_bounding_rect(node)
+                    .expect("a box")
+                    .height;
+                assert!(
+                    (f64::from(text.layout.height()) - height).abs() < 1.,
+                    "{:?}: {} lines in {height}",
+                    text.text,
+                    text.layout.len()
+                );
+            }
+        }
+    };
+    held();
+    let every = opened.all("item").len();
+    for typed in ["s", "p", "l"] {
+        opened.commit(typed);
+        assert_eq!(opened.bounds(picker[0]).2, 560.);
+        held();
+    }
+    assert!(opened.all("item").len() < every);
+}
+
+#[test]
 fn a_terminals_commands_are_those_its_view_declares() {
     let opened = open();
     assert!(opened.shell.execute_plugin("copy-terminal-selection"));
