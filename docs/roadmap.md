@@ -29,8 +29,8 @@ projection, and a receipt-based transcript UI.
 The shell moved from GPUI to Blitz (signals over a CSS document, painted
 by Vello), and the GPUI shell was deleted on 2026-11-13 (board #75; [the
 migration design](ui-foundation-migration-design.md), [the research
-record](research/ui-foundation-candidates-2026-11-11.md)). What that left
-open: macOS, where the new shell has not been run.
+record](research/ui-foundation-candidates-2026-11-11.md)). The new shell
+runs on macOS as well as Linux (owner, 2026-12-02).
 
 A conversation's reasoning effort is a per-session setting beside its model,
 sent through rig-core's own generation options: `[[providers]]` entries name

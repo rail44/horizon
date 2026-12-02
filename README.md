@@ -8,8 +8,8 @@ command, reachable from the keyboard, the palette, or the `horizon` CLI.
 Horizon is not a terminal emulator, an AI chat app or an IDE; it is the
 workspace those run in (`docs/ux-principles.md`).
 
-> **Status:** early and moving fast. Developed and run on Linux; the current
-> shell has not yet been run on macOS. `docs/roadmap.md` holds the open work.
+> **Status:** early and moving fast. Runs on Linux and macOS.
+> `docs/roadmap.md` holds the open work.
 
 ## What it does
 
