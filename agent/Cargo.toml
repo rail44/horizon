@@ -24,6 +24,12 @@ publish = false
 name = "horizon-agent"
 path = "src/main.rs"
 
+# A stdio MCP server the tests hand a session (tests/acp.rs).
+[[bin]]
+name = "horizon-agent-mcp-fixture"
+path = "tests/fixtures/mcp_server.rs"
+test = false
+
 [dependencies]
 # oi-kit moves as one release; every crate of it is pinned to the same one.
 oi-kit-agent = "=0.1.0-alpha.16"

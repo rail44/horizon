@@ -4,6 +4,7 @@
 
 mod acp;
 mod approval;
+mod client_tools;
 mod context;
 mod places;
 mod provider;

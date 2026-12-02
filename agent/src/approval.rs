@@ -21,21 +21,39 @@ impl<S: HasPlace + Send + Sync + 'static> ToolApproval<S> for Tiers {
         _conversation: &Conversation,
         requests: &[&ToolRequest],
     ) -> anyhow::Result<Vec<ApprovalDecision>> {
-        Ok((requests.iter())
-            .map(|request| match &request.tool_call {
-                Ok(call) => {
-                    let arguments = Value::Object(call.arguments.clone().unwrap_or_default());
-                    match tools::reach(session.place(), &call.name, arguments) {
-                        Some(reach) => verdict(&call.name, &reach),
-                        // Not a built-in tool's, or not readable: what answers
-                        // it is an error, which runs nothing.
-                        None => ApprovalDecision::Allow,
-                    }
-                }
+        let mut decisions = Vec::with_capacity(requests.len());
+        for request in requests {
+            let decision = match &request.tool_call {
+                Ok(call) => match reach(session, &call.name, &call.arguments).await {
+                    Some(reach) => verdict(&call.name, &reach),
+                    // No tool's, or not readable: what answers it is an
+                    // error, which runs nothing.
+                    None => ApprovalDecision::Allow,
+                },
                 Err(_) => ApprovalDecision::Allow,
-            })
-            .collect())
+            };
+            decisions.push(decision);
+        }
+        Ok(decisions)
     }
+}
+
+/// What a call of `tool` reaches: a built-in tool's reach, or the facts a
+/// tool the client handed says of itself.
+async fn reach<S: HasPlace>(
+    session: &S,
+    tool: &str,
+    arguments: &Option<serde_json::Map<String, Value>>,
+) -> Option<Reach> {
+    let arguments = Value::Object(arguments.clone().unwrap_or_default());
+    if let Some(reach) = tools::reach(session.place(), tool, arguments) {
+        return Some(reach);
+    }
+    let handed = session.client_tools()?.handed(tool).await?;
+    Some(Reach {
+        handed: Some(handed),
+        ..Reach::default()
+    })
 }
 
 /// Whether a call of `tool` that reaches `reach` runs or is put to a
@@ -44,6 +62,14 @@ pub(crate) fn verdict(tool: &str, reach: &Reach) -> ApprovalDecision {
     let ask = |prompt: String| ApprovalDecision::Ask {
         prompt: Some(prompt),
     };
+    if let Some(handed) = &reach.handed
+        && !handed.read_only
+    {
+        return ask(format!(
+            "`{tool}` is a tool the session's client handed it, and its server does not say \
+             it only reads. Allow this call?"
+        ));
+    }
     if let Some(path) = &reach.writes_git_metadata {
         return ask(format!(
             "`{tool}` requested to write `{path}`, which is inside the repository's Git \
@@ -128,6 +154,20 @@ mod tests {
             asks(verdict("bash", &hosts))
                 .unwrap()
                 .contains("`example.com`")
+        );
+    }
+
+    #[test]
+    fn a_tool_the_client_handed_runs_unasked_only_when_its_server_says_it_only_reads() {
+        let handed = |read_only| Reach {
+            handed: Some(crate::client_tools::Handed { read_only }),
+            ..Reach::default()
+        };
+        assert!(asks(verdict("board__board_read", &handed(true))).is_none());
+        assert!(
+            asks(verdict("board__board_comment", &handed(false)))
+                .unwrap()
+                .contains("`board__board_comment`")
         );
     }
 }

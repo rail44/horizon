@@ -134,6 +134,17 @@ pub(crate) fn idle(stop: Option<&Stop>) -> v2::SessionUpdate {
     v2::SessionUpdate::StateUpdate(v2::StateUpdate::Idle(idle))
 }
 
+/// What the person is told of an MCP server the session goes on without.
+pub(crate) fn server_not_started(why: &str) -> v2::SessionUpdate {
+    v2::SessionUpdate::Notice(
+        v2::Notice::new(
+            v2::NoticeSeverity::Warning,
+            "An MCP server's tools are not available",
+        )
+        .description(why.to_string()),
+    )
+}
+
 /// What the person is told of a failure.
 pub(crate) fn failure(why: &str) -> v2::SessionUpdate {
     v2::SessionUpdate::Notice(

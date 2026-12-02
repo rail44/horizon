@@ -20,9 +20,17 @@ use serde_json::Value;
 use input::{Bash, EditFilesArgs, Glob, Grep, Input, ReadFile, WriteFile};
 use place::Place;
 
+use crate::client_tools::{ClientTools, Handed};
+
 /// What a session needs of its tools: where they work.
 pub(crate) trait HasPlace {
     fn place(&self) -> &Arc<Place>;
+
+    /// The tools the session's client handed it; `None` when it handed
+    /// none.
+    fn client_tools(&self) -> Option<&Arc<ClientTools>> {
+        None
+    }
 }
 
 /// The built-in tools as one oi-kit tool provider.
@@ -90,6 +98,9 @@ pub(crate) struct Reach {
     pub(crate) runs_on_host: bool,
     /// Hosts `bash` asks to reach beyond the granted ones.
     pub(crate) hosts: Vec<String>,
+    /// That the tool is one the session's client handed it, and what its
+    /// server says of it.
+    pub(crate) handed: Option<Handed>,
 }
 
 /// What a call of `name` with `arguments` reaches; `None` for a call that

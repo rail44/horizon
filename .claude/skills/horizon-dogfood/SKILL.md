@@ -7,10 +7,10 @@ description: Drive and observe Horizon's built-in agent sessions from a Claude C
 
 > Written for the agent runtime before oi-kit, which was removed
 > (`docs/agent-oikit-runtime-design.md`). The agent now has the file
-> tools, `bash` in the sandbox and the containment tiers' approvals, and
-> no judge, worktrees or subagents yet: they are carried over one at a
-> time. What follows of the CLI control plane still holds; what it says
-> of the parts not carried over does not.
+> tools, `bash` in the sandbox, the containment tiers' approvals and the
+> board and wiki MCP tools, and no judge, worktrees or subagents yet:
+> they are carried over one at a time. What follows of the CLI control
+> plane still holds; what it says of the parts not carried over does not.
 
 You are (probably) running inside a Horizon terminal pane. Confirm:
 `HORIZON_SOCKET` and `HORIZON_SESSION_ID` are set in your environment —

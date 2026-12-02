@@ -1,6 +1,6 @@
 # エージェントランタイムを oi-kit の上に組む
 
-Status: 「最初の形」と、移植の「ファイルのツール・bash・封じ込めの承認」「文脈の管理」を実装した(`agent/`)。ほかは移植の途中で、未決は末尾。読んだのは goose のリポジトリ(`github.com/aaif-goose/goose`)の commit 8c075f5(2026-12-01)にある `crates/oi-kit-agent`(crates.io では 0.1.0-alpha.16)と、その周りの `oi-kit-provider-types`・`oi-kit-providers`・`goose`。ビルドと実行はしていない。
+Status: 「最初の形」と、移植の「ファイルのツール・bash・封じ込めの承認」「文脈の管理」「クライアントが渡すツール」を実装した(`agent/`)。ほかは移植の途中で、未決は末尾。読んだのは goose のリポジトリ(`github.com/aaif-goose/goose`)の commit 8c075f5(2026-12-01)にある `crates/oi-kit-agent`(crates.io では 0.1.0-alpha.16)と、その周りの `oi-kit-provider-types`・`oi-kit-providers`・`goose`。ビルドと実行はしていない。
 
 ## 目的
 
@@ -155,6 +155,18 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 - **sandbox**: `horizon-sandbox` の `SandboxRuntime` trait を通して使い、ランタイムは `FenceRuntime`(`[sandbox] fence`)。書ける場所は作業場所と `[grants]` の trees、読み取り専用は `.git` の hooks と config、届く host は `[grants]` の network とセッションで許したもの、一時ディレクトリはセッションごと。
 - **`bash` の実行**: 前景で、時間と出力に上限があり、cancel でプロセスグループごと止める。バックグラウンドのジョブ、sandbox に拒まれた後で聞き直す仕組み(`docs/containment-denial-narrow-grants-design.md`)は後で載せる。
 - oi-kit の `ToolOperation`・`ToolApprovalOperation`・`UnhandledToolCallsOperation` と `subprocess`(`configure_subprocess`・`git_command`)を使う。goose 本体の開発用ツール(`developer`)は goose の crate の内部に依存し、名前と形も違うので使わない。
+
+#### クライアントが渡すツール
+
+三つ目に載せたまとまり(`agent/src/client_tools.rs`)。
+
+- **受け取るもの**: `session/new` と `session/resume` の `mcpServers` のうち stdio のもの(`initialize` で stdio の MCP を受けると広告する)。Horizon は、どのセッションにも `horizon mcp board --dir <dir>` と `horizon mcp wiki --dir <dir>` を渡す(`src/main.rs`)。そのディレクトリにボードや wiki がなければ、サーバーはツールを出さない。stdio でないものは、受け取らない旨を知らせて外す。
+- **起動と寿命**: oi-kit の `ExtensionManager` がセッションごとにサーバーのプロセスを持ち、使い回す。`session/new` と、そのプロセスでまだ動いていないセッションの `session/resume` で、要求とは別に起こす(すでに動いているセッションは、持っているサーバーのまま)。作業場所はセッションのディレクトリ、環境は ACP の `env` と `HORIZON_SESSION_ID`(ボードが書き手の名前に使う)。sandbox には入れない。`session/close` で止め、エージェントのプロセスが終われば一緒に終わる。
+- **起動できなかったとき**: セッションは止めず、ACP の `Notice`(警告)で「サーバー X のツールはない」と知らせ、そのサーバーのツールなしで続ける。
+- **名前**: oi-kit の `<server>__<tool>`(`board__board_read`)。ビューは名前の形を前提にしていない。
+- **承認**: 呼び出しの事実(`Reach`)に「クライアントが渡したツールで、サーバーが読み取りだけと言っているか」(`readOnlyHint`)を足し、判定はそれだけを見る。読み取りだけのものは聞かず、それ以外は一回ごとに聞く。
+- **まだ使わないもの**: `_meta.horizon.trustedDescriptions`(ツールの説明を判定に渡すかどうか。judge とともに載せる)と、サーバーの説明文(instructions。system prompt の先頭部分を変えないため入れない)。
+- oi-kit の `ExtensionOperation`・`ExtensionSource`・`ExtensionManager` を使う。rmcp 3.9 の client は `server/discover`(MCP 2026-07-28)から始め、知らないサーバーには `initialize` で入り直す。
 
 #### 文脈の管理
 

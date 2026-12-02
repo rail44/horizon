@@ -21,6 +21,7 @@ use serde_json::Value;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
+use crate::client_tools::Servers;
 use crate::provider::Model;
 use crate::record::{self, Entry, Record, Section};
 use crate::tools::place::Places;
@@ -51,6 +52,7 @@ pub async fn serve(
         dir: sessions,
         model,
         places,
+        servers: Arc::default(),
         out,
         sessions: Mutex::default(),
         ending: AtomicBool::new(false),
@@ -77,6 +79,8 @@ struct Agent {
     dir: PathBuf,
     model: Result<Model, String>,
     places: Places,
+    /// The MCP servers the client hands its sessions.
+    servers: Arc<Servers>,
     out: Out,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     /// Whether the client is gone: a turn it stops leaves what waits for a
@@ -150,7 +154,12 @@ impl Agent {
             ProtocolVersion::V2,
             v2::Implementation::new("horizon-agent", env!("CARGO_PKG_VERSION")),
         )
-        .capabilities(v2::AgentCapabilities::new().session(v2::SessionCapabilities::new()))
+        .capabilities(
+            v2::AgentCapabilities::new().session(
+                v2::SessionCapabilities::new()
+                    .mcp(v2::McpCapabilities::new().stdio(v2::McpStdioCapabilities::new())),
+            ),
+        )
     }
 
     /// A new session in `request`'s directory, its system prompt the agent's
@@ -169,7 +178,7 @@ impl Agent {
             text: Some(text),
         }));
         (record.append([Entry::Prompt { sections }])).map_err(internal)?;
-        self.hold(&id, record, &cwd);
+        self.hold(&id, record, &cwd, request.mcp_servers);
         Ok(v2::NewSessionResponse::new(v2::SessionId::new(id)))
     }
 
@@ -193,7 +202,8 @@ impl Agent {
                     return Err(RpcError::invalid_params(format!("no session {id}")));
                 }
                 let header = record.header().map_err(internal)?;
-                self.hold(&id, record, &header.cwd)
+                // A session already held here keeps the servers it has.
+                self.hold(&id, record, &header.cwd, request.mcp_servers)
             }
         };
         let loaded = session.store.load().map_err(internal)?;
@@ -244,6 +254,8 @@ impl Agent {
             .remove(request.session_id.0.as_ref());
         if let Some(session) = removed {
             session.cancel();
+            let (servers, id) = (self.servers.clone(), request.session_id.0.to_string());
+            tokio::spawn(async move { servers.release(&id).await });
         }
         v2::CloseSessionResponse::new()
     }
@@ -263,13 +275,35 @@ impl Agent {
     }
 
     /// Holds session `id`, working in `cwd`, its tools knowing the versions
-    /// of the files its record says it read and wrote.
-    fn hold(&self, id: &str, record: Record, cwd: &std::path::Path) -> Arc<Session> {
+    /// of the files its record says it read and wrote, and with the tools
+    /// of `servers`, which start apart from the request. A server that does
+    /// not start is told of, and the session goes on without its tools.
+    fn hold(
+        &self,
+        id: &str,
+        record: Record,
+        cwd: &std::path::Path,
+        servers: Vec<v2::McpServer>,
+    ) -> Arc<Session> {
         let place = Arc::new(self.places.place(id, cwd));
+        let (client_tools, refused) = self.servers.session(id, cwd, servers);
+        for why in refused {
+            self.update(id, updates::server_not_started(&why));
+        }
+        if let Some(client_tools) = client_tools.clone() {
+            let (out, id) = (self.out.clone(), id.to_string());
+            tokio::spawn(async move {
+                for (name, error) in client_tools.start().await {
+                    let why = format!("MCP server `{name}` did not start: {error}");
+                    send_update(&out, &id, updates::server_not_started(&why));
+                }
+            });
+        }
         let store = Store {
             id: id.to_string(),
             record,
             place: place.clone(),
+            client_tools,
         };
         if let Ok(loaded) = store.load() {
             restore_versions(&place, &loaded.folded.conversation);

@@ -791,3 +791,89 @@ fn old_tool_results_are_cleared_near_the_window_and_the_conversation_is_compacte
     );
     assert!(again.end().success());
 }
+
+fn fixture_server(name: &str, args: &[&str]) -> Value {
+    json!({
+        "type": "stdio",
+        "name": name,
+        "command": env!("CARGO_BIN_EXE_horizon-agent-mcp-fixture"),
+        "args": args,
+    })
+}
+
+#[test]
+fn the_tools_the_client_hands_are_offered_and_run_asking_for_those_that_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let (url, bodies) = serve_script(vec![
+        Reply::Call("call_look", "fixture__look", json!({})),
+        Reply::Call("call_change", "fixture__change", json!({})),
+        Reply::Text(&["done"]),
+    ]);
+    configure(dir.path(), &url);
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    let initialized = agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    assert!(
+        initialized["capabilities"]["session"]["mcp"]["stdio"].is_object(),
+        "{initialized}"
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": work, "mcpServers": [
+            fixture_server("fixture", &[]),
+            fixture_server("broken", &["fail"]),
+        ] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    // The server that does not start is told of; the session goes on.
+    agent.updates_until(&mut heard, |message| kind(message) == "notice");
+    let notice = heard.last().unwrap().to_string();
+    assert!(notice.contains("`broken`"), "{notice}");
+
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "go" }] }),
+        &mut heard,
+    );
+    // The tool that only reads runs unasked; the one that changes is asked.
+    agent.updates_until(&mut heard, |message| {
+        message["method"] == json!("session/request_permission")
+    });
+    let looked = tool_call(&heard, "call_look", "completed").expect("look ran unasked");
+    assert!(
+        looked
+            .to_string()
+            .contains(&format!("looked for session {session}")),
+        "{looked}"
+    );
+    let asked = heard.last().unwrap().clone();
+    assert_eq!(
+        asked["params"]["subject"]["toolCall"]["toolCallId"],
+        json!("call_change")
+    );
+    agent.send(json!({ "jsonrpc": "2.0", "id": asked["id"],
+                       "result": { "outcome": { "outcome": "selected", "optionId": "allow_once" } } }));
+    agent.updates_until(&mut heard, is_idle);
+    let changed = tool_call(&heard, "call_change", "completed").expect("change ran once approved");
+    assert!(changed.to_string().contains("changed"), "{changed}");
+    assert_eq!(
+        update(heard.last().unwrap())["stopReason"],
+        json!("end_turn")
+    );
+
+    // The model was offered the started server's tools, not the other's.
+    let first = bodies.recv().unwrap().to_string();
+    assert!(
+        first.contains("fixture__look") && first.contains("fixture__change"),
+        "{first}"
+    );
+    assert!(!first.contains("broken__"), "{first}");
+    assert!(agent.end().success());
+}

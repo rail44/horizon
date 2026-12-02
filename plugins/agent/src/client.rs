@@ -194,8 +194,9 @@ fn mcp_servers(directory: &str) -> Vec<v2::McpServer> {
             let mut stdio =
                 v2::McpServerStdio::new(server.name, PathBuf::from(server.program)).args(args);
             if server.trusted_descriptions {
-                // For the agent's MCP client, which the agent on oi-kit
-                // does not have yet (docs/agent-oikit-runtime-design.md).
+                // For an approval that reads a tool's description, which
+                // the agent on oi-kit does not read yet
+                // (docs/agent-oikit-runtime-design.md, "クライアントが渡すツール").
                 let meta = json!({"horizon": {"trustedDescriptions": true}});
                 stdio = stdio.meta(meta.as_object().cloned());
             }

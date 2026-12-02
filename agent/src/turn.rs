@@ -25,7 +25,11 @@ use oi_kit_agent::unhandled_tool_calls::UnhandledToolCallsOperation;
 use oi_kit_agent::events::AgentEvent;
 use oi_kit_context_management::ProviderModel;
 
+use oi_kit_agent::extension::ExtensionConfig;
+use oi_kit_agent::mcp::{ExtensionOperation, ExtensionSource};
+
 use crate::approval::Tiers;
+use crate::client_tools::ClientTools;
 use crate::context::{CHARS_PER_TOKEN, Cleared, Clearing, Compaction};
 use crate::provider::Model;
 use crate::record::{Entry, Folded, MessageEdit, Record, Section, fold};
@@ -77,11 +81,16 @@ pub(crate) struct Loaded {
     id: String,
     pub(crate) folded: Folded,
     place: Arc<Place>,
+    client_tools: Option<Arc<ClientTools>>,
 }
 
 impl HasPlace for Loaded {
     fn place(&self) -> &Arc<Place> {
         &self.place
+    }
+
+    fn client_tools(&self) -> Option<&Arc<ClientTools>> {
+        self.client_tools.as_ref()
     }
 }
 
@@ -108,6 +117,8 @@ pub(crate) struct Store {
     pub(crate) id: String,
     pub(crate) record: Record,
     pub(crate) place: Arc<Place>,
+    /// The tools the session's client handed it, when it did.
+    pub(crate) client_tools: Option<Arc<ClientTools>>,
 }
 
 impl Store {
@@ -116,6 +127,7 @@ impl Store {
             id: self.id.clone(),
             folded: fold(&self.record.lines()?),
             place: self.place.clone(),
+            client_tools: self.client_tools.clone(),
         })
     }
 }
@@ -320,6 +332,12 @@ pub(crate) async fn run(
         Step::Operation(Arc::new(
             ToolOperation::new().with_provider(Arc::new(BuiltIn)),
         )),
+    ]);
+    if let Some(client_tools) = &store.client_tools {
+        let source: Arc<dyn ExtensionSource<Loaded, ExtensionConfig>> = client_tools.clone();
+        steps.push(Step::Operation(Arc::new(ExtensionOperation::new(source))));
+    }
+    steps.extend([
         Step::Operation(Arc::new(UnhandledToolCallsOperation::new())),
         Step::Inference(Arc::new(inference)),
     ]);
