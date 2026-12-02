@@ -2,7 +2,7 @@
 //! placed: an agent's message, a post, a Markdown file.
 
 use horizon_ui::{Callback, El, el};
-use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 mod styles {
     horizon_ui::css_module! {"
@@ -25,7 +25,18 @@ mod styles {
             blockquote { padding-left: var(--u12);
                          border-left: var(--line-strong) solid var(--border);
                          color: var(--text-muted); }
-            td, th { padding: var(--u2) var(--u8); border: var(--line) solid var(--border); }
+            /* One line between cells, and a rounded edge round the table:
+               the cells meet, the table draws the edge, and each cell the
+               line on its right and under it, but the last column's and
+               the last row's. */
+            table { border-spacing: 0; border: var(--line) solid var(--border);
+                    border-radius: var(--radius); }
+            td, th { padding: var(--u2) var(--u8);
+                     border-right: var(--line) solid var(--border);
+                     border-bottom: var(--line) solid var(--border); }
+            tr > :last-child { border-right: none; }
+            tr:last-child > * { border-bottom: none; }
+            th { font-weight: 600; }
         }
         .body.plain-headings h1 { font-size: var(--body-size); line-height: var(--body-line); }
         .language { margin: -11px 0 var(--u2) 0; text-align: right; font-size: var(--meta-size);
@@ -53,6 +64,9 @@ pub fn render(source: &str, headings: Headings, on_link: Option<Callback<String>
         body.class(styles::PLAIN_HEADINGS);
     }
     let mut open = vec![body];
+    // The table's columns' alignments, whether its cells are its head's,
+    // and the column the next cell is in.
+    let (mut aligned, mut in_head, mut column) = (Vec::<Alignment>::new(), false, 0usize);
     for event in Parser::new_ext(source, options) {
         let top = *open.last().expect("the body");
         match event {
@@ -94,16 +108,42 @@ pub fn render(source: &str, headings: Headings, on_link: Option<Callback<String>
                             }
                         })
                     }
-                    Tag::Table(_) => el("table"),
-                    Tag::TableHead | Tag::TableRow => el("tr"),
-                    Tag::TableCell => el("td"),
+                    Tag::Table(alignments) => {
+                        aligned = alignments;
+                        el("table")
+                    }
+                    Tag::TableHead => {
+                        (in_head, column) = (true, 0);
+                        el("tr")
+                    }
+                    Tag::TableRow => {
+                        column = 0;
+                        el("tr")
+                    }
+                    Tag::TableCell => {
+                        let cell = el(if in_head { "th" } else { "td" });
+                        let align = match aligned.get(column) {
+                            Some(Alignment::Center) => Some("center"),
+                            Some(Alignment::Right) => Some("right"),
+                            Some(Alignment::Left) => Some("left"),
+                            _ => None,
+                        };
+                        if let Some(align) = align {
+                            cell.attr("style", format!("text-align: {align}"));
+                        }
+                        column += 1;
+                        cell
+                    }
                     _ => el("span"),
                 };
                 top.child(element);
                 open.push(element);
             }
             Event::End(TagEnd::Paragraph | TagEnd::Item) if open.len() == 1 => {}
-            Event::End(_) => {
+            Event::End(end) => {
+                if end == TagEnd::TableHead {
+                    in_head = false;
+                }
                 if open.len() > 1 {
                     open.pop();
                 }

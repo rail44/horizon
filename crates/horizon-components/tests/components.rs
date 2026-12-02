@@ -753,3 +753,75 @@ fn a_field_holds_its_value_and_sets_it_as_it_is_typed_in() {
     app.resolve();
     assert_eq!(held(), "");
 }
+
+/// A Markdown table: its head's cells are head cells, its columns are
+/// aligned as the text says, and its lines are one between cells, with a
+/// rounded edge round it.
+#[test]
+fn a_markdown_table_has_a_head_aligned_columns_and_one_line_between_cells() {
+    use horizon_components::markdown::{Headings, render};
+
+    let app = open(|| {
+        render(
+            "| name | lines |\n| --- | ---: |\n| a | 120 |\n",
+            Headings::AsText,
+            None,
+        )
+    });
+    // The table's cells, by their tag names and their styles, in order.
+    let document = app.document();
+    let (cells, table) = {
+        let document = document.borrow();
+        let mut cells = Vec::new();
+        let mut table = None;
+        let mut next = vec![document.root_element().id];
+        while let Some(id) = next.pop() {
+            let node = document.get_node(id).unwrap();
+            if let Some(element) = node.element_data() {
+                let name = element.name.local.to_string();
+                if name == "table" {
+                    table = Some(id);
+                }
+                if name == "th" || name == "td" {
+                    let style = element.attr(horizon_ui::blitz_dom::LocalName::from("style"));
+                    cells.push((id, name, style.map(str::to_string)));
+                }
+            }
+            next.extend(node.children.iter().rev());
+        }
+        (cells, table.expect("the table"))
+    };
+    let named: Vec<(&str, Option<&str>)> = (cells.iter())
+        .map(|(_, name, style)| (&**name, style.as_deref()))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("th", None),
+            ("th", Some("text-align: right")),
+            ("td", None),
+            ("td", Some("text-align: right")),
+        ]
+    );
+
+    let color = painted(&app);
+    let (x, y, width, height) = bounds(&app, table);
+    let ground = color(x - 4., y - 4.);
+    // The edge is drawn along the top, and not at the very corner.
+    assert_ne!(color(x + width / 2., y), ground);
+    assert_eq!(color(x, y), ground);
+    // Between the columns, in the middle of the body's row, the line is
+    // one: one run of drawn pixels, no wider than two.
+    let (row_x, _, row_width, _) = bounds(&app, cells[2].0);
+    let row_y = y + height * 0.75;
+    let boundary = row_x + row_width;
+    let drawn: Vec<i32> = (-6..=6)
+        .filter(|step| color(boundary + *step as f32, row_y) != ground)
+        .collect();
+    assert!(!drawn.is_empty() && drawn.len() <= 2, "{drawn:?}");
+    assert_eq!(
+        drawn.last().unwrap() - drawn[0] + 1,
+        drawn.len() as i32,
+        "{drawn:?}"
+    );
+}
