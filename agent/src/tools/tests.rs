@@ -260,6 +260,46 @@ async fn versions_restored_from_what_calls_answered_let_an_edit_go_without_a_rea
     assert_eq!(edited["applied_count"], json!(1), "{edited}");
 }
 
+#[test]
+fn a_session_reaches_its_granted_hosts_and_those_a_person_let_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let grants = place::Grants {
+        trees: Vec::new(),
+        domains: vec!["crates.io".into(), "*.github.com".into()],
+    };
+    let place = Place::new(
+        dir.path(),
+        grants,
+        Arc::new(place::NoSandbox),
+        dir.path().join(".tmp"),
+    );
+    assert!(place.reaches("crates.io"));
+    assert!(place.reaches("api.github.com"));
+    assert!(!place.reaches("github.com"));
+    assert!(!place.reaches("docs.rs"));
+    // A fetch of a host not reached yet says so; a search reaches nowhere.
+    let fetch = reach(&place, "web_fetch", json!({ "url": "https://docs.rs/x" })).unwrap();
+    assert_eq!(fetch.hosts, ["docs.rs"]);
+    assert!(
+        reach(&place, "web_search", json!({ "query": "x" }))
+            .unwrap()
+            .hosts
+            .is_empty()
+    );
+    // A private address is not a URL web_fetch takes.
+    assert!(reach(&place, "web_fetch", json!({ "url": "http://127.0.0.1/" })).is_none());
+    place.allow_host("Docs.rs");
+    assert!(place.reaches("docs.rs"));
+    let fetch = reach(&place, "web_fetch", json!({ "url": "https://docs.rs/x" })).unwrap();
+    assert!(fetch.hosts.is_empty());
+    // bash's sandbox reaches it too.
+    assert!(
+        bash::containment(&place, &bash_input("true"))
+            .domains
+            .contains(&"docs.rs".to_string())
+    );
+}
+
 /// `bash`'s input for `command`.
 fn bash_input(command: &str) -> input::Bash {
     match Input::parse("bash", json!({ "command": command })).unwrap() {

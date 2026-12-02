@@ -50,6 +50,10 @@ impl Start {
                 horizon_config::project_grants(config),
                 Arc::new(FenceRuntime::new(fence)),
                 std::env::temp_dir().join("horizon-agent"),
+            )
+            .searching(
+                tools::web::search::Exa::with_key(var(tools::web::search::EXA_KEY))
+                    .map(|exa| Arc::new(exa) as Arc<dyn tools::web::Search>),
             ),
         }
     }

@@ -110,7 +110,8 @@ impl<S: HasPlace + Send + Sync + 'static> ToolApproval<S> for Tiers {
     }
 
     /// A person who lets a call write the primary checkout, or run outside
-    /// the sandbox in it, lets the session write the checkout.
+    /// the sandbox in it, lets the session write the checkout; one who lets
+    /// `web_fetch` reach a host lets the session reach it.
     async fn on_confirmation(
         &self,
         session: &S,
@@ -121,10 +122,18 @@ impl<S: HasPlace + Send + Sync + 'static> ToolApproval<S> for Tiers {
         let Ok(call) = &request.tool_call else {
             return Ok(());
         };
-        if !allowed || !session.place().primary_read_only() {
+        if !allowed {
             return Ok(());
         }
-        if let Some(reach) = reach(session, &call.name, &call.arguments).await
+        let Some(reach) = reach(session, &call.name, &call.arguments).await else {
+            return Ok(());
+        };
+        if call.name == "web_fetch" {
+            for host in &reach.hosts {
+                session.place().allow_host(host);
+            }
+        }
+        if session.place().primary_read_only()
             && (reach.writes_primary_checkout.is_some() || reach.runs_on_host)
         {
             session.place().allow_primary();
@@ -193,6 +202,13 @@ pub(crate) fn verdict(tool: &str, reach: &Reach) -> ApprovalDecision {
     }
     if !reach.hosts.is_empty() {
         let hosts: Vec<String> = reach.hosts.iter().map(|host| format!("`{host}`")).collect();
+        if tool == "web_fetch" {
+            return ask(format!(
+                "`web_fetch` asks to reach {}. Allowing opens it for the rest of the session \
+                 (for bash in the sandbox too).",
+                hosts.join(", ")
+            ));
+        }
         return ask(format!(
             "`bash` asks to reach {} for this one call, from inside the sandbox. Allow it?",
             hosts.join(", ")
