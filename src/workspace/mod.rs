@@ -1300,7 +1300,6 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
         shell.reconcile();
     });
     each_layout(move |_| shell.take_in_sessions());
-    shell.feed_sessions();
     shell.feed_workspace();
     shell.follow_status_bar();
     // The model is kept as it changes, though not at every step of a

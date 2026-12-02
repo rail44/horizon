@@ -1,6 +1,7 @@
 //! The workspace's focus and cursor as an extension's view goes about
 //! them (`horizon:ui/workspace`, board #95): what they are, said to the
-//! extensions as they change, and the cursor moved from a view. While the
+//! extensions as they change with the sessions, and the cursor moved from
+//! a view. While the
 //! focus is in a view that moved it, every pane but the one the view is
 //! in is veiled as in the mode, and the pane that shows the session the
 //! cursor was moved to is the cursor's, its tab shown. The keys stay the
@@ -53,11 +54,16 @@ impl Shell {
         }
     }
 
-    /// Keeps what extensions are told the focus and the cursor are up with
-    /// the workspace.
+    /// Keeps what extensions are told the sessions, the focus and the
+    /// cursor are up with the workspace: the three said at once, so that
+    /// what a plugin reads of them is of one moment.
     pub(super) fn feed_workspace(&self) {
         let shell = *self;
+        let projects = std::cell::RefCell::new(std::collections::HashMap::new());
         effect(move |_| {
+            let sessions = (shell.model).with(|model| {
+                super::session_feed::sessions_told(model, &mut projects.borrow_mut())
+            });
             let over = shell.modal.with(Option::is_some);
             let lent = shell.lent.get();
             let mode = shell.mode.get();
@@ -80,7 +86,9 @@ impl Shell {
                 };
                 (focus.map(told), cursor)
             });
-            shell.kept().workspace_feed.set(focus, cursor);
+            let kept = shell.kept();
+            let sessions_changed = kept.sessions_feed.set(sessions);
+            kept.workspace_feed.set(focus, cursor, sessions_changed);
         });
     }
 

@@ -2,12 +2,10 @@
 //! `sessions` and `session-control`): what the model says of each, said
 //! again whenever the model changes, and what a plugin asks done to one.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use horizon_ui::effect;
 use horizon_workspace::lineage::{abbreviate_directory, project_root};
 use horizon_workspace::types::{Attention, Doing, SessionActivity, SessionSummary};
 use horizon_workspace::{SessionId, Workspace};
@@ -78,21 +76,18 @@ fn session(summary: SessionSummary, projects: &mut HashMap<PathBuf, SessionProje
     }
 }
 
-impl Shell {
-    /// Keeps what plugins are told the sessions are up with the model.
-    pub(super) fn feed_sessions(&self) {
-        let shell = *self;
-        let projects = RefCell::new(HashMap::new());
-        effect(move |_| {
-            let sessions = shell.model.with(Workspace::session_summaries);
-            let mut projects = projects.borrow_mut();
-            let sessions = (sessions.into_iter())
-                .map(|summary| session(summary, &mut projects))
-                .collect();
-            shell.kept().sessions_feed.set(sessions);
-        });
-    }
+/// The sessions `model` has, as plugins are told of them; the projects
+/// their directories are in found once, in `projects`.
+pub(super) fn sessions_told(
+    model: &Workspace,
+    projects: &mut HashMap<PathBuf, SessionProject>,
+) -> Vec<Session> {
+    (model.session_summaries().into_iter())
+        .map(|summary| session(summary, projects))
+        .collect()
+}
 
+impl Shell {
     /// What this shell does with its sessions for a plugin.
     pub(super) fn session_asks(&self) -> SessionAsks {
         let shell = *self;

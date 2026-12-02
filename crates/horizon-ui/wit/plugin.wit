@@ -1,5 +1,35 @@
 package horizon:ui;
 
+// What a plugin is: a wasm component whose world includes `imports` and
+// exports `events` (`horizon_ui::plugin` writes both, and the rest
+// below, for a plugin written in Rust), with these of its own:
+//
+// - for each view a pane shows, an interface `pane-<view>` (the view's
+//   name, kebab-case): its `record pane-state`, if its panes keep
+//   anything; `mount: func(state: option<pane-state>) -> u64`, or
+//   `mount: func() -> u64` without one, which builds the view and gives
+//   its root; and, if new panes of it are made from something, `create`,
+//   giving a `pane-state` or `result<pane-state, string>`, whose
+//   parameters are a `file`, a `working-directory` (`files`), a `string`
+//   or an `option<string>`;
+// - `commands`: its own commands, functions (`async` or not) whose
+//   parameters are given as WAVE text, giving nothing or
+//   `result<string, string>`, what it answers whoever ran it;
+// - `opener` (below), where it opens files, and `status-bar`, where it
+//   has the view at the bottom of the window;
+// - the interfaces it provides to other plugins, `horizon-ext:<plugin>/
+//   <interface>`.
+//
+// With it, a custom section `horizon:manifest`, JSON, says what the
+// component's type does not: `plugin` (`name`, `title`); `commands`, by
+// name (`title`, `description`, `destructive`); `views`, by name
+// (`title`, and `create`, by parameter, the `types` a file is chosen
+// among); `opens`, the media types it opens; `access` (`read` and `write`,
+// directories, one of which may begin with `{data}`, Horizon's own
+// data); `uses`, what of `imports` beyond the document it uses (an
+// interface, or `interface.item`), and other plugins' interfaces; and
+// `provides`, the interfaces it provides.
+
 /// The document as a view built into a plugin reaches it: what `El` and
 /// `Page` are made of. A node is named by the number the host gave it
 /// (`blitz-traits`' `NodeId`, as a number).
@@ -138,8 +168,16 @@ interface events {
     /// Lets go of the view whose root is `root`, with all it made: the
     /// place it was shown in is gone.
     unmount: func(root: u64);
-    /// Carries out the command `name` the element `node` declares
-    /// (`data-commands`); false where it declares none of that name.
+    /// Carries out the command `name` the element `node` declares; false
+    /// where it declares none of that name.
+    ///
+    /// An element declares commands in its attribute `data-commands`: a
+    /// line a command, its name (kebab-case), its title, what it does and
+    /// whether it is destructive (`1`) or not (`0`), a tab between them.
+    /// The host reads them from the document after each layout: those of
+    /// the elements the focus is in, the nearest first, where the focus is
+    /// in the view; else those of the first element in it that declares
+    /// any. A command takes nothing.
     command: func(node: u64, name: string) -> bool;
     /// After an event was dispatched: the work that asked the page.
     after-dispatch: func();
@@ -160,6 +198,11 @@ interface desktop {
 }
 
 /// What the host does for a plugin with the pane it is shown in.
+///
+/// A view says its pane's title on an element of its, its root, in the
+/// attribute `data-title`; the host reads it from the document after
+/// each layout (the first element in the view that says one that is not
+/// empty), and the pane keeps the title it had while none does.
 interface pane {
     /// The state of the pane the view whose root is `view` is in, as it
     /// is now, as WAVE text of the plugin's `pane-state`: what the
@@ -359,7 +402,8 @@ interface modal {
 }
 
 /// The workspace, as a plugin's view goes about it: the focus, where the
-/// keys go, and the cursor, what the workspace's commands act on.
+/// keys go, and the cursor, what the workspace's commands act on -- with
+/// its sessions (`horizon:ui/sessions`), which `watch` follows too.
 interface workspace {
     /// What the cursor is on.
     variant cursor-target {
@@ -392,11 +436,16 @@ interface workspace {
     /// takes it back.
     set-cursor: func(view: u64, session: option<string>);
 
-    /// The focus and the cursor watched for as long as this is held.
+    /// The sessions, the focus and the cursor watched for as long as this
+    /// is held.
     resource watch {
         constructor();
-        /// Comes back once `focus` or `cursor` says otherwise: while
-        /// this was waited in, or since it last came back.
+        /// Comes back once the sessions (`horizon:ui/sessions`' `all`),
+        /// `focus` or `cursor` say otherwise: while this was waited in, or
+        /// since it last came back. The three read when it has come back,
+        /// before the plugin waits again, are of one moment of the
+        /// workspace: the host changes them together, between the plugin's
+        /// turns.
         changed: async func();
     }
 }
@@ -414,7 +463,12 @@ interface opener {
 /// a view that says them.
 interface keys {
     /// An element the focus is in, as it keeps its keys: its `data-keys`,
-    /// and whether it takes every key.
+    /// and whether it takes every key (it has `data-keys-alone`).
+    ///
+    /// `data-keys` is a line a key, its spelling (`ctrl+s`, `j/k`), what it
+    /// does in a few words, and whether it is typed (`1`, a character with
+    /// no modifier but Shift, not heard in a text field) or not (`0`), a tab
+    /// between them.
     record kept {
         keys: string,
         alone: bool,

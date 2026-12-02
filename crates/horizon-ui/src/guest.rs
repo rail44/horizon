@@ -1077,20 +1077,18 @@ impl Workspace {
 }
 
 /// The workspace ([`Workspace`]), as it changes: followed for as long as
-/// what it was made under lasts. Whichever of its sessions and where it
-/// is changes, all of it is read again and written at once. (It is told
-/// to a plugin later than it changes: it may be behind the host's.)
+/// what it was made under lasts, all of it read again at once whenever
+/// the workspace's watch tells of a change (`horizon:ui/workspace`'s
+/// `watch`, which says the three are of one moment). (It is told to a
+/// plugin later than it changes: it may be behind the host's.) The
+/// plugin's `uses` names `sessions` and `workspace`.
 pub fn workspace() -> Accessor<Workspace> {
-    use bindings::horizon::ui::{sessions, workspace};
     // Watched before they are read: a change between the two is told.
-    let sessions_changed = sessions::Watch::new();
-    let workspace_changed = workspace::Watch::new();
+    let watching = bindings::horizon::ui::workspace::Watch::new();
     let (at, set_at) = crate::reactive::signal(Workspace::now());
     follow_while_kept(move |kept| async move {
         while kept() {
-            // (The other, if it changed too, is in what is read now; it
-            // comes back at once on the next turn, with nothing new.)
-            either(sessions_changed.changed(), workspace_changed.changed()).await;
+            watching.changed().await;
             if !kept() {
                 break;
             }
@@ -1101,22 +1099,6 @@ pub fn workspace() -> Accessor<Workspace> {
         }
     });
     at
-}
-
-/// Comes back once either of `one` and `other` has.
-async fn either(
-    one: impl std::future::Future<Output = ()>,
-    other: impl std::future::Future<Output = ()>,
-) {
-    let (mut one, mut other) = (std::pin::pin!(one), std::pin::pin!(other));
-    std::future::poll_fn(|cx| {
-        if one.as_mut().poll(cx).is_ready() || other.as_mut().poll(cx).is_ready() {
-            std::task::Poll::Ready(())
-        } else {
-            std::task::Poll::Pending
-        }
-    })
-    .await
 }
 
 /// Runs the task `follow` makes as one of the plugin's, told whether what

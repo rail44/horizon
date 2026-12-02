@@ -166,13 +166,15 @@ impl Default for SessionsFeed {
 
 impl SessionsFeed {
     /// Says what the sessions are; the plugins that wait are told where
-    /// that is not what they were.
-    pub fn set(&self, sessions: Vec<Session>) {
+    /// that is not what they were. Whether it was not.
+    pub fn set(&self, sessions: Vec<Session>) -> bool {
         let mut kept = self.sessions.lock().unwrap();
-        if *kept != sessions {
+        let changed = *kept != sessions;
+        if changed {
             *kept = sessions;
             self.changes.send_modify(|change| *change += 1);
         }
+        changed
     }
 
     fn all(&self) -> Vec<Session> {
@@ -268,11 +270,15 @@ impl Default for WorkspaceFeed {
 
 impl WorkspaceFeed {
     /// Says what the focus and the cursor are; the plugins that wait are
-    /// told where that is not what they were.
-    pub fn set(&self, focus: Option<String>, cursor: Option<CursorTarget>) {
+    /// told where that is not what they were, or where the sessions were
+    /// not (`sessions_changed`).
+    pub fn set(&self, focus: Option<String>, cursor: Option<CursorTarget>, sessions_changed: bool) {
         let mut now = self.now.lock().unwrap();
-        if *now != (focus.clone(), cursor.clone()) {
+        let changed = *now != (focus.clone(), cursor.clone());
+        if changed {
             *now = (focus, cursor);
+        }
+        if changed || sessions_changed {
             self.changes.send_modify(|change| *change += 1);
         }
     }
@@ -2164,16 +2170,20 @@ mod tests {
         let feed = WorkspaceFeed::default();
         let mut changes = feed.changes.subscribe();
         let on = |id: &str| Some(CursorTarget::Session(id.to_string()));
-        feed.set(Some("s-1".to_string()), None);
+        feed.set(Some("s-1".to_string()), None, false);
         assert!(changes.has_changed().unwrap());
         changes.mark_unchanged();
-        feed.set(Some("s-1".to_string()), None);
+        feed.set(Some("s-1".to_string()), None, false);
         assert!(!changes.has_changed().unwrap());
         // The cursor is told apart from the focus.
-        feed.set(Some("s-1".to_string()), on("s-1"));
+        feed.set(Some("s-1".to_string()), on("s-1"), false);
         assert!(changes.has_changed().unwrap());
         assert_eq!(feed.focus().as_deref(), Some("s-1"));
         assert_eq!(feed.cursor(), on("s-1"));
+        // And the sessions, which change with them.
+        changes.mark_unchanged();
+        feed.set(Some("s-1".to_string()), on("s-1"), true);
+        assert!(changes.has_changed().unwrap());
     }
 
     #[test]

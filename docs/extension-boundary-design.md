@@ -714,6 +714,14 @@ The decisions and who made them are on board #76. What they come to:
   and the manifest's section), so an extension in another language is
   one whose WIT and section are written by hand. The Markdown view is
   the first (`plugins/markdown`).
+- **The boundary is said whole in its WIT** (`crates/horizon-ui/wit/plugin.wit`):
+  what a plugin exports and its manifest's fields at its head, and in
+  the interfaces what the SDK keeps to beyond their functions -- the
+  attributes a view says its title, commands and keys in (`data-title`,
+  `data-commands`, `data-keys`) and their text, and that the workspace's
+  `watch` follows its sessions too, so that what is read when it comes
+  back is of one moment. A plugin written without the SDK finds there
+  all it has to keep to.
 
 Open: a sheet from a guest not written with the SDK (above); where extensions that are not this repository's
 live; a command's parameters beyond the one file a pane is made on.
