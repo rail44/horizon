@@ -12,6 +12,7 @@ mod judge;
 mod places;
 mod provider;
 mod record;
+mod skills;
 mod tools;
 mod turn;
 
@@ -19,6 +20,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use horizon_sandbox::runtime::FenceRuntime;
+pub use skills::UserSkills;
 pub use tools::place::Places;
 
 /// What the process is started with, read from its environment and
@@ -54,7 +56,8 @@ impl Start {
             .searching(
                 tools::web::search::Exa::with_key(var(tools::web::search::EXA_KEY))
                     .map(|exa| Arc::new(exa) as Arc<dyn tools::web::Search>),
-            ),
+            )
+            .with_user_skills(UserSkills::under(var("HOME").map(PathBuf::from).as_deref())),
         }
     }
 }

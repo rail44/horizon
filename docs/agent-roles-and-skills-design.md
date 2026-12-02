@@ -5,6 +5,9 @@
 > `horizon-config` skill. The owner's event log held one `config_read`
 > and no `config_write`. Roles and skills themselves remain; the sections
 > about the configuration agent record the design as it was.
+>
+> This document describes the agent before oi-kit. The agent's skills
+> now are in `docs/agent-oikit-runtime-design.md` ("skill").
 
 Written 2026-07-06 (plan `docs/plans/agent-foundation/03-roles-and-config-agent.md`,
 shared foundations 1 and 2 in `docs/roadmap.md`). This document records the

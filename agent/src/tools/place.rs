@@ -11,6 +11,7 @@ use std::time::SystemTime;
 use horizon_sandbox::runtime::SandboxRuntime;
 
 use super::web::Search;
+use crate::skills::UserSkills;
 
 /// What the configuration grants a project's sessions
 /// (`[[grants.project]]`).
@@ -31,6 +32,7 @@ pub struct Places {
     temp_root: PathBuf,
     /// The search service `web_search` asks, when there is one.
     search: Option<Arc<dyn Search>>,
+    user_skills: Arc<UserSkills>,
 }
 
 impl Places {
@@ -44,7 +46,14 @@ impl Places {
             sandbox,
             temp_root,
             search: None,
+            user_skills: Arc::default(),
         }
+    }
+
+    /// The places, with the user's skills in `skills`.
+    pub fn with_user_skills(mut self, skills: UserSkills) -> Self {
+        self.user_skills = Arc::new(skills);
+        self
     }
 
     /// The places, with `search` for `web_search`.
@@ -63,6 +72,7 @@ impl Places {
         };
         let mut place = Place::new(root, grants, self.sandbox.clone(), self.temp_root.join(id));
         place.search = self.search.clone();
+        place.user_skills = self.user_skills.clone();
         place
     }
 }
@@ -83,6 +93,7 @@ pub(crate) struct Place {
     /// by every place of one session.
     hosts: Arc<Mutex<BTreeSet<String>>>,
     search: Option<Arc<dyn Search>>,
+    user_skills: Arc<UserSkills>,
     /// Whether a person let the session write its primary checkout.
     primary_allowed: AtomicBool,
 }
@@ -102,6 +113,7 @@ impl Place {
             writes_nowhere: false,
             hosts: Arc::default(),
             search: None,
+            user_skills: Arc::default(),
             root,
             grants: Grants {
                 trees: (grants.trees.into_iter())
@@ -174,6 +186,11 @@ impl Place {
     /// The search service `web_search` asks, when there is one.
     pub(crate) fn search(&self) -> Option<&Arc<dyn Search>> {
         self.search.as_ref()
+    }
+
+    /// Where the user's skills are.
+    pub(crate) fn user_skills(&self) -> &UserSkills {
+        &self.user_skills
     }
 
     pub(crate) fn primary_read_only(&self) -> bool {
