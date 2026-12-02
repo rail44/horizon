@@ -962,7 +962,7 @@ fn an_extension_puts_a_view_over_the_workspace_and_hears_it_taken_away() {
     let answer = opened.ask(
         "new",
         serde_json::json!({
-            "plugin": "fixture", "arguments": ["over"], "directory": "/", "activate": true,
+            "plugin": "fixture.named", "arguments": ["over"], "directory": "/", "activate": true,
         }),
     );
     std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
@@ -1046,7 +1046,7 @@ fn an_extensions_job_runs_apart_from_its_view_until_it_is_done() {
     let answer = opened.ask(
         "new",
         serde_json::json!({
-            "plugin": "fixture", "arguments": ["job"], "directory": "/", "activate": true,
+            "plugin": "fixture.named", "arguments": ["job"], "directory": "/", "activate": true,
         }),
     );
     std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
@@ -1162,7 +1162,7 @@ fn an_interface_one_extension_provides_is_used_by_another_while_it_keeps_it() {
         let answer = opened.ask(
             "new",
             serde_json::json!({
-                "plugin": "fixture", "arguments": [view], "directory": "/", "activate": true,
+                "plugin": "fixture.named", "arguments": [view], "directory": "/", "activate": true,
             }),
         );
         std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
@@ -1225,7 +1225,7 @@ fn an_extension_starts_the_agents_program_and_speaks_with_it() {
     let answer = opened.ask(
         "new",
         serde_json::json!({
-            "plugin": "fixture", "arguments": ["program"], "directory": "/", "activate": true,
+            "plugin": "fixture.named", "arguments": ["program"], "directory": "/", "activate": true,
         }),
     );
     std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
@@ -1252,7 +1252,7 @@ fn the_workspace_keeps_a_session_an_extension_hosts() {
         let answer = opened.ask(
             "new",
             serde_json::json!({
-                "plugin": "fixture", "arguments": [view], "directory": "/", "activate": true,
+                "plugin": "fixture.named", "arguments": [view], "directory": "/", "activate": true,
             }),
         );
         std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
@@ -1498,7 +1498,7 @@ fn the_agent_extension_starts_a_session_another_extension_prompts() {
     let answer = opened.ask(
         "new",
         serde_json::json!({
-            "plugin": "fixture", "arguments": ["agent"], "directory": "/", "activate": true,
+            "plugin": "fixture.named", "arguments": ["agent"], "directory": "/", "activate": true,
         }),
     );
     std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
@@ -1529,4 +1529,100 @@ fn the_agent_extension_starts_a_session_another_extension_prompts() {
         })
     });
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An extension with several views of a pane names each by itself and
+/// the view, and a view shows another of the extension's beside itself,
+/// in its place, or in a new tab.
+#[test]
+fn an_extensions_view_shows_another_of_its_views() {
+    let opened = open_with(Opening {
+        extensions: vec![fixture()],
+        ..Opening::default()
+    });
+    let new = |plugin: &str| {
+        opened.ask(
+            "new",
+            serde_json::json!({
+                "plugin": plugin, "arguments": ["rows"], "directory": "/", "activate": true,
+            }),
+        )
+    };
+    // Of several views, the extension's name alone names none.
+    let answer = new("fixture");
+    std::assert_matches!(answer, EnvelopeBody::Error { .. }, "{answer:?}");
+    let answer = new("fixture.named");
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.until("the pane's view", || !opened.all("row").is_empty());
+    let cursor = || opened.model(|model| model.cursor_pane_id()).unwrap();
+    let named = cursor();
+    let in_tab = || opened.model(|model| model.tab_panes(named).len());
+    let plugin =
+        |pane| opened.model(|model| model.pane_plugin(pane).map(|plugin| plugin.name.clone()));
+    // (A view's commands are read from its document after a layout.)
+    let run = |command: &str| {
+        opened.until(command, || opened.shell.execute_plugin(command));
+    };
+    let back_to_named = || {
+        opened
+            .shell
+            .set_model
+            .update(|model| _ = model.reveal_pane(named));
+        opened.app.run_effects();
+        opened.app.resolve();
+    };
+
+    // Beside: in a split of the asking view's pane, with the keys.
+    run("show-words-beside");
+    opened.until("the words beside", || {
+        opened.text().contains("words beside")
+    });
+    let words = cursor();
+    assert_ne!(words, named);
+    assert_eq!(in_tab(), 2);
+    assert_eq!(plugin(words).as_deref(), Some("fixture.words"));
+
+    // Beside again: the tab's pane of that view, made again on the state.
+    back_to_named();
+    run("show-words-in-a-new-tab");
+    opened.until("the words in a new tab", || {
+        opened.text().contains("words in a new tab")
+    });
+    assert_eq!(in_tab(), 2);
+    assert_ne!(opened.model(|model| model.tab_panes(cursor()).len()), 2);
+    back_to_named();
+    run("show-words-beside");
+    opened.until("the words pane on it again", || cursor() == words);
+    assert_eq!(in_tab(), 2);
+
+    // Here: in the asking view's place.
+    back_to_named();
+    run("show-words-here");
+    opened.until("the words here", || {
+        plugin(named).as_deref() == Some("fixture.words") && opened.text().contains("words here")
+    });
+    assert_eq!(in_tab(), 2);
+}
+
+/// A view that traps as it is made says what it said in its pane, for as
+/// long as the pane is there.
+#[test]
+fn a_view_that_traps_as_it_is_made_says_so_in_its_pane() {
+    let opened = open_with(Opening {
+        extensions: vec![fixture()],
+        ..Opening::default()
+    });
+    // (The fixture's view `sessions` reads the sessions, which its
+    // manifest does not say it uses.)
+    let answer = opened.ask(
+        "new",
+        serde_json::json!({
+            "plugin": "fixture.named", "arguments": ["sessions"], "directory": "/", "activate": true,
+        }),
+    );
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.until("what it said", || opened.text().contains("sessions"));
+    assert!(!opened.text().contains("0 sessions"), "{}", opened.text());
+    opened.app.run_effects();
+    opened.app.resolve();
 }

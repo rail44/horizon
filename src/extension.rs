@@ -54,9 +54,9 @@ struct Manifest {
     /// The extension's own commands, by their names.
     #[serde(default)]
     commands: BTreeMap<String, ManifestCommand>,
-    /// Of the view a pane shows, if it has one.
+    /// Of each view a pane shows, by its name.
     #[serde(default)]
-    pane: ManifestPane,
+    views: BTreeMap<String, ManifestView>,
     /// The media types of the files it opens (`crate::media_type`).
     #[serde(default)]
     opens: Vec<String>,
@@ -75,7 +75,10 @@ struct Manifest {
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ManifestPane {
+struct ManifestView {
+    /// What it is called among several.
+    #[serde(default)]
+    title: Option<String>,
     /// How each parameter of `create` is asked for, by the parameter's name.
     #[serde(default)]
     create: BTreeMap<String, ManifestParameter>,
@@ -205,14 +208,11 @@ fn answered(results: &[Val]) -> Result<String, String> {
 pub struct Extension {
     pub name: &'static str,
     pub title: String,
-    /// Whether it has a view a pane shows (`pane`). One without is its
-    /// own commands only.
-    pub pane: bool,
+    /// The views a pane shows of it (`pane-<view>`), in their order. One
+    /// without is its own commands, or what it does elsewhere, only.
+    pub views: Vec<View>,
     /// Its own commands, which need no pane (`commands`).
     pub commands: Vec<ExtensionCommand>,
-    /// What a new pane of it is made from, if it says (`create`): what
-    /// `create` takes, in order.
-    pub creates: Option<Vec<Parameter>>,
     /// The media types of the files it opens (`horizon:ui/opener`); none
     /// when it opens none.
     pub opens: Vec<String>,
@@ -229,14 +229,43 @@ pub struct Extension {
     /// What of the host's beyond the document it says it uses: the rest
     /// is not given to it, whoever shows it.
     uses: Uses,
-    /// What a pane keeps of it: the type `state` gives. None when its
-    /// panes keep nothing (it exports no `state`, and its `mount` takes
-    /// nothing).
-    state: Option<Type>,
     /// The interfaces it provides to other extensions
     /// (`horizon-ext:<name>/<interface>`), each with the names of its
     /// resources.
     pub provides: HashMap<String, Vec<String>>,
+}
+
+/// A view a pane shows of an extension.
+pub struct View {
+    /// Its name among the extension's.
+    pub name: &'static str,
+    /// What the workspace names a pane's plugin by: the extension's own
+    /// name for its one view, else `<extension>.<view>`.
+    pub named: &'static str,
+    /// What it is called: its own title, else the extension's.
+    pub title: String,
+    /// What a pane keeps of it: the type its `mount` takes an `option`
+    /// of. None when its panes keep nothing (its `mount` takes nothing).
+    state: Option<Type>,
+    /// What a new pane of it is made from, if it says (`create`): what
+    /// `create` takes, in order.
+    pub creates: Option<Vec<Parameter>>,
+}
+
+impl View {
+    /// The interface it is exported in.
+    fn interface(&self) -> String {
+        format!("pane-{}", self.name)
+    }
+}
+
+/// The extension and the view a pane's plugin name names: `<extension>`
+/// for an extension's one view, `<extension>.<view>` for one of several.
+pub fn view_named(name: &str) -> (&str, Option<&str>) {
+    match name.split_once('.') {
+        Some((extension, view)) => (extension, Some(view)),
+        None => (name, None),
+    }
 }
 
 /// One thing an extension's `create` takes to make a new pane's state.
@@ -270,17 +299,13 @@ fn kept(text: String) -> &'static str {
 /// What a component declares of itself, read from its type.
 #[derive(Default)]
 struct Shape {
-    /// Whether it exports `pane` with a `mount` in it.
-    pane: bool,
-    /// The type `state` gives: what a pane keeps of the extension, if
-    /// its panes keep anything.
-    state: Option<Type>,
+    /// Its views of a pane (`pane-<view>`, each with a `mount`): each
+    /// one's name, the type its `mount` takes an `option` of, and what its
+    /// `create` takes.
+    views: Vec<(String, Option<Type>, Option<Vec<Parameter>>)>,
     /// Those of its `commands` interface, with their parameters' types
     /// and whether each answers.
     commands: Vec<(String, Vec<Type>, bool)>,
-    /// What `create` takes, in order, if it exports one. (A file's
-    /// `types` are the manifest's to say.)
-    creates: Option<Vec<Parameter>>,
     /// Whether it exports `horizon:ui/opener` with an `open` in it.
     opener: bool,
     /// Whether it exports `horizon:ui/status-bar` with a `mount` in it.
@@ -385,27 +410,32 @@ fn shape_of(compiled: &Compiled, provides: bool) -> Result<Shape, String> {
     let mut events = false;
     for (name, item) in exported.exports(engine) {
         match (name, item.ty) {
-            ("pane", ComponentItem::ComponentInstance(instance)) => {
+            (exported, ComponentItem::ComponentInstance(instance))
+                if exported.starts_with("pane-") =>
+            {
+                let (mut mounted, mut state, mut creates) = (false, None, None);
                 for (name, item) in instance.exports(engine) {
                     match (name, item.ty) {
                         // (Given the state kept, an `option` of it, where its
                         // panes keep one.)
                         ("mount", ComponentItem::ComponentFunc(function)) => {
-                            shape.pane = true;
-                            shape.state = (function.params().next()).and_then(|(_, ty)| match ty {
+                            mounted = true;
+                            state = (function.params().next()).and_then(|(_, ty)| match ty {
                                 Type::Option(kept) => Some(kept.ty()),
                                 _ => None,
                             });
                         }
                         ("create", ComponentItem::ComponentFunc(function)) => {
-                            shape.creates = Some(created(&function)?);
+                            creates = Some(created(&function)?);
                         }
                         _ => {}
                     }
                 }
-                if !shape.pane {
-                    return Err("the component's `pane` exports no `mount`".to_string());
+                if !mounted {
+                    return Err(format!("the component's `{exported}` exports no `mount`"));
                 }
+                let view = exported.trim_start_matches("pane-").to_string();
+                shape.views.push((view, state, creates));
             }
             ("commands", ComponentItem::ComponentInstance(instance)) => {
                 shape.commands = commands_of(&instance, true)?;
@@ -434,7 +464,12 @@ fn shape_of(compiled: &Compiled, provides: bool) -> Result<Shape, String> {
             _ => {}
         }
     }
-    if !shape.pane && shape.commands.is_empty() && !shape.opener && !shape.status_bar && !provides {
+    if shape.views.is_empty()
+        && shape.commands.is_empty()
+        && !shape.opener
+        && !shape.status_bar
+        && !provides
+    {
         return Err(
             "the component exports no `pane`, no command of its own, no `open`, no status bar \
              and no interface it provides"
@@ -489,10 +524,8 @@ impl Extension {
             format!("it asks of the host what this Horizon does not offer: {error}")
         })?;
         let Shape {
-            pane,
-            state,
+            views,
             commands: commands_taking,
-            mut creates,
             opener,
             status_bar,
         } = shape_of(&compiled, !manifest.provides.is_empty())?;
@@ -528,16 +561,40 @@ impl Extension {
             .map(|(name, ..)| name.clone())
             .collect();
         match_commands(&named, &manifest.commands)?;
-        // (What the manifest says of how `create`'s file is asked for.)
-        for parameter in creates.iter_mut().flatten() {
-            if let Parameter::File { name, types } = parameter {
-                *types = (manifest.pane.create.remove(name.as_str()))
-                    .unwrap_or_default()
-                    .types;
+        // (What the manifest says of each view: its title, and how
+        // `create`'s file is asked for.)
+        let mut matched = Vec::new();
+        let several = views.len() > 1;
+        for (name, state, mut creates) in views {
+            let mut said = (manifest.views.remove(&name)).unwrap_or_default();
+            for parameter in creates.iter_mut().flatten() {
+                if let Parameter::File { name, types } = parameter {
+                    *types = (said.create.remove(name.as_str()))
+                        .unwrap_or_default()
+                        .types;
+                }
             }
+            if let Some(parameter) = said.create.keys().next() {
+                return Err(format!(
+                    "the view `{name}`'s `create` has no file parameter `{parameter}`"
+                ));
+            }
+            let named = match several {
+                true => kept(format!("{}.{name}", manifest.plugin.name)),
+                false => kept(manifest.plugin.name.clone()),
+            };
+            matched.push(View {
+                named,
+                name: kept(name),
+                title: said.title.unwrap_or_else(|| manifest.plugin.title.clone()),
+                state,
+                creates,
+            });
         }
-        if let Some(name) = manifest.pane.create.keys().next() {
-            return Err(format!("`create` has no file parameter `{name}`"));
+        if let Some(name) = manifest.views.keys().next() {
+            return Err(format!(
+                "the manifest says of a view `{name}` it does not export"
+            ));
         }
         let listed = |commands: BTreeMap<String, ManifestCommand>| {
             (commands.into_iter())
@@ -558,9 +615,8 @@ impl Extension {
         Ok(Self {
             name: kept(manifest.plugin.name),
             title: manifest.plugin.title,
-            pane,
+            views: matched,
             commands: listed(manifest.commands),
-            creates,
             opens: manifest.opens,
             status_bar,
             file: file.to_path_buf(),
@@ -568,7 +624,6 @@ impl Extension {
             read: manifest.access.read,
             write: manifest.access.write,
             uses: Uses::new(manifest.uses)?,
-            state,
             provides,
         })
     }
@@ -631,34 +686,51 @@ impl Extension {
 }
 
 impl Extension {
-    /// The media types of the files `create`'s file is chosen among, if
-    /// it takes a file.
-    pub fn file_asked_for(&self) -> Option<&[String]> {
-        (self.creates.iter().flatten()).find_map(|parameter| match parameter {
+    /// Its view of a pane `named` names (`None`: its one view).
+    pub fn view(&self, named: Option<&str>) -> Option<&View> {
+        match named {
+            Some(named) => (self.views.iter()).find(|view| view.name == named),
+            None => match self.views.as_slice() {
+                [one] => Some(one),
+                _ => None,
+            },
+        }
+    }
+
+    /// Its view `view` as the workspace names a pane's plugin
+    /// ([`View::named`]).
+    pub fn view_name(&self, view: &str) -> &'static str {
+        self.view(Some(view)).map_or(self.name, |view| view.named)
+    }
+
+    /// Its view `view`, or why there is none.
+    fn shown_in_a_pane(&self, view: &str) -> Result<&View, String> {
+        self.view(Some(view))
+            .ok_or_else(|| format!("`{}` has no view `{view}` a pane shows", self.name))
+    }
+
+    /// The media types of the files the view `view`'s `create`'s file is
+    /// chosen among, if it takes a file.
+    pub fn file_asked_for(&self, view: &str) -> Option<&[String]> {
+        let view = self.view(Some(view))?;
+        (view.creates.iter().flatten()).find_map(|parameter| match parameter {
             Parameter::File { types, .. } => Some(types.as_slice()),
             _ => None,
         })
     }
 
-    /// Refuses a pane of an extension that is its own commands only.
-    fn shown_in_a_pane(&self) -> Result<(), String> {
-        match self.pane {
-            true => Ok(()),
-            false => Err(format!("`{}` has no view a pane shows", self.name)),
-        }
-    }
-
-    /// The state of a new pane, as text, made from what was `given` on
-    /// the command line: a file is a path from where it was run, a text
-    /// the next argument. `None` for an extension whose panes are made
-    /// from nothing.
+    /// The state of a new pane of the view `view`, as text, made from what
+    /// was `given` on the command line: a file is a path from where it was
+    /// run, a text the next argument. `None` for a view whose panes are
+    /// made from nothing.
     pub fn created_from(
         &self,
+        view: &str,
         running: &Running,
         given: &mut Given,
     ) -> Result<Option<String>, String> {
-        self.shown_in_a_pane()?;
-        let Some(parameters) = &self.creates else {
+        let shown = self.shown_in_a_pane(view)?;
+        let Some(parameters) = &shown.creates else {
             return Ok(None);
         };
         let mut handed = Vec::new();
@@ -676,21 +748,22 @@ impl Extension {
                 Parameter::WorkingDirectory => Handed::WorkingDirectory(given.directory.clone()),
             });
         }
-        self.create(running, handed).map(Some)
+        self.create(shown, running, handed).map(Some)
     }
 
-    /// The state of a new pane, as text, made where nobody types: on
-    /// `file`, if `create` takes one, a person having chosen it, with
-    /// `directory` as where the pane was asked for. A text that may be
-    /// left out is; one that may not cannot be asked for here.
+    /// The state of a new pane of the view `view`, as text, made where
+    /// nobody types: on `file`, if `create` takes one, a person having
+    /// chosen it, with `directory` as where the pane was asked for. A text
+    /// that may be left out is; one that may not cannot be asked for here.
     pub fn created_on(
         &self,
+        view: &str,
         running: &Running,
         file: Option<PathBuf>,
         directory: &Path,
     ) -> Result<Option<String>, String> {
-        self.shown_in_a_pane()?;
-        let Some(parameters) = &self.creates else {
+        let shown = self.shown_in_a_pane(view)?;
+        let Some(parameters) = &shown.creates else {
             return Ok(None);
         };
         let mut handed = Vec::new();
@@ -705,24 +778,30 @@ impl Extension {
                 } => {
                     return Err(format!(
                         "`{name}` is asked for on the command line: `horizon new {} <{name}>`",
-                        self.name
+                        self.view_name(view)
                     ));
                 }
                 Parameter::Text { optional: true, .. } => Handed::OptionalText(None),
                 Parameter::WorkingDirectory => Handed::WorkingDirectory(directory.to_path_buf()),
             });
         }
-        self.create(running, handed).map(Some)
+        self.create(shown, running, handed).map(Some)
     }
 
-    /// What the extension's `create` makes of what it is `handed`, asked
+    /// What the view `view`'s `create` makes of what it is `handed`, asked
     /// of its instance `running`.
-    fn create(&self, running: &Running, handed: Vec<Handed>) -> Result<String, String> {
+    fn create(
+        &self,
+        view: &View,
+        running: &Running,
+        handed: Vec<Handed>,
+    ) -> Result<String, String> {
+        let interface = view.interface();
         {
             {
                 let state = running.loaded.call(|plugin, accessor| {
                     Box::pin(async move {
-                        let create = function(plugin, accessor, Some("pane"), "create")?;
+                        let create = function(plugin, accessor, Some(&interface), "create")?;
                         let mut values = Vec::new();
                         for handed in handed {
                             values.push(match handed {
@@ -874,10 +953,13 @@ pub struct Running {
 }
 
 impl Running {
-    /// Builds the view on `state`, the text a pane kept (none for a new
-    /// pane): its root node.
-    pub fn mount(&self, state: Option<&str>) -> Result<u64, String> {
-        let given = match (&self.extension.state, state) {
+    /// Builds its view `view` on `state`, the text a pane kept (none for
+    /// a new pane): its root node.
+    pub fn mount(&self, view: &str, state: Option<&str>) -> Result<u64, String> {
+        let view = (self.extension.view(Some(view)))
+            .ok_or_else(|| format!("`{}` has no view `{view}`", self.extension.name))?;
+        let interface = view.interface();
+        let given = match (&view.state, state) {
             // (Its panes keep nothing: `mount` takes nothing.)
             (None, _) => Vec::new(),
             (Some(kept), Some(text)) => {
@@ -889,7 +971,7 @@ impl Running {
         };
         let root = self.loaded.call(|plugin, accessor| {
             Box::pin(async move {
-                let mount = function(plugin, accessor, Some("pane"), "mount")?;
+                let mount = function(plugin, accessor, Some(&interface), "mount")?;
                 let mut answer = [Val::U64(0)];
                 (mount.call_concurrent(accessor, &given, &mut answer)).await?;
                 Ok(answer[0].clone())

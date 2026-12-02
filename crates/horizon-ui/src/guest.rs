@@ -792,6 +792,13 @@ pub trait Wave {
     fn wave(&self, into: &mut String);
 }
 
+/// The state of one of the plugin's views of a pane, which says which:
+/// the plugin macro writes it for each view's `State`.
+pub trait Shown: Wave {
+    /// The view's name among the plugin's: its module's, kebab-case.
+    const VIEW: &'static str;
+}
+
 impl Wave for String {
     fn wave(&self, into: &mut String) {
         into.push_str(&wave_string(self));
@@ -856,9 +863,11 @@ where
     S: Wave + 'static,
 {
     mount(move || {
+        let root = ViewRoot::provided();
         let (state, set_state) = crate::reactive::signal(kept);
         let mounted = make(state, set_state);
         let view = id(mounted);
+        root.0.store(view, std::sync::atomic::Ordering::Relaxed);
         // (Not as it starts: the host mounted it on that.)
         Effect::new(move |was: Option<Option<String>>| {
             let now = state.with(|state| {
@@ -883,7 +892,49 @@ where
 /// [`mount_pane`] for a pane that keeps no state.
 #[doc(hidden)]
 pub fn mount_stateless(make: impl FnOnce() -> El) -> u64 {
-    mount(move || Some(make())).unwrap_or_default()
+    mount(move || {
+        let root = ViewRoot::provided();
+        let mounted = make();
+        root.0
+            .store(id(mounted), std::sync::atomic::Ordering::Relaxed);
+        Some(mounted)
+    })
+    .unwrap_or_default()
+}
+
+/// The root of the view of a pane being made, for what is made under it:
+/// which view asks, when it asks the host something of itself.
+#[derive(Clone)]
+struct ViewRoot(std::sync::Arc<std::sync::atomic::AtomicU64>);
+
+impl ViewRoot {
+    /// One for the view about to be made, under the owner it is made
+    /// under; its root is said once it is made.
+    fn provided() -> Self {
+        let root = Self(Default::default());
+        reactive_graph::owner::provide_context(root.clone());
+        root
+    }
+
+    /// The root of the view whose work this is, if it is one's.
+    fn asking() -> Option<u64> {
+        let root = reactive_graph::owner::use_context::<Self>()?;
+        Some(root.0.load(std::sync::atomic::Ordering::Relaxed)).filter(|root| *root != 0)
+    }
+}
+
+/// Where [`show`] shows a view.
+pub use bindings::horizon::ui::pane::Place;
+
+/// Shows the plugin's view `state` is the state of, on it, where `place`
+/// says: beside the view this is the work of (`Place::Beside`) -- in the
+/// pane its tab has of that view, made again on `state`, else in a split
+/// of its pane -- in its place (`Place::Here`), or in a new tab. Work of
+/// no view's (a handler, a job) is the work of the pane the keys are in.
+pub fn show<S: Shown>(state: &S, place: Place) {
+    let mut written = String::new();
+    state.wave(&mut written);
+    bindings::horizon::ui::pane::show(ViewRoot::asking(), S::VIEW, &written, place);
 }
 
 /// A file the person chose, or the command line named.

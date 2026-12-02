@@ -247,25 +247,29 @@ impl Shell {
         name: &str,
         mut given: Given,
     ) -> Result<PluginPane, String> {
-        let extension = plugins::extension(name).ok_or_else(|| {
+        let (extension, view) = plugins::view(name).ok_or_else(|| {
             if !self.extensions_read() {
                 return format!(
                     "the extensions are still being read; `{name}` may be one of them: ask again"
                 );
             }
-            let mut known = plugins::NAMES.to_vec();
-            let extensions = plugins::extensions();
-            known.extend(extensions.iter().map(|extension| extension.name));
+            let mut known: Vec<String> = (plugins::NAMES.iter())
+                .map(|name| name.to_string())
+                .collect();
+            for extension in plugins::extensions() {
+                known.extend((extension.views.iter()).map(|view| view.named.to_string()));
+            }
             format!("unknown plugin `{name}` (there are: {})", known.join(", "))
         })?;
-        let state = match self.created_from(&extension, &mut given)? {
+        let state = match self.created_from(&extension, view, &mut given)? {
             Some(state) => serde_json::Value::String(state),
             None => serde_json::Value::Null,
         };
         given.done()?;
         Ok(PluginPane {
-            name: extension.name.to_string(),
-            title: extension.title.clone(),
+            name: extension.view_name(view).to_string(),
+            title: (extension.view(Some(view)))
+                .map_or_else(|| extension.title.clone(), |view| view.title.clone()),
             state,
         })
     }

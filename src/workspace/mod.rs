@@ -380,7 +380,9 @@ pub enum Modal {
     Chooser(Placement),
     /// Which file the new pane of this extension at this place is made
     /// on.
-    Finder(&'static str, Placement),
+    /// The file a new pane of an extension's view is made on: the
+    /// extension and the view.
+    Finder(&'static str, &'static str, Placement),
     /// A view an extension put there (`horizon:ui/modal`): this one of
     /// those it has been asked for.
     Extension(u64),
@@ -1062,6 +1064,57 @@ impl Shell {
         })
     }
 
+    /// Shows `extension`'s view of a pane that `show` asks for, on its
+    /// state, where it says of the pane `from` (else of the cursor's):
+    /// beside it, in the pane its tab has of that view, made again on the
+    /// state, else in a split of it; in its place; or in a new tab. The
+    /// view shown takes the focus.
+    pub(super) fn show_view(
+        &self,
+        extension: &Arc<crate::extension::Extension>,
+        show: crate::plugin_host::Show,
+        from: Option<PaneId>,
+    ) {
+        use crate::plugin_host::Place;
+        let Some(view) = extension.view(Some(&show.view)) else {
+            eprintln!(
+                "horizon: `{}` asked to show a view it has not: `{}`",
+                extension.name, show.view
+            );
+            return;
+        };
+        let made = horizon_workspace::PluginPane {
+            name: view.named.to_string(),
+            title: view.title.clone(),
+            state: serde_json::Value::String(show.state),
+        };
+        let from = from.or_else(|| self.model.with_untracked(Workspace::cursor_pane_id));
+        // The pane made again on the state, if one is.
+        let again = match (show.place, from) {
+            (Place::Here, Some(from)) => Some(from),
+            (Place::Beside, Some(from)) => self.tab_plugin_pane(from, view.named),
+            _ => None,
+        };
+        self.change(|model| {
+            model.exit_workspace_mode();
+            match (again, from) {
+                (Some(again), _) => {
+                    model.set_pane_plugin(again, made);
+                    model.activate_pane(again);
+                }
+                (None, Some(from)) if show.place == Place::Beside => {
+                    model.activate_pane(from);
+                    model.split_active_tab_with_view(made, SplitAxis::Horizontal);
+                }
+                _ => _ = model.open_tab_with_view_activated(made, true),
+            }
+        });
+        if let Some(again) = again {
+            self.remake_pane(again);
+        }
+        self.focus_active();
+    }
+
     /// Shows `task`'s thread beside the list in `list`'s tab: in the
     /// tab's thread pane if it has one, made again on the task, else in a
     /// split of the list's. The thread takes the focus.
@@ -1365,7 +1418,9 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
                 let inside = match modal {
                     Modal::Palette => palette::view(shell),
                     Modal::Chooser(placement) => chooser::view(shell, *placement),
-                    Modal::Finder(plugin, placement) => finder::view(shell, plugin, *placement),
+                    Modal::Finder(extension, view, placement) => {
+                        finder::view(shell, extension, view, *placement)
+                    }
                     Modal::Extension(_) => el("div"),
                     Modal::Layouts => layouts::view(shell),
                     Modal::MoveTo => move_to::view(shell),

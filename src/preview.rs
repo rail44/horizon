@@ -166,10 +166,14 @@ fn shown(built: Result<Built, String>, target: &Target, limits: Limits, wake: Wa
             named: Default::default(),
             directory: target.directory.clone(),
         };
+        // (Of several views of a pane, the first.)
+        let view = (extension.views.first())
+            .map(|view| view.name)
+            .ok_or_else(|| format!("`{name}` has no view a pane shows"))?;
         let running = extension.instantiate_within(Asks::default(), limits, wake, failed)?;
-        let state = extension.created_from(&running, &mut given)?;
+        let state = extension.created_from(view, &running, &mut given)?;
         given.done().map_err(|error| format!("`{name}`: {error}"))?;
-        let node = running.mount(state.as_deref())?;
+        let node = running.mount(view, state.as_deref())?;
         running.follow();
         Ok(node)
     });

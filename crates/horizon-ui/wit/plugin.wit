@@ -166,6 +166,22 @@ interface pane {
     /// workspace keeps of the pane, and gives its `mount` when the pane is
     /// made again.
     set-state: func(view: u64, state: string);
+
+    /// Where `show` shows a view.
+    enum place {
+        /// Beside the asking view: in the pane its tab has of the view
+        /// shown, made again on the state, else in a split of its pane.
+        beside,
+        /// In the asking view's place.
+        here,
+        /// In a new tab.
+        new-tab,
+    }
+
+    /// Shows the plugin's view of a pane named `view` on `state`, WAVE
+    /// text of that view's `pane-state`, where `place` says of the view
+    /// whose root is `asking` (else of the pane the keys are in).
+    show: func(asking: option<u64>, view: string, state: string, place: place);
 }
 
 /// What the host does for a plugin with files.

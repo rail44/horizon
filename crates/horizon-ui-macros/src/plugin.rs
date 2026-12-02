@@ -2,8 +2,9 @@
 //!
 //! On a module, it reads what the module declares:
 //!
-//! - a module marked `#[view(pane)]`: the view a pane shows, and what is
-//!   that view's --
+//! - modules marked `#[view(pane)]` (with a `title = ".."` where there
+//!   are several): each a view a pane shows, named by the module, and
+//!   what is that view's --
 //!   - its component: the one type of the module's that is a
 //!     `horizon_ui::Component`, given of a pane's props those its struct
 //!     declares: `state: Accessor<State>`, what the workspace keeps of the
@@ -31,8 +32,8 @@
 //! A plugin has a view of a pane, a command of its own, an `open`, a view
 //! of the status bar, or any of them together.
 //!
-//! From those it writes the plugin's WIT world (the view as the
-//! interface `pane`, the plugin's own commands as
+//! From those it writes the plugin's WIT world (each view of a pane as
+//! the interface `pane-<module>`, the plugin's own commands as
 //! `commands`, its `open` as the SDK's `horizon:ui/opener`), hands it to
 //! `wit-bindgen` for the bindings, exports the functions through them
 //! beside what every plugin exports, and puts a manifest (the name, the
@@ -385,10 +386,14 @@ impl Commands {
 
 /// The view a pane shows, as a `#[view(pane)]` module declares it.
 struct Pane {
+    /// Its name among the plugin's views: the module's, kebab-case.
+    name: String,
+    /// What it is called among several (`title = ".."`).
+    title: Option<String>,
     /// The module as it is written out: its own items, and the exports
     /// that hand its functions on.
     module: Tokens,
-    /// The interface `pane`, as the world says it.
+    /// Its interface (`pane-<name>`), as the world says it.
     interface: String,
     asked: Vec<Asked>,
     /// What is derived for `State`, which is the bindings' own record.
@@ -402,27 +407,27 @@ enum Place {
     StatusBar,
 }
 
-/// The place `module`'s `#[view(..)]` says, the attribute taken out; none
-/// where it has none.
-fn view_of(module: &mut ItemMod) -> syn::Result<Option<Place>> {
+/// The place `module`'s `#[view(..)]` says, and the title it gives, the
+/// attribute taken out; none where it has none.
+fn view_of(module: &mut ItemMod) -> syn::Result<Option<(Place, Option<String>)>> {
     let Some(attribute) = take(&mut module.attrs, "view") else {
         return Ok(None);
     };
     let mut place = None;
+    let mut title = None;
     attribute.parse_nested_meta(|meta| {
         if meta.path.is_ident("pane") {
             place = Some(Place::Pane);
         } else if meta.path.is_ident("status_bar") {
             place = Some(Place::StatusBar);
         } else if meta.path.is_ident("title") {
-            // (What a view is called among several: read when there are.)
-            meta.value()?.parse::<LitStr>()?;
+            title = Some(meta.value()?.parse::<LitStr>()?.value());
         } else {
             return Err(meta.error("`pane` or `status_bar`, and a `title`"));
         }
         Ok(())
     })?;
-    place.map(Some).ok_or_else(|| {
+    place.map(|place| Some((place, title))).ok_or_else(|| {
         error(
             attribute.span(),
             "where it is shown: `pane` or `status_bar`",
@@ -458,8 +463,12 @@ fn component_of(items: &[Item], span: Span) -> syn::Result<syn::Ident> {
     Ok(component)
 }
 
-fn pane_of(module: ItemMod) -> syn::Result<Pane> {
+fn pane_of(module: ItemMod, title: Option<String>) -> syn::Result<Pane> {
     let span = module.ident.span();
+    let name = kebab(&module.ident.to_string());
+    let interface_name = format!("pane-{name}");
+    // (The bindings' module for the interface.)
+    let exported = syn::Ident::new(&format!("pane_{}", module.ident), span);
     let (_, items) = module
         .content
         .ok_or_else(|| error(span, "a module with its items in it"))?;
@@ -582,6 +591,13 @@ fn pane_of(module: ItemMod) -> syn::Result<Pane> {
                     })
                 }
             });
+            // (Which view it is the state of, for `guest::show`.)
+            let view = &name;
+            let shown = quote! {
+                impl ::horizon_ui::guest::Shown for State {
+                    const VIEW: &'static str = #view;
+                }
+            };
             // (Its WAVE text, as the host keeps it.)
             let mut written = Vec::new();
             for (index, field) in record.fields.iter().enumerate() {
@@ -614,6 +630,8 @@ fn pane_of(module: ItemMod) -> syn::Result<Pane> {
                         into.push('}');
                     }
                 }
+
+                #shown
             })
         }
         None => {
@@ -647,7 +665,7 @@ fn pane_of(module: ItemMod) -> syn::Result<Pane> {
         );
     }
     let interface = format!(
-        "\n    export pane: interface {{\n        use horizon:ui/files.{{file, working-directory}};\n\n\
+        "\n    export {interface_name}: interface {{\n        use horizon:ui/files.{{file, working-directory}};\n\n\
          {declared}{}\n    }}\n",
         lines.join("\n")
     );
@@ -655,7 +673,7 @@ fn pane_of(module: ItemMod) -> syn::Result<Pane> {
     let state = record.is_some().then(|| {
         quote! {
             #[allow(unused_imports)]
-            use super::exports::pane::PaneState as State;
+            pub use super::exports::#exported::PaneState as State;
         }
     });
     let (visibility, ident, attributes) = (&module.vis, &module.ident, &module.attrs);
@@ -664,19 +682,21 @@ fn pane_of(module: ItemMod) -> syn::Result<Pane> {
         #visibility mod #ident {
             // (The host's resources, as the interface names them.)
             #[allow(unused_imports)]
-            use super::exports::pane::*;
+            use super::exports::#exported::*;
             #state
 
             #(#kept)*
 
             #wave
 
-            impl super::exports::pane::Guest for super::HorizonPlugin {
+            impl super::exports::#exported::Guest for super::HorizonPlugin {
                 #(#functions)*
             }
         }
     };
     Ok(Pane {
+        name,
+        title,
         module,
         interface,
         asked,
@@ -696,20 +716,15 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
         .ok_or_else(|| error(module.ident.span(), "a module with its items in it"))?;
 
     let mut kept = Vec::new();
-    let mut pane = None::<Pane>;
+    let mut panes = Vec::<Pane>::new();
     let mut commands = Commands::default();
     let mut opener = None::<Opener>;
     let mut status_bar = None::<(syn::Ident, syn::Ident)>;
     for item in items {
         match item {
             Item::Mod(mut inner) => match view_of(&mut inner)? {
-                Some(Place::Pane) => {
-                    if pane.is_some() {
-                        return Err(error(inner.ident.span(), "one view of a pane, for now"));
-                    }
-                    pane = Some(pane_of(inner)?);
-                }
-                Some(Place::StatusBar) => {
+                Some((Place::Pane, title)) => panes.push(pane_of(inner, title)?),
+                Some((Place::StatusBar, _)) => {
                     if status_bar.is_some() {
                         return Err(error(inner.ident.span(), "one view of the status bar"));
                     }
@@ -748,7 +763,7 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
             other => kept.push(other),
         }
     }
-    if pane.is_none()
+    if panes.is_empty()
         && commands.said.is_empty()
         && opener.is_none()
         && status_bar.is_none()
@@ -808,7 +823,7 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
         read.push(same);
         new
     });
-    if let Some(pane) = &pane {
+    for pane in &panes {
         text.push_str(&pane.interface);
     }
     text.push_str(&commands.interface("commands"));
@@ -831,15 +846,19 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
     if let Some(opener) = &opener {
         manifest["opens"] = serde_json::json!(opener.types);
     }
-    if let Some(pane) = &pane {
-        let created: serde_json::Map<String, serde_json::Value> = (pane.asked.iter())
-            .map(|asked| {
-                let said = serde_json::json!({ "types": asked.types });
-                (asked.parameter.to_string(), said)
-            })
-            .collect();
-        manifest["pane"] = serde_json::json!({ "create": created });
-    }
+    let views: serde_json::Map<String, serde_json::Value> = (panes.iter())
+        .map(|pane| {
+            let created: serde_json::Map<String, serde_json::Value> = (pane.asked.iter())
+                .map(|asked| {
+                    let said = serde_json::json!({ "types": asked.types });
+                    (asked.parameter.to_string(), said)
+                })
+                .collect();
+            let said = serde_json::json!({ "title": pane.title, "create": created });
+            (pane.name.clone(), said)
+        })
+        .collect();
+    manifest["views"] = serde_json::Value::Object(views);
     let manifest = manifest.to_string();
     let length = manifest.len();
     let manifest = LitByteStr::new(manifest.as_bytes(), Span::call_site());
@@ -879,8 +898,18 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
             }
         }
     });
-    let derives = pane.iter().flat_map(|pane| &pane.derives);
-    let pane = pane.as_ref().map(|pane| &pane.module);
+    // (Derived for every record of the bindings': once each.)
+    let mut derives = Vec::<&syn::Path>::new();
+    for derive in panes.iter().flat_map(|pane| &pane.derives) {
+        let said = quote!(#derive).to_string();
+        if !derives
+            .iter()
+            .any(|other| quote!(#other).to_string() == said)
+        {
+            derives.push(derive);
+        }
+    }
+    let pane = panes.iter().map(|pane| &pane.module);
     let (visibility, ident, attributes) = (&module.vis, &module.ident, &module.attrs);
     Ok(quote! {
         #(#attributes)*
@@ -910,7 +939,7 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
 
             #(#kept)*
 
-            #pane
+            #(#pane)*
 
             struct HorizonPlugin;
 

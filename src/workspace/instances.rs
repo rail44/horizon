@@ -13,12 +13,15 @@ use std::sync::Arc;
 
 use horizon_ui::Owner;
 
+use horizon_workspace::PaneId;
+
 use super::Shell;
 use crate::extension::{Extension, Running};
 use crate::plugin_host::{Asks, Failure, JobAsks};
 
-/// Told the state each of an instance's views says, by the view's root.
-type States = Rc<RefCell<HashMap<u64, Rc<dyn Fn(String)>>>>;
+/// Where each of an instance's views of a pane is, by the view's root: the
+/// pane, and what is told the state the view says.
+type Panes = Rc<RefCell<HashMap<u64, (PaneId, Rc<dyn Fn(String)>)>>>;
 
 /// An extension's instance, and what holds it.
 pub(super) struct Instance {
@@ -28,19 +31,20 @@ pub(super) struct Instance {
     /// What its work beside the page's is made under.
     owner: Owner,
     holds: Cell<usize>,
-    /// Told the state each of its views says, by the view's root.
-    states: States,
+    /// Where each of its views of a pane is, by the view's root.
+    panes: Panes,
 }
 
 impl Instance {
-    /// Has the pane its view `root` is in told the state the view says.
-    pub fn says_state_to(&self, root: u64, told: impl Fn(String) + 'static) {
-        self.states.borrow_mut().insert(root, Rc::new(told));
+    /// Its view `root` is in `pane`, which is told the state the view
+    /// says.
+    pub fn shown_in(&self, root: u64, pane: PaneId, told: impl Fn(String) + 'static) {
+        self.panes.borrow_mut().insert(root, (pane, Rc::new(told)));
     }
 
     /// Lets go of its view `root`: the place it was shown in is gone.
     pub fn unmount(&self, root: u64) {
-        self.states.borrow_mut().remove(&root);
+        self.panes.borrow_mut().remove(&root);
         self.running.unmount(root);
     }
 }
@@ -108,27 +112,29 @@ impl Shell {
         }
     }
 
-    /// The state of a new pane of `extension`, made in its instance on
-    /// `file` where nobody types (`Extension::created_on`).
+    /// The state of a new pane of `extension`'s view `view`, made in its
+    /// instance on `file` where nobody types (`Extension::created_on`).
     pub(super) fn created_on(
         &self,
         extension: &Arc<Extension>,
+        view: &str,
         file: Option<std::path::PathBuf>,
         directory: &std::path::Path,
     ) -> Result<Option<String>, String> {
         let held = self.hold(extension)?;
-        extension.created_on(&held.instance().running, file, directory)
+        extension.created_on(view, &held.instance().running, file, directory)
     }
 
-    /// The state of a new pane of `extension`, made in its instance from
-    /// what the command line gave (`Extension::created_from`).
+    /// The state of a new pane of `extension`'s view `view`, made in its
+    /// instance from what the command line gave (`Extension::created_from`).
     pub(super) fn created_from(
         &self,
         extension: &Arc<Extension>,
+        view: &str,
         given: &mut crate::plugin::Given,
     ) -> Result<Option<String>, String> {
         let held = self.hold(extension)?;
-        extension.created_from(&held.instance().running, given)
+        extension.created_from(view, &held.instance().running, given)
     }
 
     /// Whether the extension `name` has an instance running.
@@ -146,7 +152,7 @@ impl Shell {
     /// an extension, which follows the page.
     fn instantiate(&self, extension: &Arc<Extension>) -> Result<Rc<Instance>, String> {
         let kept = self.kept();
-        let states: States = Rc::default();
+        let panes: Panes = Rc::default();
         // What holds it while its jobs run, by their numbers; the instance
         // they hold, once it is made.
         let (shell, name) = (*self, extension.name);
@@ -154,14 +160,21 @@ impl Shell {
         let jobs: Rc<RefCell<HashMap<u64, Hold>>> = Rc::default();
         let ending = jobs.clone();
         let made = this.clone();
-        let told = states.clone();
+        let told = panes.clone();
+        let asking = panes.clone();
+        let shown = extension.clone();
         let asks = Asks {
             open_url: Some(kept.open_url.clone()),
             set_state: Some(Rc::new(move |view, state| {
-                let told = told.borrow().get(&view).cloned();
+                let told = told.borrow().get(&view).map(|(_, told)| told.clone());
                 if let Some(told) = told {
                     told(state);
                 }
+            })),
+            show: Some(Rc::new(move |show| {
+                let from = (show.asking)
+                    .and_then(|root| asking.borrow().get(&root).map(|(pane, _)| *pane));
+                shell.show_view(&shown, show, from);
             })),
             theme: Some(self.theme_asks()),
             sessions: Some(self.session_asks()),
@@ -202,7 +215,7 @@ impl Shell {
             failed,
             owner,
             holds: Cell::new(0),
-            states,
+            panes,
         });
         let _ = made.set(Rc::downgrade(&instance));
         Ok(instance)

@@ -205,8 +205,10 @@ impl Shell {
         let panes: Vec<_> = self.model.with_untracked(|model| {
             (model.all_pane_ids().into_iter())
                 .filter(|pane| {
-                    (model.pane_plugin(*pane))
-                        .is_some_and(|plugin| names.contains(&plugin.name.as_str()))
+                    (model.pane_plugin(*pane)).is_some_and(|plugin| {
+                        let (extension, _) = crate::extension::view_named(&plugin.name);
+                        names.contains(&extension)
+                    })
                 })
                 .collect()
         });

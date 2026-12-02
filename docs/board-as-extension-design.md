@@ -1,7 +1,6 @@
 # The board as an extension
 
-Status: proposed 2026-12-02 (board #95). Where the board is kept is
-settled there; the rest waits on the owner's reading of this document.
+Status: decided 2026-12-02 (board #95); stages 1 to 3 built.
 
 The board's two views -- the task list and a task's thread -- leave the
 shell for an extension of their own, `board` (`plugins/board`), written

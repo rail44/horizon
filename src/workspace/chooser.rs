@@ -16,7 +16,8 @@ use std::sync::Arc;
 enum Choice {
     Session(SessionKind),
     Plugin(PluginPane),
-    Extension(Arc<Extension>),
+    /// An extension's view of a pane, by its name.
+    Extension(Arc<Extension>, &'static str),
 }
 
 /// The views to choose from whose titles hold `query`.
@@ -36,11 +37,13 @@ fn matching(query: &str) -> Vec<(String, Choice)> {
         choices.push((extension.title.clone(), Choice::Session(kind)));
     }
     choices.push(("Board".to_string(), Choice::Plugin(plugins::list())));
-    // (One with no view of its own for a pane is its commands only.)
-    for extension in (extensions.into_iter())
-        .filter(|extension| extension.pane && !super::hosted::hosts(extension))
-    {
-        choices.push((extension.title.clone(), Choice::Extension(extension)));
+    // Each view of a pane of each extension. (One with none is its
+    // commands only.)
+    for extension in (extensions.into_iter()).filter(|extension| !super::hosted::hosts(extension)) {
+        for view in &extension.views {
+            let choice = Choice::Extension(extension.clone(), view.name);
+            choices.push((view.title.clone(), choice));
+        }
     }
     let query = query.trim().to_ascii_lowercase();
     choices.retain(|(title, ..)| query.is_empty() || title.to_ascii_lowercase().contains(&query));
@@ -67,17 +70,20 @@ pub(super) fn view(shell: Shell, placement: Placement) -> El {
             match choice {
                 Choice::Session(kind) => shell.create(kind, placement),
                 Choice::Plugin(plugin) => shell.create_plugin(plugin, placement),
-                Choice::Extension(extension) if extension.file_asked_for().is_some() => {
-                    shell.open(Modal::Finder(extension.name, placement));
+                Choice::Extension(extension, view) if extension.file_asked_for(view).is_some() => {
+                    shell.open(Modal::Finder(extension.name, view, placement));
                 }
                 // (Made from nothing a person is asked for: where the
                 // pane was asked for, and what may be left out.)
-                Choice::Extension(extension) => {
-                    match shell.created_on(&extension, None, &shell.working_directory()) {
+                Choice::Extension(extension, view) => {
+                    match shell.created_on(&extension, view, None, &shell.working_directory()) {
                         Ok(state) => shell.create_plugin(
                             PluginPane {
-                                name: extension.name.to_string(),
-                                title: extension.title.clone(),
+                                name: extension.view_name(view).to_string(),
+                                title: (extension.view(Some(view))).map_or_else(
+                                    || extension.title.clone(),
+                                    |view| view.title.clone(),
+                                ),
                                 state: state
                                     .map_or(serde_json::Value::Null, serde_json::Value::String),
                             },

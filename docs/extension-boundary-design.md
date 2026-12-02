@@ -4,8 +4,9 @@ Status: the layer of the boundary is decided and built ("Decided", board
 #76). What an extension is made of -- its instance, its views, its jobs --
 is decided again in "An extension's shape" (board #95, 2026-12-02), and
 built for the extensions, the terminal and the preview; the board's
-views, with an extension of several views of a pane, are still to be. The sections before them are
-the comparison the layer was decided from.
+views, which are to be an extension's (`docs/board-as-extension-design.md`),
+are still to be. The sections before them are the comparison the layer
+was decided from.
 
 A view is a function that builds elements once and follows signals
 afterwards (`crates/horizon-ui`: `El`, `Page`). An extension is such a view
@@ -292,10 +293,10 @@ export's task that spawned it.
 
 ## An extension's shape
 
-Decided 2026-12-02 on board #95; built (the stages at the end) but for
-the board. Still to be, when the board becomes an extension: several
-views of a pane in one extension, with the names that tell them apart
-and which view of the status bar is shown.
+Decided 2026-12-02 on board #95; built (the stages at the end), several
+views of a pane in one extension with their names and `guest::show`
+included, but for the board. Still to be: which view of the status bar
+is shown, when an extension has two.
 
 **One instance for each extension.** An extension's panes, its view at the
 bottom of the window, its jobs and what it provides to other extensions
@@ -435,7 +436,7 @@ The decisions and who made them are on board #76. What they come to:
   one with `horizon_ui::guest::spawn`.
 - **What the host offers beside the document is grouped by what it is
   about**, one interface each in `horizon:ui`: `desktop` (`open-url`),
-  `pane` (`set-title`), `files` (the `file` and `working-directory`
+  `pane` (`set-state`, `show`), `files` (the `file` and `working-directory`
   resources, and `watch`), `theme` (the seed the shell's theme is derived
   from: `current`, `apply`, which draws the theme of a seed and writes
   nothing, `save`, which writes one and is `async`, and `path`). A file's changes are watched by the host:
@@ -599,10 +600,11 @@ The decisions and who made them are on board #76. What they come to:
   pane is made again ("An extension's shape").
 - **An extension's own command is a function it exports** (`commands`),
   which needs no pane; the commands of a pane are declared on its view's
-  elements and read from its document ("An extension's shape"). The view
-  itself is the interface `pane` (`mount`, `create`); an extension has a
-  `pane`, a command of its own, or both, and one without a `pane` is not
-  among the views to choose from. The shell lists its own commands, the
+  elements and read from its document ("An extension's shape"). Each view
+  of a pane is an interface of its own, `pane-<view>` (`mount`,
+  `create`); an extension has views of a pane, commands of its own, or
+  both, and one without a view of a pane is not among the views to
+  choose from. The shell lists its own commands, the
   cursor's pane's and
   every extension's own as one (`Shell::commands`), which is what the
   palette, the key bindings and the command line read; a binding keeps a
@@ -686,8 +688,8 @@ The decisions and who made them are on board #76. What they come to:
   it, as a custom section (`horizon:manifest`, JSON: nobody writes it,
   the SDK's macro does). The component's
   world includes `horizon-ui`'s `imports` world and declares only what
-  is its own: the interface `pane` (its state's type, `mount` over it,
-  `create`) and `commands`. What every
+  is its own: an interface `pane-<view>` for each view of a pane (its
+  state's type, `mount` over it, `create`) and `commands`. What every
   plugin exports
   (`horizon:ui/events`) the SDK implements and exports. The manifest gives the name, the title,
   the commands' titles and descriptions (WIT has no values, and doc

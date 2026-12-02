@@ -304,6 +304,8 @@ pub struct Asks {
     pub open_url: Option<OpenUrl>,
     /// Told the state of the pane a view (its root) is in, as WAVE text.
     pub set_state: Option<Rc<dyn Fn(u64, String)>>,
+    /// Shows a view of the plugin's (`pane.show`).
+    pub show: Option<Rc<dyn Fn(Show)>>,
     /// The shell's theme.
     pub theme: Option<ThemeAsks>,
     /// The workspace's sessions.
@@ -342,6 +344,7 @@ enum Asked {
     OpenUrl(String),
     /// The state of the pane a view (its root) is in, as WAVE text.
     SetState(u64, String),
+    Show(Show),
     ApplyTheme(Seed),
     /// The answer goes back to the plugin's task that waits for it.
     SaveTheme(Seed, tokio::sync::oneshot::Sender<Result<String, String>>),
@@ -766,6 +769,52 @@ impl self::horizon::ui::pane::Host for State {
         (self.left.lock().unwrap().asked).push(Asked::SetState(view, state));
         Ok(())
     }
+
+    fn show(
+        &mut self,
+        asking: Option<u64>,
+        view: String,
+        state: String,
+        place: self::horizon::ui::pane::Place,
+    ) -> wasmtime::Result<()> {
+        use self::horizon::ui::pane::Place as Said;
+        let place = match place {
+            Said::Beside => Place::Beside,
+            Said::Here => Place::Here,
+            Said::NewTab => Place::NewTab,
+        };
+        let shown = Show {
+            asking,
+            view,
+            state,
+            place,
+        };
+        (self.left.lock().unwrap().asked).push(Asked::Show(shown));
+        Ok(())
+    }
+}
+
+/// Where a view a plugin shows is shown (`pane.show`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// Beside the asking view: in the pane its tab has of the view shown,
+    /// made again on the state, else in a split of its pane.
+    Beside,
+    /// In the asking view's place.
+    Here,
+    NewTab,
+}
+
+/// A view of a pane a plugin asks to show.
+#[derive(Clone, Debug)]
+pub struct Show {
+    /// The root of the view that asks, if a view does.
+    pub asking: Option<u64>,
+    /// The view's name among the plugin's.
+    pub view: String,
+    /// Its state, as WAVE text.
+    pub state: String,
+    pub place: Place,
 }
 
 /// A seed as the boundary carries it.
@@ -1478,6 +1527,11 @@ impl Loaded {
                 Asked::SetState(view, state) => {
                     if let Some(set_state) = &self.asks.set_state {
                         set_state(view, state);
+                    }
+                }
+                Asked::Show(shown) => {
+                    if let Some(show) = &self.asks.show {
+                        show(shown);
                     }
                 }
                 Asked::ApplyTheme(seed) => {

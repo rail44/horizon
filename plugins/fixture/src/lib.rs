@@ -53,6 +53,7 @@ mod fixture {
     #[view(pane)]
     pub mod named {
         use horizon_ui::commands::Command;
+        use horizon_ui::guest::Place;
         use horizon_ui::{Accessor, Component, El};
 
         /// What a pane keeps: which of the views it shows.
@@ -75,8 +76,25 @@ mod fixture {
                     .commands(vec![
                         Command::new("show-over", "Show Over", crate::views::show_over)
                             .description("Put a view over the workspace."),
+                        Command::new("show-words-beside", "Show Words Beside", || {
+                            show_words("beside", Place::Beside)
+                        }),
+                        Command::new("show-words-here", "Show Words Here", || {
+                            show_words("here", Place::Here)
+                        }),
+                        Command::new("show-words-in-a-new-tab", "Show Words in a New Tab", || {
+                            show_words("in a new tab", Place::NewTab)
+                        }),
                     ])
             }
+        }
+
+        /// The fixture's other view, on `words`, where `place` says.
+        fn show_words(words: &str, place: Place) {
+            let state = super::words::State {
+                words: words.to_string(),
+            };
+            horizon_ui::guest::show(&state, place);
         }
 
         #[create]
@@ -84,6 +102,30 @@ mod fixture {
             match crate::views::NAMES.contains(&view.as_str()) {
                 true => Ok(State { view }),
                 false => Err(format!("the fixture has no view named `{view}`")),
+            }
+        }
+    }
+
+    /// The words another view of the fixture's shows it, beside it, in
+    /// its place or in a new tab.
+    #[view(pane, title = "Words")]
+    pub mod words {
+        use horizon_ui::{Accessor, Component, El, el};
+
+        #[derive(Clone)]
+        pub struct State {
+            pub words: String,
+        }
+
+        pub struct Words {
+            pub state: Accessor<State>,
+        }
+
+        impl Component for Words {
+            fn view(self) -> El {
+                let Words { state } = self;
+                let words = move || state.with(|state| format!("words {}", state.words));
+                el("div").attr("tabindex", "0").text(words)
             }
         }
     }

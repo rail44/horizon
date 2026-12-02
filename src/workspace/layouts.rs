@@ -64,7 +64,7 @@ impl Shell {
     fn arrangement_of(&self, layout: &Layout) -> Result<Arrangement, String> {
         Ok(match layout {
             Layout::View { name, arguments } => {
-                let hosting = super::plugins::extension(name)
+                let hosting = super::plugins::extension(crate::extension::view_named(name).0)
                     .is_some_and(|extension| super::hosted::hosts(&extension));
                 if name == TerminalPlugin::NAME || hosting {
                     return Err(format!(

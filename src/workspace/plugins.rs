@@ -87,6 +87,15 @@ pub(super) fn put(extension: Arc<Extension>) {
     });
 }
 
+/// The extension, and its view of a pane, that the plugin name `name`
+/// names (`crate::extension::view_named`), if one was loaded.
+pub(super) fn view(name: &str) -> Option<(Arc<Extension>, &'static str)> {
+    let (named, view) = crate::extension::view_named(name);
+    let extension = extension(named)?;
+    let view = extension.view(view)?.name;
+    Some((extension, view))
+}
+
 /// The extension named `name`, if one was loaded.
 pub(super) fn extension(name: &str) -> Option<Arc<Extension>> {
     EXTENSIONS.with(|kept| {
@@ -278,8 +287,8 @@ impl Shell {
                 Some((root, plugin))
             }
             name => {
-                let extension = extension(name)?;
-                Some(self.mount_extension(pane, extension, shown))
+                let (extension, view) = view(name)?;
+                Some(self.mount_extension(pane, extension, view, shown))
             }
         }
     }
@@ -399,13 +408,14 @@ impl Shell {
         }
     }
 
-    /// The view of `extension` made on `state` in its instance, in an
+    /// `extension`'s view `view` made on `state` in its instance, in an
     /// element of its own that says so where it could not be made or the
     /// instance has failed since, and what holds the instance with the
     /// view's root.
     pub(super) fn run_extension(
         &self,
         extension: &Arc<Extension>,
+        view: &str,
         state: Option<&str>,
     ) -> (El, Option<(Hold, u64)>) {
         let held = self.hold(extension);
@@ -428,7 +438,7 @@ impl Shell {
                 return (root, None);
             }
         };
-        match held.instance().running.mount(state) {
+        match held.instance().running.mount(view, state) {
             Ok(node) => {
                 root.child(El(NodeId::from_u64(node)));
                 (root, Some((held, node)))
@@ -437,6 +447,9 @@ impl Shell {
                 failed.set.update(|failed| {
                     failed.get_or_insert(error);
                 });
+                // (What it said is read for as long as the element is
+                // there: the instance is held, stopped, until then.)
+                horizon_ui::on_cleanup(move || drop(held));
                 (root, None)
             }
         }
@@ -448,11 +461,12 @@ impl Shell {
         &self,
         pane: PaneId,
         extension: Arc<Extension>,
+        view: &'static str,
         shown: &PluginPane,
     ) -> (El, Shown) {
         let (state, set_state) = signal(shown.state.clone());
-        let name = extension.name;
-        let (root, held) = self.run_extension(&extension, shown.state.as_str());
+        let name = extension.view_name(view);
+        let (root, held) = self.run_extension(&extension, view, shown.state.as_str());
         let Some((held, view)) = held else {
             return (root, Shown::none(name));
         };
@@ -460,7 +474,7 @@ impl Shell {
         // and the instance with it if nothing else holds it, as the pane
         // goes.
         let instance = held.instance().clone();
-        instance.says_state_to(view, move |text| {
+        instance.shown_in(view, pane, move |text| {
             set_state.set(serde_json::Value::String(text))
         });
         let running = instance.running.clone();

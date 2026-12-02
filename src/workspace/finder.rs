@@ -25,11 +25,16 @@ impl Shell {
     }
 }
 
-pub(super) fn view(shell: Shell, plugin: &'static str, placement: Placement) -> El {
-    let Some(extension) = plugins::extension(plugin) else {
+pub(super) fn view(
+    shell: Shell,
+    extension: &'static str,
+    view: &'static str,
+    placement: Placement,
+) -> El {
+    let Some(extension) = plugins::extension(extension) else {
         return el("div");
     };
-    let Some(types) = extension.file_asked_for().map(<[String]>::to_vec) else {
+    let Some(types) = extension.file_asked_for(view).map(<[String]>::to_vec) else {
         return el("div");
     };
     let root = shell.working_directory();
@@ -37,11 +42,12 @@ pub(super) fn view(shell: Shell, plugin: &'static str, placement: Placement) -> 
         source: Source::under(root.clone(), types, shell.kept().wake.clone()),
         picked: Callback::new(move |path: String| {
             shell.set_modal.set(None);
-            match shell.created_on(&extension, Some(root.join(path)), &root) {
+            match shell.created_on(&extension, view, Some(root.join(path)), &root) {
                 Ok(state) => shell.create_plugin(
                     PluginPane {
-                        name: extension.name.to_string(),
-                        title: extension.title.clone(),
+                        name: extension.view_name(view).to_string(),
+                        title: (extension.view(Some(view)))
+                            .map_or_else(|| extension.title.clone(), |view| view.title.clone()),
                         state: state.map_or(serde_json::Value::Null, serde_json::Value::String),
                     },
                     placement,
