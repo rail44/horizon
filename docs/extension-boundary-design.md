@@ -389,8 +389,7 @@ the extensions.
 
 Of board #80: commands that take arguments are jobs; `state-changed` is
 gone (the state is a prop the workspace holds); nodes named by WIT
-resources and a template to clone are of the layer, and stay as they are
-until they are taken up.
+resources and a template to clone are taken up when they are needed.
 
 **Stages.** (1) One instance for each extension, the guest's layer
 keeping a root for each place it is shown in: built. (2) Views as
@@ -413,12 +412,14 @@ The decisions and who made them are on board #76. What they come to:
   convention is JavaScript glue, and remote-dom is JavaScript's and has no
   way to read the layout.
 - **One operation, one call.** A read between writes is then answered from
-  what was written. For making many of the same thing, a template is made
-  once and cloned (the DOM's `<template>` and `cloneNode`). Handing changes
-  over together is looked at again if a case is measured to need it.
-- **Nodes are WIT resources.** The runtime knows whose a node is and when
-  it is let go. A view copies its `El` freely, so the guest's `El` stays a
-  number that names a resource the guest holds.
+  what was written. Making many of the same thing from a template made
+  once and cloned (the DOM's `<template>` and `cloneNode`), and handing
+  changes over together, are taken up when a case is measured to need
+  them (board #80).
+- **Nodes are numbers.** A node crosses as a `u64`, and the host keeps
+  which a plugin owns. Naming them by WIT resources, so the runtime knows
+  whose a node is and when it is let go, is taken up when it is needed
+  (board #80).
 - **The host delivers events.** It decides where an event goes and calls
   the guest's handler, which can stop the default or the propagation
   there and then. `browser.wit` has the guest subscribe and wait; this
