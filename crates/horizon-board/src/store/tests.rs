@@ -196,3 +196,35 @@ fn sample_envelopes_are_stamped_and_sequenced_deterministically() {
     assert_eq!(report.max_id, Some(4));
     assert_eq!(report.skipped_summary(), None);
 }
+
+#[tokio::test]
+async fn the_one_writer_appends_and_reads_back_what_it_wrote() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::own(dir.path().join("board").join("events.jsonl"));
+    let first = store
+        .add("first", "", None, Position::Bottom)
+        .await
+        .unwrap();
+    let second = store.add("second", "", None, Position::Top).await.unwrap();
+    assert_eq!((first.id, second.id), (1, 2));
+    store.comment(first.id, "tester", "hello").await.unwrap();
+
+    let listed = store.list(None, false).unwrap();
+    let ids: Vec<u64> = listed.items.iter().map(|item| item.id).collect();
+    assert_eq!(ids, [2, 1]);
+    let shown = store.show(first.id).unwrap().unwrap();
+    assert_eq!(shown.comments.len(), 1);
+
+    // A write that cannot be made of the board is refused, and nothing is
+    // appended.
+    let lines = || store.events().unwrap().line_count;
+    let before = lines();
+    let refused = store
+        .set_parent(first.id, Some(first.id), Position::Bottom)
+        .await;
+    assert!(
+        matches!(refused, Err(StoreError::Invalid(_))),
+        "{refused:?}"
+    );
+    assert_eq!(lines(), before);
+}

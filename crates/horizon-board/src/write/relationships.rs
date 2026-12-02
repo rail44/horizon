@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 
-use horizon_board::wire::LogError;
-use horizon_board::{Item, Position, rank_between, sorted_by_rank};
+use crate::StoreError;
+use crate::{Item, Position, rank_between, sorted_by_rank};
 
 use super::invalid;
 
@@ -11,7 +11,7 @@ pub(super) fn compute_rank(
     items: &HashMap<u64, Item>,
     parent: Option<u64>,
     position: &Position,
-) -> Result<String, LogError> {
+) -> Result<String, StoreError> {
     let siblings: HashMap<_, _> = items
         .iter()
         .filter(|(_, i)| i.parent == parent)
@@ -39,14 +39,14 @@ pub(super) fn compute_rank(
             }
         }
     };
-    rank_between(lo, hi).ok_or(LogError::RankExhausted)
+    rank_between(lo, hi).ok_or(StoreError::RankExhausted)
 }
 
 pub(super) fn validate_dependencies(
     items: &HashMap<u64, Item>,
     id: u64,
     dependencies: &[u64],
-) -> Result<(), LogError> {
+) -> Result<(), StoreError> {
     let mut unique = std::collections::HashSet::new();
     for dependency in dependencies {
         if !unique.insert(dependency) {
@@ -59,7 +59,7 @@ pub(super) fn validate_dependencies(
                 return Err(invalid("Dependency cycle"));
             }
             if seen.insert(next) {
-                let item = items.get(&next).ok_or(LogError::ItemNotFound(next))?;
+                let item = items.get(&next).ok_or(StoreError::ItemNotFound(next))?;
                 pending.extend(&item.depends_on);
             }
         }
@@ -72,14 +72,17 @@ pub(super) fn set_parent(
     item: &mut Item,
     parent: Option<u64>,
     position: &Position,
-) -> Result<(), LogError> {
+) -> Result<(), StoreError> {
     let mut ancestor = parent;
     let mut seen = std::collections::HashSet::new();
     while let Some(next) = ancestor {
         if next == item.id || !seen.insert(next) {
             return Err(invalid("Parent cycle"));
         }
-        ancestor = items.get(&next).ok_or(LogError::ItemNotFound(next))?.parent;
+        ancestor = items
+            .get(&next)
+            .ok_or(StoreError::ItemNotFound(next))?
+            .parent;
     }
     item.rank = compute_rank(items, parent, position)?;
     item.parent = parent;

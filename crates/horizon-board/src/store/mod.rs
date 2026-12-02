@@ -3,8 +3,9 @@
 //! A `Store` is a handle — cheap to clone, so background tasks each take
 //! their own — over one [`source::Source`]. Reads fold whatever the source
 //! returns through [`query`], writes go back to the source. The log-backed
-//! source (file reads, `horizon-logd` writes) and the in-memory one
-//! therefore answer the same questions with the same code.
+//! source (file reads, `horizon-logd` writes), the file its one writer
+//! appends to itself (`crate::write`) and the in-memory one therefore
+//! answer the same questions with the same code.
 
 mod memory;
 mod query;
@@ -12,7 +13,9 @@ mod source;
 mod types;
 
 mod file;
+#[cfg(not(target_family = "wasm"))]
 mod logd;
+#[cfg(not(target_family = "wasm"))]
 mod open;
 
 #[cfg(test)]
@@ -27,6 +30,7 @@ pub use memory::sample_envelopes;
 pub use types::{ListResult, Position, StoreError};
 
 pub use file::read as read_events;
+#[cfg(not(target_family = "wasm"))]
 pub use logd::SubscribeStream;
 
 /// The board store. Every read folds the source's current envelopes; every

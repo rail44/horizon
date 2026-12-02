@@ -31,6 +31,15 @@ impl Store {
             source: Source::Memory(Arc::new(envelopes)),
         }
     }
+
+    /// The store at `path`, which this process is the one writer of: it
+    /// reads the file and appends to it itself, with no lock and no
+    /// daemon (`crate::write::perform`).
+    pub fn own(path: std::path::PathBuf) -> Self {
+        Self {
+            source: Source::Own(Arc::new(path)),
+        }
+    }
 }
 
 /// Wraps board events as log envelopes, stamping them in order from a fixed

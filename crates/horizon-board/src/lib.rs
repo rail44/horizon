@@ -12,10 +12,12 @@ mod rank;
 mod store;
 pub mod tools;
 pub mod wire;
+pub mod write;
 
 pub use model::{Comment, Item, read_position_advances};
 pub use store::{ListResult, Position, Store, StoreError, sample_envelopes};
 
+#[cfg(not(target_family = "wasm"))]
 pub use store::SubscribeStream;
 
 // Re-exported for `horizon-logd`'s write path (the append logic that moved
@@ -23,5 +25,6 @@ pub use store::SubscribeStream;
 // path lived here; now the daemon needs them.
 pub use event::{BoardEvent, Envelope, ReadReport, SCHEMA, VERSION, read_text};
 pub use model::{fold, sorted_by_rank, tree_order};
+pub use path::{events_path, events_path_in};
 pub use rank::between as rank_between;
 pub use store::read_events;

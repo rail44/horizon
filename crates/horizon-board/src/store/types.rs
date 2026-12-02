@@ -35,6 +35,8 @@ pub enum StoreError {
     /// The store's source accepts no writes: its envelopes are fixed at
     /// construction (`Store::in_memory`), so nothing was sent anywhere.
     ReadOnly,
+    /// A write that cannot be made of the board as it is.
+    Invalid(String),
 }
 
 impl std::fmt::Display for StoreError {
@@ -46,6 +48,7 @@ impl std::fmt::Display for StoreError {
             Self::RankExhausted => write!(f, "rank space exhausted (rebalance needed)"),
             Self::NotInGitRepo => write!(f, "not inside a git repository"),
             Self::ReadOnly => write!(f, "this store is read-only"),
+            Self::Invalid(why) => write!(f, "{why}"),
         }
     }
 }

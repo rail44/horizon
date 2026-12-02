@@ -72,7 +72,7 @@ impl Store {
     pub async fn subscribe(&self, since: Option<u64>) -> Result<SubscribeStream, StoreError> {
         let log = match &self.source {
             Source::Log(log) => log,
-            Source::Memory(_) => return Err(StoreError::ReadOnly),
+            Source::Own(_) | Source::Memory(_) => return Err(StoreError::ReadOnly),
         };
         let stream = horizon_wire::spawn::connect_or_spawn_logd_retrying(&log.socket)
             .await
@@ -135,7 +135,7 @@ fn hub_error_to_store(err: horizon_wire::HubError) -> StoreError {
 /// typed domain errors (`ItemNotFound`, `RankExhausted`).
 fn log_error_to_store(err: LogError) -> StoreError {
     match err {
-        LogError::InvalidOperation(msg) => StoreError::Io(std::io::Error::other(msg)),
+        LogError::InvalidOperation(msg) => StoreError::Invalid(msg),
         LogError::ItemNotFound(id) => StoreError::ItemNotFound(id),
         LogError::RankExhausted => StoreError::RankExhausted,
         LogError::Io(msg) => StoreError::Io(std::io::Error::other(msg)),

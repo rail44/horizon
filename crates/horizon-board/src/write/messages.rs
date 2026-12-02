@@ -1,12 +1,13 @@
 //! Message identity and monotonic read positions within an item's conversation.
 
-use horizon_board::wire::{IngestReply, LogError};
-use horizon_board::{BoardEvent, Comment, Envelope, Item, read_position_advances};
+use crate::StoreError;
+use crate::wire::IngestReply;
+use crate::{BoardEvent, Comment, Envelope, Item, read_position_advances};
 
 use super::invalid;
-use super::prepare::PreparedWrite;
+use super::prepare::Prepared;
 
-pub(super) fn post(item: &Item, message: Comment) -> Result<PreparedWrite, LogError> {
+pub(super) fn post(item: &Item, message: Comment) -> Result<Prepared, StoreError> {
     if message.id.is_empty() {
         return Err(invalid("Message ID must not be empty"));
     }
@@ -20,9 +21,9 @@ pub(super) fn post(item: &Item, message: Comment) -> Result<PreparedWrite, LogEr
         if existing != &message {
             return Err(invalid("Message identity already has different content"));
         }
-        return Ok(PreparedWrite::unchanged(IngestReply::Done));
+        return Ok(Prepared::unchanged(IngestReply::Done));
     }
-    Ok(PreparedWrite::event(BoardEvent::MessageAdded {
+    Ok(Prepared::event(BoardEvent::MessageAdded {
         id: item.id,
         message,
     }))
@@ -33,7 +34,7 @@ pub(super) fn mark_read(
     history: &[Envelope],
     reader: String,
     message_id: String,
-) -> Result<PreparedWrite, LogError> {
+) -> Result<Prepared, StoreError> {
     if !item.comments.iter().any(|message| message.id == message_id) {
         return Err(invalid("Read message must identify an existing message"));
     }
@@ -52,9 +53,9 @@ pub(super) fn mark_read(
         }
     }
     if !read_position_advances(item, current, &message_id) {
-        return Ok(PreparedWrite::unchanged(IngestReply::Done));
+        return Ok(Prepared::unchanged(IngestReply::Done));
     }
-    Ok(PreparedWrite::event(BoardEvent::ReadAdvanced {
+    Ok(Prepared::event(BoardEvent::ReadAdvanced {
         id: item.id,
         reader,
         message_id,

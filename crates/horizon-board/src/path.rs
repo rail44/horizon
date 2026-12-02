@@ -41,6 +41,7 @@ fn sanitize_root(root: &Path) -> String {
 /// `GIT_*` env vars (except `GIT_CEILING_DIRECTORIES`) are scrubbed so a
 /// worktree's `GIT_DIR` doesn't redirect the command to the worktree's own
 /// `.git` path — same hazard and same fix as the knowledge layer.
+#[cfg(not(target_family = "wasm"))]
 pub fn main_root(dir: &Path) -> Option<PathBuf> {
     let mut cmd = std::process::Command::new("git");
     cmd.arg("-C")
@@ -59,6 +60,7 @@ pub fn main_root(dir: &Path) -> Option<PathBuf> {
 /// Strips inherited `GIT_*` environment variables (except
 /// `GIT_CEILING_DIRECTORIES`) so `git rev-parse` isn't misled by a
 /// worktree-session's `GIT_DIR`/`GIT_WORK_TREE`.
+#[cfg(not(target_family = "wasm"))]
 fn scrub_git_env(cmd: &mut std::process::Command) {
     cmd.env_clear();
     // Re-export a minimal environment so git can still find its config.
