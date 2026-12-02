@@ -658,7 +658,8 @@ fn the_shell_s_own_markdown_view_is_the_extension() {
     opened.until("back by the command", || {
         opened.kept().1.contains("index.md")
     });
-    assert_eq!(opened.kept().0, "index.md");
+    // (The title is read from the page after a layout.)
+    opened.until("the title back", || opened.kept().0 == "index.md");
 
     // Asked for a file a pane shows already, that pane is the one.
     let answer = opened.new_markdown(&directory, "index.md");
@@ -1625,4 +1626,29 @@ fn a_view_that_traps_as_it_is_made_says_so_in_its_pane() {
     assert!(!opened.text().contains("0 sessions"), "{}", opened.text());
     opened.app.run_effects();
     opened.app.resolve();
+}
+
+/// An extension's command is answered in the frame it answers in: the
+/// command line waits on it, and nothing else may wake the page.
+#[test]
+fn an_extensions_command_is_answered_in_the_frame_it_answers_in() {
+    let opened = open_with(Opening {
+        extensions: vec![fixture()],
+        ..Opening::default()
+    });
+    let (answer, answers) = std::sync::mpsc::channel();
+    let request = ControlRequest::Invoke(Invoke {
+        command: "plugin-command".to_string(),
+        args: serde_json::json!({
+            "extension": "fixture", "name": "count-words", "arguments": [r#""a b""#],
+        }),
+    });
+    (opened.shell).control_answering(&request, move |body| _ = answer.send(body));
+    opened.app.run_effects();
+    assert_eq!(
+        answers.try_recv().ok(),
+        Some(EnvelopeBody::Answered {
+            text: "2".to_string()
+        })
+    );
 }

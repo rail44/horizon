@@ -41,6 +41,9 @@ fn poll_effects(shared: &Shared) {
     }
     work.append(&mut shared.effects.borrow_mut());
     *shared.effects.borrow_mut() = work;
+    // What that work spawned (`crate::spawn`) takes its first turn in this
+    // frame: spawning wakes nothing, and the next frame may be a while.
+    Executor::poll_local();
 }
 
 /// Runs `work` whenever the signals' effects run, with the document free

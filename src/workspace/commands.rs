@@ -148,11 +148,11 @@ impl Shell {
         extension.run_command(&instance.running, command, &args, move |answer| {
             // What it said if it stopped is why it did not answer.
             let answer = answer.map_err(|error| failed.said.get_untracked().unwrap_or(error));
-            // (Let go of after the instance's turn, which this is in.)
-            horizon_ui::spawn(async move {
-                drop(held);
-                answered(answer);
-            });
+            // Told at once: whoever waits (the command line) is told by a
+            // channel. The instance is let go of after its turn, which this
+            // is in.
+            answered(answer);
+            horizon_ui::spawn(async move { drop(held) });
         });
     }
 

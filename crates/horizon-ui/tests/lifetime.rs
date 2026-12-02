@@ -273,3 +273,28 @@ fn children_that_are_not_mapped_are_made_anew_and_the_ones_gone_are_let_go_of() 
     app.resolve();
     assert_eq!(rows(), 1);
 }
+
+/// What the effects' work spawns takes its first turn in the frame that
+/// spawned it: spawning wakes nothing, and nothing may wake the page
+/// again for a while.
+#[test]
+fn what_an_effects_work_spawns_runs_in_the_same_frame() {
+    let ran = Rc::new(Cell::new(false));
+    let told = ran.clone();
+    // (Spawned once the page is made, at a frame of the test's own.)
+    let go = Rc::new(Cell::new(false));
+    let going = go.clone();
+    let app = App::new(400, 300, "Test", "", move || {
+        horizon_ui::each_effects(move || {
+            if going.replace(false) {
+                let told = told.clone();
+                horizon_ui::spawn(async move { told.set(true) });
+            }
+        });
+        el("div")
+    });
+    app.run_effects();
+    go.set(true);
+    app.run_effects();
+    assert!(ran.get(), "it waited for another frame");
+}
