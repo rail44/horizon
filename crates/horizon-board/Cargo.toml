@@ -10,18 +10,8 @@ schemars = { version = "1", features = ["uuid1"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
-[target.'cfg(not(target_family = "wasm"))'.dependencies]
-# Reaching the event file's lock, the git root, and the daemon socket.
-horizon-wire = { path = "../horizon-wire" }
-libc = "0.2"
-remoc = { workspace = true }
-thiserror = "2.0"
-# The write path of a store among others is a socket client of
-# `horizon-logd`: each write method connect-or-spawns the daemon and makes
-# one `ingest` rtc call. Reads stay synchronous file folds.
-tokio = { version = "1.52", features = ["rt", "net", "time", "macros", "io-util"] }
-
 [dev-dependencies]
+tokio = { version = "1.52", features = ["rt", "macros"] }
 ephyra = "0.0.1"
 tempfile = "3"
 

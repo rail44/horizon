@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Merge-time skew-discipline check for the wire-schema artifacts
 # (docs/remoc-adoption-design.md §4 rule 3, second half). The nextest drift
-# tests (crates/horizon-terminal-core/tests/wire_schema.rs,
-# crates/horizon-board/tests/wire_schema.rs) already guarantee each
-# committed artifact matches its live wire types; this script compares them
+# test (crates/horizon-terminal-core/tests/wire_schema.rs) already
+# guarantees each committed artifact matches its live wire types; this script compares them
 # against the merge-base's copies and fails if any change is a *reshape*
 # (removed/renamed/reordered/retyped, or newly required) rather than
 # additive (new optional field, appended variant, new definition) -- unless
@@ -12,9 +11,8 @@
 # horizon_wire::schema_check; this wrapper only supplies git plumbing.
 # A step of the quality gate (scripts/gate.sh).
 #
-# There is one artifact per wire: the terminal hub (terminal) and the log
-# hub (log). Each carries its own version, so a bump of one never drains
-# the other's daemon. The line between the shell and horizon-agent is
+# There is one artifact per wire: the terminal hub's (terminal). Each
+# carries its own version, so a bump of one never drains another's daemon. The line between the shell and horizon-agent is
 # standard ACP v2 alone and has none.
 # The set is *discovered*, not
 # listed, so a third runtime (the WASM plugin view is the expected next
@@ -48,6 +46,9 @@ union_artifact="crates/horizon-session-protocol/schema/session-wire.json"
 # standard ACP forms.
 retired_agent_artifact="crates/horizon-agent/schema/agent-wire.json"
 retired_acp_ext_artifact="crates/horizon-acp/schema/acp-ext-wire.json"
+# The log hub's, retired with horizon-logd: the board has one writer, the
+# board extension's instance (docs/board-as-extension-design.md).
+retired_log_artifact="crates/horizon-board/schema/log-wire.json"
 # The ref additive-only evolution is measured against; override for a PR
 # stacked on another branch, e.g. WIRE_SCHEMA_BASE=origin/feature.
 base_ref="${WIRE_SCHEMA_BASE:-origin/main}"
@@ -104,14 +105,18 @@ status=0
 
 # An artifact the merge-base had and this tree does not is a removal, which
 # is never additive. The union artifact is exempt: losing it *is* the
-# artifact split, handled by the transition arm below. So are the two
-# retired agent-line artifacts.
+# artifact split, handled by the transition arm below. So are the
+# retired agent-line artifacts and the log hub's.
 for artifact in ${base_artifacts[@]+"${base_artifacts[@]}"}; do
   if [ "$artifact" = "$union_artifact" ] || [ -f "$artifact" ]; then
     continue
   fi
   if [ "$artifact" = "$retired_agent_artifact" ] || [ "$artifact" = "$retired_acp_ext_artifact" ]; then
     echo "wire-schema: $(label_of "$artifact") artifact retired since merge-base; the agent line is standard ACP v2"
+    continue
+  fi
+  if [ "$artifact" = "$retired_log_artifact" ]; then
+    echo "wire-schema: $(label_of "$artifact") artifact retired since merge-base; the board has one writer, its extension"
     continue
   fi
   echo "RESHAPE:  $artifact existed at merge-base $base and is gone from this tree"

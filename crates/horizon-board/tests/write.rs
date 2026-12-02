@@ -1,9 +1,9 @@
-//! Ordinary board writes against isolated temporary logs (no daemon sockets).
+//! Writes to a board, made as its one writer makes them, against logs of
+//! their own.
 use horizon_board::{
-    Comment, Position, Store,
-    wire::{IngestReply, IngestRequest as Request, LogError},
+    Comment, Position, Store, StoreError,
+    write::{Reply, Request, perform},
 };
-use horizon_logd::writer::perform;
 use std::path::PathBuf;
 
 struct Board(PathBuf);
@@ -22,7 +22,7 @@ impl Board {
                 .join("events.jsonl"),
         )
     }
-    fn write(&self, request: Request) -> Result<(IngestReply, Vec<u64>), LogError> {
+    fn write(&self, request: Request) -> Result<(Reply, Option<u64>), StoreError> {
         perform(&self.0, request)
     }
     fn add(&self, parent: Option<u64>) -> u64 {
@@ -36,12 +36,12 @@ impl Board {
             .unwrap()
             .0
         {
-            IngestReply::Item(item) => item.id,
+            Reply::Item(item) => item.id,
             _ => unreachable!(),
         }
     }
     fn item(&self, id: u64) -> horizon_board::Item {
-        Store::at(self.0.clone()).show(id).unwrap().unwrap()
+        Store::own(self.0.clone()).show(id).unwrap().unwrap()
     }
 }
 impl Drop for Board {
@@ -69,7 +69,7 @@ fn rejected_and_duplicate_writes_leave_bytes_and_sequence_unchanged() {
             message: message.clone(),
         })
         .unwrap();
-    assert_eq!(sequences, [2]);
+    assert_eq!(sequences, Some(2));
     let before = std::fs::read(&b.0).unwrap();
     assert!(
         b.write(Request::SetParent {
@@ -83,7 +83,7 @@ fn rejected_and_duplicate_writes_leave_bytes_and_sequence_unchanged() {
         b.write(Request::PostMessage { id, message })
             .unwrap()
             .1
-            .is_empty()
+            .is_none()
     );
     assert_eq!(std::fs::read(&b.0).unwrap(), before);
     let (_, sequences) = b
@@ -93,72 +93,8 @@ fn rejected_and_duplicate_writes_leave_bytes_and_sequence_unchanged() {
             text: "next".into(),
         })
         .unwrap();
-    assert_eq!(sequences, [3]);
+    assert_eq!(sequences, Some(3));
     assert_eq!(b.item(id).comments[1].id, "message:3");
-}
-
-#[test]
-fn concurrent_writes_preserve_ids_partial_edits_and_message_identity() {
-    let b = Board::new();
-    let id = b.add(None);
-    let barrier = std::sync::Barrier::new(8);
-    let results = std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..8)
-            .map(|n| {
-                let board = &b;
-                let barrier = &barrier;
-                scope.spawn(move || {
-                    barrier.wait();
-                    let added = board.add(None);
-                    board
-                        .write(if n % 2 == 0 {
-                            Request::Edit {
-                                id,
-                                title: Some("new title".into()),
-                                body: None,
-                            }
-                        } else {
-                            Request::Edit {
-                                id,
-                                title: None,
-                                body: Some("new body".into()),
-                            }
-                        })
-                        .unwrap();
-                    let (_, sequences) = board
-                        .write(Request::PostMessage {
-                            id,
-                            message: Comment {
-                                id: "delivery:1".into(),
-                                author: "agent".into(),
-                                text: "result".into(),
-                                at: Some(1),
-                                source: None,
-                            },
-                        })
-                        .unwrap();
-                    (added, sequences.len())
-                })
-            })
-            .collect();
-        handles
-            .into_iter()
-            .map(|h| h.join().unwrap())
-            .collect::<Vec<_>>()
-    });
-    let mut ids: Vec<_> = results.iter().map(|(id, _)| *id).collect();
-    ids.sort_unstable();
-    assert_eq!(ids, (2..=9).collect::<Vec<_>>());
-    assert_eq!(results.iter().map(|(_, count)| count).sum::<usize>(), 1);
-    let item = b.item(id);
-    assert_eq!(item.title, "new title");
-    assert_eq!(item.body, "new body");
-    assert_eq!(item.comments.len(), 1);
-    let report = horizon_board::read_events(&b.0).unwrap();
-    assert_eq!(report.line_count, 18);
-    assert_eq!(report.envelopes.len(), 18);
-    assert_eq!(report.corrupt_count, 0);
-    assert!(!report.torn_trailing);
 }
 
 #[test]
@@ -172,7 +108,7 @@ fn closing_and_reopening_update_status_atomically_without_interpreting_it() {
     .unwrap();
     assert!(!b.item(id).is_closed);
     assert_eq!(
-        Store::at(b.0.clone())
+        Store::own(b.0.clone())
             .list(None, false)
             .unwrap()
             .items
@@ -187,24 +123,28 @@ fn closing_and_reopening_update_status_atomically_without_interpreting_it() {
             status: Some("withdrawn by owner".into()),
         })
         .unwrap();
-    assert_eq!(sequences.len(), 1);
+    assert!(sequences.is_some());
     assert!(b.item(id).is_closed);
     assert_eq!(b.item(id).status, "withdrawn by owner");
     assert!(
-        Store::at(b.0.clone())
+        Store::own(b.0.clone())
             .list(None, false)
             .unwrap()
             .items
             .is_empty()
     );
     assert_eq!(
-        Store::at(b.0.clone()).list(None, true).unwrap().items.len(),
+        Store::own(b.0.clone())
+            .list(None, true)
+            .unwrap()
+            .items
+            .len(),
         1
     );
 
     // Explicit status searches can still retrieve closed history.
     assert_eq!(
-        Store::at(b.0.clone())
+        Store::own(b.0.clone())
             .list(Some("withdrawn by owner"), false)
             .unwrap()
             .items
@@ -218,11 +158,11 @@ fn closing_and_reopening_update_status_atomically_without_interpreting_it() {
             status: Some("awaiting evidence".into()),
         })
         .unwrap();
-    assert_eq!(sequences.len(), 1);
+    assert!(sequences.is_some());
     assert!(!b.item(id).is_closed);
     assert_eq!(b.item(id).status, "awaiting evidence");
     assert_eq!(
-        Store::at(b.0.clone())
+        Store::own(b.0.clone())
             .list(None, false)
             .unwrap()
             .items
@@ -363,10 +303,10 @@ fn closure_is_independent_of_project_status_and_session_binding_is_atomic() {
             review: false,
         })
         .unwrap();
-    assert!(reply.1.is_empty());
+    assert!(reply.1.is_none());
     assert_eq!(b.item(id).session_id.as_deref(), Some("first"));
     assert!(
-        Store::at(b.0.clone())
+        Store::own(b.0.clone())
             .list(None, false)
             .unwrap()
             .items
@@ -396,7 +336,7 @@ fn a_new_review_replaces_only_the_review_session_binding() {
             review: true,
         })
         .unwrap();
-    assert!(duplicate.1.is_empty());
+    assert!(duplicate.1.is_none());
     b.write(Request::BindSession {
         id,
         session_id: "replacement-task".into(),
@@ -429,7 +369,7 @@ fn stable_message_delivery_preserves_duplicates_and_read_prefix() {
         })
         .unwrap()
         .1
-        .is_empty()
+        .is_none()
     );
     let mut conflicting = message;
     conflicting.text = "changed".into();
@@ -462,11 +402,11 @@ fn stable_message_delivery_preserves_duplicates_and_read_prefix() {
     })
     .unwrap();
     assert_eq!(
-        Store::at(b.0.clone()).read_positions("owner").unwrap()[&id],
+        Store::own(b.0.clone()).read_positions("owner").unwrap()[&id],
         last.clone()
     );
     assert!(
-        Store::at(b.0.clone())
+        Store::own(b.0.clone())
             .read_positions("another reader")
             .unwrap()
             .is_empty()
@@ -479,7 +419,7 @@ fn stable_message_delivery_preserves_duplicates_and_read_prefix() {
         })
         .unwrap()
         .1
-        .is_empty()
+        .is_none()
     );
     b.write(Request::MarkRead {
         id,
@@ -489,7 +429,7 @@ fn stable_message_delivery_preserves_duplicates_and_read_prefix() {
     .unwrap();
     assert_eq!(b.item(id), before);
     assert_eq!(
-        Store::at(b.0.clone()).read_positions("owner").unwrap()[&id],
+        Store::own(b.0.clone()).read_positions("owner").unwrap()[&id],
         last.clone()
     );
 }
@@ -509,7 +449,7 @@ fn import_high_water_survives_without_creating_runnable_events() {
     )
     .unwrap();
     assert_eq!(b.add(None), 1000);
-    let report = Store::at(b.0.clone()).events().unwrap();
+    let report = Store::own(b.0.clone()).events().unwrap();
     assert_eq!(report.sequences, vec![1, 2]);
 }
 
@@ -559,7 +499,7 @@ fn read_prefix_replays_sparse_events_and_never_regresses() {
         writeln!(file, "{}", serde_json::to_string(&envelope).unwrap()).unwrap();
     }
     drop(file);
-    let store = Store::at(board.0.clone());
+    let store = Store::own(board.0.clone());
     assert_eq!(
         store.read_positions("owner").unwrap(),
         std::collections::HashMap::from([(task, "middle".into())])
@@ -579,7 +519,7 @@ fn read_prefix_replays_sparse_events_and_never_regresses() {
                 })
                 .unwrap()
                 .1
-                .is_empty()
+                .is_none()
         );
     }
     assert!(
@@ -618,7 +558,7 @@ fn read_prefix_replays_sparse_events_and_never_regresses() {
             })
             .unwrap()
             .1
-            .is_empty()
+            .is_none()
     );
     assert_eq!(store.read_positions("owner").unwrap()[&task], "0-new");
 }

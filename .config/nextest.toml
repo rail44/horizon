@@ -1,9 +1,9 @@
 # nextest configuration -- see https://nexte.st/docs/configuration for the
 # full schema.
 
-# The daemon `e2e` integration test binaries
-# (crates/horizon-terminald/tests/e2e.rs, crates/horizon-logd/tests/e2e.rs)
-# spawn a real daemon child process per test -- terminald's spawn real PTYs
+# The daemon `e2e` integration test binary
+# (crates/horizon-terminald/tests/e2e.rs) spawns a real daemon child
+# process per test -- terminald's spawn real PTYs
 # backed by a real shell, and its acceptance test spawns the agent too. Under
 # nextest's default per-binary parallelism, that means dozens of real
 # processes (and, in the terminal tests, real PTYs) all competing for CPU at
@@ -19,15 +19,11 @@
 # the binary's tests against *each other* removes self-contention entirely
 # as a variable, even though it can't do anything about contention from
 # processes outside this nextest invocation.
-# One shared group across both binaries, deliberately: they contend for the
-# same CPU and (in the acceptance test) for each other's daemons, so
-# serializing them against each other -- not just within each binary -- is
-# what removes self-contention as a variable.
 [[profile.default.overrides]]
 # The shell's own tests over a real daemon (`tests/terminald.rs`) are in
 # the group for the same reason: each starts a daemon and waits on it
 # against a wall clock.
-filter = 'binary_id(horizon-terminald::e2e) + binary_id(horizon-logd::e2e) + binary_id(horizon::terminald)'
+filter = 'binary_id(horizon-terminald::e2e) + binary_id(horizon::terminald)'
 test-group = 'daemon-e2e'
 
 # Three at once, not one (2026-11-19): one at a time, the group's 53 tests
@@ -134,7 +130,6 @@ slow-timeout = { period = "60s", terminate-after = 3 }
 default-filter = '''
     not (
         binary_id(horizon-terminald::e2e)
-        + binary_id(horizon-logd::e2e)
         + binary_id(horizon::terminald)
         + (binary_id(horizon-shell-runtime) & test(/^tests::/))
         + binary_id(horizon-cli::integration)

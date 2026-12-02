@@ -42,6 +42,17 @@ pub fn open_board() -> Result<(), String> {
     Ok(())
 }
 
+/// Writes `request` (JSON) to `project`'s board, as its one writer: the
+/// reply, as JSON. Its views read again as its file is written.
+pub fn write(project: &str, request: &str) -> Result<String, String> {
+    let request: horizon_board::write::Request =
+        serde_json::from_str(request).map_err(|error| format!("not a board write: {error}"))?;
+    let path = horizon_board::events_path(Path::new(project));
+    let (reply, _) =
+        horizon_board::write::perform(&path, request).map_err(|error| error.to_string())?;
+    serde_json::to_string(&reply).map_err(|error| error.to_string())
+}
+
 /// The store a view reads and writes: its project's, which this instance
 /// is the one writer of.
 pub type Source = Store;

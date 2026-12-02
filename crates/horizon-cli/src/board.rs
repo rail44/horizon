@@ -1,6 +1,6 @@
-//! The `horizon board ...` subcommand family — calls `horizon-board`
-//! directly, bypassing the shell control-plane socket. Reads fold the local
-//! event log; writes go through the board store's logd client.
+//! The `horizon board ...` subcommand family over `horizon-board`. Reads
+//! fold the project's event log here; writes are handed to the board's one
+//! writer in the running Horizon (`through`), and `watch` follows the file.
 //!
 //! Intercepted in [`crate::run`] *before* [`crate::cli::parse`] because the
 //! board's own flags (`--body`, `--after`, `--before`, `--top`, `--status`,
@@ -8,6 +8,7 @@
 //! "unrecognized flag" guard.
 
 mod options;
+pub(crate) mod through;
 
 use std::io::Write;
 
@@ -18,12 +19,17 @@ use horizon_board::{Item, ListResult, Position, Store, StoreError, tree_order};
 /// If `args[0]` is `"board"`, dispatches the board subcommand family and
 /// returns `Some(exit_code)`. Returns `None` when this isn't a board
 /// invocation, so [`crate::run`] falls through to the normal pipeline.
-pub fn try_run(args: &[String], stdout: &mut impl Write, stderr: &mut impl Write) -> Option<u8> {
+pub fn try_run(
+    args: &[String],
+    socket: &std::path::Path,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> Option<u8> {
     if args.first().map(String::as_str) != Some("board") {
         return None;
     }
     let rest = &args[1..];
-    Some(run_board(rest, stdout, stderr))
+    Some(run_board(rest, socket, stdout, stderr))
 }
 
 const BOARD_USAGE: &str = "Usage: horizon board <command> [options]
@@ -40,7 +46,12 @@ const BOARD_USAGE: &str = "Usage: horizon board <command> [options]
   watch [--since <seq>]
 ";
 
-fn run_board(args: &[String], stdout: &mut impl Write, stderr: &mut impl Write) -> u8 {
+fn run_board(
+    args: &[String],
+    socket: &std::path::Path,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> u8 {
     let Some(command) = args.first() else {
         let _ = writeln!(stdout, "{BOARD_USAGE}");
         return 0;
@@ -53,7 +64,8 @@ fn run_board(args: &[String], stdout: &mut impl Write, stderr: &mut impl Write) 
         }
     };
 
-    let store = match Store::from_cwd() {
+    let directory = std::env::current_dir().map_err(StoreError::Io);
+    let store = match directory.and_then(|directory| through::store_for(&directory, socket)) {
         Ok(s) => s,
         Err(e) => {
             let _ = writeln!(stderr, "error: {e}");
@@ -61,10 +73,10 @@ fn run_board(args: &[String], stdout: &mut impl Write, stderr: &mut impl Write) 
         }
     };
 
-    // The board write methods are async (they make a remoc rtc round-trip to
-    // `horizon-logd`). The CLI is a plain synchronous process, so this is the
-    // one place that owns a tokio runtime — `block_on` here is safe because no
-    // outer runtime exists. Reads (`list`/`show`) stay synchronous file folds.
+    // The board write methods are async. The CLI is a plain synchronous
+    // process, so this is the one place that owns a tokio runtime —
+    // `block_on` here is safe because no outer runtime exists. Reads
+    // (`list`/`show`) stay synchronous file folds.
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -281,23 +293,43 @@ async fn dispatch(
                         .map_err(|_| format!("--since must be a number, got: {s}"))
                 })
                 .transpose()?;
-            let mut stream = store
-                .subscribe(since_seq)
-                .await
-                .map_err(|e| e.to_string())?;
-            // Read NDJSON lines and pipe them to stdout verbatim. Each
-            // line is one {"log":"board","seq":N} — the cursor reply
-            // first, then one poke per appended event. Runs until logd
-            // closes the connection (drain/shutdown) or the pipe breaks.
-            while let Some(line) = stream.next_line().await.map_err(|e| e.to_string())? {
-                if writeln!(stdout, "{line}").is_err() {
-                    break; // broken pipe (e.g. jq exited)
-                }
-                let _ = stdout.flush();
-            }
-            Ok(())
+            watch(store, since_seq, stdout)
         }
         other => Err(format!("unknown board command: {other}\n\n{BOARD_USAGE}")),
+    }
+}
+
+/// How often `watch` looks at the file.
+const WATCHED_EVERY: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// Writes a line `{"log":"board","seq":N}` for the event log as it stands,
+/// then one for each line appended to it (those after `since` first, when
+/// it is given), until the output is gone.
+fn watch(store: &Store, since: Option<u64>, stdout: &mut impl Write) -> Result<(), String> {
+    let seq = || -> Result<u64, String> {
+        let report = store.events().map_err(|e| e.to_string())?;
+        Ok(report.line_count)
+    };
+    let poke = |stdout: &mut dyn Write, seq: u64| {
+        let line = serde_json::json!({"log": "board", "seq": seq});
+        writeln!(stdout, "{line}")
+            .and_then(|()| stdout.flush())
+            .is_ok()
+    };
+    let mut seen = seq()?;
+    if !poke(stdout, seen) {
+        return Ok(());
+    }
+    let mut told = since.unwrap_or(seen).min(seen);
+    loop {
+        for next in told + 1..=seen {
+            if !poke(stdout, next) {
+                return Ok(()); // broken pipe (e.g. jq exited)
+            }
+        }
+        told = seen;
+        std::thread::sleep(WATCHED_EVERY);
+        seen = seq()?;
     }
 }
 

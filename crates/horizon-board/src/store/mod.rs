@@ -2,9 +2,9 @@
 //!
 //! A `Store` is a handle — cheap to clone, so background tasks each take
 //! their own — over one [`source::Source`]. Reads fold whatever the source
-//! returns through [`query`], writes go back to the source. The log-backed
-//! source (file reads, `horizon-logd` writes), the file its one writer
-//! appends to itself (`crate::write`) and the in-memory one therefore
+//! returns through [`query`], writes go back to the source. The file its
+//! one writer appends to itself (`crate::write`), the file written through
+//! that writer from another process, and the in-memory one therefore
 //! answer the same questions with the same code.
 
 mod memory;
@@ -13,9 +13,6 @@ mod source;
 mod types;
 
 mod file;
-#[cfg(not(target_family = "wasm"))]
-mod logd;
-#[cfg(not(target_family = "wasm"))]
 mod open;
 
 #[cfg(test)]
@@ -23,15 +20,15 @@ mod tests;
 
 use crate::event::ReadReport;
 use crate::model::Item;
-use crate::wire::{IngestReply, IngestRequest};
+use crate::write::{Reply, Request};
 use source::Source;
 
 pub use memory::sample_envelopes;
 pub use types::{ListResult, Position, StoreError};
 
 pub use file::read as read_events;
-#[cfg(not(target_family = "wasm"))]
-pub use logd::SubscribeStream;
+pub use open::locate;
+pub use source::Writer;
 
 /// The board store. Every read folds the source's current envelopes; every
 /// write is one operation the source performs (or refuses).
@@ -95,7 +92,7 @@ impl Store {
         position: Position,
     ) -> Result<Item, StoreError> {
         let reply = self
-            .ingest(IngestRequest::Add {
+            .ingest(Request::Add {
                 title: title.to_string(),
                 body: body.to_string(),
                 parent,
@@ -103,7 +100,7 @@ impl Store {
             })
             .await?;
         match reply {
-            IngestReply::Item(item) => Ok(item),
+            Reply::Item(item) => Ok(item),
             _ => Err(Self::type_mismatch()),
         }
     }
@@ -111,14 +108,14 @@ impl Store {
     /// Appends a comment to item `id`.
     pub async fn comment(&self, id: u64, author: &str, text: &str) -> Result<(), StoreError> {
         let reply = self
-            .ingest(IngestRequest::Comment {
+            .ingest(Request::Comment {
                 id,
                 author: author.to_string(),
                 text: text.to_string(),
             })
             .await?;
         match reply {
-            IngestReply::Done => Ok(()),
+            Reply::Done => Ok(()),
             _ => Err(Self::type_mismatch()),
         }
     }
@@ -126,24 +123,22 @@ impl Store {
     /// Sets project-defined progress text independently of closure.
     pub async fn set_status(&self, id: u64, status: &str) -> Result<(), StoreError> {
         let reply = self
-            .ingest(IngestRequest::SetStatus {
+            .ingest(Request::SetStatus {
                 id,
                 status: status.to_string(),
             })
             .await?;
         match reply {
-            IngestReply::Done => Ok(()),
+            Reply::Done => Ok(()),
             _ => Err(Self::type_mismatch()),
         }
     }
 
     /// Re-ranks item `id` to a new position in the queue.
     pub async fn move_item(&self, id: u64, position: Position) -> Result<String, StoreError> {
-        let reply = self
-            .ingest(IngestRequest::MoveItem { id, position })
-            .await?;
+        let reply = self.ingest(Request::MoveItem { id, position }).await?;
         match reply {
-            IngestReply::Rank(rank) => Ok(rank),
+            Reply::Rank(rank) => Ok(rank),
             _ => Err(Self::type_mismatch()),
         }
     }
@@ -157,9 +152,9 @@ impl Store {
         title: Option<String>,
         body: Option<String>,
     ) -> Result<(), StoreError> {
-        let reply = self.ingest(IngestRequest::Edit { id, title, body }).await?;
+        let reply = self.ingest(Request::Edit { id, title, body }).await?;
         match reply {
-            IngestReply::Done => Ok(()),
+            Reply::Done => Ok(()),
             _ => Err(Self::type_mismatch()),
         }
     }
@@ -170,7 +165,7 @@ impl Store {
         parent: Option<u64>,
         position: Position,
     ) -> Result<(), StoreError> {
-        self.done(IngestRequest::SetParent {
+        self.done(Request::SetParent {
             id,
             parent,
             position,
@@ -186,7 +181,7 @@ impl Store {
         is_closed: bool,
         status: Option<&str>,
     ) -> Result<(), StoreError> {
-        self.done(IngestRequest::SetClosed {
+        self.done(Request::SetClosed {
             id,
             is_closed,
             status: status.map(str::to_owned),
@@ -195,12 +190,11 @@ impl Store {
     }
 
     pub async fn set_dependencies(&self, id: u64, depends_on: Vec<u64>) -> Result<(), StoreError> {
-        self.done(IngestRequest::SetDependencies { id, depends_on })
-            .await
+        self.done(Request::SetDependencies { id, depends_on }).await
     }
 
     pub async fn post_message(&self, id: u64, message: crate::Comment) -> Result<(), StoreError> {
-        self.done(IngestRequest::PostMessage { id, message }).await
+        self.done(Request::PostMessage { id, message }).await
     }
 
     pub async fn mark_read(
@@ -209,7 +203,7 @@ impl Store {
         reader: &str,
         message_id: &str,
     ) -> Result<(), StoreError> {
-        self.done(IngestRequest::MarkRead {
+        self.done(Request::MarkRead {
             id,
             reader: reader.into(),
             message_id: message_id.into(),
@@ -227,28 +221,28 @@ impl Store {
 
     async fn bind(&self, id: u64, session_id: &str, review: bool) -> Result<Item, StoreError> {
         match self
-            .ingest(IngestRequest::BindSession {
+            .ingest(Request::BindSession {
                 id,
                 session_id: session_id.into(),
                 review,
             })
             .await?
         {
-            IngestReply::Item(item) => Ok(item),
+            Reply::Item(item) => Ok(item),
             _ => Err(Self::type_mismatch()),
         }
     }
 
     // -- internals ------------------------------------------------------
 
-    async fn done(&self, request: IngestRequest) -> Result<(), StoreError> {
+    async fn done(&self, request: Request) -> Result<(), StoreError> {
         match self.ingest(request).await? {
-            IngestReply::Done => Ok(()),
+            Reply::Done => Ok(()),
             _ => Err(Self::type_mismatch()),
         }
     }
 
-    async fn ingest(&self, request: IngestRequest) -> Result<IngestReply, StoreError> {
+    async fn ingest(&self, request: Request) -> Result<Reply, StoreError> {
         self.source.ingest(request).await
     }
 

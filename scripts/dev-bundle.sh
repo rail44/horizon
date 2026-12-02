@@ -27,7 +27,7 @@ PROFILE="${PROFILE:-debug}"
 BIN_DIR="target/$PROFILE"
 APP="$BIN_DIR/Horizon.app"
 
-BINARIES=(horizon horizon-agent horizon-terminald horizon-logd)
+BINARIES=(horizon horizon-agent horizon-terminald)
 for binary in "${BINARIES[@]}"; do
   if [[ ! -x "$BIN_DIR/$binary" ]]; then
     echo "missing $BIN_DIR/$binary — run 'cargo build --workspace' and 'scripts/agent.sh build' first" >&2

@@ -19,10 +19,9 @@ horizon-project = { path = "../horizon-project" }
 # workspace dependency (`horizon-control`, `horizon-agent`, `horizon` all
 # use it), so this pulls in nothing new to the dependency graph.
 serde_json = "1.0"
-# The board subcommands make async rtc calls to `horizon-logd` (via
-# `horizon-board::Store`'s async write methods). The CLI is a plain
+# `horizon-board::Store`'s write methods are async. The CLI is a plain
 # synchronous process, so `run_board` owns the one tokio runtime.
-tokio = { version = "1.52", features = ["rt", "net", "time"] }
+tokio = { version = "1.52", features = ["rt"] }
 # `horizon mcp board` serves the board's tools to an agent session as an MCP
 # server over stdio.
 rmcp = { version = "3.9.0", default-features = false, features = ["server", "transport-io"] }

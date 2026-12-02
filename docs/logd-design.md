@@ -1,5 +1,11 @@
 # logd — Log Infrastructure Daemon — Design
 
+Superseded 2026-12-02 (board #95): `horizon-logd` is gone. The board has
+one writer, the board extension's instance, which the command line and
+the MCP tools hand their writes to through the running Horizon
+(`docs/board-as-extension-design.md`). What follows is the design as it
+was.
+
 Status: decisions settled 2026-08-06 (owner consultation in the project
 session). **Stage A (ingest) and stage B (subscribe) implemented.**
 Evidence base: `docs/research/change-notification.md` and

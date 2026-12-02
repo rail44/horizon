@@ -10,6 +10,7 @@
 mod messages;
 mod prepare;
 mod relationships;
+mod request;
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -17,9 +18,9 @@ use std::path::Path;
 
 use crate::event::{BoardEvent, Envelope, SCHEMA, VERSION};
 use crate::store::{StoreError, read_events};
-use crate::wire::{IngestReply, IngestRequest};
 
 pub use prepare::{Prepared, prepare};
+pub use request::{Reply, Request};
 
 fn unix_ms() -> u64 {
     std::time::SystemTime::now()
@@ -47,10 +48,7 @@ fn envelope(event: BoardEvent) -> Envelope {
 /// Reads the board at `path` and appends what `request` makes of it, for
 /// the board's one writer: its answer, and the line appended, counted
 /// from one, if a line was.
-pub fn perform(
-    path: &Path,
-    request: IngestRequest,
-) -> Result<(IngestReply, Option<u64>), StoreError> {
+pub fn perform(path: &Path, request: Request) -> Result<(Reply, Option<u64>), StoreError> {
     perform_locked(path, |_| Ok(()), request)
 }
 
@@ -59,8 +57,8 @@ pub fn perform(
 pub fn perform_locked(
     path: &Path,
     lock: impl FnOnce(&File) -> std::io::Result<()>,
-    request: IngestRequest,
-) -> Result<(IngestReply, Option<u64>), StoreError> {
+    request: Request,
+) -> Result<(Reply, Option<u64>), StoreError> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }

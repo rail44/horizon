@@ -247,7 +247,7 @@ mod tests {
     #[tokio::test]
     async fn reading_an_empty_board_lists_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::at(dir.path().join("events.jsonl"));
+        let store = Store::own(dir.path().join("events.jsonl"));
         assert_eq!(
             call(&store, "agent", "board_read", &json!({})).await,
             Ok(json!([]))

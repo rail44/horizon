@@ -7,8 +7,7 @@
 //! runtime).
 //!
 //! Both sides also accept an explicit override: `horizon-terminald
-//! --socket <path>` / `horizon-logd --socket <path>` always wins on the bind
-//! side (see those binaries' `main`), and the `$HORIZON_*_SOCKET`
+//! --socket <path>` always wins on the bind side (see its `main`), and the `$HORIZON_*_SOCKET`
 //! environment variables -- resolved right here, so they are honored
 //! identically by the bind-side fallback (a daemon only reaches these
 //! functions when `--socket` was *not* given) and by every client-side call
@@ -39,25 +38,6 @@ pub fn default_terminald_socket_path() -> PathBuf {
         uid,
         "terminald.sock",
         "horizon-terminald",
-    )
-}
-
-/// [`default_terminald_socket_path`]'s `horizon-logd` sibling
-/// (`docs/logd-design.md`): the log daemon binds its own socket next to
-/// terminald's, so a drain aimed at one never reaches the other. Same resolution rules -- `$HORIZON_LOGD_SOCKET`, else
-/// `$XDG_RUNTIME_DIR/horizon/logd.sock`, else
-/// `/tmp/horizon-logd-$UID.sock`.
-pub fn default_logd_socket_path() -> PathBuf {
-    let override_path = std::env::var("HORIZON_LOGD_SOCKET").ok();
-    let xdg_runtime_dir = std::env::var("XDG_RUNTIME_DIR").ok();
-    // SAFETY: `getuid()` is a plain syscall wrapper with no preconditions.
-    let uid = unsafe { libc::getuid() };
-    daemon_socket_path_from(
-        override_path,
-        xdg_runtime_dir,
-        uid,
-        "logd.sock",
-        "horizon-logd",
     )
 }
 
@@ -133,23 +113,6 @@ mod tests {
         assert_eq!(
             terminald(Some(""), Some("/run/user/1000")),
             PathBuf::from("/run/user/1000/horizon/terminald.sock")
-        );
-    }
-
-    #[test]
-    fn the_logd_default_is_a_sibling_of_terminalds() {
-        let logd = daemon_socket_path_from(
-            None,
-            Some("/run/user/1000".to_string()),
-            1000,
-            "logd.sock",
-            "horizon-logd",
-        );
-        assert_eq!(logd, PathBuf::from("/run/user/1000/horizon/logd.sock"));
-        assert_ne!(logd, terminald(None, Some("/run/user/1000")));
-        assert_eq!(
-            daemon_socket_path_from(None, None, 1000, "logd.sock", "horizon-logd"),
-            PathBuf::from("/tmp/horizon-logd-1000.sock")
         );
     }
 }

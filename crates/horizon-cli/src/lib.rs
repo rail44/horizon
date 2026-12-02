@@ -58,11 +58,12 @@ pub fn run(
     stdin_is_tty: bool,
     ask: &mut impl FnMut(&str) -> bool,
 ) -> u8 {
-    // The `board` family bypasses the control plane entirely — it calls
-    // `horizon-board` directly against the local events.jsonl. Intercepted
-    // before `cli::parse` because board's own flags (--body, --after, …)
-    // would be rejected by the global flag parser.
-    if let Some(code) = board::try_run(args, stdout, stderr) {
+    // The `board` family reads the local events.jsonl itself and hands its
+    // writes to the running Horizon's board (`board::through`).
+    // Intercepted before `cli::parse` because board's own flags (--body,
+    // --after, …) would be rejected by its guard.
+    let socket = cli::resolve_socket_path(None, env_socket.clone());
+    if let Some(code) = board::try_run(args, &socket, stdout, stderr) {
         return code;
     }
     // `mcp` serves over the process's own standard input and output.

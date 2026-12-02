@@ -1,7 +1,7 @@
 //! Message identity and monotonic read positions within an item's conversation.
 
 use crate::StoreError;
-use crate::wire::IngestReply;
+use crate::write::Reply;
 use crate::{BoardEvent, Comment, Envelope, Item, read_position_advances};
 
 use super::invalid;
@@ -21,7 +21,7 @@ pub(super) fn post(item: &Item, message: Comment) -> Result<Prepared, StoreError
         if existing != &message {
             return Err(invalid("Message identity already has different content"));
         }
-        return Ok(Prepared::unchanged(IngestReply::Done));
+        return Ok(Prepared::unchanged(Reply::Done));
     }
     Ok(Prepared::event(BoardEvent::MessageAdded {
         id: item.id,
@@ -53,7 +53,7 @@ pub(super) fn mark_read(
         }
     }
     if !read_position_advances(item, current, &message_id) {
-        return Ok(Prepared::unchanged(IngestReply::Done));
+        return Ok(Prepared::unchanged(Reply::Done));
     }
     Ok(Prepared::event(BoardEvent::ReadAdvanced {
         id: item.id,

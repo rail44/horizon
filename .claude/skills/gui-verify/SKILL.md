@@ -54,9 +54,8 @@ raw RGBA), convert it to PNG, and read the PNG.
 
 ## Over real daemons
 
-`tests/terminald.rs`, `tests/agentd.rs` and `tests/board_logd.rs` start
-`horizon-terminald`, `horizon-agentd` and `horizon-logd` on sockets and a
-data home of the test's own, never the ones in daily use. The agent's
+`tests/terminald.rs` and `tests/agentd.rs` start `horizon-terminald` and
+`horizon-agentd` on sockets and a data home of the test's own, never the ones in daily use. The agent's
 provider is `scripts/mock-openai-provider.py`. Build the daemons first
 (`cargo build --workspace`). A test that fails may leave its daemon
 running: find it by its socket under `/tmp/hzb*` and stop that process

@@ -19,6 +19,8 @@ horizon-ui = { path = "../../crates/horizon-ui" }
 [target.'cfg(target_family = "wasm")'.dependencies]
 horizon-components = { path = "../../crates/horizon-components" }
 horizon-project = { path = "../../crates/horizon-project" }
+# What another process hands the board's one writer, as JSON.
+serde_json = "1.0"
 keyboard-types = "0.8"
 wit-bindgen = { version = "0.63", features = ["async", "async-spawn", "inter-task-wakeup"] }
 

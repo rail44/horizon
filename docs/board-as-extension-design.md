@@ -1,9 +1,6 @@
 # The board as an extension
 
-Status: decided 2026-12-02 (board #95); stages 1 to 4 built. Stage 5
--- the command line and the MCP tools writing through Horizon, and logd
-gone -- is still to be: until then they write through logd, beside the
-extension's instance.
+Status: decided 2026-12-02 (board #95); built.
 
 The board's two views -- the task list and a task's thread -- leave the
 shell for an extension of their own, `board` (`plugins/board`), written
@@ -26,11 +23,12 @@ appended before the next is read.
 **A writer elsewhere asks the instance.** The command line's board verbs
 that write (`horizon board add`, `comment`, `edit`, `set-status`,
 `close`, `reopen`, `dependencies`, `parent`, `move`) and the `update`
-tool of `horizon mcp board` send the running Horizon the extension's
-command of that name over the control socket (`plugin-command` with
-the extension named),
-with what they were given. With no Horizon running, the write is refused
-and says so. An agent's session is started by Horizon, and its MCP
+tool of `horizon mcp board` hand each write to the running Horizon over
+the control socket (`horizon_board::Store::through`): the extension's
+command `write`, given the project's main root and the write
+(`horizon_board::write::Request`) as JSON, which writes it as the
+instance's own and answers the `Reply` as JSON. With no Horizon running,
+the write is refused and says so. An agent's session is started by Horizon, and its MCP
 servers have Horizon's socket (`HORIZON_SOCKET`, `src/agent_program.rs`).
 
 **A reader reads the file.** The command line's `list` and `show`, and the
@@ -52,8 +50,8 @@ A command of an extension's own answers whoever ran it: it returns
 `Result<String, String>`, or nothing, which is an empty answer), and the
 control plane answers the command line once it has, as it answers a new
 agent session once the agent has named it (`Shell::control_answering`).
-The board's `add` answers the new task's number, `comment` nothing; the
-command line prints what it is answered. The palette shows an error it
+The board's `write` answers what the write gave (a new task, a rank, or
+nothing); the command line prints it as it printed the store's answer. The palette shows an error it
 is answered, as now.
 
 ## Which board a view shows

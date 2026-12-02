@@ -182,7 +182,7 @@ fn agent_command(name: &str, arguments: &[String]) -> Request {
 }
 
 /// `text` as a WAVE string.
-fn wave(text: &str) -> String {
+pub(crate) fn wave(text: &str) -> String {
     let mut written = String::with_capacity(text.len() + 2);
     written.push('"');
     for character in text.chars() {

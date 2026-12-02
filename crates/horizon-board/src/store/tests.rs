@@ -78,7 +78,7 @@ fn file_store(envelopes: &[Envelope]) -> (Store, PathBuf) {
         text.push('\n');
     }
     std::fs::write(&path, text).unwrap();
-    (Store::at(path.clone()), path)
+    (Store::own(path.clone()), path)
 }
 
 fn assert_lists_match(memory: &ListResult, file: &ListResult) {
@@ -130,7 +130,7 @@ fn in_memory_and_file_sources_answer_the_same_queries_alike() {
 }
 
 #[test]
-fn writes_on_an_in_memory_store_are_refused_without_reaching_a_daemon() {
+fn writes_on_an_in_memory_store_are_refused() {
     let store = Store::in_memory(envelopes());
     let before = store.list(None, true).unwrap().items;
 
@@ -156,10 +156,6 @@ fn writes_on_an_in_memory_store_are_refused_without_reaching_a_daemon() {
                 "expected a read-only refusal, got {result:?}"
             );
         }
-        std::assert_matches!(
-            store.subscribe(None).await.err(),
-            Some(StoreError::ReadOnly)
-        );
     });
 
     assert_eq!(store.list(None, true).unwrap().items, before);

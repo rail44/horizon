@@ -23,21 +23,12 @@ const SAMPLE_STEP_MS: u64 = 60_000;
 impl Store {
     /// Opens a read-only store over envelopes held in memory. Reads answer
     /// from them; every write fails with [`StoreError::ReadOnly`] without
-    /// reaching `horizon-logd`.
+    /// reaching its writer.
     ///
     /// [`StoreError::ReadOnly`]: crate::StoreError::ReadOnly
     pub fn in_memory(envelopes: Vec<Envelope>) -> Self {
         Self {
             source: Source::Memory(Arc::new(envelopes)),
-        }
-    }
-
-    /// The store at `path`, which this process is the one writer of: it
-    /// reads the file and appends to it itself, with no lock and no
-    /// daemon (`crate::write::perform`).
-    pub fn own(path: std::path::PathBuf) -> Self {
-        Self {
-            source: Source::Own(Arc::new(path)),
         }
     }
 }

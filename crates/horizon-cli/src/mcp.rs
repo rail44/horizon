@@ -37,7 +37,9 @@ pub fn try_run(args: &[String], stderr: &mut impl Write) -> Option<u8> {
     // server that offers no tools, so a session there still starts.
     match server {
         "board" => {
-            let store = Store::from_dir(&dir).ok();
+            let socket =
+                crate::cli::resolve_socket_path(None, std::env::var("HORIZON_SOCKET").ok());
+            let store = crate::board::through::store_for(&dir, &socket).ok();
             let author = std::env::var("HORIZON_SESSION_ID")
                 .map(|id| format!("session:{id}"))
                 .unwrap_or_else(|_| "agent".to_string());
@@ -220,7 +222,7 @@ mod tests {
     async fn an_agent_sees_the_boards_tools_and_reads_the_board() {
         let dir = tempfile::tempdir().unwrap();
         let server = BoardServer {
-            store: Some(Store::at(dir.path().join("events.jsonl"))),
+            store: Some(Store::own(dir.path().join("events.jsonl"))),
             author: "agent".into(),
         };
         let (client_side, server_side) = tokio::io::duplex(1 << 16);

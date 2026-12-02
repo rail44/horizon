@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use crate::StoreError;
-use crate::wire::{IngestReply, IngestRequest};
+use crate::write::{Reply, Request};
 use crate::{BoardEvent, Comment, Item, ReadReport, fold};
 
 use super::relationships::{compute_rank, set_parent, validate_dependencies};
@@ -13,25 +13,25 @@ use super::{invalid, messages, unix_ms};
 /// answer.
 pub struct Prepared {
     pub event: Option<BoardEvent>,
-    pub reply: IngestReply,
+    pub reply: Reply,
 }
 
 impl Prepared {
     pub(super) fn event(event: BoardEvent) -> Self {
         Self {
             event: Some(event),
-            reply: IngestReply::Done,
+            reply: Reply::Done,
         }
     }
 
-    fn store(item: Item, reply: IngestReply) -> Self {
+    fn store(item: Item, reply: Reply) -> Self {
         Self {
             event: Some(BoardEvent::ItemStored { id: item.id, item }),
             reply,
         }
     }
 
-    pub(super) fn unchanged(reply: IngestReply) -> Self {
+    pub(super) fn unchanged(reply: Reply) -> Self {
         Self { event: None, reply }
     }
 }
@@ -42,10 +42,10 @@ fn take_item(items: &mut HashMap<u64, Item>, id: u64) -> Result<Item, StoreError
 }
 
 /// What `request` makes of the board `report` was read from.
-pub fn prepare(report: &ReadReport, request: IngestRequest) -> Result<Prepared, StoreError> {
+pub fn prepare(report: &ReadReport, request: Request) -> Result<Prepared, StoreError> {
     let mut items = fold(&report.envelopes);
     match request {
-        IngestRequest::Add {
+        Request::Add {
             title,
             body,
             parent,
@@ -69,9 +69,9 @@ pub fn prepare(report: &ReadReport, request: IngestRequest) -> Result<Prepared, 
                 rank: compute_rank(&items, parent, &position)?,
                 ..Item::default()
             };
-            Ok(Prepared::store(item.clone(), IngestReply::Item(item)))
+            Ok(Prepared::store(item.clone(), Reply::Item(item)))
         }
-        IngestRequest::Comment { id, author, text } => {
+        Request::Comment { id, author, text } => {
             take_item(&mut items, id)?;
             Ok(Prepared::event(BoardEvent::MessageAdded {
                 id,
@@ -84,10 +84,10 @@ pub fn prepare(report: &ReadReport, request: IngestRequest) -> Result<Prepared, 
                 },
             }))
         }
-        IngestRequest::PostMessage { id, message } => {
+        Request::PostMessage { id, message } => {
             messages::post(&take_item(&mut items, id)?, message)
         }
-        IngestRequest::MarkRead {
+        Request::MarkRead {
             id,
             reader,
             message_id,
@@ -97,21 +97,21 @@ pub fn prepare(report: &ReadReport, request: IngestRequest) -> Result<Prepared, 
             reader,
             message_id,
         ),
-        IngestRequest::SetParent {
+        Request::SetParent {
             id,
             parent,
             position,
         } => {
             let mut item = take_item(&mut items, id)?;
             set_parent(&items, &mut item, parent, &position)?;
-            Ok(Prepared::store(item, IngestReply::Done))
+            Ok(Prepared::store(item, Reply::Done))
         }
-        IngestRequest::SetStatus { id, status } => {
+        Request::SetStatus { id, status } => {
             let mut item = take_item(&mut items, id)?;
             item.status = status;
-            Ok(Prepared::store(item, IngestReply::Done))
+            Ok(Prepared::store(item, Reply::Done))
         }
-        IngestRequest::SetClosed {
+        Request::SetClosed {
             id,
             is_closed,
             status,
@@ -121,21 +121,21 @@ pub fn prepare(report: &ReadReport, request: IngestRequest) -> Result<Prepared, 
             if let Some(status) = status {
                 item.status = status;
             }
-            Ok(Prepared::store(item, IngestReply::Done))
+            Ok(Prepared::store(item, Reply::Done))
         }
-        IngestRequest::SetDependencies { id, depends_on } => {
+        Request::SetDependencies { id, depends_on } => {
             let mut item = take_item(&mut items, id)?;
             validate_dependencies(&items, id, &depends_on)?;
             item.depends_on = depends_on;
-            Ok(Prepared::store(item, IngestReply::Done))
+            Ok(Prepared::store(item, Reply::Done))
         }
-        IngestRequest::MoveItem { id, position } => {
+        Request::MoveItem { id, position } => {
             let mut item = take_item(&mut items, id)?;
             item.rank = compute_rank(&items, item.parent, &position)?;
-            let reply = IngestReply::Rank(item.rank.clone());
+            let reply = Reply::Rank(item.rank.clone());
             Ok(Prepared::store(item, reply))
         }
-        IngestRequest::Edit { id, title, body } => {
+        Request::Edit { id, title, body } => {
             let mut item = take_item(&mut items, id)?;
             if let Some(title) = title {
                 item.title = title;
@@ -143,9 +143,9 @@ pub fn prepare(report: &ReadReport, request: IngestRequest) -> Result<Prepared, 
             if let Some(body) = body {
                 item.body = body;
             }
-            Ok(Prepared::store(item, IngestReply::Done))
+            Ok(Prepared::store(item, Reply::Done))
         }
-        IngestRequest::BindSession {
+        Request::BindSession {
             id,
             session_id,
             review,
@@ -163,8 +163,8 @@ fn bind_session(mut item: Item, session_id: String, review: bool) -> Result<Prep
         &mut item.session_id
     };
     if slot.as_deref() == Some(session_id.as_str()) || (!review && slot.is_some()) {
-        return Ok(Prepared::unchanged(IngestReply::Item(item)));
+        return Ok(Prepared::unchanged(Reply::Item(item)));
     }
     *slot = Some(session_id);
-    Ok(Prepared::store(item.clone(), IngestReply::Item(item)))
+    Ok(Prepared::store(item.clone(), Reply::Item(item)))
 }

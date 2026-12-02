@@ -120,16 +120,13 @@ target installed (see Build setup).
 
 `check-wire-schema.sh` is the wire skew checker (`docs/remoc-adoption-design.md`
 §4). There is one committed wire-schema artifact per wire —
-`crates/horizon-terminal-core/schema/terminal-wire.json` and
-`crates/horizon-board/schema/log-wire.json`, each with its own version,
-so a bump of one never drains the other's daemon — and the
-checker diffs each against the merge-base's copy, failing on
-any non-additive change that doesn't bump that wire's version
-(`TERMINAL_PROTOCOL_VERSION` / `LOG_PROTOCOL_VERSION`) with it. If you
-changed a wire type, regenerate the artifacts first:
-`HORIZON_BLESS_WIRE_SCHEMA=1 cargo nextest run -p horizon-terminal-core
--p horizon-board wire_schema` (a stale artifact is itself a red nextest
-test).
+`crates/horizon-terminal-core/schema/terminal-wire.json` — and the
+checker diffs it against the merge-base's copy, failing on any
+non-additive change that doesn't bump the wire's version
+(`TERMINAL_PROTOCOL_VERSION`) with it. If you changed a wire type,
+regenerate the artifact first: `HORIZON_BLESS_WIRE_SCHEMA=1 cargo nextest
+run -p horizon-terminal-core wire_schema` (a stale artifact is itself a
+red nextest test).
 
 `--workspace` is load-bearing: bare `cargo clippy`/`cargo nextest run`
 from the repo root silently skip the member crates (`horizon-terminald`
@@ -160,7 +157,7 @@ changed ones. Some links are outside the dependency graph,
 so a filter by crate does not see them: the extensions (`plugins/*`) are
 tested by the root package's tests that load them (`tests/extension.rs`,
 `tests/wiki.rs`, ...), and the processes (`horizon-agent`,
-`horizon-terminald`, `horizon-logd`) by the root package's tests that
+`horizon-terminald`) by the root package's tests that
 spawn them (`tests/terminald.rs`, and `tests/extension.rs`'s agent
 extension over the real `horizon-agent`).
 A change to `Cargo.lock`, `.cargo/` or `.config/nextest.toml` reaches

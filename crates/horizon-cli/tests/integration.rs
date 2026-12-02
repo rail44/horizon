@@ -711,3 +711,79 @@ fn send_with_empty_text_arg_is_a_usage_error() {
     assert_eq!(code, 2);
     assert!(stderr.contains("non-empty text"), "stderr: {stderr}");
 }
+
+/// A write to the board is handed to the running Horizon's board, the
+/// board's one writer, as its command `write` with the project and the
+/// write as JSON; what it answers is what is said.
+#[test]
+fn a_board_write_is_handed_to_the_running_horizons_board() {
+    let socket_path = temp_socket_path("board-write");
+    // (A data home of the test's own: the board's file is read there.)
+    let data = std::env::temp_dir().join(format!("hz-cli-board-{}", std::process::id()));
+    // SAFETY: nextest runs each test in a process of its own.
+    unsafe { std::env::set_var("HORIZON_DATA_HOME", &data) };
+    let listener = UnixListener::bind(&socket_path).expect("bind stub socket");
+    let received: std::sync::Arc<std::sync::Mutex<Option<serde_json::Value>>> =
+        std::sync::Arc::default();
+    let seen = received.clone();
+    thread::spawn(move || {
+        let (stream, _addr) = listener.accept().unwrap();
+        let mut writer = stream.try_clone().unwrap();
+        let mut reader = BufReader::new(stream);
+        let hello = wire::read_envelope(&mut reader).unwrap().unwrap();
+        wire::write_envelope(&mut writer, &Envelope::new(hello.id, our_hello_ack())).unwrap();
+        let request = wire::read_envelope(&mut reader).unwrap().unwrap();
+        if let EnvelopeBody::Invoke(invoke) = request.body {
+            assert_eq!(invoke.command, "plugin-command");
+            *seen.lock().unwrap() = Some(invoke.args);
+        }
+        let item = horizon_board::Item {
+            id: 9,
+            title: "a task".to_string(),
+            ..horizon_board::Item::default()
+        };
+        let reply = horizon_board::write::Reply::Item(item);
+        let text = serde_json::to_string(&reply).unwrap();
+        wire::write_envelope(
+            &mut writer,
+            &Envelope::new(request.id, EnvelopeBody::Answered { text }),
+        )
+        .unwrap();
+    });
+
+    let (code, stdout, stderr) = run_ctl(&["board", "add", "a task"], &socket_path, false);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(
+        stdout.contains("#9") && stdout.contains("a task"),
+        "{stdout}"
+    );
+
+    let args = received.lock().unwrap().clone().expect("the write");
+    assert_eq!(args["extension"], "board");
+    assert_eq!(args["name"], "write");
+    let arguments = args["arguments"].as_array().unwrap();
+    let project = horizon_project::project_root(&std::env::current_dir().unwrap()).unwrap();
+    assert_eq!(arguments[0], format!("{:?}", project.display().to_string()));
+    let written: String = serde_json::from_str(&format!(
+        "\"{}\"",
+        arguments[1].as_str().unwrap().trim_matches('"')
+    ))
+    .unwrap();
+    let request: horizon_board::write::Request = serde_json::from_str(&written).unwrap();
+    std::assert_matches!(request, horizon_board::write::Request::Add { title, .. } if title == "a task");
+
+    let _ = std::fs::remove_file(&socket_path);
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+/// With no Horizon running, a write to the board is refused, and says so.
+#[test]
+fn a_board_write_with_no_horizon_running_says_so() {
+    let socket_path = temp_socket_path("board-none");
+    let data = std::env::temp_dir().join(format!("hz-cli-board-none-{}", std::process::id()));
+    // SAFETY: nextest runs each test in a process of its own.
+    unsafe { std::env::set_var("HORIZON_DATA_HOME", &data) };
+    let (code, _, stderr) = run_ctl(&["board", "add", "a task"], &socket_path, false);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("the running Horizon"), "{stderr}");
+}

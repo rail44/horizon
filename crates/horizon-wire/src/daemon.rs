@@ -169,11 +169,8 @@ where
     .await
 }
 
-/// [`serve_connection`]'s generic-halves variant, for callers that need to
-/// inspect the first bytes of the connection before handing it to remoc
-/// (`horizon-logd`'s first-byte sniff that routes a `{` to the raw NDJSON
-/// subscribe path and anything else here).
-pub async fn serve_connection_halves<Target, Server, R, W>(
+/// [`serve_connection`] over the connection's two halves.
+async fn serve_connection_halves<Target, Server, R, W>(
     read_half: R,
     write_half: W,
     daemon_name: &str,

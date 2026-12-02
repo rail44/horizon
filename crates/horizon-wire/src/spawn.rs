@@ -36,9 +36,6 @@ const RETRY_DELAY: Duration = Duration::from_millis(50);
 /// [`resolve_daemon_binary`].
 const TERMINALD_BINARY_NAME: &str = "horizon-terminald";
 
-/// [`TERMINALD_BINARY_NAME`]'s log-daemon sibling (`docs/logd-design.md`).
-const LOGD_BINARY_NAME: &str = "horizon-logd";
-
 /// Connects immediately when `horizon-terminald` is already listening;
 /// otherwise starts it once and keeps retrying with capped backoff until its
 /// socket is ready. The caller's runtime client owns the handshake and all
@@ -53,18 +50,6 @@ pub async fn connect_or_spawn_terminald_retrying(
     control_socket: &Path,
 ) -> Result<UnixStream, String> {
     connect_or_spawn_daemon(socket_path, control_socket, TERMINALD_BINARY_NAME).await
-}
-
-/// [`connect_or_spawn_terminald_retrying`]'s `horizon-logd` twin
-/// (`docs/logd-design.md`). logd has no children that need the control-plane
-/// socket, so -- unlike the other two daemons -- no `control_socket` argument
-/// is needed: the `HORIZON_SOCKET` env injection `daemon_command` does is
-/// moot here (logd ignores it).
-pub async fn connect_or_spawn_logd_retrying(socket_path: &Path) -> Result<UnixStream, String> {
-    // Passing the socket path itself as the "control socket" is harmless:
-    // `daemon_command` sets `HORIZON_SOCKET` to it, and logd never reads that
-    // variable.
-    connect_or_spawn_daemon(socket_path, socket_path, LOGD_BINARY_NAME).await
 }
 
 async fn connect_or_spawn_daemon(
@@ -208,7 +193,7 @@ pub async fn connect_hub_client<T: RemoteSend>(
 ///
 /// The env-var override is `HORIZON_<NAME>_BINARY` where `<NAME>` is
 /// `binary_name` with its `horizon-` prefix stripped, `-` → `_`, and
-/// uppercased — e.g. `horizon-logd` → `HORIZON_LOGD_BINARY`,
+/// uppercased — e.g. `horizon-terminald` → `HORIZON_TERMINALD_BINARY`,
 /// `horizon-agent` → `HORIZON_AGENT_BINARY`. Stripping the prefix avoids
 /// a doubled `HORIZON_HORIZON_*` key. This lets a test pin the exact
 /// binary (via `CARGO_BIN_EXE`, which cargo guarantees for the test's own

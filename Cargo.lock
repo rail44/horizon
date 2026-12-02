@@ -2265,14 +2265,10 @@ version = "0.1.0"
 dependencies = [
  "ephyra",
  "horizon-project",
- "horizon-wire",
- "libc",
- "remoc",
  "schemars 1.2.3",
  "serde",
  "serde_json",
  "tempfile",
- "thiserror 2.0.21",
  "tokio",
 ]
 
@@ -2285,6 +2281,7 @@ dependencies = [
  "horizon-project",
  "horizon-ui",
  "keyboard-types",
+ "serde_json",
  "wit-bindgen 0.63.0",
 ]
 
@@ -2381,20 +2378,6 @@ version = "0.1.0"
 dependencies = [
  "horizon-ui",
  "wit-bindgen 0.63.0",
-]
-
-[[package]]
-name = "horizon-logd"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "horizon-board",
- "horizon-daemon-testkit",
- "horizon-wire",
- "libc",
- "remoc",
- "serde_json",
- "tokio",
 ]
 
 [[package]]

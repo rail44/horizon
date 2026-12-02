@@ -42,6 +42,18 @@ mod board {
         crate::views::open_board().map(|()| String::new())
     }
 
+    /// Writes `request` (a `horizon_board::write::Request`, as JSON) to
+    /// the board of `project` (its main root), for another process: the
+    /// command line and the MCP tools hand their writes here, this instance
+    /// being the board's one writer. Answers the `Reply`, as JSON.
+    #[command(
+        title = "Write to a Board",
+        description = "Write what another process asks to a project's board."
+    )]
+    pub fn write(project: String, request: String) -> Result<String, String> {
+        crate::views::write(&project, &request)
+    }
+
     /// The tasks of a project's board.
     #[view(pane, title = "Board")]
     pub mod list {

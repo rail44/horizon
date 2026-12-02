@@ -208,6 +208,26 @@ impl Opened {
         answer
     }
 
+    /// Asks the shell as the command line does for what is answered once
+    /// an extension has answered, and waits for the answer.
+    fn answered(&self, command: &str, args: serde_json::Value) -> EnvelopeBody {
+        let (answer, answers) = std::sync::mpsc::channel();
+        let request = ControlRequest::Invoke(Invoke {
+            command: command.to_string(),
+            args,
+        });
+        (self.shell).control_answering(&request, move |body| _ = answer.send(body));
+        let body = std::cell::RefCell::new(None);
+        self.until(command, || {
+            let mut body = body.borrow_mut();
+            if body.is_none() {
+                *body = answers.try_recv().ok();
+            }
+            body.is_some()
+        });
+        body.into_inner().expect("an answer")
+    }
+
     fn model<R>(&self, read: impl FnOnce(&Workspace) -> R) -> R {
         self.shell.model.with_untracked(read)
     }
@@ -639,6 +659,51 @@ fn the_actions_are_beside_the_title_or_in_a_narrow_band_under_it() {
     assert!(title.2 > 300., "the title has the row: {title:?}");
     assert_eq!(opened.all("actions").len(), 1);
     assert_eq!(opened.texts("button"), ["Reply", "Close", "Session"]);
+}
+
+/// Another process's write is handed to the board's one writer, the
+/// extension's instance, which writes it and answers; the list shows it.
+#[test]
+fn a_write_from_another_process_is_written_by_the_boards_instance() {
+    let opened = list("through", vec![item(1, "first task", "m", None, "")]);
+    let root = horizon_project::project_root(&opened.project).unwrap();
+    let write = |request: &horizon_board::write::Request| {
+        let text = serde_json::to_string(request).unwrap();
+        let wave = |text: &str| format!("{text:?}");
+        opened.answered(
+            "plugin-command",
+            serde_json::json!({
+                "extension": "board", "name": "write",
+                "arguments": [wave(&root.to_string_lossy()), wave(&text)],
+            }),
+        )
+    };
+    let answer = write(&horizon_board::write::Request::Add {
+        title: "from elsewhere".to_string(),
+        body: String::new(),
+        parent: None,
+        position: Position::Bottom,
+    });
+    let EnvelopeBody::Answered { text } = answer else {
+        panic!("{answer:?}");
+    };
+    let reply: horizon_board::write::Reply = serde_json::from_str(&text).unwrap();
+    std::assert_matches!(reply, horizon_board::write::Reply::Item(item) if item.id == 2);
+    opened.until("the task written", || {
+        opened.titles() == ["first task", "from elsewhere"]
+    });
+    assert_eq!(opened.stored(), ["first task", "from elsewhere"]);
+
+    // One the board cannot make is refused, in its words.
+    let answer = write(&horizon_board::write::Request::Comment {
+        id: 99,
+        author: "owner".to_string(),
+        text: "to nothing".to_string(),
+    });
+    let EnvelopeBody::Error(refused) = answer else {
+        panic!("{answer:?}");
+    };
+    assert!(refused.message.contains("99"), "{refused:?}");
 }
 
 #[test]
