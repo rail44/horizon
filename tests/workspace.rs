@@ -835,6 +835,9 @@ fn a_workspace_with_no_tab_shows_the_views_a_tab_can_show_to_pick_from() {
     let every = names();
     assert!(every.iter().any(|name| name == "Terminal"), "{every:?}");
     assert!(every.iter().any(|name| name == "Board"), "{every:?}");
+    // As wide as the list is over the workspace.
+    let picker = horizon_ui::testing::find_one(&opened.app, opened.all("choices")[0], "picker");
+    assert_eq!(opened.bounds(picker).2, 560.);
 
     // `:` is still the commands', and what is typed into them is theirs.
     opened.character(":");
