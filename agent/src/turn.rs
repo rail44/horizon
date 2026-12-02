@@ -35,10 +35,12 @@ use crate::continuation::{self, Continuation, Decided};
 use crate::decision::Decisions;
 use crate::judge::Judge;
 use crate::provider::Model;
-use crate::record::{Entry, Folded, MessageEdit, Record, Section, fold};
+use crate::record::{Entry, Folded, MessageEdit, Record, Section, Task, fold};
 use crate::tools::place::{Place, Places};
 use crate::tools::worktree::{self, Entered};
 use crate::tools::{BuiltIn, HasPlace};
+use oi_kit_agent::subagent::{SubagentOperation, SubagentRunner};
+use oi_kit_agent::tool::ToolProvider;
 
 /// What a pass of the machine does, as the record keeps it.
 pub(crate) enum Effect {
@@ -123,6 +125,21 @@ impl MachineSession for Loaded {
     }
 }
 
+/// Session `id`'s place in `root`: one that writes nowhere for an
+/// `explore` task.
+fn placed(places: &Places, id: &str, root: &Path, project: &Path, task: Option<&Task>) -> Place {
+    let place = places.place(id, root, project);
+    match task {
+        Some(task) if task.role == EXPLORE => place.writing_nowhere(),
+        _ => place,
+    }
+}
+
+/// The role of a task that reads and writes nowhere.
+pub(crate) const EXPLORE: &str = "explore";
+/// The role of a task with the tools of the session that started it.
+pub(crate) const GENERAL: &str = "general";
+
 /// The record a turn loads its session from and writes its effects to.
 pub(crate) struct Store {
     pub(crate) id: String,
@@ -135,6 +152,8 @@ pub(crate) struct Store {
     place: Mutex<Arc<Place>>,
     /// The tools the session's client handed it, when it did.
     pub(crate) client_tools: Option<Arc<ClientTools>>,
+    /// What started the session, when another session did with `task`.
+    pub(crate) task: Option<Task>,
 }
 
 impl Store {
@@ -146,7 +165,8 @@ impl Store {
         started_in: &Path,
         client_tools: Option<Arc<ClientTools>>,
     ) -> Self {
-        let place = Arc::new(places.place(id, started_in, started_in));
+        let task = record.header().ok().and_then(|header| header.task);
+        let place = Arc::new(placed(&places, id, started_in, started_in, task.as_ref()));
         Self {
             id: id.to_string(),
             record,
@@ -154,6 +174,7 @@ impl Store {
             places,
             place: Mutex::new(place),
             client_tools,
+            task,
         }
     }
 
@@ -178,7 +199,13 @@ impl Store {
             let mut place = self.place.lock().unwrap_or_else(PoisonError::into_inner);
             let canonical = root.canonicalize().unwrap_or_else(|_| root.clone());
             if place.root() != canonical {
-                *place = Arc::new(self.places.place(&self.id, &root, &self.started_in));
+                *place = Arc::new(placed(
+                    &self.places,
+                    &self.id,
+                    &root,
+                    &self.started_in,
+                    self.task.as_ref(),
+                ));
             }
             place.clone()
         };
@@ -369,6 +396,15 @@ pub(crate) struct Run {
     pub(crate) model: Model,
     pub(crate) judge: Option<Arc<Judge>>,
     pub(crate) continuation: Option<Arc<Decisions>>,
+    /// The `task` tool and what runs its children, for a session a person
+    /// started.
+    pub(crate) tasks: Option<Tasking>,
+}
+
+/// The `task` tool, and what runs the children it starts.
+pub(crate) struct Tasking {
+    pub(crate) tool: Arc<dyn ToolProvider<Loaded>>,
+    pub(crate) children: Arc<dyn SubagentRunner<Loaded>>,
 }
 
 /// Runs the machine over `store` until it yields or `cancel` stops it; the
@@ -403,13 +439,22 @@ pub(crate) async fn run(
     steps.extend([
         Step::Operation(Arc::new(ExitOnErrorOperation)),
         Step::Operation(Arc::new(ToolApprovalOperation::new(Arc::new(tiers)))),
-        Step::Operation(Arc::new(
-            ToolOperation::new().with_provider(Arc::new(BuiltIn)),
-        )),
     ]);
+    let mut tools = ToolOperation::new().with_provider(Arc::new(BuiltIn));
+    if let Some(tasks) = &run.tasks {
+        tools = tools.with_provider(tasks.tool.clone());
+    }
+    steps.push(Step::Operation(Arc::new(tools)));
     if let Some(client_tools) = &store.client_tools {
         let source: Arc<dyn ExtensionSource<Loaded, ExtensionConfig>> = client_tools.clone();
         steps.push(Step::Operation(Arc::new(ExtensionOperation::new(source))));
+    }
+    // The children the tools started, waited for before the model is asked
+    // again.
+    if let Some(tasks) = &run.tasks {
+        steps.push(Step::Operation(Arc::new(SubagentOperation::new(
+            tasks.children.clone(),
+        ))));
     }
     steps.push(Step::Operation(
         Arc::new(UnhandledToolCallsOperation::new()),

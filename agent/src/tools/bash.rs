@@ -47,7 +47,8 @@ pub(super) const GIT_ROUTING: &[&str] = &[
 
 /// Whether a call with `input` runs in the sandbox.
 pub(crate) fn contained(place: &Place, input: &Bash) -> bool {
-    !input.outside_sandbox && place.sandbox().probe().is_ok()
+    // A session that writes nowhere does not leave the sandbox.
+    (!input.outside_sandbox || place.writes_nowhere()) && place.sandbox().probe().is_ok()
 }
 
 /// What one contained call may do: write the workspace (its `.git` pointer
@@ -58,7 +59,7 @@ pub(crate) fn containment(place: &Place, input: &Bash) -> Containment {
     let root = place.root();
     // A primary checkout no person let the session write is not written,
     // its metadata included; the granted trees still are.
-    let writes_root = !place.primary_read_only();
+    let writes_root = !place.primary_read_only() && !place.writes_nowhere();
     let mut containment = Containment {
         writable: if writes_root {
             vec![root.to_path_buf()]

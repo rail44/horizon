@@ -106,6 +106,7 @@ async fn a_turn_answers_the_recorded_conversation_with_the_recorded_prompt_and_r
         model,
         judge: None,
         continuation: None,
+        tasks: None,
     };
     let left = super::run(&store, &run, cancel, &emit).await.unwrap();
 

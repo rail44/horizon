@@ -64,6 +64,8 @@ pub(crate) struct Place {
     read: Mutex<HashMap<PathBuf, SystemTime>>,
     /// Whether `root` is in a repository's primary checkout.
     primary: bool,
+    /// Whether the session writes nowhere (an `explore` task).
+    writes_nowhere: bool,
     /// Whether a person let the session write its primary checkout.
     primary_allowed: AtomicBool,
 }
@@ -80,6 +82,7 @@ impl Place {
         Self {
             primary: super::worktree::checkout(&root) == super::worktree::Checkout::Primary,
             primary_allowed: AtomicBool::new(false),
+            writes_nowhere: false,
             root,
             grants: Grants {
                 trees: (grants.trees.into_iter())
@@ -104,6 +107,17 @@ impl Place {
     /// Whether the session works in a repository's primary checkout that
     /// no person has let it write yet: its sandbox does not write the
     /// checkout, and its file tools ask before they do.
+    /// The place, writing nowhere: its file-writing tools are not offered
+    /// and its sandbox writes only its temporary directory.
+    pub(crate) fn writing_nowhere(mut self) -> Self {
+        self.writes_nowhere = true;
+        self
+    }
+
+    pub(crate) fn writes_nowhere(&self) -> bool {
+        self.writes_nowhere
+    }
+
     pub(crate) fn primary_read_only(&self) -> bool {
         self.primary && !self.primary_allowed.load(Ordering::SeqCst)
     }

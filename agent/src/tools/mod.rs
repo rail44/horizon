@@ -39,8 +39,11 @@ pub(crate) struct BuiltIn;
 
 #[async_trait]
 impl<S: HasPlace + Send + Sync + 'static> ToolProvider<S> for BuiltIn {
-    async fn tools(&self, _session: &S) -> anyhow::Result<Vec<Tool>> {
-        Ok(definitions())
+    async fn tools(&self, session: &S) -> anyhow::Result<Vec<Tool>> {
+        let reads_only = session.place().writes_nowhere();
+        Ok((definitions().into_iter())
+            .filter(|tool| !reads_only || READING.contains(&tool.name.as_ref()))
+            .collect())
     }
 
     async fn call(
@@ -55,6 +58,13 @@ impl<S: HasPlace + Send + Sync + 'static> ToolProvider<S> for BuiltIn {
             Ok(input) => input,
             Err(message) => return Ok(output::error(message).into_result()),
         };
+        if session.place().writes_nowhere() && !READING.contains(&call.name.as_ref()) {
+            let message = format!(
+                "`{}` is not a tool of this session, which writes nowhere",
+                call.name
+            );
+            return Ok(output::error(message).into_result());
+        }
         Ok(run(session.place(), &input, emit.cancel_token())
             .await
             .into_result())
@@ -162,6 +172,9 @@ fn schema<T: schemars::JsonSchema>() -> Arc<JsonObject> {
         _ => JsonObject::new(),
     })
 }
+
+/// The tools of a session that writes nowhere.
+const READING: &[&str] = &["fs_read", "fs_glob", "fs_grep", "bash"];
 
 /// What the built-in tool `name` says of itself, as the model is told it.
 pub(crate) fn description(name: &str) -> Option<String> {

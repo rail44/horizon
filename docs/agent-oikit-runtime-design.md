@@ -1,6 +1,6 @@
 # エージェントランタイムを oi-kit の上に組む
 
-Status: 「最初の形」と、移植の「ファイルのツール・bash・封じ込めの承認」「文脈の管理」「クライアントが渡すツール」「worktree と主チェックアウト」「実行時の切り替え」(モデルと effort)「judge と承認の方針」を実装した(`agent/`)。ほかは移植の途中で、未決は末尾。読んだのは goose のリポジトリ(`github.com/aaif-goose/goose`)の commit 8c075f5(2026-12-01)にある `crates/oi-kit-agent`(crates.io では 0.1.0-alpha.16)と、その周りの `oi-kit-provider-types`・`oi-kit-providers`・`goose`。ビルドと実行はしていない。
+Status: 「最初の形」と、移植の「ファイルのツール・bash・封じ込めの承認」「文脈の管理」「クライアントが渡すツール」「worktree と主チェックアウト」「実行時の切り替え」(モデルと effort)「judge と承認の方針」「task の子」を実装した(`agent/`)。ほかは移植の途中で、未決は末尾。読んだのは goose のリポジトリ(`github.com/aaif-goose/goose`)の commit 8c075f5(2026-12-01)にある `crates/oi-kit-agent`(crates.io では 0.1.0-alpha.16)と、その周りの `oi-kit-provider-types`・`oi-kit-providers`・`goose`。ビルドと実行はしていない。
 
 ## 目的
 
@@ -155,6 +155,16 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 - **sandbox**: `horizon-sandbox` の `SandboxRuntime` trait を通して使い、ランタイムは `FenceRuntime`(`[sandbox] fence`)。書ける場所は作業場所と `[grants]` の trees、読み取り専用は `.git` の hooks と config、届く host は `[grants]` の network とセッションで許したもの、一時ディレクトリはセッションごと。
 - **`bash` の実行**: 前景で、時間と出力に上限があり、cancel でプロセスグループごと止める。バックグラウンドのジョブ、sandbox に拒まれた後で聞き直す仕組み(`docs/containment-denial-narrow-grants-design.md`)は後で載せる。
 - oi-kit の `ToolOperation`・`ToolApprovalOperation`・`UnhandledToolCallsOperation` と `subprocess`(`configure_subprocess`・`git_command`)を使う。goose 本体の開発用ツール(`developer`)は goose の crate の内部に依存し、名前と形も違うので使わない。
+
+#### task の子
+
+七つ目に載せたまとまり(`agent/src/acp/tasks.rs`)。形は、Claude Code・goose(oi-kit)・Codex・OpenCode・Gemini CLI・Amp・Cline・Roo・Kilo・Cursor と旧版(`131ed36d^`)を調べて決めた(2026-12-03 時点)。多くが同じなのは、一回の道具の呼び出しで子を始め、一つの返事の複数の呼び出しは並行に動くこと、子は依頼文だけの新しい文脈で始まること、読み取り専用の調べ役を道具の組で作ること、子の最後の返事だけを返すこと、子を別のセッションとして記録すること、承認のモードと sandbox を親から引き継ぎ、子の承認は親の画面に子の名前つきで出ること、作業場所は親と同じであること。分かれるのは、入れ子の深さ、親が待つか裏で動くか、親の会話を渡すか、子ごとの worktree。
+
+- **道具**: `task`(`description`・`prompt`・`role`)。人が始めたセッションにだけ出し、子には出さない(入れ子なし)。役は `explore`(既定。`fs_read`・`fs_glob`・`fs_grep`・`bash` だけで、`bash` は sandbox の中で一時ディレクトリにしか書けず、sandbox の外には出ない)と `general`(親と同じ組み込みの道具と、親のクライアントの道具)。
+- **始め方**: 呼び出しが子のセッションの記録を作る。ヘッダーの `task` に親の id と役を書き、system prompt の節(親と同じ節と、役の説明)、親のモデル・effort・承認のモード、継続の判断はオフ、依頼文を書く。作業場所は親の今の作業場所(worktree に入っていればそこ)。
+- **待ち方**: oi-kit の `SubagentOperation`(親が待つ形)。`task` の結果が子の id を返し、その操作が子を走らせ、一つの返事の複数の子は並行に動く。子の終わりの最後の返事が「Subagent <id> completed: …」として、モデルにだけ見えるメッセージで親に届く(切り詰めない)。失敗は「failed: …」。親のターンの取り消しで子も止まる。ターン数の上限は置かない。裏で動かして後から届ける形は、後で足す。
+- **承認**: 子は親の承認のモードと judge で動き、人に聞くものは子のセッションの id で `session/request_permission` を出す。ビューは、`subagent_update` で知った親子の関係から、親の画面に出す。
+- **見せ方**: 子を始めたとき、走るとき、終わったときに、親のセッションへ `subagent_update`(子の id、題、`running`・`idle`)を送る。ランタイムの ACP 1.9.1 にはこの型がないので JSON として送る(1.22 のビューの型の形)。子は `session/list` に出さず、子の会話をビューで開く口はまだない。
 
 #### judge と承認の方針
 

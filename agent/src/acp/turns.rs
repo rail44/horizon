@@ -18,6 +18,7 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+use super::tasks::{Children, Tasks};
 use super::updates::{self, Stop};
 use super::{Agent, Session, Work, options, send_update, tool_calls};
 use crate::judge::Judge;
@@ -72,7 +73,7 @@ impl Agent {
     }
 
     async fn input(
-        &self,
+        self: &Arc<Self>,
         id: &str,
         session: &Session,
         message_id: String,
@@ -94,8 +95,8 @@ impl Agent {
     /// Runs the machine until it yields with nothing to confirm; how the
     /// turn ended. The turn's messages are those after `after` (the last
     /// input the person gave, when `None`).
-    async fn settle(
-        &self,
+    pub(super) async fn settle(
+        self: &Arc<Self>,
         id: &str,
         session: &Session,
         after: Option<String>,
@@ -128,6 +129,11 @@ impl Agent {
                     .filter(|_| selection.auto)
                     .map(|decisions| Arc::new(Judge::new(decisions))),
                 continuation: self.decisions.clone().filter(|_| selection.continuation),
+                // A child starts no child of its own.
+                tasks: (session.store.task.is_none()).then(|| turn::Tasking {
+                    tool: Arc::new(Tasks::new(self.clone())),
+                    children: Arc::new(Children::new(self.clone())),
+                }),
             };
             if !pending.is_empty() {
                 self.update(id, updates::requires_action());

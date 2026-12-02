@@ -1039,6 +1039,7 @@ dependencies = [
  "agent-client-protocol-schema",
  "anyhow",
  "async-trait",
+ "futures",
  "globset",
  "horizon-config",
  "horizon-sandbox",
