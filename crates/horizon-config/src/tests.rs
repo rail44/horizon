@@ -126,6 +126,7 @@ fn load_from_path_parses_a_well_formed_file() {
             provider: "default".into(),
             model: "gpt-test".into(),
             effort: None,
+            context_window: None,
         })
     );
     assert_eq!(loaded.resolved_small_model().unwrap().model, "small-test");
@@ -545,6 +546,7 @@ fn named_providers_resolve_in_file_order_with_defaults_collapsed() {
             provider: "claude".into(),
             model: "claude-opus-4-6".into(),
             effort: None,
+            context_window: None,
         })
     );
 }
@@ -650,6 +652,7 @@ fn small_model_is_independent_of_default_model() {
             provider: provider.into(),
             model: model.into(),
             effort: None,
+            context_window: None,
         });
         assert!(invalid_config.resolved_small_model().is_err());
         assert!(
@@ -838,6 +841,19 @@ fn default_models_effort_is_read_as_written() {
     assert_eq!(
         config.resolved_default_model().unwrap().effort.as_deref(),
         Some("high")
+    );
+}
+
+#[test]
+fn default_models_context_window_is_read_as_written() {
+    let config = parse(
+        "default_model = { provider = \"x\", model = \"m\", context_window = 131072 }\n\
+         [[providers]]\nname = \"x\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        config.resolved_default_model().unwrap().context_window,
+        Some(131_072)
     );
 }
 

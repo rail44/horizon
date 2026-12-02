@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use agent_client_protocol_schema::v2;
+use oi_kit_agent::events::AgentEvent;
 use oi_kit_agent::operation::Emitter;
 use oi_kit_agent::tool_approval::confirmation_response_message;
 use oi_kit_provider_types::conversation::Conversation;
@@ -135,10 +136,18 @@ impl Agent {
             let root = session.store.place.root().to_path_buf();
             let forward = tokio::spawn(async move {
                 while let Some(event) = heard.recv().await {
-                    if let oi_kit_agent::events::AgentEvent::Message(message) = event {
-                        for update in updates::pieces(&message, &root) {
-                            send_update(&out, &session_id, update);
+                    match event {
+                        AgentEvent::Message(message) => {
+                            for update in updates::pieces(&message, &root) {
+                                send_update(&out, &session_id, update);
+                            }
                         }
+                        AgentEvent::HistoryReplaced(conversation) => {
+                            if let Some(summary) = updates::summary_of(&conversation) {
+                                send_update(&out, &session_id, updates::compacted(summary));
+                            }
+                        }
+                        _ => {}
                     }
                 }
             });

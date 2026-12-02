@@ -89,6 +89,7 @@ async fn a_turn_answers_the_recorded_conversation_with_the_recorded_prompt_and_r
     let model = Model {
         provider: provider.clone(),
         config: ModelConfig::new("m"),
+        window: Arc::new(crate::context::Window::known(None)),
     };
     let store = Store {
         id: "s".into(),

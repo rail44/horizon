@@ -14,11 +14,14 @@ use oi_kit_provider_types::model::ModelConfig;
 use oi_kit_providers::api_client::{ApiClient, AuthMethod};
 use oi_kit_providers::openai_compatible::OpenAiCompatibleProvider;
 
-/// A provider and the model asked of it.
+use crate::context::{Window, window};
+
+/// A provider, the model asked of it, and the model's context window.
 #[derive(Clone)]
 pub(crate) struct Model {
     pub(crate) provider: Arc<dyn Provider>,
     pub(crate) config: ModelConfig,
+    pub(crate) window: Arc<Window>,
 }
 
 /// The `default_model` of `config`, its key read by `key`, or why there is
@@ -31,31 +34,58 @@ pub(crate) fn default_model(
     let entry = (config.resolved_providers().providers.into_iter())
         .find(|entry| entry.name == pair.provider)
         .ok_or_else(|| format!("no [[providers]] entry named `{}`", pair.provider))?;
+    let (host, secret) = reach(&entry, key)?;
+    // The listing is read with the provider's own key; a client that cannot
+    // be built leaves the window to the catalog.
+    let listing = ApiClient::with_timeout_and_tls(
+        host.clone(),
+        auth(secret.clone()),
+        window::LISTING_TIMEOUT,
+        None,
+    )
+    .ok();
     Ok(Model {
-        provider: provider(&entry, key)?,
+        provider: provider(&entry, host, secret)?,
         config: ModelConfig::new(&pair.model),
+        window: Arc::new(Window::new(
+            &pair.model,
+            pair.context_window,
+            listing,
+            vec![entry.name.clone(), entry.vendor.clone()],
+        )),
     })
 }
 
-/// `entry` as a provider, its key read by `key`.
-fn provider(
+/// Where `entry` is reached, and its key as `key` reads it; or why it is
+/// not reached.
+fn reach(
     entry: &ResolvedProviderConfig,
     key: impl Fn(&str) -> Option<String>,
-) -> Result<Arc<dyn Provider>, String> {
+) -> Result<(String, Option<String>), String> {
     let endpoint = Endpoint::of(entry)?;
     let variable = (entry.api_key_env.clone()).unwrap_or_else(|| endpoint.key_variable.to_string());
-    let auth = match key(&variable).filter(|key| !key.is_empty()) {
-        Some(key) => AuthMethod::BearerToken(key),
-        None if endpoint.needs_key => {
-            return Err(format!(
-                "provider `{}` has no key: `{variable}` is not set",
-                entry.name
-            ));
-        }
-        None => AuthMethod::NoAuth,
-    };
+    let secret = key(&variable).filter(|key| !key.is_empty());
+    if secret.is_none() && endpoint.needs_key {
+        return Err(format!(
+            "provider `{}` has no key: `{variable}` is not set",
+            entry.name
+        ));
+    }
     let host = (entry.base_url.clone()).unwrap_or_else(|| endpoint.url.to_string());
-    let client = ApiClient::new_with_tls(host, auth, None)
+    Ok((host, secret))
+}
+
+fn auth(secret: Option<String>) -> AuthMethod {
+    secret.map_or(AuthMethod::NoAuth, AuthMethod::BearerToken)
+}
+
+/// `entry` as a provider at `host`, with `secret` for its key.
+fn provider(
+    entry: &ResolvedProviderConfig,
+    host: String,
+    secret: Option<String>,
+) -> Result<Arc<dyn Provider>, String> {
+    let client = ApiClient::new_with_tls(host, auth(secret), None)
         .map_err(|error| format!("provider `{}`: {error}", entry.name))?;
     Ok(Arc::new(OpenAiCompatibleProvider::new(
         entry.name.clone(),
@@ -111,6 +141,15 @@ mod tests {
             api_key_env: api_key_env.map(str::to_string),
             decision_url: None,
         }
+    }
+
+    /// `entry` reached and made a provider, its key read by `key`.
+    fn provider(
+        entry: &ResolvedProviderConfig,
+        key: impl Fn(&str) -> Option<String>,
+    ) -> Result<Arc<dyn Provider>, String> {
+        let (host, secret) = reach(entry, key)?;
+        super::provider(entry, host, secret)
     }
 
     #[test]

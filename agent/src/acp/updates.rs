@@ -64,22 +64,48 @@ pub(crate) fn whole(message: &Message) -> Option<v2::SessionUpdate> {
 }
 
 /// The conversation again, for a client that resumes the session: each
-/// message whole, and the calls it asked for and answered.
+/// message whole, the calls it asked for and answered, and where it was
+/// compacted. A message only the model is sent (a cleared result's
+/// placeholder) says nothing of its calls.
 pub(crate) fn replay(conversation: &Conversation, root: &Path) -> Vec<v2::SessionUpdate> {
     (conversation.iter())
         .flat_map(|message| {
-            let calls = (message.content.iter()).filter_map(|content| match content {
-                MessageContent::ToolRequest(request) => {
-                    Some(super::tool_calls::requested(request, root))
-                }
-                MessageContent::ToolResponse(response) => {
-                    Some(super::tool_calls::answered(response))
-                }
-                _ => None,
-            });
+            if message.is_compaction_summary() {
+                return vec![compacted(message)];
+            }
+            let shown = message.is_user_visible();
+            let calls = (message.content.iter())
+                .filter(|_| shown)
+                .filter_map(|content| match content {
+                    MessageContent::ToolRequest(request) => {
+                        Some(super::tool_calls::requested(request, root))
+                    }
+                    MessageContent::ToolResponse(response) => {
+                        Some(super::tool_calls::answered(response))
+                    }
+                    _ => None,
+                });
             whole(message).into_iter().chain(calls).collect::<Vec<_>>()
         })
         .collect()
+}
+
+/// Where the conversation was compacted, with `summary`, the summary the
+/// model is sent in its place.
+pub(crate) fn compacted(summary: &Message) -> v2::SessionUpdate {
+    let id = summary.id.clone().unwrap_or_default();
+    v2::SessionUpdate::CompactionUpdate(
+        v2::CompactionUpdate::new(id, v2::CompactionStatus::Completed)
+            .summary(vec![v2::ContentBlock::from(summary.as_concat_text())]),
+    )
+}
+
+/// The summary a compacted conversation is sent with; `None` for one that
+/// was not compacted.
+pub(crate) fn summary_of(conversation: &Conversation) -> Option<&Message> {
+    (conversation.iter())
+        .rev()
+        .find(|message| message.is_compaction_summary() && message.is_agent_visible())
 }
 
 /// The session waits for a person.

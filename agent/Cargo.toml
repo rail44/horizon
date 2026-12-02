@@ -29,8 +29,9 @@ path = "src/main.rs"
 oi-kit-agent = "=0.1.0-alpha.16"
 oi-kit-providers = "=0.1.0-alpha.16"
 oi-kit-provider-types = "=0.1.0-alpha.16"
+oi-kit-context-management = "=0.1.0-alpha.16"
 # The version oi-kit's goose-acp-types pins; ACP v2's types.
-agent-client-protocol-schema = { version = "=1.9.1", default-features = false, features = ["unstable_protocol_v2", "unstable_session_notices"] }
+agent-client-protocol-schema = { version = "=1.9.1", default-features = false, features = ["unstable_protocol_v2", "unstable_session_compaction", "unstable_session_notices"] }
 horizon-config = { path = "../crates/horizon-config" }
 # The seam between `bash` and the runtime that contains it, and Fence.
 horizon-sandbox = { path = "../crates/horizon-sandbox" }

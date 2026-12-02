@@ -115,6 +115,8 @@ enum Reply {
     Text(&'static [&'static str]),
     /// A call of one tool, with its arguments.
     Call(&'static str, &'static str, Value),
+    /// The reply, said to have used this many tokens.
+    Using(u64, Box<Reply>),
 }
 
 /// Serves one chat completion on OpenAI's wire, streamed as `pieces`, to
@@ -129,19 +131,30 @@ fn serve_completions_telling(pieces: &'static [&'static str]) -> (String, mpsc::
 }
 
 /// Serves `replies` one a request, in order, the last to every request
-/// after; the URL to reach it at, and the body of each request.
+/// after; the URL to reach it at, and the body of each request. Its model
+/// listing lists no model.
 fn serve_script(replies: Vec<Reply>) -> (String, mpsc::Receiver<Value>) {
+    serve_endpoint(replies, json!({ "data": [] }))
+}
+
+/// [`serve_script`], with `listing` its answer to `GET /models`.
+fn serve_endpoint(replies: Vec<Reply>, listing: Value) -> (String, mpsc::Receiver<Value>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let (bodies, sent) = mpsc::channel();
     std::thread::spawn(move || {
-        for (served, stream) in listener.incoming().enumerate() {
+        let mut served = 0;
+        for stream in listener.incoming() {
             let Ok(mut stream) = stream else { return };
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut length = 0;
+            let mut listed = false;
             loop {
                 let mut line = String::new();
                 reader.read_line(&mut line).unwrap();
+                if line.starts_with("GET ") {
+                    listed = true;
+                }
                 if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
                     length = value.trim().parse().unwrap();
                 }
@@ -149,10 +162,26 @@ fn serve_script(replies: Vec<Reply>) -> (String, mpsc::Receiver<Value>) {
                     break;
                 }
             }
+            if listed {
+                let body = listing.to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
+                     content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).unwrap();
+                continue;
+            }
             let mut body = vec![0; length];
             reader.read_exact(&mut body).unwrap();
             let _ = bodies.send(serde_json::from_slice(&body).unwrap_or(Value::Null));
-            let reply = replies[served.min(replies.len() - 1)].clone();
+            let mut reply = replies[served.min(replies.len() - 1)].clone();
+            served += 1;
+            let mut used = 7;
+            if let Reply::Using(tokens, inner) = reply {
+                used = tokens;
+                reply = *inner;
+            }
             let mut response = String::from(
                 "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
             );
@@ -179,10 +208,12 @@ fn serve_script(replies: Vec<Reply>) -> (String, mpsc::Receiver<Value>) {
                     response.push_str(&format!("data: {}\n\n", chunk(delta, Value::Null)));
                     "tool_calls"
                 }
+                Reply::Using(..) => unreachable!("a reply says its usage once"),
             };
             let mut last = chunk(json!({}), json!(finish));
-            last["usage"] =
-                json!({ "prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7 });
+            last["usage"] = json!({
+                "prompt_tokens": used - 2, "completion_tokens": 2, "total_tokens": used,
+            });
             response.push_str(&format!("data: {last}\n\ndata: [DONE]\n\n"));
             stream.write_all(response.as_bytes()).unwrap();
         }
@@ -609,6 +640,143 @@ fn a_call_left_waiting_for_a_person_is_asked_again_when_the_session_is_resumed()
     assert_eq!(
         update(heard.last().unwrap())["stopReason"],
         json!("end_turn")
+    );
+    assert!(again.end().success());
+}
+
+fn using(tokens: u64, reply: Reply) -> Reply {
+    Reply::Using(tokens, Box::new(reply))
+}
+
+fn read_of(id: &'static str, path: &str) -> Reply {
+    Reply::Call(id, "fs_read", json!({ "path": path }))
+}
+
+/// Prompts `session` with `text` until it is idle again.
+fn prompt(agent: &mut Agent, session: &str, text: &str, heard: &mut Vec<Value>) {
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": text }] }),
+        heard,
+    );
+    agent.updates_until(heard, is_idle);
+}
+
+#[test]
+fn old_tool_results_are_cleared_near_the_window_and_the_conversation_is_compacted_nearer() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    // Five files of 40k characters each, each line marked with its file.
+    for name in ["a", "b", "c", "d", "e"] {
+        let line = format!("FILE-{}-{}\n", name.to_uppercase(), "x".repeat(91));
+        std::fs::write(work.join(format!("{name}.txt")), line.repeat(400)).unwrap();
+    }
+    // A window of 200k tokens, as the listing declares it: clearing past
+    // 150,848, compaction past 183,616.
+    let (url, bodies) = serve_endpoint(
+        vec![
+            using(1_000, read_of("call_a", "a.txt")),
+            using(1_000, read_of("call_b", "b.txt")),
+            using(1_000, read_of("call_c", "c.txt")),
+            using(1_000, read_of("call_d", "d.txt")),
+            using(150_000, read_of("call_e", "e.txt")),
+            using(190_000, Reply::Text(&["read them"])),
+            // The summary the model is asked for.
+            Reply::Text(&["SUMMARY-TEXT of the files read"]),
+            Reply::Text(&["after the summary"]),
+        ],
+        json!({ "data": [{ "id": "m", "context_length": 200_000 }] }),
+    );
+    configure(dir.path(), &url);
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": work, "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+
+    prompt(&mut agent, &session, "read the files", &mut heard);
+    let bodies_now: Vec<Value> = bodies.try_iter().collect();
+    // The request after the fifth result is sent the three oldest cleared,
+    // and the two newest whole.
+    let after_reads = bodies_now[5].to_string();
+    assert_eq!(
+        after_reads
+            .matches("An old tool result was cleared")
+            .count(),
+        3
+    );
+    for (marker, sent) in [
+        ("FILE-A", false),
+        ("FILE-B", false),
+        ("FILE-C", false),
+        ("FILE-D", true),
+        ("FILE-E", true),
+    ] {
+        assert_eq!(after_reads.contains(marker), sent, "{marker}");
+    }
+
+    prompt(&mut agent, &session, "go on", &mut heard);
+    let bodies_now: Vec<Value> = bodies.try_iter().collect();
+    // The model was asked for a summary, then sent it in place of the
+    // conversation.
+    let last = bodies_now.last().unwrap().to_string();
+    assert!(last.contains("SUMMARY-TEXT"), "{last}");
+    assert!(!last.contains("FILE-E"), "{last}");
+    let compacted = (heard.iter())
+        .filter(|message| kind(message) == "compaction_update")
+        .map(update)
+        .collect::<Vec<_>>();
+    assert_eq!(compacted.len(), 1, "{compacted:?}");
+    assert_eq!(compacted[0]["status"], json!("completed"));
+    assert!(compacted[0]["summary"].to_string().contains("SUMMARY-TEXT"));
+    // The summary is not said as the agent's message.
+    assert!(
+        !(heard.iter())
+            .filter(|message| kind(message).starts_with("agent_message"))
+            .any(|message| message.to_string().contains("SUMMARY-TEXT"))
+    );
+    assert_eq!(
+        update(heard.last().unwrap())["stopReason"],
+        json!("end_turn")
+    );
+    assert!(agent.end().success());
+
+    // Resumed, the person sees each result whole, and where it was compacted.
+    let mut again = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    again.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    again.ask(
+        "session/resume",
+        json!({ "sessionId": session, "cwd": work, "mcpServers": [] }),
+        &mut heard,
+    );
+    let answered_a: Vec<&Value> = (heard.iter())
+        .filter(|message| kind(message) == "tool_call_update")
+        .map(update)
+        .filter(|update| {
+            update["toolCallId"] == json!("call_a") && update["status"] == json!("completed")
+        })
+        .collect();
+    assert_eq!(answered_a.len(), 1);
+    assert!(answered_a[0].to_string().contains("FILE-A"));
+    assert!(!answered_a[0].to_string().contains("was cleared"));
+    assert!(
+        heard
+            .iter()
+            .any(|message| kind(message) == "compaction_update")
     );
     assert!(again.end().success());
 }

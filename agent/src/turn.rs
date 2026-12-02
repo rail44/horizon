@@ -22,7 +22,12 @@ use oi_kit_agent::tool::ToolOperation;
 use oi_kit_agent::tool_approval::ToolApprovalOperation;
 use oi_kit_agent::unhandled_tool_calls::UnhandledToolCallsOperation;
 
+use oi_kit_agent::compaction::{CompactionEffect, CompactionOperation};
+use oi_kit_agent::events::AgentEvent;
+use oi_kit_context_management::ProviderModel;
+
 use crate::approval::Tiers;
+use crate::context::{self, CHARS_PER_TOKEN, COMPACTION_RESERVE, Chars, Cleared, Clearing};
 use crate::provider::Model;
 use crate::record::{Entry, Folded, MessageEdit, Record, Section, fold};
 use crate::tools::place::Place;
@@ -32,7 +37,22 @@ use crate::tools::{BuiltIn, HasPlace};
 pub(crate) enum Effect {
     Conversation(ConversationEffect),
     Usage(Box<ProviderUsage>),
+    Clear(Cleared),
 }
+
+impl From<ConversationEffect> for Effect {
+    fn from(effect: ConversationEffect) -> Self {
+        Self::Conversation(effect)
+    }
+}
+
+impl From<Cleared> for Effect {
+    fn from(cleared: Cleared) -> Self {
+        Self::Clear(cleared)
+    }
+}
+
+impl CompactionEffect for Effect {}
 
 impl MachineEffect for Effect {
     fn ensure_message_ids(&mut self) {
@@ -77,8 +97,12 @@ impl MachineSession for Loaded {
         Some(&self.folded.conversation)
     }
 
+    /// What the last request used, less what clearing took out since.
     fn reported_context_tokens(&self) -> Option<i64> {
-        (self.folded.usage.as_ref()).and_then(|usage| usage.usage.total_tokens)
+        let used = (self.folded.usage.as_ref()).and_then(|usage| usage.usage.total_tokens)?;
+        let cleared =
+            i64::try_from(self.folded.cleared_chars / CHARS_PER_TOKEN).unwrap_or(i64::MAX);
+        Some(used.saturating_sub(cleared))
     }
 }
 
@@ -112,10 +136,19 @@ impl EffectHandler<Loaded, Effect> for Store {
         &self,
         session: &Loaded,
         effects: &mut [Effect],
-        _emit: &Emitter,
+        emit: &Emitter,
     ) -> Result<()> {
         self.record
             .append(entries(&session.folded.conversation, effects))?;
+        // A replaced conversation is told once it is kept: the client shows
+        // where it was compacted.
+        for effect in effects.iter() {
+            if let Effect::Conversation(ConversationEffect::ReplaceConversation(conversation)) =
+                effect
+            {
+                emit.emit(AgentEvent::HistoryReplaced(conversation.clone()));
+            }
+        }
         Ok(())
     }
 }
@@ -178,6 +211,12 @@ fn entries(conversation: &Conversation, effects: &[Effect]) -> Vec<Entry> {
             }
             Effect::Usage(usage) => Entry::Usage {
                 usage: usage.clone(),
+            },
+            Effect::Clear(cleared) => Entry::MessageEdit {
+                target_id: cleared.message_id.clone(),
+                edit: MessageEdit::Cleared {
+                    placeholders: cleared.placeholders.clone(),
+                },
             },
         };
         flush(&mut messages, &mut entries);
@@ -262,9 +301,27 @@ pub(crate) async fn run(
 ) -> Result<Loaded> {
     let inference = InferenceRunner::new(model.provider.clone(), model.config.clone())
         .with_request_preparer(Arc::new(RecordedPrompt));
-    // The approval before the tools, so no call it would ask about runs
-    // unasked; the unclaimed calls answered before the model is asked again.
-    let steps: Vec<Step<'_, Loaded, Effect>> = vec![
+    // Clearing before compaction, which then reads what is left. Compaction
+    // before the exit on an error, as it recovers from a request too long
+    // for the window, and before the tools, as it takes the summary in from
+    // the reply that wrote it. The approval before the tools, so no call it
+    // would ask about runs unasked; the unclaimed calls answered before the
+    // model is asked again.
+    let mut steps: Vec<Step<'_, Loaded, Effect>> = Vec::new();
+    if let Some(window) = model.window.tokens().await {
+        let summarizer = Arc::new(ProviderModel::new(
+            model.provider.clone(),
+            model.config.clone(),
+        ));
+        steps.push(Step::Operation(Arc::new(Clearing::new(window))));
+        steps.push(Step::Operation(Arc::new(CompactionOperation::new(
+            summarizer,
+            Arc::new(Chars),
+            window,
+            context::threshold(window, COMPACTION_RESERVE),
+        ))));
+    }
+    steps.extend([
         Step::Operation(Arc::new(ExitOnErrorOperation)),
         Step::Operation(Arc::new(ToolApprovalOperation::new(Arc::new(Tiers)))),
         Step::Operation(Arc::new(
@@ -272,7 +329,7 @@ pub(crate) async fn run(
         )),
         Step::Operation(Arc::new(UnhandledToolCallsOperation::new())),
         Step::Inference(Arc::new(inference)),
-    ];
+    ]);
     StateMachine::new(steps, cancel)
         .run(store, &store.id, emit)
         .await

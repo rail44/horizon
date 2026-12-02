@@ -81,8 +81,9 @@ const MODEL_PAIR_TOP_LEVEL_KEYS: &[&str] = &[
     super::DECISION_MODEL_KEY,
 ];
 const MODEL_PAIR_KEYS: &[&str] = &["provider", "model"];
-/// `default_model` also takes the effort a session starts with.
-const DEFAULT_MODEL_PAIR_KEYS: &[&str] = &["provider", "model", "effort"];
+/// `default_model` also takes the effort a session starts with and the
+/// model's context window.
+const DEFAULT_MODEL_PAIR_KEYS: &[&str] = &["provider", "model", "effort", "context_window"];
 
 /// Keys a single `[[providers]]` entry recognizes — checked the same way
 /// [`PROJECT_GRANT_KEYS`] is: `SECTIONS` can't see inside an array of

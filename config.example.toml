@@ -69,6 +69,15 @@
 #   agent on oi-kit one at a time (docs/agent-oikit-runtime-design.md).
 #
 # default_model  = { provider = "synthetic", model = "hf:deepseek-ai/DeepSeek-V4.1-Flash", effort = "high" }
+#
+# default_model also takes context_window, the model's window in tokens,
+# which the agent clears old tool results and compacts the conversation
+# by (docs/agent-oikit-runtime-design.md, "文脈の管理"). Unset, the
+# agent takes what the provider's /models listing declares for the
+# model, else oi-kit's model catalog; with neither, the context is not
+# managed. Set it when the provider does not declare it, or serves less
+# than it declares (a local Ollama's num_ctx, an OpenRouter route).
+# default_model  = { provider = "ollama", model = "gpt-oss:20b", context_window = 32768 }
 # small_model    = { provider = "synthetic", model = "syn:small:text" }
 # decision_model = { provider = "ollama", model = "clef:cloud" }
 

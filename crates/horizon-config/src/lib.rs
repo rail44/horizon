@@ -219,6 +219,10 @@ pub struct RawModelPair {
     /// ... `"max"`), read on `default_model` only; `horizon-agent` reads the
     /// word.
     pub effort: Option<String>,
+    /// The model's context window in tokens, read on `default_model` only:
+    /// what the agent sizes its context management by when the provider
+    /// does not say it, or says more than it serves.
+    pub context_window: Option<usize>,
 }
 
 /// A `{ provider, model }` pair whose provider names a resolved entry.
@@ -228,6 +232,8 @@ pub struct ResolvedModelPair {
     pub model: String,
     /// The pair's `effort`, as written.
     pub effort: Option<String>,
+    /// The pair's `context_window`, as written.
+    pub context_window: Option<usize>,
 }
 
 /// [`RawConfig::resolved_small_model`]'s output: the entry the `small_model`
@@ -411,6 +417,7 @@ fn resolve_pair(
             provider: pair.provider.clone(),
             model: pair.model.clone(),
             effort: pair.effort.clone(),
+            context_window: pair.context_window,
         },
     ))
 }

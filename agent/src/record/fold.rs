@@ -11,6 +11,7 @@ use oi_kit_provider_types::conversation::message::{Message, MessageContent};
 use oi_kit_provider_types::conversation::token_usage::ProviderUsage;
 
 use super::{Entry, Line, MessageEdit, Section};
+use crate::context::{cleared_copy, message_chars};
 
 /// A session's branch, folded.
 #[derive(Clone, Debug)]
@@ -18,7 +19,12 @@ pub(crate) struct Folded {
     pub(crate) conversation: Conversation,
     /// The system prompt's sections, in order.
     pub(crate) sections: Vec<(String, String)>,
+    /// What the last request used; `None` once the conversation was
+    /// replaced after it.
     pub(crate) usage: Option<ProviderUsage>,
+    /// The characters clearing took out of what the model is sent since
+    /// that request.
+    pub(crate) cleared_chars: usize,
 }
 
 /// Folds the branch that ends at the last of `lines`.
@@ -27,9 +33,24 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
     let mut messages: Vec<Message> = Vec::new();
     let mut sections: Vec<(String, String)> = Vec::new();
     let mut usage = None;
+    let mut cleared_chars = 0;
     for line in &branch {
         match &line.entry {
             Entry::Message { message } => messages.push(message.clone()),
+            Entry::MessageEdit {
+                target_id,
+                edit: MessageEdit::Cleared { placeholders },
+            } => {
+                let target = (messages.iter())
+                    .rposition(|message| message.id.as_deref() == Some(target_id.as_str()));
+                if let Some(at) = target.filter(|at| messages[*at].is_agent_visible()) {
+                    let copy = cleared_copy(&messages[at], placeholders);
+                    cleared_chars +=
+                        message_chars(&messages[at]).saturating_sub(message_chars(&copy));
+                    messages[at].metadata.agent_visible = false;
+                    messages.insert(at + 1, copy);
+                }
+            }
             Entry::MessageEdit { target_id, edit } => {
                 if let Some(message) = (messages.iter_mut())
                     .rev()
@@ -38,15 +59,23 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
                     apply(message, edit);
                 }
             }
-            Entry::Replace { conversation } => messages = conversation.clone(),
+            Entry::Replace { conversation } => {
+                messages = conversation.clone();
+                usage = None;
+                cleared_chars = 0;
+            }
             Entry::Prompt { sections: patch } => apply_sections(&mut sections, patch),
-            Entry::Usage { usage: used } => usage = Some((**used).clone()),
+            Entry::Usage { usage: used } => {
+                usage = Some((**used).clone());
+                cleared_chars = 0;
+            }
         }
     }
     Folded {
         conversation: Conversation::new_unvalidated(messages),
         sections,
         usage,
+        cleared_chars,
     }
 }
 
@@ -94,6 +123,8 @@ fn apply(message: &mut Message, edit: &MessageEdit) {
                 }
             }
         }
+        // Folded where the message is put in its place.
+        MessageEdit::Cleared { .. } => {}
     }
 }
 

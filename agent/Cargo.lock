@@ -1045,6 +1045,7 @@ dependencies = [
  "ignore",
  "libc",
  "oi-kit-agent",
+ "oi-kit-context-management",
  "oi-kit-provider-types",
  "oi-kit-providers",
  "regex",

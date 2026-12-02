@@ -104,6 +104,12 @@ pub(crate) enum MessageEdit {
         tool_call_id: String,
         patch: serde_json::Value,
     },
+    /// The tool results of the target message are hidden from the model,
+    /// which is sent, at their place, the text given for each instead, by
+    /// its tool call's id. The person still sees them.
+    Cleared {
+        placeholders: BTreeMap<String, String>,
+    },
 }
 
 /// A session's file. Clones share the leaf the next entry follows, so every
