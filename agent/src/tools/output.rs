@@ -139,6 +139,40 @@ pub(crate) struct BashOutput {
     pub(crate) refused_hosts: Vec<String>,
 }
 
+/// A page `web_fetch` read.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct WebFetch {
+    /// Where it was read, after any redirect.
+    pub(crate) url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) title: Option<String>,
+    pub(crate) content_type: String,
+    /// Its text (readable Markdown for HTML), after a line saying it is web
+    /// content.
+    pub(crate) content: String,
+    pub(crate) truncated: bool,
+}
+
+/// What `web_search` found.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct WebSearch {
+    pub(crate) query: String,
+    pub(crate) results: Vec<SearchResult>,
+}
+
+/// One result of `web_search`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct SearchResult {
+    pub(crate) title: String,
+    pub(crate) url: String,
+    /// What the page says of the query, in excerpts.
+    pub(crate) content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) published_date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) author: Option<String>,
+}
+
 /// A tool's answer to one call.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Response {

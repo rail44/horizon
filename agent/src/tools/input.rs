@@ -176,6 +176,46 @@ impl Bash {
     }
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WebSearch {
+    /// What to search for.
+    pub(crate) query: String,
+    /// How many results (default 5, at most 10).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) num_results: Option<u64>,
+    /// Characters of each result's excerpt (default 2000, at most 4000).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) max_characters: Option<u64>,
+}
+
+impl WebSearch {
+    pub(crate) fn count(&self) -> usize {
+        bounded(self.num_results, 5, 1, 10) as usize
+    }
+
+    pub(crate) fn max_characters(&self) -> usize {
+        bounded(self.max_characters, 2_000, 1, 4_000) as usize
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WebFetch {
+    /// A public http(s) URL.
+    pub(crate) url: String,
+    /// Characters of the page's text to return (default 20000, at most
+    /// 50000).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) max_characters: Option<u64>,
+}
+
+impl WebFetch {
+    pub(crate) fn max_characters(&self) -> usize {
+        bounded(self.max_characters, 20_000, 1, 50_000) as usize
+    }
+}
+
 /// A call's input, decoded by the tool it names.
 #[derive(Clone, Debug)]
 pub(crate) enum Input {
@@ -186,6 +226,8 @@ pub(crate) enum Input {
     EditFiles(EditFiles),
     Bash(Bash),
     WorktreeEnter,
+    WebSearch(WebSearch),
+    WebFetch(WebFetch),
 }
 
 impl Input {
@@ -211,6 +253,8 @@ impl Input {
                 }
                 Self::Bash(bash)
             }
+            "web_search" => Self::WebSearch(decode(name, arguments)?),
+            "web_fetch" => Self::WebFetch(decode(name, arguments)?),
             "worktree_enter" => {
                 let _: NoArguments = decode(name, arguments)?;
                 Self::WorktreeEnter

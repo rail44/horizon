@@ -2,13 +2,15 @@
 //! its project is granted, the sandbox runtime and the session's own
 //! temporary directory, and the version of each file the session has read.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use horizon_sandbox::runtime::SandboxRuntime;
+
+use super::web::Search;
 
 /// What the configuration grants a project's sessions
 /// (`[[grants.project]]`).
@@ -27,6 +29,8 @@ pub struct Places {
     grants: Vec<horizon_config::ProjectGrant>,
     sandbox: Arc<dyn SandboxRuntime>,
     temp_root: PathBuf,
+    /// The search service `web_search` asks, when there is one.
+    search: Option<Arc<dyn Search>>,
 }
 
 impl Places {
@@ -39,7 +43,14 @@ impl Places {
             grants,
             sandbox,
             temp_root,
+            search: None,
         }
+    }
+
+    /// The places, with `search` for `web_search`.
+    pub(crate) fn searching(mut self, search: Option<Arc<dyn Search>>) -> Self {
+        self.search = search;
+        self
     }
 
     /// Session `id`'s place, working in `root`; its grants are those of
@@ -50,7 +61,9 @@ impl Places {
             trees: horizon_config::grants::trees_for_project(&self.grants, &project),
             domains: horizon_config::grants::domains_for_project(&self.grants, &project),
         };
-        Place::new(root, grants, self.sandbox.clone(), self.temp_root.join(id))
+        let mut place = Place::new(root, grants, self.sandbox.clone(), self.temp_root.join(id));
+        place.search = self.search.clone();
+        place
     }
 }
 
@@ -66,6 +79,10 @@ pub(crate) struct Place {
     primary: bool,
     /// Whether the session writes nowhere (an `explore` task).
     writes_nowhere: bool,
+    /// The hosts a person let the session reach, beyond its grants: shared
+    /// by every place of one session.
+    hosts: Arc<Mutex<BTreeSet<String>>>,
+    search: Option<Arc<dyn Search>>,
     /// Whether a person let the session write its primary checkout.
     primary_allowed: AtomicBool,
 }
@@ -83,6 +100,8 @@ impl Place {
             primary: super::worktree::checkout(&root) == super::worktree::Checkout::Primary,
             primary_allowed: AtomicBool::new(false),
             writes_nowhere: false,
+            hosts: Arc::default(),
+            search: None,
             root,
             grants: Grants {
                 trees: (grants.trees.into_iter())
@@ -116,6 +135,45 @@ impl Place {
 
     pub(crate) fn writes_nowhere(&self) -> bool {
         self.writes_nowhere
+    }
+
+    /// The place, sharing `hosts` with the session's other places.
+    pub(crate) fn sharing_hosts(mut self, hosts: Arc<Mutex<BTreeSet<String>>>) -> Self {
+        self.hosts = hosts;
+        self
+    }
+
+    /// Whether the session may reach `host`: its project grants it (by
+    /// name, or `*.` and a domain above it), or a person let it.
+    pub(crate) fn reaches(&self, host: &str) -> bool {
+        let host = host.to_ascii_lowercase();
+        let granted = (self.grants.domains.iter()).any(|domain| {
+            let domain = domain.to_ascii_lowercase();
+            match domain.strip_prefix("*.") {
+                Some(above) => host.ends_with(&format!(".{above}")),
+                None => domain == host,
+            }
+        });
+        granted || (self.hosts.lock().unwrap_or_else(PoisonError::into_inner)).contains(&host)
+    }
+
+    /// A person let the session reach `host` from now on.
+    pub(crate) fn allow_host(&self, host: &str) {
+        (self.hosts.lock().unwrap_or_else(PoisonError::into_inner))
+            .insert(host.to_ascii_lowercase());
+    }
+
+    /// The hosts a person let the session reach.
+    pub(crate) fn allowed_hosts(&self) -> Vec<String> {
+        (self.hosts.lock().unwrap_or_else(PoisonError::into_inner))
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    /// The search service `web_search` asks, when there is one.
+    pub(crate) fn search(&self) -> Option<&Arc<dyn Search>> {
+        self.search.as_ref()
     }
 
     pub(crate) fn primary_read_only(&self) -> bool {

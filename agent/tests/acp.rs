@@ -27,7 +27,8 @@ impl Agent {
             .stdout(Stdio::piped())
             .env("HORIZON_CONFIG", dir.join("config.toml"))
             .env("HORIZON_AGENT_SESSIONS_DIR", dir.join("sessions"))
-            .env_remove("HORIZON_TEST_AGENT_KEY");
+            .env_remove("HORIZON_TEST_AGENT_KEY")
+            .env_remove("EXA_API_KEY");
         if let Some(key) = key {
             command.env("HORIZON_TEST_AGENT_KEY", key);
         }
@@ -1555,7 +1556,7 @@ fn a_task_runs_as_a_session_of_its_own_and_its_reply_comes_back() {
     let child_tools = offered(&sent[1]);
     assert_eq!(
         child_tools,
-        ["fs_read", "fs_glob", "fs_grep", "bash"],
+        ["fs_read", "fs_glob", "fs_grep", "bash", "web_fetch"],
         "{child_tools:?}"
     );
     let child_request = sent[1].to_string();
@@ -1642,5 +1643,71 @@ fn a_task_asks_a_person_under_its_own_session() {
         update(heard.last().unwrap())["stopReason"],
         json!("end_turn")
     );
+    assert!(agent.end().success());
+}
+
+#[test]
+fn a_host_web_fetch_is_let_reach_stays_open_for_the_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    // `.invalid` never resolves: each fetch fails without reaching anything.
+    let (url, bodies) = serve_script(vec![
+        Reply::Call(
+            "call_first",
+            "web_fetch",
+            json!({ "url": "https://docs.example.invalid/a" }),
+        ),
+        Reply::Call(
+            "call_second",
+            "web_fetch",
+            json!({ "url": "https://docs.example.invalid/b" }),
+        ),
+        Reply::Text(&["done"]),
+    ]);
+    configure(dir.path(), &url);
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": work, "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "read the docs" }] }),
+        &mut heard,
+    );
+    agent.updates_until(&mut heard, |message| {
+        message["method"] == json!("session/request_permission")
+    });
+    let asked = heard.last().unwrap().clone();
+    assert_eq!(
+        asked["params"]["subject"]["toolCall"]["toolCallId"],
+        json!("call_first")
+    );
+    assert!(
+        asked.to_string().contains("docs.example.invalid"),
+        "{asked}"
+    );
+    agent.send(json!({ "jsonrpc": "2.0", "id": asked["id"],
+                       "result": { "outcome": { "outcome": "selected", "optionId": "allow_once" } } }));
+    agent.updates_until(&mut heard, is_idle);
+    // The second fetch, to the same host, was not asked about.
+    let asks = (heard.iter())
+        .filter(|message| message["method"] == json!("session/request_permission"))
+        .count();
+    assert_eq!(asks, 1);
+    assert!(tool_call(&heard, "call_second", "failed").is_some());
+    // The model is offered web_fetch, and no web_search without a key.
+    let first = bodies.recv().unwrap().to_string();
+    assert!(first.contains("\"web_fetch\""), "{first}");
+    assert!(!first.contains("\"web_search\""), "{first}");
     assert!(agent.end().success());
 }

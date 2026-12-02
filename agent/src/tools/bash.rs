@@ -94,6 +94,7 @@ pub(crate) fn containment(place: &Place, input: &Bash) -> Containment {
         .writable
         .extend(place.grants().trees.iter().cloned());
     containment.domains = place.grants().domains.clone();
+    containment.domains.extend(place.allowed_hosts());
     for domain in &input.domains {
         if !containment.domains.contains(domain) {
             containment.domains.push(domain.clone());

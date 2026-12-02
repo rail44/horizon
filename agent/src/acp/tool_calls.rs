@@ -95,6 +95,11 @@ pub(crate) fn title(name: &str, input: &Value) -> String {
         "fs_grep" | "fs_glob" => {
             format!("Search {}", str_field(input, "pattern").unwrap_or_default())
         }
+        "web_search" => format!(
+            "Search the web for {}",
+            str_field(input, "query").unwrap_or_default()
+        ),
+        "web_fetch" => format!("Fetch {}", str_field(input, "url").unwrap_or_default()),
         other => other.to_string(),
     }
 }
@@ -104,7 +109,8 @@ fn kind(name: &str) -> v2::ToolKind {
         "fs_read" => v2::ToolKind::Read,
         "fs_write" | "fs_edit" => v2::ToolKind::Edit,
         "bash" => v2::ToolKind::Execute,
-        "fs_grep" | "fs_glob" => v2::ToolKind::Search,
+        "fs_grep" | "fs_glob" | "web_search" => v2::ToolKind::Search,
+        "web_fetch" => v2::ToolKind::Fetch,
         _ => v2::ToolKind::Other,
     }
 }

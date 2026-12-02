@@ -2,6 +2,7 @@
 //! loads the session from the record before each pass and the effects of a
 //! pass are written to it, so the record is all the turn's state.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -154,6 +155,8 @@ pub(crate) struct Store {
     pub(crate) client_tools: Option<Arc<ClientTools>>,
     /// What started the session, when another session did with `task`.
     pub(crate) task: Option<Task>,
+    /// The hosts a person let the session reach, kept across its places.
+    hosts: Arc<Mutex<BTreeSet<String>>>,
 }
 
 impl Store {
@@ -166,7 +169,9 @@ impl Store {
         client_tools: Option<Arc<ClientTools>>,
     ) -> Self {
         let task = record.header().ok().and_then(|header| header.task);
-        let place = Arc::new(placed(&places, id, started_in, started_in, task.as_ref()));
+        let hosts = Arc::default();
+        let place = placed(&places, id, started_in, started_in, task.as_ref());
+        let place = Arc::new(place.sharing_hosts(Arc::clone(&hosts)));
         Self {
             id: id.to_string(),
             record,
@@ -175,6 +180,7 @@ impl Store {
             place: Mutex::new(place),
             client_tools,
             task,
+            hosts,
         }
     }
 
@@ -199,13 +205,14 @@ impl Store {
             let mut place = self.place.lock().unwrap_or_else(PoisonError::into_inner);
             let canonical = root.canonicalize().unwrap_or_else(|_| root.clone());
             if place.root() != canonical {
-                *place = Arc::new(placed(
+                let moved = placed(
                     &self.places,
                     &self.id,
                     &root,
                     &self.started_in,
                     self.task.as_ref(),
-                ));
+                );
+                *place = Arc::new(moved.sharing_hosts(self.hosts.clone()));
             }
             place.clone()
         };

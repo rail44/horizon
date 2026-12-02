@@ -361,7 +361,9 @@ cyan = "#56b6c2"
 #             - Anything else is a domain name ("crates.io",
 #               "*.example.com") its proxy lets through. A host not listed
 #               is refused; a call names one it needs in its `domains`,
-#               approved for that call only.
+#               approved for that call only. web_fetch reaches these
+#               hosts without asking, and a host a person lets it reach
+#               stays open for the session, for bash too.
 #   mach_services — macOS only: services a contained call may look up
 #           (Fence's `macos.mach.lookup`).
 #
