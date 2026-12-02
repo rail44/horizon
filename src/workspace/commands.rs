@@ -141,20 +141,39 @@ impl Shell {
     fn run_extension_command(&self, extension: &Arc<Extension>, command: &str) {
         let named = (extension.commands.iter()).find(|listed| listed.name == command);
         if let Some(named) = named {
-            self.run_extension_command_with(extension, named.name, Vec::new());
+            let name = named.name;
+            self.run_extension_command_with(extension, name, Vec::new(), move |answer| {
+                if let Err(error) = answer {
+                    command_failed(name, &error);
+                }
+            });
         }
     }
 
-    /// [`Shell::run_extension_command`], given its arguments as WAVE text.
+    /// [`Shell::run_extension_command`], given its arguments as WAVE text:
+    /// `answered` hears what it answers, or why it was not carried out.
+    /// The instance is held until it has answered.
     pub(super) fn run_extension_command_with(
         &self,
         extension: &Arc<Extension>,
         command: &'static str,
         args: Vec<String>,
+        answered: impl FnOnce(Result<String, String>) + 'static,
     ) {
-        let carried = extension.clone();
-        self.run_for_extension(extension, command, move |running| {
-            carried.run_command(running, command, &args)
+        let held = match self.hold(extension) {
+            Ok(held) => held,
+            Err(error) => return answered(Err(error)),
+        };
+        let instance = held.instance().clone();
+        let failed = instance.failed;
+        extension.run_command(&instance.running, command, &args, move |answer| {
+            // What it said if it stopped is why it did not answer.
+            let answer = answer.map_err(|error| failed.said.get_untracked().unwrap_or(error));
+            // (Let go of after the instance's turn, which this is in.)
+            horizon_ui::spawn(async move {
+                drop(held);
+                answered(answer);
+            });
         });
     }
 

@@ -366,6 +366,9 @@ of a media type, making a new pane's state -- is a function of the
 plugin's, `async` or not, marked by who calls it (`#[command(..)]`,
 `#[open(types = [..])]`, `#[create]`), whose parameters the host reads
 from its type and asks for by it. The instance runs while a job does.
+An extension's own command answers whoever ran it: it returns
+`Result<String, String>`, or nothing, and the command line is answered
+with that once it has (`docs/board-as-extension-design.md`).
 What an extension runs apart from its views is a job it starts itself;
 it does not call itself through the shell.
 

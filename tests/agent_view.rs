@@ -162,14 +162,14 @@ impl Opened {
 
     /// What the CLI's `send` does: the agent extension's command.
     fn send(&self, text: &str) {
-        let answer = self.shell.control(&ControlRequest::Invoke(Invoke {
-            command: "plugin-command".to_string(),
-            args: serde_json::json!({
+        let answer = self.answered(
+            "plugin-command",
+            serde_json::json!({
                 "extension": "agent", "name": "send",
                 "arguments": [format!("\"{}\"", self.session), format!("\"{text}\"")],
             }),
-        }));
-        std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+        );
+        std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
     }
 
     /// Top and bottom of a node's box on the page.

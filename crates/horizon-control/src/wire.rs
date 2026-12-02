@@ -108,6 +108,14 @@ fn parse_line(line: &str) -> Result<Envelope, WireError> {
             EnvelopeBody::Ok { session_id }
         }
         "error" => EnvelopeBody::Error(serde_json::from_value::<ErrorMessage>(raw.payload)?),
+        "answered" => {
+            #[derive(Deserialize)]
+            struct AnsweredPayload {
+                text: String,
+            }
+            let text = serde_json::from_value::<AnsweredPayload>(raw.payload)?.text;
+            EnvelopeBody::Answered { text }
+        }
         "sessions" => EnvelopeBody::Sessions(serde_json::from_value::<Sessions>(raw.payload)?),
         "state" => EnvelopeBody::State(serde_json::from_value::<State>(raw.payload)?),
         "extensions" => {

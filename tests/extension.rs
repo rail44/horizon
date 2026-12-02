@@ -1315,30 +1315,49 @@ fn the_workspace_keeps_a_session_an_extension_hosts() {
 }
 
 /// An extension's own command that takes arguments, asked for by name
-/// with them.
+/// with them, and answered with what it answers.
 #[test]
-fn an_extensions_command_is_given_its_arguments() {
+fn an_extensions_command_is_given_its_arguments_and_answers() {
     let opened = open_with(Opening {
         extensions: vec![fixture()],
         ..Opening::default()
     });
-    let run = |arguments: serde_json::Value| {
-        opened.ask(
+    let run = |name: &str, arguments: serde_json::Value| {
+        opened.answered(
             "plugin-command",
             serde_json::json!({
-                "extension": "fixture", "name": "show-words-over", "arguments": arguments,
+                "extension": "fixture", "name": name, "arguments": arguments,
             }),
         )
     };
-    let answer = run(serde_json::json!([r#""ab""#, "2"]));
-    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    let answer = run("show-words-over", serde_json::json!([r#""ab""#, "2"]));
+    assert_eq!(
+        answer,
+        EnvelopeBody::Answered {
+            text: String::new()
+        }
+    );
     opened.until("the words over the workspace", || {
         opened.text().contains("abab")
     });
 
     // Arguments that are not its parameters' are refused.
-    let answer = run(serde_json::json!([r#""ab""#]));
+    let answer = run("show-words-over", serde_json::json!([r#""ab""#]));
     std::assert_matches!(answer, EnvelopeBody::Error { .. }, "{answer:?}");
+
+    // What it answers, or refuses, is the answer.
+    let answer = run("count-words", serde_json::json!([r#""one two three""#]));
+    assert_eq!(
+        answer,
+        EnvelopeBody::Answered {
+            text: "3".to_string()
+        }
+    );
+    let answer = run("count-words", serde_json::json!([r#""""#]));
+    let EnvelopeBody::Error(refused) = answer else {
+        panic!("{answer:?}");
+    };
+    assert!(refused.message.contains("no words to count"), "{refused:?}");
 }
 
 /// The real agent's program (`horizon-agent`, built by
@@ -1421,14 +1440,14 @@ fn a_new_agent_session_is_the_agent_extensions() {
 
     // The control plane's `send`, as the CLI sends it: the agent
     // extension's command.
-    let answer = opened.ask(
+    let answer = opened.answered(
         "plugin-command",
         serde_json::json!({
             "extension": "agent", "name": "send",
             "arguments": [format!("\"{named}\""), r#""and again""#],
         }),
     );
-    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
     opened.until("what was sent", || opened.text().contains("and again"));
 
     // Terminated, it is let go of.

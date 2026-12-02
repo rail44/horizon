@@ -91,6 +91,11 @@ pub enum EnvelopeBody {
         session_id: Option<String>,
     },
     Error(ErrorMessage),
+    /// What an extension's command answered its caller: text of its own,
+    /// empty where it says nothing.
+    Answered {
+        text: String,
+    },
     Sessions(Sessions),
     State(State),
     Extensions(Extensions),

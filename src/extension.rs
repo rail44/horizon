@@ -156,6 +156,49 @@ pub struct ExtensionCommand {
     /// The types of its parameters: one that takes any is not the
     /// palette's to carry out.
     pub parameters: Vec<Type>,
+    /// Whether it answers whoever ran it (`result<string, string>`), or
+    /// gives nothing.
+    pub answers: bool,
+}
+
+/// What hears a command's answer: what it answered, or, dropped before
+/// it did (the instance stopped, or was gone), that it was not carried
+/// out.
+struct Answer {
+    name: String,
+    told: Option<Told>,
+}
+
+/// Told a command's answer.
+type Told = Box<dyn FnOnce(Result<String, String>)>;
+
+impl Answer {
+    fn give(mut self, answer: Result<String, String>) {
+        if let Some(told) = self.told.take() {
+            told(answer);
+        }
+    }
+}
+
+impl Drop for Answer {
+    fn drop(&mut self) {
+        if let Some(told) = self.told.take() {
+            told(Err(format!("`{}` was not carried out", self.name)));
+        }
+    }
+}
+
+/// What a command's results say: its answer, or none.
+fn answered(results: &[Val]) -> Result<String, String> {
+    let text = |value: &Option<Box<Val>>| match value.as_deref() {
+        Some(Val::String(text)) => text.clone(),
+        _ => String::new(),
+    };
+    match results.first() {
+        Some(Val::Result(Ok(given))) => Ok(text(given)),
+        Some(Val::Result(Err(refused))) => Err(text(refused)),
+        _ => Ok(String::new()),
+    }
 }
 
 /// A package loaded: its component compiled, matched with its manifest.
@@ -232,8 +275,9 @@ struct Shape {
     /// The type `state` gives: what a pane keeps of the extension, if
     /// its panes keep anything.
     state: Option<Type>,
-    /// Those of its `commands` interface, with their parameters' types.
-    commands: Vec<(String, Vec<Type>)>,
+    /// Those of its `commands` interface, with their parameters' types
+    /// and whether each answers.
+    commands: Vec<(String, Vec<Type>, bool)>,
     /// What `create` takes, in order, if it exports one. (A file's
     /// `types` are the manifest's to say.)
     creates: Option<Vec<Parameter>>,
@@ -317,7 +361,23 @@ fn shape_of(compiled: &Compiled, provides: bool) -> Result<Shape, String> {
                      give"
                 ));
             }
-            commands.push((command.to_string(), taken));
+            let results: Vec<Type> = function.results().collect();
+            let answers = match results.as_slice() {
+                [] => false,
+                [Type::Result(result)]
+                    if matches!(result.ok(), Some(Type::String))
+                        && matches!(result.err(), Some(Type::String)) =>
+                {
+                    true
+                }
+                _ => {
+                    return Err(format!(
+                        "the command `{command}` answers with other than \
+                         `result<string, string>`"
+                    ));
+                }
+            };
+            commands.push((command.to_string(), taken, answers));
         }
         Ok(commands)
     };
@@ -465,7 +525,7 @@ impl Extension {
         }
         let named: Vec<String> = commands_taking
             .iter()
-            .map(|(name, _)| name.clone())
+            .map(|(name, ..)| name.clone())
             .collect();
         match_commands(&named, &manifest.commands)?;
         // (What the manifest says of how `create`'s file is asked for.)
@@ -483,9 +543,11 @@ impl Extension {
             (commands.into_iter())
                 .map(|(name, command)| ExtensionCommand {
                     parameters: (commands_taking.iter())
-                        .find(|(taking, _)| *taking == name)
-                        .map(|(_, parameters)| parameters.clone())
+                        .find(|(taking, ..)| *taking == name)
+                        .map(|(_, parameters, _)| parameters.clone())
                         .unwrap_or_default(),
+                    answers: (commands_taking.iter())
+                        .any(|(taking, _, answers)| *taking == name && *answers),
                     name: kept(name),
                     title: kept(command.title),
                     description: kept(command.description),
@@ -716,25 +778,44 @@ impl Extension {
     }
 
     /// Carries out the extension's own command `name` in its instance
-    /// `running`, given each parameter as WAVE text.
+    /// `running`, given each parameter as WAVE text, beside the instance's
+    /// other work: `answered` hears what it answers, or why it was not
+    /// carried out.
     pub fn run_command(
         &self,
         running: &Running,
         name: &str,
         args: &[String],
-    ) -> Result<(), String> {
+        answered: impl FnOnce(Result<String, String>) + 'static,
+    ) {
         let command = (self.commands.iter())
             .find(|command| command.name == name)
-            .ok_or_else(|| format!("`{}` has no command `{name}`", self.name))?;
-        let given = given(name, &command.parameters, args)?;
+            .ok_or_else(|| format!("`{}` has no command `{name}`", self.name));
+        let given = command
+            .and_then(|command| Ok((given(name, &command.parameters, args)?, command.answers)));
+        let (given, answers) = match given {
+            Ok(given) => given,
+            Err(error) => return answered(Err(error)),
+        };
+        let answer = Answer {
+            name: name.to_string(),
+            told: Some(Box::new(answered)),
+        };
         let named = name.to_string();
-        let ran = running.loaded.call(|plugin, accessor| {
+        running.loaded.queue(move |plugin, accessor| {
             Box::pin(async move {
                 let command = function(plugin, accessor, Some("commands"), &named)?;
-                command.call_concurrent(accessor, &given, &mut []).await
+                let mut results = match answers {
+                    true => vec![Val::Bool(false)],
+                    false => Vec::new(),
+                };
+                command
+                    .call_concurrent(accessor, &given, &mut results)
+                    .await?;
+                answer.give(self::answered(&results));
+                Ok(())
             })
         });
-        ran.ok_or_else(|| format!("`{name}` was not carried out"))
     }
 }
 

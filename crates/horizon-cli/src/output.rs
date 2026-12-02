@@ -21,6 +21,12 @@ pub fn render(body: &EnvelopeBody, json: bool, out: &mut impl Write) {
                 let _ = writeln!(out, "OK");
             }
         }
+        EnvelopeBody::Answered { text } if text.is_empty() => {
+            let _ = writeln!(out, "OK");
+        }
+        EnvelopeBody::Answered { text } => {
+            let _ = writeln!(out, "{text}");
+        }
         EnvelopeBody::Sessions(sessions) => render_sessions(sessions, out),
         EnvelopeBody::State(state) => render_state(state, out),
         EnvelopeBody::Extensions(extensions) => render_extensions(extensions, out),

@@ -65,6 +65,34 @@ impl Shell {
                     reply(error_body(error));
                 }
             }
+            // An extension's command is answered with what it answers.
+            Some(Command::ExtensionCommand {
+                extension,
+                name,
+                arguments,
+            }) => {
+                let found = (plugins::extension(&extension))
+                    .ok_or_else(|| format!("no extension `{extension}`"))
+                    .and_then(|found| {
+                        let command = (found.commands.iter())
+                            .find(|command| command.name == name)
+                            .map(|command| command.name)
+                            .ok_or_else(|| format!("`{extension}` has no command `{name}`"))?;
+                        found.check_command(command, &arguments)?;
+                        Ok((found, command))
+                    });
+                match found {
+                    Ok((found, command)) => {
+                        self.run_extension_command_with(&found, command, arguments, |answer| {
+                            reply(match answer {
+                                Ok(text) => EnvelopeBody::Answered { text },
+                                Err(error) => error_body(error),
+                            });
+                        });
+                    }
+                    Err(error) => reply(error_body(error)),
+                }
+            }
             // A new agent session is answered with the id its agent
             // names it with.
             Some(Command::New { .. }) => {
@@ -145,21 +173,6 @@ impl Shell {
                      cursor's pane shows"
                 )),
             },
-            Command::ExtensionCommand {
-                extension,
-                name,
-                arguments,
-            } => {
-                let found = (plugins::extension(&extension))
-                    .ok_or_else(|| format!("no extension `{extension}`"))?;
-                let command = (found.commands.iter())
-                    .find(|command| command.name == name)
-                    .map(|command| command.name)
-                    .ok_or_else(|| format!("`{extension}` has no command `{name}`"))?;
-                found.check_command(command, &arguments)?;
-                self.run_extension_command_with(&found, command, arguments);
-                done
-            }
             _ => Err(NOT_YET.to_string()),
         }
     }

@@ -38,6 +38,17 @@ mod fixture {
         crate::views::show_words_over(&words.repeat(times as usize));
     }
 
+    #[command(
+        title = "Count Words",
+        description = "Answer how many words it is given; none is refused."
+    )]
+    pub async fn count_words(words: String) -> Result<String, String> {
+        match words.split_whitespace().count() {
+            0 => Err("no words to count".to_string()),
+            counted => Ok(counted.to_string()),
+        }
+    }
+
     /// One of the fixture's views, by its name.
     #[view(pane)]
     pub mod named {

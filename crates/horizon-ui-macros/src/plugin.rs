@@ -260,7 +260,14 @@ fn signature(function: &ItemFn) -> syn::Result<(Vec<syn::Ident>, String)> {
         ReturnType::Default => String::new(),
         ReturnType::Type(_, ty) => format!(" -> {}", wit(ty)?),
     };
-    Ok((names, format!("func({}){result}", parameters.join(", "))))
+    let asynchronous = match function.sig.asyncness {
+        Some(_) => "async ",
+        None => "",
+    };
+    Ok((
+        names,
+        format!("{asynchronous}func({}){result}", parameters.join(", ")),
+    ))
 }
 
 /// Takes the attribute named `name` out of `attributes`.
@@ -274,10 +281,17 @@ fn forward(function: &ItemFn, names: &[syn::Ident]) -> Tokens {
     let name = &function.sig.ident;
     let inputs = &function.sig.inputs;
     let output = &function.sig.output;
-    quote! {
-        fn #name(#inputs) #output {
-            #name(#(#names),*)
-        }
+    match function.sig.asyncness {
+        Some(_) => quote! {
+            async fn #name(#inputs) #output {
+                #name(#(#names),*).await
+            }
+        },
+        None => quote! {
+            fn #name(#inputs) #output {
+                #name(#(#names),*)
+            }
+        },
     }
 }
 
@@ -325,6 +339,15 @@ impl Commands {
             return Ok(false);
         };
         let (names, shape) = signature(function)?;
+        // (What it gives is what it answers whoever ran it.)
+        if let ReturnType::Type(_, ty) = &function.sig.output
+            && wit(ty)? != "result<string, string>"
+        {
+            return Err(error(
+                ty.span(),
+                "a command answers `Result<String, String>`, or nothing",
+            ));
+        }
         self.said
             .push(command_of(&attribute, function.sig.ident.clone())?);
         let written = kebab(&function.sig.ident.to_string());
