@@ -25,6 +25,6 @@ pub use store::SubscribeStream;
 // path lived here; now the daemon needs them.
 pub use event::{BoardEvent, Envelope, ReadReport, SCHEMA, VERSION, read_text};
 pub use model::{fold, sorted_by_rank, tree_order};
-pub use path::{events_path, events_path_in};
+pub use path::{events_path, events_path_in, main_root};
 pub use rank::between as rank_between;
 pub use store::read_events;

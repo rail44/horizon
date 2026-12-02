@@ -46,7 +46,7 @@ pub fn try_run(args: &[String], stderr: &mut impl Write) -> Option<u8> {
         "wiki" => {
             let store = horizon_wiki::Store::for_dir(&dir);
             // Where its threads' agent sessions are to work.
-            if let (Some(store), Some(root)) = (&store, horizon_wiki::store::project_root(&dir)) {
+            if let (Some(store), Some(root)) = (&store, horizon_project::project_root(&dir)) {
                 let _ = store.remember_project(&root);
             }
             Some(serve(WikiServer { store }, stderr))

@@ -19,6 +19,7 @@ members = [
     "crates/horizon-board",
     "crates/horizon-logd",
     "crates/horizon-wiki",
+    "crates/horizon-project",
     "crates/horizon-ui",
     "crates/horizon-components",
     "crates/horizon-ui-macros",
@@ -193,6 +194,7 @@ portable-pty = "0.9.0"
 anyrender_vello_cpu = "0.19"
 # The wiki a test of the wiki's extension is shown over.
 horizon-wiki = { path = "crates/horizon-wiki" }
+horizon-project = { path = "crates/horizon-project" }
 # An image larger than the window, written for the image viewer's test.
 png = "0.18"
 # A component written as text, for what the host says of one it cannot

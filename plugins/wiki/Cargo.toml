@@ -15,6 +15,7 @@ horizon-ui = { path = "../../crates/horizon-ui" }
 horizon-components = { path = "../../crates/horizon-components" }
 # The pages, their comment threads, and where a project's are.
 horizon-wiki = { path = "../../crates/horizon-wiki" }
+horizon-project = { path = "../../crates/horizon-project" }
 horizon-markdown = { path = "../../crates/horizon-markdown" }
 keyboard-types = "0.8"
 # The page's blocks, as `horizon-wiki` reads them.

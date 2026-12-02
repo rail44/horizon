@@ -8,6 +8,8 @@ edition = "2024"
 # W3C Web Annotation, and the skill that maintains it. Depends on neither
 # horizon-agent nor gpui; the wiki extension and `horizon mcp wiki` use it.
 [dependencies]
+# A directory's project, and where Horizon's data is.
+horizon-project = { path = "../horizon-project" }
 # The front matter a page's view model splits off the body.
 horizon-markdown = { path = "../horizon-markdown" }
 libc = "0.2"

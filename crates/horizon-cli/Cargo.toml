@@ -8,6 +8,7 @@ horizon-board = { path = "../horizon-board" }
 horizon-control = { path = "../horizon-control" }
 # `horizon mcp wiki` serves the project wiki's page tools.
 horizon-wiki = { path = "../horizon-wiki" }
+horizon-project = { path = "../horizon-project" }
 # `wiki` resolves the caller's project wiki and page file itself, so the
 # shell is handed a path as `markdown` hands it one.
 # Not a "new" dependency in spirit: `horizon-control::contract::{Invoke,

@@ -86,7 +86,7 @@ mod wiki {
                 format!("{} is not in a repository with a wiki", directory.display())
             })?;
             // Where a thread's agent session is to work.
-            if let Some(root) = horizon_wiki::store::project_root(&directory) {
+            if let Some(root) = horizon_project::project_root(&directory) {
                 let _ = store.remember_project(&root);
             }
             let path = store.page_path(&page).map_err(|error| error.to_string())?;

@@ -2197,6 +2197,7 @@ dependencies = [
  "horizon-components",
  "horizon-config",
  "horizon-control",
+ "horizon-project",
  "horizon-shell-runtime",
  "horizon-terminal-core",
  "horizon-theme",
@@ -2263,6 +2264,7 @@ name = "horizon-board"
 version = "0.1.0"
 dependencies = [
  "ephyra",
+ "horizon-project",
  "horizon-wire",
  "libc",
  "remoc",
@@ -2280,6 +2282,7 @@ version = "0.1.0"
 dependencies = [
  "horizon-board",
  "horizon-control",
+ "horizon-project",
  "horizon-wiki",
  "rmcp",
  "serde_json",
@@ -2395,6 +2398,13 @@ dependencies = [
  "horizon-ui",
  "keyboard-types",
  "wit-bindgen 0.63.0",
+]
+
+[[package]]
+name = "horizon-project"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]
@@ -2564,6 +2574,7 @@ name = "horizon-wiki"
 version = "0.1.0"
 dependencies = [
  "horizon-markdown",
+ "horizon-project",
  "jsonschema",
  "libc",
  "markdown",
@@ -2581,6 +2592,7 @@ version = "0.1.0"
 dependencies = [
  "horizon-components",
  "horizon-markdown",
+ "horizon-project",
  "horizon-ui",
  "horizon-wiki",
  "keyboard-types",

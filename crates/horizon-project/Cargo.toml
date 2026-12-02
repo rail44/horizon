@@ -1,0 +1,14 @@
+[package]
+name = "horizon-project"
+version = "0.1.0"
+edition = "2024"
+
+# A directory's project and where Horizon keeps a project's data, for the
+# board and the wiki, natively and in a guest.
+[dependencies]
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
