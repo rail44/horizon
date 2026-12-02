@@ -33,7 +33,13 @@ pub(super) fn pressed(shell: Shell, event: &DomEvent) {
     // A chord bound to a command that cannot be carried out now is the
     // view's key.
     let command = match &bound {
-        Some(Bound::Command(name)) => shell.command(name).filter(|command| command.enabled),
+        Some(Bound::Command(name)) => {
+            let found = shell.command(name);
+            if found.is_none() {
+                shell.say_named_nothing(name);
+            }
+            found.filter(|command| command.enabled)
+        }
         _ => None,
     };
     let bound = bound.filter(|bound| *bound == Bound::OpenPalette || command.is_some());

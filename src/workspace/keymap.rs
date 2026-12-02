@@ -59,7 +59,7 @@ impl Default for Keymap {
 impl Keymap {
     /// The configuration's bindings. An entry that is not a chord is left
     /// out with a line on stderr; whether one names a command is known
-    /// when the chord is pressed ([`Keymap::unknown`]).
+    /// when the chord is pressed.
     pub fn from_config(config: &RawConfig) -> Self {
         let mut keymap = Self::default();
         // The configuration's come first: one of them on a built-in chord
@@ -93,17 +93,6 @@ impl Keymap {
     pub fn bound(&self, event: &BlitzKeyEvent) -> Option<Bound> {
         let binding = self.bindings.iter().find(|(chord, _)| chord.matches(event));
         binding.map(|(_, bound)| bound.clone())
-    }
-
-    /// The bindings that name none of `known`, as the configuration wrote
-    /// them: what to say once every command there can be is known.
-    pub fn unknown<'a>(&'a self, known: &[&str]) -> Vec<&'a str> {
-        (self.bindings.iter())
-            .filter_map(|(_, bound)| match bound {
-                Bound::Command(name) if !known.contains(&name.as_str()) => Some(name.as_str()),
-                _ => None,
-            })
-            .collect()
     }
 }
 
@@ -173,24 +162,11 @@ mod tests {
             keymap.bound(&character("A", chord)),
             Some(Bound::Command("add-board-task".to_string()))
         );
-        // One that names no command is kept, and said once the commands
-        // there can be are known.
+        // One that names no command is kept: what it names is looked for as
+        // it is pressed.
         assert_eq!(
             keymap.bound(&character("X", chord)),
             Some(Bound::Command("no-such-command".to_string()))
-        );
-        // (A terminal's copy and paste are known: macOS binds them to a
-        // second chord each.)
-        let known = [
-            "split-down",
-            "add-board-task",
-            "increase-font-size",
-            "copy-terminal-selection",
-            "paste-into-terminal",
-        ];
-        assert_eq!(
-            keymap.unknown(&known),
-            ["no-such-command", "decrease-font-size", "reset-font-size"]
         );
         assert!(
             keymap

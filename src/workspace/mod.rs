@@ -504,6 +504,9 @@ struct Kept {
     /// The list a workspace with no tab shows, while it has none.
     choices: Cell<Option<El>>,
     /// The extensions carrying out commands of their own.
+    /// The names of commands the configuration binds that were said to
+    /// name none, once each.
+    said_unknown: RefCell<HashSet<String>>,
     /// Each extension's instance, by its name (`instances`).
     instances: RefCell<HashMap<&'static str, Rc<instances::Instance>>>,
     /// The instances made for extensions' calls, until each is done.
@@ -1253,6 +1256,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
             over_asked: Cell::new(0),
             choices: Cell::new(None),
             instances: RefCell::default(),
+            said_unknown: RefCell::default(),
             providing: RefCell::default(),
             resuming: RefCell::default(),
             unreachable: RefCell::default(),

@@ -60,8 +60,6 @@ impl Shell {
                 plugins::take_in(loaded);
                 shell.kept().extensions_read.set(true);
                 shell.apply_startup_layout();
-                // (Every command there can be is known from here.)
-                shell.say_unknown_bindings();
                 shell.watch_extensions();
                 shell.remake_panes_of(&names);
                 // The sessions extensions host are kept from here. (No
@@ -93,7 +91,6 @@ impl Shell {
                         tried.push((name, file));
                     }
                     plugins::put(Arc::new(extension));
-                    shell.say_unknown_bindings();
                     shell.watch_extensions();
                     shell.remake_panes_of(&[name]);
                     then(shell, Ok(name));

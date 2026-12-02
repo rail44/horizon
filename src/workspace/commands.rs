@@ -178,20 +178,13 @@ impl Shell {
         }
     }
 
-    /// Says on stderr which of the configuration's bindings name no
-    /// command there can be: one of the shell's, or of any plugin's.
-    pub(super) fn say_unknown_bindings(&self) {
-        let mut known: Vec<&str> = CommandId::ALL.iter().map(|id| id.spec().name).collect();
-        known.extend(plugins::commands().iter().map(|listed| listed.name));
-        let extensions = plugins::extensions();
-        known.extend(
-            extensions
-                .iter()
-                .flat_map(|extension| &extension.commands)
-                .map(|command| command.name),
-        );
-        for name in self.kept().keymap.borrow().unknown(&known) {
-            eprintln!("horizon config: the keybinding to `{name}` names no command");
+    /// Says on stderr, once for each name, that a chord the
+    /// configuration binds names no command where it was pressed: a
+    /// pane's commands are those its view declares, known only then.
+    pub(super) fn say_named_nothing(&self, name: &str) {
+        let kept = self.kept();
+        if kept.said_unknown.borrow_mut().insert(name.to_string()) {
+            eprintln!("horizon config: the keybinding to `{name}` names no command here");
         }
     }
 
