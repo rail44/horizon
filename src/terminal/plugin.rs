@@ -1,15 +1,15 @@
 //! The terminal as a plugin: a view of the session it is given, and the
-//! clipboard's commands for it.
+//! clipboard's commands for it, which the view declares.
 
 use std::rc::Rc;
 
 use horizon_terminal_core::TerminalCommand;
 use horizon_theme_css::TerminalLook;
-use horizon_ui::Accessor;
-use horizon_ui::{Callback, request_paste};
+use horizon_ui::commands::Command;
+use horizon_ui::{Accessor, El, request_paste};
 
 use super::{OpenLink, Session, Terminal, TerminalView, build};
-use crate::plugin::{Command, Mounted, Plugin, Running, SessionPlugin};
+use crate::plugin::{Plugin, Running, SessionPlugin};
 use crate::terminald::Terminald;
 
 pub struct TerminalPlugin {
@@ -19,34 +19,32 @@ pub struct TerminalPlugin {
     pub open_link: Option<OpenLink>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TerminalPaneCommand {
-    CopySelection,
-    Paste,
-}
-
 impl TerminalPlugin {
-    /// [`Plugin::mount`], and the view's own state, for whatever looks at
-    /// what the view shows (the tests, the measurements).
-    pub fn mount_keeping(self) -> (Mounted<TerminalPaneCommand>, Terminal) {
+    /// The pane's view, with the clipboard's commands for it, and the
+    /// view's own state, for whatever looks at what the view shows (the
+    /// tests, the measurements).
+    pub fn view_keeping(self) -> (El, Terminal) {
         let session = self.session.clone();
         let (view, terminal) = build(TerminalView {
             session: self.session,
             look: self.look,
             open_link: self.open_link,
         });
-        let run = Callback::new(move |command| match command {
-            TerminalPaneCommand::CopySelection => session.copy_selection(),
-            // The clipboard's text arrives as a paste, at the view with
-            // the keys.
-            TerminalPaneCommand::Paste => request_paste(),
-        });
-        let mounted = Mounted {
-            view,
-            run,
-            enabled: None,
-        };
-        (mounted, terminal)
+        let view = view.commands(vec![
+            Command::new(
+                "copy-terminal-selection",
+                "Copy Terminal Selection",
+                move || {
+                    session.copy_selection();
+                },
+            )
+            .description("Copy the active terminal's selection to the clipboard."),
+            // (The clipboard's text arrives as a paste, at the view with
+            // the keys.)
+            Command::new("paste-into-terminal", "Paste into Terminal", request_paste)
+                .description("Paste the clipboard's text into the active terminal."),
+        ]);
+        (view, terminal)
     }
 }
 
@@ -54,34 +52,9 @@ impl Plugin for TerminalPlugin {
     const NAME: &'static str = "terminal";
     const TITLE: &'static str = "Terminal";
     type State = ();
-    type Command = TerminalPaneCommand;
-    type Asked = std::convert::Infallible;
-
-    fn commands() -> Vec<Command<TerminalPaneCommand>> {
-        vec![
-            Command {
-                name: "copy-terminal-selection",
-                title: "Copy Terminal Selection",
-                description: "Copy the active terminal's selection to the clipboard.",
-                destructive: false,
-                command: TerminalPaneCommand::CopySelection,
-            },
-            Command {
-                name: "paste-into-terminal",
-                title: "Paste into Terminal",
-                description: "Paste the clipboard's text into the active terminal.",
-                destructive: false,
-                command: TerminalPaneCommand::Paste,
-            },
-        ]
-    }
 
     fn create(given: crate::plugin::Given) -> Result<(), String> {
         given.done()
-    }
-
-    fn mount(self, _: (), _: Callback<std::convert::Infallible>) -> Mounted<TerminalPaneCommand> {
-        self.mount_keeping().0
     }
 }
 

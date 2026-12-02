@@ -20,12 +20,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use horizon_ui::blitz_dom::NodeId;
+use horizon_ui::commands::Command;
 use horizon_ui::{Component, El, each_layout, el};
 use horizon_ui::{Resource, effect};
 
 use crate::background::Background;
 use crate::extension::Extension;
-use crate::plugin::{Command, Mounted, Plugin as PanePlugin};
+use crate::plugin::Plugin as PanePlugin;
 use crate::plugin_host::{Asks, Failure, Limits};
 #[cfg(doc)]
 use crate::plugin_host::{CALL_LIMIT, MEMORY_LIMIT};
@@ -128,16 +129,15 @@ impl Preview {
         // (A change is taken as the file settles, with each layout.)
         each_layout(move |_| {
             if changed.settled() {
-                preview.execute(PreviewCommand::Reload);
+                preview.reload();
             }
         });
         preview
     }
 
-    pub fn execute(&self, command: PreviewCommand) {
-        match command {
-            PreviewCommand::Reload => self.read.refetch(),
-        }
+    /// Reads the extension's component from disk again.
+    pub fn reload(&self) {
+        self.read.refetch();
     }
 }
 
@@ -207,7 +207,10 @@ fn view(state: Preview, limits: Limits, wake: Wake) -> El {
     // plugin shows, as the pane is given them, or as the plugin is placed
     // in a pane that has them. (What is shown now, for the keys to be
     // handed to: an element, not something read as it changes.)
-    let root = el("div").class(styles::PREVIEW).attr("tabindex", "0");
+    let root = (el("div").class(styles::PREVIEW).attr("tabindex", "0")).commands(vec![
+        Command::new("reload-preview", "Reload Preview", move || state.reload())
+            .description("Read the active preview pane's extension from disk again."),
+    ]);
     let has_focus = root.has_focus();
     let placed = Rc::new(Cell::new(None::<El>));
     let shown_now = placed.clone();
@@ -262,33 +265,13 @@ fn view(state: Preview, limits: Limits, wake: Wake) -> El {
 }
 
 /// The preview as a plugin: a pane keeps what it shows, and comes back
-/// on it.
-pub struct PreviewPlugin {
-    pub background: Background,
-    pub wake: Wake,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PreviewCommand {
-    Reload,
-}
+/// on it. Its view is [`PreviewView`].
+pub struct PreviewPlugin;
 
 impl PanePlugin for PreviewPlugin {
     const NAME: &'static str = "preview";
     const TITLE: &'static str = "Preview";
     type State = Option<Target>;
-    type Command = PreviewCommand;
-    type Asked = std::convert::Infallible;
-
-    fn commands() -> Vec<Command<PreviewCommand>> {
-        vec![Command {
-            name: "reload-preview",
-            title: "Reload Preview",
-            description: "Read the active preview pane's extension from disk again.",
-            destructive: false,
-            command: PreviewCommand::Reload,
-        }]
-    }
 
     /// An extension's component, and what the extension's pane is made
     /// from.
@@ -302,23 +285,5 @@ impl PanePlugin for PreviewPlugin {
             arguments,
             directory,
         }))
-    }
-
-    fn mount(
-        self,
-        target: Option<Target>,
-        _: horizon_ui::Callback<std::convert::Infallible>,
-    ) -> Mounted<PreviewCommand> {
-        let preview = Preview::new(Accessor::value(target), self.background, self.wake.clone());
-        Mounted {
-            view: PreviewView {
-                preview,
-                limits: Limits::default(),
-                wake: self.wake,
-            }
-            .view(),
-            run: horizon_ui::Callback::new(move |command| preview.execute(command)),
-            enabled: None,
-        }
     }
 }

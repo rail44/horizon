@@ -1,10 +1,14 @@
-//! A view a pane shows as a plugin: it names the commands it carries out
-//! and keeps a state of its own, which the workspace saves under the
-//! plugin's name and hands back when the pane is made again.
+//! A view a pane shows as a plugin: it keeps a state of its own, which
+//! the workspace saves under the plugin's name and hands back when the
+//! pane is made again.
 //!
-//! What a built-in view implements here is what an extension's world
-//! exports (`docs/extension-boundary-design.md`): `mount` and the state,
-//! `create`, and a function per command.
+//! What a built-in view implements here is what an extension's view
+//! module has (`docs/extension-boundary-design.md`, "An extension's
+//! shape"): a name, a state and `create`. Its view is a component the
+//! workspace makes, which says its commands and its title in its
+//! document as an extension's does. The board's views are mounted with
+//! their commands apart ([`MountedPlugin`]) until the board is an
+//! extension.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -64,11 +68,18 @@ impl Given {
 pub trait Plugin {
     /// What the workspace saves a pane of it under.
     const NAME: &'static str;
-    /// A pane's title in the tab strip, unless [`Plugin::title`] says
-    /// otherwise.
+    /// A pane's title in the tab strip, unless its view says another.
     const TITLE: &'static str;
     /// What a pane of it keeps across runs.
     type State: Serialize + DeserializeOwned + Clone + PartialEq + 'static;
+
+    /// The state of a new pane, made from what was given for it.
+    fn create(given: Given) -> Result<Self::State, String>;
+}
+
+/// A plugin mounted on its state, whose commands are listed apart from
+/// its view's document: the board's two, until the board is an extension.
+pub trait MountedPlugin: Plugin {
     /// The commands it carries out.
     type Command: Copy + 'static;
     /// What it asks of whoever shows it.
@@ -76,15 +87,6 @@ pub trait Plugin {
 
     /// Its commands, in the order the palette lists them.
     fn commands() -> Vec<Command<Self::Command>>;
-
-    /// The state of a new pane, made from what was given for it.
-    fn create(given: Given) -> Result<Self::State, String>;
-
-    /// A pane's title in the tab strip, on `state`.
-    fn title(state: &Self::State) -> String {
-        let _ = state;
-        Self::TITLE.to_string()
-    }
 
     /// A pane's view, on `state`. `ask` hears what the view asks for.
     fn mount(self, state: Self::State, ask: Callback<Self::Asked>) -> Mounted<Self::Command>;

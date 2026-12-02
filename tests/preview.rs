@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use horizon::background::Background;
 use horizon::plugin_host::Limits;
-use horizon::preview::{Preview, PreviewCommand, PreviewView, Target};
+use horizon::preview::{Preview, PreviewView, Target};
 use horizon::wake::Wake;
 use horizon_theme_css::{Theme, themed};
 use horizon_ui::blitz_dom::NodeId;
@@ -328,7 +328,7 @@ fn an_extension_s_file_replaced_is_read_and_shown_again() {
 
     // And when asked to.
     let second = opened.all("shown")[0];
-    opened.preview.execute(PreviewCommand::Reload);
+    opened.preview.reload();
     opened.app.run_effects();
     opened.until("a reload", || {
         opened

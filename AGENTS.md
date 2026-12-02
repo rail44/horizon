@@ -491,8 +491,8 @@ their wiring:
   files rather than large monolith modules.
 - **Operations go through the command model.** User-visible operations are
   `CommandId` variants executed via `Shell::execute`
-  (`src/workspace/commands.rs`), the commands of the plugin a pane shows
-  (`src/plugin.rs`'s `Plugin::commands`, run on the cursor's pane), or an
+  (`src/workspace/commands.rs`), the commands a pane's view declares on
+  its elements (`El::commands`, run on the cursor's pane), or an
   extension's own commands, which need no pane. `Shell::commands` lists
   the three as one and `Shell::run` carries one out: buttons, keyboard
   shortcuts, the palette and the command line are bindings to that list —

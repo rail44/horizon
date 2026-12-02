@@ -3,8 +3,8 @@
 Status: the layer of the boundary is decided and built ("Decided", board
 #76). What an extension is made of -- its instance, its views, its jobs --
 is decided again in "An extension's shape" (board #95, 2026-12-02), and
-built for the extensions; the built-in views and an extension of
-several views of a pane are still to be. The sections before them are
+built for the extensions, the terminal and the preview; the board's
+views, with an extension of several views of a pane, are still to be. The sections before them are
 the comparison the layer was decided from.
 
 A view is a function that builds elements once and follows signals
@@ -292,10 +292,10 @@ export's task that spawned it.
 
 ## An extension's shape
 
-Decided 2026-12-02 on board #95; built for the extensions (stages 1 to
-3 at the end). Still to be: several views of a pane in one extension,
-with the names that tell them apart and which view of the status bar
-is shown, when the board becomes an extension; and stage 4.
+Decided 2026-12-02 on board #95; built (the stages at the end) but for
+the board. Still to be, when the board becomes an extension: several
+views of a pane in one extension, with the names that tell them apart
+and which view of the status bar is shown.
 
 **One instance for each extension.** An extension's panes, its view at the
 bottom of the window, its jobs and what it provides to other extensions
@@ -394,7 +394,8 @@ keeping a root for each place it is shown in: built. (2) Views as
 components, their titles and commands in their document: built. (3)
 Jobs, `#[call]` gone, a new pane's state and what is provided to other
 extensions in the one instance: built. (4) The built-in views to the
-same shape.
+same shape: the terminal and the preview, built; the board's two are
+not, as the board is to be an extension (board #95).
 
 ## Decided
 
@@ -662,12 +663,14 @@ The decisions and who made them are on board #76. What they come to:
   works in, or the one the shell was started in. A file outside it is
   named on the command line.
 - **The built-in views are written to the same shape** (`src/plugin.rs`'s
-  `Plugin`: a name, a state type, the commands, `mount`). Every view is
-  one, the terminal and the agent included: they are built in and run in
-  the shell's process, while their sessions stay in `horizon-terminald`
-  and the `horizon-agent-acp` child. A pane is a plugin and, for those two, the
-  session it shows; the session is the host's and is given to the plugin
-  apart from its state. What the host needs of a kind of session -- the
+  `Plugin`: a name, a state type, `create`; the view a component that
+  declares its commands and title in its document, which the shell reads
+  as it reads an extension's). The board's two are still mounted with
+  their commands listed apart (`MountedPlugin`) until the board is an
+  extension. The terminal is built in and runs in the shell's process,
+  while its sessions stay in `horizon-terminald`. A pane is a plugin and,
+  for the terminal, the session it shows; the session is the host's and
+  is given to the plugin apart from its state. What the host needs of a kind of session -- the
   sessions its runtime runs, and how one ends -- the plugin provides
   (`SessionPlugin`), so listing, ending and the startup reconciliation
   with the runtimes do not depend on the kind.

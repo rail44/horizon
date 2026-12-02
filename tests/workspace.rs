@@ -632,6 +632,17 @@ fn the_palette_runs_the_command_chosen_from_what_is_typed() {
 }
 
 #[test]
+fn a_terminals_commands_are_those_its_view_declares() {
+    let opened = open();
+    assert!(opened.shell.execute_plugin("copy-terminal-selection"));
+    assert!(!opened.shell.execute_plugin("reload-preview"));
+    opened.chord();
+    opened.character(":");
+    opened.commit("copy terminal selection");
+    assert_eq!(opened.all("item").len(), 1);
+}
+
+#[test]
 fn a_boundary_dragged_changes_the_panes_shares_and_builds_nothing() {
     let opened = open();
     opened.chord();

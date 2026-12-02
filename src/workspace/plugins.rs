@@ -7,7 +7,7 @@ use std::sync::Arc;
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::commands::Declared;
 use horizon_ui::{Accessor, Setter, effect, signal};
-use horizon_ui::{Callback, El, el};
+use horizon_ui::{Callback, Component, El, el};
 
 mod styles {
     horizon_ui::css_module! {"
@@ -30,9 +30,9 @@ use crate::board::plugin::{
 };
 use crate::board::{list, thread};
 use crate::extension::Extension;
-use crate::plugin::{Given, Mounted, Plugin};
-use crate::plugin_host::{Failure, ThemeAsks};
-use crate::preview::{PreviewPlugin, Target};
+use crate::plugin::{Given, Mounted, MountedPlugin, Plugin};
+use crate::plugin_host::{Failure, Limits, ThemeAsks};
+use crate::preview::{Preview, PreviewPlugin, PreviewView, Target};
 use crate::terminal::plugin::TerminalPlugin;
 use horizon_theme::seed::{ResolvedFallback, Seed};
 use horizon_theme_css::Theme;
@@ -48,7 +48,7 @@ pub(super) struct Listed {
     pub destructive: bool,
 }
 
-fn listed<P: Plugin>() -> Vec<Listed> {
+fn listed<P: MountedPlugin>() -> Vec<Listed> {
     (P::commands().into_iter())
         .map(|command| Listed {
             plugin: P::NAME,
@@ -97,12 +97,11 @@ pub(super) fn extension(name: &str) -> Option<Arc<Extension>> {
     })
 }
 
-/// Every plugin's commands, in the order the palette lists them.
+/// The commands of the plugins that list them apart from their views
+/// (the board's), in the order the palette lists them.
 pub(super) fn commands() -> Vec<Listed> {
     let mut commands = listed::<BoardListPlugin>();
     commands.extend(listed::<BoardThreadPlugin>());
-    commands.extend(listed::<PreviewPlugin>());
-    commands.extend(listed::<TerminalPlugin>());
     commands
 }
 
@@ -110,7 +109,7 @@ pub(super) fn commands() -> Vec<Listed> {
 pub(super) fn pane<P: Plugin>(state: P::State) -> PluginPane {
     PluginPane {
         name: P::NAME.to_string(),
-        title: P::title(&state),
+        title: P::TITLE.to_string(),
         state: serde_json::to_value(state).unwrap_or_default(),
     }
 }
@@ -127,7 +126,7 @@ pub(super) struct Shown {
     run: Rc<dyn Fn(&str) -> bool>,
     enabled: Rc<dyn Fn(&str) -> bool>,
     /// The commands the view declares in its document, where it says them
-    /// there (an extension's); a built-in plugin's are its `commands()`.
+    /// there; the board's are its `commands()`.
     declared: Option<Accessor<Vec<Declared>>>,
 }
 
@@ -140,6 +139,55 @@ impl Shown {
             enabled: Rc::new(|_: &str| false),
             declared: None,
         }
+    }
+
+    /// What a pane keeps of `plugin`'s view under `root`, which says its
+    /// commands and its title in its document: read after each layout, the
+    /// commands with the elements that declare them, which `run_at`
+    /// carries one out at. The title is the one the view says now.
+    pub(super) fn of_document(
+        plugin: &'static str,
+        root: El,
+        run_at: impl Fn(El, &str) -> bool + 'static,
+    ) -> (Self, Accessor<Option<String>>) {
+        let (declared, set_declared) = signal(Vec::<(El, Declared)>::new());
+        let (title, set_title) = signal(None::<String>);
+        horizon_ui::each_layout(move |page| {
+            let now = page.commands_in(root);
+            if declared.with_untracked(|was| *was != now) {
+                set_declared.set(now);
+            }
+            let said = page.title_in(root);
+            if title.with_untracked(|was| *was != said) {
+                set_title.set(said);
+            }
+        });
+        let shown = Self {
+            plugin,
+            run: Rc::new(move |command: &str| {
+                let at = declared.with_untracked(|declared| {
+                    (declared.iter())
+                        .find(|(_, declared)| declared.name == command)
+                        .map(|(element, _)| *element)
+                });
+                at.is_some_and(|element| run_at(element, command))
+            }),
+            enabled: Rc::new(|_: &str| true),
+            declared: Some(Accessor::from(move || {
+                declared.with(|declared| {
+                    (declared.iter())
+                        .map(|(_, command)| command.clone())
+                        .collect()
+                })
+            })),
+        };
+        (shown, title)
+    }
+
+    /// What a pane keeps of a built-in view under `root` that says its
+    /// commands in its document, carried out in the shell.
+    pub(super) fn built_in(plugin: &'static str, root: El) -> (Self, Accessor<Option<String>>) {
+        Self::of_document(plugin, root, horizon_ui::commands::run)
     }
 
     /// The commands the view declares now, where it says them in its
@@ -216,11 +264,18 @@ impl Shell {
                 })
             }
             PreviewPlugin::NAME => {
-                let plugin = PreviewPlugin {
-                    background: background(),
+                let target: Option<Target> = serde_json::from_value(state.clone()).ok()?;
+                let preview =
+                    Preview::new(Accessor::value(target), background(), kept.wake.clone());
+                let root = PreviewView {
+                    preview,
+                    limits: Limits::default(),
                     wake: kept.wake.clone(),
-                };
-                self.mount(pane, plugin, state, |never| match never {})
+                }
+                .view();
+                let (plugin, title) = Shown::built_in(PreviewPlugin::NAME, root);
+                self.keeps_in_model(pane, shown, title, Accessor::value(shown.state.clone()));
+                Some((root, plugin))
             }
             name => {
                 let extension = extension(name)?;
@@ -231,7 +286,7 @@ impl Shell {
 
     /// `plugin`'s view on `state`, whose state the model keeps for the
     /// pane as it changes.
-    fn mount<P: Plugin>(
+    fn mount<P: MountedPlugin>(
         &self,
         _pane: PaneId,
         plugin: P,
@@ -243,7 +298,7 @@ impl Shell {
     }
 
     /// What a pane keeps of `P`'s view: its element, and its commands.
-    pub(super) fn shown<P: Plugin>(&self, mounted: Mounted<P::Command>) -> (El, Shown) {
+    fn shown<P: MountedPlugin>(&self, mounted: Mounted<P::Command>) -> (El, Shown) {
         let Mounted { view, run, enabled } = mounted;
         let commands = Rc::new(P::commands());
         let named = commands.clone();
@@ -268,6 +323,29 @@ impl Shell {
                 declared: None,
             },
         )
+    }
+
+    /// Keeps in the model, for `pane`, what its plugin's view keeps: the
+    /// `state` it says and the `title` it says in its document, else the
+    /// one `shown` was made with.
+    fn keeps_in_model(
+        &self,
+        pane: PaneId,
+        shown: &PluginPane,
+        title: Accessor<Option<String>>,
+        state: Accessor<serde_json::Value>,
+    ) {
+        let shell = *self;
+        let name = shown.name.clone();
+        let made = shown.title.clone();
+        effect(move |_| {
+            let now = PluginPane {
+                name: name.clone(),
+                title: title.get().unwrap_or_else(|| made.clone()),
+                state: state.get(),
+            };
+            shell.kept_in_model(pane, now);
+        });
     }
 
     /// Keeps `now` in the model for `pane`, if the model says otherwise.
@@ -372,8 +450,6 @@ impl Shell {
         extension: Arc<Extension>,
         shown: &PluginPane,
     ) -> (El, Shown) {
-        let shell = *self;
-        let (title, set_title) = signal(shown.title.clone());
         let (state, set_state) = signal(shown.state.clone());
         let name = extension.name;
         let (root, held) = self.run_extension(&extension, shown.state.as_str());
@@ -392,50 +468,11 @@ impl Shell {
             instance.unmount(view);
             drop(held);
         });
-        // What the pane keeps, and its title, as the pane says they are.
-        effect(move |_| {
-            let now = PluginPane {
-                name: name.to_string(),
-                title: title.get(),
-                state: state.get(),
-            };
-            shell.kept_in_model(pane, now);
+        let (plugin, title) = Shown::of_document(name, root, move |element, command| {
+            running.command(element, command)
         });
-        // The title and the commands its view says, read from its document
-        // after each layout, the commands with the elements that declare
-        // them.
-        let (declared, set_declared) = signal(Vec::<(El, Declared)>::new());
-        horizon_ui::each_layout(move |page| {
-            let now = page.commands_in(root);
-            if declared.with_untracked(|was| *was != now) {
-                set_declared.set(now);
-            }
-            if let Some(said) = page.title_in(root)
-                && title.with_untracked(|was| *was != said)
-            {
-                set_title.set(said);
-            }
-        });
-        let shown = Shown {
-            plugin: name,
-            run: Rc::new(move |command: &str| {
-                let at = declared.with_untracked(|declared| {
-                    (declared.iter())
-                        .find(|(_, declared)| declared.name == command)
-                        .map(|(element, _)| *element)
-                });
-                at.is_some_and(|element| running.command(element, command))
-            }),
-            enabled: Rc::new(|_: &str| true),
-            declared: Some(Accessor::from(move || {
-                declared.with(|declared| {
-                    (declared.iter())
-                        .map(|(_, command)| command.clone())
-                        .collect()
-                })
-            })),
-        };
-        (root, shown)
+        self.keeps_in_model(pane, shown, title, state);
+        (root, plugin)
     }
 }
 

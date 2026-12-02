@@ -34,6 +34,7 @@ use horizon_workspace::title::derive_session_title;
 use horizon_workspace::{PaneId, SessionId, SessionKind, Side, SplitAxis, Workspace};
 
 use crate::board;
+use crate::plugin::Plugin;
 use crate::plugin_host::OpenUrl;
 use crate::terminal::plugin::TerminalPlugin;
 use crate::terminal::{Session, Terminal};
@@ -685,14 +686,14 @@ impl Shell {
                     if let Some(waker) = kept.waker.borrow().clone() {
                         session.set_waker(waker);
                     }
-                    let (mounted, view) = TerminalPlugin {
+                    let (root, view) = TerminalPlugin {
                         session,
                         look: Accessor::from(move || shell.theme.with(Theme::terminal)),
                         open_link: Some(Rc::new(move |link: &str| shell.follow_link(link))),
                     }
-                    .mount_keeping();
+                    .view_keeping();
                     terminal = Some((session_id, view));
-                    let (root, plugin) = self.shown::<TerminalPlugin>(mounted);
+                    let (plugin, _) = plugins::Shown::built_in(TerminalPlugin::NAME, root);
                     shown_plugin = Some(plugin);
                     root
                 }
@@ -1038,7 +1039,6 @@ impl Shell {
         Some(self.view_of(pane)?.plugin?.plugin)
     }
 
-    /// The commands of the plugin the cursor's pane shows, by name.
     /// Carries out the command `name` of the plugin the cursor's pane
     /// shows; `false` when it has none of that name.
     pub fn execute_plugin(&self, name: &str) -> bool {

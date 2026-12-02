@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Activity, Sessions, Source, list, thread};
 use crate::background::Background;
-use crate::plugin::{Command, Mounted, Plugin};
+use crate::plugin::{Command, Mounted, MountedPlugin, Plugin};
 
 /// The sessions a view's tasks are bound to, said through `ask` whenever
 /// they change.
@@ -55,6 +55,13 @@ impl Plugin for BoardListPlugin {
     const NAME: &'static str = "board-list";
     const TITLE: &'static str = "Board";
     type State = ();
+
+    fn create(given: crate::plugin::Given) -> Result<(), String> {
+        given.done()
+    }
+}
+
+impl MountedPlugin for BoardListPlugin {
     type Command = BoardListCommand;
     type Asked = ListAsked;
 
@@ -111,10 +118,6 @@ impl Plugin for BoardListPlugin {
                 Reorder,
             ),
         ]
-    }
-
-    fn create(given: crate::plugin::Given) -> Result<(), String> {
-        given.done()
     }
 
     fn mount(self, _: (), ask: Callback<ListAsked>) -> Mounted<BoardListCommand> {
@@ -188,6 +191,17 @@ impl Plugin for BoardThreadPlugin {
     const NAME: &'static str = "board-thread";
     const TITLE: &'static str = "Thread";
     type State = ThreadState;
+
+    fn create(mut given: crate::plugin::Given) -> Result<ThreadState, String> {
+        let task = (given.argument())
+            .and_then(|task| task.parse().ok())
+            .ok_or("a task's number is needed")?;
+        given.done()?;
+        Ok(ThreadState { task })
+    }
+}
+
+impl MountedPlugin for BoardThreadPlugin {
     type Command = BoardThreadCommand;
     type Asked = ThreadAsked;
 
@@ -232,14 +246,6 @@ impl Plugin for BoardThreadPlugin {
                 ToggleClosed,
             ),
         ]
-    }
-
-    fn create(mut given: crate::plugin::Given) -> Result<ThreadState, String> {
-        let task = (given.argument())
-            .and_then(|task| task.parse().ok())
-            .ok_or("a task's number is needed")?;
-        given.done()?;
-        Ok(ThreadState { task })
     }
 
     fn mount(self, state: ThreadState, ask: Callback<ThreadAsked>) -> Mounted<BoardThreadCommand> {
