@@ -8,6 +8,7 @@ pub(crate) mod fs;
 pub(crate) mod input;
 pub(crate) mod output;
 pub(crate) mod place;
+pub(crate) mod worktree;
 
 use std::sync::Arc;
 
@@ -73,6 +74,10 @@ async fn run(
         Input::Grep(input) => fs::grep(&place, &input, true),
         Input::WriteFile(input) => fs::write(&place, &input),
         Input::EditFiles(input) => fs::edit(&place, &input),
+        Input::WorktreeEnter => match worktree::enter(place.root()) {
+            Ok(entered) => output::Response::succeeded(entered),
+            Err(message) => output::error(message),
+        },
         Input::Bash(_) => unreachable!("bash runs on its own"),
     };
     match input {
@@ -94,6 +99,9 @@ pub(crate) struct Reach {
     pub(crate) reads_outside: Option<String>,
     /// A path it writes inside the workspace's `.git`.
     pub(crate) writes_git_metadata: Option<String>,
+    /// A path it writes in a repository's primary checkout that no person
+    /// let the session write yet.
+    pub(crate) writes_primary_checkout: Option<String>,
     /// That `bash` runs on the host: asked for, or no sandbox can contain it.
     pub(crate) runs_on_host: bool,
     /// Hosts `bash` asks to reach beyond the granted ones.
@@ -122,12 +130,18 @@ pub(crate) fn reach(place: &Place, name: &str, arguments: Value) -> Option<Reach
         Input::WriteFile(WriteFile { path, .. }) => {
             reach.writes_git_metadata =
                 fs::safety::is_in_git_metadata(place, path).then(|| path.clone());
+            reach.writes_primary_checkout = place.primary_read_only().then(|| path.clone());
         }
         Input::EditFiles(edits) => {
             reach.writes_git_metadata = (edits.edits.iter())
                 .find(|edit| fs::safety::is_in_git_metadata(place, &edit.path))
                 .map(|edit| edit.path.clone());
+            reach.writes_primary_checkout = (place.primary_read_only())
+                .then(|| edits.edits.first().map(|edit| edit.path.clone()))
+                .flatten();
         }
+        // It makes a worktree beside the checkout, and changes nothing in it.
+        Input::WorktreeEnter => {}
         Input::Bash(input) => {
             reach.runs_on_host = !bash::contained(place, input);
             if !reach.runs_on_host {
@@ -222,6 +236,21 @@ fn definitions() -> Vec<Tool> {
              read or grep the spilled file instead of re-running the command."
                 .to_string(),
             schema::<Bash>(),
+        ),
+        tool(
+            worktree::TOOL,
+            "Move this session into a new git worktree of its repository, on a new branch \
+             `horizon/<name>` at the current HEAD, made under `.horizon/worktrees/` at the \
+             repository's top level. Use it when the person or the project's instructions \
+             (AGENTS.md, CLAUDE.md) ask you to work in a worktree, or before writing a \
+             repository's primary checkout, which the sandbox does not write until a person \
+             allows it. From the next call on, every tool works there and relative paths \
+             resolve there. Uncommitted changes are not carried over; files the repository \
+             ignores are copied only when `.worktreeinclude` names them. The worktree is \
+             removed when the session is terminated, unless it holds changes or commits of \
+             its own. Takes no arguments."
+                .to_string(),
+            schema::<input::NoArguments>(),
         ),
     ]
 }

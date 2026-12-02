@@ -145,6 +145,20 @@ pub(crate) fn server_not_started(why: &str) -> v2::SessionUpdate {
     )
 }
 
+/// That the session's information changed: the client reads where it
+/// works again.
+pub(crate) fn moved() -> v2::SessionUpdate {
+    v2::SessionUpdate::SessionInfoUpdate(v2::SessionInfoUpdate::new())
+}
+
+/// What the person is told of a worktree kept when its session ended.
+pub(crate) fn worktree_kept(why: &str) -> v2::SessionUpdate {
+    v2::SessionUpdate::Notice(
+        v2::Notice::new(v2::NoticeSeverity::Info, "The session's worktree is kept")
+            .description(why.to_string()),
+    )
+}
+
 /// What the person is told of a failure.
 pub(crate) fn failure(why: &str) -> v2::SessionUpdate {
     v2::SessionUpdate::Notice(

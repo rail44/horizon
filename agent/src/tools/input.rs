@@ -185,6 +185,7 @@ pub(crate) enum Input {
     WriteFile(WriteFile),
     EditFiles(EditFiles),
     Bash(Bash),
+    WorktreeEnter,
 }
 
 impl Input {
@@ -210,7 +211,16 @@ impl Input {
                 }
                 Self::Bash(bash)
             }
+            "worktree_enter" => {
+                let _: NoArguments = decode(name, arguments)?;
+                Self::WorktreeEnter
+            }
             other => return Err(format!("no tool `{other}`")),
         })
     }
 }
+
+/// The input of a tool that takes none.
+#[derive(Clone, Debug, Default, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NoArguments {}

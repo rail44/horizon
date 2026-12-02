@@ -259,3 +259,115 @@ async fn versions_restored_from_what_calls_answered_let_an_edit_go_without_a_rea
     .to_json();
     assert_eq!(edited["applied_count"], json!(1), "{edited}");
 }
+
+/// `bash`'s input for `command`.
+fn bash_input(command: &str) -> input::Bash {
+    match Input::parse("bash", json!({ "command": command })).unwrap() {
+        Input::Bash(bash) => bash,
+        _ => unreachable!(),
+    }
+}
+
+/// Runs git in `dir`, sent to `dir`'s repository whatever the test's
+/// environment says.
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let mut command = std::process::Command::new("git");
+    command.args(args).current_dir(dir);
+    for key in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+    ] {
+        command.env_remove(key);
+    }
+    assert!(command.status().unwrap().success(), "git {args:?}");
+}
+
+/// A repository with one commit in `dir`.
+fn repository(dir: &std::path::Path) -> std::path::PathBuf {
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["-c", "init.defaultBranch=main", "init", "-q"]);
+    std::fs::create_dir_all(repo.join(".git/hooks")).unwrap();
+    std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+    git(&repo, &["add", "a.txt"]);
+    let author = [
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "-c",
+        "commit.gpgsign=false",
+    ];
+    git(&repo, &[&author[..], &["commit", "-q", "-m", "a"]].concat());
+    repo.canonicalize().unwrap()
+}
+
+#[test]
+fn a_primary_checkout_is_written_only_once_a_person_allowed_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = repository(dir.path());
+    let place = Place::for_test(&repo);
+    assert!(place.primary_read_only());
+
+    // The sandbox does not write the checkout, its metadata included.
+    let contained = bash::containment(&place, &bash_input("touch b.txt"));
+    assert!(
+        !contained.writable.iter().any(|tree| repo.starts_with(tree)),
+        "{contained:?}"
+    );
+    // The file tools say they write it.
+    let write = reach(
+        &place,
+        "fs_write",
+        json!({ "path": "b.txt", "content": "b" }),
+    )
+    .unwrap();
+    assert_eq!(write.writes_primary_checkout.as_deref(), Some("b.txt"));
+    assert!(
+        reach(&place, "fs_read", json!({ "path": "a.txt" }))
+            .unwrap()
+            .writes_primary_checkout
+            .is_none()
+    );
+
+    place.allow_primary();
+    assert!(!place.primary_read_only());
+    let contained = bash::containment(&place, &bash_input("touch b.txt"));
+    assert!(contained.writable.contains(&repo), "{contained:?}");
+    assert!(
+        contained.read_only.contains(&repo.join(".git/hooks")),
+        "{contained:?}"
+    );
+    let write = reach(
+        &place,
+        "fs_write",
+        json!({ "path": "b.txt", "content": "b" }),
+    )
+    .unwrap();
+    assert!(write.writes_primary_checkout.is_none());
+}
+
+#[test]
+fn a_worktrees_sandbox_writes_the_repositorys_common_git_directory_but_not_its_hooks() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = repository(dir.path());
+    let entered = worktree::enter(&repo).unwrap();
+    let place = Place::for_test(&entered.root);
+    assert!(!place.primary_read_only());
+    let contained = bash::containment(&place, &bash_input("git commit"));
+    assert!(contained.writable.contains(&entered.root), "{contained:?}");
+    assert!(
+        contained.writable.contains(&repo.join(".git")),
+        "{contained:?}"
+    );
+    assert!(
+        contained.read_only.contains(&repo.join(".git/hooks")),
+        "{contained:?}"
+    );
+    assert!(
+        contained.read_only.contains(&entered.root.join(".git")),
+        "{contained:?}"
+    );
+}

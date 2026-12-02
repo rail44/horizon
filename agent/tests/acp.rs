@@ -4,7 +4,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -346,7 +346,10 @@ fn a_turn_without_a_model_to_run_on_fails_and_says_why() {
         json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "hello" }] }),
         &mut heard,
     );
-    agent.updates_until(&mut heard, is_idle);
+    // The turn fails at once: it may be over before the prompt is answered.
+    if !heard.iter().any(is_idle) {
+        agent.updates_until(&mut heard, is_idle);
+    }
     let notice = heard
         .iter()
         .find(|message| kind(message) == "notice")
@@ -875,5 +878,197 @@ fn the_tools_the_client_hands_are_offered_and_run_asking_for_those_that_change()
         "{first}"
     );
     assert!(!first.contains("broken__"), "{first}");
+    assert!(agent.end().success());
+}
+
+/// Runs git in `dir`, sent to `dir`'s repository whatever the test's
+/// environment says.
+fn git(dir: &Path, args: &[&str]) {
+    let mut command = Command::new("git");
+    command.args(args).current_dir(dir);
+    for key in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+    ] {
+        command.env_remove(key);
+    }
+    assert!(command.status().unwrap().success(), "git {args:?}");
+}
+
+/// A repository with one commit in `dir`.
+fn repository(dir: &Path) -> PathBuf {
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["-c", "init.defaultBranch=main", "init", "-q"]);
+    std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+    git(&repo, &["add", "a.txt"]);
+    let author = [
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "-c",
+        "commit.gpgsign=false",
+    ];
+    git(&repo, &[&author[..], &["commit", "-q", "-m", "a"]].concat());
+    repo.canonicalize().unwrap()
+}
+
+/// A session started in `cwd`, prompted once; the agent, the session, and
+/// what it said up to the first question or the end of the turn.
+fn prompted_in(dir: &Path, cwd: &Path, replies: Vec<Reply>) -> (Agent, String, Vec<Value>) {
+    let (url, _bodies) = serve_script(replies);
+    configure(dir, &url);
+    let mut agent = Agent::start(dir, Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": cwd, "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "go" }] }),
+        &mut heard,
+    );
+    agent.updates_until(&mut heard, |message| {
+        message["method"] == json!("session/request_permission") || is_idle(message)
+    });
+    (agent, session, heard)
+}
+
+#[test]
+fn a_session_asks_to_write_its_primary_checkout_and_writes_freely_in_a_worktree_it_enters() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = repository(dir.path());
+    let write = json!({ "path": "b.txt", "content": "b\n" });
+    let (mut agent, session, mut heard) = prompted_in(
+        dir.path(),
+        &repo,
+        vec![
+            Reply::Call("call_primary", "fs_write", write.clone()),
+            Reply::Call("call_enter", "worktree_enter", json!({})),
+            Reply::Call("call_worktree", "fs_write", write),
+            Reply::Text(&["done"]),
+        ],
+    );
+    // The write in the primary checkout is asked about; it is declined.
+    let asked = heard.last().unwrap().clone();
+    assert_eq!(
+        asked["params"]["subject"]["toolCall"]["toolCallId"],
+        json!("call_primary")
+    );
+    assert!(asked.to_string().contains("primary checkout"), "{asked}");
+    agent.send(json!({ "jsonrpc": "2.0", "id": asked["id"],
+                       "result": { "outcome": { "outcome": "selected", "optionId": "reject_once" } } }));
+    agent.updates_until(&mut heard, is_idle);
+
+    // The session entered a worktree unasked, and wrote there unasked.
+    let asks = (heard.iter())
+        .filter(|message| message["method"] == json!("session/request_permission"))
+        .count();
+    assert_eq!(asks, 1);
+    let entered = tool_call(&heard, "call_enter", "completed").expect("the worktree was entered");
+    let root = PathBuf::from(entered["rawOutput"]["root"].as_str().unwrap());
+    assert!(
+        root.starts_with(repo.join(".horizon/worktrees")),
+        "{entered}"
+    );
+    assert!(tool_call(&heard, "call_worktree", "completed").is_some());
+    assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "b\n");
+    assert!(!repo.join("b.txt").exists());
+    // The client was told to read where the session works, which is now
+    // the worktree.
+    assert!(
+        heard
+            .iter()
+            .any(|message| kind(message) == "session_info_update")
+    );
+    let listed = agent.ask("session/list", json!({}), &mut heard);
+    assert_eq!(listed["sessions"][0]["cwd"], json!(root), "{listed}");
+
+    // Terminated, the session leaves its worktree, which holds a new file,
+    // and says so.
+    let mut closing = Vec::new();
+    agent.ask(
+        "session/close",
+        json!({ "sessionId": session }),
+        &mut closing,
+    );
+    assert!(
+        closing.iter().any(|message| kind(message) == "notice"),
+        "{closing:?}"
+    );
+    assert!(root.join("b.txt").is_file());
+    assert!(agent.end().success());
+}
+
+#[test]
+fn a_worktree_that_holds_no_work_goes_with_its_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = repository(dir.path());
+    let (mut agent, session, heard) = prompted_in(
+        dir.path(),
+        &repo,
+        vec![
+            Reply::Call("call_enter", "worktree_enter", json!({})),
+            Reply::Text(&["done"]),
+        ],
+    );
+    let entered = tool_call(&heard, "call_enter", "completed").expect("the worktree was entered");
+    let root = PathBuf::from(entered["rawOutput"]["root"].as_str().unwrap());
+    assert!(root.is_dir());
+    let mut closing = Vec::new();
+    agent.ask(
+        "session/close",
+        json!({ "sessionId": session }),
+        &mut closing,
+    );
+    assert!(!root.exists());
+    assert!(agent.end().success());
+}
+
+#[test]
+fn once_a_person_allows_a_write_in_the_primary_checkout_the_session_writes_it_unasked() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = repository(dir.path());
+    let (mut agent, _session, mut heard) = prompted_in(
+        dir.path(),
+        &repo,
+        vec![
+            Reply::Call(
+                "call_b",
+                "fs_write",
+                json!({ "path": "b.txt", "content": "b\n" }),
+            ),
+            Reply::Call(
+                "call_c",
+                "fs_write",
+                json!({ "path": "c.txt", "content": "c\n" }),
+            ),
+            Reply::Text(&["done"]),
+        ],
+    );
+    let asked = heard.last().unwrap().clone();
+    assert_eq!(
+        asked["params"]["subject"]["toolCall"]["toolCallId"],
+        json!("call_b")
+    );
+    agent.send(json!({ "jsonrpc": "2.0", "id": asked["id"],
+                       "result": { "outcome": { "outcome": "selected", "optionId": "allow_once" } } }));
+    agent.updates_until(&mut heard, is_idle);
+    let asks = (heard.iter())
+        .filter(|message| message["method"] == json!("session/request_permission"))
+        .count();
+    assert_eq!(asks, 1);
+    assert!(repo.join("b.txt").is_file() && repo.join("c.txt").is_file());
     assert!(agent.end().success());
 }

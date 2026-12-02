@@ -133,7 +133,7 @@ impl Agent {
             self.update(id, updates::running());
             let (events, mut heard) = mpsc::unbounded_channel();
             let (out, session_id) = (self.out.clone(), id.to_string());
-            let root = session.store.place.root().to_path_buf();
+            let root = session.store.place().root().to_path_buf();
             let forward = tokio::spawn(async move {
                 while let Some(event) = heard.recv().await {
                     match event {
@@ -152,9 +152,15 @@ impl Agent {
                 }
             });
             let emit = Emitter::new(events, cancel.clone());
+            let before = session.store.place().root().to_path_buf();
             let ran = turn::run(&session.store, model, cancel.clone(), &emit).await;
             drop(emit);
             let _ = forward.await;
+            // The session moved into a worktree: the client reads its
+            // directory again.
+            if session.store.place().root() != before {
+                self.update(id, updates::moved());
+            }
             if cancel.is_cancelled() {
                 return Stop::Cancelled;
             }

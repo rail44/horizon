@@ -2,8 +2,8 @@
 //! loads the session from the record before each pass and the effects of a
 //! pass are written to it, so the record is all the turn's state.
 
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -33,7 +33,8 @@ use crate::client_tools::ClientTools;
 use crate::context::{CHARS_PER_TOKEN, Cleared, Clearing, Compaction};
 use crate::provider::Model;
 use crate::record::{Entry, Folded, MessageEdit, Record, Section, fold};
-use crate::tools::place::Place;
+use crate::tools::place::{Place, Places};
+use crate::tools::worktree::{self, Entered};
 use crate::tools::{BuiltIn, HasPlace};
 
 /// What a pass of the machine does, as the record keeps it.
@@ -116,17 +117,65 @@ impl MachineSession for Loaded {
 pub(crate) struct Store {
     pub(crate) id: String,
     pub(crate) record: Record,
-    pub(crate) place: Arc<Place>,
+    /// The directory the session was started in.
+    started_in: PathBuf,
+    places: Places,
+    /// Where the session works: where it was started, or the worktree its
+    /// record says it entered last.
+    place: Mutex<Arc<Place>>,
     /// The tools the session's client handed it, when it did.
     pub(crate) client_tools: Option<Arc<ClientTools>>,
 }
 
 impl Store {
+    /// Session `id`'s store, of `record`, started in `started_in`.
+    pub(crate) fn new(
+        id: &str,
+        record: Record,
+        places: Places,
+        started_in: &Path,
+        client_tools: Option<Arc<ClientTools>>,
+    ) -> Self {
+        let place = Arc::new(places.place(id, started_in, started_in));
+        Self {
+            id: id.to_string(),
+            record,
+            started_in: started_in.to_path_buf(),
+            places,
+            place: Mutex::new(place),
+            client_tools,
+        }
+    }
+
+    /// Where the session works now.
+    pub(crate) fn place(&self) -> Arc<Place> {
+        self.place
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The worktree the session entered, when it entered one.
+    pub(crate) fn entered(&self) -> Result<Option<Entered>> {
+        Ok(worktree::entered(&fold(&self.record.lines()?).conversation))
+    }
+
     pub(crate) fn load(&self) -> Result<Loaded> {
+        let folded = fold(&self.record.lines()?);
+        let root = (worktree::entered(&folded.conversation))
+            .map_or_else(|| self.started_in.clone(), |entered| entered.root);
+        let place = {
+            let mut place = self.place.lock().unwrap_or_else(PoisonError::into_inner);
+            let canonical = root.canonicalize().unwrap_or_else(|_| root.clone());
+            if place.root() != canonical {
+                *place = Arc::new(self.places.place(&self.id, &root, &self.started_in));
+            }
+            place.clone()
+        };
         Ok(Loaded {
             id: self.id.clone(),
-            folded: fold(&self.record.lines()?),
-            place: self.place.clone(),
+            folded,
+            place,
             client_tools: self.client_tools.clone(),
         })
     }

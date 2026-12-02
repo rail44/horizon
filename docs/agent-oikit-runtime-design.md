@@ -1,6 +1,6 @@
 # エージェントランタイムを oi-kit の上に組む
 
-Status: 「最初の形」と、移植の「ファイルのツール・bash・封じ込めの承認」「文脈の管理」「クライアントが渡すツール」を実装した(`agent/`)。ほかは移植の途中で、未決は末尾。読んだのは goose のリポジトリ(`github.com/aaif-goose/goose`)の commit 8c075f5(2026-12-01)にある `crates/oi-kit-agent`(crates.io では 0.1.0-alpha.16)と、その周りの `oi-kit-provider-types`・`oi-kit-providers`・`goose`。ビルドと実行はしていない。
+Status: 「最初の形」と、移植の「ファイルのツール・bash・封じ込めの承認」「文脈の管理」「クライアントが渡すツール」「worktree と主チェックアウト」を実装した(`agent/`)。ほかは移植の途中で、未決は末尾。読んだのは goose のリポジトリ(`github.com/aaif-goose/goose`)の commit 8c075f5(2026-12-01)にある `crates/oi-kit-agent`(crates.io では 0.1.0-alpha.16)と、その周りの `oi-kit-provider-types`・`oi-kit-providers`・`goose`。ビルドと実行はしていない。
 
 ## 目的
 
@@ -150,11 +150,23 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 最初に載せるまとまり。
 
 - **ツール**: `fs_read`・`fs_glob`・`fs_grep`・`fs_write`・`fs_edit`・`bash`。名前と入力・出力の形は今までのまま(`horizon-session-model` の `agent_view/turns` が名前と欄で表示を変える)。中身は git の履歴(6fa6600d の `crates/horizon-agent/src/tools`)から移す。
-- **届く先と判定**: ツールは呼び出しが届く先を事実として返す(読む・書くパス、作業場所の中か外か、`.git` の中か、sandbox の外か、届く host)。判定はその事実だけを見て決める `ToolApproval` で、判定の規則を替えてもツールは変わらない。規則は封じ込めの tier: 作業場所の中を読む・書くのはそのまま、外を読むのは聞く、`.git` の中に書くのは聞く、sandbox の中の `bash` はそのまま、sandbox の外で動くものと許していない host に届くものは聞く。共有の主チェックアウトへの書き込みを聞く規則は `worktree_enter` とともに載せる。
+- **届く先と判定**: ツールは呼び出しが届く先を事実として返す(読む・書くパス、作業場所の中か外か、`.git` の中か、sandbox の外か、届く host)。判定はその事実だけを見て決める `ToolApproval` で、判定の規則を替えてもツールは変わらない。規則は封じ込めの tier: 作業場所の中を読む・書くのはそのまま、外を読むのは聞く、`.git` の中に書くのは聞く、sandbox の中の `bash` はそのまま、sandbox の外で動くものと許していない host に届くものは聞く。主チェックアウトへの書き込みの規則は「worktree と主チェックアウト」。
 - **承認の答え**: 承認はその一回で、`bash` が求めた host もその呼び出しの間だけ開く(セッションの間 host を開くのは `web_fetch` を載せるときの話)。拒否の理由は、`plugins/agent` が拒否の後に送る prompt として届く。ACP では `session/request_permission` で聞き、答えを待つ間の状態は `RequiresAction`。確認の要求と答えは oi-kit のメッセージとして記録に入り、resume のときに答えの無い確認は聞き直す。
 - **sandbox**: `horizon-sandbox` の `SandboxRuntime` trait を通して使い、ランタイムは `FenceRuntime`(`[sandbox] fence`)。書ける場所は作業場所と `[grants]` の trees、読み取り専用は `.git` の hooks と config、届く host は `[grants]` の network とセッションで許したもの、一時ディレクトリはセッションごと。
 - **`bash` の実行**: 前景で、時間と出力に上限があり、cancel でプロセスグループごと止める。バックグラウンドのジョブ、sandbox に拒まれた後で聞き直す仕組み(`docs/containment-denial-narrow-grants-design.md`)は後で載せる。
 - oi-kit の `ToolOperation`・`ToolApprovalOperation`・`UnhandledToolCallsOperation` と `subprocess`(`configure_subprocess`・`git_command`)を使う。goose 本体の開発用ツール(`developer`)は goose の crate の内部に依存し、名前と形も違うので使わない。
+
+#### worktree と主チェックアウト
+
+四つ目に載せたまとまり(`agent/src/tools/worktree.rs`)。形は旧版の仕様をなぞらず、ほかの実装を調べて決めた(2026-12-02 時点。CLI の Claude Code・Codex・Gemini CLI・OpenCode・Kilo・Cline・Roo・goose・pi・Aider・Amp と、並列実行の Cursor・Conductor・VS Code・Zed・Vibe Kanban・Sculptor・claude-squad・container-use など)。多くが同じなのは、同じリポジトリへの素の `git worktree add`、作業ツリーの中身の外への置き場所、無視されたファイルは `.worktreeinclude` で名指したものだけ持ち込むこと、変更のある worktree を聞かずに消さないこと、取り込みは普通の git の操作であること。分かれるのは、モデルが自分で入れるか、もとにするもの(リモートの既定ブランチか今の `HEAD` か)、名前つきのブランチか detached HEAD か、主チェックアウトを仕組みで守るか。
+
+- **入り方**: モデルの道具 `worktree_enter`(引数なし、聞かずに動く)。道具の説明に、人かプロジェクトの指示(AGENTS.md など)が求めたとき、または主チェックアウトに書く前に使うと書く。人がセッションを始めるときに決める形(ACP の config option)は、実行時の切り替えとともに足す。抜ける道具と、既存の worktree に入る口は出さない。
+- **作り方**: `<リポジトリの top level>/.horizon/worktrees/<name>` に、ブランチ `horizon/<name>` を、セッションの作業場所の今の `HEAD` から作る。リモートの既定ブランチをもとにしないのは、取り込みをローカルの `main` で行い、origin へは頼まれたときだけ送る流れでは、取り込み済みの作業がリモートにないことがあるから。置き場所が無視されていなければ、`.git/info/exclude` に足す。作業場所が top level より下なら、worktree の同じ場所に移る。
+- **持ち込むもの**: リポジトリが無視しているファイルのうち、top level の `.worktreeinclude`(`.gitignore` の書式)が名指すものを写す。丸ごと無視されているディレクトリは、それ自体が名指されたときに丸ごと写し、中は見ない。未コミットの変更は持ち込まない。
+- **移ったことの記録と伝え方**: 呼び出しの結果(`root`・`worktree`・`branch`・`base`・`copied`)が記録に残り、セッションの作業場所は記録の最後の `worktree_enter` の結果から決まる(resume しても worktree に戻る)。モデルには道具の結果で伝え、system prompt の先頭部分は変えない。クライアントには `session_info_update` を送り、`session/list` はその session の今の作業場所を返す(ビューは `session_info_update` で一覧を読み直す)。grants は、セッションを始めた場所のものを使う。
+- **主チェックアウトの守り方**: 作業場所がリポジトリの主チェックアウトの中で、人がまだ書くことを許していないセッションは、sandbox の書き込み先から主チェックアウトを(`.git` ごと)外し、grants の trees だけを書ける。`fs_write`・`fs_edit` は書く前に聞く。そのような書き込みや、sandbox の外での `bash` を人が許すと、そのセッションの間(このプロセスで持っている間)は主チェックアウトを書ける。記録には残さない。sandbox の中の `bash` の結果には、書けないことと `worktree_enter` を伝える一文を添える。主チェックアウトでもリンクされた worktree でもない場所は対象外。
+- **worktree の中の git**: リンクされた worktree の git の情報はリポジトリの共通のディレクトリ(主チェックアウトの `.git`)にあるので、sandbox の書き込み先にそれを足し、`hooks` と `config`、worktree の `.git` ファイルは読み取り専用のままにする。主チェックアウトのセッションが自分の `.git` に書けるのと同じ扱い。
+- **後片付け**: `session/close`(Horizon の terminate)で、worktree に変更がなく、ブランチにもとのコミットより先のコミットがなければ、worktree とブランチを消す。あれば残し、`Notice` で知らせる。取り込みは普通の git の操作(ブランチを `merge --ff-only` など)で、専用の操作は作らない。
 
 #### クライアントが渡すツール
 

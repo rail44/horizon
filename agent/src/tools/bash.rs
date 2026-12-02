@@ -15,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 use super::input::Bash;
 use super::output::{BashOutput, BashTermination, Response};
 use super::place::Place;
+use super::worktree::{self, GitDirs};
 
 /// The most characters of output a call shows.
 const OUTPUT_CAP_CHARS: usize = 30_000;
@@ -25,7 +26,7 @@ const NICE_LEVEL: i32 = 10;
 
 /// Variables a parent Git process may export that would send the command
 /// to another repository than the workspace's.
-const GIT_ROUTING: &[&str] = &[
+pub(super) const GIT_ROUTING: &[&str] = &[
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_COMMON_DIR",
     "GIT_CONFIG",
@@ -55,20 +56,38 @@ pub(crate) fn contained(place: &Place, input: &Bash) -> bool {
 /// temporary directory.
 pub(crate) fn containment(place: &Place, input: &Bash) -> Containment {
     let root = place.root();
+    // A primary checkout no person let the session write is not written,
+    // its metadata included; the granted trees still are.
+    let writes_root = !place.primary_read_only();
     let mut containment = Containment {
-        writable: vec![root.to_path_buf()],
+        writable: if writes_root {
+            vec![root.to_path_buf()]
+        } else {
+            Vec::new()
+        },
         ..Containment::default()
     };
-    let dot_git = root.join(".git");
-    if dot_git.is_file() {
-        containment.read_only.push(dot_git);
-    } else {
-        for part in ["hooks", "config"] {
-            let path = dot_git.join(part);
-            if path.exists() {
-                containment.read_only.push(path);
-            }
+    // The repository's hooks and configuration stay as they are. A linked
+    // worktree's metadata is in the repository's common directory, outside
+    // the worktree: it is written there.
+    let protected = |dir: &Path| {
+        ["hooks", "config"]
+            .map(|part| dir.join(part))
+            .into_iter()
+            .filter(|path| path.exists())
+    };
+    match worktree::git_dirs(root) {
+        Some(GitDirs::Primary { dot_git }) if writes_root && dot_git.starts_with(root) => {
+            containment.read_only.extend(protected(&dot_git));
         }
+        Some(GitDirs::Linked { dot_git, common }) => {
+            if writes_root && dot_git.starts_with(root) {
+                containment.read_only.push(dot_git);
+            }
+            containment.read_only.extend(protected(&common));
+            containment.writable.push(common);
+        }
+        _ => {}
     }
     containment
         .writable
@@ -83,7 +102,26 @@ pub(crate) fn containment(place: &Place, input: &Bash) -> Containment {
     containment
 }
 
+/// What a call sandboxed in a primary checkout no person let the session
+/// write is told, beside its output.
+const READ_ONLY_CHECKOUT: &str = "This is the repository's primary checkout, which the sandbox \
+    does not write until a person allows it: writes in it fail. Enter a worktree of your own \
+    with worktree_enter when the person or the project's instructions ask for one, or write \
+    with fs_write/fs_edit, which ask.";
+
+/// Runs `input` in `place`, contained unless it asks not to be.
 pub(crate) async fn run(place: &Place, input: &Bash, cancel: &CancellationToken) -> Response {
+    let read_only = contained(place, input) && place.primary_read_only();
+    let response = execute(place, input, cancel).await;
+    if !read_only {
+        return response;
+    }
+    response.map_body(|body| {
+        body["primary_checkout"] = serde_json::Value::from(READ_ONLY_CHECKOUT);
+    })
+}
+
+async fn execute(place: &Place, input: &Bash, cancel: &CancellationToken) -> Response {
     let script = format!("{{ {}\n}} 2>&1\n", input.command);
     let sandboxed = contained(place, input);
     let (mut command, _keep_alive) = if sandboxed {

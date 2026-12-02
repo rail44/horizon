@@ -25,6 +25,7 @@ use crate::client_tools::Servers;
 use crate::provider::Model;
 use crate::record::{self, Entry, Record, Section};
 use crate::tools::place::Places;
+use crate::tools::worktree;
 use crate::turn::{Store, first_sections};
 use rpc::{Incoming, Out, RpcError};
 
@@ -182,9 +183,16 @@ impl Agent {
         Ok(v2::NewSessionResponse::new(v2::SessionId::new(id)))
     }
 
+    /// The sessions recorded here, each in the directory it works in: one
+    /// held here that entered a worktree, in the worktree.
     fn list(&self) -> v2::ListSessionsResponse {
         let sessions = (record::sessions(&self.dir).into_iter())
-            .map(|header| v2::SessionInfo::new(v2::SessionId::new(header.id), header.cwd))
+            .map(|header| {
+                let cwd = (self.held(&header.id)).map_or(header.cwd, |session| {
+                    session.store.place().root().to_path_buf()
+                });
+                v2::SessionInfo::new(v2::SessionId::new(header.id), cwd)
+            })
             .collect();
         v2::ListSessionsResponse::new(sessions)
     }
@@ -207,7 +215,7 @@ impl Agent {
             }
         };
         let loaded = session.store.load().map_err(internal)?;
-        let root = session.store.place.root().to_path_buf();
+        let root = session.store.place().root().to_path_buf();
         for update in updates::replay(&loaded.folded.conversation, &root) {
             self.update(&id, update);
         }
@@ -220,6 +228,11 @@ impl Agent {
             (message.content.iter())
                 .any(|content| matches!(content, MessageContent::ActionRequired(_)))
         });
+        // A session that works in a worktree has the client read its
+        // directory again.
+        if (session.store.entered().ok().flatten()).is_some() {
+            self.update(&id, updates::moved());
+        }
         if waits && self.start(&id, &session, Work::Settle) {
             return Ok(v2::ResumeSessionResponse::new());
         }
@@ -256,6 +269,13 @@ impl Agent {
             session.cancel();
             let (servers, id) = (self.servers.clone(), request.session_id.0.to_string());
             tokio::spawn(async move { servers.release(&id).await });
+            // The worktree the session entered goes with it, unless it holds
+            // work; then it stays, and the client is told where.
+            if let Ok(Some(entered)) = session.store.entered()
+                && let Err(why) = worktree::remove_if_unused(&entered)
+            {
+                self.update(&request.session_id.0, updates::worktree_kept(&why));
+            }
         }
         v2::CloseSessionResponse::new()
     }
@@ -285,7 +305,6 @@ impl Agent {
         cwd: &std::path::Path,
         servers: Vec<v2::McpServer>,
     ) -> Arc<Session> {
-        let place = Arc::new(self.places.place(id, cwd));
         let (client_tools, refused) = self.servers.session(id, cwd, servers);
         for why in refused {
             self.update(id, updates::server_not_started(&why));
@@ -299,14 +318,9 @@ impl Agent {
                 }
             });
         }
-        let store = Store {
-            id: id.to_string(),
-            record,
-            place: place.clone(),
-            client_tools,
-        };
+        let store = Store::new(id, record, self.places.clone(), cwd, client_tools);
         if let Ok(loaded) = store.load() {
-            restore_versions(&place, &loaded.folded.conversation);
+            restore_versions(&store.place(), &loaded.folded.conversation);
         }
         let session = Arc::new(Session {
             store: Arc::new(store),

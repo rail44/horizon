@@ -91,12 +91,13 @@ async fn a_turn_answers_the_recorded_conversation_with_the_recorded_prompt_and_r
         config: ModelConfig::new("m"),
         window: Arc::new(crate::context::Window::known(None)),
     };
-    let store = Store {
-        id: "s".into(),
-        record: record.clone(),
-        place: Arc::new(crate::tools::place::Place::for_test(dir.path())),
-        client_tools: None,
-    };
+    let store = Store::new(
+        "s",
+        record.clone(),
+        crate::tools::place::Places::for_test(dir.path()),
+        dir.path(),
+        None,
+    );
     let (events, mut heard) = tokio::sync::mpsc::unbounded_channel();
     let cancel = CancellationToken::new();
     let emit = Emitter::new(events, cancel.clone());

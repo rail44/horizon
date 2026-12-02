@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use oi_kit_agent::tool_approval::{ApprovalDecision, ToolApproval};
 use oi_kit_provider_types::conversation::Conversation;
 use oi_kit_provider_types::conversation::message::ToolRequest;
+use oi_kit_provider_types::permission::Permission;
 use serde_json::Value;
 
 use crate::tools::{self, HasPlace, Reach};
@@ -35,6 +36,29 @@ impl<S: HasPlace + Send + Sync + 'static> ToolApproval<S> for Tiers {
             decisions.push(decision);
         }
         Ok(decisions)
+    }
+
+    /// A person who lets a call write the primary checkout, or run outside
+    /// the sandbox in it, lets the session write the checkout.
+    async fn on_confirmation(
+        &self,
+        session: &S,
+        request: &ToolRequest,
+        permission: &Permission,
+    ) -> anyhow::Result<()> {
+        let allowed = matches!(permission, Permission::AllowOnce | Permission::AlwaysAllow);
+        let Ok(call) = &request.tool_call else {
+            return Ok(());
+        };
+        if !allowed || !session.place().primary_read_only() {
+            return Ok(());
+        }
+        if let Some(reach) = reach(session, &call.name, &call.arguments).await
+            && (reach.writes_primary_checkout.is_some() || reach.runs_on_host)
+        {
+            session.place().allow_primary();
+        }
+        Ok(())
     }
 }
 
@@ -68,6 +92,13 @@ pub(crate) fn verdict(tool: &str, reach: &Reach) -> ApprovalDecision {
         return ask(format!(
             "`{tool}` is a tool the session's client handed it, and its server does not say \
              it only reads. Allow this call?"
+        ));
+    }
+    if let Some(path) = &reach.writes_primary_checkout {
+        return ask(format!(
+            "`{tool}` requested to write `{path}` in the repository's primary checkout. \
+             Allow this session to write the checkout from now on? (Otherwise it can work in \
+             a worktree of its own.)"
         ));
     }
     if let Some(path) = &reach.writes_git_metadata {

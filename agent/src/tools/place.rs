@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
@@ -41,10 +42,10 @@ impl Places {
         }
     }
 
-    /// Session `id`'s place, working in `root`; the project its grants are
-    /// looked up for is `root` itself.
-    pub(crate) fn place(&self, id: &str, root: &Path) -> Place {
-        let project = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    /// Session `id`'s place, working in `root`; its grants are those of
+    /// `project`, the directory the session was started in.
+    pub(crate) fn place(&self, id: &str, root: &Path, project: &Path) -> Place {
+        let project = (project.canonicalize()).unwrap_or_else(|_| project.to_path_buf());
         let grants = Grants {
             trees: horizon_config::grants::trees_for_project(&self.grants, &project),
             domains: horizon_config::grants::domains_for_project(&self.grants, &project),
@@ -61,6 +62,10 @@ pub(crate) struct Place {
     /// The modification time of each file as the session last read or wrote
     /// it.
     read: Mutex<HashMap<PathBuf, SystemTime>>,
+    /// Whether `root` is in a repository's primary checkout.
+    primary: bool,
+    /// Whether a person let the session write its primary checkout.
+    primary_allowed: AtomicBool,
 }
 
 impl Place {
@@ -71,8 +76,11 @@ impl Place {
         sandbox: Arc<dyn SandboxRuntime>,
         temp_dir: PathBuf,
     ) -> Self {
+        let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
         Self {
-            root: root.canonicalize().unwrap_or_else(|_| root.to_path_buf()),
+            primary: super::worktree::checkout(&root) == super::worktree::Checkout::Primary,
+            primary_allowed: AtomicBool::new(false),
+            root,
             grants: Grants {
                 trees: (grants.trees.into_iter())
                     .map(|tree| tree.canonicalize().unwrap_or(tree))
@@ -91,6 +99,19 @@ impl Place {
 
     pub(crate) fn grants(&self) -> &Grants {
         &self.grants
+    }
+
+    /// Whether the session works in a repository's primary checkout that
+    /// no person has let it write yet: its sandbox does not write the
+    /// checkout, and its file tools ask before they do.
+    pub(crate) fn primary_read_only(&self) -> bool {
+        self.primary && !self.primary_allowed.load(Ordering::SeqCst)
+    }
+
+    /// A person let the session write its primary checkout, for as long as
+    /// the session is held here.
+    pub(crate) fn allow_primary(&self) {
+        self.primary_allowed.store(true, Ordering::SeqCst);
     }
 
     pub(crate) fn sandbox(&self) -> &Arc<dyn SandboxRuntime> {
@@ -149,6 +170,15 @@ impl SandboxRuntime for NoSandbox {
 
     fn refused_hosts(&self, _stderr: &str) -> Vec<String> {
         Vec::new()
+    }
+}
+
+#[cfg(test)]
+impl Places {
+    /// Places with no grants and no sandbox, their temporary directories
+    /// under `temp_root`.
+    pub(crate) fn for_test(temp_root: &Path) -> Self {
+        Self::new(Vec::new(), Arc::new(NoSandbox), temp_root.join(".tmp"))
     }
 }
 
