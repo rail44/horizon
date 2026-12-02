@@ -1613,17 +1613,21 @@ fn a_view_that_traps_as_it_is_made_says_so_in_its_pane() {
         extensions: vec![fixture()],
         ..Opening::default()
     });
-    // (The fixture's view `sessions` reads the sessions, which its
-    // manifest does not say it uses.)
+    // (The fixture's view `theme` reads the theme, which its manifest does
+    // not say it uses.)
     let answer = opened.ask(
         "new",
         serde_json::json!({
-            "plugin": "fixture.named", "arguments": ["sessions"], "directory": "/", "activate": true,
+            "plugin": "fixture.named", "arguments": ["theme"], "directory": "/", "activate": true,
         }),
     );
     std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
-    opened.until("what it said", || opened.text().contains("sessions"));
-    assert!(!opened.text().contains("0 sessions"), "{}", opened.text());
+    opened.until("what it said", || opened.text().contains("theme.current"));
+    assert!(
+        !opened.text().contains("text contrast"),
+        "{}",
+        opened.text()
+    );
     opened.app.run_effects();
     opened.app.resolve();
 }
@@ -1651,4 +1655,50 @@ fn an_extensions_command_is_answered_in_the_frame_it_answers_in() {
             text: "2".to_string()
         })
     );
+}
+
+/// The workspace a plugin is told of is of one moment: its sessions and
+/// where it is are read together, so the session with the keys is among
+/// the sessions whenever it is told, a new one with the keys included.
+#[test]
+fn the_workspace_a_plugin_is_told_is_of_one_moment() {
+    let opened = open_with(Opening {
+        extensions: vec![fixture()],
+        ..Opening::default()
+    });
+    // The view beside the first terminal, and each new terminal beside it
+    // too, in the one tab: each new one takes the keys.
+    let first = opened
+        .model(Workspace::active_session_id)
+        .expect("the first terminal");
+    let beside = first.as_uuid().to_string();
+    let answer = opened.ask(
+        "new",
+        serde_json::json!({
+            "plugin": "fixture.named", "arguments": ["in-step"], "directory": "/",
+            "split": beside, "activate": false,
+        }),
+    );
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    let told = || -> Option<u32> {
+        let text = opened.text();
+        (text.split("told ").nth(1))
+            .and_then(|rest| rest.split(' ').next())
+            .and_then(|seen| seen.parse().ok())
+    };
+    opened.until("the view", || told().is_some());
+    for _ in 0..4 {
+        let before = told().unwrap_or_default();
+        let answer = opened.ask(
+            "new",
+            serde_json::json!({
+                "plugin": "terminal", "directory": "/", "split": beside, "activate": true,
+            }),
+        );
+        std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+        opened.until("the new terminal told", || {
+            told().is_some_and(|seen| seen > before)
+        });
+    }
+    assert!(opened.text().contains("apart 0"), "{}", opened.text());
 }

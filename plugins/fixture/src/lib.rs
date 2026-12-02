@@ -12,6 +12,7 @@ mod views;
     title = "Fixture",
     uses = [
         "modal",
+        "sessions",
         "workspace",
         "agent-program",
         "horizon-ext:fixture-provider/counter",

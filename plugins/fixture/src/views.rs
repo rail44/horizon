@@ -5,7 +5,7 @@ use horizon_ui::{El, dispatched, each_layout, el, relayout, stop_propagation};
 use horizon_ui::{Setter, signal};
 use keyboard_types::Key;
 
-pub const NAMES: [&str; 12] = [
+pub const NAMES: [&str; 14] = [
     "agent",
     "program",
     "terminated",
@@ -14,6 +14,8 @@ pub const NAMES: [&str; 12] = [
     "over",
     "stuck",
     "sessions",
+    "theme",
+    "in-step",
     "job",
     "tally",
     "tally-dropped",
@@ -38,11 +40,16 @@ pub fn view(name: &str) -> Option<El> {
             horizon_ui::guest::job(wait_for_another_session());
             Some(el("div").text("job started"))
         }
-        // The sessions, which the manifest does not say it uses.
         "sessions" => {
             let sessions = horizon_ui::guest::bindings::horizon::ui::sessions::all();
             Some(el("div").text(format!("{} sessions", sessions.len())))
         }
+        // The theme, which the manifest does not say it uses.
+        "theme" => {
+            let seed = horizon_ui::guest::bindings::horizon::ui::theme::current();
+            Some(el("div").text(format!("text contrast {}", seed.text_contrast)))
+        }
+        "in-step" => Some(in_step()),
         // Never comes back: what the host's limit on a call is for.
         "stuck" => {
             let mut turns = 0u64;
@@ -189,6 +196,28 @@ async fn wait_for_another_session() {
         }
         watching.changed().await;
     }
+}
+
+/// What the workspace has been as the fixture was told it: how many times
+/// it was told, and how many of those the session with the keys was not
+/// among its sessions -- the two told of different moments.
+fn in_step() -> El {
+    let workspace = horizon_ui::guest::workspace();
+    let (told, set_told) = signal((0u32, 0u32));
+    horizon_ui::effect(move |_| {
+        let apart = workspace.with(|at| {
+            (at.focus.as_ref())
+                .is_some_and(|focus| !at.sessions.iter().any(|session| session.id == *focus))
+        });
+        set_told.update(|(seen, apart_seen)| {
+            *seen += 1;
+            *apart_seen += u32::from(apart);
+        });
+    });
+    el("div").text(move || {
+        let (seen, apart) = told.get();
+        format!("told {seen} apart {apart}")
+    })
 }
 
 /// Puts `words` over the workspace; Escape takes them away.
