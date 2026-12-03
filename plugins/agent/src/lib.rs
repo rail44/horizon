@@ -5,6 +5,7 @@
 //! and to its own view (`horizon-ext:agent/sessions`).
 #![cfg(target_family = "wasm")]
 
+mod chooser;
 mod client;
 mod options;
 mod picker;
@@ -120,6 +121,7 @@ mod agent {
 
         async fn start(start: sessions::SessionStart) -> Result<sessions::Session, String> {
             let session = client::start(client::Start {
+                agent: None,
                 directory: start.directory,
                 instructions: start.instructions,
                 read_only_tools: start.read_only_tools,
@@ -185,7 +187,22 @@ mod agent {
         async fn start(
             start: hosted_sessions::SessionStart,
         ) -> Result<hosted_sessions::Session, String> {
+            // The agent named, else the one picked when there are several.
+            let agent = match start.variant {
+                Some(agent) => Some(agent),
+                None => {
+                    let agents = client::agents();
+                    match agents.len() > 1 {
+                        true => Some(
+                            (crate::chooser::ask(agents).await)
+                                .ok_or_else(|| "no agent was chosen".to_string())?,
+                        ),
+                        false => None,
+                    }
+                }
+            };
             let session = client::start(client::Start {
+                agent,
                 directory: start.directory,
                 instructions: start.instructions,
                 read_only_tools: false,

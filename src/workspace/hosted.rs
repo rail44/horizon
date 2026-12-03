@@ -227,6 +227,7 @@ impl Shell {
         directory: String,
         instructions: Option<String>,
         prompt: Option<String>,
+        variant: Option<String>,
     ) {
         let text = |text: Option<String>| {
             Carried::Option(text.map(|text| Box::new(Carried::String(text))))
@@ -235,11 +236,12 @@ impl Shell {
             ("directory".to_string(), Carried::String(directory)),
             ("instructions".to_string(), text(instructions)),
             ("prompt".to_string(), text(prompt)),
+            ("variant".to_string(), text(variant)),
         ]);
         self.after_hosting(extension, "start", vec![start], move |shell, answer| {
             let held = match held_of(answer) {
                 Ok(held) => held,
-                Err(error) => return shell.agent_session_unnamed(was, &error),
+                Err(error) => return shell.start_refused(was, &error),
             };
             shell.after_hosting(
                 extension,
@@ -257,7 +259,7 @@ impl Shell {
                         Ok(is) => is,
                         Err(error) => {
                             shell.release_held(extension, held);
-                            return shell.agent_session_unnamed(was, &error);
+                            return shell.start_refused(was, &error);
                         }
                     };
                     shell.kept().hosted.borrow_mut().insert(
@@ -274,6 +276,17 @@ impl Shell {
                 },
             );
         });
+    }
+
+    /// The session started as `was` did not start (its extension refused,
+    /// or its person picked none of what it asked): whoever waits is told
+    /// why, and the workspace ends it, with its panes, as nothing of it
+    /// is there to show or to resume.
+    fn start_refused(&self, was: SessionId, error: &str) {
+        eprintln!("horizon: a session did not start: {error}");
+        self.agent_session_unnamed(was, error);
+        self.kept().starting.borrow_mut().remove(&was);
+        self.terminate_session(was);
     }
 
     /// Reads what the session list shows of `session`, and waits for it to
@@ -443,6 +456,7 @@ impl Shell {
                 directory.to_string_lossy().into_owned(),
                 start.instructions,
                 start.prompt,
+                start.variant,
             );
             return None;
         }

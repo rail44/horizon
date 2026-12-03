@@ -68,12 +68,11 @@ fn run_window() {
         &horizon_wire::socket::default_terminald_socket_path(),
         &control_socket,
     );
-    // The ACP agent the configuration names, else Horizon's own, for the
-    // extension that is its client (`docs/agent-as-extension-design.md`).
-    let (program, args) = (horizon_config::load().agent.program()).unwrap_or_else(|| {
-        let horizon = horizon_wire::spawn::resolve_daemon_binary("horizon-agent");
-        (horizon, Vec::new())
-    });
+    // The ACP agents a session can be of, Horizon's own first, then those
+    // the configuration names, for the extension that is their client
+    // (`docs/agent-as-extension-design.md`).
+    let agents = (horizon_config::load().agents)
+        .agents(horizon_wire::spawn::resolve_daemon_binary("horizon-agent"));
     // Every session has the board and the wiki of its project, served by
     // this binary (`horizon mcp board`, `horizon mcp wiki`).
     let mcp_servers = (std::env::current_exe().ok().into_iter())
@@ -90,8 +89,7 @@ fn run_window() {
         })
         .collect();
     let agent_program = std::sync::Arc::new(horizon::agent_program::AgentProgram {
-        program,
-        args,
+        agents,
         mcp_servers,
         control_socket: Some(control_socket.clone()),
         log: Some(control_socket.with_file_name("agent.log")),

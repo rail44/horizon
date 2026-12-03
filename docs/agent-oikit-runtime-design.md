@@ -87,7 +87,7 @@ goose 本体(`goose` crate)にある hooks(Open Plugins の形式のコマンド
 
 ### クレート
 
-Horizon とエージェントの間は ACP だけで(シェルはエージェントのクレートをリンクせず、`[agent] command` のプログラムを子として起動する、`src/agent_program.rs`)、ランタイムは ACP を話す一つのバイナリである。
+Horizon とエージェントの間は ACP だけで(シェルはエージェントのクレートをリンクせず、`[agents.<name>] command` のプログラム、なければこのバイナリを子として起動する、`src/agent_program.rs`)、ランタイムは ACP を話す一つのバイナリである。
 
 - `horizon-agent`・`horizon-agent-host`・`horizon-agent-acp` を、ライブラリとバイナリを持つ一つのクレート `horizon-agent` にする。バイナリの名前も `horizon-agent`。拡張(operation・ツール・承認・記録の型)は、まずこのクレートのモジュールとして置く。
 - ACP の外側のクレートは残す: `horizon-session-model`(ACP の更新を畳むクライアント側)、`horizon-scripted-agent`(ビューのテストの ACP エージェント)、`horizon-agent-probe`(バイナリを子として動かして見る道具)、`horizon-daemon-testkit`(バイナリを子として動かすテストの支え)。

@@ -1,11 +1,18 @@
-//! The ACP client: the agent's processes, one per build of its program,
+//! The ACP client: each agent's processes, one per build of its program,
 //! and the sessions on them (`docs/agent-as-extension-design.md`).
 //!
-//! A new session, or one resumed, goes to the newest process; a new one is
-//! started once the program's file has changed since the newest started.
-//! An older process is let go of -- its input closed -- once nothing
-//! holds a session on it; a turn still under way there stops, and the
-//! session resumes on the newest when it is held again.
+//! A session is of one of the agents the shell gives (Horizon's own
+//! first, then the configuration's). A new session of an agent, or one
+//! resumed, goes to that agent's newest process; a new one is started once
+//! the program's file has changed since the newest started. An older
+//! process is let go of -- its input closed -- once nothing holds a
+//! session on it; a turn still under way there stops, and the session
+//! resumes on the newest when it is held again.
+//!
+//! The workspace knows a session by the agent's own id when that is a
+//! UUID, else by one made from the agent's name and its own ([`known`]);
+//! a session resumed by that id is looked for among the agents' sessions,
+//! Horizon's own first.
 //!
 //! What the agent sends for a session is folded into its model
 //! (`horizon-session-model`) and logged as ACP JSON for whoever holds it.
@@ -37,25 +44,63 @@ const EARLY: usize = 4096;
 const MODE: &str = "mode";
 const READ_ONLY: &str = "read-only";
 
+/// The namespace of the ids made for sessions their agents name by what
+/// is not a UUID.
+const NAMESPACE: uuid::Uuid = uuid::Uuid::from_u128(0x6d1f_3c2a_9b4e_4f7a_8c05_2e91_b7d4_a36c);
+
+/// The id the workspace knows the session the agent `agent` names `own`
+/// by: `own` when it is a UUID, else one made from the two, the same every
+/// run.
+pub fn known(agent: &str, own: &str) -> String {
+    match uuid::Uuid::parse_str(own) {
+        Ok(id) => id.hyphenated().to_string(),
+        Err(_) => uuid::Uuid::new_v5(&NAMESPACE, format!("{agent}\n{own}").as_bytes())
+            .hyphenated()
+            .to_string(),
+    }
+}
+
+/// The agents a session can be of, the default first.
+pub fn agents() -> Vec<agent_program::Agent> {
+    agent_program::agents()
+}
+
+/// The default agent's name: Horizon's own.
+fn default_agent() -> String {
+    (agents().into_iter().next()).map_or_else(|| "horizon".to_string(), |agent| agent.name)
+}
+
 #[derive(Default)]
 struct Agent {
-    /// Oldest first; the last takes new sessions.
-    generations: RefCell<Vec<Rc<Generation>>>,
+    /// Each agent's processes, by its name, oldest first; the last takes
+    /// new sessions.
+    generations: RefCell<HashMap<String, Vec<Rc<Generation>>>>,
+    /// By the workspace's id.
     sessions: RefCell<HashMap<String, Rc<Session>>>,
-    /// A subagent's session, by the session that started it: its
-    /// approvals are shown there.
+    /// A subagent's session, by the session that started it, both by the
+    /// workspace's id: its approvals are shown there.
     parents: RefCell<HashMap<String, String>>,
-    /// What came for a session before it was known here, as `session/new`
-    /// is answered after the agent has begun to tell of it.
+    /// What came for a session before it was known here, by the
+    /// workspace's id, as `session/new` is answered after the agent has
+    /// begun to tell of it.
     early: RefCell<HashMap<String, Vec<v2::SessionUpdate>>>,
 }
 
-/// One process of the agent's program.
+/// One process of an agent's program.
 pub struct Generation {
+    /// The agent's name.
+    agent: String,
     connection: Rc<Connection>,
     /// Whether `initialize` has been answered, and how.
     ready: RefCell<Option<Result<(), String>>>,
     readied: Changes,
+}
+
+impl Generation {
+    /// The workspace's id of the session this agent names `own`.
+    fn known(&self, own: &str) -> String {
+        known(&self.agent, own)
+    }
 }
 
 impl Generation {
@@ -70,24 +115,34 @@ impl Generation {
     }
 }
 
-/// The process new sessions and resumes go to: the newest, or a new one
-/// when there is none, it has ended, or the program has changed since.
-async fn current() -> Result<Rc<Generation>, String> {
-    let newest = AGENT.with(|agent| agent.generations.borrow().last().cloned());
+/// The newest process of the agent `name`, if it has one.
+fn newest(name: &str) -> Option<Rc<Generation>> {
+    AGENT.with(|agent| (agent.generations.borrow().get(name)).and_then(|all| all.last().cloned()))
+}
+
+/// The process of the agent `name` new sessions and resumes go to: its
+/// newest, or a new one when there is none, it has ended, or the program
+/// has changed since.
+async fn current(name: &str) -> Result<Rc<Generation>, String> {
     if let Some(newest) =
-        newest.filter(|newest| !newest.connection.ended() && !newest.connection.superseded())
+        newest(name).filter(|newest| !newest.connection.ended() && !newest.connection.superseded())
     {
         newest.wait_ready().await?;
         return Ok(newest);
     }
-    let process = agent_program::start()?;
+    let process = agent_program::start(name)?;
     let connection = Connection::new(process);
     let generation = Rc::new(Generation {
+        agent: name.to_string(),
         connection: connection.clone(),
         ready: RefCell::new(None),
         readied: Changes::default(),
     });
-    AGENT.with(|agent| agent.generations.borrow_mut().push(generation.clone()));
+    AGENT.with(|agent| {
+        (agent.generations.borrow_mut().entry(name.to_string()))
+            .or_default()
+            .push(generation.clone())
+    });
     let reading = Rc::downgrade(&generation);
     horizon_ui::guest::spawn(async move {
         connection
@@ -132,11 +187,10 @@ fn heard(generation: &Rc<Generation>, incoming: Incoming) {
             else {
                 return;
             };
-            let id = notification.session_id.to_string();
+            let id = generation.known(&notification.session_id.to_string());
             if let v2::SessionUpdate::SubagentUpdate(subagent) = &notification.update {
-                AGENT.with(|agent| {
-                    (agent.parents.borrow_mut()).insert(subagent.session_id.to_string(), id.clone())
-                });
+                let child = generation.known(&subagent.session_id.to_string());
+                AGENT.with(|agent| (agent.parents.borrow_mut()).insert(child, id.clone()));
             }
             if let v2::SessionUpdate::SessionInfoUpdate(_) = &notification.update {
                 read_directory(generation.clone(), id.clone());
@@ -162,7 +216,7 @@ fn heard(generation: &Rc<Generation>, incoming: Incoming) {
                 generation.connection.refuse(id, "not a permission request");
                 return;
             };
-            let named = request.session_id.to_string();
+            let named = generation.known(&request.session_id.to_string());
             let shown = session(&named).or_else(|| {
                 let parent = AGENT.with(|agent| agent.parents.borrow().get(&named).cloned());
                 parent.and_then(|parent| session(&parent))
@@ -236,7 +290,7 @@ fn read_directory(generation: Rc<Generation>, id: String) {
             return;
         };
         let directory = (sessions.into_iter())
-            .find(|info| info.session_id.to_string() == id)
+            .find(|info| generation.known(&info.session_id.to_string()) == id)
             .map(|info| info.cwd.0.to_string_lossy().into_owned());
         if let (Some(session), Some(directory)) = (session(&id), directory) {
             *session.directory.borrow_mut() = Some(directory);
@@ -247,6 +301,8 @@ fn read_directory(generation: Rc<Generation>, id: String) {
 
 /// How a session is to start.
 pub struct Start {
+    /// The agent it is of; none, the default.
+    pub agent: Option<String>,
     pub directory: String,
     pub instructions: Option<String>,
     pub read_only_tools: bool,
@@ -254,7 +310,8 @@ pub struct Start {
 
 /// A new session, once the agent has named it.
 pub async fn start(start: Start) -> Result<Rc<Session>, String> {
-    let generation = current().await?;
+    let agent = start.agent.unwrap_or_else(default_agent);
+    let generation = current(&agent).await?;
     let mut request = v2::NewSessionRequest::new(PathBuf::from(&start.directory))
         .mcp_servers(mcp_servers(&start.directory));
     if let Some(text) = start.instructions {
@@ -263,8 +320,8 @@ pub async fn start(start: Start) -> Result<Rc<Session>, String> {
     let response: v2::NewSessionResponse = (generation.connection)
         .request(AGENT_METHOD_NAMES.session_new, &request)
         .await?;
-    let id = response.session_id.to_string();
-    let session = Session::new(id.clone(), generation, Some(start.directory));
+    let own = response.session_id.to_string();
+    let session = Session::new(own, generation, Some(start.directory));
     let options = v2::ConfigOptionUpdate::new(response.config_options.clone());
     session.update(v2::SessionUpdate::ConfigOptionUpdate(options));
     adopt(&session);
@@ -280,18 +337,49 @@ pub async fn start(start: Start) -> Result<Rc<Session>, String> {
     Ok(session)
 }
 
-/// The session the agent names `id`: the one held here, else resumed on
-/// the newest process, its history sent again.
+/// The session the workspace knows as `id`: the one held here, else
+/// resumed on the newest process of the agent that lists it (each asked
+/// in turn, Horizon's own first), its history sent again.
 pub async fn resume(id: &str) -> Result<Rc<Session>, String> {
     if let Some(session) = session(id).filter(|session| !session.ended.get()) {
         return Ok(session);
     }
-    let generation = current().await?;
-    let info = (listed(&generation).await?.into_iter())
-        .find(|info| info.session_id.to_string() == id)
-        .ok_or_else(|| format!("the agent has no session {id}"))?;
+    let mut refused = Vec::new();
+    for agent in agents() {
+        let listed = match current(&agent.name).await {
+            Ok(generation) => listed(&generation).await.map(|all| (generation, all)),
+            Err(error) => Err(error),
+        };
+        match listed {
+            Ok((generation, all)) => {
+                let info = (all.into_iter())
+                    .find(|info| generation.known(&info.session_id.to_string()) == id);
+                if let Some(info) = info {
+                    return resume_on(generation, info).await;
+                }
+            }
+            Err(error) => refused.push(format!("{}: {error}", agent.name)),
+        }
+    }
+    match refused.is_empty() {
+        true => Err(format!("no agent has the session {id}")),
+        false => Err(format!(
+            "no agent has the session {id} ({})",
+            refused.join("; ")
+        )),
+    }
+}
+
+/// The session `info` its agent's process `generation` lists, resumed
+/// there.
+async fn resume_on(
+    generation: Rc<Generation>,
+    info: v2::SessionInfo,
+) -> Result<Rc<Session>, String> {
     let directory = info.cwd.0.to_string_lossy().into_owned();
-    let session = Session::new(id.to_string(), generation.clone(), Some(directory.clone()));
+    let own = info.session_id.to_string();
+    let session = Session::new(own, generation.clone(), Some(directory.clone()));
+    let id = session.id.clone();
     // (Held before it is asked for: its history comes before the answer.)
     adopt(&session);
     let request = v2::ResumeSessionRequest::new(info.session_id.clone(), info.cwd.0.clone())
@@ -303,7 +391,7 @@ pub async fn resume(id: &str) -> Result<Rc<Session>, String> {
     match resumed {
         Ok(_) => Ok(session),
         Err(error) => {
-            AGENT.with(|agent| agent.sessions.borrow_mut().remove(id));
+            AGENT.with(|agent| agent.sessions.borrow_mut().remove(&id));
             Err(error)
         }
     }
@@ -324,14 +412,13 @@ fn adopt(session: &Rc<Session>) {
     }
 }
 
-/// Lets go of what nothing holds: a session on an older process, and an
-/// older process with no session held.
+/// Lets go of what nothing holds: a session on an older process of its
+/// agent, and an older process with no session held.
 pub fn tidy() {
     AGENT.with(|agent| {
-        let newest = agent.generations.borrow().last().cloned();
         let is_newest = |generation: &Rc<Generation>| {
-            newest
-                .as_ref()
+            (agent.generations.borrow().get(&generation.agent))
+                .and_then(|all| all.last())
                 .is_some_and(|newest| Rc::ptr_eq(newest, generation))
         };
         (agent.sessions.borrow_mut()).retain(|_, session| {
@@ -339,14 +426,20 @@ pub fn tidy() {
         });
         let sessions = agent.sessions.borrow();
         // (One let go of is told so: what reads it holds it until it ends.)
-        (agent.generations.borrow_mut()).retain(|generation| {
-            let kept = is_newest(generation)
-                || (sessions.values()).any(|session| Rc::ptr_eq(&session.generation, generation));
-            if !kept {
-                generation.connection.close();
-            }
-            kept
-        });
+        for all in agent.generations.borrow_mut().values_mut() {
+            let newest = all.last().cloned();
+            all.retain(|generation| {
+                let kept = newest
+                    .as_ref()
+                    .is_some_and(|newest| Rc::ptr_eq(newest, generation))
+                    || (sessions.values())
+                        .any(|session| Rc::ptr_eq(&session.generation, generation));
+                if !kept {
+                    generation.connection.close();
+                }
+                kept
+            });
+        }
     });
 }
 
@@ -357,9 +450,12 @@ struct Held {
     options: Vec<v2::PermissionOption>,
 }
 
-/// A session of the agent's, as this client holds it.
+/// A session of an agent's, as this client holds it.
 pub struct Session {
+    /// What the workspace, and whoever holds it, knows it by ([`known`]).
     pub id: String,
+    /// What its agent names it by.
+    own: v2::SessionId,
     generation: Rc<Generation>,
     pub directory: RefCell<Option<String>>,
     pub model: RefCell<AgentModel>,
@@ -372,9 +468,11 @@ pub struct Session {
 }
 
 impl Session {
-    fn new(id: String, generation: Rc<Generation>, directory: Option<String>) -> Rc<Self> {
+    /// The session its agent's process `generation` names `own`.
+    fn new(own: String, generation: Rc<Generation>, directory: Option<String>) -> Rc<Self> {
         Rc::new(Self {
-            id,
+            id: generation.known(&own),
+            own: v2::SessionId::new(own),
             generation,
             directory: RefCell::new(directory),
             model: RefCell::default(),
@@ -409,8 +507,7 @@ impl Session {
     }
 
     fn permission(&self, id: Value, request: v2::RequestPermissionRequest) {
-        let own = v2::SessionId::new(self.id.clone());
-        let Some(permission) = Permission::from_request(&request, &own) else {
+        let Some(permission) = Permission::from_request(&request, &self.own) else {
             self.generation.connection.respond(id, &cancelled());
             return;
         };
@@ -430,7 +527,13 @@ impl Session {
             id,
             options: request.options.clone(),
         });
-        let message = json!({ "method": "session/request_permission", "params": request });
+        // The log names this session as its readers know it: by the
+        // workspace's id (a subagent's request keeps its own).
+        let mut logged = request.clone();
+        if logged.session_id == self.own {
+            logged.session_id = v2::SessionId::new(self.id.clone());
+        }
+        let message = json!({ "method": "session/request_permission", "params": logged });
         self.event(
             AgentEvent::PermissionRequested(permission, Box::new(request)),
             message,
@@ -517,8 +620,7 @@ impl Session {
     pub fn prompt(self: &Rc<Self>, text: String) {
         let session = self.clone();
         horizon_ui::guest::spawn(async move {
-            let request =
-                v2::PromptRequest::new(v2::SessionId::new(session.id.clone()), vec![text.into()]);
+            let request = v2::PromptRequest::new(session.own.clone(), vec![text.into()]);
             let sent = (session.generation.connection)
                 .request::<Value>(AGENT_METHOD_NAMES.session_prompt, &request)
                 .await;
@@ -534,7 +636,7 @@ impl Session {
     }
 
     pub fn cancel(&self) {
-        let notification = v2::CancelSessionNotification::new(v2::SessionId::new(self.id.clone()));
+        let notification = v2::CancelSessionNotification::new(self.own.clone());
         (self.generation.connection).notify(AGENT_METHOD_NAMES.session_cancel, &notification);
         for held in self.held.take() {
             self.generation.connection.respond(held.id, &cancelled());
@@ -553,8 +655,7 @@ impl Session {
     }
 
     async fn set(&self, id: String, value: v2::SessionConfigOptionValue) -> Result<(), String> {
-        let request =
-            v2::SetSessionConfigOptionRequest::new(v2::SessionId::new(self.id.clone()), id, value);
+        let request = v2::SetSessionConfigOptionRequest::new(self.own.clone(), id, value);
         (self.generation.connection)
             .request::<Value>(AGENT_METHOD_NAMES.session_set_config_option, &request)
             .await
@@ -564,7 +665,7 @@ impl Session {
     /// Ends the session (ACP's `session/close`), and comes back once the
     /// agent has answered.
     pub async fn terminate(&self) {
-        let request = v2::CloseSessionRequest::new(v2::SessionId::new(self.id.clone()));
+        let request = v2::CloseSessionRequest::new(self.own.clone());
         let closed = (self.generation.connection)
             .request::<Value>(AGENT_METHOD_NAMES.session_close, &request)
             .await;

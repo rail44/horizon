@@ -14,6 +14,7 @@ pub(super) struct Arguments {
 #[derive(Default)]
 pub(super) struct CommandOptions {
     pub(super) prompt: Option<String>,
+    pub(super) agent: Option<String>,
     pub(super) split: Option<SplitFlag>,
     pub(super) active: bool,
     pub(super) reason: Option<String>,
@@ -23,6 +24,7 @@ impl CommandOptions {
     pub(super) fn validate_unused(&self) -> Result<(), UsageError> {
         for (flag, given) in [
             ("--prompt", self.prompt.is_some()),
+            ("--agent", self.agent.is_some()),
             ("--split", self.split.is_some()),
         ] {
             if given {
@@ -63,6 +65,7 @@ pub(super) fn scan(args: &[String]) -> Result<Arguments, UsageError> {
             "--active" if inline.is_none() => parsed.options.active = true,
             "--reason" => parsed.options.reason = Some(required_value(flag, inline, &mut iter)?),
             "--prompt" => parsed.options.prompt = Some(required_value(flag, inline, &mut iter)?),
+            "--agent" => parsed.options.agent = Some(required_value(flag, inline, &mut iter)?),
             "--split" => {
                 parsed.options.split = Some(match inline {
                     Some(value) => SplitFlag::Explicit(value.to_string()),

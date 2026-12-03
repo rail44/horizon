@@ -857,23 +857,42 @@ fn default_models_context_window_is_read_as_written() {
     );
 }
 
-/// `[agent] command` names the program Horizon starts as its ACP agent,
-/// then its arguments; unset or empty, there is none and Horizon's own is
-/// started.
+/// `[agents.<name>] command` names a program Horizon can start as an ACP
+/// agent, then its arguments. The agents are Horizon's own first, then the
+/// file's in its order; one with no command is left out, and one named
+/// `horizon` starts Horizon's own from its command.
 #[test]
-fn the_agent_command_is_a_program_and_its_arguments() {
-    let config = parse("[agent]\ncommand = [\"/opt/acp/agent\", \"--acp\", \"-v\"]\n").unwrap();
+fn the_agents_are_horizons_own_then_the_files_in_order() {
+    let own = PathBuf::from("/opt/horizon/horizon-agent");
+    let agent = |name: &str, program: &str, args: &[&str]| ConfiguredAgent {
+        name: name.to_string(),
+        program: PathBuf::from(program),
+        args: args.iter().map(|arg| arg.to_string()).collect(),
+    };
+    let config = parse(
+        "[agents.zeta]\ncommand = [\"/opt/acp/zeta\", \"--acp\", \"-v\"]\n\
+         [agents.alpha]\ncommand = [\"pnpm\", \"dlx\", \"alpha@1.0.0\"]\n\
+         [agents.empty]\ncommand = []\n",
+    )
+    .unwrap();
     assert_eq!(
-        config.agent.program(),
-        Some((
-            std::path::PathBuf::from("/opt/acp/agent"),
-            vec!["--acp".to_string(), "-v".to_string()]
-        ))
+        config.agents.agents(own.clone()),
+        vec![
+            agent("horizon", "/opt/horizon/horizon-agent", &[]),
+            agent("zeta", "/opt/acp/zeta", &["--acp", "-v"]),
+            agent("alpha", "pnpm", &["dlx", "alpha@1.0.0"]),
+        ]
     );
-    assert_eq!(parse("").unwrap().agent.program(), None);
     assert_eq!(
-        parse("[agent]\ncommand = []\n").unwrap().agent.program(),
-        None
+        parse("").unwrap().agents.agents(own.clone()),
+        vec![agent("horizon", "/opt/horizon/horizon-agent", &[])]
+    );
+    assert_eq!(
+        parse("[agents.horizon]\ncommand = [\"/opt/other\"]\n")
+            .unwrap()
+            .agents
+            .agents(own),
+        vec![agent("horizon", "/opt/other", &[])]
     );
 }
 

@@ -70,13 +70,7 @@ fn shell(turns: usize) -> (Stage, Shell) {
             spawn,
             Opening {
                 extensions,
-                agent_program: Some(Arc::new(horizon::agent_program::AgentProgram {
-                    program,
-                    args: Vec::new(),
-                    mcp_servers: Vec::new(),
-                    control_socket: None,
-                    log: None,
-                })),
+                agent_program: Some(Arc::new(horizon::agent_program::AgentProgram::own(program))),
                 ..Opening::default()
             },
         );

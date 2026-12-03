@@ -20,6 +20,9 @@ horizon-session-model = { path = "../../crates/horizon-session-model" }
 agent-client-protocol-schema = { version = "=1.22.0", default-features = false, features = ["unstable_protocol_v2", "unstable_session_fork", "unstable_session_cursors", "unstable_session_options"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+# The workspace's id of a session whose agent names it by what is not a
+# UUID: one made from the agent's name and its own.
+uuid = { version = "1.18", default-features = false, features = ["v5"] }
 wit-bindgen = { version = "0.63", features = ["async", "async-spawn", "inter-task-wakeup"] }
 
 [lints]

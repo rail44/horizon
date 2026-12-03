@@ -82,6 +82,11 @@ fn open(history: usize) -> Opened {
 
 /// A shell over `model`, its agent `program`, once its extensions are read.
 fn open_shell(program: std::path::PathBuf, model: Workspace) -> Opened {
+    open_shell_with(horizon::agent_program::AgentProgram::own(program), model)
+}
+
+/// A shell over `model`, its agents `agents`, once its extensions are read.
+fn open_shell_with(agents: horizon::agent_program::AgentProgram, model: Workspace) -> Opened {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let extensions = horizon::extension::own_in(&root.join("target/debug"));
     let mut shell = None;
@@ -92,13 +97,7 @@ fn open_shell(program: std::path::PathBuf, model: Workspace) -> Opened {
             Opening {
                 model,
                 extensions,
-                agent_program: Some(Arc::new(horizon::agent_program::AgentProgram {
-                    program,
-                    args: Vec::new(),
-                    mcp_servers: Vec::new(),
-                    control_socket: None,
-                    log: None,
-                })),
+                agent_program: Some(Arc::new(agents)),
                 ..Opening::default()
             },
         );
@@ -626,6 +625,142 @@ fn a_kept_agent_session_is_resumed_from_the_agent() {
     let mut model = Workspace::mvp();
     model.register_detached_session(SessionKind::hosted("agent"), session);
     let opened = open_shell(scripted(), model);
+    opened.until("the session's title", || {
+        opened.shell.model.with_untracked(|model| {
+            (model.session_summaries().into_iter())
+                .any(|summary| summary.id == session && summary.title == "question 1")
+        })
+    });
+    assert!(opened.shell.keeps_hosted(session));
+}
+
+/// Horizon's own agent and another, `other`, both the scripted agent: the
+/// other names its session `session` and begins its answers `other: `.
+fn two_agents(session: &str) -> horizon::agent_program::AgentProgram {
+    let mut agents = horizon::agent_program::AgentProgram::own(scripted());
+    agents.agents.push(horizon::agent_program::Agent {
+        name: "other".to_string(),
+        program: scripted(),
+        args: ["--name", "other", "--session", session]
+            .map(String::from)
+            .to_vec(),
+    });
+    agents
+}
+
+/// The session a `new` request answered is named.
+fn named(answer: EnvelopeBody) -> String {
+    let EnvelopeBody::Ok {
+        session_id: Some(session),
+    } = answer
+    else {
+        panic!("{answer:?}");
+    };
+    session
+}
+
+/// With several agents, a new agent session asks which it is of, over the
+/// workspace, and is of the one picked. The other agent names its session
+/// by what is not a UUID: the workspace knows it by a UUID made from it,
+/// and reaches it by that.
+#[test]
+fn a_new_session_asks_which_agent_it_is_of_when_there_are_several() {
+    use horizon::workspace::Modal;
+    let mut opened = open_shell_with(two_agents("other-session"), Workspace::mvp());
+    // (Answered once the session is named: after the pick.)
+    let (answer, answers) = std::sync::mpsc::channel();
+    let request = ControlRequest::Invoke(Invoke {
+        command: "new".to_string(),
+        args: serde_json::json!({ "plugin": "agent", "directory": "/tmp", "activate": true }),
+    });
+    (opened.shell).control_answering(&request, move |body| _ = answer.send(body));
+    opened.until("the agents to pick among", || {
+        matches!(opened.shell.modal(), Some(Modal::Extension(_))) && opened.text().contains("other")
+    });
+    opened.settle();
+    assert!(opened.text().contains("horizon"), "{}", opened.text());
+    // Horizon's own is first; the other is the next.
+    opened.press(NamedKey::ArrowDown, Code::ArrowDown, false);
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the picker left", || opened.shell.modal().is_none());
+    let answer = std::cell::RefCell::new(None);
+    opened.until("the session named", || {
+        let mut answer = answer.borrow_mut();
+        if answer.is_none() {
+            *answer = answers.try_recv().ok();
+        }
+        answer.is_some()
+    });
+    let session = named(answer.into_inner().unwrap());
+    assert_ne!(session, "other-session");
+    assert!(uuid::Uuid::parse_str(&session).is_ok(), "{session}");
+    opened.session = session;
+    opened.until("the view", || !opened.all("composer").is_empty());
+    opened.send("hi");
+    opened.until("the other agent's answer", || {
+        opened.text().contains("other: answer to: hi")
+    });
+}
+
+/// An agent named for a new session is not asked about; Escape on the
+/// question starts no session, and the workspace keeps nothing of it.
+#[test]
+fn a_new_session_of_the_agent_named_is_not_asked_about() {
+    use horizon::workspace::Modal;
+    let mut opened = open_shell_with(two_agents("other-session"), Workspace::mvp());
+    let session = named(opened.answered(
+        "new",
+        serde_json::json!({
+            "plugin": "agent", "directory": "/tmp", "activate": true,
+            "named": { "agent": "other" },
+        }),
+    ));
+    assert!(opened.shell.modal().is_none());
+    opened.session = session;
+    opened.until("the view", || !opened.all("composer").is_empty());
+    opened.send("hi");
+    opened.until("the other agent's answer", || {
+        opened.text().contains("other: answer to: hi")
+    });
+
+    let (answer, answers) = std::sync::mpsc::channel();
+    let request = ControlRequest::Invoke(Invoke {
+        command: "new".to_string(),
+        args: serde_json::json!({ "plugin": "agent", "directory": "/tmp", "activate": true }),
+    });
+    let sessions = || (opened.shell.model).with_untracked(|model| model.session_summaries().len());
+    let before = sessions();
+    (opened.shell).control_answering(&request, move |body| _ = answer.send(body));
+    opened.until("the question", || {
+        matches!(opened.shell.modal(), Some(Modal::Extension(_)))
+    });
+    assert_eq!(sessions(), before + 1, "the session to be started");
+    opened.settle();
+    opened.press(NamedKey::Escape, Code::Escape, false);
+    opened.until("the question left", || opened.shell.modal().is_none());
+    let answer = std::cell::RefCell::new(None);
+    opened.until("the refusal", || {
+        let mut answer = answer.borrow_mut();
+        if answer.is_none() {
+            *answer = answers.try_recv().ok();
+        }
+        answer.is_some()
+    });
+    std::assert_matches!(answer.into_inner(), Some(EnvelopeBody::Error(_)));
+    opened.until("the session gone", || sessions() == before);
+}
+
+/// A kept session is resumed from the agent that lists it: here not
+/// Horizon's own, which is asked first, but the other.
+#[test]
+fn a_kept_session_is_resumed_from_the_agent_that_has_it() {
+    use horizon_workspace::{SessionId, SessionKind};
+    let session = SessionId::new();
+    unsafe { std::env::set_var("HORIZON_SCRIPTED_HISTORY", "2") };
+    let mut model = Workspace::mvp();
+    model.register_detached_session(SessionKind::hosted("agent"), session);
+    let id = session.as_uuid().to_string();
+    let opened = open_shell_with(two_agents(&id), model);
     opened.until("the session's title", || {
         opened.shell.model.with_untracked(|model| {
             (model.session_summaries().into_iter())

@@ -97,6 +97,9 @@ pub trait SessionPlugin: Plugin {
 pub struct Begins {
     /// What it is told first.
     pub prompt: Option<String>,
+    /// Which of its kind's own it is of (an agent session's agent); none,
+    /// its extension chooses or asks.
+    pub variant: Option<String>,
 }
 
 /// A session a runtime runs, and what the runtime says of it.

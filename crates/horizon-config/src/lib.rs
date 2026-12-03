@@ -85,9 +85,9 @@ pub struct RawConfig {
     /// `[sandbox]`: the runtime the agent's `bash` calls are contained by.
     /// See [`RawSandboxConfig`].
     pub sandbox: RawSandboxConfig,
-    /// `[agent]`: the ACP agent the agent panes speak to. See
-    /// [`RawAgentConfig`].
-    pub agent: RawAgentConfig,
+    /// `[agents.<name>]`: the ACP agents an agent session can be of,
+    /// besides Horizon's own, in the file's order. See [`RawAgents`].
+    pub agents: RawAgents,
     /// `[context]`: what `horizon-agent` does as a session's conversation
     /// nears its model's window. See [`RawContextConfig`].
     pub context: RawContextConfig,
@@ -120,19 +120,88 @@ impl RawConfig {
     }
 }
 
-/// `[sandbox]`: the runtime the agent's `bash` calls are contained by
-/// (`docs/sandbox-runtime-design.md`). Read when the agent starts.
+/// The name of Horizon's own agent, which every list of agents has first.
+pub const OWN_AGENT: &str = "horizon";
+
+/// `[agents.<name>]`: the ACP agents Horizon can start for an agent
+/// session, each by its name, in the file's order
+/// (`docs/agent-as-extension-design.md`, "Agents of other makers").
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RawAgents(pub Vec<(String, RawAgentConfig)>);
+
+impl<'de> Deserialize<'de> for RawAgents {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Entries;
+        impl<'de> serde::de::Visitor<'de> for Entries {
+            type Value = RawAgents;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("a table of agents, each by its name")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<RawAgents, A::Error> {
+                let mut entries = Vec::new();
+                while let Some((name, entry)) = map.next_entry::<String, RawAgentConfig>()? {
+                    entries.push((name, entry));
+                }
+                Ok(RawAgents(entries))
+            }
+        }
+        deserializer.deserialize_map(Entries)
+    }
+}
+
+/// An agent Horizon can start for a session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConfiguredAgent {
+    pub name: String,
+    pub program: PathBuf,
+    pub args: Vec<String>,
+}
+
+impl RawAgents {
+    /// The agents a session can be of: Horizon's own first, started from
+    /// `own` unless the file names a command for `horizon`, then the
+    /// file's others in its order. An entry with no program is left out.
+    pub fn agents(&self, own: PathBuf) -> Vec<ConfiguredAgent> {
+        let mut agents = vec![ConfiguredAgent {
+            name: OWN_AGENT.to_string(),
+            program: own,
+            args: Vec::new(),
+        }];
+        for (name, entry) in &self.0 {
+            let Some((program, args)) = entry.program() else {
+                continue;
+            };
+            let agent = ConfiguredAgent {
+                name: name.clone(),
+                program,
+                args,
+            };
+            match agents.iter_mut().find(|known| known.name == *name) {
+                Some(known) => *known = agent,
+                None => agents.push(agent),
+            }
+        }
+        agents
+    }
+}
+
+/// `[agents.<name>]`: one ACP agent, which Horizon starts as its child and
+/// speaks ACP v2 to over its standard input and output.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct RawAgentConfig {
-    /// The program Horizon starts as its ACP agent, then its arguments.
-    /// `None` (or empty): Horizon's own, `horizon-agent`.
+    /// The program, then its arguments.
     pub command: Option<Vec<String>>,
 }
 
 impl RawAgentConfig {
     /// The program and its arguments, `~/` expanded in the program; `None`
-    /// when unset.
+    /// when unset or empty.
     pub fn program(&self) -> Option<(PathBuf, Vec<String>)> {
         let (program, args) = self.command.as_deref()?.split_first()?;
         let program = program.trim();

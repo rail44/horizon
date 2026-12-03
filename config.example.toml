@@ -325,18 +325,31 @@ cyan = "#56b6c2"
 # fence = "/opt/homebrew/bin/fence"
 
 # ---------------------------------------------------------------------------
-# [agent] — the ACP agent the agent panes speak to
-# (docs/agent-stdio-child-design.md). Horizon starts it as its child and
-# speaks ACP v2 over its standard input and output; any agent that does,
-# with sessions, can stand in.
+# [agents.<name>] — the ACP agents an agent session can be of, besides
+# Horizon's own (docs/agent-as-extension-design.md, "Agents of other
+# makers"). Horizon starts each as its child and speaks ACP v2 over its
+# standard input and output; any agent that does, with sessions, can be
+# one. Agents that speak only ACP v1 (Antigravity's `agy acp` as of
+# 2026-12-03) are not served.
 #
 #   command — the program, then its arguments. A leading "~/" in the
-#             program is expanded against $HOME. Unset: Horizon's own,
-#             horizon-agent, beside the horizon executable.
+#             program is expanded against $HOME; a program named
+#             without a directory is looked for on PATH.
+#
+# Horizon's own, `horizon` (horizon-agent, beside the horizon executable),
+# is always there and the default: the first in the list, and what the
+# wiki's sessions are of. An entry named `horizon` starts it from its
+# command instead. With more than one agent, a new agent session asks
+# which it is of, in this order; `horizon new agent --agent <name>` names
+# one. A package fetched by its runner (pnpm dlx, npx) is best given with
+# its version: unpinned, each start resolves it again, and a new release
+# is taken without a word.
 #
 # Read when Horizon starts; a restart picks a change up.
-# [agent]
-# command = ["/usr/local/bin/some-acp-agent", "--acp"]
+# [agents.claude]
+# command = ["pnpm", "dlx", "@agentclientprotocol/claude-agent-acp@0.114.0"]
+# [agents.codex]
+# command = ["pnpm", "dlx", "@agentclientprotocol/codex-acp@2.13.0"]
 
 # ---------------------------------------------------------------------------
 # [context] — what horizon-agent does as a session's conversation nears its

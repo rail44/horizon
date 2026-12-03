@@ -1214,13 +1214,9 @@ fn an_interface_one_extension_provides_is_used_by_another_while_it_keeps_it() {
 fn an_extension_starts_the_agents_program_and_speaks_with_it() {
     let opened = open_with(Opening {
         extensions: vec![fixture()],
-        agent_program: Some(Arc::new(horizon::agent_program::AgentProgram {
-            program: PathBuf::from("cat"),
-            args: Vec::new(),
-            mcp_servers: Vec::new(),
-            control_socket: None,
-            log: None,
-        })),
+        agent_program: Some(Arc::new(horizon::agent_program::AgentProgram::own(
+            PathBuf::from("cat"),
+        ))),
         ..Opening::default()
     });
     let answer = opened.ask(
@@ -1391,11 +1387,8 @@ fn offline_agent() -> (PathBuf, Arc<horizon::agent_program::AgentProgram>) {
         std::env::remove_var("HORIZON_TEST_UNSET_KEY");
     }
     let program = Arc::new(horizon::agent_program::AgentProgram {
-        program,
-        args: Vec::new(),
-        mcp_servers: Vec::new(),
-        control_socket: None,
         log: Some(dir.join("agent.log")),
+        ..horizon::agent_program::AgentProgram::own(program)
     });
     (dir, program)
 }

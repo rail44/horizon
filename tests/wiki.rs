@@ -97,13 +97,7 @@ fn open_with(name: &str, width: u32, agent: Option<PathBuf>) -> Opened {
             Opening {
                 extensions,
                 agent_program: agent.map(|program| {
-                    std::sync::Arc::new(horizon::agent_program::AgentProgram {
-                        program,
-                        args: Vec::new(),
-                        mcp_servers: Vec::new(),
-                        control_socket: None,
-                        log: None,
-                    })
+                    std::sync::Arc::new(horizon::agent_program::AgentProgram::own(program))
                 }),
                 ..Opening::default()
             },

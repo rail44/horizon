@@ -924,14 +924,31 @@ impl State {
 }
 
 impl self::horizon::ui::agent_program::Host for State {
+    fn agents(&mut self) -> wasmtime::Result<Vec<self::horizon::ui::agent_program::Agent>> {
+        self.may("agent-program", "agents")?;
+        // (None where no program is given: `start` says so.)
+        let Some(program) = self.agent_program.as_ref() else {
+            return Ok(Vec::new());
+        };
+        Ok((program.agents.iter())
+            .map(|agent| self::horizon::ui::agent_program::Agent {
+                name: agent.name.clone(),
+                command: std::iter::once(agent.program.to_string_lossy().into_owned())
+                    .chain(agent.args.iter().cloned())
+                    .collect(),
+            })
+            .collect())
+    }
+
     fn start(
         &mut self,
+        name: String,
     ) -> wasmtime::Result<Result<Resource<crate::agent_program::AgentProcess>, String>> {
         self.may("agent-program", "start")?;
         let Some(program) = self.agent_program.clone() else {
             return Ok(Err("the agent's program is not given here".to_string()));
         };
-        match program.start() {
+        match program.start(&name) {
             Ok(process) => Ok(Ok(self.table.push(process)?)),
             Err(error) => Ok(Err(error)),
         }

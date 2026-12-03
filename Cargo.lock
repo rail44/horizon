@@ -2243,6 +2243,7 @@ dependencies = [
  "keyboard-types",
  "serde",
  "serde_json",
+ "uuid",
  "wit-bindgen 0.63.0",
 ]
 

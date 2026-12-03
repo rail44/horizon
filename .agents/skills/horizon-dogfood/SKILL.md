@@ -33,8 +33,10 @@ Verification"): it needs no pane, no restart and no reload.
 
 ## The loop
 
-**Spawn.** `horizon new agent --prompt "<prompt>"` creates an agent
-session and sends the prompt. The session starts in the issuing
+**Spawn.** `horizon new agent --agent horizon --prompt "<prompt>"`
+creates a session of Horizon's own agent and sends the prompt (without
+`--agent`, a Horizon with other agents in `[agents.<name>]` asks the
+owner which, and the command waits on that). The session starts in the issuing
 terminal's directory — its shell's cwd as `horizon-terminald` last
 published it, so a `cd` inside a program running in that shell (e.g. a
 Bash tool call) does not move it — not in a worktree; tier-1 auto-approval applies there (`bash`

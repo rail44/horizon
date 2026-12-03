@@ -1,27 +1,69 @@
-//! The agent's program as the shell gives it to an extension
+//! The agents' programs as the shell gives them to an extension
 //! (`horizon:ui/agent-program`, `docs/agent-as-extension-design.md`):
-//! started with its standard input and output piped, each line a JSON-RPC
-//! message the extension sends or is given. What the messages say -- ACP
-//! -- and which sessions go to which process are the extension's; the
-//! shell says only whether the program's file has changed since a process
-//! started.
+//! each started by its agent's name with its standard input and output
+//! piped, each line a JSON-RPC message the extension sends or is given.
+//! What the messages say -- ACP -- and which sessions go to which process
+//! are the extension's; the shell says only whether a program's file has
+//! changed since a process started.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Stdio};
 use std::sync::Arc;
 
-/// The program and what each session it is asked for is to be named.
+pub use horizon_config::ConfiguredAgent as Agent;
+
+/// The agents' programs and what each session they are asked for is to
+/// be named.
 #[derive(Clone, Debug)]
 pub struct AgentProgram {
-    pub program: PathBuf,
-    pub args: Vec<String>,
+    /// The agents a session can be of, Horizon's own (the default) first.
+    pub agents: Vec<Agent>,
     pub mcp_servers: Vec<McpServer>,
     /// The control socket its processes reach the shell at
     /// (`HORIZON_SOCKET`).
     pub control_socket: Option<PathBuf>,
-    /// Where its standard error is appended.
+    /// Where the default agent's standard error is appended; another's is
+    /// appended beside it, to `agent-<name>.log`.
     pub log: Option<PathBuf>,
+}
+
+impl AgentProgram {
+    /// Horizon's own agent alone, started from `program`.
+    pub fn own(program: PathBuf) -> Self {
+        Self {
+            agents: vec![Agent {
+                name: horizon_config::OWN_AGENT.to_string(),
+                program,
+                args: Vec::new(),
+            }],
+            mcp_servers: Vec::new(),
+            control_socket: None,
+            log: None,
+        }
+    }
+
+    /// Where the standard error of the agent at `place` is appended.
+    fn log_of(&self, place: usize, name: &str) -> Option<PathBuf> {
+        let log = self.log.as_ref()?;
+        Some(match place {
+            0 => log.clone(),
+            _ => log.with_file_name(format!("agent-{name}.log")),
+        })
+    }
+}
+
+/// `program` as a path to its file: one named without a directory is
+/// looked for on `PATH`, as it is started.
+fn located(program: &Path) -> PathBuf {
+    if program.components().count() != 1 {
+        return program.to_path_buf();
+    }
+    (std::env::var_os("PATH").iter())
+        .flat_map(std::env::split_paths)
+        .map(|directory| directory.join(program))
+        .find(|candidate| candidate.is_file())
+        .unwrap_or_else(|| program.to_path_buf())
 }
 
 /// An MCP server over stdio to name for each session: an argument
@@ -56,11 +98,15 @@ impl Stamp {
 }
 
 impl AgentProgram {
-    /// A process of the program as its file is now.
-    pub fn start(&self) -> Result<AgentProcess, String> {
+    /// A process of the agent `name`'s program as its file is now.
+    pub fn start(&self, name: &str) -> Result<AgentProcess, String> {
         use std::os::unix::fs::OpenOptionsExt;
-        let stamp = Stamp::of(&self.program);
-        let stderr = (self.log.as_ref())
+        let (place, agent) = (self.agents.iter().enumerate())
+            .find(|(_, agent)| agent.name == name)
+            .ok_or_else(|| format!("no agent is named `{name}`"))?;
+        let program = located(&agent.program);
+        let stamp = Stamp::of(&program);
+        let stderr = (self.log_of(place, name))
             .and_then(|log| {
                 (std::fs::OpenOptions::new())
                     .create(true)
@@ -70,9 +116,9 @@ impl AgentProgram {
                     .ok()
             })
             .map_or_else(Stdio::null, Stdio::from);
-        let mut command = std::process::Command::new(&self.program);
+        let mut command = std::process::Command::new(&agent.program);
         command
-            .args(&self.args)
+            .args(&agent.args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(stderr)
@@ -82,7 +128,7 @@ impl AgentProgram {
         }
         let mut child = command
             .spawn()
-            .map_err(|error| format!("could not start {}: {error}", self.program.display()))?;
+            .map_err(|error| format!("could not start {}: {error}", agent.program.display()))?;
         let stdin = child.stdin.take();
         let stdout = child.stdout.take();
         let (sent, lines) = tokio::sync::mpsc::unbounded_channel();
@@ -101,7 +147,7 @@ impl AgentProgram {
         Ok(AgentProcess {
             stdin,
             lines: Lines(Arc::new(tokio::sync::Mutex::new(lines))),
-            program: self.program.clone(),
+            program,
             stamp,
         })
     }
@@ -172,14 +218,8 @@ mod tests {
     /// A process's lines are what it writes, and it ends once let go of.
     #[test]
     fn a_process_is_written_to_and_heard_and_ends_when_dropped() {
-        let program = AgentProgram {
-            program: PathBuf::from("cat"),
-            args: Vec::new(),
-            mcp_servers: Vec::new(),
-            control_socket: None,
-            log: None,
-        };
-        let mut process = program.start().unwrap();
+        let program = AgentProgram::own(PathBuf::from("cat"));
+        let mut process = program.start("horizon").unwrap();
         process.send("{\"jsonrpc\":\"2.0\"}");
         let lines = process.lines();
         assert_eq!(
@@ -198,19 +238,40 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("agent");
         std::fs::copy("/bin/cat", &file).unwrap();
-        let program = AgentProgram {
-            program: file.clone(),
-            args: Vec::new(),
-            mcp_servers: Vec::new(),
-            control_socket: None,
-            log: None,
-        };
-        let process = program.start().unwrap();
+        let program = AgentProgram::own(file.clone());
+        let process = program.start("horizon").unwrap();
         assert!(!process.superseded());
         let fresh = dir.join("agent.new");
         std::fs::copy("/bin/cat", &fresh).unwrap();
         std::fs::rename(&fresh, &file).unwrap();
         assert!(process.superseded());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An agent is started by its name with its own arguments, and its
+    /// standard error goes to a log of its own beside the default's; a
+    /// name no agent has starts nothing.
+    #[test]
+    fn an_agent_is_started_by_its_name_with_a_log_of_its_own() {
+        let dir = std::env::temp_dir().join(format!("horizon-agent-names-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut program = AgentProgram::own(PathBuf::from("cat"));
+        program.agents.push(Agent {
+            name: "other".to_string(),
+            program: PathBuf::from("sh"),
+            args: ["-c", "echo said; echo told >&2"]
+                .map(String::from)
+                .to_vec(),
+        });
+        program.log = Some(dir.join("agent.log"));
+        let process = program.start("other").unwrap();
+        assert_eq!(block_on(process.lines().next()).as_deref(), Some("said"));
+        assert_eq!(block_on(process.lines().next()), None);
+        let told = std::fs::read_to_string(dir.join("agent-other.log")).unwrap();
+        assert_eq!(told, "told\n");
+        assert!(!dir.join("agent.log").exists());
+        assert!(!process.superseded(), "`sh` is found on PATH and unchanged");
+        assert!(program.start("none").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

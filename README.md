@@ -152,7 +152,7 @@ agent. Panes get `HORIZON_SOCKET`/`HORIZON_SESSION_ID` in their environment,
 so a subcommand run from inside a pane targets the enclosing instance and
 `--split` (bare) resolves to "here" by default. Subcommands:
 `new <plugin> [<argument>...]` (a new pane of a plugin, made from what the
-plugin takes: `new terminal`, `new agent [--prompt <text>]`,
+plugin takes: `new terminal`, `new agent [--agent <name>] [--prompt <text>]`,
 `new markdown <path>`, `new wiki [<page>]`, `new board.list`,
 `new board.thread <task>`, `new theme-settings`, `new sessions`,
 `new preview <extension.wasm> [<argument>...]` for an extension still being

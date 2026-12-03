@@ -354,6 +354,8 @@ struct Start {
     instructions: Option<String>,
     /// What it is first told.
     prompt: Option<String>,
+    /// Which of its kind's own it is of (an agent session's agent).
+    variant: Option<String>,
 }
 
 impl Start {

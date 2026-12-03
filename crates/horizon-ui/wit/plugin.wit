@@ -492,11 +492,19 @@ interface status-bar {
     mount: func() -> u64;
 }
 
-/// The agent's program, which the shell starts: the configuration's
-/// (`[agent] program`), else Horizon's own
-/// (`docs/agent-as-extension-design.md`). What it speaks over its
+/// The agents' programs, which the shell starts: Horizon's own, and those
+/// the configuration names (`[agents.<name>]`,
+/// `docs/agent-as-extension-design.md`). What one speaks over its
 /// standard input and output is the extension's: JSON-RPC, ACP.
 interface agent-program {
+    /// An agent a session can be of.
+    record agent {
+        /// What it is named by: `horizon` for Horizon's own.
+        name: string,
+        /// Its program, then its arguments.
+        command: list<string>,
+    }
+
     /// An MCP server each session is to be named (ACP's `mcpServers`).
     record mcp-server {
         name: string,
@@ -524,8 +532,10 @@ interface agent-program {
         close: func();
     }
 
-    /// Starts a process of the program as its file is now.
-    start: func() -> result<process, string>;
+    /// The agents, Horizon's own (the default) first.
+    agents: func() -> list<agent>;
+    /// Starts a process of the agent `name`'s program as its file is now.
+    start: func(name: string) -> result<process, string>;
     mcp-servers: func() -> list<mcp-server>;
 }
 
@@ -576,6 +586,10 @@ interface hosted-sessions {
         instructions: option<string>,
         /// What it is first told.
         prompt: option<string>,
+        /// Which of its kind's own it is to be of (for an agent session,
+        /// the agent's name). None: the extension asks its person when
+        /// there is more than one, else takes its only one.
+        %variant: option<string>,
     }
 
     /// A new session, once it has its id.

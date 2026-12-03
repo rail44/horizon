@@ -195,13 +195,14 @@ impl Shell {
             return self.new_session(SessionKind::Terminal, begins, split, issuer, activate);
         }
         // A session of an extension that hosts them, as it is first told
-        // `--prompt`.
+        // `--prompt`, of what `--agent` names.
         let hosting = plugins::extension(name).filter(|extension| super::hosted::hosts(extension));
         if let Some(extension) = hosting {
             let mut given = given;
             let prompt = given.named("prompt");
+            let variant = given.named("agent");
             given.done()?;
-            let begins = Begins { prompt };
+            let begins = Begins { prompt, variant };
             let kind = SessionKind::hosted(extension.name);
             return self.new_session(kind, begins, split, issuer, activate);
         }
@@ -287,7 +288,7 @@ impl Shell {
         if kind != SessionKind::Terminal && super::hosted::host_of(kind).is_none() {
             return Err(NOT_YET.to_string());
         }
-        let Begins { prompt } = begins;
+        let Begins { prompt, variant } = begins;
         let mut made = None;
         self.model_changed(|model| {
             made = match split {
@@ -302,6 +303,7 @@ impl Shell {
                 let start = Start {
                     from: split.map(|(target, _)| target).or(issuer),
                     prompt: prompt.clone(),
+                    variant: variant.clone(),
                     ..Start::default()
                 };
                 kept.starting.borrow_mut().insert(made, start);

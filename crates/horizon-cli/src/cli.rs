@@ -168,7 +168,9 @@ Subcommands:\n  \
   new <plugin> [<argument>...] [--split [<session-id>]] [--active]\n  \
       a new pane of a plugin, made from what the plugin takes:\n  \
       new terminal\n  \
-      new agent [--prompt <text>]\n  \
+      new agent [--agent <name>] [--prompt <text>]\n  \
+          an agent session of the agent named (`horizon`, or one of\n  \
+          config.toml's [agents.<name>]); unnamed, asked when there are several\n  \
       new markdown <path>\n  \
       new wiki [<page>]\n  \
       new preview <extension.wasm> [<argument>...]\n  \
@@ -226,7 +228,10 @@ pub fn parse(args: &[String]) -> Result<ParsedArgs, UsageError> {
     let subcommand = match name.as_str() {
         "new" => {
             let plugin = next_required(&mut positionals, "new", "plugin")?;
-            let named = [("prompt", options.prompt.take())];
+            let named = [
+                ("prompt", options.prompt.take()),
+                ("agent", options.agent.take()),
+            ];
             Subcommand::New {
                 plugin,
                 arguments: positionals.by_ref().collect(),
@@ -613,6 +618,27 @@ mod tests {
     fn what_is_given_by_name_is_only_for_new() {
         let said = parse(&args(&["sessions", "--prompt", "x"])).unwrap_err().0;
         assert_eq!(said, "--prompt is only valid with new");
+        let said = parse(&args(&["sessions", "--agent", "claude"]))
+            .unwrap_err()
+            .0;
+        assert_eq!(said, "--agent is only valid with new");
+    }
+
+    #[test]
+    fn new_names_the_agent_its_session_is_of() {
+        assert_eq!(
+            parse(&args(&["new", "agent", "--agent", "claude", "--prompt=hi"]))
+                .unwrap()
+                .subcommand,
+            new(
+                "agent",
+                &[],
+                &[("prompt", "hi"), ("agent", "claude")],
+                None,
+                false
+            )
+        );
+        assert!(parse(&args(&["new", "agent", "--agent"])).is_err());
     }
 
     #[test]

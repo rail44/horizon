@@ -320,6 +320,13 @@ lands:
   the resumed sessions, and an older process is let go of once no pane
   shows one of its sessions. External extensions and MCP servers:
   #118.
+- **Agents of other makers — implemented 2026-12-03** (board #120,
+  `docs/agent-as-extension-design.md`, "Agents of other makers"):
+  `config.toml`'s `[agents.<name>] command` names ACP agents besides
+  Horizon's own (Claude's and Codex's ACP servers answer v2), and a new
+  agent session asks which it is of when there are several, or takes
+  `horizon new agent --agent <name>`. ACP v1 (Antigravity's `agy acp`)
+  is not served: the owner deferred it.
 - **The agent as a stdio ACP child of the shell — implemented
   2026-11-26** (board #114, `docs/agent-stdio-child-design.md`): the
   agent is a library that is an ACP agent, composed from what it is

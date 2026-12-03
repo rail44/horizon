@@ -1,6 +1,7 @@
 # The agent as an extension, and extensions that serve each other
 
-Status: decided 2026-11-28 (board #114); steps 1 to 5 done.
+Status: decided 2026-11-28 (board #114); steps 1 to 5 done. Agents of
+other makers: decided 2026-12-03 (board #120), below.
 
 ## Why
 
@@ -83,7 +84,9 @@ and the shell's public surface, concerns and code shrink.
    agent's program, serving `agent`; the wiki moves to it. Done (#114,
    the owner's choices of 2026-11-28):
    - `horizon:ui/agent-program`: the shell starts the program the
-     configuration names, else Horizon's own, and carries JSON-RPC lines;
+     configuration names, else Horizon's own (since #120, any of the
+     configured agents by its name, "Agents of other makers" below),
+     and carries JSON-RPC lines;
      it says whether the program's file has changed since a process
      started, and names the MCP servers. Which sessions go to which
      process is the extension's: a new one once the file has changed, an
@@ -138,6 +141,61 @@ and the shell's public surface, concerns and code shrink.
    - Kept as they are: `horizon:ui/agent-program`, the CLI's agent verbs
      (the CLI names the agent extension), and the board's reading of an
      agent's words (the board is to go).
+
+## Agents of other makers
+
+Status: decided 2026-12-03 (board #120); done for the agents that speak
+ACP v2.
+
+The owner's request: the agent view for agents other than Horizon's own,
+named Claude, Codex and Antigravity. Their ACP servers as found on
+2026-12-03: `@agentclientprotocol/claude-agent-acp` 0.114.0 and
+`@agentclientprotocol/codex-acp` 2.13.0 answer v2 to a client that asks
+for it (their protocol router's `auto`); the older
+`@zed-industries/codex-acp` 0.15.0 and Antigravity's `agy acp` 1.5.23
+answer v1.
+
+Decided (the owner, #120):
+
+- **Several agents in the configuration, picked as a session starts**
+  ("設定で複数のコマンドを置けるようにした上で、エージェントビューの起動時に
+  選択できるようにしましょう"). `config.toml`'s `[agents.<name>] command`
+  names each, in the file's order; `[agent] command` is gone. Horizon's
+  own, `horizon`, is always the first and the default (an entry of that
+  name starts it from its command), and the board's and the wiki's
+  sessions are of it.
+- **Picked over the workspace**: a new agent session, from the view
+  chooser, workspace mode's `a` or `horizon new agent`, asks which agent
+  it is of when there is more than one (`plugins/agent/src/chooser.rs`);
+  `horizon new agent --agent <name>` names it. Escape picks none: the
+  session does not start, and the workspace ends it with its pane (as it
+  does any session whose start is refused, `Shell::start_refused`).
+- **No ACP v1** ("v1対応は見送り"): an agent that answers v1, as
+  Antigravity's does, is not served (#116 stands). Reading v1 into v2's
+  shapes in the extension was estimated at 700 to 1000 lines.
+- **A package's version written in its command**: the owner starts the
+  packages with `pnpm dlx`; unpinned, each start resolves the package
+  again and takes a new release unseen, and the program whose file is
+  watched for a new build is the runner, not the package.
+
+How it is carried:
+
+- `horizon:ui/agent-program` lists the agents (`agents`, the default
+  first) and starts one by its name (`start(name)`); each agent's
+  standard error goes to `agent-<name>.log` beside the default's
+  `agent.log`. A program named without a directory is looked for on
+  `PATH` for the file whose change says a new build is there.
+- `horizon:ui/hosted-sessions`' `session-start` has `variant`, which of
+  its kind's own a session is of (for an agent session, the agent's
+  name); none, the extension asks or takes its only one. The CLI's
+  `--agent` is carried to it as `new`'s named `agent`.
+- The extension keeps each agent's processes apart, one per build as
+  before. The workspace knows a session by its agent's id when that is a
+  UUID, else by a UUID v5 of the agent's name and its id, the same every
+  run; a session resumed by that id is looked for in each agent's
+  `session/list` in turn, Horizon's own first, so a workspace kept with
+  another agent's sessions starts that agent's process when restored.
+  What the extension logs of a session names it by the workspace's id.
 
 ## Tests and scenarios
 

@@ -249,12 +249,13 @@ fn provided(name: &str) -> El {
     el("div").text(move || said.get())
 }
 
-/// The agent's program, started: a line sent to it, and what it wrote
-/// back, as the test's program (`cat`) writes back what it is sent.
+/// The default agent's program, started: a line sent to it, and what it
+/// wrote back, as the test's program (`cat`) writes back what it is sent.
 fn program() -> El {
     use horizon_ui::guest::bindings::horizon::ui::agent_program;
     let (said, set_said) = signal("starting".to_string());
-    match agent_program::start() {
+    let default = (agent_program::agents().into_iter().next()).map(|agent| agent.name);
+    match agent_program::start(&default.unwrap_or_default()) {
         Ok(process) => {
             process.send("{\"jsonrpc\":\"2.0\",\"method\":\"hello\"}");
             horizon_ui::guest::spawn(async move {

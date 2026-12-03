@@ -2,8 +2,11 @@
 //! output that answers as a script says, for the shell's tests of the agent
 //! extension and its view (`tests/agent_view.rs`).
 //!
-//! It has one session at a time, named `HORIZON_SCRIPTED_SESSION` when
-//! that is set. A new one, and one resumed, comes with
+//! It has one session at a time, named by its argument `--session <id>`,
+//! else `HORIZON_SCRIPTED_SESSION` when that is set. Given `--name
+//! <name>`, it is that agent: its answers begin `<name>: `, for a test
+//! with several agents to tell which answered. A new one, and one
+//! resumed, comes with
 //! `HORIZON_SCRIPTED_HISTORY` turns of history (none when unset). A prompt
 //! is a turn of its own: the agent says `answer to: <prompt>`, except for
 //! - `ask`: it asks to write a file (a `session/request_permission`), and
@@ -121,9 +124,24 @@ struct Asking {
     permission: u64,
 }
 
+/// The value of the argument `flag`, if it is given.
+fn argument(flag: &str) -> Option<String> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == flag {
+            return args.next();
+        }
+    }
+    None
+}
+
 fn main() {
-    let session =
-        v2::SessionId::new(std::env::var("HORIZON_SCRIPTED_SESSION").unwrap_or_else(|_| fresh()));
+    let session = v2::SessionId::new(
+        (argument("--session"))
+            .or_else(|| std::env::var("HORIZON_SCRIPTED_SESSION").ok())
+            .unwrap_or_else(fresh),
+    );
+    let says = argument("--name").map_or_else(String::new, |name| format!("{name}: "));
     let mut cwd = String::from("/");
     let mut asking: Option<Asking> = None;
     let mut next_request = 1000u64;
@@ -265,7 +283,7 @@ fn main() {
                     }
                     idle(&session);
                 } else {
-                    turn(&session, &text, &format!("answer to: {text}"));
+                    turn(&session, &text, &format!("{says}answer to: {text}"));
                 }
                 respond(&id, value(v2::PromptResponse::new(fresh())));
             }
