@@ -29,14 +29,12 @@ pub fn project_of(directory: &str) -> Result<String, String> {
 /// Opens the board of the project the session the keys are in works in,
 /// in a new tab.
 pub fn open_board() -> Result<(), String> {
-    use guest::bindings::horizon::ui::workspace;
     let refused = || "the board is of the project the active session works in; none is active";
-    let focused = workspace::focus().ok_or_else(refused)?;
-    let directory = guest::sessions().with_untracked(|sessions| {
-        (sessions.iter())
-            .find(|session| session.id == focused)
-            .and_then(|session| session.directory.clone())
-    });
+    let now = workspace_now();
+    let focused = now.focus.ok_or_else(refused)?;
+    let directory = (now.sessions.into_iter())
+        .find(|session| session.id == focused)
+        .and_then(|session| session.directory);
     let project = project_of(&directory.ok_or_else(refused)?)?;
     guest::show(&crate::board::list::State { project }, Place::NewTab);
     Ok(())
@@ -79,12 +77,18 @@ pub fn follow(source: &Source, written: impl Fn() + 'static) -> guest::Watch {
 /// What the sessions a board's tasks are bound to are doing, by their ids.
 pub type Activity = Accessor<HashMap<String, BoardSessionActivity>>;
 
+/// The workspace as it is now, read once.
+fn workspace_now() -> guest::Workspace {
+    let (now, _) = guest::bindings::horizon::ui::workspace::workspace();
+    now
+}
+
 /// What the workspace's sessions are doing, as a board row says it.
 fn activity() -> Activity {
-    let sessions = guest::sessions();
+    let workspace = guest::workspace();
     memo(move |_| {
-        sessions.with(|sessions| {
-            (sessions.iter())
+        workspace.with(|at| {
+            (at.sessions.iter())
                 .filter_map(|session| {
                     let doing = session.activity.as_ref()?;
                     Some((session.id.clone(), BoardSessionActivity::of(&doing.state)))
@@ -233,8 +237,7 @@ pub fn thread(project: String, task: u64) -> El {
         move |asked| match asked {
             // (A task's session the workspace has is shown.)
             thread::Asked::OpenSession { session, failed } => {
-                let known = guest::sessions()
-                    .with_untracked(|sessions| sessions.iter().any(|known| known.id == session));
+                let known = (workspace_now().sessions.iter()).any(|known| known.id == session);
                 match known {
                     true => guest::bindings::horizon::ui::session_control::show(&session),
                     false => failed.run("the workspace has no such session".to_string()),

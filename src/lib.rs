@@ -8,6 +8,7 @@ pub mod control;
 pub mod desktop_notify;
 pub mod extension;
 pub mod finder;
+pub mod host_state;
 pub mod media_type;
 pub mod plugin;
 pub mod plugin_host;

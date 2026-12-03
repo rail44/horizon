@@ -15,7 +15,7 @@ use horizon_workspace::types::TabGroupId;
 use horizon_workspace::{Cursor, PaneId, SessionId, Workspace};
 
 use super::Shell;
-use crate::plugin_host::{CursorTarget, WorkspaceAsks};
+use crate::plugin_host::{CursorTarget, WorkspaceAsks, WorkspaceState};
 
 /// A view that moved the cursor, and the session it moved it to.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,9 +54,13 @@ impl Shell {
         }
     }
 
-    /// Keeps what extensions are told the sessions, the focus and the
-    /// cursor are up with the workspace: the three said at once, so that
-    /// what a plugin reads of them is of one moment.
+    /// How many streams of the workspace plugins hold.
+    pub fn workspace_followers(&self) -> usize {
+        self.kept().workspace_feed.followers()
+    }
+
+    /// Keeps what extensions are told the workspace is -- its sessions,
+    /// the focus and the cursor, one value -- up with the workspace.
     pub(super) fn feed_workspace(&self) {
         let shell = *self;
         let projects = std::cell::RefCell::new(std::collections::HashMap::new());
@@ -86,9 +90,11 @@ impl Shell {
                 };
                 (focus.map(told), cursor)
             });
-            let kept = shell.kept();
-            let sessions_changed = kept.sessions_feed.set(sessions);
-            kept.workspace_feed.set(focus, cursor, sessions_changed);
+            shell.kept().workspace_feed.set(WorkspaceState {
+                sessions,
+                focus,
+                cursor,
+            });
         });
     }
 

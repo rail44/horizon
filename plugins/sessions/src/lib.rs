@@ -18,13 +18,9 @@ mod view;
     name = "sessions",
     title = "Sessions",
     uses = [
-        "sessions",
         "session-control",
         "modal",
-        "workspace.focus",
-        "workspace.cursor",
-        "workspace.set-cursor",
-        "workspace.watch"
+        "workspace"
     ]
 )]
 mod sessions {

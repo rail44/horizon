@@ -557,13 +557,14 @@ The decisions and who made them are on board #76. What they come to:
 - **The list of sessions is the fourth extension** (`plugins/sessions`),
   and the first that reads and acts on the workspace. Two interfaces of
   `horizon:ui` are for that, apart so that reading the sessions is not
-  asking to change them: `sessions` (`all`: each session's kind, title,
-  directory, the project the directory is in, what it was derived from
-  and what it is doing; and a `watch` resource whose `changed` comes back
-  when they have changed) and `session-control` (`show`, `terminate`,
-  `terminate-with-derived`, `open-terminal`, each on a session's id).
-  The shell says what its sessions are whenever its model changes
-  (`src/workspace/session_feed.rs`) and does what is asked with the
+  asking to change them: `workspace` (`workspace`, a state: its sessions
+  -- each one's kind, title, directory, the project the directory is in,
+  what it was derived from and what it is doing, the types of
+  `sessions` -- with the focus and the cursor,
+  `docs/host-state-streams-design.md`) and `session-control` (`show`,
+  `terminate`, `terminate-with-derived`, `open-terminal`, each on a
+  session's id). The shell says what its sessions are whenever its model
+  changes (`src/workspace/session_feed.rs`) and does what is asked with the
   functions its own commands use; it knows nothing of the list. The keys
   in the list (a step, the next that waits, a search, the question before
   a session is ended) are the view's own and are not commands of the
@@ -721,9 +722,8 @@ The decisions and who made them are on board #76. What they come to:
   what a plugin exports and its manifest's fields at its head, and in
   the interfaces what the SDK keeps to beyond their functions -- the
   attributes a view says its title, commands and keys in (`data-title`,
-  `data-commands`, `data-keys`) and their text, and that the workspace's
-  `watch` follows its sessions too, so that what is read when it comes
-  back is of one moment. A plugin written without the SDK finds there
+  `data-commands`, `data-keys`) and their text, and what a state given
+  with a stream of it is. A plugin written without the SDK finds there
   all it has to keep to.
 - **The host's state reaches a plugin as a value and a stream of it**
   (`docs/host-state-streams-design.md`): what a plugin learns from the

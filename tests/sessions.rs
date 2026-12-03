@@ -1124,6 +1124,28 @@ fn the_session_manager_is_the_list_over_the_workspace() {
     let _ = made.first;
 }
 
+/// What a view follows of the workspace is a stream it holds while it is
+/// there: the list over the workspace lets go of its as it is left, while
+/// the list in a pane, of the same instance, keeps its.
+#[test]
+fn a_view_lets_go_of_the_workspace_as_it_goes() {
+    let opened = open();
+    opened.list();
+    opened.until("the list", || opened.shell.workspace_followers() > 0);
+    let listed = opened.shell.workspace_followers();
+    opened.manage();
+    opened.until("the list over the workspace", || {
+        opened.shell.workspace_followers() > listed
+    });
+    opened.app.run_effects();
+    opened.app.resolve();
+    opened.key(Key::Named(NamedKey::Escape));
+    opened.until("its stream let go of", || {
+        !opened.managed() && opened.shell.workspace_followers() == listed
+    });
+    assert!(opened.shell.running("sessions"));
+}
+
 /// A configuration with the list of sessions kept on the left, put in at
 /// startup, and a layout of one view and no place for the workspace.
 fn with_layouts() -> Opening {

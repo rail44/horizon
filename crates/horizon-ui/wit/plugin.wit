@@ -29,6 +29,20 @@ package horizon:ui;
 // data); `uses`, what of `imports` beyond the document it uses (an
 // interface, or `interface.item`), and other plugins' interfaces; and
 // `provides`, the interfaces it provides.
+//
+// What a plugin learns from the host is one of four things, each in a
+// form of its own (`docs/host-state-streams-design.md`):
+//
+// - a state, a value now which changes: a function that gives
+//   `tuple<T, stream<T>>`, the value as it is now, then the latest each
+//   time it changes -- a value not read before the next is skipped.
+//   Dropping the stream stops it;
+// - an event at a node the plugin listens at: `events.handle`, with what
+//   the event says in its data;
+// - input and output, items each of which counts: a `stream<T>` given
+//   alone, every item in order;
+// - a question of the page, asked while the host has called the plugin:
+//   a function taking what it asks about.
 
 /// The document as a view built into a plugin reaches it: what `El` and
 /// `Page` are made of. A node is named by the number the host gave it
@@ -288,8 +302,9 @@ interface theme {
     save: async func(seed: seed) -> result<string, string>;
 }
 
-/// The workspace's sessions, to read: the terminals and the agents, shown
-/// in a pane or not.
+/// The workspace's sessions, as the workspace tells them
+/// (`horizon:ui/workspace`): the terminals and the agents, shown in a pane
+/// or not.
 interface sessions {
     /// What a session waits on its owner for, whatever kind it is of.
     enum attention {
@@ -354,16 +369,6 @@ interface sessions {
         activity: option<activity>,
     }
 
-    /// The sessions as they are, in the order they were made.
-    all: func() -> list<session>;
-
-    /// The sessions watched for as long as this is held.
-    resource watch {
-        constructor();
-        /// Comes back once the sessions have changed: while this was
-        /// waited in, or since it last came back.
-        changed: async func();
-    }
 }
 
 /// What the host does to a session for a plugin. A session the host does
@@ -405,15 +410,16 @@ interface modal {
     }
 }
 
-/// The workspace, as a plugin's view goes about it: the focus, where the
-/// keys go, and the cursor, what the workspace's commands act on -- with
-/// its sessions (`horizon:ui/sessions`), which `watch` follows too.
+/// The workspace, as a plugin's view goes about it: its sessions, the
+/// focus, where the keys go, and the cursor, what the workspace's commands
+/// act on.
 interface workspace {
+    use sessions.{session};
+
     /// What the cursor is on.
     variant cursor-target {
-        /// The session of this id (`horizon:ui/sessions`'): the pane that
-        /// shows it, or, moved there from a view (`set-cursor`), a
-        /// session no pane shows.
+        /// The session of this id: the pane that shows it, or, moved
+        /// there from a view (`set-cursor`), a session no pane shows.
         session(string),
         /// A pane that shows no session: the board, a plugin's view.
         pane,
@@ -421,14 +427,23 @@ interface workspace {
         strip,
     }
 
-    /// The session of the pane that has the keys; none where that pane
-    /// shows none, or where something over the workspace has them.
-    focus: func() -> option<string>;
+    /// One moment of the workspace. The three are one value because the
+    /// focus and the cursor name sessions of the list.
+    record state {
+        /// The sessions, in the order they were made.
+        sessions: list<session>,
+        /// The session of the pane that has the keys; none where that
+        /// pane shows none, or where something over the workspace has
+        /// them.
+        focus: option<string>,
+        /// The cursor, while it is shown: workspace mode's, or one moved
+        /// from a view (`set-cursor`), which is shown in its place while
+        /// the focus is in that view.
+        cursor: option<cursor-target>,
+    }
 
-    /// The cursor, while it is shown: workspace mode's, or one moved from
-    /// a view (`set-cursor`), which is shown in its place while the focus
-    /// is in that view.
-    cursor: func() -> option<cursor-target>;
+    /// The workspace, a state.
+    workspace: func() -> tuple<state, stream<state>>;
 
     /// Moves the cursor from the plugin's view `view` (a node of its in a
     /// pane, or over the workspace) to the session `session`, for as long
@@ -439,19 +454,6 @@ interface workspace {
     /// no pane shows puts it on no pane. The keys stay the view's. None
     /// takes it back.
     set-cursor: func(view: u64, session: option<string>);
-
-    /// The sessions, the focus and the cursor watched for as long as this
-    /// is held.
-    resource watch {
-        constructor();
-        /// Comes back once the sessions (`horizon:ui/sessions`' `all`),
-        /// `focus` or `cursor` say otherwise: while this was waited in, or
-        /// since it last came back. The three read when it has come back,
-        /// before the plugin waits again, are of one moment of the
-        /// workspace: the host changes them together, between the plugin's
-        /// turns.
-        changed: async func();
-    }
 }
 
 /// What a plugin that opens files exports: the shell hands it a file of

@@ -46,7 +46,7 @@ use horizon_ui::{Setter, signal};
 use keyboard_types::Key;
 use wasmtime::component::{
     Accessor, Component, HasSelf, Instance, Linker, Resource, ResourceDynamic, ResourceTable,
-    ResourceType, Val,
+    ResourceType, StreamReader, Val,
 };
 use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
 
@@ -61,8 +61,7 @@ wasmtime::component::bindgen!({
     imports: {
         "horizon:ui/files.[method]watch.changed": async | store | trappable,
         "horizon:ui/theme.save": async | store | trappable,
-        "horizon:ui/sessions.[method]watch.changed": async | store | trappable,
-        "horizon:ui/workspace.[method]watch.changed": async | store | trappable,
+        "horizon:ui/workspace.workspace": store | trappable,
         "horizon:ui/modal.[method]modal.closed": async | store | trappable,
         "horizon:ui/agent-program.[method]process.receive": async | store | trappable,
         default: trappable,
@@ -76,10 +75,8 @@ wasmtime::component::bindgen!({
         "horizon:ui/files.file": File,
         "horizon:ui/files.working-directory": WorkingDirectory,
         "horizon:ui/files.watch": Watching,
-        "horizon:ui/sessions.watch": SessionsWatching,
         "horizon:ui/modal.modal": ModalShown,
         "horizon:ui/jobs.job": JobHeld,
-        "horizon:ui/workspace.watch": WorkspaceWatching,
         "horizon:ui/agent-program.process": crate::agent_program::AgentProcess,
     },
 });
@@ -119,9 +116,6 @@ pub struct WorkingDirectory(pub PathBuf);
 /// where the file cannot be watched.
 pub struct Watching(Option<Arc<crate::watch::Kept>>);
 
-/// The sessions a plugin watches, for as long as the plugin holds this.
-pub struct SessionsWatching(tokio::sync::watch::Receiver<u64>);
-
 /// What the host does with the calls a plugin makes into interfaces other
 /// extensions provide.
 #[derive(Clone)]
@@ -147,41 +141,6 @@ pub use self::horizon::ui::sessions::{
     Activity as SessionActivity, Attention as SessionAttention, Project as SessionProject, Session,
 };
 
-/// The workspace's sessions as plugins are given them: whoever has the
-/// sessions says what they are whenever they change, and a plugin reads
-/// them and waits for the next change.
-pub struct SessionsFeed {
-    sessions: Mutex<Vec<Session>>,
-    changes: tokio::sync::watch::Sender<u64>,
-}
-
-impl Default for SessionsFeed {
-    fn default() -> Self {
-        Self {
-            sessions: Mutex::default(),
-            changes: tokio::sync::watch::Sender::new(0),
-        }
-    }
-}
-
-impl SessionsFeed {
-    /// Says what the sessions are; the plugins that wait are told where
-    /// that is not what they were. Whether it was not.
-    pub fn set(&self, sessions: Vec<Session>) -> bool {
-        let mut kept = self.sessions.lock().unwrap();
-        let changed = *kept != sessions;
-        if changed {
-            *kept = sessions;
-            self.changes.send_modify(|change| *change += 1);
-        }
-        changed
-    }
-
-    fn all(&self) -> Vec<Session> {
-        self.sessions.lock().unwrap().clone()
-    }
-}
-
 /// What a plugin asks the host to do to a session, named as the host
 /// named it to the plugin.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -192,11 +151,9 @@ pub enum SessionAsk {
     OpenTerminal(String),
 }
 
-/// What the host does with the workspace's sessions for a plugin.
+/// What the host does to the workspace's sessions for a plugin.
 #[derive(Clone)]
 pub struct SessionAsks {
-    /// What the sessions are.
-    pub feed: Arc<SessionsFeed>,
     /// Does to a session what a plugin asked.
     pub act: Rc<dyn Fn(SessionAsk)>,
 }
@@ -245,57 +202,26 @@ impl Default for Limits {
     }
 }
 
-pub use self::horizon::ui::workspace::CursorTarget;
+pub use self::horizon::ui::workspace::{CursorTarget, State as WorkspaceState};
 
-/// The focus and the cursor a plugin watches, for as long as the plugin
-/// holds this.
-pub struct WorkspaceWatching(tokio::sync::watch::Receiver<u64>);
-
-/// The workspace's focus and cursor as plugins are given them: the shell
-/// says what they are whenever they change, and a plugin reads them and
-/// waits for the next change.
-pub struct WorkspaceFeed {
-    now: Mutex<(Option<String>, Option<CursorTarget>)>,
-    changes: tokio::sync::watch::Sender<u64>,
-}
+/// The workspace -- its sessions, the focus and the cursor -- as plugins
+/// are given it, a state: the shell says what it is whenever it changes.
+pub type WorkspaceFeed = crate::host_state::Feed<WorkspaceState>;
 
 impl Default for WorkspaceFeed {
     fn default() -> Self {
-        Self {
-            now: Mutex::default(),
-            changes: tokio::sync::watch::Sender::new(0),
-        }
+        Self::new(WorkspaceState {
+            sessions: Vec::new(),
+            focus: None,
+            cursor: None,
+        })
     }
 }
 
-impl WorkspaceFeed {
-    /// Says what the focus and the cursor are; the plugins that wait are
-    /// told where that is not what they were, or where the sessions were
-    /// not (`sessions_changed`).
-    pub fn set(&self, focus: Option<String>, cursor: Option<CursorTarget>, sessions_changed: bool) {
-        let mut now = self.now.lock().unwrap();
-        let changed = *now != (focus.clone(), cursor.clone());
-        if changed {
-            *now = (focus, cursor);
-        }
-        if changed || sessions_changed {
-            self.changes.send_modify(|change| *change += 1);
-        }
-    }
-
-    fn focus(&self) -> Option<String> {
-        self.now.lock().unwrap().0.clone()
-    }
-
-    fn cursor(&self) -> Option<CursorTarget> {
-        self.now.lock().unwrap().1.clone()
-    }
-}
-
-/// What the host does with the workspace's focus and cursor for a plugin.
+/// What the host does with the workspace for a plugin.
 #[derive(Clone)]
 pub struct WorkspaceAsks {
-    /// What the focus and the cursor are.
+    /// What the workspace is.
     pub feed: Arc<WorkspaceFeed>,
     /// Moves the cursor from a view of the plugin's to a session, or takes
     /// it back.
@@ -380,7 +306,6 @@ pub struct Uses(Vec<String>);
 /// The interfaces held to `uses`, and what is in each.
 const USED: &[(&str, &[&str])] = &[
     ("theme", &["current", "path", "apply", "save"]),
-    ("sessions", &["all", "watch"]),
     (
         "session-control",
         &[
@@ -391,7 +316,7 @@ const USED: &[(&str, &[&str])] = &[
         ],
     ),
     ("modal", &["modal"]),
-    ("workspace", &["focus", "cursor", "set-cursor", "watch"]),
+    ("workspace", &["workspace", "set-cursor"]),
     ("keys", &["focused", "typing"]),
     ("agent-program", &["start", "mcp-servers", "process"]),
 ];
@@ -472,11 +397,12 @@ pub struct State {
     /// The theme's seed and the file one is saved to, as they were when
     /// the plugin was started, if whoever shows it gives it the theme.
     theme: Option<(Seed, Option<PathBuf>)>,
-    /// The workspace's sessions, if whoever shows it gives them.
-    sessions: Option<Arc<SessionsFeed>>,
+    /// Whether whoever shows it does to the workspace's sessions what
+    /// the plugin asks.
+    sessions: bool,
     /// Whether whoever shows it lets it put a view over the workspace.
     modal: bool,
-    /// The workspace's focus and cursor, if whoever shows it gives them.
+    /// The workspace, if whoever shows it gives it.
     workspace: Option<Arc<WorkspaceFeed>>,
     /// The views it moved the cursor from, which take it back as they go.
     cursored: HashSet<NodeId>,
@@ -1033,59 +959,19 @@ impl self::horizon::ui::jobs::HostJob for State {
 }
 
 impl State {
-    fn sessions(&self) -> wasmtime::Result<&Arc<SessionsFeed>> {
-        (self.sessions.as_ref())
-            .ok_or_else(|| wasmtime::Error::msg("the sessions are not given to this plugin"))
-    }
-
     fn ask_of_session(&mut self, item: &str, ask: SessionAsk) -> wasmtime::Result<()> {
         self.may("session-control", item)?;
-        self.sessions()?;
+        if !self.sessions {
+            return Err(wasmtime::Error::msg(
+                "the sessions are not given to this plugin",
+            ));
+        }
         (self.left.lock().unwrap().asked).push(Asked::Session(ask));
         Ok(())
     }
 }
 
-impl self::horizon::ui::sessions::Host for State {
-    fn all(&mut self) -> wasmtime::Result<Vec<Session>> {
-        self.may("sessions", "all")?;
-        Ok(self.sessions()?.all())
-    }
-}
-
-impl self::horizon::ui::sessions::HostWatch for State {
-    fn new(&mut self) -> wasmtime::Result<Resource<SessionsWatching>> {
-        self.may("sessions", "watch")?;
-        let changes = self.sessions()?.changes.subscribe();
-        Ok(self.table.push(SessionsWatching(changes))?)
-    }
-
-    fn drop(&mut self, watch: Resource<SessionsWatching>) -> wasmtime::Result<()> {
-        self.table.delete(watch)?;
-        Ok(())
-    }
-}
-
-impl<T: Send> self::horizon::ui::sessions::HostWatchWithStore<T> for HasSelf<State> {
-    async fn changed(
-        accessor: &Accessor<T, Self>,
-        watch: Resource<SessionsWatching>,
-    ) -> wasmtime::Result<()> {
-        // What was seen stays the resource's: a change between two waits
-        // is told at the second.
-        let mut changes = accessor.with(|mut access| -> wasmtime::Result<_> {
-            Ok(access.get().table.get(&watch)?.0.clone())
-        })?;
-        // (A feed that has gone says nothing more: the wait goes on.)
-        if changes.changed().await.is_err() {
-            std::future::pending::<()>().await;
-        }
-        accessor.with(|mut access| -> wasmtime::Result<_> {
-            access.get().table.get_mut(&watch)?.0 = changes;
-            Ok(())
-        })
-    }
-}
+impl self::horizon::ui::sessions::Host for State {}
 
 impl self::horizon::ui::session_control::Host for State {
     fn show(&mut self, id: String) -> wasmtime::Result<()> {
@@ -1110,9 +996,8 @@ impl self::horizon::ui::session_control::Host for State {
 
 impl State {
     fn workspace(&self) -> wasmtime::Result<&Arc<WorkspaceFeed>> {
-        (self.workspace.as_ref()).ok_or_else(|| {
-            wasmtime::Error::msg("the workspace's focus and cursor are not given to this plugin")
-        })
+        (self.workspace.as_ref())
+            .ok_or_else(|| wasmtime::Error::msg("the workspace is not given to this plugin"))
     }
 }
 
@@ -1132,16 +1017,6 @@ impl self::horizon::ui::keys::Host for State {
 }
 
 impl self::horizon::ui::workspace::Host for State {
-    fn focus(&mut self) -> wasmtime::Result<Option<String>> {
-        self.may("workspace", "focus")?;
-        Ok(self.workspace()?.focus())
-    }
-
-    fn cursor(&mut self) -> wasmtime::Result<Option<CursorTarget>> {
-        self.may("workspace", "cursor")?;
-        Ok(self.workspace()?.cursor())
-    }
-
     fn set_cursor(&mut self, view: u64, session: Option<String>) -> wasmtime::Result<()> {
         self.may("workspace", "set-cursor")?;
         self.workspace()?;
@@ -1155,35 +1030,14 @@ impl self::horizon::ui::workspace::Host for State {
     }
 }
 
-impl self::horizon::ui::workspace::HostWatch for State {
-    fn new(&mut self) -> wasmtime::Result<Resource<WorkspaceWatching>> {
-        self.may("workspace", "watch")?;
-        let changes = self.workspace()?.changes.subscribe();
-        Ok(self.table.push(WorkspaceWatching(changes))?)
-    }
-
-    fn drop(&mut self, watch: Resource<WorkspaceWatching>) -> wasmtime::Result<()> {
-        self.table.delete(watch)?;
-        Ok(())
-    }
-}
-
-impl<T: Send> self::horizon::ui::workspace::HostWatchWithStore<T> for HasSelf<State> {
-    async fn changed(
-        accessor: &Accessor<T, Self>,
-        watch: Resource<WorkspaceWatching>,
-    ) -> wasmtime::Result<()> {
-        // As the sessions' watch: what was seen stays the resource's.
-        let mut changes = accessor.with(|mut access| -> wasmtime::Result<_> {
-            Ok(access.get().table.get(&watch)?.0.clone())
-        })?;
-        if changes.changed().await.is_err() {
-            std::future::pending::<()>().await;
-        }
-        accessor.with(|mut access| -> wasmtime::Result<_> {
-            access.get().table.get_mut(&watch)?.0 = changes;
-            Ok(())
-        })
+impl<T: Send> self::horizon::ui::workspace::HostWithStore<T> for HasSelf<State> {
+    fn workspace(
+        mut host: wasmtime::component::Access<'_, T, Self>,
+    ) -> wasmtime::Result<(WorkspaceState, StreamReader<WorkspaceState>)> {
+        let state = host.get();
+        state.may("workspace", "workspace")?;
+        let feed = state.workspace()?.clone();
+        feed.given(&mut host)
     }
 }
 
@@ -2078,7 +1932,7 @@ pub fn instantiate(
             limits: StoreLimitsBuilder::new().memory_size(limits.memory).build(),
             owned: HashSet::new(),
             theme: asks.theme.as_ref().map(|theme| (theme.now)()),
-            sessions: asks.sessions.as_ref().map(|sessions| sessions.feed.clone()),
+            sessions: asks.sessions.is_some(),
             modal: asks.modal.is_some(),
             workspace: (asks.workspace.as_ref()).map(|workspace| workspace.feed.clone()),
             cursored: HashSet::new(),
@@ -2176,69 +2030,25 @@ mod tests {
     #[test]
     fn uses_names_an_interface_whole_or_one_thing_of_it() {
         let uses = Uses::new(vec![
-            "sessions".to_string(),
+            "workspace".to_string(),
             "session-control.show".to_string(),
         ])
         .unwrap();
-        assert!(uses.allows("sessions", "all"));
-        assert!(uses.allows("sessions", "watch"));
+        assert!(uses.allows("workspace", "workspace"));
+        assert!(uses.allows("workspace", "set-cursor"));
         assert!(uses.allows("session-control", "show"));
         assert!(!uses.allows("session-control", "terminate"));
         assert!(!uses.allows("theme", "current"));
         assert!(!Uses::default().allows("modal", "modal"));
         // What the host has not is refused, an interface or a thing of one.
-        for name in ["clipboard", "sessions.end", "session-control.show.now"] {
+        for name in [
+            "clipboard",
+            "sessions",
+            "workspace.focus",
+            "session-control.show.now",
+        ] {
             assert!(Uses::new(vec![name.to_string()]).is_err(), "{name}");
         }
-    }
-
-    #[test]
-    fn the_workspaces_feed_tells_those_who_wait_only_of_what_changed() {
-        let feed = WorkspaceFeed::default();
-        let mut changes = feed.changes.subscribe();
-        let on = |id: &str| Some(CursorTarget::Session(id.to_string()));
-        feed.set(Some("s-1".to_string()), None, false);
-        assert!(changes.has_changed().unwrap());
-        changes.mark_unchanged();
-        feed.set(Some("s-1".to_string()), None, false);
-        assert!(!changes.has_changed().unwrap());
-        // The cursor is told apart from the focus.
-        feed.set(Some("s-1".to_string()), on("s-1"), false);
-        assert!(changes.has_changed().unwrap());
-        assert_eq!(feed.focus().as_deref(), Some("s-1"));
-        assert_eq!(feed.cursor(), on("s-1"));
-        // And the sessions, which change with them.
-        changes.mark_unchanged();
-        feed.set(Some("s-1".to_string()), on("s-1"), true);
-        assert!(changes.has_changed().unwrap());
-    }
-
-    #[test]
-    fn a_feed_tells_those_who_wait_only_of_what_changed() {
-        let named = |title: &str| Session {
-            id: "s-1".to_string(),
-            kind: "terminal".to_string(),
-            title: title.to_string(),
-            attached: true,
-            directory: None,
-            project: None,
-            parent: None,
-            activity: None,
-        };
-        let feed = SessionsFeed::default();
-        let mut changes = feed.changes.subscribe();
-        assert!(!changes.has_changed().unwrap());
-
-        feed.set(vec![named("notes")]);
-        assert!(changes.has_changed().unwrap());
-        changes.mark_unchanged();
-        assert_eq!(feed.all(), [named("notes")]);
-
-        // The same said again is no change.
-        feed.set(vec![named("notes")]);
-        assert!(!changes.has_changed().unwrap());
-        feed.set(vec![named("letters")]);
-        assert!(changes.has_changed().unwrap());
     }
 
     /// What the host says of a component written as text.

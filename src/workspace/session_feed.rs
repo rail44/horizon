@@ -92,7 +92,6 @@ impl Shell {
     pub(super) fn session_asks(&self) -> SessionAsks {
         let shell = *self;
         SessionAsks {
-            feed: self.kept().sessions_feed.clone(),
             act: Rc::new(move |ask| shell.asked_of_session(ask)),
         }
     }

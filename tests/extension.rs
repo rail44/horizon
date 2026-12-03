@@ -1606,17 +1606,19 @@ fn a_view_that_traps_as_it_is_made_says_so_in_its_pane() {
         extensions: vec![fixture()],
         ..Opening::default()
     });
-    // (The fixture's view `sessions` reads the sessions, which its
-    // manifest does not say it uses.)
+    // (The fixture's view `control` shows a session, which its manifest
+    // does not say it does.)
     let answer = opened.ask(
         "new",
         serde_json::json!({
-            "plugin": "fixture.named", "arguments": ["sessions"], "directory": "/", "activate": true,
+            "plugin": "fixture.named", "arguments": ["control"], "directory": "/", "activate": true,
         }),
     );
     std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
-    opened.until("what it said", || opened.text().contains("sessions"));
-    assert!(!opened.text().contains("0 sessions"), "{}", opened.text());
+    opened.until("what it said", || {
+        opened.text().contains("session-control.show")
+    });
+    assert!(!opened.text().contains("shown"), "{}", opened.text());
     opened.app.run_effects();
     opened.app.resolve();
 }

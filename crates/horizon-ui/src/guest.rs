@@ -1047,80 +1047,29 @@ pub fn watch(path: &str, changed: impl Fn() + 'static) -> Watch {
     Watch(dropped)
 }
 
-/// The workspace's sessions (`horizon:ui/sessions`), as they change:
-/// followed for as long as what it was made under lasts. (They are told
-/// to a plugin later than they change: they may be behind the host's.)
-pub fn sessions() -> Accessor<Vec<bindings::horizon::ui::sessions::Session>> {
-    use bindings::horizon::ui::sessions;
-    // Watched before they are read: a change between the two is told.
-    let watching = sessions::Watch::new();
-    let (all, set_all) = crate::reactive::signal(sessions::all());
-    follow_while_kept(move |kept| async move {
-        while kept() {
-            watching.changed().await;
-            if kept() {
-                set_all.try_set(sessions::all());
-            }
-        }
-    });
-    all
-}
-
-/// The workspace's sessions, the session of the pane that has the keys
-/// ([`focus`]) and the cursor while it is shown ([`cursor`]): read at one
-/// time, so that they never say different moments of the workspace.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Workspace {
-    pub sessions: Vec<bindings::horizon::ui::sessions::Session>,
-    pub focus: Option<String>,
-    pub cursor: Option<CursorTarget>,
-}
-
-impl Workspace {
-    fn now() -> Self {
-        Self {
-            sessions: bindings::horizon::ui::sessions::all(),
-            focus: focus(),
-            cursor: cursor(),
-        }
-    }
-}
+/// One moment of the workspace (`horizon:ui/workspace`'s `state`): its
+/// sessions, the session of the pane that has the keys, and the cursor
+/// while it is shown.
+pub use bindings::horizon::ui::workspace::State as Workspace;
 
 /// The workspace ([`Workspace`]), as it changes: followed for as long as
-/// what it was made under lasts, all of it read again at once whenever
-/// the workspace's watch tells of a change (`horizon:ui/workspace`'s
-/// `watch`, which says the three are of one moment). (It is told to a
-/// plugin later than it changes: it may be behind the host's.) The
-/// plugin's `uses` names `sessions` and `workspace`.
+/// what it was made under lasts. The plugin's `uses` names `workspace`.
 pub fn workspace() -> Accessor<Workspace> {
-    // Watched before they are read: a change between the two is told.
-    let watching = bindings::horizon::ui::workspace::Watch::new();
-    let (at, set_at) = crate::reactive::signal(Workspace::now());
-    follow_while_kept(move |kept| async move {
-        while kept() {
-            watching.changed().await;
-            if !kept() {
-                break;
-            }
-            let now = Workspace::now();
-            if at.with_untracked(|was| *was != now) {
-                set_at.try_set(now);
-            }
-        }
-    });
-    at
+    let (now, changes) = bindings::horizon::ui::workspace::workspace();
+    state(now, changes)
 }
 
-/// Runs the task `follow` makes as one of the plugin's, told whether what
-/// it was made under is still there.
-fn follow_while_kept<F>(follow: impl FnOnce(Rc<dyn Fn() -> bool>) -> F)
-where
-    F: std::future::Future<Output = ()> + 'static,
-{
-    let gone = Rc::new(Cell::new(false));
-    let going = gone.clone();
-    crate::reactive::on_cleanup(move || going.set(true));
-    spawn_unowned(follow(Rc::new(move || !gone.get())));
+/// A state of the host's -- the value as it is now, and a stream that
+/// gives the latest each time it changes -- as a signal: followed for as
+/// long as what it was made under lasts, and the stream let go of with it.
+fn state<T: 'static>(now: T, mut changes: wit_bindgen::StreamReader<T>) -> Accessor<T> {
+    let (value, set) = crate::reactive::signal(now);
+    spawn(async move {
+        while let Some(now) = changes.next().await {
+            set.try_set(now);
+        }
+    });
+    value
 }
 
 /// Runs `task` as a job of the plugin's: apart from the view that starts
@@ -1178,19 +1127,6 @@ impl Close {
 
 /// What the workspace's cursor is on (`horizon:ui/workspace`).
 pub use bindings::horizon::ui::workspace::CursorTarget;
-
-/// The session of the pane that has the keys (`horizon:ui/sessions`' id);
-/// none where that pane shows none, or where something over the workspace
-/// has them.
-pub fn focus() -> Option<String> {
-    bindings::horizon::ui::workspace::focus()
-}
-
-/// The workspace's cursor, while it is shown: workspace mode's, or one
-/// moved from a view ([`set_cursor`]).
-pub fn cursor() -> Option<CursorTarget> {
-    bindings::horizon::ui::workspace::cursor()
-}
 
 /// Moves the workspace's cursor from `view` to the session `session`
 /// (`horizon:ui/sessions`' id), shown while the focus is in `view` and for
