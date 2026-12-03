@@ -299,6 +299,14 @@ pub fn exported(
     }
 }
 
+/// The number the next resource a provider hands out is held under: one
+/// count for every instance, so that a number one let go of handed out is
+/// no other's.
+fn next_held() -> u32 {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// A provider's instance as it serves others: the resources it handed out,
 /// held under numbers, and the calls into it that have not returned.
 pub struct Serving {
@@ -311,7 +319,6 @@ pub struct Serving {
     lent: RefCell<HashMap<u32, usize>>,
     /// Told when a resource is lent no longer.
     returned: tokio::sync::Notify,
-    next: Cell<u32>,
     pending: Cell<usize>,
     /// Wakes the page once something here has changed: whoever lets go of
     /// an idle provider looks then.
@@ -325,7 +332,6 @@ impl Serving {
             held: RefCell::default(),
             lent: RefCell::default(),
             returned: tokio::sync::Notify::new(),
-            next: Cell::new(1),
             pending: Cell::new(0),
             wake,
         })
@@ -396,7 +402,7 @@ impl Serving {
                 serving.wake.wake();
                 match made {
                     Ok(Some(results)) => {
-                        let _ = answer.send(Ok(results));
+                        let _ = answer.send(results);
                         Ok(())
                     }
                     // (Its caller has gone.)
@@ -417,7 +423,7 @@ impl Serving {
         args: Vec<Carried>,
         answer: &mut ProvidedAnswer,
         answered: &Cell<bool>,
-    ) -> wasmtime::Result<Option<Vec<Carried>>> {
+    ) -> wasmtime::Result<Option<Result<Vec<Carried>, String>>> {
         let instance = plugin.instance;
         let none = |name: &str| wasmtime::Error::msg(format!("the provider has no `{name}`"));
         let (func, types) = accessor.with(|mut access| -> wasmtime::Result<_> {
@@ -450,7 +456,14 @@ impl Serving {
                     })
                 })
             })
-            .collect::<wasmtime::Result<Vec<_>>>()?;
+            .collect::<wasmtime::Result<Vec<_>>>();
+        // A resource it does not hold -- let go of, or handed out by an
+        // instance of it let go of since -- is the caller's to hear of:
+        // the provider goes on.
+        let params = match params {
+            Ok(params) => params,
+            Err(error) => return Ok(Some(Err(format!("{error:#}")))),
+        };
         let count = accessor.with(|access| func.ty(&access).results().len());
         let mut results = vec![Val::Bool(false); count];
         let finished = {
@@ -486,8 +499,7 @@ impl Serving {
                                 "`{function}` gives a resource that is not of `{interface}`"
                             ))
                         })?;
-                    let id = self.next.get();
-                    self.next.set(id + 1);
+                    let id = next_held();
                     self.held.borrow_mut().insert(id, any);
                     Ok(Carried::Held {
                         id,
@@ -497,7 +509,7 @@ impl Serving {
                 })
             })
             .collect::<wasmtime::Result<Vec<_>>>()?;
-        Ok(Some(carried))
+        Ok(Some(Ok(carried)))
     }
 
     /// The work that drops the resource held under `id`, which its holder

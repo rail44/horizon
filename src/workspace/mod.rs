@@ -524,6 +524,10 @@ struct Kept {
     /// The sessions extensions host that would not resume: not tried again
     /// until a pane of one is made.
     unreachable: RefCell<HashSet<SessionId>>,
+    /// How many times each hosting extension's instance has been let go
+    /// of, by its name (`Shell::forget_hosted_of`): an answer to a resume
+    /// asked before is not taken in.
+    providers_let_go: RefCell<HashMap<String, u64>>,
     /// The sessions extensions host that the workspace keeps.
     hosted: RefCell<HashMap<SessionId, hosted::Hosted>>,
     /// The answers awaited from hosting extensions.
@@ -1261,6 +1265,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
             providing: RefCell::default(),
             resuming: RefCell::default(),
             unreachable: RefCell::default(),
+            providers_let_go: RefCell::default(),
             hosted: RefCell::default(),
             hosting: RefCell::default(),
             config: RefCell::new(opening.config.clone()),

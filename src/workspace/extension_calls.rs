@@ -167,9 +167,20 @@ impl Shell {
         }
     }
 
-    /// EXPERIMENT: lets go of `name`'s instance as a provider.
+    /// Lets go of `name`'s instance as a provider, read again: the next
+    /// call is made in an instance of it as it is now. The sessions it
+    /// hosts are forgotten, to be kept again there; what another extension
+    /// holds of it is held no longer, and is refused when given back.
     pub(super) fn let_go_of_provider(&self, name: &str) {
-        (self.kept().providing.borrow_mut()).retain(|providing| providing.name != name);
+        let kept = self.kept();
+        let (gone, stay): (Vec<Providing>, Vec<Providing>) = (kept.providing.take().into_iter())
+            .partition(|providing| providing.name == name);
+        kept.providing.borrow_mut().splice(0..0, stay);
+        if !gone.is_empty() {
+            self.forget_hosted_of(name);
+        }
+        // (Its instance ends once nothing else holds it.)
+        drop(gone);
     }
 
     /// How many instances of providers there are.
