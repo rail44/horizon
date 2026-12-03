@@ -123,6 +123,11 @@ const SURFACE_PANEL_STEP: f64 = 0.28;
 const SURFACE_RAISED_STEP: f64 = 0.34;
 pub const BORDER_STEP: f64 = 0.5;
 
+/// How far `hover` steps from `background` toward `foreground`, in the
+/// same OKLab lightness as the ladder (owner's pick among 0.34, 0.2, 0.12
+/// and 0.06, painted in their own theme, 2026-12-03).
+const HOVER_STEP: f64 = 0.12;
+
 /// OKLCH lightness delta applied, toward the foreground's own direction
 /// (dark background: lighter; light background: darker -- "emphasis
 /// toward the foreground direction" in `docs/theme-design.md`), to a
@@ -203,6 +208,13 @@ pub struct Scheme {
     /// [`surface_raised`]'s own doc for who reads it). Purely derived since 2026-07-16 -- no
     /// longer independently overridable via a `surface_raised` key.
     pub surface_raised: u32,
+    /// What is under the pointer (a control, a row): a light step from
+    /// `background` toward `foreground` (`HOVER_STEP`) on a seeded scheme,
+    /// or plain `background` on the zero-config path. Not a step of the
+    /// ladder above: it is a state, kept faint so the row the keys are on
+    /// still stands out over it (owner, 2026-12-03: `surface_raised`,
+    /// which it was until then, was too dark).
+    pub hover: u32,
 }
 
 impl Scheme {
@@ -356,6 +368,11 @@ pub fn scheme_from(raw: &Written) -> Scheme {
     } else {
         background
     };
+    let hover = if seed_configured {
+        super::oklab::step_lightness_toward(background, foreground, HOVER_STEP)
+    } else {
+        background
+    };
     let text_muted = if seed_configured {
         let target = TEXT_CONTRAST_FLOOR
             + (text_contrast - TEXT_CONTRAST_FLOOR) * TEXT_MUTED_CONTRAST_FRACTION;
@@ -488,6 +505,7 @@ pub fn scheme_from(raw: &Written) -> Scheme {
         surface_selected,
         border,
         surface_raised,
+        hover,
     }
 }
 

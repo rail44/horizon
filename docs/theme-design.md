@@ -235,7 +235,11 @@ chosen among several), `--selection` (text selected, a passage marked),
 `--band` (a strip set apart), `--code`, `--border` and `--border-subtle`,
 `--focus`, and the text colors. The scheme's ladder of surfaces
 (`surface_panel`, `surface_raised`, `surface_chrome`, `surface_selected`)
-is how those are worked out, and is not itself a variable.
+is how those are worked out, and is not itself a variable. `--hover` is
+not a step of the ladder but a state of its own (`Scheme::hover`, a step
+of 0.12 toward the foreground): it was `surface_raised` (0.34) until the
+owner found it too dark across Horizon and picked 0.12 among painted
+candidates (2026-12-03).
 
 A surface over what it is in is drawn by what holds it, on the ground
 (`--background`) with a line round it:
