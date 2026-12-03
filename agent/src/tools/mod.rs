@@ -6,8 +6,10 @@
 mod bash;
 pub(crate) mod fs;
 pub(crate) mod input;
+pub(crate) mod jobs;
 pub(crate) mod output;
 pub(crate) mod place;
+mod process;
 pub(crate) mod web;
 pub(crate) mod worktree;
 
@@ -19,7 +21,7 @@ use oi_kit_agent::tool::ToolProvider;
 use rmcp::model::{CallToolRequestParams, CallToolResult, ErrorData, JsonObject, Tool};
 use serde_json::Value;
 
-use input::{Bash, EditFilesArgs, Glob, Grep, Input, ReadFile, WriteFile};
+use input::{Bash, BashStop, EditFilesArgs, Glob, Grep, Input, ReadFile, WriteFile};
 use place::Place;
 
 use crate::client_tools::{ClientTools, Handed};
@@ -92,12 +94,19 @@ async fn run(
             Ok(entered) => output::Response::succeeded(entered),
             Err(message) => output::error(message),
         },
-        Input::Bash(_) | Input::WebSearch(_) | Input::WebFetch(_) => {
+        Input::Bash(_) | Input::BashStop(_) | Input::WebSearch(_) | Input::WebFetch(_) => {
             unreachable!("runs on its own")
         }
     };
     match input {
         Input::Bash(input) => bash::run(place, input, cancel).await,
+        Input::BashStop(BashStop { job_id }) => match place.jobs().stop(job_id).await {
+            true => output::Response::succeeded(serde_json::json!({
+                "stopped": job_id,
+                "message": format!("{job_id} was stopped; you will not be told of it again"),
+            })),
+            false => output::error(format!("no background job {job_id} is running")),
+        },
         Input::WebSearch(input) => match place.search() {
             Some(service) => web::search(service.as_ref(), input).await,
             None => output::error(format!(
@@ -166,6 +175,8 @@ pub(crate) fn reach(place: &Place, name: &str, arguments: Value) -> Option<Reach
         }
         // It makes a worktree beside the checkout, and changes nothing in it.
         Input::WorktreeEnter => {}
+        // It stops what the session itself started.
+        Input::BashStop(_) => {}
         Input::Bash(input) => {
             reach.runs_on_host = !bash::contained(place, input);
             if !reach.runs_on_host {
@@ -276,7 +287,11 @@ fn definitions() -> Vec<Tool> {
             "Run a shell command via `bash -c` in a fresh subprocess -- not a persistent \
              shell. Every call runs in the session's workspace root; a `cd` lasts for that \
              call only. To read or search files, prefer fs_read, fs_grep and fs_glob to cat, \
-             sed, grep or find. Runs in a sandbox: it writes only the workspace (not its \
+             sed, grep or find. A command still running after `timeout_secs` goes on as a \
+             background job; to start one there at once (a server, a watcher, a long build), \
+             pass `run_in_background: true`. A background job's output goes to a file, you \
+             are told when it ends (do not poll it), and `bash_stop` stops it. Runs in a \
+             sandbox: it writes only the workspace (not its \
              `.git/hooks` or `.git/config`) and its $TMPDIR, kept for the session, and \
              reaches only the session's allowed hosts. A blocked write fails with \"Read-only \
              file system\"; a blocked host fails through the proxy (403) and is listed in \
@@ -287,6 +302,13 @@ fn definitions() -> Vec<Tool> {
              read or grep the spilled file instead of re-running the command."
                 .to_string(),
             schema::<Bash>(),
+        ),
+        tool(
+            "bash_stop",
+            "Stop a background job `bash` started, by its id: its processes are asked to end, \
+             then ended. You are not told of it again."
+                .to_string(),
+            schema::<BashStop>(),
         ),
         tool(
             "web_search",

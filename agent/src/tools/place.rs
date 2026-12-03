@@ -94,6 +94,8 @@ pub(crate) struct Place {
     /// The hosts a person let the session reach, beyond its grants: shared
     /// by every place of one session.
     hosts: Arc<Mutex<BTreeSet<String>>>,
+    /// The session's background jobs: shared by every place of one session.
+    jobs: Arc<super::jobs::Jobs>,
     search: Option<Arc<dyn Search>>,
     prompting: Arc<Prompting>,
     /// Whether a person let the session write its primary checkout.
@@ -115,6 +117,7 @@ impl Place {
             writes_nowhere: false,
             read_only: AtomicBool::new(false),
             hosts: Arc::default(),
+            jobs: Arc::default(),
             search: None,
             prompting: Arc::default(),
             root,
@@ -173,6 +176,17 @@ impl Place {
     pub(crate) fn sharing_hosts(mut self, hosts: Arc<Mutex<BTreeSet<String>>>) -> Self {
         self.hosts = hosts;
         self
+    }
+
+    /// The place, sharing `jobs` with the session's other places.
+    pub(crate) fn sharing_jobs(mut self, jobs: Arc<super::jobs::Jobs>) -> Self {
+        self.jobs = jobs;
+        self
+    }
+
+    /// The session's background jobs.
+    pub(crate) fn jobs(&self) -> &Arc<super::jobs::Jobs> {
+        &self.jobs
     }
 
     /// Whether the session may reach `host`: its project grants it (by

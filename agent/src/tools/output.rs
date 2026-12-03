@@ -112,6 +112,10 @@ pub(crate) enum BashTermination {
         timeout_secs: u64,
     },
     Terminated,
+    /// The command goes on running as a background job.
+    Background {
+        job_id: String,
+    },
     /// The command did not run or report: retrying it unchanged may work.
     Failed,
     /// The containment failed before the command could run: running the

@@ -64,11 +64,27 @@ impl Agent {
                     self.input(&id, &session, message_id, text, cancel).await
                 }
                 Work::Settle => self.settle(&id, &session, None, &cancel).await,
+                // The reports were told in a turn that ran meanwhile.
+                Work::Reports if !session.store.jobs().wakes() => continue,
+                // The turn's messages are those after the last one there is.
+                Work::Reports => {
+                    let last = (session.store.load().ok()).and_then(|loaded| {
+                        (loaded.folded.conversation.messages().last())
+                            .and_then(|message| message.id.clone())
+                    });
+                    self.settle(&id, &session, last, &cancel).await
+                }
             };
             if let Stop::Failed(why) = &stop {
                 self.update(&id, updates::failure(why));
             }
             self.update(&id, updates::idle(Some(&stop)));
+            // A job that ended while the model was asked last is told in a
+            // turn of its own; after a turn that was cancelled or failed, at
+            // the next turn.
+            if matches!(stop, Stop::EndTurn) && session.store.jobs().wakes() {
+                session.turns().waiting.push_back(Work::Reports);
+            }
         }
     }
 

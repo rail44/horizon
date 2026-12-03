@@ -8,13 +8,14 @@ use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
 use horizon_sandbox::runtime::Containment;
-use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 use super::input::Bash;
+use super::jobs::{GivenBack, Listing};
 use super::output::{BashOutput, BashTermination, Response};
 use super::place::Place;
+use super::process::{Collected, Process};
 use super::worktree::{self, GitDirs};
 
 /// The most characters of output a call shows.
@@ -23,9 +24,11 @@ const OUTPUT_CAP_CHARS: usize = 30_000;
 const HEAD_SHARE: (usize, usize) = (1, 3);
 #[cfg(unix)]
 const NICE_LEVEL: i32 = 10;
-/// How long the output of a command whose shell has ended is read for
-/// still: what the shell left running may hold the output open.
-const DRAIN: Duration = Duration::from_millis(500);
+/// How long a call asked to run in the background waits first, so a
+/// command that fails at once is answered as any call is.
+const FIRST_LOOK: Duration = Duration::from_secs(1);
+/// The most characters of output a call put in the background shows.
+const BACKGROUND_SHOWN_CHARS: usize = 4_000;
 /// What a call is told when its command left processes running.
 const LEFT_RUNNING: &str = "The command left processes running after its shell exited; they \
     were stopped. To keep a command running (a server, a watcher), call `bash` with \
@@ -147,9 +150,50 @@ pub(crate) async fn run(place: &Place, input: &Bash, cancel: &CancellationToken)
 }
 
 async fn execute(place: &Place, input: &Bash, cancel: &CancellationToken) -> Response {
+    if input.run_in_background
+        && let Some(why) = place.jobs().refusal()
+    {
+        return failed(&format!("the command did not run: {why}"), None, false);
+    }
+    let mut process = match start(place, input) {
+        Ok(process) => process,
+        Err(response) => return response,
+    };
+    let timeout = match input.run_in_background {
+        true => FIRST_LOOK,
+        false => Duration::from_secs(input.timeout_secs()),
+    };
+    let ended = tokio::select! {
+        status = process.child.wait() => Ended::Status(status),
+        () = tokio::time::sleep(timeout) => Ended::TimedOut,
+        () = cancel.cancelled() => Ended::Cancelled,
+    };
+    let mut kept_from_background = None;
+    if matches!(ended, Ended::TimedOut) {
+        match background(place, input, process, timeout) {
+            Ok(response) => return response,
+            Err(given_back) => {
+                let (back, why) = *given_back;
+                process = back;
+                kept_from_background = Some(why);
+            }
+        }
+    }
+    let mut response = finish(process, ended, place, timeout).await;
+    if let Some(why) = kept_from_background {
+        response = response.map_body(|body| {
+            body["not_in_background"] = serde_json::Value::from(why);
+        });
+    }
+    response
+}
+
+/// Starts `input`'s command in `place`: contained unless it asks not to
+/// be, in a process group of its own, its output read.
+fn start(place: &Place, input: &Bash) -> Result<Process, Response> {
     let script = format!("{{ {}\n}} 2>&1\n", input.command);
     let sandboxed = contained(place, input);
-    let (mut command, _keep_alive) = if sandboxed {
+    let (mut command, keep_alive) = if sandboxed {
         let scratch = std::env::temp_dir().join("horizon-sandbox");
         let prepared = std::fs::create_dir_all(&scratch)
             .map_err(|cause| cause.to_string())
@@ -161,9 +205,9 @@ async fn execute(place: &Place, input: &Bash, cancel: &CancellationToken) -> Res
         match prepared {
             Ok(contained) => (Command::from(contained.command), contained.keep_alive),
             Err(cause) => {
-                return infrastructure(&format!(
+                return Err(infrastructure(&format!(
                     "the sandbox could not prepare this call: {cause}"
-                ));
+                )));
             }
         }
     } else {
@@ -175,41 +219,107 @@ async fn execute(place: &Place, input: &Bash, cancel: &CancellationToken) -> Res
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(cause) if sandboxed => {
-            return infrastructure(&format!("the sandbox did not start: {cause}"));
+            return Err(infrastructure(&format!(
+                "the sandbox did not start: {cause}"
+            )));
         }
-        Err(cause) => return failed(&format!("failed to start bash: {cause}"), None, false),
+        Err(cause) => {
+            return Err(failed(
+                &format!("failed to start bash: {cause}"),
+                None,
+                false,
+            ));
+        }
     };
-    let group = child.id();
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
-        return failed("failed to start bash: no output pipes", None, sandboxed);
+        return Err(failed(
+            "failed to start bash: no output pipes",
+            None,
+            sandboxed,
+        ));
     };
-    let out = Collected::start(stdout);
-    let err = Collected::start(stderr);
-    let timeout = Duration::from_secs(input.timeout_secs());
-    let ended = tokio::select! {
-        status = child.wait() => Ended::Status(status),
-        () = tokio::time::sleep(timeout) => Ended::TimedOut,
-        () = cancel.cancelled() => Ended::Cancelled,
+    Ok(Process {
+        group: child.id(),
+        child,
+        out: Collected::start(stdout),
+        err: Collected::start(stderr),
+        sandboxed,
+        _keep_alive: Box::new(keep_alive),
+    })
+}
+
+/// Keeps `process`, still running after `waited`, as a background job of
+/// the session; what the call is answered, or why not, with the process
+/// given back.
+fn background(
+    place: &Place,
+    input: &Bash,
+    process: Process,
+    waited: Duration,
+) -> Result<Response, GivenBack> {
+    let Some(dir) = place.temp_dir() else {
+        return Err(Box::new((
+            process,
+            "the session has no temporary directory".to_string(),
+        )));
     };
+    let so_far = String::from_utf8_lossy(&process.out.read_so_far()).into_owned();
+    let sandboxed = process.sandboxed;
+    let listing = place
+        .jobs()
+        .adopt(process, &input.command, place.root(), &dir)?;
+    let Listing { id, log, .. } = &listing;
+    let started = match input.run_in_background {
+        true => format!("It runs in the background as {id}."),
+        false => format!(
+            "It did not finish within {}s, and goes on running in the background as {id}.",
+            waited.as_secs()
+        ),
+    };
+    let message = format!(
+        "{started} Its output goes to {} (read it with fs_read). You will be told when it ends, \
+         so do not poll it; stop it with `bash_stop`.",
+        log.display()
+    );
+    let chars: Vec<char> = so_far.chars().collect();
+    let truncated = chars.len() > BACKGROUND_SHOWN_CHARS;
+    let output = chars[chars.len().saturating_sub(BACKGROUND_SHOWN_CHARS)..]
+        .iter()
+        .collect();
+    Ok(Response::succeeded(BashOutput {
+        termination: BashTermination::Background { job_id: id.clone() },
+        message: Some(message),
+        output,
+        truncated,
+        output_file: Some(log.display().to_string()),
+        sandboxed,
+        refused_hosts: Vec::new(),
+    }))
+}
+
+/// Ends what is left of `process`, which ended as `ended` (`waited` its
+/// timeout), and answers the call with its output.
+async fn finish(mut process: Process, ended: Ended, place: &Place, waited: Duration) -> Response {
     let mut left_running = false;
     if matches!(ended, Ended::Status(_)) {
         // The shell is gone; what it started in the background may still
         // hold the output open, and is not this call's to keep.
-        let drained = drain(&out, &err).await;
-        left_running = group_alive(group);
+        let drained = process.drain().await;
+        left_running = process.group_alive();
         if left_running {
-            kill_group(group);
+            process.kill();
         }
         if !drained {
-            drain(&out, &err).await;
+            process.drain().await;
         }
     } else {
-        kill_group(group);
-        let _ = child.wait().await;
-        drain(&out, &err).await;
+        process.kill();
+        let _ = process.child.wait().await;
+        process.drain().await;
     }
-    let raw_out = out.take();
-    let raw_err = err.take();
+    let sandboxed = process.sandboxed;
+    let raw_out = process.out.take();
+    let raw_err = process.err.take();
     let mut shown = String::from_utf8_lossy(&raw_out).into_owned();
     let runtime_lines = String::from_utf8_lossy(&raw_err);
     let refused_hosts = match sandboxed {
@@ -226,11 +336,11 @@ async fn execute(place: &Place, input: &Bash, cancel: &CancellationToken) -> Res
         ),
         Ended::TimedOut => ended_by(
             BashTermination::TimedOut {
-                timeout_secs: timeout.as_secs(),
+                timeout_secs: waited.as_secs(),
             },
             &format!(
                 "bash command timed out after {}s and was killed",
-                timeout.as_secs()
+                waited.as_secs()
             ),
             &shown,
             place,
@@ -253,68 +363,6 @@ async fn execute(place: &Place, input: &Bash, cancel: &CancellationToken) -> Res
         });
     }
     response
-}
-
-/// A pipe's bytes, read on a task of their own into a buffer that keeps
-/// what was read when the reading is given up.
-struct Collected {
-    bytes: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
-    reader: tokio::task::JoinHandle<()>,
-}
-
-impl Collected {
-    fn start(mut pipe: impl tokio::io::AsyncRead + Unpin + Send + 'static) -> Self {
-        let bytes = std::sync::Arc::<std::sync::Mutex<Vec<u8>>>::default();
-        let sink = bytes.clone();
-        let reader = tokio::spawn(async move {
-            let mut chunk = [0u8; 8192];
-            while let Ok(read @ 1..) = pipe.read(&mut chunk).await {
-                (sink
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner))
-                .extend_from_slice(&chunk[..read]);
-            }
-        });
-        Self { bytes, reader }
-    }
-
-    fn done(&self) -> bool {
-        self.reader.is_finished()
-    }
-
-    /// What was read; the reading stops.
-    fn take(self) -> Vec<u8> {
-        self.reader.abort();
-        std::mem::take(
-            &mut *self
-                .bytes
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        )
-    }
-}
-
-/// Waits up to [`DRAIN`] for both pipes to close; whether they did.
-async fn drain(out: &Collected, err: &Collected) -> bool {
-    let deadline = tokio::time::Instant::now() + DRAIN;
-    while !(out.done() && err.done()) {
-        if tokio::time::Instant::now() >= deadline {
-            return false;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    true
-}
-
-/// Whether a process of `group` is still running.
-fn group_alive(group: Option<u32>) -> bool {
-    #[cfg(unix)]
-    if let Some(group) = group.and_then(|group| i32::try_from(group).ok()) {
-        // SAFETY: signal 0 only checks that the group has a process.
-        return unsafe { libc::killpg(group, 0) } == 0;
-    }
-    let _ = group;
-    false
 }
 
 enum Ended {
@@ -361,18 +409,6 @@ fn prepare(command: &mut Command, cwd: &Path, sandboxed: bool) {
             Ok(())
         });
     }
-}
-
-fn kill_group(group: Option<u32>) {
-    #[cfg(unix)]
-    if let Some(group) = group.and_then(|group| i32::try_from(group).ok()) {
-        // SAFETY: a signal to the process group the command leads.
-        unsafe {
-            libc::killpg(group, libc::SIGKILL);
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = group;
 }
 
 /// The runtime's own lines (the command's are on stdout) after the

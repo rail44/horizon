@@ -5,6 +5,9 @@ use std::path::Path;
 use agent_client_protocol_schema::v2;
 use oi_kit_provider_types::conversation::message::{Message, MessageContent};
 use oi_kit_provider_types::conversation::{Conversation, EffectiveRole, effective_role};
+use serde_json::{Value, json};
+
+use crate::tools::jobs;
 
 /// How a turn ended.
 #[derive(Clone, Debug, PartialEq)]
@@ -192,4 +195,28 @@ fn message_id(message: &Message) -> v2::MessageId {
 
 fn is_assistant(message: &Message) -> bool {
     effective_role(message) == EffectiveRole::Assistant
+}
+
+/// What tells the client of a background job that started: a terminal it
+/// can stop (ACP v2's display-only terminals, which the runtime's ACP types
+/// do not have).
+pub(crate) fn terminal_started(listing: &jobs::Listing) -> Value {
+    json!({
+        "sessionUpdate": "terminal_update",
+        "terminalId": listing.id,
+        "command": listing.command,
+        "cwd": listing.cwd,
+        "capabilities": { "cancel": {} },
+    })
+}
+
+/// What tells the client of a background job that ended.
+pub(crate) fn terminal_ended(id: &str, ending: &jobs::Ending) -> Value {
+    let (exit_code, signal) = ending.status();
+    json!({
+        "sessionUpdate": "terminal_update",
+        "terminalId": id,
+        "exitStatus": { "exitCode": exit_code, "signal": signal },
+        "capabilities": null,
+    })
 }

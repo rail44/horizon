@@ -2055,3 +2055,203 @@ fn with_clearing_and_compaction_off_the_conversation_is_sent_whole() {
     assert!(!(heard.iter()).any(|message| kind(message) == "compaction_update"));
     assert!(agent.end().success());
 }
+
+/// A session whose model starts `command` as a background job (outside the
+/// sandbox, approved) and ends its turn, its later answers `after`; the
+/// agent, the session, the job's id, what it said up to the turn's end, and
+/// what the endpoint was sent.
+fn started_a_job(
+    dir: &Path,
+    command: &str,
+    after: Vec<Reply>,
+) -> (Agent, String, String, Vec<Value>, mpsc::Receiver<Value>) {
+    let work = dir.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let mut replies = vec![
+        Reply::Call(
+            "call_bash",
+            "bash",
+            json!({ "command": command, "outside_sandbox": true, "run_in_background": true }),
+        ),
+        Reply::Text(&["started"]),
+    ];
+    replies.extend(after);
+    let (url, bodies) = serve_script(replies);
+    configure(dir, &url);
+    let mut agent = Agent::start(dir, Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": work, "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "go" }] }),
+        &mut heard,
+    );
+    agent.updates_until(&mut heard, |message| {
+        message["method"] == json!("session/request_permission")
+    });
+    let asked = heard.last().unwrap().clone();
+    agent.send(json!({ "jsonrpc": "2.0", "id": asked["id"],
+                       "result": { "outcome": { "outcome": "selected", "optionId": "allow_once" } } }));
+    agent.updates_until(&mut heard, |message| {
+        kind(message) == "agent_message"
+            && update(message)["content"][0]["text"] == json!("started")
+    });
+    agent.updates_until(&mut heard, is_idle);
+    let ran = tool_call(&heard, "call_bash", "completed").expect("bash ran");
+    assert_eq!(
+        ran["rawOutput"]["termination"],
+        json!("background"),
+        "{ran}"
+    );
+    let job = ran["rawOutput"]["job_id"].as_str().unwrap().to_string();
+    (agent, session, job, heard, bodies)
+}
+
+/// The terminal updates `heard` has of `job`.
+fn terminal_updates<'a>(heard: &'a [Value], job: &str) -> Vec<&'a Value> {
+    (heard.iter())
+        .filter(|message| kind(message) == "terminal_update")
+        .map(update)
+        .filter(|update| update["terminalId"] == json!(job))
+        .collect()
+}
+
+#[test]
+fn a_background_job_is_listed_and_its_end_starts_a_turn_that_tells_the_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let (agent, _session, job, mut heard, bodies) = started_a_job(
+        dir.path(),
+        "sleep 2; echo job-output; exit 4",
+        vec![Reply::Text(&["noted"])],
+    );
+    // The client was told of the terminal before a state listed it.
+    let announced = (heard.iter())
+        .position(|message| {
+            kind(message) == "terminal_update" && update(message)["terminalId"] == json!(job)
+        })
+        .expect("the terminal was announced");
+    let listed = (heard.iter())
+        .position(|message| {
+            kind(message) == "state_update"
+                && update(message)["background"]
+                    == json!([{ "type": "terminal", "terminalId": job }])
+        })
+        .expect("a state listed the job");
+    assert!(announced < listed);
+    assert_eq!(
+        terminal_updates(&heard, &job)[0]["capabilities"],
+        json!({ "cancel": {} })
+    );
+    // The turn's end still lists it.
+    assert_eq!(
+        update(heard.last().unwrap())["background"],
+        json!([{ "type": "terminal", "terminalId": job }])
+    );
+
+    // The job ends: the client is told, and a turn the agent starts tells
+    // the model.
+    agent.updates_until(&mut heard, |message| {
+        kind(message) == "agent_message" && update(message)["content"][0]["text"] == json!("noted")
+    });
+    agent.updates_until(&mut heard, is_idle);
+    // The report's turn sends its own messages, not the earlier ones.
+    let told_again = (heard.iter())
+        .filter(|message| {
+            kind(message) == "agent_message"
+                && update(message)["content"][0]["text"] == json!("started")
+        })
+        .count();
+    assert_eq!(told_again, 1);
+    let ended = *terminal_updates(&heard, &job).last().unwrap();
+    assert_eq!(ended["exitStatus"]["exitCode"], json!(4), "{ended}");
+    assert_eq!(ended["capabilities"], Value::Null);
+    assert_eq!(update(heard.last().unwrap())["background"], json!([]));
+    assert!(agent.end().success());
+    let bodies: Vec<Value> = bodies.try_iter().collect();
+    let told = bodies.last().unwrap().to_string();
+    assert!(told.contains("<background_job"), "{told}");
+    assert!(told.contains("job-output"), "{told}");
+    assert!(told.contains("not the person"), "{told}");
+}
+
+#[test]
+fn a_job_running_when_the_agent_ends_is_told_to_the_model_as_lost_in_the_next_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("work").join("marker");
+    let (agent, session, job, _heard, _bodies) = started_a_job(
+        dir.path(),
+        &format!("sleep 3; touch {}", marker.display()),
+        vec![],
+    );
+    assert!(agent.end().success());
+
+    let (url, bodies) = serve_script(vec![Reply::Text(&["ok"])]);
+    configure(dir.path(), &url);
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    agent.ask(
+        "session/resume",
+        json!({ "sessionId": session, "cwd": dir.path().join("work"), "mcpServers": [] }),
+        &mut heard,
+    );
+    // Nothing runs: no terminal is announced, and no turn starts.
+    assert!(terminal_updates(&heard, &job).is_empty());
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "again" }] }),
+        &mut heard,
+    );
+    agent.updates_until(&mut heard, is_idle);
+    assert!(agent.end().success());
+    let sent = bodies.try_iter().next().unwrap().to_string();
+    assert!(
+        sent.contains(&format!("id=\\\"{job}\\\" status=\\\"lost\\\"")),
+        "{sent}"
+    );
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(!marker.exists(), "the job outlived the agent");
+}
+
+#[test]
+fn a_job_the_client_cancels_ends_without_telling_the_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("work").join("marker");
+    let (mut agent, session, job, mut heard, bodies) = started_a_job(
+        dir.path(),
+        &format!("sleep 3; touch {}", marker.display()),
+        vec![],
+    );
+    agent.ask(
+        "terminal/cancel",
+        json!({ "sessionId": session, "terminalId": job }),
+        &mut heard,
+    );
+    agent.updates_until(&mut heard, |message| {
+        kind(message) == "state_update" && update(message)["background"] == json!([])
+    });
+    let ended = *terminal_updates(&heard, &job).last().unwrap();
+    assert!(ended.get("exitStatus").is_some(), "{ended}");
+    // Nothing more: no turn starts.
+    assert!(
+        (agent.said.recv_timeout(Duration::from_secs(4))).is_err(),
+        "the agent went on"
+    );
+    assert!(!marker.exists());
+    assert!(agent.end().success());
+    assert_eq!(bodies.try_iter().count(), 2);
+}

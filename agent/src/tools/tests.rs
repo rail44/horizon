@@ -210,6 +210,7 @@ async fn bash_runs_in_the_workspace_and_tells_how_it_ended() {
         "{output}"
     );
     assert!(output.contains("err"), "{output}");
+    // A command still running at its timeout goes on in the background.
     let slow = call(
         &place,
         "bash",
@@ -217,7 +218,8 @@ async fn bash_runs_in_the_workspace_and_tells_how_it_ended() {
     )
     .await
     .to_json();
-    assert_eq!(slow["termination"], json!("timed_out"), "{slow}");
+    assert_eq!(slow["termination"], json!("background"), "{slow}");
+    assert!(place.jobs().stop(slow["job_id"].as_str().unwrap()).await);
 }
 
 #[tokio::test]

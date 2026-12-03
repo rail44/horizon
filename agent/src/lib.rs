@@ -14,6 +14,7 @@ mod places;
 mod prompting;
 mod provider;
 mod record;
+mod reports;
 mod skills;
 mod titles;
 mod tools;
