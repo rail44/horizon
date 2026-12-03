@@ -145,6 +145,11 @@ things keep a change of them in one place:
   page's words) and has `until`, `key`, `key_with`, `character`,
   `type_text` and `text_of`; what opening a view takes stays each
   file's own `Opened` and `open`;
+- an element's box and its middle, the wheel turned at a point, and
+  `Driven::settle` are `horizon_ui::testing`'s too, and the shell opened
+  on a page of a size, its terminals on PTYs, is the root package's
+  tests' `support::open_shell` (2026-12-04: written out in ten files
+  before, the box in seven, the wheel in three);
 - a page painted into pixels is `horizon_ui::testing::paint` (on the
   CPU; `paint_with` takes a renderer, one on the GPU where a test is
   about what the window paints there, and `paint_on` one kept across
@@ -1065,6 +1070,32 @@ was copied is written once:
   width written into the indexing, and written for a person, with
   `HORIZON_TEST_DUMP`, by one helper as a PPM (it was raw RGBA in two
   places and RGB in a third).
+
+## 14. The extensions' host: `tests/extension.rs` and `tests/preview.rs` (2026-12-04)
+
+Read as §13 read the terminal's. What was copied is written once: the
+shell opened (five times in `extension.rs`, once in `preview.rs`), a
+pane of the Markdown view made on a file (three), a pane of one of the
+fixture's views asked for (ten), what a pane keeps (four), whether the
+view chooser lists a title (two), a session an extension hosts kept by
+the workspace (three), its summary (two), a component's path where
+cargo builds it (five), a directory of the test's own (seven), and the
+page settled after what was done (eighteen in `extension.rs`, six in
+`preview.rs`). Two keys made as events by hand are pressed as every
+other is; the module's doc, which named two components and an old build
+command, says what the file holds and that `scripts/extensions.sh
+build` and `scripts/agent.sh build` come first. A test that ended by
+settling the page and asserting nothing now asserts what it says it
+goes on saying.
+
+Two facts are held twice, by tests whose other facts are their own:
+the Markdown view's `back` carried out by name (in
+`an_extension_is_shown_in_a_pane...` and in
+`the_shell_s_own_markdown_view_is_the_extension`), and a file changed
+on disk read again (in those two and in
+`an_extension_with_nothing_happening_has_nothing_to_draw`). They are
+left as they are until it is decided whether to measure what deleting
+one of each would lose.
 
 ## 5. Open
 

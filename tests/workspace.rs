@@ -5,8 +5,7 @@
 use horizon_ui::testing::Driven;
 use std::time::{Duration, Instant};
 
-use horizon::workspace::{Modal, Opening, Shell, Spawn, css, view};
-use horizon_terminal_core::TerminalSize;
+use horizon::workspace::{Modal, Opening, Shell};
 use horizon_ui::App;
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{
@@ -30,19 +29,8 @@ fn open() -> Opened {
 }
 
 fn open_with(opening: Opening) -> Opened {
-    let (mut shell, mut top) = (None, None);
-    let app = App::new(1200, 800, "Test", css(), || {
-        let spawn: Spawn = Box::new(|_| support::shell("sh", TerminalSize::new(80, 24)));
-        let (root, built) = view(spawn, opening);
-        (shell, top) = (Some(built), Some(root.0));
-        root
-    });
-    app.resolve();
-    Opened {
-        app,
-        shell: shell.unwrap(),
-        root: top.unwrap(),
-    }
+    let (app, shell, root) = support::open_shell(1200, 800, opening);
+    Opened { app, shell, root }
 }
 
 impl horizon_ui::testing::Driven for Opened {
@@ -62,11 +50,6 @@ impl Opened {
 
     fn sessions(&self) -> usize {
         self.model(|model| model.session_summaries().len())
-    }
-
-    /// Runs the page's effects and lays it out.
-    fn settle(&self) {
-        horizon_ui::testing::settle(&self.app);
     }
 
     /// A press in the middle of `pane`, which takes the focus there.
@@ -111,24 +94,6 @@ impl Opened {
     /// The elements of a class, in document order.
     fn all(&self, class: &str) -> Vec<NodeId> {
         horizon_ui::testing::find(&self.app, self.root, class)
-    }
-
-    /// A node's box: x, y, width, height.
-    fn bounds(&self, node: NodeId) -> (f32, f32, f32, f32) {
-        let document = self.app.document();
-        let document = document.borrow();
-        let bounds = document.get_client_bounding_rect(node).expect("a box");
-        (
-            bounds.x as f32,
-            bounds.y as f32,
-            bounds.width as f32,
-            bounds.height as f32,
-        )
-    }
-
-    fn middle(&self, node: NodeId) -> (f32, f32) {
-        let (x, y, width, height) = self.bounds(node);
-        (x + width / 2., y + height / 2.)
     }
 
     fn named(&self, key: NamedKey) {

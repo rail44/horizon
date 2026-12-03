@@ -81,6 +81,46 @@ pub fn move_to(app: &App, x: f32, y: f32) {
     pointer(app, x, y, Pointer::Move);
 }
 
+/// The wheel turned by `delta` with the pointer at a point of the page.
+pub fn wheel(app: &App, x: f32, y: f32, delta: blitz_traits::events::BlitzWheelDelta) {
+    move_to(app, x, y);
+    app.dispatch(UiEvent::Wheel(blitz_traits::events::BlitzWheelEvent {
+        delta,
+        phase: Default::default(),
+        source: Default::default(),
+        coords: blitz_traits::events::PointerCoords {
+            page_x: x,
+            page_y: y,
+            screen_x: x,
+            screen_y: y,
+            client_x: x,
+            client_y: y,
+        },
+        buttons: Default::default(),
+        mods: Default::default(),
+        element: Default::default(),
+    }));
+}
+
+/// An element's box as laid out: x, y, width and height.
+pub fn bounds(app: &App, node: blitz_dom::NodeId) -> (f32, f32, f32, f32) {
+    let document = app.document();
+    let document = document.borrow();
+    let bounds = document.get_client_bounding_rect(node).expect("a box");
+    (
+        bounds.x as f32,
+        bounds.y as f32,
+        bounds.width as f32,
+        bounds.height as f32,
+    )
+}
+
+/// The middle of an element's box.
+pub fn middle(app: &App, node: blitz_dom::NodeId) -> (f32, f32) {
+    let (x, y, width, height) = bounds(app, node);
+    (x + width / 2., y + height / 2.)
+}
+
 /// Selects text on the page as a drag over it would: from a byte of one
 /// element's own lines of text to a byte of another's (or the same's).
 pub fn select(app: &App, from: (crate::El, usize), to: (crate::El, usize)) {
@@ -314,10 +354,25 @@ pub trait Driven {
         text(self.app())
     }
 
+    /// The page's effects run and the page laid out ([`settle`]).
+    fn settle(&self) {
+        settle(self.app());
+    }
+
+    /// An element's box ([`bounds`]).
+    fn bounds(&self, node: blitz_dom::NodeId) -> (f32, f32, f32, f32) {
+        bounds(self.app(), node)
+    }
+
+    /// The middle of an element's box ([`middle`]).
+    fn middle(&self, node: blitz_dom::NodeId) -> (f32, f32) {
+        middle(self.app(), node)
+    }
+
     /// Settles the page ([`settle`]) until `met`, failing with `what` and
     /// what is shown if that does not come in time.
     fn until(&self, what: &str, met: impl FnMut() -> bool) {
-        wait(what, met, || settle(self.app()), || self.shown());
+        wait(what, met, || self.settle(), || self.shown());
     }
 
     /// A key pressed alone, as a keyboard presses it ([`key`]).
@@ -328,7 +383,8 @@ pub trait Driven {
 
     /// A key pressed with `modifiers` held ([`key_with`]).
     fn key_with(&self, key: keyboard_types::Key, modifiers: keyboard_types::Modifiers) {
-        key_with(self.app(), key, modifiers);
+        press(self.app(), key, modifiers);
+        self.settle();
     }
 
     /// One character typed.

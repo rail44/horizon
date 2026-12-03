@@ -13,6 +13,30 @@ use horizon_terminal_core::{
 };
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
+/// The shell's view on a page `width` by `height`, over `opening`, each of
+/// its terminals a shell on a PTY of its own ([`shell`]): the page, the
+/// shell, and the element the view returned.
+#[allow(dead_code, reason = "a test file of one view opens no shell")]
+pub fn open_shell(
+    width: u32,
+    height: u32,
+    opening: horizon::workspace::Opening,
+) -> (
+    horizon_ui::App,
+    horizon::workspace::Shell,
+    horizon_ui::blitz_dom::NodeId,
+) {
+    let (mut built, mut top) = (None, None);
+    let app = horizon_ui::App::new(width, height, "Test", horizon::workspace::css(), || {
+        let spawn: horizon::workspace::Spawn = Box::new(|_| shell("sh", TerminalSize::new(80, 24)));
+        let (root, shell) = horizon::workspace::view(spawn, opening);
+        (built, top) = (Some(shell), Some(root.0));
+        root
+    });
+    app.resolve();
+    (app, built.unwrap(), top.unwrap())
+}
+
 /// Runs `program` on a PTY of `size`, for as long as the test's process
 /// lives.
 pub fn shell(program: &str, size: TerminalSize) -> Session {

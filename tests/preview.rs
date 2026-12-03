@@ -117,7 +117,6 @@ fn open_with(path: &Path, arguments: &[&str], read_first: bool, limits: Limits) 
         }
     }
     opened.until("the extension", || !opened.all("shown").is_empty());
-    opened.app.resolve();
     opened
 }
 
@@ -161,18 +160,6 @@ impl Opened {
         self.all("row")
             .iter()
             .position(|row| selected.contains(row))
-    }
-
-    fn bounds(&self, node: NodeId) -> (f64, f64, f64, f64) {
-        let document = self.app.document();
-        let document = document.borrow();
-        let bounds = document.get_client_bounding_rect(node).expect("a box");
-        (bounds.x, bounds.y, bounds.width, bounds.height)
-    }
-
-    fn middle(&self, node: NodeId) -> (f32, f32) {
-        let (x, y, width, height) = self.bounds(node);
-        ((x + width / 2.) as f32, (y + height / 2.) as f32)
     }
 }
 
@@ -258,40 +245,22 @@ fn a_view_in_an_extension_is_drawn_in_this_document_and_takes_its_keys() {
     // A click selects.
     let (x, y) = opened.middle(opened.all("row")[0]);
     click_at(&opened.app, x, y);
-    opened.app.resolve();
+    opened.settle();
     assert_eq!(opened.selected(), Some(0));
 }
 
 #[test]
 fn an_extension_hears_all_of_an_event_in_its_data() {
-    use horizon_ui::blitz_traits::events::{
-        BlitzWheelDelta, BlitzWheelEvent, MouseEventButtons, Point, PointerCoords, UiEvent,
-    };
+    use horizon_ui::blitz_traits::events::BlitzWheelDelta;
     let opened = open("heard");
     opened.until("the box", || opened.all("heard").len() == 1);
     let heard = opened.all("heard")[0];
     let (left, top, _, _) = opened.bounds(heard);
-    let (x, y) = (left as f32 + 30., top as f32 + 20.);
+    let (x, y) = (left + 30., top + 20.);
 
     // A wheel, at what the pointer is over: what was turned crosses,
     // which crossed as nothing before.
-    pointer(&opened.app, x, y, Pointer::Move);
-    opened.app.dispatch(UiEvent::Wheel(BlitzWheelEvent {
-        delta: BlitzWheelDelta::Pixels(0., 48.),
-        phase: Default::default(),
-        source: Default::default(),
-        coords: PointerCoords {
-            page_x: x,
-            page_y: y,
-            screen_x: x,
-            screen_y: y,
-            client_x: x,
-            client_y: y,
-        },
-        buttons: MouseEventButtons::empty(),
-        mods: Default::default(),
-        element: Point::default(),
-    }));
+    horizon_ui::testing::wheel(&opened.app, x, y, BlitzWheelDelta::Pixels(0., 48.));
     opened.until("the wheel heard", || {
         opened.text_of(heard).trim() == "wheel 0 48"
     });
@@ -357,8 +326,7 @@ fn a_drag_in_an_extension_s_view_asks_this_page_where_it_is() {
 fn what_cannot_be_shown_is_said_in_the_pane() {
     // A view the extension refuses to make a pane on, in its own words.
     let opened = open("no-such-view");
-    opened.app.run_effects();
-    opened.app.resolve();
+    opened.settle();
     let said = opened.all("failed");
     assert_eq!(said.len(), 1);
     assert!(opened.text_of(said[0]).contains("no-such-view"));
@@ -377,8 +345,7 @@ fn what_cannot_be_shown_is_said_in_the_pane() {
     let broken = std::env::temp_dir().join(format!("hzb-broken-{}.wasm", std::process::id()));
     std::fs::write(&broken, b"not a component").unwrap();
     let opened = open_at(&broken, &["rows"]);
-    opened.app.run_effects();
-    opened.app.resolve();
+    opened.settle();
     assert_eq!(opened.all("failed").len(), 1);
     assert!(opened.all("row").is_empty());
     let _ = std::fs::remove_file(&broken);
@@ -411,7 +378,6 @@ fn an_extension_s_file_replaced_is_read_and_shown_again() {
     // And when asked to.
     let second = opened.all("shown")[0];
     opened.preview.reload();
-    opened.app.run_effects();
     opened.until("a reload", || {
         opened
             .all("shown")
@@ -439,27 +405,18 @@ fn a_call_into_an_extension_that_does_not_come_back_is_ended() {
 
 #[test]
 fn the_control_plane_shows_a_preview_in_a_pane_of_the_shell() {
-    use horizon::workspace::{Opening, Shell, Spawn, css, view as shell_view};
+    use horizon::workspace::Opening;
     use horizon_control::contract::{EnvelopeBody, Invoke};
     use horizon_control::host::executor::ControlRequest;
-    use horizon_terminal_core::TerminalSize;
     use horizon_workspace::Workspace;
 
-    let (mut shell, mut top): (Option<Shell>, _) = (None, None);
-    let app = App::new(1200, 800, "Test", css(), || {
-        let spawn: Spawn = Box::new(|_| support::shell("sh", TerminalSize::new(80, 24)));
-        let (root, built) = shell_view(spawn, Opening::default());
-        (shell, top) = (Some(built), Some(root.0));
-        root
-    });
-    app.resolve();
-    let shell = shell.unwrap();
+    let (app, shell, top) = support::open_shell(1200, 800, Opening::default());
     let opened = Opened {
         app,
         // (Not this test's: the panes' own are asked of the shell.)
         preview: Preview::new(signal(None).0, Background::default(), Wake::default()),
         // (The shell's: the previews are in its panes.)
-        root: top.unwrap(),
+        root: top,
     };
     // (`horizon new preview <extension.wasm> [<argument>...] [--active]`,
     // as it reaches the shell.)
@@ -474,8 +431,7 @@ fn the_control_plane_shows_a_preview_in_a_pane_of_the_shell() {
                 "activate": activate,
             }),
         }));
-        opened.app.run_effects();
-        opened.app.resolve();
+        opened.settle();
         answer
     };
     let previews = || {
@@ -509,7 +465,6 @@ fn the_control_plane_shows_a_preview_in_a_pane_of_the_shell() {
     // The command reads the file again.
     let shown = opened.all("shown")[0];
     assert!(shell.execute_plugin("reload-preview"));
-    opened.app.run_effects();
     opened.until("a reload", || {
         opened.all("shown").first().is_some_and(|now| *now != shown)
     });

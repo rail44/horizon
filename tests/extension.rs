@@ -1,72 +1,95 @@
-//! An extension shown in a pane of the shell: the Markdown view built as a
-//! wasm component (`plugins/markdown`), loaded from its file, its state
-//! kept in the model as it changes, its command carried out from the
-//! palette, and a new pane of it made on a file found by typing.
+//! Extensions in the shell: a pane of one, its state kept and its
+//! commands carried out (the Markdown view, `plugins/markdown`); the
+//! extensions read, read again and used from a file for now; a view put
+//! over the workspace, a job, an interface one provides another and the
+//! sessions one hosts (the fixtures, `plugins/fixture` and
+//! `plugins/fixture-provider`); and the agent's extension over the real
+//! agent.
 //!
 //! The components are built before these run (`scripts/gate.sh`):
-//! `cargo build -p horizon-markdown-plugin -p horizon-theme-settings-plugin
-//! --target wasm32-wasip2`.
+//! `scripts/extensions.sh build`, and the agent's program with
+//! `scripts/agent.sh build`.
 
 use horizon_ui::testing::Driven;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use horizon::workspace::{Opening, Placement, Shell, Spawn, css, view};
+use horizon::workspace::{Opening, Placement, Shell};
 use horizon_control::contract::{EnvelopeBody, Invoke, Query};
 use horizon_control::host::executor::ControlRequest;
-use horizon_terminal_core::TerminalSize;
 use horizon_ui::App;
 use horizon_ui::blitz_dom::NodeId;
-use horizon_ui::blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
 use horizon_ui::testing::click_at;
 use horizon_workspace::commands::CommandId;
-use horizon_workspace::{PluginPane, Workspace};
+use horizon_workspace::{PaneId, PluginPane, SessionId, SessionKind, Workspace};
 use keyboard_types::{Key, Modifiers, NamedKey};
 
 mod support;
 
-/// The extension's component, where cargo builds it.
-fn component() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("target/wasm32-wasip2/debug/horizon_markdown_plugin.wasm")
+/// The component of the extension built from `plugins/<name>`, where
+/// cargo builds it.
+fn built(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "target/wasm32-wasip2/debug/horizon_{name}_plugin.wasm"
+    ))
 }
 
-/// A shell with the extensions it comes with, found as an executable in
+/// The Markdown view's component.
+fn component() -> PathBuf {
+    built("markdown")
+}
+
+/// The fixture extension's component.
+fn fixture() -> PathBuf {
+    built("fixture")
+}
+
+/// The extension that provides an interface to the fixture.
+fn fixture_provider() -> PathBuf {
+    built("fixture_provider")
+}
+
+/// The extensions the shell comes with, found as an executable in
 /// `target/debug` finds them.
+fn own() -> Vec<PathBuf> {
+    horizon::extension::own_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug"))
+}
+
+/// A directory of the test's own, `name` in it, there and empty.
+fn directory(name: &str) -> PathBuf {
+    let directory = std::env::temp_dir().join(format!("hzb-ext-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    directory
+}
+
+/// A shell with the extensions it comes with.
 fn open() -> Opened {
     open_with(Opening::default())
 }
 
-/// The same, over what else `opening` says.
+/// The same, over what else `opening` says, once the extensions are read.
 fn open_with(opening: Opening) -> Opened {
-    let mut extensions =
-        horizon::extension::own_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug"));
+    let mut extensions = own();
     assert_eq!(extensions.first(), Some(&component()));
     assert_eq!(extensions.len(), 8, "{extensions:?}");
     // (And those `opening` adds to them.)
     extensions.extend(opening.extensions.iter().cloned());
-    let mut shell = None;
-    let app = App::new(1200, 800, "Test", css(), || {
-        let spawn: Spawn = Box::new(|_| support::shell("sh", TerminalSize::new(80, 24)));
-        let (root, built) = view(
-            spawn,
-            Opening {
-                extensions,
-                ..opening
-            },
-        );
-        shell = Some(built);
-        root
+    let opened = open_alone(Opening {
+        extensions,
+        ..opening
     });
-    app.resolve();
-    let opened = Opened {
-        app,
-        shell: shell.unwrap(),
-    };
     // (They are read once the shell is drawn.)
     opened.until("the extensions", || opened.shell.extensions_read());
     opened
+}
+
+/// A shell over `opening` alone: none of the extensions it comes with
+/// but those `opening` names, and not waited for.
+fn open_alone(opening: Opening) -> Opened {
+    let (app, shell, _) = support::open_shell(1200, 800, opening);
+    Opened { app, shell }
 }
 
 /// A copy of the extension in `directory`, for a test to change: its
@@ -123,16 +146,6 @@ impl Opened {
         horizon_ui::testing::find(&self.app, pane, class)
     }
 
-    fn middle(&self, node: NodeId) -> (f32, f32) {
-        let document = self.app.document();
-        let document = document.borrow();
-        let bounds = document.get_client_bounding_rect(node).expect("a box");
-        (
-            (bounds.x + bounds.width / 2.) as f32,
-            (bounds.y + bounds.height / 2.) as f32,
-        )
-    }
-
     fn text(&self) -> String {
         horizon_ui::testing::text(&self.app)
     }
@@ -144,9 +157,59 @@ impl Opened {
             command: command.to_string(),
             args,
         }));
-        self.app.run_effects();
-        self.app.resolve();
+        self.settle();
         answer
+    }
+
+    /// `horizon new fixture.named <view>`: a pane of one of the fixture's
+    /// views, with the keys.
+    fn new_fixture(&self, view: &str) {
+        let answer = self.ask(
+            "new",
+            serde_json::json!({
+                "plugin": "fixture.named", "arguments": [view], "directory": "/", "activate": true,
+            }),
+        );
+        std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    }
+
+    /// A pane of the Markdown view on `file`, in a new tab, as one kept
+    /// from the last run is made.
+    fn markdown_pane(&self, file: &Path) {
+        let state = format!("{{path: some({:?})}}", file.to_string_lossy());
+        self.shell.create_plugin(
+            PluginPane {
+                name: "markdown".to_string(),
+                title: "Markdown".to_string(),
+                state: serde_json::Value::String(state),
+            },
+            Placement::NewTab,
+        );
+    }
+
+    /// Whether the view chooser lists a view titled `title`: it lists
+    /// what is loaded when it is opened.
+    fn in_chooser(&self, title: &str) -> bool {
+        self.shell.execute(CommandId::NewTab);
+        self.settle();
+        let listed = self.text().contains(title);
+        self.key(Key::Named(NamedKey::Escape));
+        listed
+    }
+
+    /// A session `extension` hosts, kept by the workspace as one kept from
+    /// the last run is.
+    fn hosted(&self, extension: &'static str, session: SessionId) {
+        (self.shell.set_model)
+            .update(|model| model.register_detached_session(SessionKind::Hosted("agent"), session));
+        self.shell.keep_hosted(extension, session);
+    }
+
+    /// What the session list shows of `session`.
+    fn summary(&self, session: SessionId) -> Option<horizon_workspace::types::SessionSummary> {
+        self.model(|model| {
+            (model.session_summaries().into_iter()).find(|summary| summary.id == session)
+        })
     }
 
     /// Asks the shell as the command line does for what is answered once
@@ -193,10 +256,13 @@ impl Opened {
 
     /// What the cursor's pane keeps: its title and its state.
     fn kept(&self) -> (String, String) {
+        self.kept_of(self.model(Workspace::cursor_pane_id).expect("a pane"))
+    }
+
+    /// What `pane` keeps: its title and its state.
+    fn kept_of(&self, pane: PaneId) -> (String, String) {
         self.model(|model| {
-            let plugin = (model.cursor_pane_id())
-                .and_then(|pane| model.pane_plugin(pane))
-                .expect("the pane's plugin");
+            let plugin = model.pane_plugin(pane).expect("the pane's plugin");
             (
                 plugin.title.clone(),
                 plugin.state.as_str().unwrap_or_default().to_string(),
@@ -207,60 +273,28 @@ impl Opened {
 
 #[test]
 fn an_extension_is_shown_in_a_pane_that_keeps_its_state_and_carries_out_its_command() {
-    let directory = std::env::temp_dir().join(format!("hzb-ext-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
+    let directory = directory("shown");
     let (first, second) = (directory.join("first.md"), directory.join("second.md"));
     std::fs::write(&first, "# One\n\n[to the second](second.md)\n").unwrap();
     std::fs::write(&second, "# Two\n").unwrap();
     let package = package(&directory);
 
-    let config = horizon_config::RawConfig {
-        extensions: vec![package.to_string_lossy().into_owned()],
-        ..horizon_config::RawConfig::default()
-    };
-    let mut shell = None;
-    let app = App::new(1200, 800, "Test", css(), || {
-        let spawn: Spawn = Box::new(|_| support::shell("sh", TerminalSize::new(80, 24)));
-        let (root, built) = view(
-            spawn,
-            Opening {
-                config,
-                ..Opening::default()
-            },
-        );
-        shell = Some(built);
-        root
+    let opened = open_alone(Opening {
+        config: horizon_config::RawConfig {
+            extensions: vec![package.to_string_lossy().into_owned()],
+            ..horizon_config::RawConfig::default()
+        },
+        ..Opening::default()
     });
-    app.resolve();
-    let opened = Opened {
-        app,
-        shell: shell.unwrap(),
-    };
 
     // A pane of the extension on a file: the state is the extension's
     // own type, as text.
-    let state = format!("{{path: some({:?})}}", first.to_string_lossy());
-    opened.shell.create_plugin(
-        PluginPane {
-            name: "markdown".to_string(),
-            title: "Markdown".to_string(),
-            state: serde_json::Value::String(state),
-        },
-        Placement::NewTab,
-    );
+    opened.markdown_pane(&first);
     opened.until("the file", || opened.text().contains("One"));
     let pane = opened
         .model(|model| model.cursor_pane_id())
         .expect("the new pane");
-    let kept = |opened: &Opened| {
-        opened.model(|model| {
-            let plugin = model.pane_plugin(pane).expect("the pane's plugin");
-            (
-                plugin.title.clone(),
-                plugin.state.as_str().unwrap_or_default().to_string(),
-            )
-        })
-    };
+    let kept = |opened: &Opened| opened.kept_of(pane);
     // The extension titled the pane for its file.
     opened.until("the title", || kept(&opened).0 == "first.md");
 
@@ -288,7 +322,7 @@ fn an_extension_is_shown_in_a_pane_that_keeps_its_state_and_carries_out_its_comm
     // the shell works in.
     std::env::set_current_dir(&directory).unwrap();
     opened.shell.execute(CommandId::NewTab);
-    opened.app.resolve();
+    opened.settle();
     opened.type_text("markdown");
     opened.key(Key::Named(NamedKey::Enter));
     opened.until("the files listed", || opened.text().contains("2/2"));
@@ -300,24 +334,13 @@ fn an_extension_is_shown_in_a_pane_that_keeps_its_state_and_carries_out_its_comm
         .model(|model| model.cursor_pane_id())
         .expect("the pane made");
     assert_ne!(made, pane);
-    let state = opened.model(|model| {
-        let plugin = model.pane_plugin(made).expect("the pane's plugin");
-        plugin.state.as_str().unwrap_or_default().to_string()
-    });
+    let (_, state) = opened.kept_of(made);
     assert!(state.contains("second.md"), "{state}");
 
     // The same from the command line: a pane of the extension made on a
     // file named from where the caller is, and the extension's command
     // by its name.
-    let ask = |command: &str, args: serde_json::Value| {
-        let answer = opened.shell.control(&ControlRequest::Invoke(Invoke {
-            command: command.to_string(),
-            args,
-        }));
-        opened.app.run_effects();
-        opened.app.resolve();
-        answer
-    };
+    let ask = |command: &str, args: serde_json::Value| opened.ask(command, args);
     std::fs::write(directory.join("third.md"), "# Three\n\n[on](second.md)\n").unwrap();
     let new = |arguments: serde_json::Value| {
         serde_json::json!({
@@ -339,26 +362,12 @@ fn an_extension_is_shown_in_a_pane_that_keeps_its_state_and_carries_out_its_comm
     let (x, y) = opened.middle(*opened.all("link").last().expect("the link"));
     click_at(&opened.app, x, y);
     opened.until("the link followed", || {
-        opened.model(|model| {
-            let plugin = model.pane_plugin(third).expect("the pane's plugin");
-            plugin
-                .state
-                .as_str()
-                .unwrap_or_default()
-                .contains("second.md")
-        })
+        opened.kept_of(third).1.contains("second.md")
     });
     let answer = ask("plugin-command", serde_json::json!({ "name": "back" }));
     std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
     opened.until("back on the third file", || {
-        opened.model(|model| {
-            let plugin = model.pane_plugin(third).expect("the pane's plugin");
-            plugin
-                .state
-                .as_str()
-                .unwrap_or_default()
-                .contains("third.md")
-        })
+        opened.kept_of(third).1.contains("third.md")
     });
     // An extension being written, shown in a preview pane from its
     // package's directory: the pane's alone, made on what the pane was
@@ -414,53 +423,23 @@ fn an_extension_is_shown_in_a_pane_that_keeps_its_state_and_carries_out_its_comm
 
 #[test]
 fn a_package_the_configuration_names_is_read_on_reload_and_again_when_built() {
-    let directory = std::env::temp_dir().join(format!("hzb-ext-reload-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
-    let file = directory.join("first.md");
-    std::fs::write(&file, "# One\n").unwrap();
+    let directory = directory("reload");
+    std::fs::write(directory.join("first.md"), "# One\n").unwrap();
     let package = package(&directory);
 
     // The shell starts with no extension; the configuration read again
     // names the package.
     let named = package.to_string_lossy().into_owned();
-    let mut shell = None;
-    let app = App::new(1200, 800, "Test", css(), || {
-        let spawn: Spawn = Box::new(|_| support::shell("sh", TerminalSize::new(80, 24)));
-        let reload = Box::new(move || {
+    let opened = open_alone(Opening {
+        reload: Some(Box::new(move || {
             Ok(horizon_config::RawConfig {
                 extensions: vec![named.clone()],
                 ..horizon_config::RawConfig::default()
             })
-        });
-        let (root, built) = view(
-            spawn,
-            Opening {
-                reload: Some(reload),
-                ..Opening::default()
-            },
-        );
-        shell = Some(built);
-        root
+        })),
+        ..Opening::default()
     });
-    app.resolve();
-    let opened = Opened {
-        app,
-        shell: shell.unwrap(),
-    };
-    let new = || {
-        let answer = opened.shell.control(&ControlRequest::Invoke(Invoke {
-            command: "new".to_string(),
-            args: serde_json::json!({
-                "plugin": "markdown",
-                "arguments": ["first.md"],
-                "directory": directory.to_string_lossy(),
-                "activate": true,
-            }),
-        }));
-        opened.app.run_effects();
-        opened.app.resolve();
-        answer
-    };
+    let new = || opened.new_markdown(&directory, "first.md");
     std::assert_matches!(new(), EnvelopeBody::Error { .. });
     opened.shell.execute(CommandId::ReloadConfig);
     opened.until("the extension loaded", || {
@@ -480,14 +459,7 @@ fn a_package_the_configuration_names_is_read_on_reload_and_again_when_built() {
     // tells the new one from the old here is its manifest: the title the
     // view chooser lists it under.)
     std::fs::write(&package, retitled(&component())).unwrap();
-    opened.until("the extension read again", || {
-        // (The chooser lists what is loaded when it is opened.)
-        opened.shell.execute(CommandId::NewTab);
-        opened.app.resolve();
-        let listed = opened.text().contains("Notebook");
-        opened.key(Key::Named(NamedKey::Escape));
-        listed
-    });
+    opened.until("the extension read again", || opened.in_chooser("Notebook"));
     opened.until("the pane made again", || opened.text().contains("One"));
     let _ = std::fs::remove_dir_all(&directory);
 }
@@ -499,41 +471,21 @@ fn an_extension_with_nothing_happening_has_nothing_to_draw() {
     use horizon_ui::Live;
     use horizon_ui::blitz_dom::Document;
 
-    let directory = std::env::temp_dir().join(format!("hzb-ext-still-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
+    let directory = directory("still");
     let file = directory.join("first.md");
     std::fs::write(&file, "# One\n").unwrap();
     let package = package(&directory);
-    let config = horizon_config::RawConfig {
-        extensions: vec![package.to_string_lossy().into_owned()],
-        ..horizon_config::RawConfig::default()
-    };
-    let mut shell = None;
-    let app = App::new(1200, 800, "Test", css(), || {
-        let spawn: Spawn = Box::new(|_| support::shell("sh", TerminalSize::new(80, 24)));
-        let (root, built) = view(
-            spawn,
-            Opening {
-                config,
-                ..Opening::default()
-            },
-        );
-        shell = Some(built);
-        root
+    let opened = open_alone(Opening {
+        config: horizon_config::RawConfig {
+            extensions: vec![package.to_string_lossy().into_owned()],
+            ..horizon_config::RawConfig::default()
+        },
+        ..Opening::default()
     });
-    app.resolve();
-    let shell = shell.unwrap();
     // One pane of the extension, and one in a preview pane from its
     // package.
-    let state = format!("{{path: some({:?})}}", file.to_string_lossy());
-    shell.create_plugin(
-        PluginPane {
-            name: "markdown".to_string(),
-            title: "Markdown".to_string(),
-            state: serde_json::Value::String(state),
-        },
-        Placement::NewTab,
-    );
+    opened.markdown_pane(&file);
+    let Opened { app, shell } = opened;
     shell.control(&ControlRequest::Invoke(Invoke {
         command: "new".to_string(),
         args: serde_json::json!({
@@ -592,8 +544,7 @@ fn an_extension_with_nothing_happening_has_nothing_to_draw() {
 /// pane.
 #[test]
 fn the_shell_s_own_markdown_view_is_the_extension() {
-    let directory = std::env::temp_dir().join(format!("hzb-ext-own-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
+    let directory = directory("own");
     std::fs::write(
         directory.join("index.md"),
         "---\ntitle: Index\nwritten: 2026-11-08\n---\n\nSee [a](a.md), [code](src/lib.rs).\n",
@@ -630,16 +581,7 @@ fn the_shell_s_own_markdown_view_is_the_extension() {
     assert_eq!(opened.kept().0, "a.md");
     // (The notice was of the file before.)
     assert!(!opened.text().contains("Not a Markdown file"));
-    opened.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
-        key: Key::Named(NamedKey::Backspace),
-        code: keyboard_types::Code::Backspace,
-        modifiers: Modifiers::default(),
-        location: keyboard_types::Location::Standard,
-        is_auto_repeating: false,
-        is_composing: false,
-        state: KeyState::Pressed,
-        text: None,
-    }));
+    opened.key(Key::Named(NamedKey::Backspace));
     opened.until("the index again", || {
         opened.text().contains("written 2026-11-08")
     });
@@ -711,8 +653,7 @@ fn the_theme_settings_apply_a_seed_as_it_changes_and_save_it_when_asked() {
     let click = |class: &str, index: usize| {
         let (x, y) = opened.middle(opened.all(class)[index]);
         click_at(&opened.app, x, y);
-        opened.app.run_effects();
-        opened.app.resolve();
+        opened.settle();
     };
     click("trigger", 0);
     opened.until("the choices", || !opened.all("option").is_empty());
@@ -726,7 +667,6 @@ fn the_theme_settings_apply_a_seed_as_it_changes_and_save_it_when_asked() {
     // The text contrast, from the keys of its slider.
     click("track", 0);
     opened.key(Key::Named(NamedKey::Home));
-    opened.app.run_effects();
     let low = scheme(&opened).foreground;
     opened.key(Key::Named(NamedKey::End));
     opened.until("the contrast drawn", || scheme(&opened).foreground != low);
@@ -755,12 +695,9 @@ fn the_theme_settings_apply_a_seed_as_it_changes_and_save_it_when_asked() {
 /// have been, and is made then.
 #[test]
 fn a_pane_of_an_extension_waits_for_the_extensions_to_be_read() {
-    let directory = std::env::temp_dir().join(format!("hzb-ext-later-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
+    let directory = directory("later");
     let file = directory.join("first.md");
     std::fs::write(&file, "# One\n").unwrap();
-    let extensions =
-        horizon::extension::own_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug"));
     // The reading waits until it is let go, however soon it would end.
     let (let_go, held) = std::sync::mpsc::channel::<()>();
     let held = std::sync::Mutex::new(held);
@@ -768,39 +705,16 @@ fn a_pane_of_an_extension_waits_for_the_extensions_to_be_read() {
         let _ = held.lock().unwrap().recv();
         horizon::extension::load_all(files, own)
     });
-    let mut shell = None;
-    let app = App::new(1200, 800, "Test", css(), || {
-        let spawn: Spawn = Box::new(|_| support::shell("sh", TerminalSize::new(80, 24)));
-        let (root, built) = view(
-            spawn,
-            Opening {
-                extensions,
-                read_extensions: Some(read_extensions),
-                ..Opening::default()
-            },
-        );
-        shell = Some(built);
-        root
+    let opened = open_alone(Opening {
+        extensions: own(),
+        read_extensions: Some(read_extensions),
+        ..Opening::default()
     });
-    app.resolve();
-    let opened = Opened {
-        app,
-        shell: shell.unwrap(),
-    };
     // Drawn, with nothing read yet: a pane of the extension says it is
     // being read, and one asked for by name is not there to make.
     assert!(!opened.shell.extensions_read());
-    let state = format!("{{path: some({:?})}}", file.to_string_lossy());
-    opened.shell.create_plugin(
-        PluginPane {
-            name: "markdown".to_string(),
-            title: "Markdown".to_string(),
-            state: serde_json::Value::String(state),
-        },
-        Placement::NewTab,
-    );
-    opened.app.run_effects();
-    opened.app.resolve();
+    opened.markdown_pane(&file);
+    opened.settle();
     assert!(
         opened.text().contains("Reading this view's plugin."),
         "{}",
@@ -841,8 +755,7 @@ fn listed(answer: &EnvelopeBody) -> Vec<(String, String, PathBuf)> {
 
 #[test]
 fn an_extension_is_used_from_its_file_for_now_in_place_of_the_one_of_its_name() {
-    let directory = std::env::temp_dir().join(format!("hzb-ext-use-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
+    let directory = directory("use");
     // A build of the Markdown view that is not the shell's own: its title
     // tells them apart.
     let tried = directory.join("tried.wasm");
@@ -865,17 +778,7 @@ fn an_extension_is_used_from_its_file_for_now_in_place_of_the_one_of_its_name() 
             .find(|(named, ..)| named == name)
             .map(|(_, source, file)| (source, file))
     };
-    // (The chooser lists what is loaded by its title.)
-    let titled = |title: &str| {
-        opened.shell.execute(CommandId::NewTab);
-        opened.app.run_effects();
-        opened.app.resolve();
-        let listed = opened.text().contains(title);
-        opened.key(Key::Named(NamedKey::Escape));
-        opened.app.run_effects();
-        opened.app.resolve();
-        listed
-    };
+    let titled = |title: &str| opened.in_chooser(title);
     assert_eq!(of("markdown"), Some(("own".to_string(), component())));
     assert!(titled("Markdown") && !titled("Notebook"));
 
@@ -946,12 +849,6 @@ fn an_extension_is_used_from_its_file_for_now_in_place_of_the_one_of_its_name() 
     let _ = std::fs::remove_dir_all(&directory);
 }
 
-/// The fixture extension's component, where cargo builds it.
-fn fixture() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("target/wasm32-wasip2/debug/horizon_fixture_plugin.wasm")
-}
-
 #[test]
 fn an_extension_puts_a_view_over_the_workspace_and_hears_it_taken_away() {
     use horizon::workspace::Modal;
@@ -960,13 +857,7 @@ fn an_extension_puts_a_view_over_the_workspace_and_hears_it_taken_away() {
         extensions: vec![fixture()],
         ..Opening::default()
     });
-    let answer = opened.ask(
-        "new",
-        serde_json::json!({
-            "plugin": "fixture.named", "arguments": ["over"], "directory": "/", "activate": true,
-        }),
-    );
-    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.new_fixture("over");
     opened.until("the pane's view", || opened.text().contains("nothing over"));
     let over = || matches!(opened.shell.modal(), Some(Modal::Extension(_)));
     let show = || {
@@ -975,8 +866,7 @@ fn an_extension_puts_a_view_over_the_workspace_and_hears_it_taken_away() {
             over() && opened.text().contains("over the workspace")
         });
         // (Laid out, it has the keys.)
-        opened.app.run_effects();
-        opened.app.resolve();
+        opened.settle();
     };
 
     // The pane's command puts a view over the workspace. Escape, which
@@ -1010,8 +900,7 @@ fn an_extension_puts_a_view_over_the_workspace_and_hears_it_taken_away() {
     // Something else put over the workspace takes its place.
     show();
     opened.shell.execute(CommandId::NewTab);
-    opened.app.run_effects();
-    opened.app.resolve();
+    opened.settle();
     std::assert_matches!(opened.shell.modal(), Some(Modal::Chooser(_)));
     opened.until("the extension told", || {
         opened.text().contains("taken away 3")
@@ -1044,21 +933,14 @@ fn an_extensions_job_runs_apart_from_its_view_until_it_is_done() {
         extensions: vec![fixture()],
         ..Opening::default()
     });
-    let answer = opened.ask(
-        "new",
-        serde_json::json!({
-            "plugin": "fixture.named", "arguments": ["job"], "directory": "/", "activate": true,
-        }),
-    );
-    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.new_fixture("job");
     opened.until("the pane's view", || opened.text().contains("job started"));
 
     // The pane goes, and the keys to the terminal's session: the job waits
     // for another, and holds the instance.
     opened.shell.execute(CommandId::CloseActivePane);
     opened.until("the pane gone", || !opened.text().contains("job started"));
-    opened.app.run_effects();
-    opened.app.resolve();
+    opened.settle();
     assert!(opened.shell.running("fixture"), "the job holds it");
 
     // The keys go to a new terminal: the job is done, and the instance let
@@ -1099,8 +981,7 @@ fn an_extensions_own_command_is_carried_out_with_no_pane_of_it() {
     run("show-over-alone");
     opened.until("the view over the workspace", || over() && there());
     assert!(opened.shell.running("fixture"));
-    opened.app.run_effects();
-    opened.app.resolve();
+    opened.settle();
     opened.key(Key::Named(NamedKey::Escape));
     opened.until("the view left", || !over() && !there());
     opened.until("let go of", || !opened.shell.running("fixture"));
@@ -1108,8 +989,7 @@ fn an_extensions_own_command_is_carried_out_with_no_pane_of_it() {
     // The view takes itself away on a key of its own.
     run("show-over-alone");
     opened.until("the view over the workspace", || over() && there());
-    opened.app.run_effects();
-    opened.app.resolve();
+    opened.settle();
     opened.key(Key::Character("c".into()));
     opened.until("the view left", || !over() && !there());
     opened.until("let go of", || !opened.shell.running("fixture"));
@@ -1124,28 +1004,14 @@ fn an_extensions_own_command_is_carried_out_with_no_pane_of_it() {
     )
     .unwrap();
     opened.shell.apply_config(&config);
-    opened.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
-        text: None,
-        key: Key::Character("O".into()),
-        code: keyboard_types::Code::Unidentified,
-        modifiers: Modifiers::CONTROL | Modifiers::SHIFT,
-        location: keyboard_types::Location::Standard,
-        is_auto_repeating: false,
-        is_composing: false,
-        state: KeyState::Pressed,
-    }));
+    opened.key_with(
+        Key::Character("O".into()),
+        Modifiers::CONTROL | Modifiers::SHIFT,
+    );
     opened.until("the view over the workspace", || over() && there());
-    opened.app.run_effects();
-    opened.app.resolve();
+    opened.settle();
     opened.key(Key::Named(NamedKey::Escape));
     opened.until("the view left", || !over() && !there());
-}
-
-/// The extension that provides an interface to the fixture, where cargo
-/// builds it.
-fn fixture_provider() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("target/wasm32-wasip2/debug/horizon_fixture_provider_plugin.wasm")
 }
 
 /// An interface one extension provides to another
@@ -1159,19 +1025,7 @@ fn an_interface_one_extension_provides_is_used_by_another_while_it_keeps_it() {
         extensions: vec![fixture(), fixture_provider()],
         ..Opening::default()
     });
-    let new = |view: &str| {
-        let answer = opened.ask(
-            "new",
-            serde_json::json!({
-                "plugin": "fixture.named", "arguments": [view], "directory": "/", "activate": true,
-            }),
-        );
-        std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
-    };
-    let settle = || {
-        opened.app.run_effects();
-        opened.app.resolve();
-    };
+    let new = |view: &str| opened.new_fixture(view);
     assert_eq!(opened.shell.providing(), 0, "nothing has asked for it");
 
     // A call that waits keeps the provider while it waits.
@@ -1183,7 +1037,7 @@ fn an_interface_one_extension_provides_is_used_by_another_while_it_keeps_it() {
     // that waits, in the provider's one instance.
     new("tally");
     opened.until("the tally", || opened.text().contains("tally 2"));
-    settle();
+    opened.settle();
     assert_eq!(opened.shell.providing(), 1, "the tally is held");
 
     // The pane that holds the tally goes, and the tally with it: nothing
@@ -1219,13 +1073,7 @@ fn an_extension_starts_the_agents_program_and_speaks_with_it() {
         ))),
         ..Opening::default()
     });
-    let answer = opened.ask(
-        "new",
-        serde_json::json!({
-            "plugin": "fixture.named", "arguments": ["program"], "directory": "/", "activate": true,
-        }),
-    );
-    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.new_fixture("program");
     opened.until("what the program wrote", || {
         opened
             .text()
@@ -1239,32 +1087,14 @@ fn an_extension_starts_the_agents_program_and_speaks_with_it() {
 /// what the workspace keeps keeps the extension's instance.
 #[test]
 fn the_workspace_keeps_a_session_an_extension_hosts() {
-    use horizon_workspace::{SessionId, SessionKind};
-
     let opened = open_with(Opening {
         extensions: vec![fixture(), fixture_provider()],
         ..Opening::default()
     });
-    let new = |view: &str| {
-        let answer = opened.ask(
-            "new",
-            serde_json::json!({
-                "plugin": "fixture.named", "arguments": [view], "directory": "/", "activate": true,
-            }),
-        );
-        std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
-    };
-    let summary = |session: SessionId| {
-        opened.model(|model| {
-            (model.session_summaries().into_iter()).find(|summary| summary.id == session)
-        })
-    };
+    let new = |view: &str| opened.new_fixture(view);
+    let summary = |session: SessionId| opened.summary(session);
     let session = SessionId::new();
-    opened
-        .shell
-        .set_model
-        .update(|model| model.register_detached_session(SessionKind::Hosted("agent"), session));
-    opened.shell.keep_hosted("fixture-provider", session);
+    opened.hosted("fixture-provider", session);
     let short = &session.as_uuid().to_string()[..8];
     opened.until("the session's summary", || {
         summary(session).is_some_and(|summary| {
@@ -1299,11 +1129,7 @@ fn the_workspace_keeps_a_session_an_extension_hosts() {
 
     // Another kept and let go of: nothing keeps the extension then.
     let other = SessionId::new();
-    opened
-        .shell
-        .set_model
-        .update(|model| model.register_detached_session(SessionKind::Hosted("agent"), other));
-    opened.shell.keep_hosted("fixture-provider", other);
+    opened.hosted("fixture-provider", other);
     opened.until("kept", || opened.shell.keeps_hosted(other));
     opened.shell.let_go_of_hosted(other);
     opened.shell.execute(CommandId::CloseActiveTab);
@@ -1371,8 +1197,7 @@ fn offline_agent() -> (PathBuf, Arc<horizon::agent_program::AgentProgram>) {
         "no {}: run `scripts/agent.sh build` first",
         program.display()
     );
-    let dir = std::env::temp_dir().join(format!("hz-agent-ext-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = directory("agent");
     std::fs::write(
         dir.join("config.toml"),
         "default_model = { provider = \"offline\", model = \"offline-model\" }\n\n\
@@ -1423,16 +1248,13 @@ fn a_new_agent_session_is_the_agent_extensions() {
     else {
         panic!("{answer:?}");
     };
-    let session = horizon_workspace::SessionId::from_uuid(uuid::Uuid::parse_str(&named).unwrap());
+    let session = SessionId::from_uuid(uuid::Uuid::parse_str(&named).unwrap());
     // The pane is the extension's view of it, with what it was told.
     opened.until("the session's view", || opened.text().contains("hello"));
-    let summary = || {
-        opened.model(|model| {
-            (model.session_summaries().into_iter()).find(|summary| summary.id == session)
-        })
-    };
     opened.until("the session's title", || {
-        summary().is_some_and(|summary| summary.title == "hello")
+        opened
+            .summary(session)
+            .is_some_and(|summary| summary.title == "hello")
     });
     assert!(opened.shell.keeps_hosted(session));
     // The control plane's `send`, as the CLI sends it: the agent
@@ -1471,13 +1293,10 @@ fn a_new_agent_session_is_the_agent_extensions() {
     });
 
     // A session the agent has not is out of reach, and not asked for again.
-    let gone = horizon_workspace::SessionId::new();
-    opened.shell.set_model.update(|model| {
-        model.register_detached_session(horizon_workspace::SessionKind::Hosted("agent"), gone)
-    });
-    opened
-        .shell
-        .execute(horizon_workspace::commands::CommandId::NewTab);
+    let gone = SessionId::new();
+    (opened.shell.set_model)
+        .update(|model| model.register_detached_session(SessionKind::Hosted("agent"), gone));
+    opened.shell.execute(CommandId::NewTab);
     opened.until("out of reach", || {
         opened.model(|model| {
             (model.session_activity(gone))
@@ -1511,7 +1330,7 @@ fn an_agent_session_goes_on_when_its_extension_is_used_from_a_file() {
     else {
         panic!("{answer:?}");
     };
-    let session = horizon_workspace::SessionId::from_uuid(uuid::Uuid::parse_str(&named).unwrap());
+    let session = SessionId::from_uuid(uuid::Uuid::parse_str(&named).unwrap());
     opened.until("the session's view", || opened.text().contains("before"));
     let record = dir.join("sessions").join(format!("{named}.jsonl"));
     opened.until("the session's record", || {
@@ -1519,12 +1338,7 @@ fn an_agent_session_goes_on_when_its_extension_is_used_from_a_file() {
     });
 
     let tried = dir.join("agent.wasm");
-    std::fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("target/wasm32-wasip2/debug/horizon_agent_plugin.wasm"),
-        &tried,
-    )
-    .unwrap();
+    std::fs::copy(built("agent"), &tried).unwrap();
     let answer = opened.answered(
         "extension-use",
         serde_json::json!({ "file": tried.to_string_lossy() }),
@@ -1558,21 +1372,13 @@ fn an_agent_session_goes_on_when_its_extension_is_used_from_a_file() {
 /// keeps the session, its title what it was first sent.
 #[test]
 fn the_agent_extension_starts_a_session_another_extension_prompts() {
-    use horizon_workspace::{SessionId, SessionKind};
-
     let (dir, program) = offline_agent();
     let opened = open_with(Opening {
         extensions: vec![fixture()],
         agent_program: Some(program),
         ..Opening::default()
     });
-    let answer = opened.ask(
-        "new",
-        serde_json::json!({
-            "plugin": "fixture.named", "arguments": ["agent"], "directory": "/", "activate": true,
-        }),
-    );
-    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.new_fixture("agent");
     opened.until("the agent's answer", || {
         let text = opened.text();
         text.contains("heard ") && !text.contains("heard 0") || text.contains("refused")
@@ -1588,16 +1394,11 @@ fn the_agent_extension_starts_a_session_another_extension_prompts() {
 
     // The workspace keeps it: what the session list shows is the agent
     // extension's.
-    opened
-        .shell
-        .set_model
-        .update(|model| model.register_detached_session(SessionKind::Hosted("agent"), session));
-    opened.shell.keep_hosted("agent", session);
+    opened.hosted("agent", session);
     opened.until("the session's title", || {
-        opened.model(|model| {
-            (model.session_summaries().into_iter())
-                .any(|summary| summary.id == session && summary.title == "hello")
-        })
+        opened
+            .summary(session)
+            .is_some_and(|summary| summary.title == "hello")
     });
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1639,8 +1440,7 @@ fn an_extensions_view_shows_another_of_its_views() {
             .shell
             .set_model
             .update(|model| _ = model.reveal_pane(named));
-        opened.app.run_effects();
-        opened.app.resolve();
+        opened.settle();
     };
 
     // Beside: in a split of the asking view's pane, with the keys.
@@ -1685,19 +1485,14 @@ fn a_view_that_traps_as_it_is_made_says_so_in_its_pane() {
     });
     // (The fixture's view `control` shows a session, which its manifest
     // does not say it does.)
-    let answer = opened.ask(
-        "new",
-        serde_json::json!({
-            "plugin": "fixture.named", "arguments": ["control"], "directory": "/", "activate": true,
-        }),
-    );
-    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.new_fixture("control");
     opened.until("what it said", || {
         opened.text().contains("session-control.show")
     });
     assert!(!opened.text().contains("shown"), "{}", opened.text());
-    opened.app.run_effects();
-    opened.app.resolve();
+    // (And goes on saying it.)
+    opened.settle();
+    assert!(opened.text().contains("session-control.show"));
 }
 
 /// An extension's command is answered in the frame it answers in: the
@@ -1717,6 +1512,7 @@ fn an_extensions_command_is_answered_in_the_frame_it_answers_in() {
     });
     (opened.shell).control_answering(&request, move |body| _ = answer.send(body));
     opened.app.run_effects();
+    // (Its effects alone: what the frame they run in answers.)
     assert_eq!(
         answers.try_recv().ok(),
         Some(EnvelopeBody::Answered {

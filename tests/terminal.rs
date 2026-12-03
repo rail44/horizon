@@ -14,12 +14,10 @@ use horizon_terminal_core::TerminalUpdate;
 use horizon_theme_css::TerminalLook;
 use horizon_theme_css::Theme;
 use horizon_ui::App;
-use horizon_ui::blitz_traits::events::{
-    BlitzImeEvent, BlitzWheelDelta, BlitzWheelEvent, PointerCoords, UiEvent,
-};
+use horizon_ui::blitz_traits::events::{BlitzImeEvent, BlitzWheelDelta, PointerCoords, UiEvent};
 use horizon_ui::blitz_traits::shell::{ColorScheme, Viewport};
 use horizon_ui::testing::Picture;
-use horizon_ui::testing::{Pointer, move_to, pointer};
+use horizon_ui::testing::{Pointer, pointer};
 use horizon_ui::{El, Setter, signal};
 
 mod support;
@@ -94,12 +92,6 @@ impl horizon_ui::testing::Driven for Opened {
     }
 }
 impl Opened {
-    /// Runs the page's effects and lays it out, which takes the session's
-    /// frames in.
-    fn settle(&self) {
-        horizon_ui::testing::settle(&self.app);
-    }
-
     /// Waits until `met` holds of the screen's text, and gives that text.
     fn wait(&self, what: &str, met: impl Fn(&str) -> bool) -> String {
         self.until(what, || met(&self.terminal.text()));
@@ -202,23 +194,7 @@ impl Opened {
     }
 
     fn wheel_by(&self, delta: BlitzWheelDelta) {
-        move_to(&self.app, 300., 200.);
-        self.app.dispatch(UiEvent::Wheel(BlitzWheelEvent {
-            delta,
-            phase: Default::default(),
-            source: Default::default(),
-            coords: PointerCoords {
-                page_x: 300.,
-                page_y: 200.,
-                screen_x: 300.,
-                screen_y: 200.,
-                client_x: 300.,
-                client_y: 200.,
-            },
-            buttons: Default::default(),
-            mods: Default::default(),
-            element: Default::default(),
-        }));
+        horizon_ui::testing::wheel(&self.app, 300., 200., delta);
     }
 }
 
