@@ -57,9 +57,11 @@ pub(crate) fn contained(place: &Place, input: &Bash) -> bool {
 /// temporary directory.
 pub(crate) fn containment(place: &Place, input: &Bash) -> Containment {
     let root = place.root();
-    // A primary checkout no person let the session write is not written,
-    // its metadata included; the granted trees still are.
-    let writes_root = !place.primary_read_only() && !place.writes_nowhere();
+    // A session that writes only its temporary directory writes nothing
+    // else. A primary checkout no person let the session write is not
+    // written, its metadata included; the granted trees still are.
+    let temp_only = place.writes_only_temp();
+    let writes_root = !place.primary_read_only() && !temp_only;
     let mut containment = Containment {
         writable: if writes_root {
             vec![root.to_path_buf()]
@@ -86,13 +88,17 @@ pub(crate) fn containment(place: &Place, input: &Bash) -> Containment {
                 containment.read_only.push(dot_git);
             }
             containment.read_only.extend(protected(&common));
-            containment.writable.push(common);
+            if !temp_only {
+                containment.writable.push(common);
+            }
         }
         _ => {}
     }
-    containment
-        .writable
-        .extend(place.grants().trees.iter().cloned());
+    if !temp_only {
+        containment
+            .writable
+            .extend(place.grants().trees.iter().cloned());
+    }
     containment.domains = place.grants().domains.clone();
     containment.domains.extend(place.allowed_hosts());
     for domain in &input.domains {
@@ -111,15 +117,25 @@ const READ_ONLY_CHECKOUT: &str = "This is the repository's primary checkout, whi
     with worktree_enter when the person or the project's instructions ask for one, or write \
     with fs_write/fs_edit, which ask.";
 
+/// What a call sandboxed in the read-only mode is told, beside its output.
+const READ_ONLY_MODE: &str = "The session is in the read-only mode: the sandbox writes only \
+    the session's temporary directory, and writes elsewhere fail. A person can change the mode.";
+
 /// Runs `input` in `place`, contained unless it asks not to be.
 pub(crate) async fn run(place: &Place, input: &Bash, cancel: &CancellationToken) -> Response {
-    let read_only = contained(place, input) && place.primary_read_only();
+    let contained = contained(place, input);
+    let mode = contained && place.read_only();
+    let checkout = contained && !mode && place.primary_read_only();
     let response = execute(place, input, cancel).await;
-    if !read_only {
+    if !(mode || checkout) {
         return response;
     }
     response.map_body(|body| {
-        body["primary_checkout"] = serde_json::Value::from(READ_ONLY_CHECKOUT);
+        if mode {
+            body["read_only_mode"] = serde_json::Value::from(READ_ONLY_MODE);
+        } else {
+            body["primary_checkout"] = serde_json::Value::from(READ_ONLY_CHECKOUT);
+        }
     })
 }
 

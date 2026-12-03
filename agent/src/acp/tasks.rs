@@ -194,7 +194,7 @@ impl Agent {
             },
             Entry::OptionChange {
                 config_id: MODE.to_string(),
-                value: Value::from(if selection.auto { "auto" } else { "ask" }),
+                value: Value::from(selection.mode.id()),
             },
             Entry::OptionChange {
                 config_id: CONTINUATION.to_string(),

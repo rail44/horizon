@@ -876,3 +876,11 @@ fn the_agent_command_is_a_program_and_its_arguments() {
         None
     );
 }
+
+#[test]
+fn clearing_and_compaction_are_on_unless_the_file_turns_them_off() {
+    assert_eq!(parse("").unwrap().context, RawContextConfig::default());
+    assert!(RawContextConfig::default().clearing && RawContextConfig::default().compaction);
+    let context = parse("[context]\ncompaction = false\n").unwrap().context;
+    assert!(context.clearing && !context.compaction);
+}

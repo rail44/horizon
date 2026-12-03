@@ -101,7 +101,7 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 
 - `systemPrompt` は要求の JSON から後の schema の形で読み(`agent/src/acp/system_prompt.rs`)、`append` の文面を `instructions` という prompt の節にする。それ以外の mode と、テキスト以外の中身は、セッションを作らずにエラーで返す。initialize は `session.systemPrompt` を応答の JSON に足して広告する。
 - 失敗で終わったターンは `stopReason` を `"error"` として送り(1.22.0 は説明の無い失敗として読む)、理由は `Notice` で伝える。
-- 初期の config option(`tools = read-only`)は読まない。ツールが無いあいだは効きが無い。
+- `session/new` で最初の値を渡す config option は 1.9.1 にないので読まない。読み取りだけのセッションは、作った後の `session/set_config_option` で `mode` を `read-only` にする(「judge と承認の方針」)。
 
 `plugins/agent`(1.22.0)と通じないところが出たら、ACP のメッセージをランタイムが自分の serde の型で書く形に替える。
 
@@ -220,7 +220,8 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 六つ目に載せたまとまり(`agent/src/judge.rs`・`agent/src/continuation.rs`・`agent/src/decision.rs`、ビューは `plugins/agent/src/options.rs`)。形は、Claude Code・Codex・goose・Gemini CLI・OpenCode・Cline・Roo・Kilo・Amp・Cursor・VS Code の承認のモードと自動の判定、同じく 15 ほどの実装のターンの継続、旧版(`131ed36d^` と `docs/agent-decision-model-design.md`)を調べて決めた(2026-12-02 時点)。多くが同じなのは、人が選ぶ少数の名前つきのモードを分類 `mode` の option で切り替えること、決まった規則と安価な自動の許可を先にし、人に聞くことになる呼び出しだけを自動の判定に回すこと、判定は安全の境界ではなく sandbox と並べること、失敗は閉じる側に倒すこと、LLM でターンの継続を判断するものは少なく、続ける回数に上限を置くこと。分かれるのは、判定に渡すもの(ツールの結果を渡すか)、答えの種類(拒むか、許すか人に聞くか)、判定のモデル。
 
 - **判定のモデル**: `config.toml` の `decision_model` を、そのプロバイダの項目の `decision_url`(System One の形、Clef が答える)で呼ぶ。鍵はプロバイダの `api_key_env` で、プロセスの始めに一度読む。設定がない、または届かないときは、judge も継続の判断もない(届かないときは標準エラーに書く)。
-- **モード**: id `mode`、分類 `mode`、値は `ask`(封じ込めの tier が聞くものは人に聞く)と `auto`(人に聞く前に judge が判定する)。既定は `auto`。判定のモデルがないときは option を出さず、`ask` で動く。読み取りだけのモードと、何も聞かないモードは後で足す。
+- **モード**: id `mode`、分類 `mode`、値は権限の狭いものから `read-only`・`ask`(封じ込めの tier が聞くものは人に聞く)・`auto`(人に聞く前に judge が判定する)。既定は `auto`。判定のモデルがないときは `auto` を出さず、既定は `ask`。走らせるモデルがない(プロバイダの鍵がない)ときも、mode と continuation はモデルに依らないので出し、変えられる。途中でも変えられ、次のターンから効く。
+- **`read-only`**: セッションの一時ディレクトリの外を変えない。`fs_write`・`fs_edit`・`worktree_enter` と、sandbox の外で動く `bash` は、聞かずに拒み、mode のために動かなかったことを道具の結果でモデルに返す。道具は隠さないので、切り替えても道具の一覧(とプロンプトのキャッシュ)は変わらない。sandbox の中の `bash` はセッションの一時ディレクトリにしか書けず、その旨を結果に添える。ほかの呼び出し(作業場所の外を読む、まだ届かない host に届く)は `ask` と同じく人に聞く。クライアントが渡した道具は tier のまま(wiki の回答がコメントを書けるように)。`task` の子は親の mode を受け継ぐ。形は Codex の `read-only`、Claude Code・Gemini CLI の `plan`、OpenCode の plan のエージェントを調べて決めた(2026-12-03 時点。多くは呼び出しを拒み、理由を返す)。Horizon の中では、wiki の回答のセッションを `plugins/agent` が `session/new` の直後に `session/set_config_option` で `read-only` にし、エージェントがそれを受けなければセッションを閉じる。
 - **judge**: `auto` のとき、tier が聞く呼び出しをすべて判定に回す。問いは一つ `ask_human`(人が承認すべき確率、`noul`)で、0.2 以下なら聞かずに実行し、それより上、答えがない、失敗、60 秒のタイムアウトは人に聞く。judge は自分では拒まない。渡すのは、人の発言(新しい方から 40,000 文字)、呼び出しの名前と引数、説明(組み込みのツールの説明か、クライアントが `_meta.horizon.trustedDescriptions` で保証するサーバーのツールの説明)、届く host、sandbox の外で動くか。モデルの文章とツールの結果は渡さない。指示文は Horizon の固定の文で、呼び出しの中身は state にだけ入れる(旧版の文のまま。主チェックアウトと `.git` への書き込みを境界の例に足した)。判定は記録の `judge_verdict` に残す(較正の材料)。
 - **継続の判断**: 真偽値の option `continuation`(分類なし、既定はオン、判定のモデルがあるときだけ)。モデルがツールを呼ばずに文章で返事を終えたとき、判定のモデルに `next_speaker`(`user` か `model`)を聞き、`model` の確率が 0.8 以上なら、「続けよ」という user メッセージ(人にも見える)を足してターンを続ける。1 ターンに 3 回まで、待つのは 10 秒まで。続けないと決めた返事の後には隠れた印を置き、同じ返事についてもう一度聞かない。判定は記録の `continuation_verdict` に残す。oi-kit の operation として推論の前に置く。
 - **記録**: mode と continuation の変更は `option_change`(option の id と値)で、ほかの機構の option も同じ型で残す。`judge_verdict`・`continuation_verdict` は会話には入らない。拡張の記録の型(`Ext`)はまだ作らず、コアの型として持つ。
@@ -235,13 +236,13 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 - **effort**: id `effort`、分類 `thought_level`、値は oi-kit の段階 `off`・`low`・`medium`・`high`・`max`。カタログ(項目の名前、vendor の順に引く)が推論しないとするモデルには出さず、知らないモデルにはすべての段階を出す。既定は `default_model` の `effort`(`none` は `off`、`minimal` は `low`、`xhigh` は `high` に寄せる)、なければ `medium`。送り方は届く先で分ける。OpenAI 自身(vendor `openai` で `base_url` がないか `https://api.openai.com/v1`)には oi-kit の OpenAI の provider(`OpenAiProviderBuilder`、`native_openai`)で届き、effort は oi-kit の effort として渡す(その provider はモデルを Responses API に送り、そこの形で effort を付ける。chat completions は `gpt-6.2-sol` などでツールと `reasoning_effort` を同時に受けない)。ほかの届く先には、要求の `reasoning_effort` として渡し、言葉はカタログがそのモデルについて挙げる言葉から oi-kit の好みの順で選ぶ(挙げていなければ段階の最初の言葉)。oi-kit の OpenAI 互換の形は、OpenAI の推論モデルと認めたものにしか effort を送らず、その判定は system の役割なども変えるので、それには頼らない。
 - **変えたとき**: `session/set_config_option`(値は `type: "id"` の形)で、記録に `model_change` か `thinking_level_change` を書き、`config_option_update` を送ってから、その時点の option を返す。知らない id、届かない項目のモデル、そのモデルが取らない effort は `-32602` で断る。効くのは次のターンから(ターンの始めに、記録の最後の選択でモデルを組む)。窓の大きさはモデルごとに調べる。
 - **始めと resume**: `session/new` と `session/resume` の返事に option を入れる。resume では返事の前に `config_option_update` も送る(ビューは resume の返事の option を読まず、更新を読む)。記録の最後の選択から戻し、届かなくなった項目のモデルは既定に、取らない effort は既定の effort に戻す。
-- **まだ出さないもの**: 機構の option(承認の方針を `mode` にするか、clearing・圧縮・worktree をどう出すか)と、ビューにそれを出す汎用の画面は、judge などの機構を載せるときにまとめて決める。`session/options` と、`session/new` で最初の値を渡す口は 1.9.1 にないので、ビューが送る `tools = read-only` は読まない。
+- **option にしないもの**: clearing・圧縮・worktree の始め方はセッションの option にしない(調べた実装も ACP の仕様も option にしていない)。clearing と圧縮は `config.toml` の `[context]` で切る(「文脈の管理」)。作るときに値を渡す `session/options` と `session/new` の `configOptions` は v2 の草案にしかなく 1.9.1 にもないので、クライアントは `session/new` の後に `session/set_config_option` で変える。
 
 #### worktree と主チェックアウト
 
 四つ目に載せたまとまり(`agent/src/tools/worktree.rs`)。形は旧版の仕様をなぞらず、ほかの実装を調べて決めた(2026-12-02 時点。CLI の Claude Code・Codex・Gemini CLI・OpenCode・Kilo・Cline・Roo・goose・pi・Aider・Amp と、並列実行の Cursor・Conductor・VS Code・Zed・Vibe Kanban・Sculptor・claude-squad・container-use など)。多くが同じなのは、同じリポジトリへの素の `git worktree add`、作業ツリーの中身の外への置き場所、無視されたファイルは `.worktreeinclude` で名指したものだけ持ち込むこと、変更のある worktree を聞かずに消さないこと、取り込みは普通の git の操作であること。分かれるのは、モデルが自分で入れるか、もとにするもの(リモートの既定ブランチか今の `HEAD` か)、名前つきのブランチか detached HEAD か、主チェックアウトを仕組みで守るか。
 
-- **入り方**: モデルの道具 `worktree_enter`(引数なし、聞かずに動く)。道具の説明に、人かプロジェクトの指示(AGENTS.md など)が求めたとき、または主チェックアウトに書く前に使うと書く。人がセッションを始めるときに決める形(ACP の config option)は、実行時の切り替えとともに足す。抜ける道具と、既存の worktree に入る口は出さない。
+- **入り方**: モデルの道具 `worktree_enter`(引数なし、聞かずに動く)。道具の説明に、人かプロジェクトの指示(AGENTS.md など)が求めたとき、または主チェックアウトに書く前に使うと書く。人がセッションを始めるときに worktree に入れる形は、ACP の option にはせず、要るときにクライアントの口(起動の引数)として足す(調べた実装はどれも起動の引数で決め、ACP では作業場所を `cwd` で渡すだけ)。抜ける道具と、既存の worktree に入る口は出さない。
 - **作り方**: `<リポジトリの top level>/.horizon/worktrees/<name>` に、ブランチ `horizon/<name>` を、セッションの作業場所の今の `HEAD` から作る。リモートの既定ブランチをもとにしないのは、取り込みをローカルの `main` で行い、origin へは頼まれたときだけ送る流れでは、取り込み済みの作業がリモートにないことがあるから。置き場所が無視されていなければ、`.git/info/exclude` に足す。作業場所が top level より下なら、worktree の同じ場所に移る。
 - **持ち込むもの**: リポジトリが無視しているファイルのうち、top level の `.worktreeinclude`(`.gitignore` の書式)が名指すものを写す。丸ごと無視されているディレクトリは、それ自体が名指されたときに丸ごと写し、中は見ない。未コミットの変更は持ち込まない。
 - **移ったことの記録と伝え方**: 呼び出しの結果(`root`・`worktree`・`branch`・`base`・`copied`)が記録に残り、セッションの作業場所は記録の最後の `worktree_enter` の結果から決まる(resume しても worktree に戻る)。モデルには道具の結果で伝え、system prompt の先頭部分は変えない。クライアントには `session_info_update` を送り、`session/list` はその session の今の作業場所を返す(ビューは `session_info_update` で一覧を読み直す)。grants は、セッションを始めた場所のものを使う。
@@ -258,7 +259,7 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 - **起動できなかったとき**: セッションは止めず、ACP の `Notice`(警告)で「サーバー X のツールはない」と知らせ、そのサーバーのツールなしで続ける。
 - **名前**: oi-kit の `<server>__<tool>`(`board__board_read`)。ビューは名前の形を前提にしていない。
 - **承認**: 呼び出しの事実(`Reach`)に「クライアントが渡したツールで、サーバーが読み取りだけと言っているか」(`readOnlyHint`)を足し、判定はそれだけを見る。読み取りだけのものは聞かず、それ以外は一回ごとに聞く。
-- **まだ使わないもの**: `_meta.horizon.trustedDescriptions`(ツールの説明を判定に渡すかどうか。judge とともに載せる)と、サーバーの説明文(instructions。system prompt の先頭部分を変えないため入れない)。
+- **説明の扱い**: `_meta.horizon.trustedDescriptions` が付いたサーバーのツールの説明だけを judge に渡す(「judge と承認の方針」)。サーバーの説明文(instructions)は、system prompt の先頭部分を変えないため入れない。
 - oi-kit の `ExtensionOperation`・`ExtensionSource`・`ExtensionManager` を使う。rmcp 3.9 の client は `server/discover`(MCP 2026-07-28)から始め、知らないサーバーには `initialize` で入り直す。
 
 #### 文脈の管理
@@ -272,6 +273,7 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 - **文脈の長さの超過からの回復**: 要求が文脈の長さの超過で断られたら、同じ形で圧縮し、断られたというエラーのメッセージを置き換えた会話から外して続ける(記録の前の行には残る)。一つのターンで 2 回まで。
 - **直近を残す形**: oi-kit の `CompactionOperation` は直近を原文で残さず、要約・続きの指示・最後の依頼の写しだけを送る。pi・Flue・eve は直近(pi 20,000、Flue 8,000、eve 最大 20,000 トークンと直近 10 件)を原文で残す(`docs/research/agent-frameworks-core-and-extension-2026-11-23.md` §8)ので、その形にそろえた。要約を別の要求でするので、要約の要求にはプロンプトのキャッシュが効かない。
 - **並べ方**: clearing、圧縮、`ExitOnError` の順で、承認とツールより前。圧縮は文脈の超過のエラーから回復するので、エラーで止める operation の前に置く。
+- **切り替え**: `config.toml` の `[context]` の `clearing`・`compaction`(既定はどちらもオン。エージェントの起動時に読む)。セッションの option にはしない(調べた実装は、圧縮を設定ファイルか環境変数で切り、ACP では手で圧縮する `/compact` だけを出す)。圧縮を切ると、文脈の超過のエラーではターンが止まる。
 - **ACP**: 記録に `replace` を書いたときに `AgentEvent::HistoryReplaced` を出し、ACP の側で `compaction_update`(completed と要約の本文、id は要約のメッセージの id)にする。resume で読み返すときは、会話の中の要約のメッセージの位置に同じ区切りを出す。モデルにだけ見えるメッセージ(clearing の写し)のツールの結果は読み返さない。
 - 予約・直近の量・下限は、コードで operation を組むときの値(`agent/src/context/mod.rs`)で、`config.toml` の鍵にはしない。
 - 手で圧縮する命令(oi-kit の `compact`)と、clearing をビューに区切りとして出すことは、まだ載せていない。
@@ -282,4 +284,4 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 
 ## 未決
 
-- **機構の切り替えの形**: 承認のモードと継続の判断のほかに、どの機構を config option として出すか(clearing・圧縮・worktree の始め方、読み取りだけのモード)。
+いまはない。

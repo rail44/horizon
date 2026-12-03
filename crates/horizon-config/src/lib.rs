@@ -88,6 +88,9 @@ pub struct RawConfig {
     /// `[agent]`: the ACP agent the agent panes speak to. See
     /// [`RawAgentConfig`].
     pub agent: RawAgentConfig,
+    /// `[context]`: what `horizon-agent` does as a session's conversation
+    /// nears its model's window. See [`RawContextConfig`].
+    pub context: RawContextConfig,
     /// `trusted_projects`: absolute repository toplevels whose repository
     /// content (its skills, its `AGENTS.md` instructions) an
     /// agent session may load into its system prompt. A session whose
@@ -142,6 +145,28 @@ impl RawAgentConfig {
             None => PathBuf::from(program),
         };
         Some((program, args.to_vec()))
+    }
+}
+
+/// `[context]`: what `horizon-agent` does as a session's conversation nears
+/// its model's window (docs/agent-oikit-runtime-design.md, "文脈の管理").
+/// Read when the agent starts.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct RawContextConfig {
+    /// Whether old tool results are sent as a line saying what they were.
+    /// Default on.
+    pub clearing: bool,
+    /// Whether the conversation's earlier part is summarized. Default on.
+    pub compaction: bool,
+}
+
+impl Default for RawContextConfig {
+    fn default() -> Self {
+        Self {
+            clearing: true,
+            compaction: true,
+        }
     }
 }
 

@@ -32,6 +32,11 @@ thread_local! {
 /// The most updates kept for a session before it is held here.
 const EARLY: usize = 4096;
 
+/// The agent's option of its approval mode, and the mode that changes
+/// nothing (`agent/src/acp/options.rs`).
+const MODE: &str = "mode";
+const READ_ONLY: &str = "read-only";
+
 #[derive(Default)]
 struct Agent {
     /// Oldest first; the last takes new sessions.
@@ -255,12 +260,6 @@ pub async fn start(start: Start) -> Result<Rc<Session>, String> {
     if let Some(text) = start.instructions {
         request = request.system_prompt(v2::SystemPrompt::new(vec![text.into()]));
     }
-    if start.read_only_tools {
-        request = request.config_options(vec![v2::InitialSessionConfigOption::new(
-            "tools",
-            v2::SessionConfigOptionValue::id("read-only"),
-        )]);
-    }
     let response: v2::NewSessionResponse = (generation.connection)
         .request(AGENT_METHOD_NAMES.session_new, &request)
         .await?;
@@ -269,6 +268,15 @@ pub async fn start(start: Start) -> Result<Rc<Session>, String> {
     let options = v2::ConfigOptionUpdate::new(response.config_options.clone());
     session.update(v2::SessionUpdate::ConfigOptionUpdate(options));
     adopt(&session);
+    // A session that changes nothing is put in the agent's read-only mode
+    // before it is asked anything; one the agent does not put there is
+    // not kept.
+    if start.read_only_tools
+        && let Err(why) = (session.set_option(MODE.to_string(), READ_ONLY.to_string())).await
+    {
+        session.terminate().await;
+        return Err(format!("the agent did not take the read-only mode: {why}"));
+    }
     Ok(session)
 }
 

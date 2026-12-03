@@ -45,6 +45,10 @@ const SECTIONS: &[Section] = &[
         name: "agent",
         known_keys: &["command"],
     },
+    Section {
+        name: "context",
+        known_keys: &["clearing", "compaction"],
+    },
 ];
 
 /// Keys a single `[[grants.project]]` entry recognizes. Checked separately
@@ -67,6 +71,7 @@ const TOP_LEVEL_KEYS: &[&str] = &[
     "grants",
     "sandbox",
     "agent",
+    "context",
     "trusted_projects",
     "extensions",
     "layouts",
@@ -263,8 +268,9 @@ mod tests {
     #[test]
     fn warning_allowlists_match_deserialized_fields() {
         use crate::{
-            RawAgentConfig, RawConfig, RawGrantsConfig, RawModelPair, RawNamedProviderConfig,
-            RawProjectGrant, RawSandboxConfig, RawTerminalConfig, RawUiConfig,
+            RawAgentConfig, RawConfig, RawContextConfig, RawGrantsConfig, RawModelPair,
+            RawNamedProviderConfig, RawProjectGrant, RawSandboxConfig, RawTerminalConfig,
+            RawUiConfig,
         };
         for (section, accepted) in [
             ("terminal", accepted_fields::<RawTerminalConfig>()),
@@ -272,6 +278,7 @@ mod tests {
             ("grants", accepted_fields::<RawGrantsConfig>()),
             ("sandbox", accepted_fields::<RawSandboxConfig>()),
             ("agent", accepted_fields::<RawAgentConfig>()),
+            ("context", accepted_fields::<RawContextConfig>()),
         ] {
             let warning = SECTIONS.iter().find(|entry| entry.name == section).unwrap();
             assert_same_keys(section, warning.known_keys, accepted);
