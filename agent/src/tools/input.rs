@@ -195,21 +195,14 @@ pub(crate) struct BashStop {
 pub(crate) struct WebSearch {
     /// What to search for.
     pub(crate) query: String,
-    /// How many results (default 5, at most 10).
+    /// How many results (default 8, at most 10).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) num_results: Option<u64>,
-    /// Characters of each result's excerpt (default 2000, at most 4000).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) max_characters: Option<u64>,
 }
 
 impl WebSearch {
     pub(crate) fn count(&self) -> usize {
-        bounded(self.num_results, 5, 1, 10) as usize
-    }
-
-    pub(crate) fn max_characters(&self) -> usize {
-        bounded(self.max_characters, 2_000, 1, 4_000) as usize
+        bounded(self.num_results, 8, 1, 10) as usize
     }
 }
 

@@ -1744,7 +1744,14 @@ fn a_task_runs_in_the_background_and_its_reply_wakes_the_parent() {
     assert!(offered(&parent[0]).contains(&"task_stop".to_string()));
     assert_eq!(
         offered(&children[0]),
-        ["fs_read", "fs_glob", "fs_grep", "bash", "web_fetch"],
+        [
+            "fs_read",
+            "fs_glob",
+            "fs_grep",
+            "bash",
+            "web_search",
+            "web_fetch"
+        ],
     );
     let child_request = children[0].to_string();
     assert!(child_request.contains("Find where hello is said."));
@@ -2062,10 +2069,10 @@ fn a_host_web_fetch_is_let_reach_stays_open_for_the_session() {
         .count();
     assert_eq!(asks, 1);
     assert!(tool_call(&heard, "call_second", "failed").is_some());
-    // The model is offered web_fetch, and no web_search without a key.
+    // The model is offered web_fetch, and web_search without a key too.
     let first = bodies.recv().unwrap().to_string();
     assert!(first.contains("\"web_fetch\""), "{first}");
-    assert!(!first.contains("\"web_search\""), "{first}");
+    assert!(first.contains("\"web_search\""), "{first}");
     assert!(agent.end().success());
 }
 

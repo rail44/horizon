@@ -62,9 +62,10 @@ reference for every key. Agent provider access is configured there: a
 top-level `default_model` names a `[[providers]]` entry and a model, and the
 entry's `api_key_env` names the environment variable its key is read from —
 the file never holds the key (`docs/provider-configuration.md`). The agent's
-`web_search` tool additionally needs environment-only `EXA_API_KEY`;
-`web_fetch` has no vendor key and asks before contacting each exact
-destination host.
+`web_search` tool uses Exa: with environment-only `EXA_API_KEY` its search
+API, without it Exa's public MCP server, which is rate-limited and asked
+about before the session first reaches it; `web_fetch` has no vendor key and
+asks before contacting each exact destination host.
 
 After `cargo run`, press `ctrl+'` to enter workspace mode, then `:` to open
 the control surface (see `docs/workspace-mode-design.md`) — a Commands-only
