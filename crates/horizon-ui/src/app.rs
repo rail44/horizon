@@ -174,7 +174,12 @@ impl App {
         let mut document = self.shared.document.clone();
         let handler = Dispatch(self.shared.clone());
         self.shared.prevented.set(false);
+        let released = matches!(event, UiEvent::PointerUp(_) | UiEvent::PointerCancel(_));
         EventDriver::new(&mut document as &mut dyn Document, handler).handle_ui_event(event);
+        // (The click of the release, if any, was heard in it.)
+        if released {
+            self.shared.pressed.take();
+        }
         let prevented = self.shared.prevented.replace(false);
         match pressed {
             Some((x, y, true)) if !prevented => self.focus_on_press(x, y),

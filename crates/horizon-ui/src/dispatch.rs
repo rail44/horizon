@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use blitz_dom::{Document, EventHandler, NodeId};
-use blitz_traits::events::{DomEvent, DomEventData, EventState};
+use blitz_traits::events::{DomEvent, DomEventData, EventState, MouseEventButton};
 
 use crate::El;
 use crate::shared::{Handler, Handlers, Shared};
@@ -56,6 +56,29 @@ impl EventHandler for Dispatch {
         document: &mut dyn Document,
         state: &mut EventState,
     ) {
+        // A click goes to what both the press and the release were in, as
+        // in a browser: blitz-dom sends it to the element under the
+        // release, which a press elsewhere did not go to (a dialog that
+        // the press opened, and the release lands outside of).
+        let common: Vec<NodeId>;
+        let chain = match &event.data {
+            DomEventData::PointerDown(pointer) if pointer.button == MouseEventButton::Main => {
+                *self.0.pressed.borrow_mut() = Some(chain.to_vec());
+                chain
+            }
+            DomEventData::Click(_) => match self.0.pressed.borrow().as_deref() {
+                Some(pressed) => {
+                    common = (chain.iter())
+                        .filter(|node| pressed.contains(node))
+                        .copied()
+                        .collect();
+                    &common
+                }
+                // (Not a press's: a click a key made.)
+                None => chain,
+            },
+            _ => chain,
+        };
         // Cloned out: a handler may add handlers (a row made in it).
         let named = |handlers: &Handlers, node: &NodeId, name: &str| {
             (handlers.borrow().get(node).into_iter().flatten())
