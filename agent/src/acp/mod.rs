@@ -543,9 +543,13 @@ impl Agent {
             return;
         };
         let state = (session.state.lock().unwrap_or_else(PoisonError::into_inner)).clone();
-        let state = state
+        let mut state = state
             .or_else(|| serde_json::to_value(updates::idle(None)).ok())
             .unwrap_or(Value::Null);
+        // Told again, an idle state ends no turn.
+        if let Some(state) = state.as_object_mut() {
+            state.remove("stopReason");
+        }
         self.update_json(id, with_background(state, &session));
     }
 

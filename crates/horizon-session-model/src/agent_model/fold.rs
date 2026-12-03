@@ -45,6 +45,11 @@ pub struct AgentModel {
     /// The session's subagents with work under way, in the order they were
     /// first announced.
     pub subagents: Vec<Subagent>,
+    /// The terminals the session told of, in the order it did.
+    pub terminals: Vec<BackgroundTerminal>,
+    /// The ids of the session's background work, as its last state listed
+    /// them.
+    pub background: Vec<String>,
     /// The title the agent gives the session (`session_info_update`), once
     /// it has given one.
     pub title: Option<String>,
@@ -147,7 +152,13 @@ impl AgentModel {
                     MaybeUndefined::Value(blocks) => entry.text = blocks_text(&blocks),
                 }
             }
-            v2::SessionUpdate::StateUpdate(state) => self.apply_state(state),
+            v2::SessionUpdate::StateUpdate(state) => {
+                self.apply_background(&state);
+                self.apply_state(state);
+            }
+            v2::SessionUpdate::TerminalUpdate(update) => {
+                apply_terminal(&mut self.terminals, update)
+            }
             v2::SessionUpdate::Notice(notice) => self.apply_notice(notice),
             v2::SessionUpdate::CompactionUpdate(update) => self.apply_compaction(update),
             v2::SessionUpdate::SubagentUpdate(update) => {
@@ -267,6 +278,29 @@ impl AgentModel {
             AgentFrameItem::Thought(thought) => thought,
             _ => unreachable!("index points at a thought"),
         }
+    }
+
+    /// A state that lists the background work replaces the list; one
+    /// that does not leaves it.
+    fn apply_background(&mut self, state: &v2::StateUpdate) {
+        let listed = match state {
+            v2::StateUpdate::Running(state) => state.background.as_ref(),
+            v2::StateUpdate::RequiresAction(state) => state.background.as_ref(),
+            v2::StateUpdate::Idle(state) => state.background.as_ref(),
+            _ => None,
+        };
+        let Some(listed) = listed else {
+            return;
+        };
+        self.background = (listed.iter())
+            .filter_map(|work| match work {
+                v2::BackgroundWork::Terminal(terminal) => Some(terminal.terminal_id.to_string()),
+                _ => None,
+            })
+            .collect();
+        // A terminal no longer listed is not told of again.
+        let background = &self.background;
+        (self.terminals).retain(|terminal| background.contains(&terminal.terminal_id));
     }
 
     fn apply_state(&mut self, state: v2::StateUpdate) {
@@ -700,6 +734,40 @@ pub fn apply_subagent(subagents: &mut Vec<Subagent>, update: v2::SubagentUpdate)
         MaybeUndefined::Undefined => {}
         MaybeUndefined::Null => subagent.title = None,
         MaybeUndefined::Value(title) => subagent.title = Some(title),
+    }
+}
+
+/// A terminal is kept from its first update; what an update says patches
+/// it, and one that exited can no longer be stopped.
+pub fn apply_terminal(terminals: &mut Vec<BackgroundTerminal>, update: v2::TerminalUpdate) {
+    let id = update.terminal_id.to_string();
+    let index = match (terminals.iter()).position(|terminal| terminal.terminal_id == id) {
+        Some(index) => index,
+        None => {
+            terminals.push(BackgroundTerminal {
+                terminal_id: id,
+                command: None,
+                cancellable: false,
+                seen_at_epoch_ms: epoch_ms(),
+            });
+            terminals.len() - 1
+        }
+    };
+    let terminal = &mut terminals[index];
+    match update.command {
+        MaybeUndefined::Undefined => {}
+        MaybeUndefined::Null => terminal.command = None,
+        MaybeUndefined::Value(command) => terminal.command = Some(command),
+    }
+    match update.capabilities {
+        MaybeUndefined::Undefined => {}
+        MaybeUndefined::Null => terminal.cancellable = false,
+        MaybeUndefined::Value(capabilities) => {
+            terminal.cancellable = capabilities.cancel.is_some();
+        }
+    }
+    if let MaybeUndefined::Value(_) = update.exit_status {
+        terminal.cancellable = false;
     }
 }
 

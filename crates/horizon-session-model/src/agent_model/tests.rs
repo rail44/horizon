@@ -455,3 +455,52 @@ fn the_agents_title_is_kept() {
     apply(&mut model, info(None));
     assert_eq!(model.title, None);
 }
+
+/// An update as the agent sends it on the wire.
+fn wire(update: serde_json::Value) -> v2::SessionUpdate {
+    serde_json::from_value(update).unwrap()
+}
+
+#[test]
+fn a_terminal_is_shown_while_a_state_lists_it_and_can_be_stopped_until_it_exits() {
+    let mut model = AgentModel::default();
+    apply(
+        &mut model,
+        wire(json!({
+            "sessionUpdate": "terminal_update", "terminalId": "job_1",
+            "command": "npm run dev", "cwd": "/work", "capabilities": { "cancel": {} },
+        })),
+    );
+    // Announced, not yet listed.
+    assert!(model.background.is_empty());
+    apply(
+        &mut model,
+        wire(json!({
+            "sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn",
+            "background": [{ "type": "terminal", "terminalId": "job_1" }],
+        })),
+    );
+    assert_eq!(model.background, ["job_1"]);
+    let terminal = &model.terminals[0];
+    assert_eq!(terminal.command.as_deref(), Some("npm run dev"));
+    assert!(terminal.cancellable);
+
+    // A state without the list leaves it.
+    apply(&mut model, running());
+    assert_eq!(model.background, ["job_1"]);
+
+    apply(
+        &mut model,
+        wire(json!({
+            "sessionUpdate": "terminal_update", "terminalId": "job_1",
+            "exitStatus": { "exitCode": 0, "signal": null }, "capabilities": null,
+        })),
+    );
+    assert!(!model.terminals[0].cancellable);
+    apply(
+        &mut model,
+        wire(json!({ "sessionUpdate": "state_update", "state": "idle", "background": [] })),
+    );
+    assert!(model.background.is_empty());
+    assert!(model.terminals.is_empty());
+}

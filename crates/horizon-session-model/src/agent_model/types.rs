@@ -146,6 +146,18 @@ pub struct Subagent {
     pub seen_at_epoch_ms: u64,
 }
 
+/// Background work the session runs as a terminal (`terminal_update`):
+/// a command that goes on outside its turns.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackgroundTerminal {
+    pub terminal_id: String,
+    pub command: Option<String>,
+    /// Whether the client may stop it (`terminal/cancel`).
+    pub cancellable: bool,
+    /// When this attachment first heard of it, epoch milliseconds.
+    pub seen_at_epoch_ms: u64,
+}
+
 /// A context compaction (`compaction_update`), where it first appeared.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Compaction {

@@ -25,9 +25,9 @@ use crate::agent_display::{
     Receipt, Status, Task, Tone, Transcript, Turn, TurnPart, TurnState, Unit,
 };
 use crate::agent_model::{
-    AgentFrameItem, AgentModel, MessageRole, SessionState, Subagent, ToolCallIdentity, ToolOutcome,
-    TurnEndReason, TurnSpan, actionable_pending_approval_identities_in,
-    state_indicates_turn_in_flight,
+    AgentFrameItem, AgentModel, BackgroundTerminal, MessageRole, SessionState, Subagent,
+    ToolCallIdentity, ToolOutcome, TurnEndReason, TurnSpan,
+    actionable_pending_approval_identities_in, state_indicates_turn_in_flight,
 };
 
 /// The display model, and the identity behind each approval id it carries.
@@ -187,10 +187,45 @@ fn task_lines(model: &AgentModel, pending: &[ToolCallIdentity], now_ms: u64) -> 
                 elapsed: String::new(),
                 activity: "waiting for approval".to_string(),
                 approval: Some(approval.clone()),
+                stop: None,
             });
         }
     }
+    // The background terminals, as the last state listed them.
+    lines.extend((model.background.iter()).map(|id| {
+        let terminal = (model.terminals.iter()).find(|terminal| terminal.terminal_id == *id);
+        terminal_line(id, terminal, now_ms)
+    }));
     lines
+}
+
+/// The longest a terminal's command is shown on its line, in characters.
+const COMMAND_SHOWN: usize = 80;
+
+fn terminal_line(id: &str, terminal: Option<&BackgroundTerminal>, now_ms: u64) -> Task {
+    let command = (terminal.and_then(|terminal| terminal.command.as_deref()))
+        .and_then(|command| command.lines().find(|line| !line.trim().is_empty()))
+        .map(str::trim);
+    let description = match command {
+        Some(command) if command.chars().count() > COMMAND_SHOWN => {
+            let cut: String = command.chars().take(COMMAND_SHOWN - 1).collect();
+            format!("{cut}…")
+        }
+        Some(command) => command.to_string(),
+        None => "terminal".to_string(),
+    };
+    Task {
+        description,
+        elapsed: (terminal.map(|terminal| {
+            humanize_duration(Duration::from_millis(
+                now_ms.saturating_sub(terminal.seen_at_epoch_ms),
+            ))
+        }))
+        .unwrap_or_default(),
+        activity: "running".to_string(),
+        approval: None,
+        stop: (terminal.is_some_and(|terminal| terminal.cancellable)).then(|| id.to_string()),
+    }
 }
 
 fn task_line(subagent: &Subagent, now_ms: u64) -> Task {
@@ -206,6 +241,7 @@ fn task_line(subagent: &Subagent, now_ms: u64) -> Task {
         }
         .to_string(),
         approval: None,
+        stop: None,
     }
 }
 
@@ -1176,8 +1212,46 @@ mod tests {
                 elapsed: "1m 03s".to_string(),
                 activity: "running".to_string(),
                 approval: None,
+                stop: None,
             }]
         );
         assert_eq!(adapt(&AgentModel::default(), false, 0).transcript.model, "");
+    }
+
+    #[test]
+    fn a_listed_terminal_has_a_line_that_stops_it_while_it_can_be_stopped() {
+        let mut session = AgentModel::default();
+        let long = format!("cargo watch -x '{}'\nsecond line", "test ".repeat(30));
+        session.terminals = vec![
+            BackgroundTerminal {
+                terminal_id: "job_1".to_string(),
+                command: Some(long),
+                cancellable: true,
+                seen_at_epoch_ms: 1_000,
+            },
+            BackgroundTerminal {
+                terminal_id: "job_2".to_string(),
+                command: Some("make".to_string()),
+                cancellable: false,
+                seen_at_epoch_ms: 1_000,
+            },
+        ];
+        // Only what the last state listed is shown.
+        session.background = vec!["job_1".to_string()];
+        let tasks = adapt(&session, false, 6_000).transcript.tasks;
+        let [line] = &tasks[..] else {
+            panic!("{tasks:?}")
+        };
+        assert_eq!(line.stop.as_deref(), Some("job_1"));
+        assert_eq!(line.activity, "running");
+        assert_eq!(line.elapsed, "5s");
+        assert!(line.description.starts_with("cargo watch -x"));
+        assert!(line.description.ends_with('…'), "{}", line.description);
+        assert_eq!(line.description.chars().count(), 80);
+
+        session.background = vec!["job_2".to_string()];
+        let tasks = adapt(&session, false, 6_000).transcript.tasks;
+        assert_eq!(tasks[0].description, "make");
+        assert_eq!(tasks[0].stop, None);
     }
 }

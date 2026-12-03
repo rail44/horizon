@@ -115,6 +115,7 @@ pub fn live(id: String) -> (AgentView, Showing) {
                 }
             }
             Asked::Stop => session.cancel(),
+            Asked::StopTerminal(terminal) => session.cancel_terminal(terminal),
             Asked::SwitchModel => crate::picker::open(&picking, false),
         }
     });

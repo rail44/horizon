@@ -71,6 +71,12 @@ mod agent {
         pub async fn set_switch(&self, id: String, on: bool) -> Result<(), String> {
             self.session.0.set_switch(id, on).await
         }
+
+        /// Stops the session's background terminal `terminal`: the
+        /// extension's own view stops what the interface does not carry.
+        pub fn cancel_terminal(&self, terminal: String) {
+            self.session.0.cancel_terminal(terminal);
+        }
     }
 
     impl sessions::GuestSession for Held {
