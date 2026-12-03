@@ -5,7 +5,7 @@ use horizon_ui::{El, dispatched, each_layout, el, relayout, stop_propagation};
 use horizon_ui::{Setter, signal};
 use keyboard_types::Key;
 
-pub const NAMES: [&str; 12] = [
+pub const NAMES: [&str; 13] = [
     "agent",
     "program",
     "terminated",
@@ -18,6 +18,7 @@ pub const NAMES: [&str; 12] = [
     "tally",
     "tally-dropped",
     "added",
+    "tail",
 ];
 
 pub fn view(name: &str) -> Option<El> {
@@ -25,6 +26,7 @@ pub fn view(name: &str) -> Option<El> {
         "rows" => Some(rows()),
         "selection" => Some(selection()),
         "over" => Some(over()),
+        "tail" => Some(tail()),
         "tally" | "tally-dropped" | "added" => Some(provided(name)),
         "program" => Some(program()),
         "agent" => Some(agent()),
@@ -65,7 +67,37 @@ mod styles {
             .row.carried { opacity: 0.5; }
             .row.under { background: var(--hover); }
         }
+        .tail-box { display: flex; flex-direction: column; height: 100%; outline: none; }
+        .scroller { flex: 1; overflow-y: auto; }
     "}
+}
+
+/// Lines in a box that follows its end (`follow_tail`), and below it how
+/// far the box is scrolled of how far it can be: `j` adds lines.
+fn tail() -> El {
+    let (lines, set_lines) = signal(60usize);
+    let scroller = el("div").class(styles::SCROLLER).children(
+        horizon_ui::Accessor::from(move || (0..lines.get()).collect::<Vec<_>>())
+            .map_keyed(|line| el("div").text(format!("line {}", line.get_untracked()))),
+    );
+    horizon_ui::windowed::follow_tail(scroller);
+    let scrolled = scroller.scrolled();
+    el("div")
+        .class(styles::TAIL_BOX)
+        .attr("tabindex", "0")
+        .on("keydown", move |event| {
+            if let DomEventData::KeyDown(key) = &event.data
+                && key.key == Key::Character("j".into())
+            {
+                set_lines.update(|lines| *lines += 60);
+                stop_propagation();
+            }
+        })
+        .child(scroller)
+        .child(el("div").text(move || match scrolled.get() {
+            Some((at, end)) => format!("scrolled {at:.0} of {end:.0}"),
+            None => "not laid out".to_string(),
+        }))
 }
 
 /// Three rows: the keys and a click move which is selected, and a row
