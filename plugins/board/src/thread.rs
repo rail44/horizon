@@ -13,9 +13,7 @@ use crate::model::{
 };
 use horizon_board::{Comment, Item, read_position_advances};
 use horizon_ui::{Accessor, Keyed, memo, untrack};
-use horizon_ui::{
-    Callback, Component, El, OneOf, dispatched, each_layout, el, relayout, stop_propagation,
-};
+use horizon_ui::{Callback, Component, El, OneOf, each_layout, el, relayout, stop_propagation};
 use horizon_ui::{Resource, Setter, Stored, effect, on_cleanup, signal};
 
 use crate::activity::task_session_state;
@@ -30,8 +28,8 @@ use horizon_components::{Button, ButtonKind, Chip, Field, Notice, NoticeTone, Pr
 const MEASURE_CELLS: usize = 72;
 const OWNER_MEASURE_CELLS: usize = 60;
 /// The reply field's rows.
-const COMPOSER_MIN_ROWS: usize = 2;
-const COMPOSER_MAX_ROWS: usize = 8;
+const COMPOSER_MIN_ROWS: u32 = 2;
+const COMPOSER_MAX_ROWS: u32 = 8;
 
 mod styles {
     horizon_ui::css_module! {"
@@ -880,28 +878,22 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
             }),
         );
 
-    let (rows, set_rows) = signal(COMPOSER_MIN_ROWS);
+    // As tall as its lines, within its bounds.
+    let lines = reply.lines();
     let composer = el("div")
         .class(styles::COMPOSER)
         .child(Field {
             input: reply
                 .attr("rows", "2")
                 .attr("style", move || {
-                    format!("height: calc(var(--body-line) * {})", rows.get())
-                })
-                .on("input", move |_| {
-                    // As tall as its lines, within its bounds.
-                    dispatched(move |page| {
-                        if let Some(lines) = page.lines(reply) {
-                            set_rows.set(lines.clamp(COMPOSER_MIN_ROWS, COMPOSER_MAX_ROWS));
-                        }
-                    });
+                    let rows = (lines.get().unwrap_or(COMPOSER_MIN_ROWS))
+                        .clamp(COMPOSER_MIN_ROWS, COMPOSER_MAX_ROWS);
+                    format!("height: calc(var(--body-line) * {rows})")
                 })
                 // The field's keys are its own; Shift+Enter is a line.
                 .keys_alone(vec![
                     Key::new("enter", "send", move || {
                         on_command.run(ThreadCommand::PostMessage);
-                        set_rows.set(COMPOSER_MIN_ROWS);
                     }),
                     Key::when("esc", "leave", move || {
                         on_command.run(ThreadCommand::LeaveComposer);

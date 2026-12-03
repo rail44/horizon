@@ -12,7 +12,7 @@
 use std::path::PathBuf;
 
 use horizon_ui::Accessor;
-use horizon_ui::{Callback, Component, El, Resource, dispatched, el};
+use horizon_ui::{Callback, Component, El, Resource, el};
 use horizon_ui::{Setter, effect, memo, signal, untrack};
 
 use horizon_components::markdown::{Headings, render};
@@ -253,12 +253,11 @@ fn build(
 
     let root = el("div").class(styles::MARKDOWN).attr("tabindex", "0");
     // A line is three of the body's lines; a page most of the box.
+    let size = scroll.size();
     let scroll_by = move |lines: f64, pages: f64| {
         move || {
-            dispatched(move |page| {
-                let height = page.size(scroll).map_or(0., |(_, height)| height);
-                scroll.scroll_by(0., lines * 26. * 3. + pages * height * 0.8);
-            });
+            let height = size.get_untracked().map_or(0., |(_, height)| height);
+            scroll.scroll_by(0., lines * 26. * 3. + pages * height * 0.8);
         }
     };
     root.keys(vec![

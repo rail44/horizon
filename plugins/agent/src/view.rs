@@ -14,7 +14,7 @@ use std::rc::Rc;
 use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::windowed::windowed;
-use horizon_ui::{Callback, Component, El, dispatched, el, prevent_default, stop_propagation};
+use horizon_ui::{Callback, Component, El, el, prevent_default, stop_propagation};
 use horizon_ui::{Setter, memo, signal};
 
 use horizon_components::{
@@ -30,7 +30,7 @@ use horizon_session_model::agent_display::{
     Stoppable, Task, Tone, Transcript, Turn, TurnPart, TurnState, Unit,
 };
 
-const COMPOSER_MAX_ROWS: usize = 8;
+const COMPOSER_MAX_ROWS: u32 = 8;
 
 pub(crate) mod styles {
     horizon_ui::css_module! {"
@@ -350,22 +350,15 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
     // character key or Enter goes back into the field, and Escape in it
     // comes out again.
     let root = el("div").attr("tabindex", "0");
-    let (rows, set_rows) = signal(1usize);
+    // The field is as tall as its lines, up to a bound; the lines are the
+    // editor's own, so a wrapped line counts.
+    let lines = state.field.lines();
     state
         .field
         .attr("rows", "1")
         .attr("style", move || {
-            format!("height: calc(var(--body-line) * {})", rows.get())
-        })
-        .on("input", move |_| {
-            // The field is as tall as its lines, up to a bound; the lines
-            // are the editor's own, so a wrapped line counts.
-            let field = state.field;
-            dispatched(move |page| {
-                if let Some(lines) = page.lines(field) {
-                    set_rows.set(lines.clamp(1, COMPOSER_MAX_ROWS));
-                }
-            });
+            let rows = lines.get().unwrap_or(1).clamp(1, COMPOSER_MAX_ROWS);
+            format!("height: calc(var(--body-line) * {rows})")
         })
         // Waiting on an approval with nothing typed, Enter approves it and
         // Escape denies it; otherwise Enter sends what is typed and Escape
@@ -377,10 +370,7 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
                 Key::new(
                     "enter",
                     if answering { "approve" } else { "send" },
-                    move || {
-                        state.submit();
-                        set_rows.set(1);
-                    },
+                    move || state.submit(),
                 ),
                 Key::new("esc", if answering { "deny" } else { "leave" }, move || {
                     if !state.deny_pending() {

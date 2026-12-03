@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use horizon_ui::Accessor;
+use horizon_ui::guest::Selected;
 use horizon_ui::{Callback, El, Page, el};
 use horizon_ui::{Resource, Setter, Stored, effect, memo, signal, untrack};
 use horizon_wiki::Store;
@@ -503,15 +504,17 @@ impl State {
         self.on_back.run(());
     }
 
-    /// The logical characters the page's selection covers. Each element
-    /// the selection is in says which bytes of its block's source it was
+    /// The logical characters `selection` covers. Each element the
+    /// selection is in says which bytes of its block's source it was
     /// drawn from; its text is read against those bytes' logical text.
-    pub(super) fn selected(&self, page: &Page) -> Option<Range<usize>> {
+    pub(super) fn selected(&self, page: &Page, selection: &[Selected]) -> Option<Range<usize>> {
         let wiki = self.page.get_untracked()?;
         let held = self.held();
         let blocks = held.blocks.borrow();
         let mut covered: Option<Range<usize>> = None;
-        for (root, start, end) in page.selection() {
+        for selected in selection {
+            let (root, text) = (selected.element(), &selected.text);
+            let (start, end) = (selected.start as usize, selected.end as usize);
             let Some(block) = (blocks.iter())
                 .find(|(_, element)| page.contains(**element, root))
                 .and_then(|(index, _)| wiki.blocks.get(*index))
@@ -524,13 +527,13 @@ impl State {
                     Some(start.parse::<usize>().ok()?..end.parse::<usize>().ok()?)
                 })
                 .map(|bytes| block.start + bytes.start..block.start + bytes.end);
-            let (Some(source), Some(text)) = (drawn_from, page.inline_text(root)) else {
+            let Some(source) = drawn_from else {
                 continue;
             };
             let Some(logical) = wiki.logical_range(source) else {
                 continue;
             };
-            let at = logical_offsets(&text, &wiki.quote_of(logical.clone()));
+            let at = logical_offsets(text, &wiki.quote_of(logical.clone()));
             let (low, high) = (logical.start + at(start), logical.start + at(end));
             if low < high {
                 covered = Some(match covered {

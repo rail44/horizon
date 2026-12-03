@@ -1,7 +1,7 @@
 //! The views, by name.
 
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::{El, dispatched, each_layout, el, relayout, stop_propagation};
+use horizon_ui::{El, dispatched, el, stop_propagation};
 use horizon_ui::{Setter, signal};
 use keyboard_types::Key;
 
@@ -238,22 +238,20 @@ fn rows() -> El {
 /// Words, and what is selected of them said back: what a guest hears of
 /// the page's selection.
 fn selection() -> El {
-    let (said, set_said) = signal(String::new());
-    each_layout(move |page| {
-        let selected: String = (page.selection().into_iter())
-            .filter_map(|(element, start, end)| {
-                let text = page.inline_text(element)?;
-                text.get(start..end).map(str::to_string)
+    let selection = horizon_ui::guest::selection();
+    let said = move || {
+        (selection.get().into_iter())
+            .filter_map(|selected| {
+                (selected
+                    .text
+                    .get(selected.start as usize..selected.end as usize))
+                .map(str::to_string)
             })
-            .collect();
-        if selected != said.get_untracked() {
-            set_said.set(selected);
-            relayout();
-        }
-    });
+            .collect::<String>()
+    };
     let root = el("div");
     root.child(el("p").class("words").text("Some words to select"))
-        .child(el("p").class("said").text(move || said.get()))
+        .child(el("p").class("said").text(said))
 }
 
 thread_local! {
