@@ -179,9 +179,8 @@ impl Shell {
     pub fn keep_hosted(&self, extension: &'static str, session: SessionId) {
         let id = Carried::String(session.as_uuid().to_string());
         self.kept().resuming.borrow_mut().insert(session);
-        let let_go = |shell: Shell| {
-            (shell.kept().providers_let_go.borrow().get(extension)).copied()
-        };
+        let let_go =
+            |shell: Shell| (shell.kept().providers_let_go.borrow().get(extension)).copied();
         let asked_of = let_go(*self);
         self.after_hosting(extension, "resume", vec![id], move |shell, answer| {
             // (Asked of an instance let go of since: it is resumed in the
@@ -394,7 +393,11 @@ impl Shell {
     /// waited for.
     pub(super) fn forget_hosted_of(&self, extension: &str) {
         let kept = self.kept();
-        *(kept.providers_let_go.borrow_mut().entry(extension.to_string())).or_default() += 1;
+        *(kept
+            .providers_let_go
+            .borrow_mut()
+            .entry(extension.to_string()))
+        .or_default() += 1;
         (kept.hosted.borrow_mut()).retain(|_, hosted| hosted.extension != extension);
         let of_it: HashSet<SessionId> = self.model.with_untracked(|model| {
             (model.session_summaries().into_iter())

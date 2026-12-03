@@ -1475,6 +1475,71 @@ fn a_new_agent_session_is_the_agent_extensions() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The agent extension used from a file of its own while one of its
+/// sessions is open, over the real agent: the session goes on in the
+/// instance the extension is now, resumed on a process of the agent that
+/// instance started, and is sent to there.
+#[test]
+fn an_agent_session_goes_on_when_its_extension_is_used_from_a_file() {
+    let (dir, program) = offline_agent();
+    let opened = open_with(Opening {
+        agent_program: Some(program),
+        ..Opening::default()
+    });
+    let answer = opened.answered(
+        "new",
+        serde_json::json!({
+            "plugin": "agent", "named": { "prompt": "before" }, "directory": "/tmp",
+            "activate": true,
+        }),
+    );
+    let EnvelopeBody::Ok {
+        session_id: Some(named),
+    } = answer
+    else {
+        panic!("{answer:?}");
+    };
+    let session = horizon_workspace::SessionId::from_uuid(uuid::Uuid::parse_str(&named).unwrap());
+    opened.until("the session's view", || opened.text().contains("before"));
+    let record = dir.join("sessions").join(format!("{named}.jsonl"));
+    opened.until("the session's record", || {
+        std::fs::read_to_string(&record).is_ok_and(|text| text.contains("\"before\""))
+    });
+
+    let tried = dir.join("agent.wasm");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/wasm32-wasip2/debug/horizon_agent_plugin.wasm"),
+        &tried,
+    )
+    .unwrap();
+    let answer = opened.answered(
+        "extension-use",
+        serde_json::json!({ "file": tried.to_string_lossy() }),
+    );
+    std::assert_matches!(answer, EnvelopeBody::Extensions(_), "{answer:?}");
+
+    // Shown again, its history with it, and kept by the workspace.
+    opened.until("the session's view again", || {
+        let text = opened.text();
+        text.contains("before") && !text.contains("no agent has the session")
+    });
+    opened.until("kept again", || opened.shell.keeps_hosted(session));
+    let answer = opened.answered(
+        "plugin-command",
+        serde_json::json!({
+            "extension": "agent", "name": "send",
+            "arguments": [format!("\"{named}\""), r#""and again""#],
+        }),
+    );
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+    opened.until("what was sent", || opened.text().contains("and again"));
+    opened.until("the session's record", || {
+        std::fs::read_to_string(&record).is_ok_and(|text| text.contains("and again"))
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The agent extension as the agent's client (`plugins/agent`), over the
 /// real agent's program with a provider whose key is unset: another
 /// extension starts and prompts a session through it, and the workspace

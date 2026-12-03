@@ -173,8 +173,8 @@ impl Shell {
     /// holds of it is held no longer, and is refused when given back.
     pub(super) fn let_go_of_provider(&self, name: &str) {
         let kept = self.kept();
-        let (gone, stay): (Vec<Providing>, Vec<Providing>) = (kept.providing.take().into_iter())
-            .partition(|providing| providing.name == name);
+        let (gone, stay): (Vec<Providing>, Vec<Providing>) =
+            (kept.providing.take().into_iter()).partition(|providing| providing.name == name);
         kept.providing.borrow_mut().splice(0..0, stay);
         if !gone.is_empty() {
             self.forget_hosted_of(name);
