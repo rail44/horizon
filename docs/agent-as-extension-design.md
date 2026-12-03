@@ -215,6 +215,15 @@ How it is carried:
   `session/list` in turn, Horizon's own first, so a workspace kept with
   another agent's sessions starts that agent's process when restored.
   What the extension logs of a session names it by the workspace's id.
+- The list of sessions says which agent a session is of, by the name
+  the configuration gives it (`[agents.<name>]`, the same name
+  `--agent` takes). The summary the extension gives the workspace
+  (`horizon:ui/hosted-sessions`) carries it as `variant`, which the shell
+  keeps on the session and hands to plugins, so a row says it where a
+  terminal's row says the program's name. The ACP implementation the
+  agent names in its `initialize` answer is not what is shown: the
+  configuration's name is the one Horizon starts, resumes and lists the
+  session by.
 
 ## Tests and scenarios
 

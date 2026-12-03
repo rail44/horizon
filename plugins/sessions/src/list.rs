@@ -76,11 +76,15 @@ pub fn chip(session: &Session) -> Option<&'static str> {
     })
 }
 
-/// What a session is, in a word: the name the program in a terminal
-/// gives itself, or the session's kind.
+/// What a session is, in a word: which of its kind's own it is of (an
+/// agent's name in the configuration), else the name the program in a
+/// terminal gives itself, else the session's kind.
 pub fn kind(session: &Session) -> &str {
-    (session.activity.as_ref())
-        .and_then(|activity| activity.app.as_deref())
+    let program = (session.activity.as_ref()).and_then(|activity| activity.app.as_deref());
+    session
+        .variant
+        .as_deref()
+        .or(program)
         .unwrap_or(&session.kind)
 }
 

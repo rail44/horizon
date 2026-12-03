@@ -479,6 +479,10 @@ interface sessions {
         id: string,
         /// `terminal` or `agent`.
         kind: string,
+        /// Which of its kind's own it is of, when its kind has more than
+        /// one: for an agent session, the name the configuration gives
+        /// the agent (`[agents.<name>]`). None for a terminal.
+        %variant: option<string>,
         title: string,
         /// Whether a pane shows it.
         attached: bool,
@@ -683,6 +687,10 @@ interface hosted-sessions {
     record summary {
         title: option<string>,
         directory: option<string>,
+        /// Which of its kind's own it is of, when its kind has more than
+        /// one: for an agent session, the name the configuration gives
+        /// the agent.
+        %variant: option<string>,
         /// What it is doing, in its kind's own word, as the list shows it.
         doing: string,
         /// What it does or asks, in a line of its own words.

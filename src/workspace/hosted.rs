@@ -77,6 +77,7 @@ pub(super) struct Hosted {
 pub struct Summary {
     pub title: Option<String>,
     pub directory: Option<String>,
+    pub variant: Option<String>,
     pub doing: String,
     pub detail: Option<String>,
     pub attention: Option<Attention>,
@@ -90,6 +91,7 @@ impl From<given::Summary> for Summary {
         Self {
             title: given.title,
             directory: given.directory,
+            variant: given.variant,
             doing: given.doing,
             detail: given.detail,
             attention: given.attention.map(|attention| match attention {
@@ -382,6 +384,7 @@ impl Shell {
             finished: summary.finished,
         }));
         self.set_model.update(|model| {
+            model.set_session_variant(session, summary.variant.clone());
             let title = summary
                 .title
                 .as_deref()

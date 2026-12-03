@@ -21,6 +21,8 @@ pub struct SessionSummary {
     pub id: SessionId,
     pub kind: SessionKind,
     pub display_number: usize,
+    /// Mirrors `WorkspaceSession::variant` -- see its doc comment.
+    pub variant: Option<String>,
     pub title: String,
     pub attached: bool,
     /// Mirrors `WorkspaceSession::directory` -- see its doc comment.

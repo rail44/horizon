@@ -480,6 +480,10 @@ impl WorkspaceState {
                     id: session.id,
                     kind: SessionKind::from(session.kind.clone()),
                     display_number: session.display_number,
+                    // Not persisted (see `WorkspaceSession::variant`'s doc
+                    // comment): the extension that hosts the session says
+                    // which of its kind's own it is once it is reattached.
+                    variant: None,
                     title: session.title,
                     // Not persisted (see `WorkspaceSession::directory`'s
                     // doc comment) -- a restored session's directory

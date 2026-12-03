@@ -95,6 +95,7 @@ mod tests {
             id,
             kind: SessionKind::Hosted("agent"),
             display_number: 1,
+            variant: None,
             title: title.to_string(),
             attached: false,
             directory: directory.map(std::path::PathBuf::from),

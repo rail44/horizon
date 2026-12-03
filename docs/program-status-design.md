@@ -83,9 +83,11 @@ its owner for.
   turns, a turn a second (one for the kind -- a terminal's or an
   agent's -- where there is neither), the
   title, muted where no pane shows the session, and how long it has been
-  in its state; under it the program's name or the session's kind, the
-  attention's or `working`'s word, and its words. The extension reads these from the host's
-  `sessions` interface (`src/workspace/session_feed.rs`).
+  in its state; under it which of its kind's own it is of (an agent's
+  name in the configuration), or else the program's name in a terminal,
+  or else the session's kind; then the attention's or `working`'s word,
+  and its words. The extension reads these from the host's `sessions`
+  interface (`src/workspace/session_feed.rs`).
 - **`horizon sessions`** — `SessionEntry::activity`
   (`crates/horizon-control/src/contract.rs`): `state` (the kind's own
   word), `attention`, `seen`, `since_ms`, a program's `app`, and `detail`. Absent

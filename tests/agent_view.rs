@@ -896,6 +896,42 @@ fn a_new_session_of_the_agent_named_is_not_asked_about() {
     opened.until("the session gone", || sessions() == before);
 }
 
+/// The workspace is told which agent a hosted session is of, by the name
+/// the configuration gives it, so that the session list says it.
+#[test]
+fn the_workspace_is_told_which_agent_a_session_is_of() {
+    let opened = open(0);
+    opened.until("the agent", || agent_variant(&opened, "horizon"));
+}
+
+/// A session of another agent is of that one, by its name.
+#[test]
+fn a_session_of_another_agent_is_that_agents() {
+    let mut opened = open_shell_with(two_agents("other-session"), Workspace::mvp());
+    opened.session = named(opened.answered(
+        "new",
+        serde_json::json!({
+            "plugin": "agent", "directory": "/tmp", "activate": true,
+            "named": { "agent": "other" },
+        }),
+    ));
+    opened.until("the other agent", || agent_variant(&opened, "other"));
+}
+
+/// Whether the workspace says the session `opened` is of the agent the
+/// configuration names `variant`.
+fn agent_variant(opened: &Opened, variant: &str) -> bool {
+    use horizon_workspace::SessionId;
+    let Ok(session) = uuid::Uuid::parse_str(&opened.session) else {
+        return false;
+    };
+    let session = SessionId::from_uuid(session);
+    opened.shell.model.with_untracked(|model| {
+        (model.session_summaries().into_iter())
+            .any(|summary| summary.id == session && summary.variant.as_deref() == Some(variant))
+    })
+}
+
 /// A kept session is resumed from the agent that lists it: here not
 /// Horizon's own, which is asked first, but the other.
 #[test]

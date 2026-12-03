@@ -492,6 +492,12 @@ impl Session {
         })
     }
 
+    /// Which of its kind's own the session is of: the name the
+    /// configuration gives the agent it is of.
+    pub fn variant(&self) -> String {
+        self.generation.agent.clone()
+    }
+
     fn event(&self, event: AgentEvent, message: Value) {
         self.log.borrow_mut().push(message.to_string());
         self.model.borrow_mut().apply(event);

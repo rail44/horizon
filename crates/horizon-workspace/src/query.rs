@@ -284,6 +284,7 @@ impl Workspace {
                 id: session.id,
                 kind: session.kind,
                 display_number: session.display_number,
+                variant: session.variant.clone(),
                 title: session.title.clone(),
                 attached: self.session_is_referenced(session.id),
                 directory: session.directory.clone(),

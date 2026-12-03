@@ -13,6 +13,16 @@ impl Workspace {
         }
     }
 
+    /// Records which of its kind's own the session is of (an agent
+    /// session's agent, by the name the configuration gives it) -- see
+    /// `WorkspaceSession::variant`'s doc comment for who calls this and
+    /// when. A no-op if `session_id` is unknown.
+    pub fn set_session_variant(&mut self, session_id: SessionId, variant: Option<String>) {
+        if let Some(session) = self.sessions.iter_mut().find(|s| s.id == session_id) {
+            session.variant = variant;
+        }
+    }
+
     /// Gives the session `was` the id `is`, wherever the workspace keeps
     /// it: an agent names the sessions the shell starts once it has them.
     pub fn rename_session(&mut self, was: SessionId, is: SessionId) {

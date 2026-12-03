@@ -323,15 +323,22 @@ fn make(opened: &Opened, places: &Places) -> Made {
     opened.shell.set_model.update(move |model| {
         model.set_session_derived_title(first, Some("shell"));
         model.set_session_directory(first, letters.clone());
-        let mut add =
-            |id, kind, title: &str, directory: &Path, doing, detail: Option<&str>, at: u64| {
-                model.register_detached_session(kind, id);
-                model.set_session_derived_title(id, Some(title));
-                model.set_session_directory(id, directory.to_path_buf());
-                // (`at` minutes after eight hours ago.)
-                let at = now.saturating_sub(8 * 60 * 60_000) + at * 60_000;
-                model.set_session_activity(id, Some(doing), detail.map(str::to_string), at);
-            };
+        let mut add = |id,
+                       kind,
+                       variant: Option<&str>,
+                       title: &str,
+                       directory: &Path,
+                       doing,
+                       detail: Option<&str>,
+                       at: u64| {
+            model.register_detached_session(kind, id);
+            model.set_session_variant(id, variant.map(str::to_string));
+            model.set_session_derived_title(id, Some(title));
+            model.set_session_directory(id, directory.to_path_buf());
+            // (`at` minutes after eight hours ago.)
+            let at = now.saturating_sub(8 * 60 * 60_000) + at * 60_000;
+            model.set_session_activity(id, Some(doing), detail.map(str::to_string), at);
+        };
         // (An agent session's activity as the agent extension reads its
         // status.)
         let agent = |word: &str| {
@@ -351,6 +358,7 @@ fn make(opened: &Opened, places: &Places) -> Made {
         add(
             waiting,
             SessionKind::Hosted("agent"),
+            Some("horizon"),
             "build",
             &letters,
             agent("waiting-for-approval"),
@@ -360,6 +368,7 @@ fn make(opened: &Opened, places: &Places) -> Made {
         add(
             derived,
             SessionKind::Hosted("agent"),
+            Some("claude"),
             "tests",
             &letters,
             agent("running"),
@@ -374,6 +383,7 @@ fn make(opened: &Opened, places: &Places) -> Made {
         add(
             finished,
             SessionKind::Terminal,
+            None,
             "measure",
             &letters,
             done,
@@ -383,6 +393,7 @@ fn make(opened: &Opened, places: &Places) -> Made {
         add(
             resting,
             SessionKind::Hosted("agent"),
+            None,
             "wiki",
             &notes,
             agent("completed"),
@@ -743,13 +754,17 @@ fn the_sessions_are_listed_by_project_with_what_waits_first() {
     );
     assert!(bands[1].ends_with("notes1"), "{bands:?}");
     // Each row says what its session is and does, and its state: its
-    // title and since when, and under it its kind, state and words.
+    // title and since when, and under it which of its kind's own it is of
+    // (an agent's name in the configuration), its state and words.
     let rows = opened.texts("label");
     assert!(
-        rows[0].starts_with("build") && rows[0].ends_with("agent · approval · Run bash"),
+        rows[0].starts_with("build") && rows[0].ends_with("horizon · approval · Run bash"),
         "{rows:?}"
     );
-    assert!(rows[1].contains("working"), "{rows:?}");
+    assert!(
+        rows[1].contains("claude") && rows[1].contains("working"),
+        "{rows:?}"
+    );
     assert!(
         rows[2].contains("codex") && rows[2].contains("unseen"),
         "{rows:?}"

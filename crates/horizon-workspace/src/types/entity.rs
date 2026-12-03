@@ -28,6 +28,13 @@ pub struct WorkspaceSession {
     pub id: SessionId,
     pub kind: SessionKind,
     pub display_number: usize,
+    /// Which of its kind's own the session is of, when its kind has more
+    /// than one: for an agent session, the name the configuration gives
+    /// the agent (`[agents.<name>]`). Set through
+    /// [`Workspace::set_session_variant`] from what the hosting extension
+    /// says of the session. Not persisted: a restored session goes back
+    /// to `None` until its extension says it again.
+    pub variant: Option<String>,
     /// The effective tab title. Starts at the `session_title` default and
     /// is overwritten by content-derived updates (a terminal's OSC 0/2
     /// title, an agent's first user message) pushed through
@@ -102,6 +109,7 @@ impl WorkspaceSession {
             id,
             kind,
             display_number,
+            variant: None,
             title: session_title(kind, display_number),
             directory: None,
             parent_session_id: None,

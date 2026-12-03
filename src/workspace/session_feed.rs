@@ -67,6 +67,7 @@ fn session(summary: SessionSummary, projects: &mut HashMap<PathBuf, SessionProje
     Session {
         id: summary.id.as_uuid().to_string(),
         kind: summary.kind.label().to_string(),
+        variant: summary.variant,
         title: summary.title,
         attached: summary.attached,
         directory: (summary.directory).map(|directory| directory.to_string_lossy().into_owned()),
