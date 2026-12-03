@@ -449,10 +449,11 @@ The decisions and who made them are on board #76. What they come to:
   lost. A view watches one with `horizon_ui::guest::watch`, which calls
   what it is given at each change.
 - **A view reads what is selected of its own text.** The selection is the
-  page's, as the DOM's is the document's: `document.selection` gives, for
-  each element of the plugin's whose own lines of text it covers part of,
-  the bytes it covers, and `document.inline-text` that text. What is
-  selected in another view's elements is not said. Setting the selection
+  page's, as the DOM's is the document's: `document.selection`, a state
+  (`docs/host-state-streams-design.md`), gives, for each element of the
+  plugin's whose own lines of text it covers part of, that text and the
+  bytes it covers. What is selected in another view's elements is not
+  said. Setting the selection
   does not cross.
 - **wasmtime 50.** Done.
 - **The first extension is the Markdown view**, which has taken the

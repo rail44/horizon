@@ -27,10 +27,16 @@ follows a state only while a plugin holds a stream of it. The value now
 is part of the type, so a signal made of it has a value before the view
 first draws, without relying on when a read is answered.
 
-**An event** carries what a handler needs of it. A handler that reads the
-page to learn what its event should have said (a pointer's place within
-the element, read as `page.bounds` in a slider's handler) is a gap in the
-event's data, not a question.
+**An event** carries all of what happened: `event-data` has a case for
+every event the layer dispatches (the pointer's family, the wheel,
+scroll, resize, the input method, a drag, a focus event, a platform
+keybinding), and a plugin may listen for any of them. A pointer's place
+within the element the event is at crosses with it (the DOM's
+`offsetX`), as the wheel's turn and, at a drop, what a drag carries.
+What a handler reads of other elements is a question: a slider asks
+where its track is when it is pressed, as a slider on the web reads
+`getBoundingClientRect` in its handler, the press being at the knob as
+often as at the track.
 
 **Input and output** is a stream of items none of which may be lost:
 the agent program's lines do not cross as one yet (they are `receive`,
@@ -77,12 +83,14 @@ the web reads `getBoundingClientRect` in a layout effect.
   types and has no function; reading the sessions is using the
   workspace.
 - **The theme's seed** (`theme.theme`).
-- **An element's size as laid out** (`document.size`), and **how far a
-  scrolling element is scrolled and can be** (`document.scrolled`). The
+- **An element's size as laid out** (`document.size`), **how far a
+  scrolling element is scrolled and can be** (`document.scrolled`), and
+  **how many lines a text field's text takes** (`document.lines`). The
   host tells them after each layout and asks for the page to be laid out
   again when one changed, so what a view does with a size is laid out
-  before the frame is painted. `size-of` and `scrolled-of` are the same
-  read as questions. The windowed list (`horizon_ui::windowed`) follows
+  before the frame is painted. A composer as tall as its lines follows
+  `lines`, as one on the web is sized by `field-sizing: content`, which
+  Blitz does not have. The windowed list (`horizon_ui::windowed`) follows
   its box's size and scroll, its blanks' sizes and each item built's,
   as a list on the web does with a `ResizeObserver` for each item: what
   one layout gives arrives together, and its work is an effect run on
@@ -94,6 +102,17 @@ the web reads `getBoundingClientRect` in a layout effect.
   `shown`).
 - **What the session list shows of a session an extension hosts**
   (`hosted-sessions`' `summary`), given by the extension to the host.
+- **What is selected of the plugin's text** (`document.selection`): for
+  each element of its own whose lines of text the selection covers part
+  of, that text and the bytes covered, as it is after each layout. The
+  web says this with an event, `selectionchange`, at the document; Blitz
+  has no such event, and a plugin listens at its own elements, so the
+  host compares the selection after each layout, as it does a size.
+- **Where the focus is, as far as its keys go** (`keys.focused`): the
+  keys each element the focus is in keeps, and whether a text field has
+  the focus, after each layout. The status bar says it. It is not the
+  focus events: the bar is not around the element with the focus, and
+  what an element keeps changes with no move of the focus.
 
 Each is one function in its interface, and `uses` names it as it names
 any (`workspace.workspace`, or the interface whole). A record and a
@@ -147,13 +166,6 @@ extension named in `config.toml`'s `extensions` is built again.
 
 ## Later
 
-- The status bar reads where the focus is after each layout
-  (`host::focused`, `host::typing`), and the wiki and the fixture what
-  is selected: on the web these are events (`focusin`,
-  `selectionchange`), and go with the events whose data does not cross.
-- The events whose data does not cross (`event-data`'s `other`) and the
-  handlers that read the page for what their event should have said:
-  found and brought to the owner, apart from this.
 - The agent program's lines may become a `stream<string>` given alone.
 
 ## Stages
@@ -166,3 +178,5 @@ extension named in `config.toml`'s `extensions` is built again.
    watch's did, and that an open stream does not keep a plugin's
    instance.
 2. The rest of the state, and what goes.
+3. The events with all of their data, and the selection, a field's lines
+   and where the focus is as states.
