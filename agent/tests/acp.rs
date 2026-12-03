@@ -1767,6 +1767,13 @@ fn a_trusted_projects_instructions_and_skills_are_in_its_prompt_and_skills_load_
     )
     .unwrap();
     std::fs::write(skill.join("references/names.md"), "Use the given name.\n").unwrap();
+    let broken = work.join(".agents/skills/broken");
+    std::fs::create_dir_all(&broken).unwrap();
+    std::fs::write(
+        broken.join("SKILL.md"),
+        "---\nname: broken\ndescription: [never closed\n---\n",
+    )
+    .unwrap();
     std::fs::write(work.join("AGENTS.md"), "Answer in one word.\n").unwrap();
     let (url, bodies) = serve_script(vec![
         Reply::Call("call_skill", "load_skill", json!({ "name": "greet" })),
@@ -1824,6 +1831,24 @@ fn a_trusted_projects_instructions_and_skills_are_in_its_prompt_and_skills_load_
     assert!(after_skill.contains("references/names.md"), "{after_skill}");
     let after_file = sent[2].to_string();
     assert!(after_file.contains("Use the given name."), "{after_file}");
+
+    // A skill file that does not read is told of once a session, not at
+    // each turn.
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "again" }] }),
+        &mut heard,
+    );
+    agent.updates_until(&mut heard, is_idle);
+    let told: Vec<&str> = (heard.iter())
+        .filter(|message| kind(message) == "notice")
+        .map(|message| update(message)["description"].as_str().unwrap())
+        .collect();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].contains("broken/SKILL.md") && told[0].contains("not YAML"),
+        "{told:?}"
+    );
     assert!(agent.end().success());
 }
 

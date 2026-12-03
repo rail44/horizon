@@ -128,3 +128,91 @@ fn the_listing_cuts_descriptions_then_leaves_skills_out_to_fit_the_window() {
     // An unknown window: 8,000 characters.
     assert!(section(&skills, None).unwrap().len() <= 8_000);
 }
+
+/// Writes `text` as the `SKILL.md` of `dir`.
+fn skill_file(dir: &Path, text: &str) {
+    fs::create_dir_all(dir).unwrap();
+    fs::write(dir.join("SKILL.md"), text).unwrap();
+}
+
+#[test]
+fn a_value_with_a_colon_in_it_is_read_quoted_and_a_file_that_still_does_not_read_is_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let place = dir.path().join(".agents/skills");
+    skill_file(
+        &place.join("gui"),
+        "---\nname: gui\ndescription: Check a view. Trigger words: verify, \
+         it's 'quoted'\n---\nBody.\n",
+    );
+    skill_file(
+        &place.join("broken"),
+        "---\nname: broken\ndescription: [never closed\n---\n",
+    );
+    skill_file(&place.join("nameless"), "---\ndescription: who\n---\n");
+    skill_file(&place.join("bare"), "No frontmatter.\n");
+
+    let scan = scan(
+        &Prompting::new(None, vec![dir.path().to_path_buf()]),
+        dir.path(),
+    );
+    assert_eq!(
+        names(&scan.skills),
+        [(
+            "gui".into(),
+            "Check a view. Trigger words: verify, it's 'quoted'".into()
+        )]
+    );
+    assert_eq!(scan.skills[0].content, "Body.");
+    let unread: Vec<(String, &str)> = (scan.unread.iter())
+        .map(|unread| {
+            let dir = unread.path.parent().unwrap().file_name().unwrap();
+            (dir.to_string_lossy().into_owned(), unread.why.as_str())
+        })
+        .collect();
+    assert_eq!(unread.len(), 3, "{unread:?}");
+    assert!(unread[0].0 == "bare" && unread[0].1.contains("no frontmatter"));
+    assert!(unread[1].0 == "broken" && unread[1].1.contains("not YAML"));
+    assert!(unread[2].0 == "nameless" && unread[2].1.contains("no `name`"));
+}
+
+#[test]
+fn skills_are_looked_for_within_bounds_past_hidden_directories_and_not_inside_a_skill() {
+    let dir = tempfile::tempdir().unwrap();
+    let place = dir.path().join(".agents/skills");
+    skill(&place.join("team/tools"), "grouped", "in a group", "");
+    skill(&place.join("a/b/c/d/e"), "deepest", "six levels down", "");
+    skill(
+        &place.join("a/b/c/d/e/f"),
+        "deeper",
+        "seven levels down",
+        "",
+    );
+    skill(
+        &place.join(".staging"),
+        "hidden",
+        "in a hidden directory",
+        "",
+    );
+    skill(&place.join("node_modules"), "module", "in node_modules", "");
+    skill(&place, "outer", "holds another", "");
+    skill(&place.join("outer/inner"), "inner", "inside a skill", "");
+    fs::write(place.join("outer/notes.md"), "notes").unwrap();
+
+    let found = find(
+        &Prompting::new(None, vec![dir.path().to_path_buf()]),
+        dir.path(),
+    );
+    assert_eq!(
+        names(&found),
+        [
+            ("deepest".into(), "six levels down".into()),
+            ("grouped".into(), "in a group".into()),
+            ("outer".into(), "holds another".into()),
+        ]
+    );
+    let outer = found.iter().find(|skill| skill.name == "outer").unwrap();
+    let files: Vec<&str> = (outer.supporting_files.iter())
+        .map(|file| file.rsplit('/').next().unwrap())
+        .collect();
+    assert_eq!(files, ["notes.md"]);
+}

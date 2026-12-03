@@ -6,14 +6,23 @@
 //! `.agents/skills` at each level; then the user's, in `~/.agents/skills`.
 //! Of skills sharing a name, the first found is kept: the nearest
 //! project's, and of one level `.horizon`'s.
+//!
+//! Under each place a skill is a directory holding `SKILL.md`, found down
+//! to [`MAX_DEPTH`] levels and [`MAX_DIRS`] directories, past hidden
+//! directories and `node_modules`, and not inside another skill. A
+//! frontmatter that is not YAML for a value with `: ` in it, as many
+//! skills written for other clients have, is read again with such values
+//! quoted; one that still does not read is [`Unread`].
 
-use std::path::Path;
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
-use goose_acp_types::custom_requests::SourceEntry;
-use oi_kit_agent::skills::{SkillRoot, SkillSource, discover_skills};
+use goose_acp_types::custom_requests::{SourceEntry, SourceType};
+use oi_kit_agent::skills::SkillSource;
 use serde::Deserialize;
+use serde_json::Value;
 
 use crate::prompting::Prompting;
 use crate::tools::HasPlace;
@@ -35,46 +44,234 @@ const WINDOW_PERCENT: usize = 2;
 const SHORTEST_DESCRIPTION: usize = 40;
 /// A skill's file `load_skill` reads, at most, in bytes.
 const MAX_FILE_BYTES: u64 = 256 * 1024;
+/// How many levels below a place skills are looked for.
+const MAX_DEPTH: usize = 6;
+/// How many directories under a place are looked in, at most.
+const MAX_DIRS: usize = 2_000;
+/// Directories not looked in, besides hidden ones.
+const SKIPPED: &[&str] = &["node_modules"];
 
-/// The skills a session working in `root` has, in the order they are
-/// found: its project's when `prompting` trusts it, then the user's; those
-/// a person alone may call left out.
+/// What was found where a session works.
+#[derive(Debug, Default)]
+pub(crate) struct Scan {
+    /// The skills, in the order they are found, the first of a name kept;
+    /// those a person alone may call left out.
+    pub(crate) skills: Vec<SourceEntry>,
+    /// The `SKILL.md` files that do not read as a skill.
+    pub(crate) unread: Vec<Unread>,
+}
+
+/// A `SKILL.md` that does not read as a skill, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Unread {
+    pub(crate) path: PathBuf,
+    pub(crate) why: String,
+}
+
+/// The skills a session working in `root` has: its project's when
+/// `prompting` trusts it, then the user's.
 pub(crate) fn find(prompting: &Prompting, root: &Path) -> Vec<SourceEntry> {
+    scan(prompting, root).skills
+}
+
+/// [`find`], with the files that did not read.
+pub(crate) fn scan(prompting: &Prompting, root: &Path) -> Scan {
     let project = (prompting.levels(root).into_iter())
         .flat_map(|level| PROJECT_DIRS.iter().map(move |dir| level.join(dir)))
         .map(|path| (path, false));
     let user = (prompting.home().into_iter())
         .flat_map(|home| USER_DIRS.iter().map(move |dir| home.join(dir)))
         .map(|path| (path, true));
-    let roots = (project.chain(user))
-        .filter(|(path, _)| path.is_dir())
-        .map(|(path, global)| SkillRoot {
-            path,
-            global,
-            writable: false,
-            preserve_path: false,
-        });
-    (discover_skills(roots).into_iter())
-        .filter(|skill| !person_only(Path::new(&skill.path)))
-        .collect()
+    let mut scan = Scan::default();
+    let mut names = HashSet::new();
+    for (place, global) in project.chain(user) {
+        for file in skill_files(&place) {
+            match read(&file, global) {
+                Ok(Some(skill)) => {
+                    if names.insert(skill.name.clone()) {
+                        scan.skills.push(skill);
+                    }
+                }
+                Ok(None) => {}
+                Err(why) => scan.unread.push(Unread { path: file, why }),
+            }
+        }
+    }
+    scan
 }
 
-#[derive(Deserialize, Default)]
+/// The `SKILL.md` files under `place`, nearest first and by name within a
+/// level, within the bounds.
+fn skill_files(place: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut visited = HashSet::new();
+    let mut waiting = VecDeque::from([(place.to_path_buf(), 0)]);
+    while let Some((dir, depth)) = waiting.pop_front() {
+        if visited.len() >= MAX_DIRS {
+            break;
+        }
+        let Ok(canonical) = dir.canonicalize() else {
+            continue;
+        };
+        if !visited.insert(canonical) {
+            continue;
+        }
+        let file = dir.join("SKILL.md");
+        if depth > 0 && file.is_file() {
+            files.push(file);
+            continue;
+        }
+        if depth == MAX_DEPTH {
+            continue;
+        }
+        for below in subdirectories(&dir) {
+            waiting.push_back((below, depth + 1));
+        }
+    }
+    files
+}
+
+/// The directories in `dir` looked in, by name: not hidden, not skipped.
+fn subdirectories(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<PathBuf> = (entries.flatten())
+        .map(|entry| entry.path())
+        .filter(|path| {
+            let name = path.file_name().and_then(|name| name.to_str());
+            name.is_some_and(|name| !name.starts_with('.') && !SKIPPED.contains(&name))
+                && path.is_dir()
+        })
+        .collect();
+    dirs.sort();
+    dirs
+}
+
+#[derive(Deserialize)]
 struct Frontmatter {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    metadata: HashMap<String, Value>,
     #[serde(default, rename = "disable-model-invocation")]
     disable_model_invocation: bool,
 }
 
-/// Whether the skill in `dir` says only a person may call it.
-fn person_only(dir: &Path) -> bool {
-    let Ok(text) = std::fs::read_to_string(dir.join("SKILL.md")) else {
-        return false;
+/// The skill `file` is, `global` when it is the user's; `None` for one a
+/// person alone may call; why it is no skill when it does not read.
+fn read(file: &Path, global: bool) -> Result<Option<SourceEntry>, String> {
+    let text = std::fs::read_to_string(file).map_err(|why| why.to_string())?;
+    let (yaml, body) = split(&text).ok_or("it has no frontmatter between `---` lines")?;
+    let front = frontmatter(yaml)?;
+    let name = (front.name.filter(|name| !name.trim().is_empty()))
+        .ok_or("its frontmatter has no `name`")?;
+    if name.contains('/') {
+        return Err(format!("its name `{name}` has a `/` in it"));
+    }
+    if front.disable_model_invocation {
+        return Ok(None);
+    }
+    let dir = (file.parent())
+        .and_then(|dir| dir.canonicalize().ok())
+        .ok_or("its directory does not resolve")?;
+    Ok(Some(SourceEntry {
+        source_type: SourceType::Skill,
+        name,
+        description: front.description,
+        content: body.trim().to_string(),
+        supporting_files: supporting_files(&dir),
+        path: dir.to_string_lossy().into_owned(),
+        global,
+        writable: false,
+        properties: front.metadata,
+    }))
+}
+
+/// The frontmatter of `text` and its body: what is between a first line
+/// `---` and the next line `---`, and what follows.
+fn split(text: &str) -> Option<(&str, &str)> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let rest = text
+        .strip_prefix("---\n")
+        .or_else(|| text.strip_prefix("---\r\n"))?;
+    let mut at = 0;
+    for line in rest.split_inclusive('\n') {
+        if line.trim_end() == "---" {
+            return Some((&rest[..at], &rest[at + line.len()..]));
+        }
+        at += line.len();
+    }
+    None
+}
+
+/// `yaml` read as a skill's frontmatter; read again with [`quoted`]
+/// values when it is not YAML as written.
+fn frontmatter(yaml: &str) -> Result<Frontmatter, String> {
+    let first = match serde_yaml::from_str(yaml) {
+        Ok(front) => return Ok(front),
+        Err(why) => why,
     };
-    let mut parts = text.splitn(3, "---");
-    let (Some(_), Some(yaml)) = (parts.next(), parts.next()) else {
-        return false;
-    };
-    (serde_yaml::from_str::<Frontmatter>(yaml)).is_ok_and(|front| front.disable_model_invocation)
+    (quoted(yaml).and_then(|again| serde_yaml::from_str(&again).ok()))
+        .ok_or_else(|| format!("its frontmatter is not YAML: {first}"))
+}
+
+/// `yaml` with each top-level value that has `: ` in it, unquoted, in
+/// single quotes; `None` when there is none.
+fn quoted(yaml: &str) -> Option<String> {
+    let mut changed = false;
+    let lines: Vec<String> = (yaml.lines())
+        .map(|line| {
+            let Some((key, value)) = line.split_once(": ") else {
+                return line.to_string();
+            };
+            let plain_key = !key.is_empty()
+                && (key.chars()).all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+            let value = value.trim();
+            let bare = !value.starts_with(['\'', '"', '|', '>', '[', '{']);
+            if !(plain_key && bare && value.contains(": ")) {
+                return line.to_string();
+            }
+            changed = true;
+            format!("{key}: '{}'", value.replace('\'', "''"))
+        })
+        .collect();
+    changed.then(|| lines.join("\n"))
+}
+
+/// The files of the skill in `dir` besides its `SKILL.md`, not inside a
+/// skill below it, within the bounds.
+fn supporting_files(dir: &Path) -> Vec<String> {
+    let mut files = Vec::new();
+    let mut visited = BTreeSet::new();
+    let mut waiting = VecDeque::from([dir.to_path_buf()]);
+    while let Some(at) = waiting.pop_front() {
+        if visited.len() >= MAX_DIRS || !visited.insert(at.clone()) {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&at) else {
+            continue;
+        };
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        paths.sort();
+        for path in paths {
+            let hidden = (path.file_name().and_then(|name| name.to_str()))
+                .is_none_or(|name| name.starts_with('.'));
+            if hidden {
+                continue;
+            }
+            if path.is_dir() {
+                if !path.join("SKILL.md").is_file() {
+                    waiting.push_back(path);
+                }
+            } else if at != dir || path.file_name() != Some("SKILL.md".as_ref()) {
+                files.push(path.to_string_lossy().into_owned());
+            }
+        }
+    }
+    files
 }
 
 /// The system prompt's section listing `skills`, within the budget a
