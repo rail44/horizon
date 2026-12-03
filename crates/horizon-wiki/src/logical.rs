@@ -162,6 +162,18 @@ impl Builder<'_> {
             Node::InlineCode(code) => self.push_value(&code.value, span),
             Node::Code(code) => {
                 self.block_break();
+                // A fenced block's code starts on the line after the
+                // fence, whose language would match its letters.
+                let span = span.map(|span| {
+                    let text = &self.source[span.clone()];
+                    let fenced = ["```", "~~~"]
+                        .iter()
+                        .any(|fence| text.trim_start().starts_with(fence));
+                    match text.find('\n').filter(|_| fenced) {
+                        Some(end) => span.start + end + 1..span.end,
+                        None => span,
+                    }
+                });
                 self.push_value(&code.value, span);
                 self.block_break();
             }
@@ -271,6 +283,15 @@ mod tests {
         assert_eq!(logical.slice(4..8), "*説明*");
         let source = logical.source_range(5..7).unwrap();
         assert_eq!(&body[source], "説明");
+    }
+
+    #[test]
+    fn a_code_blocks_content_is_not_found_in_its_language() {
+        // ("use" has letters of "rust".)
+        let body = "```rust\nuse x;\n```";
+        let logical = LogicalText::of_markdown(body);
+        assert_eq!(logical.as_str(), "use x;");
+        assert_eq!(&body[logical.source_range(0..6).unwrap()], "use x;");
     }
 
     #[test]
