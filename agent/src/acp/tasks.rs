@@ -30,7 +30,7 @@ use super::options::{self, CONTINUATION, MODE};
 use super::updates::Stop;
 use super::{Agent, Session};
 use crate::provider::effort_word;
-use crate::record::{Entry, Record, Section, Task};
+use crate::record::{Entry, Record, Section, Task, TitleBy};
 use crate::tools::{HasPlace, output};
 use crate::turn::{EXPLORE, GENERAL, Loaded};
 
@@ -184,6 +184,10 @@ impl Agent {
         });
         let mut entries = vec![
             Entry::Prompt { sections },
+            Entry::Title {
+                title: input.description.clone(),
+                by: TitleBy::Task,
+            },
             Entry::ModelChange {
                 provider: selection.choice.provider.clone(),
                 model: selection.choice.model.clone(),

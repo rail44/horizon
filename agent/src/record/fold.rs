@@ -31,6 +31,8 @@ pub(crate) struct Folded {
     pub(crate) effort: Option<String>,
     /// The mechanism options set last, by id.
     pub(crate) options: std::collections::BTreeMap<String, serde_json::Value>,
+    /// The title given last.
+    pub(crate) title: Option<String>,
 }
 
 /// Folds the branch that ends at the last of `lines`.
@@ -43,6 +45,7 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
     let mut model = None;
     let mut effort = None;
     let mut options = std::collections::BTreeMap::new();
+    let mut title = None;
     for line in &branch {
         match &line.entry {
             Entry::Message { message } => messages.push(message.clone()),
@@ -82,6 +85,7 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
             Entry::OptionChange { config_id, value } => {
                 options.insert(config_id.clone(), value.clone());
             }
+            Entry::Title { title: given, .. } => title = Some(given.clone()),
             // Kept for what was decided, not for the conversation.
             Entry::JudgeVerdict { .. } | Entry::ContinuationVerdict { .. } => {}
             Entry::Usage { usage: used } => {
@@ -98,6 +102,7 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
         model,
         effort,
         options,
+        title,
     }
 }
 

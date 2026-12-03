@@ -74,6 +74,8 @@ struct Reached {
 pub(crate) struct Models {
     reached: Vec<Reached>,
     default: Choice,
+    /// `small_model`, when it names an entry the agent reaches.
+    small: Option<Choice>,
     default_effort: Option<ThinkingEffort>,
     /// `default_model`'s `context_window`.
     default_window: Option<usize>,
@@ -94,7 +96,7 @@ impl Models {
             .find(|entry| entry.name == pair.provider)
             .ok_or_else(|| format!("no [[providers]] entry named `{}`", pair.provider))?;
         reach(default_entry, &key)?;
-        let reached = (entries.into_iter())
+        let reached: Vec<Reached> = (entries.into_iter())
             .filter_map(|entry| {
                 let (host, secret) = reach(&entry, &key).ok()?;
                 Some(Reached {
@@ -104,17 +106,36 @@ impl Models {
                 })
             })
             .collect();
+        let small = (config.resolved_small_model().ok())
+            .map(|small| Choice {
+                provider: small.provider.name,
+                model: small.model,
+            })
+            .filter(|small| (reached.iter()).any(|at| at.entry.name == small.provider));
         Ok(Self {
             reached,
             default: Choice {
                 provider: pair.provider,
                 model: pair.model,
             },
+            small,
             default_effort: pair.effort.as_deref().and_then(effort_of_word),
             default_window: pair.context_window,
             built: Mutex::default(),
             listed: OnceCell::new(),
         })
+    }
+
+    /// What a title is made with for a session on `session`:
+    /// `small_model`, or the session's own model when there is none, at the
+    /// lowest effort it takes.
+    pub(crate) fn titling(&self, session: &Choice) -> Result<Model, String> {
+        let choice = self.small.as_ref().unwrap_or(session);
+        let mut model = self.model(choice)?;
+        if let Some(lowest) = self.efforts(choice).first() {
+            model.config = self.with_effort(choice, model.config, *lowest);
+        }
+        Ok(model)
     }
 
     /// The model a session starts on.

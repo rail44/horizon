@@ -74,7 +74,9 @@
 #   both are switched from the agent's "Session Options…". Without it
 #   every such call is put to a person
 #   (docs/agent-oikit-runtime-design.md, "judge と承認の方針").
-# - small_model: read by no part of the agent yet (titles).
+# - small_model: what a session's title is made with, from its first request
+#   (docs/agent-oikit-runtime-design.md, "タイトル"). Unset, or naming no
+#   reached [[providers]] entry: the session's own model makes it.
 #
 # default_model  = { provider = "synthetic", model = "hf:deepseek-ai/DeepSeek-V4.1-Flash", effort = "high" }
 #

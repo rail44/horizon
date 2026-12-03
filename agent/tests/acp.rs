@@ -133,6 +133,15 @@ fn serve_completions_telling(pieces: &'static [&'static str]) -> (String, mpsc::
     serve_script(vec![Reply::Text(pieces)])
 }
 
+/// What a request for a session's title says.
+const TITLE_ASKED: &str = "You name sessions of a coding agent";
+
+/// The title the endpoint gives when model `model` is asked for one,
+/// quoted and closed as a model may give it.
+fn title_given(model: &str) -> &'static str {
+    Box::leak(format!("\"Title by {model}.\"").into_boxed_str())
+}
+
 /// Serves `replies` one a request, in order, the last to every request
 /// after; the URL to reach it at, and the body of each request. Its model
 /// listing lists no model.
@@ -177,9 +186,17 @@ fn serve_endpoint(replies: Vec<Reply>, listing: Value) -> (String, mpsc::Receive
             }
             let mut body = vec![0; length];
             reader.read_exact(&mut body).unwrap();
-            let _ = bodies.send(serde_json::from_slice(&body).unwrap_or(Value::Null));
-            let mut reply = replies[served.min(replies.len() - 1)].clone();
-            served += 1;
+            let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            // A session's title is asked for beside its turn: answered on
+            // its own, out of the script and the bodies the turns send.
+            let mut reply = if body.to_string().contains(TITLE_ASKED) {
+                let model = body["model"].as_str().unwrap_or_default();
+                Reply::Text(Box::leak(Box::new([title_given(model)])))
+            } else {
+                let _ = bodies.send(body);
+                served += 1;
+                replies[(served - 1).min(replies.len() - 1)].clone()
+            };
             let mut used = 7;
             if let Reply::Using(tokens, inner) = reply {
                 used = tokens;
@@ -279,7 +296,10 @@ fn a_session_is_started_prompted_listed_and_resumed_by_another_process() {
     assert!(accepted["messageId"].is_string(), "{accepted}");
     agent.updates_until(&mut heard, is_idle);
 
-    let kinds: Vec<&str> = heard.iter().map(kind).collect();
+    // The options come again once the models are listed, whenever that is.
+    let kinds: Vec<&str> = (heard.iter().map(kind))
+        .filter(|kind| *kind != "config_option_update")
+        .collect();
     assert_eq!(kinds.first(), Some(&"user_message"), "{kinds:?}");
     assert!(kinds.contains(&"agent_message_chunk"), "{kinds:?}");
     let streamed: String = (heard.iter())
@@ -300,9 +320,18 @@ fn a_session_is_started_prompted_listed_and_resumed_by_another_process() {
         .unwrap();
     assert_eq!(update(chunk)["messageId"], update(answer)["messageId"]);
 
+    // The title is made beside the turn, from the first request.
+    let titled = |message: &Value| {
+        kind(message) == "session_info_update" && update(message)["title"] == json!("Title by m")
+    };
+    if !heard.iter().any(titled) {
+        agent.updates_until(&mut heard, titled);
+    }
+
     let listed = agent.ask("session/list", json!({}), &mut heard);
     assert_eq!(listed["sessions"][0]["sessionId"], json!(session));
     assert_eq!(listed["sessions"][0]["cwd"], json!("/tmp"));
+    assert_eq!(listed["sessions"][0]["title"], json!("Title by m"));
     agent.ask("session/close", json!({ "sessionId": session }), &mut heard);
     assert!(agent.end().success());
 
@@ -333,6 +362,8 @@ fn a_session_is_started_prompted_listed_and_resumed_by_another_process() {
         texts,
         [("user_message", "hello"), ("agent_message", "Hello")]
     );
+    // The title is told again.
+    assert!(replayed.iter().any(titled), "{replayed:?}");
     assert!(again.end().success());
 }
 
@@ -1793,5 +1824,52 @@ fn a_trusted_projects_instructions_and_skills_are_in_its_prompt_and_skills_load_
     assert!(after_skill.contains("references/names.md"), "{after_skill}");
     let after_file = sent[2].to_string();
     assert!(after_file.contains("Use the given name."), "{after_file}");
+    assert!(agent.end().success());
+}
+
+#[test]
+fn a_title_is_made_by_small_model_when_there_is_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (main, bodies) = serve_completions_telling(&["Hello"]);
+    let (small, _) = serve_completions_telling(&["unused"]);
+    std::fs::write(
+        dir.path().join("config.toml"),
+        format!(
+            "default_model = {{ provider = \"local\", model = \"m\" }}\n\
+             small_model = {{ provider = \"small\", model = \"s\" }}\n\n\
+             [[providers]]\nname = \"local\"\nvendor = \"openai\"\n\
+             api_key_env = \"HORIZON_TEST_AGENT_KEY\"\nbase_url = \"{main}\"\n\n\
+             [[providers]]\nname = \"small\"\nvendor = \"openai\"\n\
+             api_key_env = \"HORIZON_TEST_AGENT_KEY\"\nbase_url = \"{small}\"\n"
+        ),
+    )
+    .unwrap();
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": "/tmp", "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "hello" }] }),
+        &mut heard,
+    );
+    let titled = |message: &Value| {
+        kind(message) == "session_info_update" && update(message)["title"] == json!("Title by s")
+    };
+    agent.updates_until(&mut heard, is_idle);
+    if !heard.iter().any(titled) {
+        agent.updates_until(&mut heard, titled);
+    }
+    // The turn itself ran on the session's model.
+    assert_eq!(bodies.try_iter().count(), 1);
     assert!(agent.end().success());
 }

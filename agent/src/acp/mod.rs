@@ -26,10 +26,12 @@ use tokio_util::sync::CancellationToken;
 use crate::client_tools::Servers;
 use crate::decision::Decisions;
 use crate::provider::Models;
-use crate::record::{self, Entry, Record, Section};
+use crate::record::{self, Entry, Record, Section, TitleBy};
+use crate::titles;
 use crate::tools::place::Places;
 use crate::tools::worktree;
 use crate::turn::{Store, first_sections};
+use rmcp::model::Role;
 use rpc::{Incoming, Out, RpcError};
 
 /// Serves the client that writes `input` and reads `output` until it closes
@@ -111,6 +113,9 @@ struct Turns {
     waiting: VecDeque<Work>,
     /// What stops the turn that is running.
     cancel: Option<CancellationToken>,
+    /// Whether a title was asked for here: a second request can come
+    /// before the first is in the record.
+    titling: bool,
 }
 
 /// What a session's turns do next.
@@ -205,7 +210,8 @@ impl Agent {
                 let cwd = (self.held(&header.id)).map_or(header.cwd, |session| {
                     session.store.place().root().to_path_buf()
                 });
-                v2::SessionInfo::new(v2::SessionId::new(header.id), cwd)
+                let title = Record::at(&self.dir, &header.id).title();
+                v2::SessionInfo::new(v2::SessionId::new(header.id), cwd).title(title)
             })
             .collect();
         v2::ListSessionsResponse::new(sessions)
@@ -237,6 +243,9 @@ impl Agent {
         let root = session.store.place().root().to_path_buf();
         for update in updates::replay(&loaded.folded.conversation, &root) {
             self.update(&id, update);
+        }
+        if let Some(title) = &loaded.folded.title {
+            self.update(&id, updates::titled(title));
         }
         // Calls that waited for a person when the session stopped are put to
         // the client again.
@@ -273,12 +282,46 @@ impl Agent {
             })
             .collect();
         let message_id = format!("msg_{}", uuid::Uuid::new_v4().simple());
+        let titling = self.titling(&session);
         let work = Work::Input {
             message_id: message_id.clone(),
-            text,
+            text: text.clone(),
         };
         self.start(&id, &session, work);
+        if let Some(model) = titling {
+            let (agent, record) = (self.clone(), session.store.record.clone());
+            tokio::spawn(async move {
+                let Some(title) = titles::title(&model, &text).await else {
+                    return;
+                };
+                let entry = Entry::Title {
+                    title: title.clone(),
+                    by: TitleBy::Model,
+                };
+                if record.append([entry]).is_ok() {
+                    agent.update(&id, updates::titled(&title));
+                }
+            });
+        }
         Ok(v2::PromptResponse::new(v2::MessageId::new(message_id)))
+    }
+
+    /// What a title is made with for `session`, when what it is about to be
+    /// asked is the first thing a person asks it and it has no title yet.
+    fn titling(&self, session: &Session) -> Option<crate::provider::Model> {
+        let models = self.models.as_ref().ok()?;
+        let loaded = session.store.load().ok()?;
+        let asked = (loaded.folded.conversation.iter()).any(|message| {
+            message.role == Role::User && message.is_user_visible() && !message.is_tool_response()
+        });
+        if asked || loaded.folded.title.is_some() || session.store.task.is_some() {
+            return None;
+        }
+        if std::mem::replace(&mut session.turns().titling, true) {
+            return None;
+        }
+        let selection = options::selection(models, &loaded.folded, self.decisions.is_some());
+        models.titling(&selection.choice).ok()
     }
 
     fn close(&self, request: v2::CloseSessionRequest) -> v2::CloseSessionResponse {
