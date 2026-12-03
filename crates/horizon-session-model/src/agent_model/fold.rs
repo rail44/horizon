@@ -724,12 +724,20 @@ pub fn apply_subagent(subagents: &mut Vec<Subagent>, update: v2::SubagentUpdate)
                 session_id: id,
                 title: None,
                 waiting,
+                cancellable: false,
                 seen_at_epoch_ms: epoch_ms(),
             });
             subagents.last_mut().expect("just pushed")
         }
     };
     subagent.waiting = waiting;
+    match update.capabilities {
+        MaybeUndefined::Undefined => {}
+        MaybeUndefined::Null => subagent.cancellable = false,
+        MaybeUndefined::Value(capabilities) => {
+            subagent.cancellable = capabilities.cancel.is_some();
+        }
+    }
     match update.title {
         MaybeUndefined::Undefined => {}
         MaybeUndefined::Null => subagent.title = None,

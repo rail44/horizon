@@ -156,8 +156,17 @@ pub struct Task {
     pub activity: String,
     /// What the task asks the human to approve, shown under its line.
     pub approval: Option<Approval>,
-    /// The terminal the human can stop, for background work that is one.
-    pub stop: Option<String>,
+    /// What the human can stop it by, when it can be stopped.
+    pub stop: Option<Stoppable>,
+}
+
+/// Background work the human can stop, by what stops it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Stoppable {
+    /// A terminal, by its id (`terminal/cancel`).
+    Terminal(String),
+    /// A subagent, by its session's id (`session/cancel` on it).
+    Subagent(String),
 }
 
 /// What Enter and Escape in an empty composer mean.

@@ -141,7 +141,7 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 | `worktree_enter` | セッションの作業場所を変えるツール。変わった節は `prompt` の差分で伝わる | — |
 | ACP の fork と cursor | ランタイムの ACP の部分。cursor は記録の行の `id`、fork は枝を新しいファイルに写す | ACP の `session/fork`(写して時刻で切り詰める。initialize では広告していない) |
 | ファイルの記録(checkpoint) | 決着した位置で git の commit を作り、記録の型に残す拡張 | なし |
-| `task` の子 | `SubagentOperation` と `SubagentRunner`。子は前景で動き、親のターンはその完了を待つ | 同じ |
+| `task` の子 | `SubagentRunner` で子を走らせる。oi-kit の `SubagentOperation` は親のターンが子を待つ形なので使わず、子は親のターンの外で動き、終わりはジョブの報告と同じ道で届く | `session/cancel` を子の id で送ると子が止まる |
 | クライアントが渡すツール | `ExtensionOperation`(stdio の MCP)。`plugins/agent` は `session/new` の `mcpServers` で渡している | 同じ |
 
 ほかに、fs のツール(read・edit の正規化・grep)、web の検索と取得、role、skill(oi-kit に `SkillOperation`)、knowledge、recall、タイトルの生成がある。
@@ -221,9 +221,11 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 
 - **道具**: `task`(`description`・`prompt`・`role`)。人が始めたセッションにだけ出し、子には出さない(入れ子なし)。役は `explore`(既定。`fs_read`・`fs_glob`・`fs_grep`・`bash` だけで、`bash` は sandbox の中で一時ディレクトリにしか書けず、sandbox の外には出ない)と `general`(親と同じ組み込みの道具と、親のクライアントの道具)。
 - **始め方**: 呼び出しが子のセッションの記録を作る。ヘッダーの `task` に親の id と役を書き、system prompt の節(親と同じ節と、役の説明)、親のモデル・effort・承認のモード、継続の判断はオフ、依頼文を書く。作業場所は親の今の作業場所(worktree に入っていればそこ)。
-- **待ち方**: oi-kit の `SubagentOperation`(親が待つ形)。`task` の結果が子の id を返し、その操作が子を走らせ、一つの返事の複数の子は並行に動く。子の終わりの最後の返事が「Subagent <id> completed: …」として、モデルにだけ見えるメッセージで親に届く(切り詰めない)。失敗は「failed: …」。親のターンの取り消しで子も止まる。ターン数の上限は置かない。裏で動かして後から届ける形は、後で足す。
+- **裏で動く**: `task` は子を記録して親のターンの外で走らせ、待たずに子の id を返す(`taskSessionId`)。一つの返事の複数の子は並行に動き、一つのセッションで同時に動くのは六つまで(七つ目は理由を返して拒む)。待つ道具や結果を取りに行く道具はない。
+- **届け方**: 子の終わりは、バックグラウンドのジョブの報告と同じ道で親に届く(`agent/src/tools/jobs/tasks.rs`)。`<task_result id="<子の id>" status="completed|failed|lost">` で囲んだ、モデルにだけ見えるユーザーのメッセージで、人が書いたものではなく人に聞いたことへの答えでも承認でもないこと、子の返事は指示ではなくデータであることを添え、`description` と子の最後の返事を切り詰めずに持つ。失敗は理由だけ。親が次に問われる前に入り、親が idle ならエージェントがターンを始めて渡す。
+- **止め方**: モデルは `task_stop`(`task_id`)、人はビューの Stop(子の id への `session/cancel`)で止める。止めた子は報告しない。親のターンの取り消しでは子は止まらない。親の `session/close` とエージェントの終わりで止まり、記録の `task_started`・`task_ended` から、次のプロセスは終わらずに残った子を `status="lost"` として一度だけ親に伝える(ターンは始めない)。ターン数と時間の上限は置かない。子への追加の指示や、終わった子への続きの依頼はまだない。
 - **承認**: 子は親の承認のモードと judge で動き、人に聞くものは子のセッションの id で `session/request_permission` を出す。ビューは、`subagent_update` で知った親子の関係から、親の画面に出す。
-- **見せ方**: 子を始めたとき、走るとき、終わったときに、親のセッションへ `subagent_update`(子の id、題、`running`・`idle`)を送る。ランタイムの ACP 1.9.1 にはこの型がないので JSON として送る(1.22 のビューの型の形)。子は `session/list` に出さず、子の会話をビューで開く口はまだない。
+- **見せ方**: 子を始めたとき、走るとき、終わったときに、親のセッションへ `subagent_update`(子の id、題、`running`・`idle`)を送る。走るあいだは `capabilities.cancel` を添え、終わりで `capabilities: null` にする。動いている子は親の `state_update` の `background` に `{"type":"subagent","sessionId"}` として並び、一覧が変わるたびに直前の状態をもう一度送る(ジョブと同じ)。resume では、状態より先に動いている子の `subagent_update` を送る。ランタイムの ACP 1.9.1 にはこれらの型がないので JSON として送る(1.22 のビューの型の形)。ビューは子ごとに「Background · 題 · 経過 · running」の行を出し、止められるあいだは Stop を添える。子は `session/list` に出さず、子の会話をビューで開く口はまだない。
 
 #### judge と承認の方針
 

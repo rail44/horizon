@@ -77,6 +77,12 @@ mod agent {
         pub fn cancel_terminal(&self, terminal: String) {
             self.session.0.cancel_terminal(terminal);
         }
+
+        /// Stops the session's child `child`, a subagent it runs in the
+        /// background.
+        pub fn cancel_child(&self, child: String) {
+            self.session.0.cancel_child(child);
+        }
     }
 
     impl sessions::GuestSession for Held {

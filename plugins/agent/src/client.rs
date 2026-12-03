@@ -660,6 +660,13 @@ impl Session {
         });
     }
 
+    /// Stops the session's child `child` (ACP's `session/cancel` on the
+    /// child, which the agent lets the client send while it runs).
+    pub fn cancel_child(&self, child: String) {
+        let notification = v2::CancelSessionNotification::new(v2::SessionId::new(child));
+        (self.generation.connection).notify(AGENT_METHOD_NAMES.session_cancel, &notification);
+    }
+
     pub async fn set_option(&self, id: String, value: String) -> Result<(), String> {
         self.set(id, v2::SessionConfigOptionValue::id(value)).await
     }

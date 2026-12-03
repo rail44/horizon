@@ -26,8 +26,8 @@ use keyboard_types::Key as Pressed;
 
 use horizon_session_model::agent_display::chrome;
 use horizon_session_model::agent_display::{
-    Approval, Call, CallBody, CallStatus, ComposerMode, DiffKind, Notice, Receipt, Status, Task,
-    Tone, Transcript, Turn, TurnPart, TurnState, Unit,
+    Approval, Call, CallBody, CallStatus, ComposerMode, DiffKind, Notice, Receipt, Status,
+    Stoppable, Task, Tone, Transcript, Turn, TurnPart, TurnState, Unit,
 };
 
 const COMPOSER_MAX_ROWS: usize = 8;
@@ -117,8 +117,8 @@ pub enum Asked {
     Approve(String),
     Deny(String),
     Stop,
-    /// Stop a background terminal of the session.
-    StopTerminal(String),
+    /// Stop background work of the session.
+    StopBackground(Stoppable),
     SwitchModel,
 }
 
@@ -212,7 +212,7 @@ impl Component for AgentView {
 struct TaskLine(Task);
 
 impl horizon_ui::Keyed for TaskLine {
-    type Key = (String, Option<String>, Option<String>);
+    type Key = (String, Option<String>, Option<Stoppable>);
 
     fn key(&self) -> Self::Key {
         let approval = self.0.approval.as_ref().map(|approval| approval.id.clone());
@@ -328,10 +328,10 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
                         // Background work that can be stopped, with what
                         // stops it beside it.
                         let first = match &task.stop {
-                            Some(terminal) => el("div")
+                            Some(stoppable) => el("div")
                                 .class(styles::LINE)
                                 .child(text)
-                                .child(stop_terminal(terminal.clone(), state)),
+                                .child(stop_background(stoppable.clone(), state)),
                             None => text,
                         };
                         let line = el("div").class(styles::TASK).child(first);
@@ -711,20 +711,24 @@ fn call_row(receipt: usize, index: usize, call: &Call, state: Agent) -> El {
     block
 }
 
-/// A pending approval, on one line.
-/// What stops a background terminal from its line.
-fn stop_terminal(terminal: String, state: Agent) -> El {
+/// What stops background work from its line.
+fn stop_background(stoppable: Stoppable, state: Agent) -> El {
+    let class = match &stoppable {
+        Stoppable::Terminal(_) => "stop-terminal",
+        Stoppable::Subagent(_) => "stop-task",
+    };
     Button {
         label: chrome::STOP.into(),
         on_press: Some(Callback::new(move |()| {
             stop_propagation();
-            state.ask(Asked::StopTerminal(terminal.clone()));
+            state.ask(Asked::StopBackground(stoppable.clone()));
         })),
         ..Default::default()
     }
-    .class("stop-terminal")
+    .class(class)
 }
 
+/// A pending approval, on one line.
 fn approval_block(approval: &Approval, state: Agent) -> El {
     let (approve, deny) = (approval.id.clone(), approval.id.clone());
     el("div")

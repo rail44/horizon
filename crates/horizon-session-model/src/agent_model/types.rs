@@ -142,6 +142,8 @@ pub struct Subagent {
     pub title: Option<String>,
     /// Its state is `requires_action`: it waits on the human.
     pub waiting: bool,
+    /// Whether the client may stop it (`session/cancel` on its session).
+    pub cancellable: bool,
     /// When this attachment first saw it, epoch milliseconds.
     pub seen_at_epoch_ms: u64,
 }

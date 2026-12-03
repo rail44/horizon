@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use agent_client_protocol_schema::v2;
-use horizon_session_model::agent_display::Unit;
+use horizon_session_model::agent_display::{Stoppable, Unit};
 use horizon_session_model::agent_model::{
     AgentEvent, AgentModel, EffortSelection, ModelChoices, OtherOption, Permission,
     PermissionDecision, ToolCallIdentity,
@@ -115,7 +115,10 @@ pub fn live(id: String) -> (AgentView, Showing) {
                 }
             }
             Asked::Stop => session.cancel(),
-            Asked::StopTerminal(terminal) => session.cancel_terminal(terminal),
+            Asked::StopBackground(Stoppable::Terminal(terminal)) => {
+                session.cancel_terminal(terminal)
+            }
+            Asked::StopBackground(Stoppable::Subagent(child)) => session.cancel_child(child),
             Asked::SwitchModel => crate::picker::open(&picking, false),
         }
     });

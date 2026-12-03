@@ -504,3 +504,27 @@ fn a_terminal_is_shown_while_a_state_lists_it_and_can_be_stopped_until_it_exits(
     assert!(model.background.is_empty());
     assert!(model.terminals.is_empty());
 }
+
+#[test]
+fn a_subagent_can_be_stopped_while_its_update_says_so() {
+    let mut model = AgentModel::default();
+    apply(
+        &mut model,
+        wire(json!({
+            "sessionUpdate": "subagent_update", "sessionId": "child-1", "title": "slow",
+            "state": { "state": "running" }, "capabilities": { "cancel": {} },
+        })),
+    );
+    assert!(model.subagents[0].cancellable);
+    // An update that leaves the capabilities keeps them.
+    apply(&mut model, subagent("child-1", at_work(), None));
+    assert!(model.subagents[0].cancellable);
+    apply(
+        &mut model,
+        wire(json!({
+            "sessionUpdate": "subagent_update", "sessionId": "child-1",
+            "state": { "state": "running" }, "capabilities": null,
+        })),
+    );
+    assert!(!model.subagents[0].cancellable);
+}

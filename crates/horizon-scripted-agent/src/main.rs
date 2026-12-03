@@ -16,7 +16,10 @@
 //!   `thought it over`;
 //! - `job`: it starts background work, `sleep 600` in a terminal
 //!   (`job-1`) that the client can stop (`terminal/cancel`), and says
-//!   `stopped job-1` once it is stopped.
+//!   `stopped job-1` once it is stopped;
+//! - `task`: it starts a child session in the background (`child-1`,
+//!   titled `look around`) that the client can stop (`session/cancel` on
+//!   the child), and says `stopped child-1` once it is stopped.
 //!
 //! Its sessions have a model, of two groups (`Alpha`: `alpha-1`, `alpha-2`;
 //! `Beta`: `beta-1`), and an effort (`low`, `high`), which the client can
@@ -48,6 +51,7 @@ fn update(session: &v2::SessionId, update: v2::SessionUpdate) {
 
 /// The terminal `job` starts.
 const JOB: &str = "job-1";
+const CHILD: &str = "child-1";
 
 /// The session idle, its background `job-1` while `running`.
 fn job_idle(session: &v2::SessionId, running: bool) {
@@ -57,6 +61,21 @@ fn job_idle(session: &v2::SessionId, running: bool) {
         ))],
         false => Vec::new(),
     };
+    background_idle(session, background);
+}
+
+/// The session idle, `child-1` running beside it when `running`.
+fn child_idle(session: &v2::SessionId, running: bool) {
+    let background = match running {
+        true => vec![v2::BackgroundWork::Subagent(v2::BackgroundSubagent::new(
+            CHILD,
+        ))],
+        false => Vec::new(),
+    };
+    background_idle(session, background);
+}
+
+fn background_idle(session: &v2::SessionId, background: Vec<v2::BackgroundWork>) {
     let idle = v2::IdleStateUpdate::new().background(background);
     update(
         session,
@@ -315,6 +334,19 @@ fn main() {
                     update(&session, v2::SessionUpdate::TerminalUpdate(terminal));
                     agent(&session, "started job-1");
                     job_idle(&session, true);
+                } else if text == "task" {
+                    user(&session, &text);
+                    running(&session);
+                    let child = v2::SubagentUpdate::new(CHILD)
+                        .title("look around".to_string())
+                        .state(v2::StateUpdate::Running(v2::RunningStateUpdate::new()))
+                        .capabilities(
+                            v2::SubagentSessionCapabilities::new()
+                                .cancel(v2::SessionCancelCapabilities::new()),
+                        );
+                    update(&session, v2::SessionUpdate::SubagentUpdate(child));
+                    agent(&session, "started child-1");
+                    child_idle(&session, true);
                 } else {
                     turn(&session, &text, &format!("{says}answer to: {text}"));
                 }
@@ -328,6 +360,14 @@ fn main() {
                 job_idle(&session, false);
                 agent(&session, "stopped job-1");
                 respond(&id, json!({}));
+            }
+            "session/cancel" if message["params"]["sessionId"] == json!(CHILD) => {
+                let ended = v2::SubagentUpdate::new(CHILD)
+                    .state(v2::StateUpdate::Idle(v2::IdleStateUpdate::new()))
+                    .capabilities(None);
+                update(&session, v2::SessionUpdate::SubagentUpdate(ended));
+                child_idle(&session, false);
+                agent(&session, "stopped child-1");
             }
             "session/cancel" => {}
             "session/close" => respond(&id, json!({})),

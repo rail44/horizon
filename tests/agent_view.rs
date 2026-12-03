@@ -421,6 +421,22 @@ fn background_work_has_a_line_whose_stop_stops_it() {
 }
 
 #[test]
+fn a_child_in_the_background_has_a_line_whose_stop_stops_it() {
+    let opened = open(0);
+    opened.send("task");
+    opened.until("the child's line", || !opened.all("stop-task").is_empty());
+    let text = opened.text();
+    assert!(text.contains("Background · look around"), "{text}");
+
+    opened.click(opened.all("stop-task")[0]);
+    opened.until("the agent told", || {
+        opened.text().contains("stopped child-1")
+    });
+    opened.until("the line gone", || opened.all("stop-task").is_empty());
+    assert!(!opened.text().contains("Background · look around"));
+}
+
+#[test]
 fn the_model_picker_is_over_the_workspace_and_sets_what_is_picked() {
     use horizon::workspace::Modal;
     let opened = open(1);

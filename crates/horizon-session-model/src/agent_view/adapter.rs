@@ -22,7 +22,7 @@ use super::turns::{
 use crate::agent_display::chrome;
 use crate::agent_display::{
     Approval, Call, CallBody, CallStatus, ComposerMode, DiffKind, DiffLine, Message, Notice,
-    Receipt, Status, Task, Tone, Transcript, Turn, TurnPart, TurnState, Unit,
+    Receipt, Status, Stoppable, Task, Tone, Transcript, Turn, TurnPart, TurnState, Unit,
 };
 use crate::agent_model::{
     AgentFrameItem, AgentModel, BackgroundTerminal, MessageRole, SessionState, Subagent,
@@ -224,7 +224,8 @@ fn terminal_line(id: &str, terminal: Option<&BackgroundTerminal>, now_ms: u64) -
         .unwrap_or_default(),
         activity: "running".to_string(),
         approval: None,
-        stop: (terminal.is_some_and(|terminal| terminal.cancellable)).then(|| id.to_string()),
+        stop: (terminal.is_some_and(|terminal| terminal.cancellable))
+            .then(|| Stoppable::Terminal(id.to_string())),
     }
 }
 
@@ -241,7 +242,7 @@ fn task_line(subagent: &Subagent, now_ms: u64) -> Task {
         }
         .to_string(),
         approval: None,
-        stop: None,
+        stop: (subagent.cancellable).then(|| Stoppable::Subagent(subagent.session_id.clone())),
     }
 }
 
@@ -1161,6 +1162,7 @@ mod tests {
             session_id: child.to_string(),
             title: Some("map the module".to_string()),
             waiting: true,
+            cancellable: false,
             seen_at_epoch_ms: 0,
         });
         let adapted = adapt(&session, false, 0);
@@ -1188,9 +1190,10 @@ mod tests {
             model: "gpt-x".to_string(),
         });
         session.subagents.push(Subagent {
-            session_id: uuid::Uuid::new_v4().to_string(),
+            session_id: "child-1".to_string(),
             title: Some("cargo build".to_string()),
             waiting: false,
+            cancellable: true,
             seen_at_epoch_ms: 1_000,
         });
         let high = crate::agent_model::Choice {
@@ -1212,7 +1215,7 @@ mod tests {
                 elapsed: "1m 03s".to_string(),
                 activity: "running".to_string(),
                 approval: None,
-                stop: None,
+                stop: Some(Stoppable::Subagent("child-1".to_string())),
             }]
         );
         assert_eq!(adapt(&AgentModel::default(), false, 0).transcript.model, "");
@@ -1242,7 +1245,7 @@ mod tests {
         let [line] = &tasks[..] else {
             panic!("{tasks:?}")
         };
-        assert_eq!(line.stop.as_deref(), Some("job_1"));
+        assert_eq!(line.stop, Some(Stoppable::Terminal("job_1".to_string())));
         assert_eq!(line.activity, "running");
         assert_eq!(line.elapsed, "5s");
         assert!(line.description.starts_with("cargo watch -x"));
