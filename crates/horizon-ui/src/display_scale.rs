@@ -147,7 +147,8 @@ impl RoundTree for DevicePixels<'_> {
         layout.scrollbar_size = rounded.scrollbar_size;
         layout.border = rounded.border;
         layout.padding = rounded.padding;
-        *node.final_layout_mut() = layout;
+        let was = std::mem::replace(node.final_layout_mut(), layout);
+        hold_scroll(node, &was, &layout);
     }
 
     fn is_out_of_flow(&self, id: NodeId) -> bool {
@@ -160,6 +161,29 @@ impl RoundTree for DevicePixels<'_> {
 
     fn get_hoisted_child_id(&self, id: NodeId, index: usize) -> NodeId {
         taffy_node_id(self.node(id).hoisted_children.borrow()[index])
+    }
+}
+
+/// Keeps a box's scroll in the range of its layout rounded here, `now`, as
+/// blitz-dom keeps it in that of the layout it rounded, `was`: a box it
+/// left at its end is at the end of this one, and one past this one's end
+/// is taken back to it. (So a box at its end is scrolled exactly as far as
+/// it can be, at any scale.)
+fn hold_scroll(node: &mut Node, was: &Layout, now: &Layout) {
+    let held = |offset: f64, was_end: f32, end: f32| match offset > 0.
+        && (offset >= f64::from(was_end) || offset > f64::from(end))
+    {
+        true => f64::from(end),
+        false => offset,
+    };
+    let offset = *node.scroll_offset();
+    let (x, y) = (
+        held(offset.x, was.scroll_width(), now.scroll_width()),
+        held(offset.y, was.scroll_height(), now.scroll_height()),
+    );
+    if (x, y) != (offset.x, offset.y) {
+        let offset = node.scroll_offset_mut();
+        (offset.x, offset.y) = (x, y);
     }
 }
 

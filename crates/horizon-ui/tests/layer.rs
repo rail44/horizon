@@ -345,6 +345,63 @@ fn boxes_and_thin_borders_land_on_the_display_pixels_at_a_fractional_scale() {
 }
 
 #[test]
+fn a_box_at_its_end_is_scrolled_as_far_as_it_can_be_at_a_fractional_scale() {
+    use horizon_ui::blitz_dom::ScrollBehavior;
+    use horizon_ui::blitz_traits::shell::{ColorScheme, Viewport};
+
+    const SCROLLING: &str = "
+        body { margin: 0; }
+        .box { height: 301.3px; overflow-y: scroll; }
+        .row { height: 23.3px; }
+    ";
+    for scale in [1.25f32, 1.5, 1.75] {
+        let mut made = None;
+        let app = App::new(800, 600, "Test", SCROLLING, || {
+            let (rows, set_rows) = signal(40usize);
+            let scroller = el("div").class("box").children(
+                Accessor::from(move || (0..rows.get()).collect::<Vec<_>>())
+                    .map_keyed(|_| el("div").class("row")),
+            );
+            made = Some((scroller, set_rows));
+            scroller
+        });
+        let (scroller, set_rows) = made.unwrap();
+        (app.document().borrow_mut()).set_viewport(Viewport::new(
+            800,
+            600,
+            scale,
+            ColorScheme::Light,
+        ));
+        app.resolve();
+        // How far the box is scrolled, and how far it can be.
+        let scrolled = || {
+            let document = app.document();
+            let document = document.borrow();
+            let node = document.get_node(scroller.0).unwrap();
+            (
+                node.scroll_offset().y,
+                node.final_layout().scroll_height() as f64,
+            )
+        };
+        (app.document().borrow_mut()).scroll_to(scroller.0, 0., 1e6, ScrollBehavior::Instant);
+        app.resolve();
+        let (at, end) = scrolled();
+        assert!(
+            end > 0. && at == end,
+            "at {scale}, scrolled to the end: {at} of {end}"
+        );
+        // Shorter content holds the box back to its nearer end.
+        for shorter in [39, 37, 30] {
+            set_rows.set(shorter);
+            app.run_effects();
+            app.resolve();
+            let (at, end) = scrolled();
+            assert!(at == end, "at {scale}, {shorter} rows: {at} of {end}");
+        }
+    }
+}
+
+#[test]
 #[ignore = "hit testing through a clip waits for DioxusLabs/blitz#1324"]
 fn rows_scrolled_out_of_a_list_do_not_take_the_clicks_above_it() {
     use horizon_ui::blitz_dom::ScrollBehavior;
