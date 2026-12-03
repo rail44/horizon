@@ -21,7 +21,6 @@ mod wait;
     provides = ["sessions", "horizon:ui/hosted-sessions"]
 )]
 mod agent {
-    use std::cell::Cell;
     use std::rc::Rc;
 
     use crate::client::{self, Session};
@@ -50,8 +49,8 @@ mod agent {
     /// A session as another extension, or the view, holds it.
     pub struct Held {
         session: Holding,
-        /// How many of its messages it has been given.
-        seen: Cell<usize>,
+        /// What gives its messages is started under: it ends with this.
+        owner: horizon_ui::Owner,
     }
 
     impl Held {
@@ -60,10 +59,19 @@ mod agent {
         /// interface.
         pub async fn resume(id: String) -> Result<Held, String> {
             let session = client::resume(&id).await?;
-            Ok(Held {
+            Ok(Held::new(session))
+        }
+
+        fn new(session: Rc<Session>) -> Self {
+            Held {
                 session: Holding::new(session),
-                seen: Cell::new(0),
-            })
+                owner: horizon_ui::Owner::new(),
+            }
+        }
+
+        /// The session itself, which the extension's own view reads.
+        pub fn session(&self) -> &Rc<Session> {
+            &self.session.0
         }
 
         /// Turns the session's boolean option `id` on or off: the
@@ -94,21 +102,30 @@ mod agent {
             self.session.0.prompt(text);
         }
 
-        fn messages(&self) -> Vec<String> {
-            let (messages, seen) = self.session.0.messages_since(self.seen.get());
-            self.seen.set(seen);
-            messages
-        }
-
-        async fn changed(&self) {
-            let session = &self.session.0;
-            loop {
-                if session.messages_since(self.seen.get()).1 != self.seen.get() {
-                    return;
-                }
-                let now = session.changes.now();
-                session.changes.past(now).await;
-            }
+        fn messages(&self) -> (Vec<String>, wit_bindgen::StreamReader<String>) {
+            let session = self.session.0.clone();
+            let (past, mut seen) = session.messages_since(0);
+            let (mut writer, reader) = wit_stream::new();
+            self.owner.with(|| {
+                horizon_ui::guest::spawn(async move {
+                    loop {
+                        let now = session.changes.now();
+                        let (next, count) = session.messages_since(seen);
+                        if next.is_empty() {
+                            session.changes.past(now).await;
+                            continue;
+                        }
+                        seen = count;
+                        for message in next {
+                            // (Whoever it was given to has let go of it.)
+                            if writer.write_one(message).await.is_some() {
+                                return;
+                            }
+                        }
+                    }
+                })
+            });
+            (past, reader)
         }
 
         fn approve(&self, tool_call: String) {
@@ -139,10 +156,7 @@ mod agent {
                 read_only_tools: start.read_only_tools,
             })
             .await?;
-            Ok(sessions::Session::new(Held {
-                session: Holding::new(session),
-                seen: Cell::new(0),
-            }))
+            Ok(sessions::Session::new(Held::new(session)))
         }
 
         async fn resume(id: String) -> Result<sessions::Session, String> {
@@ -346,7 +360,7 @@ mod agent {
         let session = held::resume(id.clone()).await.ok()?;
         let own = agent_client_protocol_schema::v2::SessionId::new(id);
         let mut model = horizon_session_model::agent_model::AgentModel::default();
-        for message in session.messages() {
+        for message in session.session().messages_since(0).0 {
             if let Some(event) = crate::shown::event_of(&message, &own) {
                 model.apply(event);
             }

@@ -100,9 +100,12 @@ and the shell's public surface, concerns and code shrink.
      starts one (with what it is first told), resumes one at restore and
      terminates one. `start` and its `prompt` were added to what the
      owner saw: the workspace's new sessions need them.
-   - `horizon-ext:agent/sessions` (`plugins/agent/wit`): the wiki's and
-     the view's. A session's log carries, beside ACP's messages,
-     `horizon/permission-resolved` and `horizon/ended`.
+   - `horizon-ext:agent/sessions` (`plugins/agent/wit`): the wiki's. A
+     session's log carries, beside ACP's messages,
+     `horizon/permission-resolved` and `horizon/ended`; `messages` gives
+     it as far as it is, then each message after
+     (`docs/host-state-streams-design.md`). The extension's own view
+     reads the session itself.
    - The CLI's agent verbs (`approve`, `deny`, `cancel-turn`, `send`,
      `set-model`, `set-effort`) are `plugin-command`s of the agent
      extension, their arguments WAVE text; each command starts the job

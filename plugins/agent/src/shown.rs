@@ -143,16 +143,22 @@ pub fn live(id: String) -> (AgentView, Showing) {
                 }
             };
         let own = v2::SessionId::new(id.clone());
+        let read = held.session().clone();
         *session.borrow_mut() = Some(Rc::new(held));
+        // (Read as the session itself: a stream of this extension's own
+        // would be written and read in one instance, which wasmtime does
+        // not do for strings.)
+        let mut seen = 0;
         let mut settled = SettledUnits::default();
         // The units last handed to the view.
         let mut kept: Vec<Rc<Unit>> = Vec::new();
         loop {
-            let held = session.borrow().clone();
-            let Some(held) = held else {
+            if session.borrow().is_none() {
                 return;
-            };
-            let messages = held.messages();
+            }
+            let now = read.changes.now();
+            let (messages, count) = read.messages_since(seen);
+            seen = count;
             if !messages.is_empty() {
                 let mut folded = model.borrow_mut();
                 for message in &messages {
@@ -180,7 +186,7 @@ pub fn live(id: String) -> (AgentView, Showing) {
                 set_shown.set(Some(transcript));
                 horizon_ui::relayout();
             }
-            held.changed().await;
+            read.changes.past(now).await;
         }
     });
     (AgentView { shown, ask }, showing)
