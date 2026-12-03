@@ -21,6 +21,16 @@ const NOTE: &str = "job";
 /// The operation.
 pub(crate) struct JobReports;
 
+/// Whether the conversation ends in calls not yet answered: no message
+/// comes between a call and its result.
+pub(crate) fn calls_unanswered(conversation: &Conversation) -> bool {
+    conversation.messages().last().is_some_and(|message| {
+        message.role == Role::Assistant
+            && (message.content.iter())
+                .any(|content| matches!(content, MessageContent::ToolRequest(_)))
+    })
+}
+
 #[async_trait]
 impl<S, E> Operation<S, E> for JobReports
 where
@@ -37,13 +47,7 @@ where
         conversation: &Conversation,
         _emit: &Emitter,
     ) -> Result<OperationResult<E>> {
-        // A report never comes between a call and its result.
-        let calls_unanswered = conversation.messages().last().is_some_and(|message| {
-            message.role == Role::Assistant
-                && (message.content.iter())
-                    .any(|content| matches!(content, MessageContent::ToolRequest(_)))
-        });
-        if calls_unanswered {
+        if calls_unanswered(conversation) {
             return not_applicable();
         }
         let reports = session.place().jobs().take_reports();

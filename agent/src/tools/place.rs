@@ -85,6 +85,8 @@ pub(crate) struct Place {
     /// The modification time of each file as the session last read or wrote
     /// it.
     read: Mutex<HashMap<PathBuf, SystemTime>>,
+    /// The files a tool read, wrote or edited since they were last taken.
+    reached: Mutex<Vec<PathBuf>>,
     /// Whether `root` is in a repository's primary checkout.
     primary: bool,
     /// Whether the session writes nowhere (an `explore` task).
@@ -130,6 +132,7 @@ impl Place {
             sandbox,
             temp_dir,
             read: Mutex::default(),
+            reached: Mutex::default(),
         }
     }
 
@@ -255,6 +258,16 @@ impl Place {
 
     pub(crate) fn record_mtime(&self, path: PathBuf, mtime: SystemTime) {
         (self.read.lock().unwrap_or_else(PoisonError::into_inner)).insert(path, mtime);
+    }
+
+    /// Notes that a tool read, wrote or edited `path`.
+    pub(crate) fn reached(&self, path: &Path) {
+        (self.reached.lock().unwrap_or_else(PoisonError::into_inner)).push(path.to_path_buf());
+    }
+
+    /// The files a tool reached since this was last asked.
+    pub(crate) fn take_reached(&self) -> Vec<PathBuf> {
+        std::mem::take(&mut *self.reached.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     pub(crate) fn recorded_mtime(&self, path: &Path) -> Option<SystemTime> {
