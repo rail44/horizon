@@ -18,14 +18,17 @@ use horizon_ui::blitz_traits::events::{
     BlitzImeEvent, BlitzWheelDelta, BlitzWheelEvent, PointerCoords, UiEvent,
 };
 use horizon_ui::blitz_traits::shell::{ColorScheme, Viewport};
+use horizon_ui::testing::Picture;
 use horizon_ui::testing::{Pointer, move_to, pointer};
-use horizon_ui::{Setter, signal};
+use horizon_ui::{El, Setter, signal};
 
 mod support;
 
 struct Opened {
     app: App,
     terminal: Terminal,
+    /// The view's own element.
+    root: El,
     /// What the view was given: the session, the look it follows, and
     /// where the links it opened went.
     session: Rc<Session>,
@@ -44,7 +47,7 @@ fn open_at(style: &str) -> Opened {
     let mut followed = None;
     let opened_urls = Rc::new(RefCell::new(Vec::new()));
     let (given, log) = (session.clone(), opened_urls.clone());
-    let mut terminal = None;
+    let (mut terminal, mut element) = (None, None);
     let app = App::new(900, 540, "Test", "", || {
         let (look, set_look) = signal(Theme::built_in().terminal());
         followed = Some(set_look);
@@ -53,7 +56,7 @@ fn open_at(style: &str) -> Opened {
             look,
             open_link: Some(Rc::new(move |url| log.borrow_mut().push(url.to_string()))),
         });
-        terminal = Some(state);
+        (terminal, element) = (Some(state), Some(root));
         root.focus();
         // The page around the view.
         horizon_ui::el("div")
@@ -71,6 +74,7 @@ fn open_at(style: &str) -> Opened {
     let opened = Opened {
         app,
         terminal: terminal.unwrap(),
+        root: element.unwrap(),
         session,
         look: followed.unwrap(),
         opened_urls,
@@ -90,22 +94,16 @@ impl horizon_ui::testing::Driven for Opened {
     }
 }
 impl Opened {
-    /// Lays out (which takes the session's frames in) until `met` holds of
-    /// the screen's text.
+    /// Runs the page's effects and lays it out, which takes the session's
+    /// frames in.
+    fn settle(&self) {
+        horizon_ui::testing::settle(&self.app);
+    }
+
+    /// Waits until `met` holds of the screen's text, and gives that text.
     fn wait(&self, what: &str, met: impl Fn(&str) -> bool) -> String {
-        let started = Instant::now();
-        loop {
-            self.app.resolve();
-            let text = self.terminal.text();
-            if met(&text) {
-                return text;
-            }
-            assert!(
-                started.elapsed() < Duration::from_secs(10),
-                "no {what} in:\n{text}"
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        self.until(what, || met(&self.terminal.text()));
+        self.terminal.text()
     }
 
     /// As [`Self::wait`], and until the shell is back at its prompt after
@@ -141,18 +139,72 @@ impl Opened {
 
     /// The middle of a cell, on the page.
     fn cell(&self, row: usize, column: usize) -> (f32, f32) {
-        // As many cells as fit were counted off the box's 900 pixels: a
-        // cell is at most this wide, and the few cells asked for here are
-        // within it either way.
+        let document = self.app.document();
+        let view = (document.borrow())
+            .get_client_bounding_rect(self.root.0)
+            .expect("the view's box");
+        // As many cells as fit were counted off the box's width: a cell is
+        // at most this wide, and the few cells asked for here are within it
+        // either way.
         let (columns, _) = self.terminal.size();
-        let width = 900. / (columns as f32 + 0.5);
-        ((column as f32 + 0.5) * width, (row as f32 + 0.5) * 18.)
+        let width = view.width as f32 / (columns as f32 + 0.5);
+        (
+            view.x as f32 + (column as f32 + 0.5) * width,
+            view.y as f32 + (row as f32 + 0.5) * 18.,
+        )
     }
 
+    /// A drag along `row` from the cell at `from` to the one at `to`.
+    fn select(&self, row: usize, from: usize, to: usize) {
+        let (x, y) = self.cell(row, from);
+        pointer(&self.app, x, y, Pointer::Move);
+        pointer(&self.app, x, y, Pointer::Down);
+        let (x, y) = self.cell(row, to);
+        pointer(&self.app, x, y, Pointer::Drag);
+        pointer(&self.app, x, y, Pointer::Up);
+    }
+
+    /// The selection's ends, row and column, as the view's frame has it.
+    fn selection(&self) -> Option<((usize, usize), (usize, usize))> {
+        let selection = self.terminal.frame()?.selection?;
+        Some((
+            (selection.start.row, selection.start.col),
+            (selection.end.row, selection.end.col),
+        ))
+    }
+
+    /// What copying the selection takes, once it has been taken.
+    fn copied(&self) -> String {
+        self.terminal.copy_selection();
+        let mut copied = None;
+        self.until("what is copied", || {
+            copied = self.terminal.take_copied();
+            copied.is_some()
+        });
+        copied.unwrap()
+    }
+
+    /// The display as it is set: `width` by `height` device pixels, at
+    /// `scale` of them to a CSS pixel.
+    fn at_scale(&self, width: u32, height: u32, scale: f32) {
+        (self.app.document().borrow_mut()).set_viewport(Viewport::new(
+            width,
+            height,
+            scale,
+            ColorScheme::Light,
+        ));
+        self.settle();
+    }
+
+    /// The wheel turned `up` pixels, over the middle of the view.
     fn wheel(&self, up: f64) {
+        self.wheel_by(BlitzWheelDelta::Pixels(0., up));
+    }
+
+    fn wheel_by(&self, delta: BlitzWheelDelta) {
         move_to(&self.app, 300., 200.);
         self.app.dispatch(UiEvent::Wheel(BlitzWheelEvent {
-            delta: BlitzWheelDelta::Pixels(0., up),
+            delta,
             phase: Default::default(),
             source: Default::default(),
             coords: PointerCoords {
@@ -258,13 +310,7 @@ fn the_shell_is_told_the_size_of_the_box() {
         text.lines().any(|line| line == format!("{rows} {columns}"))
     });
 
-    (opened.app.document().borrow_mut()).set_viewport(Viewport::new(
-        600,
-        360,
-        1.0,
-        ColorScheme::Light,
-    ));
-    opened.app.resolve();
+    opened.at_scale(600, 360, 1.0);
     let (narrower, shorter) = opened.terminal.size();
     assert_eq!(shorter, 20);
     assert!(narrower < columns);
@@ -284,39 +330,12 @@ fn a_drag_selects_cells_and_copying_takes_them() {
     });
     let row = opened.row_of("select-me-please");
 
-    let (x, y) = opened.cell(row, 0);
-    pointer(&opened.app, x, y, Pointer::Move);
-    pointer(&opened.app, x, y, Pointer::Down);
-    let (x, y) = opened.cell(row, 5);
-    pointer(&opened.app, x, y, Pointer::Drag);
-    pointer(&opened.app, x, y, Pointer::Up);
-    let started = Instant::now();
-    let selection = loop {
-        opened.app.resolve();
-        if let Some(selection) = opened.terminal.frame().and_then(|frame| frame.selection) {
-            break selection;
-        }
-        assert!(started.elapsed() < Duration::from_secs(10), "no selection");
-        std::thread::sleep(Duration::from_millis(5));
-    };
-    assert_eq!((selection.start.row, selection.start.col), (row, 0));
-    assert_eq!((selection.end.row, selection.end.col), (row, 5));
+    opened.select(row, 0, 5);
+    opened.until("the selection", || opened.selection().is_some());
+    assert_eq!(opened.selection(), Some(((row, 0), (row, 5))));
 
     // (The chord for it is the shell's: `tests/workspace.rs`.)
-    opened.terminal.copy_selection();
-    let started = Instant::now();
-    let copied = loop {
-        opened.app.resolve();
-        if let Some(copied) = opened.terminal.take_copied() {
-            break copied;
-        }
-        assert!(
-            started.elapsed() < Duration::from_secs(10),
-            "nothing copied"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    };
-    assert_eq!(copied, "select");
+    assert_eq!(opened.copied(), "select");
 }
 
 #[test]
@@ -338,7 +357,7 @@ fn the_wheel_goes_back_through_what_scrolled_off() {
     assert_eq!(opened.terminal.scrolled_into(), Some(0.));
     let before = opened.terminal.text();
     opened.wheel(9.);
-    opened.app.resolve();
+    opened.settle();
     assert_eq!(opened.terminal.scrolled_into(), Some(0.5));
     let nudged = opened.terminal.text();
     assert_eq!(
@@ -347,26 +366,22 @@ fn the_wheel_goes_back_through_what_scrolled_off() {
         "a row further into history at the top, the row that was the top under it"
     );
     opened.wheel(-9.);
-    opened.app.resolve();
+    opened.settle();
     assert_eq!(opened.terminal.text(), before);
     // Far up, to the top of the history.
-    let started = Instant::now();
-    while !opened.terminal.text().lines().any(|line| line == "1") {
-        assert!(
-            started.elapsed() < Duration::from_secs(10),
-            "no first numbers in:\n{}",
-            opened.terminal.text()
-        );
-        opened.wheel(20. * 18.);
-        opened.app.resolve();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    opened.until("the first numbers", || {
+        let top = opened.terminal.text().lines().any(|line| line == "1");
+        if !top {
+            opened.wheel(20. * 18.);
+        }
+        top
+    });
     // What the shell goes on printing does not move the view.
     let held = opened.terminal.text();
     opened.type_text("echo below");
     opened.enter();
     std::thread::sleep(Duration::from_millis(200));
-    opened.app.resolve();
+    opened.settle();
     assert_eq!(opened.terminal.text(), held);
 
     opened.wheel(-400. * 18.);
@@ -406,31 +421,11 @@ fn a_selection_in_the_history_is_of_the_rows_shown() {
         opened.terminal.text().lines().any(|line| line == "50")
     });
     let row = opened.row_of("50");
-    let (x, y) = opened.cell(row, 0);
-    pointer(&opened.app, x, y, Pointer::Move);
-    pointer(&opened.app, x, y, Pointer::Down);
-    let (x, y) = opened.cell(row, 1);
-    pointer(&opened.app, x, y, Pointer::Drag);
-    pointer(&opened.app, x, y, Pointer::Up);
-    opened.until("the selection", || {
-        (opened.terminal.frame()).is_some_and(|frame| frame.selection.is_some())
-    });
+    opened.select(row, 0, 1);
+    opened.until("the selection", || opened.selection().is_some());
     // Still back in the history, and what is copied is the row shown.
     assert!(opened.terminal.scrolled_into().is_some());
-    opened.terminal.copy_selection();
-    let started = Instant::now();
-    let copied = loop {
-        opened.app.resolve();
-        if let Some(copied) = opened.terminal.take_copied() {
-            break copied;
-        }
-        assert!(
-            started.elapsed() < Duration::from_secs(10),
-            "nothing copied"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    };
-    assert_eq!(copied, "50");
+    assert_eq!(opened.copied(), "50");
 }
 
 #[test]
@@ -442,13 +437,8 @@ fn the_session_says_when_the_shell_has_gone_and_the_view_does_not_take_that() {
     };
     assert!(!gone(&opened));
     opened.run("exit");
-    let started = Instant::now();
     // (The view takes in what is its own at each layout.)
-    while !gone(&opened) {
-        opened.app.resolve();
-        assert!(started.elapsed() < Duration::from_secs(10), "still running");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    opened.until("the shell gone", || gone(&opened));
 }
 
 #[test]
@@ -493,12 +483,9 @@ fn the_screen_is_painted_and_not_only_held() {
         text.lines().any(|line| line == "100")
     });
     opened.wheel(40. * 18. + 9.);
-    let started = Instant::now();
-    while opened.terminal.scrolled_into() != Some(0.5) {
-        assert!(started.elapsed() < Duration::from_secs(10), "not scrolled");
-        opened.app.resolve();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    opened.until("half a row into the history", || {
+        opened.terminal.scrolled_into() == Some(0.5)
+    });
     let picture = horizon_ui::testing::paint(&opened.app);
     let colors = picture.colors();
     let width = picture.width as usize;
@@ -540,19 +527,11 @@ fn a_second_press_selects_the_word_and_a_third_the_line() {
     };
     // The columns selected in the row, once they are `wanted`.
     let selected = |what: &str, wanted: &dyn Fn(usize, usize) -> bool| {
-        let started = Instant::now();
-        loop {
-            opened.app.resolve();
-            let selection = opened.terminal.frame().and_then(|frame| frame.selection);
-            if let Some(selection) = selection
-                && selection.start.row == row
-                && wanted(selection.start.col, selection.end.col)
-            {
-                return;
-            }
-            assert!(started.elapsed() < Duration::from_secs(10), "no {what}");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        opened.until(what, || {
+            opened
+                .selection()
+                .is_some_and(|((at, from), (_, to))| at == row && wanted(from, to))
+        });
     };
     pointer(&opened.app, x, y, Pointer::Move);
     press();
@@ -612,7 +591,7 @@ fn a_program_that_asks_the_colors_is_told_the_ones_it_is_drawn_in() {
     let mut other = look.clone();
     other.background = [0x12, 0x34, 0x56];
     opened.look.set(other);
-    opened.app.run_effects();
+    opened.settle();
     opened.run(r"printf '\033]11;?\007'; sleep 0.5");
     opened.wait("the new background's color", |text| {
         text.contains("11;rgb:1212/3434/5656")
@@ -717,23 +696,12 @@ fn a_selection_is_the_primary_selection_and_the_middle_button_pastes_it() {
         text.lines().any(|line| line == "select-me-please")
     });
     let row = opened.row_of("select-me-please");
-    let (x, y) = opened.cell(row, 0);
-    pointer(&opened.app, x, y, Pointer::Move);
-    pointer(&opened.app, x, y, Pointer::Down);
-    let (x, y) = opened.cell(row, 5);
-    pointer(&opened.app, x, y, Pointer::Drag);
-    pointer(&opened.app, x, y, Pointer::Up);
-    let started = Instant::now();
-    while SET.lock().unwrap().last().map(String::as_str) != Some("select") {
-        assert!(
-            started.elapsed() < Duration::from_secs(10),
-            "not the primary selection: {:?}",
-            SET.lock().unwrap()
-        );
-        opened.app.resolve();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    opened.select(row, 0, 5);
+    opened.until("the primary selection", || {
+        SET.lock().unwrap().last().map(String::as_str) == Some("select")
+    });
 
+    let (x, y) = opened.cell(row, 5);
     press_with(
         &opened.app,
         x,
@@ -752,12 +720,7 @@ fn block_characters_fill_their_cells_with_no_seam_between_them() {
     opened.run(r"clear; printf '\342\226\210\342\226\210\342\226\210\n\342\226\210\342\226\210\342\226\210\n\342\226\204\342\226\204\342\226\204\n'; printf ' \342\226\220\342\226\233\342\226\210\342\226\210\342\226\210\342\226\234\342\226\214\n\342\226\235\342\226\234\342\226\210\342\226\210\342\226\210\342\226\210\342\226\210\342\226\233\342\226\230\n  \342\226\230\342\226\230 \342\226\235\342\226\235\n'");
     opened.wait("the blocks", |text| text.contains("▘▘ ▝▝"));
     let row = opened.row_of("███");
-    let picture =
-        horizon_ui::testing::paint_with::<anyrender_vello::VelloImageRenderer>(&opened.app);
-    // (For a person to look at: the page as raw RGBA.)
-    if let Some(path) = std::env::var_os("HORIZON_TEST_DUMP") {
-        std::fs::write(path, &picture.pixels).unwrap();
-    }
+    let picture = painted(&opened);
     let look = Theme::built_in().terminal();
     let at = |x: usize, y: usize| picture.at(x, y);
     // The box of the six full blocks: from the first cell's left edge to
@@ -797,20 +760,10 @@ fn blocks_have_no_seam_in_a_view_that_is_not_on_whole_pixels() {
     // is part of a device pixel in, as a pane's beside a split is.
     let scale = 1.5;
     let opened = open_at("padding: 21px 0 0 31px;");
-    {
-        use horizon_ui::blitz_traits::shell::{ColorScheme, Viewport};
-        let document = opened.app.document();
-        (document.borrow_mut()).set_viewport(Viewport::new(900, 540, scale, ColorScheme::Light));
-    }
-    opened.app.resolve();
+    opened.at_scale(900, 540, scale);
     opened.run(r"clear; printf '\342\226\210\342\226\210\342\226\210\342\226\210\n\342\226\210\342\226\210\342\226\210\342\226\210\n\342\226\210\342\226\210\342\226\210\342\226\210\n'; printf ' \342\226\220\342\226\233\342\226\210\342\226\210\342\226\210\342\226\234\342\226\214\n\342\226\235\342\226\234\342\226\210\342\226\210\342\226\210\342\226\210\342\226\210\342\226\233\342\226\230\n  \342\226\230\342\226\230 \342\226\235\342\226\235\n'");
     opened.wait("the blocks", |text| text.contains("▘▘ ▝▝"));
-    opened.app.resolve();
-    let picture =
-        horizon_ui::testing::paint_with::<anyrender_vello::VelloImageRenderer>(&opened.app);
-    if let Some(path) = std::env::var_os("HORIZON_TEST_DUMP") {
-        std::fs::write(path, &picture.pixels).unwrap();
-    }
+    let picture = painted(&opened);
     let look = Theme::built_in().terminal();
     let at = |x: usize, y: usize| picture.at(x, y);
     // The blocks' box: where the page is the foreground, in the rows the
@@ -842,21 +795,30 @@ fn blocks_have_no_seam_in_a_view_that_is_not_on_whole_pixels() {
     );
 }
 
-/// The page as it is painted: each pixel's color, a row of pixels after
-/// another, 900 across.
-fn painted(opened: &Opened) -> Vec<[u8; 3]> {
-    horizon_ui::testing::paint_with::<anyrender_vello::VelloImageRenderer>(&opened.app).colors()
+/// The page painted on the GPU, as the window paints it; with
+/// `HORIZON_TEST_DUMP` set, written to that file too, for a person to look
+/// at.
+fn painted(opened: &Opened) -> Picture {
+    let picture =
+        horizon_ui::testing::paint_with::<anyrender_vello::VelloImageRenderer>(&opened.app);
+    if let Some(path) = std::env::var_os("HORIZON_TEST_DUMP") {
+        picture.write_ppm(path);
+    }
+    picture
+}
+
+/// How many pixels of `color` the row of pixels `y` has.
+fn of_color_across(picture: &Picture, y: usize, color: [u8; 3]) -> usize {
+    (0..picture.width as usize)
+        .filter(|x| picture.at(*x, y) == color)
+        .count()
 }
 
 /// The most pixels of `color` any one row of pixels has, among those of
 /// the screen's row `row`.
-fn longest_line_of(pixels: &[[u8; 3]], row: usize, color: [u8; 3]) -> usize {
+fn longest_line_of(picture: &Picture, row: usize, color: [u8; 3]) -> usize {
     (row * 18..(row + 1) * 18)
-        .map(|y| {
-            (pixels[y * 900..(y + 1) * 900].iter())
-                .filter(|pixel| **pixel == color)
-                .count()
-        })
+        .map(|y| of_color_across(picture, y, color))
         .max()
         .unwrap_or(0)
 }
@@ -877,29 +839,23 @@ fn text_is_underlined_and_struck_through_in_the_colors_it_was_written_with() {
         r"printf '\033[4:3;58;2;255;0;0mcurled\033[0m \033[4:4mdotted\033[0m \033[4:5mdashed\033[0m \033[3mitalic\033[0m\n'",
     );
     opened.wait("the rows", |text| text.contains("dashed italic"));
-    let pixels = painted(&opened);
-    if let Some(path) = std::env::var_os("HORIZON_TEST_DUMP") {
-        std::fs::write(path, pixels.as_flattened()).unwrap();
-    }
+    let picture = painted(&opened);
     let (first, second) = (opened.cell(0, 0).0, opened.cell(0, 1).0);
     // (A line's two ends are on whole pixels: a pixel short at each.)
     let six_cells = ((second - first) * 6.) as usize - 2;
 
-    let under = longest_line_of(&pixels, opened.row_of("unders"), [255, 0, 0]);
+    let under = longest_line_of(&picture, opened.row_of("unders"), [255, 0, 0]);
     assert!(under >= six_cells, "{under} pixels of a red line");
-    let through = longest_line_of(&pixels, opened.row_of("struck"), [0, 0, 255]);
+    let through = longest_line_of(&picture, opened.row_of("struck"), [0, 0, 255]);
     assert!(through >= six_cells, "{through} pixels of a blue line");
     // Two lines: two rows of pixels that are the color all the way across.
     let row = opened.row_of("double");
     let lines = (row * 18..(row + 1) * 18)
-        .filter(|y| {
-            let across = &pixels[y * 900..(y + 1) * 900];
-            across.iter().filter(|pixel| **pixel == [0, 160, 0]).count() >= six_cells
-        })
+        .filter(|y| of_color_across(&picture, *y, [0, 160, 0]) >= six_cells)
         .count();
     assert_eq!(lines, 2, "rows of pixels that are a line");
     // And none where nothing was asked for.
-    let plain = longest_line_of(&pixels, opened.row_of("double") + 1, [0, 160, 0]);
+    let plain = longest_line_of(&picture, opened.row_of("double") + 1, [0, 160, 0]);
     assert_eq!(plain, 0);
 }
 
@@ -910,9 +866,9 @@ fn italics_are_not_drawn_as_upright_text() {
     opened.wait("the rows", |text| {
         text.lines().filter(|line| *line == "llllllll").count() == 2
     });
-    let pixels = painted(&opened);
+    let colors = painted(&opened).colors();
     let row = opened.row_of("llllllll");
-    let band = |row: usize| &pixels[row * 18 * 900..(row + 1) * 18 * 900];
+    let band = |row: usize| &colors[row * 18 * 900..(row + 1) * 18 * 900];
     assert!(band(row) != band(row + 1), "the two rows are the same");
 }
 
@@ -928,14 +884,14 @@ fn text_leaned_over_for_italics_leans_to_the_right() {
             .count()
             == 2
     });
-    let pixels = painted(&opened);
-    let ground = pixels[899];
+    let picture = painted(&opened);
+    let ground = picture.at(899, 0);
     // How far right the ink of a row's top half is of its bottom half's.
     let lean = |row: usize| {
         let middle = |rows: std::ops::Range<usize>| {
             let (sum, count) = rows
                 .flat_map(|y| (0..900).map(move |x| (x, y)))
-                .filter(|(x, y)| pixels[y * 900 + x] != ground)
+                .filter(|(x, y)| picture.at(*x, *y) != ground)
                 .fold((0., 0.), |(sum, count), (x, _)| {
                     (sum + x as f64, count + 1.)
                 });
@@ -959,22 +915,11 @@ fn the_colors_a_program_sets_are_the_ones_it_is_drawn_in() {
         r"clear; printf '\033]11;rgb:10/20/30\007\033]4;1;rgb:aa/bb/cc\007\033[41m      \033[0m\n'; echo set",
     );
     opened.wait("the line", |text| text.lines().any(|line| line == "set"));
-    let started = Instant::now();
-    loop {
-        let pixels = painted(&opened);
-        let of = |color: [u8; 3]| pixels.iter().filter(|pixel| **pixel == color).count();
-        if of([0x10, 0x20, 0x30]) > pixels.len() / 2 && of([0xaa, 0xbb, 0xcc]) > 6 * 5 * 18 {
-            break;
-        }
-        assert!(
-            started.elapsed() < Duration::from_secs(10),
-            "{} pixels of the background set and {} of the red set",
-            of([0x10, 0x20, 0x30]),
-            of([0xaa, 0xbb, 0xcc]),
-        );
-        opened.app.resolve();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    opened.until("the colors set, painted", || {
+        let colors = painted(&opened).colors();
+        let of = |color: [u8; 3]| colors.iter().filter(|pixel| **pixel == color).count();
+        of([0x10, 0x20, 0x30]) > colors.len() / 2 && of([0xaa, 0xbb, 0xcc]) > 6 * 5 * 18
+    });
 }
 
 #[test]
@@ -987,20 +932,9 @@ fn a_drag_goes_on_outside_the_view_and_ends_where_the_button_comes_up() {
     });
     let row = opened.row_of("select-me-please");
     let (columns, rows) = opened.terminal.size();
-    let width = 450. / (columns as f32 + 0.5);
-    let cell = |column: usize| ((column as f32 + 0.5) * width, (row as f32 + 0.5) * 18.);
-    // The selection, once it is `wanted` (or whatever it is by then).
-    let selection = |wanted: Option<((usize, usize), (usize, usize))>| {
-        let started = Instant::now();
-        loop {
-            opened.app.resolve();
-            let selection = opened.terminal.frame().and_then(|frame| frame.selection);
-            let ends = selection.map(|s| ((s.start.row, s.start.col), (s.end.row, s.end.col)));
-            if ends == wanted || started.elapsed() > Duration::from_secs(5) {
-                return ends;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+    let cell = |column: usize| opened.cell(row, column);
+    let selection = |wanted| {
+        opened.until("the selection", || opened.selection() == wanted);
     };
 
     let (x, y) = cell(2);
@@ -1008,14 +942,13 @@ fn a_drag_goes_on_outside_the_view_and_ends_where_the_button_comes_up() {
     pointer(&opened.app, x, y, Pointer::Down);
     let (x, y) = cell(5);
     pointer(&opened.app, x, y, Pointer::Drag);
-    let inside = Some(((row, 2), (row, 5)));
-    assert_eq!(selection(inside), inside);
+    selection(Some(((row, 2), (row, 5))));
 
     // Out of the box, to the right of it and below it: the selection
     // goes to the screen's last cell, the nearest to the pointer.
     pointer(&opened.app, 700., 400., Pointer::Drag);
     let outside = Some(((row, 2), (rows - 1, columns - 1)));
-    assert_eq!(selection(outside), outside);
+    selection(outside);
 
     // The button comes up out there: a move back in, with no button
     // held, selects nothing more.
@@ -1023,10 +956,10 @@ fn a_drag_goes_on_outside_the_view_and_ends_where_the_button_comes_up() {
     let (x, y) = cell(9);
     pointer(&opened.app, x, y, Pointer::Move);
     for _ in 0..20 {
-        opened.app.resolve();
+        opened.settle();
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(selection(outside), outside);
+    assert_eq!(opened.selection(), outside);
 
     // A drag back from where it began takes in both its ends.
     let (x, y) = cell(8);
@@ -1034,8 +967,7 @@ fn a_drag_goes_on_outside_the_view_and_ends_where_the_button_comes_up() {
     let (x, y) = cell(4);
     pointer(&opened.app, x, y, Pointer::Drag);
     pointer(&opened.app, x, y, Pointer::Up);
-    let backwards = Some(((row, 4), (row, 8)));
-    assert_eq!(selection(backwards), backwards);
+    selection(Some(((row, 4), (row, 8))));
 }
 
 #[test]
@@ -1052,23 +984,7 @@ fn a_notch_of_the_wheel_is_one_report_to_a_program_that_asked_for_the_mouse() {
         (opened.terminal.frame()).is_some_and(|frame| frame.mouse_reporting)
     });
 
-    move_to(&opened.app, 300., 200.);
-    opened.app.dispatch(UiEvent::Wheel(BlitzWheelEvent {
-        delta: BlitzWheelDelta::Lines(0., 1.),
-        phase: Default::default(),
-        source: Default::default(),
-        coords: PointerCoords {
-            page_x: 300.,
-            page_y: 200.,
-            screen_x: 300.,
-            screen_y: 200.,
-            client_x: 300.,
-            client_y: 200.,
-        },
-        buttons: Default::default(),
-        mods: Default::default(),
-        element: Default::default(),
-    }));
+    opened.wheel_by(BlitzWheelDelta::Lines(0., 1.));
     opened.wait("the report", |text| text.contains("[<64;"));
     // (Time for more of them to come, were there more.)
     std::thread::sleep(Duration::from_millis(200));
@@ -1096,12 +1012,7 @@ fn the_wheel_in_the_history_has_the_page_drawn_again() {
     });
     // Back into the history.
     opened.wheel(10. * 18.);
-    let started = Instant::now();
-    while opened.terminal.scrolled_into().is_none() {
-        assert!(started.elapsed() < Duration::from_secs(10), "not scrolled");
-        opened.app.resolve();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    opened.until("the history", || opened.terminal.scrolled_into().is_some());
 
     // The shell is quiet: nothing arrives to wake the page. A turn of the
     // wheel moves the view through the history, and the page is asked to
@@ -1115,7 +1026,7 @@ fn the_wheel_in_the_history_has_the_page_drawn_again() {
         woken.0.load(Ordering::SeqCst) > before,
         "the page was not asked to draw the view where the wheel put it"
     );
-    opened.app.resolve();
+    opened.settle();
     assert_eq!(opened.terminal.scrolled_into(), Some(0.5));
 }
 
@@ -1203,7 +1114,7 @@ fn an_update_held_and_never_let_go_is_shown_when_the_daemon_lets_it_go() {
 /// The page painted on the GPU with Vello, the way the window paints it:
 /// a terminal keeps its rows as pixels on that renderer's device.
 fn paint_on_gpu(opened: &Opened, renderer: &mut anyrender_vello::VelloImageRenderer) -> Vec<u8> {
-    opened.app.resolve();
+    opened.settle();
     horizon_ui::testing::paint_on(&opened.app, renderer).pixels
 }
 
@@ -1222,13 +1133,7 @@ fn kept_rows_paint_what_painting_anew_paints(
 
     let opened = open();
     let size = ((900. * scale).round() as u32, (540. * scale).round() as u32);
-    (opened.app.document().borrow_mut()).set_viewport(Viewport::new(
-        size.0,
-        size.1,
-        scale,
-        ColorScheme::Light,
-    ));
-    opened.app.resolve();
+    opened.at_scale(size.0, size.1, scale);
     setup(&opened);
     let mut kept = anyrender_vello::VelloImageRenderer::new(size.0, size.1);
     paint_on_gpu(&opened, &mut kept);
@@ -1390,16 +1295,8 @@ fn rows_kept_after_a_selection_paint_the_screen_painted_anew() {
                 });
             },
             |opened| {
-                let row = opened.row_of("select-me-please");
-                let (x, y) = opened.cell(row, 0);
-                pointer(&opened.app, x, y, Pointer::Move);
-                pointer(&opened.app, x, y, Pointer::Down);
-                let (x, y) = opened.cell(row, 5);
-                pointer(&opened.app, x, y, Pointer::Drag);
-                pointer(&opened.app, x, y, Pointer::Up);
-                opened.until("the selection", || {
-                    (opened.terminal.frame()).is_some_and(|frame| frame.selection.is_some())
-                });
+                opened.select(opened.row_of("select-me-please"), 0, 5);
+                opened.until("the selection", || opened.selection().is_some());
             },
         );
     }

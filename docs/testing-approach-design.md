@@ -1044,6 +1044,28 @@ run after measured only the 251, one at a time, after one with three at
 once had been under way when the machine stopped answering (2026-12-03;
 the cause was not found). Such a run is costed before it starts.
 
+## 13. The terminal view's tests: `tests/terminal.rs` (2026-12-04)
+
+Read as §12 read the workspace's. No test held what another did, and
+none was deleted or had an assertion loosened, so there was nothing for
+cargo-mutants to check (§3 checks what a deleted test detected). What
+was copied is written once:
+
+- the waits: the file's own `wait` (ten seconds, the page laid out
+  alone) and ten loops of its own are `until` (§2.3), the page settled
+  as every view's tests settle it; the flood's two waits keep their own,
+  as one leaves the page untouched on purpose while the flood is read
+  and both wait a minute and say how much was sent;
+- a drag along a row (four times), the selection's ends, what a copy
+  takes (twice), the display's scale (three times), the wheel's event
+  (twice) are each a helper; a cell's place is read from the view's
+  box, which a test of a narrower view had written out again with its
+  width;
+- a painted picture is read through `Picture` rather than with the
+  width written into the indexing, and written for a person, with
+  `HORIZON_TEST_DUMP`, by one helper as a PPM (it was raw RGBA in two
+  places and RGB in a third).
+
 ## 5. Open
 
 cargo-mutants is run by hand, not in the gate (owner decision
