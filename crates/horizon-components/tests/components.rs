@@ -965,3 +965,29 @@ fn tagged(app: &App, tag: &str) -> Vec<NodeId> {
     }
     found
 }
+
+/// After a list in a Markdown list's item, the next item is as far from
+/// it as any item is from the one before.
+#[test]
+fn the_item_after_a_nested_markdown_list_is_as_far_as_any_other() {
+    use horizon_components::markdown::{Headings, render};
+
+    let app = open(|| {
+        render(
+            "- one\n- two\n  - nested\n- three\n",
+            Headings::Scaled,
+            None,
+        )
+    });
+    let items = tagged(&app, "li");
+    // one, two, nested, three: the gap from one's bottom to two's top, and
+    // from nested's bottom to three's top.
+    let bottom = |id| {
+        let (_, y, _, height) = bounds(&app, id);
+        y + height
+    };
+    let top = |id| bounds(&app, id).1;
+    let between = top(items[1]) - bottom(items[0]);
+    let after_nested = top(items[3]) - bottom(items[2]);
+    assert_eq!(after_nested, between);
+}

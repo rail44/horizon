@@ -21,6 +21,9 @@ mod styles {
             p, ul, ol, pre, blockquote, table { margin: 0 0 var(--u8) 0; }
             ul, ol { padding-left: calc(var(--u4) * 5); }
             li { margin-bottom: var(--u4); }
+            /* A list in an item ends where its last item does: the next
+               item is as far from it as from any other. */
+            li > ul, li > ol { margin-bottom: 0; }
             pre { padding: var(--u16); border: var(--line) solid var(--border);
                   border-radius: var(--radius-large); line-height: 1.5;
                   background: var(--band); overflow-x: scroll; }
