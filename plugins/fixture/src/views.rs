@@ -121,16 +121,22 @@ fn pair() -> El {
         }))
 }
 
-/// Lines in a box that follows its end (`follow_tail`), and below it how
-/// far the box is scrolled of how far it can be: `j` adds lines.
+/// Lines in a box kept at its end, and below it how far the box is
+/// scrolled of how far it can be: `j` adds lines.
 fn tail() -> El {
     let (lines, set_lines) = signal(60usize);
     let scroller = el("div").class(styles::SCROLLER).children(
         horizon_ui::Accessor::from(move || (0..lines.get()).collect::<Vec<_>>())
             .map_keyed(|line| el("div").text(format!("line {}", line.get_untracked()))),
     );
-    horizon_ui::windowed::follow_tail(scroller);
     let scrolled = scroller.scrolled();
+    horizon_ui::effect(move |_: Option<()>| {
+        if let Some((at, end)) = scrolled.get()
+            && at < end
+        {
+            scroller.scroll_to(0., end);
+        }
+    });
     el("div")
         .class(styles::TAIL_BOX)
         .attr("tabindex", "0")

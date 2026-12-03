@@ -53,10 +53,7 @@ mod sheet;
 pub mod testing;
 mod title;
 mod value;
-#[cfg(not(target_family = "wasm"))]
-pub mod windowed;
 #[cfg(target_family = "wasm")]
-#[path = "windowed_guest.rs"]
 pub mod windowed;
 
 #[cfg(not(target_family = "wasm"))]
