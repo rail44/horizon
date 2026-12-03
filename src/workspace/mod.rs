@@ -412,7 +412,7 @@ struct Over {
     /// The sheet made around it.
     sheet: El,
     /// Told once the view is there no longer.
-    closed: crate::plugin_host::ModalClosed,
+    there: std::sync::Arc<crate::plugin_host::ModalThere>,
 }
 
 /// A pane on the page, made once for each pane of the model (and again
@@ -496,6 +496,8 @@ struct Kept {
     /// What plugins are told the workspace -- its sessions, the focus and
     /// the cursor -- is.
     workspace_feed: Arc<crate::plugin_host::WorkspaceFeed>,
+    /// What plugins are told the configuration's theme's seed is.
+    theme_feed: Arc<crate::plugin_host::ThemeFeed>,
     /// Where the status bar is shown, and what shows it (`hints`).
     status_place: Cell<Option<El>>,
     status_bar: RefCell<Option<hints::Shown>>,
@@ -1247,6 +1249,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
             extensions_read: Cell::new(false),
             watched: RefCell::default(),
             workspace_feed: Arc::default(),
+            theme_feed: Arc::default(),
             status_place: Cell::new(None),
             status_bar: RefCell::new(None),
             over: RefCell::default(),
@@ -1299,6 +1302,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
     });
     each_layout(move |_| shell.take_in_sessions());
     shell.feed_workspace();
+    shell.feed_theme();
     shell.follow_status_bar();
     // The model is kept as it changes, though not at every step of a
     // boundary being dragged.

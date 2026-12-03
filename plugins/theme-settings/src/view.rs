@@ -77,7 +77,7 @@ fn carried(seed: &Seed) -> host::Seed {
 
 /// The seed the shell's theme has now.
 fn current() -> Seed {
-    let carried = host::current();
+    let (carried, _) = host::theme();
     let mut hues = [0; 6];
     for (hue, carried) in hues.iter_mut().zip(&carried.hues) {
         *hue = *carried;

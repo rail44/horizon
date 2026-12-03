@@ -42,9 +42,19 @@ impl<T: Clone + PartialEq + Lower + Lift + Send + Sync + 'static> Feed<T> {
     /// stream starts on the value given with it, so its first item is the
     /// first change.
     pub fn given<S: AsContextMut>(&self, store: S) -> wasmtime::Result<(T, StreamReader<T>)> {
+        self.given_holding(store, ())
+    }
+
+    /// The same, the stream holding `held` -- what keeps the state told,
+    /// a watch -- for as long as it is held itself.
+    pub fn given_holding<S: AsContextMut>(
+        &self,
+        store: S,
+        held: impl Send + 'static,
+    ) -> wasmtime::Result<(T, StreamReader<T>)> {
         let mut changes = self.0.subscribe();
         let now = changes.borrow_and_update().clone();
-        let stream = StreamReader::new(store, Latest::new(changes))?;
+        let stream = StreamReader::new(store, Latest::new(changes, Box::new(held)))?;
         Ok((now, stream))
     }
 }
@@ -58,6 +68,7 @@ type Waiting<T> = Pin<Box<dyn Future<Output = Option<watch::Receiver<T>>> + Send
 /// that changes again before it is read is given as it is by then.
 struct Latest<T> {
     next: Next<T>,
+    _held: Box<dyn Send>,
 }
 
 enum Next<T> {
@@ -74,9 +85,10 @@ fn wait<T: Send + Sync + 'static>(mut changes: watch::Receiver<T>) -> Waiting<T>
 }
 
 impl<T: Send + Sync + 'static> Latest<T> {
-    fn new(changes: watch::Receiver<T>) -> Self {
+    fn new(changes: watch::Receiver<T>, held: Box<dyn Send>) -> Self {
         Self {
             next: Next::Waiting(wait(changes)),
+            _held: held,
         }
     }
 }

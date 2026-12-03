@@ -25,6 +25,7 @@ use horizon_components::{
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::guest::bindings::horizon::ui::session_control as control;
 use horizon_ui::guest::bindings::horizon::ui::sessions::{Attention, Session};
+use horizon_ui::guest::bindings::horizon::ui::workspace;
 use horizon_ui::guest::{self, Close, CursorTarget, modal};
 use horizon_ui::keys::Key;
 use horizon_ui::{Accessor, Setter, effect, memo, on_cleanup, signal, untrack};
@@ -422,7 +423,7 @@ fn row(state: State, this: Accessor<Row>, run: Run, within: El) -> El {
 /// The session the workspace's cursor is on in `at`, or else the one the
 /// focus is on: what the list's cursor follows. None where the cursor is
 /// on no session, or the focus is on none.
-fn followed(at: &guest::Workspace) -> Option<String> {
+fn followed(at: &workspace::State) -> Option<String> {
     match &at.cursor {
         Some(CursorTarget::Session(id)) => Some(id.clone()),
         Some(CursorTarget::Pane | CursorTarget::Strip) => None,
@@ -431,7 +432,7 @@ fn followed(at: &guest::Workspace) -> Option<String> {
 }
 
 fn list(shown: Shown) -> El {
-    let workspace = guest::workspace();
+    let workspace = guest::state(workspace::workspace());
     let sessions = memo(move |_| workspace.with(|at| at.sessions.clone()));
     let (query, set_query) = signal(String::new());
     let (searching, set_searching) = signal(false);
@@ -454,7 +455,7 @@ fn list(shown: Shown) -> El {
     // session there is -- where the chosen one has gone, on what took its
     // place. Rows that change while the list does not have the keys are
     // the workspace's to choose among, where it is on one of them: where
-    // it is is of the same moment as the rows (`guest::Workspace`).
+    // it is is of the same moment as the rows (`workspace::State`).
     //
     // Where the workspace is, and whether the list has the keys, are read
     // when the rows change, not followed: where only the workspace moves,

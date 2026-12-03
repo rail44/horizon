@@ -241,21 +241,8 @@ impl Shell {
         let shell = *self;
         let save = self.kept().save_theme.clone();
         ThemeAsks {
-            now: Rc::new(move || {
-                let config = shell.kept().config.borrow().clone();
-                let scheme = shell.theme.with_untracked(|theme| *theme.scheme());
-                // The seed a theme that came from no seed would have had:
-                // what the keys the configuration leaves out are read as.
-                let fallback = ResolvedFallback {
-                    surface_base: scheme.background,
-                    // Red, green, yellow, blue, magenta, cyan.
-                    hues: std::array::from_fn(|slot| scheme.ansi[slot + 1]),
-                    accent: scheme.accent,
-                };
-                let written = horizon_theme_css::written(&config.theme);
-                let seed = Seed::from_written(&written, fallback);
-                (seed, horizon_config::resolved_path())
-            }),
+            feed: self.kept().theme_feed.clone(),
+            path: horizon_config::resolved_path(),
             // The seed's theme, at the font size in use.
             apply: Rc::new(move |seed| {
                 let kept = shell.kept();
@@ -272,6 +259,26 @@ impl Shell {
                 None => crate::theme_save::save(seed).map_err(|error| error.to_string()),
             }),
         }
+    }
+
+    /// Keeps what plugins are told the configuration's theme's seed is up
+    /// with the theme.
+    pub(super) fn feed_theme(&self) {
+        let shell = *self;
+        effect(move |_| {
+            let scheme = shell.theme.with(|theme| *theme.scheme());
+            let config = shell.kept().config.borrow().clone();
+            // The seed a theme that came from no seed would have had: what
+            // the keys the configuration leaves out are read as.
+            let fallback = ResolvedFallback {
+                surface_base: scheme.background,
+                // Red, green, yellow, blue, magenta, cyan.
+                hues: std::array::from_fn(|slot| scheme.ansi[slot + 1]),
+                accent: scheme.accent,
+            };
+            let written = horizon_theme_css::written(&config.theme);
+            (shell.kept().theme_feed).set_seed(&Seed::from_written(&written, fallback));
+        });
     }
 
     /// `extension`'s view `view` made on `state` in its instance, in an

@@ -59,7 +59,7 @@ impl Over {
     fn gone(self) {
         self.view.detach();
         self.sheet.remove();
-        let _ = self.closed.send(true);
+        self.there.set(false);
     }
 }
 
@@ -69,7 +69,7 @@ impl Shell {
     pub(super) fn modal_asks(&self, by: Option<Arc<Extension>>) -> ModalAsks {
         let shell = *self;
         ModalAsks {
-            open: Rc::new(move |node, closed| {
+            open: Rc::new(move |node, there| {
                 let kept = shell.kept();
                 let asked = kept.over_asked.get() + 1;
                 kept.over_asked.set(asked);
@@ -81,7 +81,7 @@ impl Shell {
                     _held: held,
                     view,
                     sheet,
-                    closed,
+                    there,
                 }));
                 if let Some(before) = before {
                     before.gone();

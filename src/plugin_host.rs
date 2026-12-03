@@ -59,10 +59,11 @@ wasmtime::component::bindgen!({
     path: "crates/horizon-ui/wit",
     world: "view",
     imports: {
-        "horizon:ui/files.[method]watch.changed": async | store | trappable,
+        "horizon:ui/files.changes": store | trappable,
+        "horizon:ui/theme.theme": store | trappable,
         "horizon:ui/theme.save": async | store | trappable,
         "horizon:ui/workspace.workspace": store | trappable,
-        "horizon:ui/modal.[method]modal.closed": async | store | trappable,
+        "horizon:ui/modal.[method]modal.shown": store | trappable,
         "horizon:ui/agent-program.[method]process.receive": async | store | trappable,
         default: trappable,
     },
@@ -74,7 +75,6 @@ wasmtime::component::bindgen!({
     with: {
         "horizon:ui/files.file": File,
         "horizon:ui/files.working-directory": WorkingDirectory,
-        "horizon:ui/files.watch": Watching,
         "horizon:ui/modal.modal": ModalShown,
         "horizon:ui/jobs.job": JobHeld,
         "horizon:ui/agent-program.process": crate::agent_program::AgentProcess,
@@ -111,10 +111,6 @@ pub struct File(pub PathBuf);
 
 /// Where a pane was asked for, as a plugin holds it.
 pub struct WorkingDirectory(pub PathBuf);
-
-/// A file a plugin watches, for as long as the plugin holds this; nothing
-/// where the file cannot be watched.
-pub struct Watching(Option<Arc<crate::watch::Kept>>);
 
 /// What the host does with the calls a plugin makes into interfaces other
 /// extensions provide.
@@ -167,19 +163,21 @@ pub struct JobHeld {
 
 pub struct ModalShown {
     node: NodeId,
-    /// Whether the view has been taken away.
-    closed: tokio::sync::watch::Receiver<bool>,
+    /// Whether the view is there, as whoever put it there says: gone with
+    /// them, it is not.
+    there: std::sync::Weak<ModalThere>,
 }
 
-/// Says that a view is no longer over the workspace.
-pub type ModalClosed = tokio::sync::watch::Sender<bool>;
+/// Whether a view is over the workspace: whoever put it there says so
+/// (`false`) once it is not, and holds this for as long as it is.
+pub type ModalThere = crate::host_state::Feed<bool>;
 
 /// What the host does to put a plugin's view over the workspace.
 #[derive(Clone)]
 pub struct ModalAsks {
-    /// Puts a view there; what it is given is told (`true`) once the view
-    /// is there no longer.
-    pub open: Rc<dyn Fn(NodeId, ModalClosed)>,
+    /// Puts a view there; what it is given is told (`false`) once the
+    /// view is there no longer.
+    pub open: Rc<dyn Fn(NodeId, Arc<ModalThere>)>,
     /// Takes a view away, if it is the one there.
     pub close: Rc<dyn Fn(NodeId)>,
 }
@@ -257,12 +255,36 @@ pub struct Asks {
 /// What the host does with the shell's theme for a plugin.
 #[derive(Clone)]
 pub struct ThemeAsks {
-    /// The seed of the theme as it is, and the file one is saved to.
-    pub now: Rc<dyn Fn() -> (Seed, Option<PathBuf>)>,
+    /// The seed of the configuration's theme, as plugins are given it.
+    pub feed: Arc<ThemeFeed>,
+    /// The file a seed is saved to.
+    pub path: Option<PathBuf>,
     /// Draws everything in the theme a seed makes.
     pub apply: Rc<dyn Fn(&Seed)>,
     /// Writes a seed to the configuration, and says where.
     pub save: SaveSeed,
+}
+
+/// The seed of the configuration's theme as plugins are given it, a
+/// state: the shell says what it is whenever the theme changes.
+pub type ThemeFeed = crate::host_state::Feed<self::horizon::ui::theme::Seed>;
+
+impl Default for ThemeFeed {
+    fn default() -> Self {
+        Self::new(self::horizon::ui::theme::Seed {
+            surface_base: 0,
+            hues: Vec::new(),
+            accent: self::horizon::ui::theme::Accent::Hue(0),
+            text_contrast: 0.,
+        })
+    }
+}
+
+impl ThemeFeed {
+    /// Says what the seed is.
+    pub fn set_seed(&self, seed: &Seed) {
+        self.set(carried(seed));
+    }
 }
 
 /// Writes a seed to the configuration, and says where.
@@ -281,7 +303,7 @@ enum Asked {
     /// The answer goes back to the plugin's task that waits for it.
     SaveTheme(Seed, tokio::sync::oneshot::Sender<Result<String, String>>),
     Session(SessionAsk),
-    OpenModal(NodeId, ModalClosed),
+    OpenModal(NodeId, Arc<ModalThere>),
     CloseModal(NodeId),
     SetCursor(NodeId, Option<String>),
     /// One of its jobs began, or ended.
@@ -305,7 +327,7 @@ pub struct Uses(Vec<String>);
 
 /// The interfaces held to `uses`, and what is in each.
 const USED: &[(&str, &[&str])] = &[
-    ("theme", &["current", "path", "apply", "save"]),
+    ("theme", &["theme", "path", "apply", "save"]),
     (
         "session-control",
         &[
@@ -394,9 +416,9 @@ pub struct State {
     left: Arc<Mutex<Left>>,
     /// The nodes the plugin made: the only ones it may name.
     owned: HashSet<NodeId>,
-    /// The theme's seed and the file one is saved to, as they were when
-    /// the plugin was started, if whoever shows it gives it the theme.
-    theme: Option<(Seed, Option<PathBuf>)>,
+    /// The theme's seed and the file one is saved to, if whoever shows it
+    /// gives it the theme.
+    theme: Option<(Arc<ThemeFeed>, Option<PathBuf>)>,
     /// Whether whoever shows it does to the workspace's sessions what
     /// the plugin asks.
     sessions: bool,
@@ -786,13 +808,6 @@ fn seed_of(carried: self::horizon::ui::theme::Seed) -> wasmtime::Result<Seed> {
 }
 
 impl self::horizon::ui::theme::Host for State {
-    fn current(&mut self) -> wasmtime::Result<self::horizon::ui::theme::Seed> {
-        self.may("theme", "current")?;
-        let (seed, _) = (self.theme.as_ref())
-            .ok_or_else(|| wasmtime::Error::msg("the theme is not given to this plugin"))?;
-        Ok(carried(seed))
-    }
-
     fn path(&mut self) -> wasmtime::Result<Option<String>> {
         self.may("theme", "path")?;
         let path = (self.theme.as_ref()).and_then(|(_, path)| path.as_ref());
@@ -808,6 +823,20 @@ impl self::horizon::ui::theme::Host for State {
 }
 
 impl<T: Send> self::horizon::ui::theme::HostWithStore<T> for HasSelf<State> {
+    fn theme(
+        mut host: wasmtime::component::Access<'_, T, Self>,
+    ) -> wasmtime::Result<(
+        self::horizon::ui::theme::Seed,
+        StreamReader<self::horizon::ui::theme::Seed>,
+    )> {
+        let state = host.get();
+        state.may("theme", "theme")?;
+        let (feed, _) = (state.theme.as_ref())
+            .ok_or_else(|| wasmtime::Error::msg("the theme is not given to this plugin"))?;
+        let feed = feed.clone();
+        feed.given(&mut host)
+    }
+
     async fn save(
         accessor: &Accessor<T, Self>,
         seed: self::horizon::ui::theme::Seed,
@@ -1025,9 +1054,13 @@ impl self::horizon::ui::modal::HostModal for State {
             ));
         }
         let node = self.own(node)?;
-        let (told, closed) = tokio::sync::watch::channel(false);
-        (self.left.lock().unwrap().asked).push(Asked::OpenModal(node, told));
-        Ok(self.table.push(ModalShown { node, closed })?)
+        let there = Arc::new(ModalThere::new(true));
+        let shown = ModalShown {
+            node,
+            there: Arc::downgrade(&there),
+        };
+        (self.left.lock().unwrap().asked).push(Asked::OpenModal(node, there));
+        Ok(self.table.push(shown)?)
     }
 
     fn drop(&mut self, modal: Resource<ModalShown>) -> wasmtime::Result<()> {
@@ -1038,47 +1071,42 @@ impl self::horizon::ui::modal::HostModal for State {
 }
 
 impl<T: Send> self::horizon::ui::modal::HostModalWithStore<T> for HasSelf<State> {
-    async fn closed(
-        accessor: &Accessor<T, Self>,
+    fn shown(
+        mut host: wasmtime::component::Access<'_, T, Self>,
         modal: Resource<ModalShown>,
-    ) -> wasmtime::Result<()> {
-        let mut closed = accessor.with(|mut access| -> wasmtime::Result<_> {
-            Ok(access.get().table.get(&modal)?.closed.clone())
-        })?;
-        // (Whoever would say so having gone, it is not there either.)
-        let _ = closed.wait_for(|closed| *closed).await;
-        Ok(())
+    ) -> wasmtime::Result<(bool, StreamReader<bool>)> {
+        let there = host.get().table.get(&modal)?.there.upgrade();
+        // (Whoever would say so having gone, it is not there, and its
+        // stream ends.)
+        let there = there.unwrap_or_else(|| Arc::new(ModalThere::new(false)));
+        there.given(&mut host)
     }
 }
 
 impl self::horizon::ui::files::Host for State {}
 
-impl self::horizon::ui::files::HostWatch for State {
-    fn new(&mut self, path: String) -> wasmtime::Result<Resource<Watching>> {
-        Ok(self
-            .table
-            .push(Watching(crate::watch::kept(PathBuf::from(path))))?)
-    }
+/// How many times a watched file has changed and sat still, or why it
+/// cannot be watched: a state of the host's (`files.changes`).
+type Changes = Result<u64, String>;
 
-    fn drop(&mut self, watch: Resource<Watching>) -> wasmtime::Result<()> {
-        self.table.delete(watch)?;
-        Ok(())
-    }
-}
-
-impl<T: Send> self::horizon::ui::files::HostWatchWithStore<T> for HasSelf<State> {
-    async fn changed(
-        accessor: &Accessor<T, Self>,
-        watch: Resource<Watching>,
-    ) -> wasmtime::Result<Result<(), String>> {
-        let watch = accessor.with(|mut access| -> wasmtime::Result<_> {
-            Ok(access.get().table.get(&watch)?.0.clone())
-        })?;
-        let Some(watch) = watch else {
-            return Ok(Err("the file cannot be watched".to_string()));
-        };
-        watch.next().await;
-        Ok(Ok(()))
+impl<T: Send> self::horizon::ui::files::HostWithStore<T> for HasSelf<State> {
+    fn changes(
+        mut host: wasmtime::component::Access<'_, T, Self>,
+        path: String,
+    ) -> wasmtime::Result<(Changes, StreamReader<Changes>)> {
+        // (The watch is the stream's, and ends as it is let go of.)
+        let feed = Arc::new(crate::host_state::Feed::new(Ok(0)));
+        let (told, settled) = (feed.clone(), std::sync::atomic::AtomicU64::new(0));
+        let watched = crate::watch::settles(PathBuf::from(path), move || {
+            told.set(Ok(settled.fetch_add(1, Ordering::Relaxed) + 1));
+        });
+        match watched {
+            Some(watched) => feed.given_holding(&mut host, watched),
+            None => {
+                feed.set(Err("the file cannot be watched".to_string()));
+                feed.given(&mut host)
+            }
+        }
     }
 }
 
@@ -1904,7 +1932,7 @@ pub fn instantiate(
             left: left.clone(),
             limits: StoreLimitsBuilder::new().memory_size(limits.memory).build(),
             owned: HashSet::new(),
-            theme: asks.theme.as_ref().map(|theme| (theme.now)()),
+            theme: (asks.theme.as_ref()).map(|theme| (theme.feed.clone(), theme.path.clone())),
             sessions: asks.sessions.is_some(),
             modal: asks.modal.is_some(),
             workspace: (asks.workspace.as_ref()).map(|workspace| workspace.feed.clone()),
@@ -2011,7 +2039,7 @@ mod tests {
         assert!(uses.allows("workspace", "set-cursor"));
         assert!(uses.allows("session-control", "show"));
         assert!(!uses.allows("session-control", "terminate"));
-        assert!(!uses.allows("theme", "current"));
+        assert!(!uses.allows("theme", "theme"));
         assert!(!Uses::default().allows("modal", "modal"));
         // What the host has not is refused, an interface or a thing of one.
         for name in [
