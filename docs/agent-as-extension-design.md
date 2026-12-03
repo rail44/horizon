@@ -77,6 +77,21 @@ and the shell's public surface, concerns and code shrink.
    - The calls into one instance now go on side by side, and whether a
      plugin is being polled is its own (a provider's answer wakes the
      plugin that waits).
+   - A provider read again (built again, `horizon extension use`, a
+     reset or the configuration read again) is let go of with its views'
+     instance: the next call makes one of it as it is now, the one its
+     panes are made in, and the sessions it hosted are resumed there.
+     What ran in the instance let go of ends with it: an agent's process
+     it started, and the turn under way there, end; a session its agent
+     has no record of is not resumed. Before, the workspace kept calling
+     the old instance while the panes were made in a new one, and a
+     session started after `horizon extension use` was not found by its
+     pane ("no agent has the session"). The owner's choice of
+     2026-12-04, over keeping the old instance until its panes close.
+     A resource held of the instance let go of is refused when given
+     back, and the provider goes on: the numbers resources are held
+     under are one count for every instance, so one handed out by the
+     instance let go of is no other's.
    - Not yet: a consumer's own resources handed to a provider; a future
      or a stream carried; a provider that traps fails the calls under
      way and leaves what was held of it dangling.

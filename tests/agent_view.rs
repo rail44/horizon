@@ -869,6 +869,98 @@ fn a_rebuilt_agent_takes_the_new_sessions_and_the_older_one_ends() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The agent extension read again -- used from a file of its own
+/// (`horizon extension use`), that file built again, and the shell's own
+/// again (`horizon extension reset`) -- while its sessions are open: the
+/// instance they were started in is let go of, its agent's process with
+/// it, and a session started after is started in the instance that shows
+/// it, and answers there. (The scripted agent lists only the session of
+/// its own process: a view in another instance than the one that started
+/// the session would not find it.)
+#[test]
+fn a_session_started_after_the_agent_extension_is_read_again_is_shown_and_answers() {
+    let opened = open(0);
+    let program = scripted();
+    opened.send("first");
+    opened.until("the first answer", || {
+        opened.text().contains("answer to: first")
+    });
+    let agents = || agents_of(&program);
+    opened.until("one agent", || agents().len() == 1);
+
+    // A new session, sent `text`, answers it in its pane.
+    let answers = |text: &str| {
+        let answer = opened.answered(
+            "new",
+            serde_json::json!({ "plugin": "agent", "directory": "/tmp", "activate": true }),
+        );
+        let EnvelopeBody::Ok {
+            session_id: Some(session),
+        } = answer
+        else {
+            panic!("{answer:?}");
+        };
+        let answer = opened.answered(
+            "plugin-command",
+            serde_json::json!({
+                "extension": "agent", "name": "send",
+                "arguments": [format!("\"{session}\""), format!("\"{text}\"")],
+            }),
+        );
+        std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+        let answered = format!("answer to: {text}");
+        let started = std::time::Instant::now();
+        while !opened.text().contains(&answered) && started.elapsed() < Duration::from_secs(10) {
+            opened.settle();
+        }
+        let shown = opened.text();
+        assert!(
+            shown.contains(&answered) && !shown.contains("no agent has the session"),
+            "{shown}"
+        );
+    };
+    // The agent's processes there were `before` end, as the instance
+    // that started them is let go of.
+    let ended = |label: &str, before: Vec<u32>| {
+        assert!(!before.is_empty());
+        opened.until(label, || {
+            before.iter().all(|agent| !agents().contains(agent))
+        });
+    };
+
+    // Used from a file.
+    let dir = std::env::temp_dir().join(format!("hz-agent-use-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let built = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/wasm32-wasip2/debug/horizon_agent_plugin.wasm");
+    let tried = dir.join("agent.wasm");
+    std::fs::copy(&built, &tried).unwrap();
+    let before = agents();
+    let answer = opened.answered(
+        "extension-use",
+        serde_json::json!({ "file": tried.to_string_lossy() }),
+    );
+    std::assert_matches!(answer, EnvelopeBody::Extensions(_), "{answer:?}");
+    ended("the agent before the use to end", before);
+    answers("second");
+
+    // That file built again: read again by itself.
+    let before = agents();
+    let fresh = dir.join("agent.wasm.new");
+    std::fs::copy(&built, &fresh).unwrap();
+    std::fs::rename(&fresh, &tried).unwrap();
+    ended("the agent before the build to end", before);
+    answers("third");
+
+    // The shell's own again.
+    let before = agents();
+    let answer = opened.answered("extension-reset", serde_json::json!({ "name": "agent" }));
+    std::assert_matches!(answer, EnvelopeBody::Extensions(_), "{answer:?}");
+    ended("the agent before the reset to end", before);
+    answers("fourth");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// While an approval waits with nothing typed, the bar says that Enter
 /// approves and Escape denies; once something is typed, that Enter sends
 /// it and Escape leaves the field.

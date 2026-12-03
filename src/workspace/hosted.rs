@@ -206,7 +206,15 @@ impl Shell {
     pub fn keep_hosted(&self, extension: &'static str, session: SessionId) {
         let id = Carried::String(session.as_uuid().to_string());
         self.kept().resuming.borrow_mut().insert(session);
+        let let_go =
+            |shell: Shell| (shell.kept().providers_let_go.borrow().get(extension)).copied();
+        let asked_of = let_go(*self);
         self.after_hosting(extension, "resume", vec![id], move |shell, answer| {
+            // (Asked of an instance let go of since: it is resumed in the
+            // next.)
+            if let_go(shell) != asked_of {
+                return;
+            }
             shell.kept().resuming.borrow_mut().remove(&session);
             let held = match held_of(answer) {
                 Ok(held) => held,
@@ -409,6 +417,28 @@ impl Shell {
         if let Some(hosted) = self.kept().hosted.borrow_mut().remove(&session) {
             self.release_held(hosted.extension, hosted.held);
         }
+    }
+
+    /// Forgets the sessions `extension` hosts, held in its instance that
+    /// is let go of: each is kept again in the next (those that would not
+    /// resume are tried there too). A resume under way there is not
+    /// waited for.
+    pub(super) fn forget_hosted_of(&self, extension: &str) {
+        let kept = self.kept();
+        *(kept
+            .providers_let_go
+            .borrow_mut()
+            .entry(extension.to_string()))
+        .or_default() += 1;
+        (kept.hosted.borrow_mut()).retain(|_, hosted| hosted.extension != extension);
+        let of_it: HashSet<SessionId> = self.model.with_untracked(|model| {
+            (model.session_summaries().into_iter())
+                .filter(|summary| host_of(summary.kind) == Some(extension))
+                .map(|summary| summary.id)
+                .collect()
+        });
+        (kept.resuming.borrow_mut()).retain(|session| !of_it.contains(session));
+        (kept.unreachable.borrow_mut()).retain(|session| !of_it.contains(session));
     }
 
     /// Whether the workspace keeps `session` of an extension's.

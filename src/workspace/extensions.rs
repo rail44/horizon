@@ -195,11 +195,16 @@ impl Shell {
     }
 
     /// Makes again the panes that show a plugin among `names`, and the
-    /// status bar where it is one of them.
+    /// status bar where it is one of them; the sessions they host are
+    /// kept again.
     fn remake_panes_of(&self, names: &[&str]) {
-        // (In an instance of the extension as it is read now.)
+        // (In an instance of the extension as it is read now: the one
+        // there was is let go of as a provider too, with what ran in it,
+        // so that a session is started, resumed and shown in one
+        // instance.)
         for name in names {
             self.forget_instance(name);
+            self.let_go_of_provider(name);
         }
         self.remake_status_bar(names);
         let panes: Vec<_> = self.model.with_untracked(|model| {
@@ -215,5 +220,6 @@ impl Shell {
         for pane in panes {
             self.remake_pane(pane);
         }
+        self.keep_hosted_now();
     }
 }

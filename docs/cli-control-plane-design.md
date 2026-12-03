@@ -179,7 +179,10 @@ horizon extension list
   view over the workspace), which a preview pane does not
   (`docs/preview-pane-design.md`). The file is a path from where the
   command is run. Its panes are made again; it is read again whenever it
-  is built again, as any extension is.
+  is built again, as any extension is. The instance it ran in before is
+  let go of, as a provider too: the sessions it hosts are resumed in the
+  new one, and what ran in the old one (an agent's process, a turn
+  under way) ends (`docs/agent-as-extension-design.md`).
 - It stays until `reset` or until Horizon is started again: it is not
   saved. Reading the configuration again leaves it in.
 - `reset` lets go of the one named, or of all, and what was there before
