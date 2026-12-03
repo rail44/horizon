@@ -224,3 +224,81 @@ async fn a_command_that_cannot_go_on_in_the_background_is_ended_at_its_timeout()
         "{ended}"
     );
 }
+
+/// Whether a process whose command line has `marker` runs on the host.
+fn host_runs(marker: &str) -> bool {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        std::fs::read(entry.path().join("cmdline"))
+            .is_ok_and(|line| String::from_utf8_lossy(&line).contains(marker))
+    })
+}
+
+/// A place whose `bash` runs inside Fence.
+fn fenced() -> (tempfile::TempDir, Arc<Place>) {
+    let dir = tempfile::tempdir().unwrap();
+    let fence = horizon_sandbox::runtime::FenceRuntime::new("fence");
+    let place = Arc::new(Place::new(
+        dir.path(),
+        crate::tools::place::Grants::default(),
+        Arc::new(fence),
+        dir.path().join(".tmp"),
+    ));
+    (dir, place)
+}
+
+/// Waits up to `limit` for no process of `marker` to run on the host.
+async fn gone(marker: &str, limit: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + limit;
+    while host_runs(marker) {
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    true
+}
+
+#[tokio::test]
+async fn a_job_stopped_inside_fence_leaves_no_process_behind() {
+    let (_dir, place) = fenced();
+    let marker = format!("{}.{}", 300, std::process::id());
+    // Its own children, one of them in a session of its own.
+    let command = format!("sleep {marker} & setsid sleep {marker} & sleep {marker}; wait");
+    let started = call(
+        &place,
+        "bash",
+        json!({ "command": command, "run_in_background": true }),
+    )
+    .await;
+    assert_eq!(started["sandboxed"], json!(true), "{started}");
+    assert!(host_runs(&marker), "the job is not running");
+    let stopped = call(&place, "bash_stop", json!({ "job_id": started["job_id"] })).await;
+    assert!(stopped["stopped"].is_string(), "{stopped}");
+    assert!(
+        gone(&marker, Duration::from_secs(5)).await,
+        "a process outlived its job"
+    );
+}
+
+#[tokio::test]
+async fn a_job_inside_fence_ends_whole_with_the_agent() {
+    let (_dir, place) = fenced();
+    let marker = format!("{}.{}", 301, std::process::id());
+    let command = format!("sleep {marker} & setsid sleep {marker} & sleep {marker}; wait");
+    let started = call(
+        &place,
+        "bash",
+        json!({ "command": command, "run_in_background": true }),
+    )
+    .await;
+    assert_eq!(started["sandboxed"], json!(true), "{started}");
+    assert!(host_runs(&marker), "the job is not running");
+    place.jobs().end_all_now();
+    assert!(
+        gone(&marker, Duration::from_secs(5)).await,
+        "a process outlived the agent"
+    );
+}

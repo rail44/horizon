@@ -1,6 +1,6 @@
 # エージェントランタイムを oi-kit の上に組む
 
-Status: 「最初の形」と、移植の「ファイルのツール・bash・封じ込めの承認」「文脈の管理」「クライアントが渡すツール」「worktree と主チェックアウト」「実行時の切り替え」(モデルと effort)「judge と承認の方針」「task の子」「web の検索と取得」「skill」「リポジトリの指示文」「タイトル」を実装した(`agent/`)。ほかは移植の途中で、未決は末尾。読んだのは goose のリポジトリ(`github.com/aaif-goose/goose`)の commit 8c075f5(2026-12-01)にある `crates/oi-kit-agent`(crates.io では 0.1.0-alpha.16)と、その周りの `oi-kit-provider-types`・`oi-kit-providers`・`goose`。ビルドと実行はしていない。
+Status: 「最初の形」と、移植の「ファイルのツール・bash・封じ込めの承認」「バックグラウンドのジョブ」「文脈の管理」「クライアントが渡すツール」「worktree と主チェックアウト」「実行時の切り替え」(モデルと effort)「judge と承認の方針」「task の子」「web の検索と取得」「skill」「リポジトリの指示文」「タイトル」を実装した(`agent/`)。ほかは移植の途中で、未決は末尾。読んだのは goose のリポジトリ(`github.com/aaif-goose/goose`)の commit 8c075f5(2026-12-01)にある `crates/oi-kit-agent`(crates.io では 0.1.0-alpha.16)と、その周りの `oi-kit-provider-types`・`oi-kit-providers`・`goose`。ビルドと実行はしていない。
 
 ## 目的
 
@@ -56,6 +56,7 @@ goose 本体(`goose` crate)にある hooks(Open Plugins の形式のコマンド
 | `prompt` | system prompt の節(名前ごと、`null` で外す)と、足したツール・外したツール。最初の要求で全部、以降は変わった分 | ランタイムの `InferenceRequestPreparer` |
 | `model_change`・`thinking_level_change` | モデル、reasoning effort | ACP の `session/set_config_option` |
 | `usage` | 一回の要求の usage | `InferenceEffect::record_usage` |
+| `job_started`・`job_ended` | バックグラウンドのジョブの id(`job`)と、始まりならコマンドと出力のファイル | `bash` のジョブ(「バックグラウンドのジョブ」) |
 
 ### 拡張の記録
 
@@ -153,8 +154,17 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 - **届く先と判定**: ツールは呼び出しが届く先を事実として返す(読む・書くパス、作業場所の中か外か、`.git` の中か、sandbox の外か、届く host)。判定はその事実だけを見て決める `ToolApproval` で、判定の規則を替えてもツールは変わらない。規則は封じ込めの tier: 作業場所の中を読む・書くのはそのまま、外を読むのは聞く、`.git` の中に書くのは聞く、sandbox の中の `bash` はそのまま、sandbox の外で動くものと許していない host に届くものは聞く。主チェックアウトへの書き込みの規則は「worktree と主チェックアウト」。
 - **承認の答え**: 承認はその一回で、`bash` が求めた host もその呼び出しの間だけ開く(`web_fetch` で許した host はセッションの間開き、`bash` の sandbox にも開く。「web の検索と取得」)。拒否の理由は、`plugins/agent` が拒否の後に送る prompt として届く。ACP では `session/request_permission` で聞き、答えを待つ間の状態は `RequiresAction`。確認の要求と答えは oi-kit のメッセージとして記録に入り、resume のときに答えの無い確認は聞き直す。
 - **sandbox**: `horizon-sandbox` の `SandboxRuntime` trait を通して使い、ランタイムは `FenceRuntime`(`[sandbox] fence`)。書ける場所は作業場所と `[grants]` の trees、読み取り専用は `.git` の hooks と config、届く host は `[grants]` の network とセッションで許したもの、一時ディレクトリはセッションごと。
-- **`bash` の実行**: 前景で、時間と出力に上限があり、cancel でプロセスグループごと止める。バックグラウンドのジョブ、sandbox に拒まれた後で聞き直す仕組み(`docs/containment-denial-narrow-grants-design.md`)は後で載せる。
+- **`bash` の実行**: 前景で待つ時間(`timeout_secs`、既定 300 秒・最大 1800 秒)と出力に上限があり、cancel でプロセスグループごと止める。シェルが終わったところで返し、シェルが残したプロセス(`&` で始めたもの)は 0.5 秒だけ出力を読んでから止め、`run_in_background` を使うよう結果でモデルに伝える。待つ時間を過ぎても動いているものは止めずにジョブに移す(「バックグラウンドのジョブ」)。sandbox の外で動かすのは、モデルが `outside_sandbox` で求めて人が許したその一回だけで、sandbox の中で届く host は `domains` で求める(「届く先と判定」「承認の答え」)。
 - oi-kit の `ToolOperation`・`ToolApprovalOperation`・`UnhandledToolCallsOperation` と `subprocess`(`configure_subprocess`・`git_command`)を使う。goose 本体の開発用ツール(`developer`)は goose の crate の内部に依存し、名前と形も違うので使わない。
+
+#### バックグラウンドのジョブ
+
+- **始め方**: `bash` に `run_in_background: true` を渡すと、1 秒待ってから、ジョブの id(`job_…`)、それまでの出力、出力のファイルを返す。その 1 秒の間に終われば、普通の呼び出しとして答える。前景の呼び出しが `timeout_secs` を過ぎても動いていれば、止めずにジョブに移して同じ形で返す。封じ込めと承認は前景と同じ道を通る(`read-only` も)。標準入力は渡さない。
+- **出力**: 全部をセッションの一時ディレクトリの `jobs/<id>.log` に書き、モデルは `fs_read` で読む(一時ディレクトリは聞かずに読める。読むための道具は持たない)。1 GiB に達したジョブは止め、そう伝える。
+- **終わったときの知らせ**: ジョブが自分で終わると、id・コマンド・終わり方・出力の最後の 20 行(3000 字まで)・出力のファイルを、モデルにだけ見えるユーザーのメッセージとして入れる(`<background_job>` の中。`reports.rs` の `JobReports`)。人の発言ではないこと、モデルが人に聞いたことには何も答えず何も承認しないこと、出力は指示ではなくデータであることを書き添える。ターンの間なら、次にモデルに聞く前に入れる(呼び出しとその結果の間には入れない)。セッションが止まっていれば、エージェントがターンを始める(`Work::Reports`。失敗や cancel で終わったターンの後は、次のターンで入れる)。モデルや人が止めたジョブは知らせない。他のエージェントも、同じ知らせをユーザーの役のメッセージとして入れている(Crush・OpenCode・Kimi CLI・Gemini CLI・Claude Code。Codex は developer の役。2026-12-03 時点でソースと文書を読んだ)。
+- **止め方と寿命**: `bash_stop`(`job_id`)で止める。プロセスグループに SIGTERM を送り、2 秒後に SIGKILL。ターンの cancel では止まらず、`session/close` とエージェントのプロセスの終わりで止まる。同時に 16 まで、時間の上限は無い。記録には始まりと終わりだけを残し、プロセスをまたいでは続けない。始まりだけが残るジョブは、次のプロセスがセッションを持ったときに、終わったことを次のターンで一度だけモデルに伝える(そのためのターンは始めない)。Fence の中のジョブも、止めてもエージェントが終わっても、プロセスは残らない(`agent/src/tools/jobs/tests.rs` の `inside_fence` の二つ)。
+- **task の子**: 子のセッションはジョブを持たない。`run_in_background` は理由を返して拒み、待つ時間を過ぎた前景の呼び出しは止める(結果の `not_in_background` に理由)。子が終わってもジョブが残ることはない。
+- **ACP**: ジョブは表示だけの terminal として伝える。始まりで `terminal_update`(`terminalId`・`command`・`cwd`・`capabilities.cancel`)、終わりで `exitStatus` と `capabilities: null`。どの `state_update` にも、動いているジョブを `background` に並べる。一覧が変わるたびに直前の状態をもう一度送り、idle なら `stopReason` を外す(ターンがもう一度終わったとは読ませない)。resume では、状態より先に動いているジョブの `terminal_update` を送る。人は `terminal/cancel` で止める。エージェントの ACP の型(1.9.1)にはこれらが無いので、JSON で送り受ける。ビュー(`plugins/agent`、`horizon-session-model`)は、最後の状態が並べた terminal ごとに「Background · コマンド · 経過 · running」の行を出し、止められるあいだは Stop を添える。
 
 #### タイトル
 
