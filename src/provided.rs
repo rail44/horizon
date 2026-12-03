@@ -500,6 +500,46 @@ impl Serving {
         Ok(Some(carried))
     }
 
+    /// The work that runs `work` in the provider's instance with the
+    /// resource held under `id` lent to it: a call of the host's own, typed,
+    /// where [`Serving::call`] carries another's. It counts as under way,
+    /// and the resource as lent, until `work` comes back; nothing is run if
+    /// the resource is no longer held.
+    pub fn lending(
+        self: &Rc<Self>,
+        id: u32,
+        work: impl for<'a> FnOnce(ResourceAny, &'a Plugin, &'a Accessor<State>) -> Calling<'a, ()>
+        + 'static,
+    ) -> impl for<'a> FnOnce(&'a Plugin, &'a Accessor<State>) -> Calling<'a, ()> + 'static {
+        self.pending.set(self.pending.get() + 1);
+        let serving = self.clone();
+        move |plugin, accessor| {
+            Box::pin(async move {
+                let held = serving.held.borrow().get(&id).copied();
+                let made = match held {
+                    Some(any) => {
+                        *serving.lent.borrow_mut().entry(id).or_default() += 1;
+                        let made = work(any, plugin, accessor).await;
+                        let mut lending = serving.lent.borrow_mut();
+                        if let Some(count) = lending.get_mut(&id) {
+                            *count -= 1;
+                            if *count == 0 {
+                                lending.remove(&id);
+                            }
+                        }
+                        drop(lending);
+                        serving.returned.notify_waiters();
+                        made
+                    }
+                    None => Ok(()),
+                };
+                serving.pending.set(serving.pending.get() - 1);
+                serving.wake.wake();
+                made
+            })
+        }
+    }
+
     /// The work that drops the resource held under `id`, which its holder
     /// has let go of.
     pub fn release(

@@ -577,9 +577,9 @@ interface hosted-sessions {
     /// it; the session goes on, as one whose pane is closed.
     resource session {
         id: func() -> string;
-        summary: func() -> summary;
-        /// Comes back once the summary has changed since it was last read.
-        changed: async func();
+        /// What the session list shows of it, a state: the extension gives
+        /// it as it is now and the latest each time it changes.
+        summary: func() -> tuple<summary, stream<summary>>;
         /// Ends the session, and comes back once it has ended.
         terminate: async func();
     }
@@ -636,4 +636,9 @@ world imports {
 world view {
     include imports;
     export events;
+}
+
+/// What an extension that hosts sessions exports, as the host calls it.
+world hosting {
+    export hosted-sessions;
 }

@@ -95,7 +95,8 @@ and the shell's public surface, concerns and code shrink.
      extension that hosts sessions exports. The workspace holds a
      `session` for each agent session it keeps (the extension of the
      kind's name, `agent`, hosts them), follows its summary (a title, a
-     directory, what it is doing in the workspace's words for an agent),
+     directory, what it is doing in the workspace's words for an agent;
+     a state, `docs/host-state-streams-design.md`),
      starts one (with what it is first told), resumes one at restore and
      terminates one. `start` and its `prompt` were added to what the
      owner saw: the workspace's new sessions need them.

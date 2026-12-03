@@ -24,7 +24,15 @@ mod fixture_provider {
         static WAITING: RefCell<Vec<Waker>> = const { RefCell::new(Vec::new()) };
         /// The sessions it hosts that were terminated.
         static TERMINATED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+        /// `ADDED`, as a signal, which the sessions it hosts follow.
+        static FOLLOWED: Followed = horizon_ui::signal((0, 0));
     }
+
+    /// What was added last, and how many times, as a signal and its setter.
+    type Followed = (
+        horizon_ui::Accessor<(u32, u64)>,
+        horizon_ui::Setter<(u32, u64)>,
+    );
 
     pub struct Tally(Cell<u32>);
 
@@ -32,6 +40,7 @@ mod fixture_provider {
         fn add(&self, n: u32) -> u32 {
             self.0.set(self.0.get() + n);
             ADDED.set((n, ADDED.get().1 + 1));
+            FOLLOWED.with(|(_, set)| set.set(ADDED.get()));
             for waiting in WAITING.take() {
                 waiting.wake();
             }
@@ -79,44 +88,56 @@ mod fixture_provider {
     // and that changes when one is added to.
     use exports::horizon::ui::hosted_sessions;
 
-    pub struct Hosted(String);
+    pub struct Hosted {
+        id: String,
+        /// What its summary is given under: it goes with this.
+        owner: horizon_ui::Owner,
+    }
+
+    impl Hosted {
+        fn session(id: String) -> hosted_sessions::Session {
+            hosted_sessions::Session::new(Hosted {
+                id,
+                owner: horizon_ui::Owner::new(),
+            })
+        }
+    }
 
     impl hosted_sessions::GuestSession for Hosted {
         fn id(&self) -> String {
-            self.0.clone()
+            self.id.clone()
         }
 
-        fn summary(&self) -> hosted_sessions::Summary {
-            let (added, times) = ADDED.get();
-            hosted_sessions::Summary {
-                title: Some(format!("hosted {}", &self.0[..8])),
-                directory: Some("/tmp".to_string()),
-                doing: match times {
-                    0 => "running".to_string(),
-                    _ => "waiting-for-input".to_string(),
-                },
-                detail: (times > 0).then(|| format!("added {added}")),
-                attention: (times > 0).then_some(hosted_sessions::Attention::Input),
-                working: times == 0,
-                present: true,
-                finished: false,
-            }
-        }
-
-        async fn changed(&self) {
-            let since = ADDED.get().1;
-            std::future::poll_fn(|context| {
-                if ADDED.get().1 != since {
-                    return Poll::Ready(());
+        fn summary(
+            &self,
+        ) -> (
+            hosted_sessions::Summary,
+            wit_bindgen::StreamReader<hosted_sessions::Summary>,
+        ) {
+            let id = self.id.clone();
+            let added = FOLLOWED.with(|(added, _)| *added);
+            let summary = horizon_ui::Accessor::from(move || {
+                let (added, times) = added.get();
+                hosted_sessions::Summary {
+                    title: Some(format!("hosted {}", &id[..8])),
+                    directory: Some("/tmp".to_string()),
+                    doing: match times {
+                        0 => "running".to_string(),
+                        _ => "waiting-for-input".to_string(),
+                    },
+                    detail: (times > 0).then(|| format!("added {added}")),
+                    attention: (times > 0).then_some(hosted_sessions::Attention::Input),
+                    working: times == 0,
+                    present: true,
+                    finished: false,
                 }
-                WAITING.with_borrow_mut(|waiting| waiting.push(context.waker().clone()));
-                Poll::Pending
-            })
-            .await
+            });
+            self.owner
+                .with(|| horizon_ui::guest::give(summary, wit_stream::new()))
         }
 
         async fn terminate(&self) {
-            TERMINATED.with_borrow_mut(|terminated| terminated.push(self.0.clone()));
+            TERMINATED.with_borrow_mut(|terminated| terminated.push(self.id.clone()));
         }
     }
 
@@ -126,14 +147,11 @@ mod fixture_provider {
         async fn start(
             start: hosted_sessions::SessionStart,
         ) -> Result<hosted_sessions::Session, String> {
-            Ok(hosted_sessions::Session::new(Hosted(format!(
-                "started-in-{}",
-                start.directory
-            ))))
+            Ok(Hosted::session(format!("started-in-{}", start.directory)))
         }
 
         async fn resume(id: String) -> Result<hosted_sessions::Session, String> {
-            Ok(hosted_sessions::Session::new(Hosted(id)))
+            Ok(Hosted::session(id))
         }
     }
 }

@@ -72,6 +72,8 @@ the web reads `getBoundingClientRect` in a layout effect.
   The stream holds the watch.
 - **Whether a modal view is over the workspace** (the `modal` resource's
   `shown`).
+- **What the session list shows of a session an extension hosts**
+  (`hosted-sessions`' `summary`), given by the extension to the host.
 
 Each is one function in its interface, and `uses` names it as it names
 any (`workspace.workspace`, or the interface whole). A record and a
@@ -86,6 +88,17 @@ the value given now as already given, and at each read gives the value
 if it changed since the last given, else waits. A function that gives a
 state is that one writer over its feed and nothing else.
 
+**A state of the guest's, for the host** goes the other way the same:
+`hosted-sessions`' `summary` gives a session's summary as the value now
+and a stream of it. The SDK makes it of a signal with one function,
+`horizon_ui::guest::give`, the counterpart of `state`, which writes the
+signal's latest each time it changes, until the host lets go of the
+stream or what it was made under goes. The host calls `hosted-sessions`
+typed (`world hosting`, bound in `src/workspace/hosted.rs`): it is the
+host's own interface, and a stream is read into a type of the host's.
+What it lends the call is held as any resource a provider hands out is
+(`Serving::lending`).
+
 **The SDK** makes every state's signal with one function,
 `horizon_ui::guest::state`, which takes what the WIT's function gives:
 the signal starts on the value, and a task reads the stream into it for
@@ -99,8 +112,7 @@ for a state is only what a view is given in place of a signal: a
 ## When a value arrives
 
 A value arrives as the plugin's task reads it, which is when the host
-next drives the plugin's tasks: as a watch's `changed` coming back does
-now. A plugin that waits on many things one after another (the board
+next drives the plugin's tasks, as a wait coming back did before. A plugin that waits on many things one after another (the board
 reading its file in many reads) waits a frame each time; that is apart
 from this design and not changed by it.
 
@@ -119,11 +131,14 @@ extension named in `config.toml`'s `extensions` is built again.
   (`host::focused`, `host::typing`), and the wiki and the fixture what
   is selected: on the web these are events (`focusin`,
   `selectionchange`), and go with the events whose data does not cross.
-- `hosted-sessions.session`, which an extension exports, gives its
-  summary in the old shape, `summary` with a `changed` to wait on: a
-  state the guest has for the host. It is to be given as a state too
-  (`tuple<summary, stream<summary>>`), the guest's SDK writing the
-  stream; the form of that writer is brought to the owner first.
+- `horizon-ext:agent/sessions`, which the agent extension provides to
+  others (the wiki), gives a session's new messages in the old shape,
+  `messages` with a `changed` to wait on: input and output, a
+  `stream<string>` alone. It crosses from one extension's store to
+  another's through the host (`src/provided.rs`), which cannot read a
+  stream it does not know the type of (wasmtime reads one into a type of
+  the host's): it is moved apart from this, and how the host carries it
+  is brought to the owner then.
 - The events whose data does not cross (`event-data`'s `other`) and the
   handlers that read the page for what their event should have said:
   found and brought to the owner, apart from this.

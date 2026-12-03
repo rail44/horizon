@@ -153,8 +153,62 @@ mod agent {
     /// A session as the workspace keeps it.
     pub struct Kept {
         session: Holding,
-        /// The change its summary was last read at.
-        read: Cell<u64>,
+        /// What the session list shows of it, following the session.
+        summary: horizon_ui::Accessor<hosted_sessions::Summary>,
+        /// What the summary, and what gives it, are made under: they go
+        /// with this.
+        owner: horizon_ui::Owner,
+    }
+
+    impl Kept {
+        fn new(session: Rc<Session>) -> Self {
+            let owner = horizon_ui::Owner::new();
+            let summary = owner.with(|| {
+                // The count of the session's changes, as a signal.
+                let mut seen = session.changes.now();
+                let (moved, set_moved) = horizon_ui::signal(seen);
+                let watched = session.clone();
+                horizon_ui::guest::spawn(async move {
+                    loop {
+                        watched.changes.past(seen).await;
+                        seen = watched.changes.now();
+                        set_moved.set(seen);
+                    }
+                });
+                let read = session.clone();
+                horizon_ui::Accessor::from(move || {
+                    moved.get();
+                    summary_of(&read)
+                })
+            });
+            Self {
+                session: Holding::new(session),
+                summary,
+                owner,
+            }
+        }
+    }
+
+    /// What the session list shows of `session`.
+    fn summary_of(session: &Session) -> hosted_sessions::Summary {
+        let (title, directory, doing, detail) = session.summary();
+        // The reading of its status that is the same for every kind.
+        let attention = match doing.as_str() {
+            "waiting-for-approval" => Some(hosted_sessions::Attention::Approval),
+            "paused" => Some(hosted_sessions::Attention::Input),
+            "failed" => Some(hosted_sessions::Attention::Failed),
+            _ => None,
+        };
+        hosted_sessions::Summary {
+            title,
+            directory,
+            attention,
+            working: matches!(doing.as_str(), "running" | "running-a-tool"),
+            present: !matches!(doing.as_str(), "loading" | "unavailable" | "terminated"),
+            finished: doing == "completed",
+            doing,
+            detail,
+        }
     }
 
     impl hosted_sessions::GuestSession for Kept {
@@ -162,30 +216,14 @@ mod agent {
             self.session.0.id.clone()
         }
 
-        fn summary(&self) -> hosted_sessions::Summary {
-            self.read.set(self.session.0.changes.now());
-            let (title, directory, doing, detail) = self.session.0.summary();
-            // The reading of its status that is the same for every kind.
-            let attention = match doing.as_str() {
-                "waiting-for-approval" => Some(hosted_sessions::Attention::Approval),
-                "paused" => Some(hosted_sessions::Attention::Input),
-                "failed" => Some(hosted_sessions::Attention::Failed),
-                _ => None,
-            };
-            hosted_sessions::Summary {
-                title,
-                directory,
-                attention,
-                working: matches!(doing.as_str(), "running" | "running-a-tool"),
-                present: !matches!(doing.as_str(), "loading" | "unavailable" | "terminated"),
-                finished: doing == "completed",
-                doing,
-                detail,
-            }
-        }
-
-        async fn changed(&self) {
-            self.session.0.changes.past(self.read.get()).await;
+        fn summary(
+            &self,
+        ) -> (
+            hosted_sessions::Summary,
+            wit_bindgen::StreamReader<hosted_sessions::Summary>,
+        ) {
+            self.owner
+                .with(|| horizon_ui::guest::give(self.summary, wit_stream::new()))
         }
 
         async fn terminate(&self) {
@@ -223,18 +261,12 @@ mod agent {
             if let Some(text) = start.prompt {
                 session.prompt(text);
             }
-            Ok(hosted_sessions::Session::new(Kept {
-                session: Holding::new(session),
-                read: Cell::new(0),
-            }))
+            Ok(hosted_sessions::Session::new(Kept::new(session)))
         }
 
         async fn resume(id: String) -> Result<hosted_sessions::Session, String> {
             let session = client::resume(&id).await?;
-            Ok(hosted_sessions::Session::new(Kept {
-                session: Holding::new(session),
-                read: Cell::new(0),
-            }))
+            Ok(hosted_sessions::Session::new(Kept::new(session)))
         }
     }
 
