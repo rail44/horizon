@@ -12,6 +12,9 @@
 //! - `ask`: it asks to write a file (a `session/request_permission`), and
 //!   says `approved` or `denied` once answered;
 //! - `stream <n>`: it says `part <i>` n times, a message each, 30 ms apart;
+//! - `flood <n> <bytes>`: it says one message in n pieces of that many
+//!   bytes each (ACP's message chunks), with no wait between them, then
+//!   `flood done`;
 //! - `think <ms>`: it thinks for that long (a thought), then says
 //!   `thought it over`;
 //! - `job`: it starts background work, `sleep 600` in a terminal
@@ -99,6 +102,19 @@ fn agent(session: &v2::SessionId, text: &str) {
     let message =
         v2::AgentMessage::new(fresh()).content(vec![v2::ContentBlock::from(text.to_string())]);
     update(session, v2::SessionUpdate::AgentMessage(message));
+}
+
+/// One message in `count` chunks of `bytes` bytes of words, sent as fast
+/// as they are written, its last words `flood done`.
+fn flood(session: &v2::SessionId, count: usize, bytes: usize) {
+    let id = v2::MessageId::new(fresh());
+    let piece: String = "word ".repeat(bytes / 5 + 1).chars().take(bytes).collect();
+    for _ in 0..count {
+        let chunk = v2::ContentChunk::new(piece.clone().into(), id.clone());
+        update(session, v2::SessionUpdate::AgentMessageChunk(chunk));
+    }
+    let chunk = v2::ContentChunk::new(" flood done".to_string().into(), id);
+    update(session, v2::SessionUpdate::AgentMessageChunk(chunk));
 }
 
 fn running(session: &v2::SessionId) {
@@ -336,6 +352,14 @@ fn main() {
                         agent(&session, &format!("part {part}"));
                         std::thread::sleep(std::time::Duration::from_millis(30));
                     }
+                    idle(&session);
+                } else if let Some((count, bytes)) = (text.strip_prefix("flood "))
+                    .and_then(|asked| asked.split_once(' '))
+                    .and_then(|(count, bytes)| Some((count.parse().ok()?, bytes.parse().ok()?)))
+                {
+                    user(&session, &text);
+                    running(&session);
+                    flood(&session, count, bytes);
                     idle(&session);
                 } else if text == "job" {
                     user(&session, &text);

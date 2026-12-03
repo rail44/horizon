@@ -15,7 +15,7 @@ use horizon_control::contract::{EnvelopeBody, Invoke};
 use horizon_control::host::executor::ControlRequest;
 use horizon_terminal_core::TerminalSize;
 
-use crate::{Frame, Scenario, Stage, commit, support, wheel};
+use crate::{Frame, Scenario, Stage, commit, extensions_profile, support, wheel};
 
 pub fn scenarios() -> Vec<Scenario> {
     const TURNS: &[usize] = &[10, 100, 1000];
@@ -31,6 +31,12 @@ pub fn scenarios() -> Vec<Scenario> {
             unit: "turns",
             sizes: TURNS,
             run: streaming,
+        },
+        Scenario {
+            name: "agent/flood",
+            unit: "chunks",
+            sizes: &[100, 1000, 10_000],
+            run: flood,
         },
         Scenario {
             name: "agent/typing",
@@ -62,7 +68,7 @@ fn shell(turns: usize) -> (Stage, Shell) {
     // SAFETY: the scenarios run one at a time, on this thread; the agent
     // reads it when it is started.
     unsafe { std::env::set_var("HORIZON_SCRIPTED_HISTORY", turns.to_string()) };
-    let extensions = horizon::extension::own_in(&root.join("target/debug"));
+    let extensions = horizon::extension::own_in(&root.join("target").join(extensions_profile()));
     let mut shell = None;
     let mut stage = Stage::new(SIZE.0, SIZE.1, css(), || {
         let spawn: Spawn = Box::new(|_| support::shell("sh", TerminalSize::new(80, 24)));
@@ -107,15 +113,32 @@ fn new_session(stage: &mut Stage, shell: &Shell) -> String {
 }
 
 /// What the CLI's `send` does: the agent extension's command.
-fn send(shell: &Shell, session: &str, text: &str) {
-    let answer = shell.control(&ControlRequest::Invoke(Invoke {
+/// Its answer comes as the frames go on: [`refused`] says whether it
+/// came refused.
+fn send(shell: &Shell, session: &str, text: &str) -> Answer {
+    let (given, answer) = std::sync::mpsc::channel();
+    let request = ControlRequest::Invoke(Invoke {
         command: "plugin-command".to_string(),
         args: serde_json::json!({
             "extension": "agent", "name": "send",
             "arguments": [format!("\"{session}\""), format!("\"{text}\"")],
         }),
-    }));
-    assert!(matches!(answer, EnvelopeBody::Ok { .. }), "{answer:?}");
+    });
+    shell.control_answering(&request, move |body| _ = given.send(body));
+    answer
+}
+
+/// What a command will be answered.
+type Answer = std::sync::mpsc::Receiver<EnvelopeBody>;
+
+/// Fails if the command was answered otherwise than with its result.
+fn refused(answer: &Answer) {
+    if let Ok(answer) = answer.try_recv() {
+        assert!(
+            matches!(answer, EnvelopeBody::Answered { .. }),
+            "{answer:?}"
+        );
+    }
 }
 
 /// The view over a session with `turns` turns of history, all shown.
@@ -168,11 +191,12 @@ fn show(turns: usize) -> Vec<Frame> {
 /// its last part is shown.
 fn streaming(turns: usize) -> Vec<Frame> {
     let (mut stage, shell, session) = opened_on(turns);
-    send(&shell, &session, "stream 100");
+    let answer = send(&shell, &session, "stream 100");
     let document = stage.app.document();
     let started = Instant::now();
     loop {
         stage.frame(|_| {});
+        refused(&answer);
         let shown = (document.borrow().root_element().text_content()).contains("part 100");
         if shown {
             break;
@@ -180,6 +204,33 @@ fn streaming(turns: usize) -> Vec<Frame> {
         assert!(started.elapsed().as_secs() < 60, "no last part");
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
+    stage.frames
+}
+
+/// One message in `chunks` pieces of 64 bytes, which the agent sends as
+/// fast as it writes them: every frame until its last piece is shown. How
+/// long that took in all, and in how many frames, is printed.
+fn flood(chunks: usize) -> Vec<Frame> {
+    let (mut stage, shell, session) = opened_on(10);
+    let answer = send(&shell, &session, &format!("flood {chunks} 64"));
+    let document = stage.app.document();
+    let started = Instant::now();
+    loop {
+        stage.frame(|_| {});
+        refused(&answer);
+        let shown = (document.borrow().root_element().text_content()).contains("flood done");
+        if shown {
+            break;
+        }
+        assert!(started.elapsed().as_secs() < 300, "no last piece");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let took = started.elapsed();
+    eprintln!(
+        "  {chunks} chunks shown in {took:.2?}, {} frames, {:.0} chunks/s",
+        stage.frames.len(),
+        chunks as f64 / took.as_secs_f64()
+    );
     stage.frames
 }
 

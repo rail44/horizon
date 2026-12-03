@@ -16,6 +16,10 @@ cargo bench --bench scenarios -- --json out.json
 The first build is a release build of the workspace's dependencies and
 takes minutes.
 
+The extensions a scenario shows are read as `scripts/extensions.sh build`
+leaves them; with `--release-extensions`, as `scripts/extensions.sh build
+--release` does, as a release Horizon reads them.
+
 ## What a frame is
 
 A scenario builds a view into a document with `horizon_ui::App`, the way
@@ -72,6 +76,20 @@ longest of the whole frame, in milliseconds. Two marks:
 A scenario over a real shell on a PTY (`terminal/`, `shell/`) times
 whatever frames the shell's output arrives in, so its numbers move more
 between runs than the others'.
+
+## What is printed beside the table
+
+Some scenarios time something that is not a frame, and print it on
+stderr as each run ends:
+
+- `agent/show` and `agent/flood`: how long a session's history, or one
+  message of many pieces sent at once, took from being asked for until
+  it was shown, and in how many frames.
+- `agent-program/reads` and `agent-program/writes`: the line between the
+  shell and an agent's program (`horizon:ui/agent-program`), crossed a
+  line at a time by a plugin (the fixture's `reads` and `writes`), which
+  times it itself: how long a line took and the bytes a second, by how
+  long a line is. Their frames are the one the plugin did it in.
 
 ## Finding the code
 

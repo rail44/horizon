@@ -27,7 +27,11 @@
 //! cargo bench --bench scenarios -- --json out.json
 //! cargo bench --bench scenarios -- --window    # drawn into a window
 //! cargo bench --bench scenarios -- --gpu       # drawn on the GPU, no window
+//! cargo bench --bench scenarios -- --release-extensions
 //! ```
+//!
+//! The extensions are read as `scripts/extensions.sh build` leaves them,
+//! and with `--release-extensions` as it does with `--release`.
 
 use std::time::{Duration, Instant};
 
@@ -40,6 +44,7 @@ use horizon_ui::{App, El};
 use keyboard_types::{Key, Modifiers, NamedKey};
 
 mod agent;
+mod agent_program;
 mod board;
 mod markdown;
 mod report;
@@ -84,6 +89,25 @@ static ON_GPU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 
 fn on_gpu() -> bool {
     ON_GPU.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether the extensions are read as built for a release Horizon:
+/// `--release-extensions`.
+static RELEASE_EXTENSIONS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// The profile the extensions are read as built in.
+pub fn extensions_profile() -> &'static str {
+    match RELEASE_EXTENSIONS.load(std::sync::atomic::Ordering::Relaxed) {
+        true => "release",
+        false => "debug",
+    }
+}
+
+/// Where the extensions are built in that profile, under the workspace
+/// `root`.
+pub fn extensions_built(root: &std::path::Path) -> std::path::PathBuf {
+    root.join("target/wasm32-wasip2").join(extensions_profile())
 }
 
 fn gpu_renderer(width: u32, height: u32) -> Option<anyrender_vello::VelloImageRenderer> {
@@ -292,6 +316,7 @@ fn scenarios() -> Vec<Scenario> {
     all.extend(markdown::scenarios());
     all.extend(shell::scenarios());
     all.extend(agent::scenarios());
+    all.extend(agent_program::scenarios());
     all
 }
 
@@ -304,6 +329,9 @@ fn main() {
             "--json" => json = arguments.next(),
             "--window" => window::open(),
             "--gpu" => ON_GPU.store(true, std::sync::atomic::Ordering::Relaxed),
+            "--release-extensions" => {
+                RELEASE_EXTENSIONS.store(true, std::sync::atomic::Ordering::Relaxed)
+            }
             // What `cargo bench` passes to every bench target.
             "--bench" => {}
             "--list" => {

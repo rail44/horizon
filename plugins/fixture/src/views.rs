@@ -5,8 +5,10 @@ use horizon_ui::{El, dispatched, el, stop_propagation};
 use horizon_ui::{Setter, signal};
 use keyboard_types::Key;
 
-pub const NAMES: [&str; 15] = [
+pub const NAMES: [&str; 17] = [
     "heard",
+    "reads",
+    "writes",
     "agent",
     "program",
     "terminated",
@@ -33,6 +35,8 @@ pub fn view(name: &str) -> Option<El> {
         "pair" => Some(pair()),
         "tally" | "tally-dropped" | "added" => Some(provided(name)),
         "program" => Some(program()),
+        "reads" => Some(reads()),
+        "writes" => Some(writes()),
         "agent" => Some(agent()),
         // What the provider's hosted sessions were terminated.
         "terminated" => Some(el("div").text(format!(
@@ -368,6 +372,82 @@ fn program() -> El {
         Err(error) => set_said.set(error),
     }
     el("div").text(move || said.get())
+}
+
+/// The default agent's process, started as the view is made, and once the
+/// view is clicked, read until it ends: how many lines and bytes it wrote,
+/// and how long reading them took here. What the process wrote before the
+/// click waits in the host, so the time is that of the reads alone
+/// (`benches/scenarios/agent_program.rs`).
+fn reads() -> El {
+    let (said, set_said) = signal("ready".to_string());
+    let process = std::cell::RefCell::new(Some(started()));
+    el("div").text(move || said.get()).on("click", move |_| {
+        let Some(process) = process.borrow_mut().take() else {
+            return;
+        };
+        let process = match process {
+            Ok(process) => process,
+            Err(error) => return set_said.set(error),
+        };
+        horizon_ui::guest::spawn(async move {
+            let began = std::time::Instant::now();
+            let (mut lines, mut bytes) = (0usize, 0usize);
+            while let Some(line) = process.receive().await {
+                lines += 1;
+                bytes += line.len();
+            }
+            let took = began.elapsed().as_micros();
+            set_said.set(format!("read {lines} lines {bytes} bytes in {took} us"));
+        });
+    })
+}
+
+/// The default agent's process, whose first line says how many lines of
+/// how many bytes to write it (`<lines> <bytes>`); once the view is
+/// clicked, they are written, and how long that took here is said.
+fn writes() -> El {
+    let (said, set_said) = signal("starting".to_string());
+    let asked = std::rc::Rc::new(std::cell::Cell::new(None::<(usize, usize)>));
+    let process = match started() {
+        Ok(process) => std::rc::Rc::new(process),
+        Err(error) => {
+            set_said.set(error);
+            return el("div").text(move || said.get());
+        }
+    };
+    let reading = (process.clone(), asked.clone());
+    horizon_ui::guest::spawn(async move {
+        let (process, asked) = reading;
+        let first = process.receive().await.unwrap_or_default();
+        let mut words = first.split_whitespace().map(str::parse::<usize>);
+        if let (Some(Ok(lines)), Some(Ok(bytes))) = (words.next(), words.next()) {
+            asked.set(Some((lines, bytes)));
+            set_said.set("ready".to_string());
+        }
+    });
+    el("div").text(move || said.get()).on("click", move |_| {
+        let Some((lines, bytes)) = asked.take() else {
+            return;
+        };
+        let line = "x".repeat(bytes);
+        let began = std::time::Instant::now();
+        for _ in 0..lines {
+            process.send(&line);
+        }
+        let took = began.elapsed().as_micros();
+        set_said.set(format!(
+            "wrote {lines} lines {} bytes in {took} us",
+            lines * bytes
+        ));
+    })
+}
+
+/// A process of the default agent's program.
+fn started() -> Result<horizon_ui::guest::bindings::horizon::ui::agent_program::Process, String> {
+    use horizon_ui::guest::bindings::horizon::ui::agent_program;
+    let default = (agent_program::agents().into_iter().next()).map(|agent| agent.name);
+    agent_program::start(&default.unwrap_or_default())
 }
 
 /// An agent session, started through the agent extension: its id, and how
