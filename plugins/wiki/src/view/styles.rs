@@ -69,6 +69,9 @@ horizon_ui::css_module! {"
            font-size: var(--micro-size); line-height: var(--micro-line);
            color: var(--text-muted); }
     .offer { display: flex; align-items: center; gap: var(--u2); }
+    .block { min-width: 0; }
+    .mark { background: var(--selection); }
+    .mark.focused { background: var(--selected); }
     .orphans { padding-top: var(--u24); font-size: var(--meta-size);
                line-height: var(--meta-line); font-weight: 600;
                color: var(--text-muted); }

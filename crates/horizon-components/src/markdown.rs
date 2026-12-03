@@ -1,7 +1,9 @@
 //! Markdown as elements of the document, drawn the same wherever it is
 //! placed: an agent's message, a post, a Markdown file.
 
-use horizon_ui::{Callback, El, el};
+use std::ops::Range;
+
+use horizon_ui::{Callback, Class, El, el};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 mod styles {
@@ -29,7 +31,7 @@ mod styles {
                   background: var(--band); overflow-x: scroll; }
             code { font-family: var(--font-family); }
             /* (A block's code is on the block's ground.) */
-            pre code { background: transparent; }
+            pre code { display: block; background: transparent; }
             :not(pre) > code { padding: 0 var(--u4); border-radius: var(--radius-small);
                                font-size: var(--meta-size); background: var(--band); }
             blockquote { padding-left: var(--u12);
@@ -80,26 +82,146 @@ pub enum Headings {
     AsText,
 }
 
+/// The attribute an element that lays out lines of text keeps the bytes
+/// of the source it was drawn from in, as `start-end`: a paragraph, a
+/// heading, a table's cell, a code block's code, an item's text. Its text
+/// is the source's, in order, without the Markdown's syntax.
+pub const SOURCE: &str = "data-source";
+
+/// A part of the source whose text is drawn in classes of its own: its
+/// bytes, and the classes. Where two cover a character, the later one's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Highlight {
+    pub source: Range<usize>,
+    pub classes: Vec<Class>,
+}
+
 /// Markdown as elements, a link telling `on_link` where it points, where
 /// one is given.
 pub fn render(source: &str, headings: Headings, on_link: Option<Callback<String>>) -> El {
+    render_highlighted(source, headings, on_link, &[])
+}
+
+/// [`render`], with the parts of the source `highlights` names drawn in
+/// their classes.
+pub fn render_highlighted(
+    source: &str,
+    headings: Headings,
+    on_link: Option<Callback<String>>,
+    highlights: &[Highlight],
+) -> El {
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    // The elements open at this point of the text, innermost last.
     let body = el("div").class(styles::BODY);
     if headings == Headings::AsText {
         body.class(styles::PLAIN_HEADINGS);
     }
-    let mut open = vec![body];
-    // The list items open, innermost last: a task's marks its item.
-    let mut items: Vec<El> = Vec::new();
-    // The table's columns' alignments, whether its cells are its head's,
-    // and the column the next cell is in.
-    let (mut aligned, mut in_head, mut column) = (Vec::<Alignment>::new(), false, 0usize);
-    for event in Parser::new_ext(source, options) {
-        let top = *open.last().expect("the body");
+    let mut drawing = Drawing {
+        source,
+        highlights,
+        open: vec![body],
+        items: Vec::new(),
+        loose: None,
+        code: None,
+        aligned: Vec::new(),
+        in_head: false,
+        column: 0,
+    };
+    for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
+        drawing.event(event, range, on_link);
+    }
+    body
+}
+
+/// A run of text, and the bytes of the source it is.
+type Run = (String, Range<usize>);
+
+/// Where the drawing of a text is.
+struct Drawing<'a> {
+    source: &'a str,
+    highlights: &'a [Highlight],
+    /// The elements open at this point of the text, innermost last.
+    open: Vec<El>,
+    /// The list items open, innermost last: a task's marks its item.
+    items: Vec<El>,
+    /// An item's own text, outside a paragraph (a tight list's), as it is
+    /// drawn: the element it is in, and the bytes it has come to so far.
+    loose: Option<(El, Range<usize>)>,
+    /// A code block's code, and its text so far: drawn once it ends, the
+    /// line ending before the fence left out.
+    code: Option<(El, Vec<Run>)>,
+    /// The table's columns' alignments, whether its cells are its head's,
+    /// and the column the next cell is in.
+    aligned: Vec<Alignment>,
+    in_head: bool,
+    column: usize,
+}
+
+impl Drawing<'_> {
+    fn top(&self) -> El {
+        *self.open.last().expect("the body")
+    }
+
+    fn event(&mut self, event: Event, range: Range<usize>, on_link: Option<Callback<String>>) {
+        if let Some((_, text)) = &mut self.code {
+            match event {
+                Event::Text(value) => {
+                    text.push((value.to_string(), range));
+                    return;
+                }
+                Event::End(TagEnd::CodeBlock) => {
+                    let (code, mut text) = self.code.take().expect("a code block");
+                    if let Some((last, range)) = text.last_mut()
+                        && last.ends_with('\n')
+                    {
+                        last.pop();
+                        range.end -= 1;
+                    }
+                    for (value, range) in text {
+                        self.text(code, &value, range);
+                    }
+                    self.open.pop();
+                    return;
+                }
+                _ => {}
+            }
+        }
+        // An item's own text is in an element of its own, which lays it
+        // out in lines as a paragraph does.
+        let inline = matches!(
+            event,
+            Event::Text(_)
+                | Event::Code(_)
+                | Event::SoftBreak
+                | Event::HardBreak
+                | Event::TaskListMarker(_)
+                | Event::InlineHtml(_)
+                | Event::Start(
+                    Tag::Emphasis
+                        | Tag::Strong
+                        | Tag::Strikethrough
+                        | Tag::Link { .. }
+                        | Tag::Image { .. }
+                )
+        );
+        if inline && self.loose.is_none() && self.items.last() == Some(&self.top()) {
+            let text = el("div");
+            self.top().child(text);
+            self.open.push(text);
+            self.loose = Some((text, range.start..range.end));
+        } else if let Some((text, held)) = self.loose.clone() {
+            if self.top() == text && !inline {
+                text.attr(SOURCE, format!("{}-{}", held.start, held.end));
+                self.loose = None;
+                self.open.pop();
+            } else {
+                self.loose = Some((text, held.start..held.end.max(range.end)));
+            }
+        }
+        let top = self.top();
         match event {
             Event::Start(tag) => {
+                let lines = matches!(tag, Tag::Paragraph | Tag::Heading { .. } | Tag::TableCell);
                 let element = match tag {
                     Tag::Paragraph => el("p"),
                     Tag::Heading { level, .. } => el(match level {
@@ -119,15 +241,23 @@ pub fn render(source: &str, headings: Headings, on_link: Option<Callback<String>
                         }
                         pre.child(code);
                         top.child(pre);
+                        code.attr(SOURCE, format!("{}-{}", range.start, range.end));
                         // Text goes into the `code`; the `pre` is its box.
-                        open.push(code);
-                        continue;
+                        self.open.push(code);
+                        self.code = Some((code, Vec::new()));
+                        return;
                     }
-                    Tag::List(Some(_)) => el("ol"),
+                    Tag::List(Some(start)) => {
+                        let list = el("ol");
+                        if start != 1 {
+                            list.attr("start", start.to_string());
+                        }
+                        list
+                    }
                     Tag::List(None) => el("ul"),
                     Tag::Item => {
                         let item = el("li");
-                        items.push(item);
+                        self.items.push(item);
                         item
                     }
                     Tag::Emphasis => el("em"),
@@ -142,20 +272,20 @@ pub fn render(source: &str, headings: Headings, on_link: Option<Callback<String>
                         })
                     }
                     Tag::Table(alignments) => {
-                        aligned = alignments;
+                        self.aligned = alignments;
                         el("table")
                     }
                     Tag::TableHead => {
-                        (in_head, column) = (true, 0);
+                        (self.in_head, self.column) = (true, 0);
                         el("tr")
                     }
                     Tag::TableRow => {
-                        column = 0;
+                        self.column = 0;
                         el("tr")
                     }
                     Tag::TableCell => {
-                        let cell = el(if in_head { "th" } else { "td" });
-                        let align = match aligned.get(column) {
+                        let cell = el(if self.in_head { "th" } else { "td" });
+                        let align = match self.aligned.get(self.column) {
                             Some(Alignment::Center) => Some("center"),
                             Some(Alignment::Right) => Some("right"),
                             Some(Alignment::Left) => Some("left"),
@@ -164,35 +294,36 @@ pub fn render(source: &str, headings: Headings, on_link: Option<Callback<String>
                         if let Some(align) = align {
                             cell.attr("style", format!("text-align: {align}"));
                         }
-                        column += 1;
+                        self.column += 1;
                         cell
                     }
                     _ => el("span"),
                 };
+                if lines {
+                    element.attr(SOURCE, format!("{}-{}", range.start, range.end));
+                }
                 top.child(element);
-                open.push(element);
+                self.open.push(element);
             }
-            Event::End(TagEnd::Paragraph | TagEnd::Item) if open.len() == 1 => {}
+            Event::End(TagEnd::Paragraph | TagEnd::Item) if self.open.len() == 1 => {}
             Event::End(end) => {
                 if end == TagEnd::TableHead {
-                    in_head = false;
+                    self.in_head = false;
                 }
                 if end == TagEnd::Item {
-                    items.pop();
+                    self.items.pop();
                 }
-                if open.len() > 1 {
-                    open.pop();
+                if self.open.len() > 1 {
+                    self.open.pop();
                 }
             }
-            Event::Text(text) => {
-                top.text(&*text);
-            }
+            Event::Text(text) => self.text(top, &text, range),
             Event::Code(code) => {
-                top.child(el("code").text(&*code));
+                let element = el("code");
+                top.child(element);
+                self.text(element, &code, range);
             }
-            Event::SoftBreak => {
-                top.text(" ");
-            }
+            Event::SoftBreak => self.text(top, " ", range),
             Event::HardBreak => {
                 top.child(el("br"));
             }
@@ -200,7 +331,7 @@ pub fn render(source: &str, headings: Headings, on_link: Option<Callback<String>
                 top.child(el("hr"));
             }
             Event::TaskListMarker(done) => {
-                if let Some(item) = items.last() {
+                if let Some(item) = self.items.last() {
                     item.class(styles::TASK_ITEM);
                     if done {
                         item.class(styles::DONE);
@@ -212,11 +343,63 @@ pub fn render(source: &str, headings: Headings, on_link: Option<Callback<String>
                 }
                 top.child(task);
             }
-            Event::Html(html) | Event::InlineHtml(html) => {
-                top.text(&*html);
-            }
+            Event::Html(html) | Event::InlineHtml(html) => self.text(top, &html, range),
             _ => {}
         }
     }
-    open[0]
+
+    /// `value`, the text of the source's `range`, into `into`: the parts
+    /// of it a highlight covers in its class.
+    fn text(&self, into: El, value: &str, range: Range<usize>) {
+        let covering = |at: usize| {
+            (self.highlights.iter()).rposition(|highlight| highlight.source.contains(&at))
+        };
+        if !(self.highlights.iter()).any(|highlight| {
+            highlight.source.start < range.end && range.start < highlight.source.end
+        }) {
+            into.text(value);
+            return;
+        }
+        // Each character at the next equal one of the source, so the
+        // syntax around it is passed over; one with none (a decoded
+        // entity, a line ending drawn as a space) where the last left off.
+        let source = &self.source[range.clone()];
+        let mut cursor = 0;
+        let mut run: (Option<usize>, String) = (None, String::new());
+        let flush = |run: &mut (Option<usize>, String)| {
+            let text = std::mem::take(&mut run.1);
+            if text.is_empty() {
+                return;
+            }
+            match run.0 {
+                Some(index) => {
+                    into.child(
+                        el("span")
+                            .class(self.highlights[index].classes.clone())
+                            .text(text),
+                    );
+                }
+                None => {
+                    into.text(text);
+                }
+            }
+        };
+        for character in value.chars() {
+            let at = match source[cursor..].find(character) {
+                Some(found) => {
+                    let at = range.start + cursor + found;
+                    cursor += found + character.len_utf8();
+                    at
+                }
+                None => range.start + cursor,
+            };
+            let index = covering(at);
+            if index != run.0 {
+                flush(&mut run);
+                run.0 = index;
+            }
+            run.1.push(character);
+        }
+        flush(&mut run);
+    }
 }

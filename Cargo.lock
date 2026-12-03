@@ -2590,7 +2590,6 @@ dependencies = [
  "horizon-ui",
  "horizon-wiki",
  "keyboard-types",
- "markdown",
  "serde_json",
  "uuid",
  "wit-bindgen 0.63.0",

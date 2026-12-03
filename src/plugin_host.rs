@@ -761,6 +761,16 @@ impl Host for State {
         let element = El(self.own(node)?);
         Ok(host::lent(|page| page.inline_text(element)).flatten())
     }
+
+    fn attribute(&mut self, node: u64, name: String) -> wasmtime::Result<Option<String>> {
+        let element = El(self.own(node)?);
+        Ok(host::lent(|page| page.attribute(element, &name)).flatten())
+    }
+
+    fn contains(&mut self, ancestor: u64, node: u64) -> wasmtime::Result<bool> {
+        let (ancestor, element) = (El(self.own(ancestor)?), El(self.own(node)?));
+        Ok(host::lent(|page| page.contains(ancestor, element)).unwrap_or(false))
+    }
 }
 
 impl self::horizon::ui::desktop::Host for State {

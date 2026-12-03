@@ -13,7 +13,7 @@ use horizon::workspace::{Opening, Shell, Spawn, css, view};
 use horizon_control::contract::{EnvelopeBody, Invoke};
 use horizon_control::host::executor::ControlRequest;
 use horizon_terminal_core::TerminalSize;
-use horizon_ui::blitz_dom::NodeId;
+use horizon_ui::blitz_dom::{LocalName, NodeId};
 use horizon_ui::blitz_traits::events::{BlitzImeEvent, UiEvent};
 use horizon_ui::testing::{click_at, select};
 use horizon_ui::{App, El};
@@ -371,6 +371,59 @@ fn a_selected_passage_is_commented_on_and_its_thread_replied_in() {
     // Escape leaves the field.
     opened.key(Key::Named(NamedKey::Escape));
     opened.until("the field left", || opened.all("composer").is_empty());
+}
+
+/// What a selection covers is read as the page's text, across the
+/// elements a paragraph's text is in (bold, code) and in a list's item.
+#[test]
+fn a_selection_is_read_as_the_text_it_covers_across_bold_and_code() {
+    let opened = open("across");
+    // "helper runs no": from inside the bold to inside the code.
+    let root = opened.text_root(0);
+    select(&opened.app, (root, 4), (root, 18));
+    opened.until("the offer", || opened.all("offer").len() == 1);
+    opened.key(Key::Character("c".into()));
+    opened.until("the field", || opened.all("new").len() == 1);
+    assert!(
+        opened
+            .text_of(opened.all("new")[0])
+            .contains("“helper runs no”"),
+        "{}",
+        opened.text_of(opened.all("new")[0])
+    );
+}
+
+#[test]
+fn a_selection_in_a_lists_item_is_read_as_its_text() {
+    let opened = open("item");
+    // The element the second item's text is laid out in.
+    let item = {
+        let block = opened.all("block")[3];
+        let document = opened.app.document();
+        let document = document.borrow();
+        let mut next = vec![block];
+        let mut found = None;
+        while let Some(id) = next.pop() {
+            let node = document.get_node(id).unwrap();
+            if (node.element_data())
+                .is_some_and(|element| element.attr(LocalName::from("data-source")).is_some())
+            {
+                found = Some(El(id));
+                break;
+            }
+            next.extend(node.children.iter().rev());
+        }
+        found.expect("the item's text")
+    };
+    select(&opened.app, (item, 0), (item, 7));
+    opened.until("the offer", || opened.all("offer").len() == 1);
+    opened.key(Key::Character("c".into()));
+    opened.until("the field", || opened.all("new").len() == 1);
+    assert!(
+        opened.text_of(opened.all("new")[0]).contains("“another”"),
+        "{}",
+        opened.text_of(opened.all("new")[0])
+    );
 }
 
 #[test]

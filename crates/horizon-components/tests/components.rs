@@ -991,3 +991,98 @@ fn the_item_after_a_nested_markdown_list_is_as_far_as_any_other() {
     let after_nested = top(items[3]) - bottom(items[2]);
     assert_eq!(after_nested, between);
 }
+
+/// What lays out a line of Markdown's text keeps the bytes of the source
+/// it was drawn from: a paragraph, an item's text in a tight list, a code
+/// block's code (without the line ending before its fence).
+#[test]
+fn markdown_text_keeps_where_in_the_source_it_is() {
+    use horizon_components::markdown::{Headings, SOURCE, render};
+
+    const TEXT: &str = "A **bold** one.\n\n- an item\n- another\n\n```rust\nuse x;\n```\n";
+    let app = open(|| render(TEXT, Headings::Scaled, None));
+    let document = app.document();
+    let document = document.borrow();
+    let mut kept = Vec::new();
+    let mut next = vec![document.root_element().id];
+    while let Some(id) = next.pop() {
+        let node = document.get_node(id).unwrap();
+        if let Some(element) = node.element_data()
+            && let Some(at) = element.attr(horizon_ui::blitz_dom::LocalName::from(SOURCE))
+        {
+            let (start, end) = at.split_once('-').unwrap();
+            let range = start.parse::<usize>().unwrap()..end.parse::<usize>().unwrap();
+            kept.push((&TEXT[range], node.text_content()));
+        }
+        next.extend(node.children.iter().rev());
+    }
+    assert_eq!(
+        kept,
+        [
+            // (A paragraph's bytes run to the end of its line.)
+            ("A **bold** one.\n", "A bold one.".to_string()),
+            ("an item", "an item".to_string()),
+            ("another", "another".to_string()),
+            ("```rust\nuse x;\n```", "use x;".to_string()),
+        ]
+    );
+}
+
+/// The parts of the source a highlight names are drawn in its class, cut
+/// where the Markdown's own elements are; the later of two covering a
+/// character wins.
+#[test]
+fn markdown_draws_the_highlighted_parts_of_the_source_in_their_class() {
+    use horizon_components::markdown::{Headings, Highlight, render_highlighted};
+
+    mod styles {
+        horizon_ui::css_module! {"
+            .hit { font-weight: 600; }
+            .focus { font-style: italic; }
+        "}
+    }
+    // "bold** wo": from inside the strong to inside the next word.
+    const TEXT: &str = "a **bold** word";
+    let app = open(|| {
+        render_highlighted(
+            TEXT,
+            Headings::Scaled,
+            None,
+            &[
+                Highlight {
+                    source: 4..13,
+                    classes: vec![styles::HIT],
+                },
+                Highlight {
+                    source: 11..12,
+                    classes: vec![styles::HIT, styles::FOCUS],
+                },
+            ],
+        )
+    });
+    let text = |class| -> Vec<String> {
+        let document = app.document();
+        let document = document.borrow();
+        (all(&app, class).into_iter())
+            .map(|id| document.get_node(id).unwrap().text_content())
+            .collect()
+    };
+    assert_eq!(text("hit"), ["bold", " ", "w", "o"]);
+    assert_eq!(text("focus"), ["w"]);
+}
+
+/// A list numbered from another number than one starts from it.
+#[test]
+fn a_markdown_list_starts_from_its_first_number() {
+    use horizon_components::markdown::{Headings, render};
+
+    let app = open(|| render("3. three\n4. four\n", Headings::Scaled, None));
+    let lists = tagged(&app, "ol");
+    let document = app.document();
+    let document = document.borrow();
+    let list = document.get_node(lists[0]).unwrap().element_data().unwrap();
+    assert_eq!(
+        list.attr(horizon_ui::blitz_dom::LocalName::from("start")),
+        Some("3")
+    );
+}

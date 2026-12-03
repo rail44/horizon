@@ -163,13 +163,12 @@ Diagrams are deferred; gpui-component (7591a35) has no mermaid rendering.
     gpui-component's `TextView` also uses, whose nodes carry source
     offsets): the values of its text nodes in order, with a separator
     between blocks, plus a map from each logical character to its source
-    offset. The view converts through source positions, so its own
-    rendered string need not match: a selection's
-    `selected_source_range()` maps to a logical range, and a stored
-    logical range maps back to a source range and then, with
-    `RenderedText::range_for_source()`, to a rendered range for
-    `set_range_highlights()` (all public on `TextViewState` at
-    gpui-kit 7591a35). Agents build the same logical text from the source
+    offset. The view draws each block with the shared Markdown
+    (`horizon_components::markdown`) and converts through source
+    positions: a thread's passage is highlighted by its source bytes, and
+    a selected element's text is read against the logical text of the
+    source bytes it says it was drawn from (its `data-source`), each
+    drawn character matched to the next equal logical one. Agents build the same logical text from the source
     with no gpui dependency. Positions count Unicode code points. The
     separator, the character map and the parse options are pinned in
     `crates/horizon-wiki/src/logical.rs` (stage 2.2 below).

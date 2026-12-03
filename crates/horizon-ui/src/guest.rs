@@ -477,6 +477,16 @@ impl Page<'_> {
     pub fn inline_text(&self, element: El) -> Option<String> {
         host::inline_text(id(element))
     }
+
+    /// An element's attribute, as it is set now; `None` where it is not.
+    pub fn attribute(&self, element: El, name: &str) -> Option<String> {
+        host::attribute(id(element), name)
+    }
+
+    /// Whether `element` is `ancestor` or inside it.
+    pub fn contains(&self, ancestor: El, element: El) -> bool {
+        host::contains(id(ancestor), id(element))
+    }
 }
 
 /// Runs `work` after every layout from now on, for as long as what it was

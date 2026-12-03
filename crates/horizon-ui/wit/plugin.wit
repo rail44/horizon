@@ -118,6 +118,10 @@ interface document {
     /// and its inline descendants', in order. None for an element that
     /// lays out blocks, or has not been laid out.
     inline-text: func(node: u64) -> option<string>;
+    /// An element's attribute, as it is set now; None where it is not.
+    attribute: func(node: u64, name: string) -> option<string>;
+    /// Whether `node` is `ancestor` or inside it.
+    contains: func(ancestor: u64, node: u64) -> bool;
 }
 
 /// What every plugin exports: the events at the nodes it listens at,

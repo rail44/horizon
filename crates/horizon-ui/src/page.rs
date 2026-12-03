@@ -137,6 +137,27 @@ impl Page<'_> {
         Some(layout.text.clone())
     }
 
+    /// An element's attribute, as it is set now; `None` where it is not.
+    pub fn attribute(&self, element: El, name: &str) -> Option<String> {
+        let node = self.0.get_node(element.0)?;
+        let value = node
+            .element_data()?
+            .attr(blitz_dom::LocalName::from(name))?;
+        Some(value.to_string())
+    }
+
+    /// Whether `element` is `ancestor` or inside it.
+    pub fn contains(&self, ancestor: El, element: El) -> bool {
+        let mut at = Some(element.0);
+        while let Some(id) = at {
+            if id == ancestor.0 {
+                return true;
+            }
+            at = self.0.get_node(id).and_then(|node| node.parent);
+        }
+        false
+    }
+
     /// What the elements the focus is in keep of their keys
     /// ([`El::keys`]), from the one with the focus outwards, as they keep
     /// it: each one's attribute, and whether it takes every key. Those

@@ -25,8 +25,8 @@
 //! Here is the view put together: the header, the page's blocks, the
 //! margin and where its items are placed after a layout. What it keeps
 //! and what is done to it is `state`, a thread's card and the dialog are
-//! `thread`, a block's text with its marks is `render`, and the sheet is
-//! `styles`.
+//! `thread`, and the sheet is `styles`. A block's text is the shared
+//! Markdown's, its threads' passages highlighted in it.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -40,11 +40,11 @@ use horizon_ui::{
 };
 use horizon_ui::{effect, memo, untrack};
 
+use horizon_components::markdown::{self, Headings, Highlight};
 use horizon_components::{Button, ButtonSize, Chip, Notice, NoticeTone, Press, Tone};
 use horizon_ui::keys::Key;
 use horizon_wiki::view_model::{PlacedThread, WikiPage};
 
-mod render;
 mod state;
 mod styles;
 mod thread;
@@ -285,19 +285,38 @@ fn build(given: Wiki) -> El {
         };
         match line {
             Line::Block { index, .. } => {
-                let focused = state.focused.get_untracked();
-                let marks: Vec<render::Mark> = (page.threads.iter())
-                    .filter_map(|placed| {
-                        let lit = focused.as_ref() == Some(&placed.thread.root.id);
-                        Some((placed.anchor.range()?, lit))
-                    })
-                    .collect();
                 let Some(range) = page.blocks.get(*index).cloned() else {
                     return el("div");
                 };
+                // The threads' passages in the block, as bytes of its
+                // own: the one in focus last, over the others.
+                let focused = state.focused.get_untracked();
+                let mut marks: Vec<(bool, Highlight)> = (page.threads.iter())
+                    .filter_map(|placed| {
+                        let source = placed.source.as_ref()?;
+                        let (start, end) =
+                            (source.start.max(range.start), source.end.min(range.end));
+                        let lit = focused.as_ref() == Some(&placed.thread.root.id);
+                        let classes = match lit {
+                            true => vec![styles::MARK, styles::FOCUSED],
+                            false => vec![styles::MARK],
+                        };
+                        (start < end).then(|| {
+                            let source = start - range.start..end - range.start;
+                            (lit, Highlight { source, classes })
+                        })
+                    })
+                    .collect();
+                marks.sort_by_key(|(lit, _)| *lit);
+                let marks: Vec<Highlight> = marks.into_iter().map(|(_, mark)| mark).collect();
                 let on_link = Callback::new(move |target: String| state.follow_link(&target));
-                let (element, pieces) = render::block(&page, range, &marks, on_link);
-                drawing.pieces.borrow_mut().insert(*index, pieces);
+                let element = markdown::render_highlighted(
+                    &page.document.body[range],
+                    Headings::Scaled,
+                    Some(on_link),
+                    &marks,
+                )
+                .class(styles::BLOCK);
                 drawing.blocks.borrow_mut().insert(*index, element);
                 // The block of the thread worked on is kept in view: the
                 // passage of one being opened, built again for its marks.
@@ -523,10 +542,9 @@ fn build(given: Wiki) -> El {
             }
         }
     });
-    // The pieces and elements of blocks that are gone are let go of.
+    // The elements of blocks that are gone are let go of.
     effect(move |_| {
         let count = state.page.get().map_or(0, |page| page.blocks.len());
-        held.pieces.borrow_mut().retain(|index, _| *index < count);
         held.blocks.borrow_mut().retain(|index, _| *index < count);
     });
 

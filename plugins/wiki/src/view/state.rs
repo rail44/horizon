@@ -15,11 +15,11 @@ use horizon_ui::{Callback, El, Page, el};
 use horizon_ui::{Resource, Setter, Stored, effect, memo, signal, untrack};
 use horizon_wiki::Store;
 
+use horizon_components::markdown;
 use horizon_markdown::{LinkTarget, resolve_link};
 use horizon_wiki::annotation::{Agent, markdown_body};
 use horizon_wiki::view_model::{PlacedThread, WikiPage};
 
-use super::render::Piece;
 use super::{Wiki, styles};
 
 const NO_SELECTION: &str = "Select text in the page to comment on it";
@@ -47,8 +47,7 @@ pub(super) struct Held {
     /// The watches on the files drawn from: a change of one reads the
     /// page again.
     pub(super) watches: RefCell<Vec<horizon_ui::guest::Watch>>,
-    /// Each block's runs of text, and its element.
-    pub(super) pieces: RefCell<HashMap<usize, Vec<Piece>>>,
+    /// Each block's element.
     pub(super) blocks: RefCell<HashMap<usize, El>>,
     /// What is in the margin, in order: the block each item is beside and
     /// the item's slot. And each slot's element.
@@ -241,7 +240,6 @@ impl State {
             set_reach,
             held: Stored::new(Rc::new(Held {
                 watches: RefCell::default(),
-                pieces: RefCell::default(),
                 blocks: RefCell::default(),
                 beside: RefCell::default(),
                 asides: RefCell::default(),
@@ -505,30 +503,36 @@ impl State {
         self.on_back.run(());
     }
 
-    /// The logical characters the page's selection covers, read through
-    /// the runs of text the blocks drew.
+    /// The logical characters the page's selection covers. Each element
+    /// the selection is in says which bytes of its block's source it was
+    /// drawn from; its text is read against those bytes' logical text.
     pub(super) fn selected(&self, page: &Page) -> Option<Range<usize>> {
+        let wiki = self.page.get_untracked()?;
         let held = self.held();
-        let pieces = held.pieces.borrow();
+        let blocks = held.blocks.borrow();
         let mut covered: Option<Range<usize>> = None;
         for (root, start, end) in page.selection() {
-            let Some(text) = page.inline_text(root) else {
+            let Some(block) = (blocks.iter())
+                .find(|(_, element)| page.contains(**element, root))
+                .and_then(|(index, _)| wiki.blocks.get(*index))
+            else {
                 continue;
             };
-            // Each run is found where it is in the element's text, in
-            // order.
-            let mut from = 0;
-            for piece in pieces.values().flatten().filter(|piece| piece.root == root) {
-                let Some(at) = text[from..].find(&piece.value).map(|at| at + from) else {
-                    continue;
-                };
-                from = at + piece.value.len();
-                let (low, high) = (start.max(at), end.min(from));
-                let Some(logical) = piece.logical.as_ref().filter(|_| low < high) else {
-                    continue;
-                };
-                let chars = |byte: usize| piece.value[..byte - at].chars().count();
-                let (low, high) = (logical.start + chars(low), logical.start + chars(high));
+            let drawn_from = (page.attribute(root, markdown::SOURCE))
+                .and_then(|at| {
+                    let (start, end) = at.split_once('-')?;
+                    Some(start.parse::<usize>().ok()?..end.parse::<usize>().ok()?)
+                })
+                .map(|bytes| block.start + bytes.start..block.start + bytes.end);
+            let (Some(source), Some(text)) = (drawn_from, page.inline_text(root)) else {
+                continue;
+            };
+            let Some(logical) = wiki.logical_range(source) else {
+                continue;
+            };
+            let at = logical_offsets(&text, &wiki.quote_of(logical.clone()));
+            let (low, high) = (logical.start + at(start), logical.start + at(end));
+            if low < high {
                 covered = Some(match covered {
                     Some(earlier) => earlier.start.min(low)..earlier.end.max(high),
                     None => low..high,
@@ -537,4 +541,25 @@ impl State {
         }
         covered
     }
+}
+
+/// For drawn text and the logical text it shows, the logical character a
+/// byte of the drawn text is at. Each drawn character is matched to the
+/// next equal one of the logical text (any white space to any), within a
+/// few; one with none (a task's box, an image's text) is passed over.
+fn logical_offsets(drawn: &str, logical: &str) -> impl Fn(usize) -> usize + use<> {
+    let logical: Vec<char> = logical.chars().collect();
+    let same = |a: char, b: char| a == b || (a.is_whitespace() && b.is_whitespace());
+    let mut at = Vec::with_capacity(drawn.len() + 1);
+    let mut next = 0;
+    for character in drawn.chars() {
+        at.extend(std::iter::repeat_n(next, character.len_utf8()));
+        let found =
+            (next..(next + 3).min(logical.len())).find(|index| same(character, logical[*index]));
+        if let Some(found) = found {
+            next = found + 1;
+        }
+    }
+    at.push(next);
+    move |byte| at.get(byte).copied().unwrap_or(next)
 }
