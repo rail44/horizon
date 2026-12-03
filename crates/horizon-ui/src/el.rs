@@ -254,11 +254,33 @@ impl El {
             if document.get_node(self.0).is_none() {
                 return;
             }
+            // blitz-dom puts what is taken out back at the start of its
+            // scroll: each box is given where it was again.
+            let mut scrolled = Vec::new();
+            let mut pending = vec![self.0];
+            while let Some(id) = pending.pop() {
+                let Some(node) = document.get_node(id) else {
+                    continue;
+                };
+                pending.extend(node.children.iter().copied());
+                if !node.is_element() {
+                    continue;
+                }
+                let offset = *node.scroll_offset();
+                if (offset.x, offset.y) != (0., 0.) {
+                    scrolled.push((id, offset));
+                }
+            }
             let mut mutator = document.mutate();
             if mutator.node_has_parent(self.0) {
                 mutator.remove_node(self.0);
             }
             drop(mutator);
+            for (id, offset) in scrolled {
+                if let Some(node) = document.get_node_mut(id) {
+                    *node.scroll_offset_mut() = offset;
+                }
+            }
             // blitz-dom let go of the widgets of what was taken out: each
             // is made again, to go with its element.
             let shared = shared();

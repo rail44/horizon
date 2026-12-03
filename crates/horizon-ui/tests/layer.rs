@@ -474,6 +474,46 @@ fn an_element_taken_out_of_the_page_has_no_box_once_the_box_around_it_is_gone() 
 }
 
 #[test]
+fn an_element_taken_out_and_put_back_is_scrolled_where_it_was() {
+    use horizon_ui::blitz_dom::ScrollBehavior;
+
+    const SCROLLING: &str = "
+        .box { height: 200px; overflow-y: scroll; }
+        .row { height: 40px; }
+    ";
+    let mut parts = None;
+    let app = App::new(400, 300, "Test", SCROLLING, || {
+        let scroller = el("div")
+            .class("box")
+            .children((0..20).map(|_| el("div").class("row")));
+        // As a pane is: the scrolling box is inside what is taken out.
+        let kept = el("div").child(scroller);
+        let root = el("div").child(kept);
+        parts = Some((root, kept, scroller));
+        root
+    });
+    let (root, kept, scroller) = parts.unwrap();
+    app.resolve();
+    (app.document().borrow_mut()).scroll_to(scroller.0, 0., 300., ScrollBehavior::Instant);
+    app.resolve();
+    let scrolled = || {
+        let document = app.document();
+        let document = document.borrow();
+        document.get_node(scroller.0).unwrap().scroll_offset().y
+    };
+    assert_eq!(scrolled(), 300.);
+
+    // As a tab switched away from and back to does with its pane.
+    kept.detach();
+    app.run_effects();
+    app.resolve();
+    root.child(kept);
+    app.run_effects();
+    app.resolve();
+    assert_eq!(scrolled(), 300.);
+}
+
+#[test]
 fn what_is_added_to_an_element_while_it_is_out_of_the_page_is_laid_out_when_it_is_back() {
     let (shown, set_shown) = signal(false);
     let mut parts = None;

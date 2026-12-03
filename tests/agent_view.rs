@@ -365,6 +365,44 @@ fn a_turn_taller_than_the_view_is_followed_as_it_grows() {
     assert!(end - at <= 1., "{at} {end}");
 }
 
+/// Another tab shown and this one shown again, the conversation is where
+/// it was scrolled to.
+#[test]
+fn the_conversation_is_where_it_was_after_another_tab_was_shown() {
+    let opened = open(30);
+    opened.settle();
+    opened.wheel(-500.);
+    let column = opened.all("column")[0];
+    let scrolled = || {
+        let document = opened.app.document();
+        let document = document.borrow();
+        document.get_node(column).unwrap().scroll_offset().y
+    };
+    let was = scrolled();
+    assert!(was > 0., "{was}");
+
+    let agent = (opened.shell.model.with_untracked(Workspace::cursor_pane_id)).unwrap();
+    let shown = || {
+        let document = opened.app.document();
+        let document = document.borrow();
+        (document.get_node(column)).is_some_and(|node| node.flags.is_in_document())
+    };
+    // The workspace's terminal tab shown in its place.
+    opened
+        .shell
+        .set_model
+        .update(|model| _ = model.activate_tab_index(0));
+    opened.settle();
+    assert!(!shown());
+    opened
+        .shell
+        .set_model
+        .update(|model| _ = model.show_tab_of(agent));
+    opened.until("the conversation shown", shown);
+    opened.settle();
+    assert_eq!(scrolled(), was);
+}
+
 #[test]
 fn a_long_history_is_scrolled_through_with_few_units_built() {
     let opened = open(200);
