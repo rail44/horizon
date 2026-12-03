@@ -453,7 +453,7 @@ interface sessions {
         attention: option<attention>,
         /// Whether it is at work.
         working: bool,
-        /// A program's name for itself, such as `claude-code`.
+        /// The program's name, such as `claude-code` or a configured agent name.
         app: option<string>,
         /// What it does or asks, in a line of its own words.
         detail: option<string>,
@@ -683,6 +683,8 @@ interface hosted-sessions {
     record summary {
         title: option<string>,
         directory: option<string>,
+        /// The program the session runs on, if its host gives it a name.
+        app: option<string>,
         /// What it is doing, in its kind's own word, as the list shows it.
         doing: string,
         /// What it does or asks, in a line of its own words.

@@ -969,6 +969,7 @@ fn a_state_kept_with_a_programs_words_in_it_is_still_read() {
 pub(crate) fn agent_activity(word: &str) -> crate::types::Doing {
     use crate::types::{Attention, Doing, HostedActivity};
     Doing::Hosted(HostedActivity {
+        app: None,
         state: word.to_string(),
         attention: match word {
             "waiting-for-approval" => Some(Attention::Approval),

@@ -92,6 +92,7 @@ mod tests {
     fn agent(word: &str) -> SessionActivity {
         SessionActivity {
             doing: Doing::Hosted(HostedActivity {
+                app: None,
                 state: word.to_string(),
                 attention: (word == "waiting-for-approval").then_some(Attention::Approval),
                 working: matches!(word, "running" | "running-a-tool"),

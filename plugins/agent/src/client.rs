@@ -476,6 +476,10 @@ pub struct Session {
 }
 
 impl Session {
+    pub(crate) fn agent_name(&self) -> &str {
+        &self.generation.agent
+    }
+
     /// The session its agent's process `generation` names `own`.
     fn new(own: String, generation: Rc<Generation>, directory: Option<String>) -> Rc<Self> {
         Rc::new(Self {

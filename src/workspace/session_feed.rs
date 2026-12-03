@@ -48,7 +48,7 @@ fn told(activity: SessionActivity) -> Told {
         working: activity.working(),
         app: match &activity.doing {
             Doing::Program(program) => program.app.clone(),
-            Doing::Hosted(_) => None,
+            Doing::Hosted(hosted) => hosted.app.clone(),
         },
         since_ms: activity.since_ms,
         seen: activity.seen,

@@ -220,6 +220,8 @@ enum DoingState {
     Hosted {
         state: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         attention: Option<String>,
         #[serde(default)]
         working: bool,
@@ -241,6 +243,7 @@ impl From<&Doing> for DoingState {
             },
             Doing::Hosted(hosted) => Self::Hosted {
                 state: hosted.state.clone(),
+                app: hosted.app.clone(),
                 attention: hosted
                     .attention
                     .map(|attention| attention.label().to_string()),
@@ -270,12 +273,14 @@ impl DoingState {
             }),
             Self::Hosted {
                 state,
+                app,
                 attention,
                 working,
                 present,
                 finished,
             } => Doing::Hosted(HostedActivity {
                 state,
+                app,
                 attention: match attention {
                     Some(attention) => Some(Attention::from_label(&attention)?),
                     None => None,

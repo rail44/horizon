@@ -1401,7 +1401,11 @@ fn offline_agent() -> (PathBuf, Arc<horizon::agent_program::AgentProgram>) {
 /// extension's command.
 #[test]
 fn a_new_agent_session_is_the_agent_extensions() {
-    let (dir, program) = offline_agent();
+    let (dir, mut program) = offline_agent();
+    let program_config = Arc::get_mut(&mut program).unwrap();
+    let mut configured = program_config.agents[0].clone();
+    configured.name = "offline-acp".to_string();
+    program_config.agents.push(configured);
     let opened = open_with(Opening {
         agent_program: Some(program),
         ..Opening::default()
@@ -1409,7 +1413,7 @@ fn a_new_agent_session_is_the_agent_extensions() {
     let answer = opened.answered(
         "new",
         serde_json::json!({
-            "plugin": "agent", "named": { "prompt": "hello" }, "directory": "/tmp",
+            "plugin": "agent", "named": { "agent": "offline-acp", "prompt": "hello" }, "directory": "/tmp",
             "activate": true,
         }),
     );
@@ -1431,7 +1435,6 @@ fn a_new_agent_session_is_the_agent_extensions() {
         summary().is_some_and(|summary| summary.title == "hello")
     });
     assert!(opened.shell.keeps_hosted(session));
-
     // The control plane's `send`, as the CLI sends it: the agent
     // extension's command.
     let answer = opened.answered(
@@ -1443,6 +1446,15 @@ fn a_new_agent_session_is_the_agent_extensions() {
     );
     std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
     opened.until("what was sent", || opened.text().contains("and again"));
+
+    let answer = opened.answered(
+        "new",
+        serde_json::json!({ "plugin": "sessions", "directory": "/", "activate": true }),
+    );
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.until("the configured agent in the session list", || {
+        opened.text().contains("offline-acp")
+    });
 
     // Terminated, it is let go of.
     let answer = opened.ask(

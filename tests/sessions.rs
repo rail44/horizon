@@ -334,8 +334,9 @@ fn make(opened: &Opened, places: &Places) -> Made {
             };
         // (An agent session's activity as the agent extension reads its
         // status.)
-        let agent = |word: &str| {
+        let agent = |word: &str, app: Option<&str>| {
             Doing::Hosted(horizon_workspace::types::HostedActivity {
+                app: app.map(str::to_string),
                 state: word.to_string(),
                 attention: match word {
                     "waiting-for-approval" => Some(horizon_workspace::types::Attention::Approval),
@@ -353,7 +354,7 @@ fn make(opened: &Opened, places: &Places) -> Made {
             SessionKind::Hosted("agent"),
             "build",
             &letters,
-            agent("waiting-for-approval"),
+            agent("waiting-for-approval", Some("horizon")),
             Some("Run bash"),
             100,
         );
@@ -362,7 +363,7 @@ fn make(opened: &Opened, places: &Places) -> Made {
             SessionKind::Hosted("agent"),
             "tests",
             &letters,
-            agent("running"),
+            agent("running", Some("claude")),
             None,
             200,
         );
@@ -385,7 +386,7 @@ fn make(opened: &Opened, places: &Places) -> Made {
             SessionKind::Hosted("agent"),
             "wiki",
             &notes,
-            agent("completed"),
+            agent("completed", None),
             Some("Updated two pages."),
             400,
         );
@@ -746,10 +747,10 @@ fn the_sessions_are_listed_by_project_with_what_waits_first() {
     // title and since when, and under it its kind, state and words.
     let rows = opened.texts("label");
     assert!(
-        rows[0].starts_with("build") && rows[0].ends_with("agent · approval · Run bash"),
+        rows[0].starts_with("build") && rows[0].ends_with("horizon · approval · Run bash"),
         "{rows:?}"
     );
-    assert!(rows[1].contains("working"), "{rows:?}");
+    assert!(rows[1].ends_with("claude · working"), "{rows:?}");
     assert!(
         rows[2].contains("codex") && rows[2].contains("unseen"),
         "{rows:?}"
@@ -799,7 +800,7 @@ fn the_sessions_are_listed_by_project_with_what_waits_first() {
     opened.key(Key::Named(NamedKey::Escape));
     opened.until("all of them", || opened.titles().len() == 5);
     opened.character("/");
-    opened.commit("working");
+    opened.commit("claude working");
     opened.until("the one found", || opened.titles() == ["build", "tests"]);
     opened.key(Key::Named(NamedKey::Enter));
     assert_eq!(opened.titles(), ["build", "tests"]);

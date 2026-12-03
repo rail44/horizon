@@ -121,6 +121,7 @@ mod fixture_provider {
                 hosted_sessions::Summary {
                     title: Some(format!("hosted {}", &id[..8])),
                     directory: Some("/tmp".to_string()),
+                    app: None,
                     doing: match times {
                         0 => "running".to_string(),
                         _ => "waiting-for-input".to_string(),

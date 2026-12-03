@@ -216,6 +216,7 @@ mod agent {
         hosted_sessions::Summary {
             title,
             directory,
+            app: Some(session.agent_name().to_string()),
             attention,
             working: matches!(doing.as_str(), "running" | "running-a-tool"),
             present: !matches!(doing.as_str(), "loading" | "unavailable" | "terminated"),

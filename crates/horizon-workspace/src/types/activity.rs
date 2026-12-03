@@ -36,6 +36,8 @@ pub enum Doing {
 /// the reading that is the same for every kind.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HostedActivity {
+    /// The program the session runs on, as its host names it.
+    pub app: Option<String>,
     /// What it is doing, in its kind's word.
     pub state: String,
     /// What it waits on its owner for, if it does.
@@ -54,6 +56,7 @@ impl HostedActivity {
     pub fn unavailable() -> Self {
         Self {
             state: "unavailable".to_string(),
+            app: None,
             attention: None,
             working: false,
             present: false,
