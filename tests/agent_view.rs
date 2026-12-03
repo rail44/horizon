@@ -408,6 +408,20 @@ fn an_approval_is_answered_from_the_view_by_key_or_click() {
 }
 
 #[test]
+fn background_work_has_a_line_whose_stop_stops_it() {
+    let opened = open(0);
+    opened.send("job");
+    opened.until("the job's line", || !opened.all("stop-terminal").is_empty());
+    let text = opened.text();
+    assert!(text.contains("Background · sleep 600"), "{text}");
+
+    opened.click(opened.all("stop-terminal")[0]);
+    opened.until("the agent told", || opened.text().contains("stopped job-1"));
+    opened.until("the line gone", || opened.all("stop-terminal").is_empty());
+    assert!(!opened.text().contains("Background · sleep 600"));
+}
+
+#[test]
 fn the_model_picker_is_over_the_workspace_and_sets_what_is_picked() {
     use horizon::workspace::Modal;
     let opened = open(1);

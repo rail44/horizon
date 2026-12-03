@@ -156,6 +156,8 @@ pub struct Task {
     pub activity: String,
     /// What the task asks the human to approve, shown under its line.
     pub approval: Option<Approval>,
+    /// The terminal the human can stop, for background work that is one.
+    pub stop: Option<String>,
 }
 
 /// What Enter and Escape in an empty composer mean.

@@ -10,7 +10,10 @@
 //!   says `approved` or `denied` once answered;
 //! - `stream <n>`: it says `part <i>` n times, a message each, 30 ms apart;
 //! - `think <ms>`: it thinks for that long (a thought), then says
-//!   `thought it over`.
+//!   `thought it over`;
+//! - `job`: it starts background work, `sleep 600` in a terminal
+//!   (`job-1`) that the client can stop (`terminal/cancel`), and says
+//!   `stopped job-1` once it is stopped.
 //!
 //! Its sessions have a model, of two groups (`Alpha`: `alpha-1`, `alpha-2`;
 //! `Beta`: `beta-1`), and an effort (`low`, `high`), which the client can
@@ -38,6 +41,24 @@ fn respond(id: &Value, result: Value) {
 fn update(session: &v2::SessionId, update: v2::SessionUpdate) {
     let notification = v2::UpdateSessionNotification::new(session.clone(), update);
     send(&json!({ "jsonrpc": "2.0", "method": "session/update", "params": value(notification) }));
+}
+
+/// The terminal `job` starts.
+const JOB: &str = "job-1";
+
+/// The session idle, its background `job-1` while `running`.
+fn job_idle(session: &v2::SessionId, running: bool) {
+    let background = match running {
+        true => vec![v2::BackgroundWork::Terminal(v2::BackgroundTerminal::new(
+            JOB,
+        ))],
+        false => Vec::new(),
+    };
+    let idle = v2::IdleStateUpdate::new().background(background);
+    update(
+        session,
+        v2::SessionUpdate::StateUpdate(v2::StateUpdate::Idle(idle)),
+    );
 }
 
 fn fresh() -> String {
@@ -264,10 +285,31 @@ fn main() {
                         std::thread::sleep(std::time::Duration::from_millis(30));
                     }
                     idle(&session);
+                } else if text == "job" {
+                    user(&session, &text);
+                    running(&session);
+                    let terminal = v2::TerminalUpdate::new(JOB)
+                        .command("sleep 600".to_string())
+                        .capabilities(
+                            v2::TerminalCapabilities::new()
+                                .cancel(v2::TerminalCancelCapabilities::new()),
+                        );
+                    update(&session, v2::SessionUpdate::TerminalUpdate(terminal));
+                    agent(&session, "started job-1");
+                    job_idle(&session, true);
                 } else {
                     turn(&session, &text, &format!("answer to: {text}"));
                 }
                 respond(&id, value(v2::PromptResponse::new(fresh())));
+            }
+            "terminal/cancel" => {
+                let ended = v2::TerminalUpdate::new(JOB)
+                    .exit_status(v2::TerminalExitStatus::new().signal("SIGTERM".to_string()))
+                    .capabilities(None);
+                update(&session, v2::SessionUpdate::TerminalUpdate(ended));
+                job_idle(&session, false);
+                agent(&session, "stopped job-1");
+                respond(&id, json!({}));
             }
             "session/cancel" => {}
             "session/close" => respond(&id, json!({})),

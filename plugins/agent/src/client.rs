@@ -542,6 +542,22 @@ impl Session {
         }
     }
 
+    /// Stops the session's background terminal `terminal` (ACP's
+    /// `terminal/cancel`); the agent tells of its end.
+    pub fn cancel_terminal(self: &Rc<Self>, terminal: String) {
+        let session = self.clone();
+        horizon_ui::guest::spawn(async move {
+            let request =
+                v2::CancelTerminalRequest::new(v2::SessionId::new(session.id.clone()), terminal);
+            let sent = (session.generation.connection)
+                .request::<Value>(AGENT_METHOD_NAMES.terminal_cancel, &request)
+                .await;
+            if let Err(error) = sent {
+                session.notice(format!("stopping the terminal failed: {error}"));
+            }
+        });
+    }
+
     pub async fn set_option(&self, id: String, value: String) -> Result<(), String> {
         self.set(id, v2::SessionConfigOptionValue::id(value)).await
     }
