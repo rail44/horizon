@@ -19,6 +19,19 @@ use horizon_workspace::{PaneId, PluginPane, SessionId, SessionKind};
 
 use super::{Shell, Start, plugins};
 use crate::provided::{Carried, ProvidedCall};
+use crate::wake::Wake;
+
+/// What the host calls of a hosting extension itself, typed (`world
+/// hosting`): what does not go through [`Carried`].
+mod hosting {
+    wasmtime::component::bindgen!({
+        path: "crates/horizon-ui/wit",
+        world: "hosting",
+        exports: { default: async | store },
+    });
+}
+
+use hosting::exports::horizon::ui::hosted_sessions as given;
 
 /// The interface a hosting extension exports.
 pub const HOSTED: &str = "horizon:ui/hosted-sessions";
@@ -54,9 +67,9 @@ pub(super) struct Hosted {
     extension: &'static str,
     /// The number the extension's `session` is held under.
     held: u32,
-    /// The wait for its summary to change; dropped with this, which ends
-    /// the wait.
-    watching: Option<Answering>,
+    /// Its summary as the extension last gave it, which the extension
+    /// gives for as long as this is held.
+    summary: Option<tokio::sync::watch::Receiver<Summary>>,
 }
 
 /// What the session list shows of a session, as its extension says it.
@@ -72,42 +85,56 @@ pub struct Summary {
     pub finished: bool,
 }
 
-impl Summary {
-    fn of(carried: Option<Carried>) -> Option<Self> {
-        let Some(Carried::Record(fields)) = carried else {
-            return None;
-        };
-        let text = |carried: &Carried| match carried {
-            Carried::String(text) => Some(text.clone()),
-            _ => None,
-        };
-        let optional = |carried: &Carried| match carried {
-            Carried::Option(Some(inner)) => text(inner),
-            _ => None,
-        };
-        let mut summary = Self::default();
-        for (name, value) in &fields {
-            match name.as_str() {
-                "title" => summary.title = optional(value),
-                "directory" => summary.directory = optional(value),
-                "doing" => summary.doing = text(value).unwrap_or_default(),
-                "detail" => summary.detail = optional(value),
-                "attention" => {
-                    summary.attention = match value {
-                        Carried::Option(Some(inner)) => match &**inner {
-                            Carried::Enum(case) => Attention::from_label(case),
-                            _ => None,
-                        },
-                        _ => None,
-                    };
-                }
-                "working" => summary.working = matches!(value, Carried::Bool(true)),
-                "present" => summary.present = matches!(value, Carried::Bool(true)),
-                "finished" => summary.finished = matches!(value, Carried::Bool(true)),
-                _ => {}
-            }
+impl From<given::Summary> for Summary {
+    fn from(given: given::Summary) -> Self {
+        Self {
+            title: given.title,
+            directory: given.directory,
+            doing: given.doing,
+            detail: given.detail,
+            attention: given.attention.map(|attention| match attention {
+                given::Attention::Approval => Attention::Approval,
+                given::Attention::Input => Attention::Input,
+                given::Attention::Login => Attention::Login,
+                given::Attention::Blocked => Attention::Blocked,
+                given::Attention::Failed => Attention::Failed,
+            }),
+            working: given.working,
+            present: given.present,
+            finished: given.finished,
         }
-        Some(summary)
+    }
+}
+
+/// Takes in a session's summary as its extension's stream gives it: the
+/// latest, which the shell reads when the page is woken.
+struct Told {
+    latest: tokio::sync::watch::Sender<Summary>,
+    wake: Wake,
+}
+
+impl<D> wasmtime::component::StreamConsumer<D> for Told {
+    type Item = given::Summary;
+
+    fn poll_consume(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        store: wasmtime::StoreContextMut<D>,
+        mut source: wasmtime::component::Source<'_, given::Summary>,
+        _: bool,
+    ) -> std::task::Poll<wasmtime::Result<wasmtime::component::StreamResult>> {
+        use wasmtime::component::StreamResult;
+        // (The shell has let go of the session.)
+        if self.latest.is_closed() {
+            return std::task::Poll::Ready(Ok(StreamResult::Dropped));
+        }
+        let mut taken = None;
+        source.read(store, &mut taken)?;
+        if let Some(given) = taken {
+            self.latest.send_replace(Summary::from(given));
+            self.wake.wake();
+        }
+        std::task::Poll::Ready(Ok(StreamResult::Completed))
     }
 }
 
@@ -207,13 +234,13 @@ impl Shell {
                 Hosted {
                     extension,
                     held,
-                    watching: None,
+                    summary: None,
                 },
             );
             if let Some(replaced) = replaced {
                 shell.release_held(replaced.extension, replaced.held);
             }
-            shell.read_summary(session);
+            shell.follow_summary(session);
         });
     }
 
@@ -265,55 +292,60 @@ impl Shell {
                         Hosted {
                             extension,
                             held,
-                            watching: None,
+                            summary: None,
                         },
                     );
                     shell.rename_agent_session(was, is);
-                    shell.read_summary(is);
+                    shell.follow_summary(is);
                     shell.remake_session_panes(is);
                 },
             );
         });
     }
 
-    /// Reads what the session list shows of `session`, and waits for it to
-    /// change.
-    fn read_summary(&self, session: SessionId) {
-        let Some((extension, held)) = (self.kept().hosted.borrow().get(&session))
-            .map(|hosted| (hosted.extension, hosted.held))
-        else {
-            return;
-        };
-        self.after_hosting(
-            extension,
-            "[method]session.summary",
-            vec![lent(held)],
-            move |shell, answer| {
-                let summary = answer.ok().and_then(|mut given| Summary::of(given.pop()));
-                if let Some(summary) = summary {
-                    shell.take_in_summary(session, summary);
-                }
-                shell.watch_summary(session);
-            },
-        );
-    }
-
-    fn watch_summary(&self, session: SessionId) {
+    /// Follows what the session list shows of `session`: its extension's
+    /// `summary`, a state, taken in as it changes, for as long as the
+    /// session is kept.
+    fn follow_summary(&self, session: SessionId) {
         let kept = self.kept();
         let mut hosted = kept.hosted.borrow_mut();
         let Some(hosted) = hosted.get_mut(&session) else {
             return;
         };
-        let changed = vec![lent(hosted.held)];
-        match self.call_hosting(hosted.extension, "[method]session.changed", changed) {
-            Ok(answered) => {
-                hosted.watching = Some(Answering {
-                    answered,
-                    then: Box::new(move |shell, _| shell.read_summary(session)),
-                });
+        let (running, serving) = match self.provider_named(hosted.extension, HOSTED) {
+            Ok(found) => found,
+            Err(error) => {
+                eprintln!("horizon: the session {}: {error}", session.as_uuid());
+                return;
             }
-            Err(error) => eprintln!("horizon: the session {}: {error}", session.as_uuid()),
-        }
+        };
+        let (latest, followed) = tokio::sync::watch::channel(Summary::default());
+        hosted.summary = Some(followed);
+        let wake = kept.wake.clone();
+        running.queue(serving.lending(hosted.held, move |held, plugin, accessor| {
+            Box::pin(async move {
+                let none = || wasmtime::Error::msg("the extension has no `session.summary`");
+                let summary = accessor.with(|mut access| {
+                    let instance = plugin.instance;
+                    let within =
+                        (instance.get_export_index(&mut access, None, HOSTED)).ok_or_else(none)?;
+                    let index = (instance.get_export_index(
+                        &mut access,
+                        Some(&within),
+                        "[method]session.summary",
+                    ))
+                    .ok_or_else(none)?;
+                    instance.get_typed_func::<(wasmtime::component::ResourceAny,), ((
+                        given::Summary,
+                        wasmtime::component::StreamReader<given::Summary>,
+                    ),)>(&mut access, index)
+                })?;
+                let ((now, changes),) = summary.call_concurrent(accessor, (held,)).await?;
+                latest.send_replace(Summary::from(now));
+                wake.wake();
+                accessor.with(|mut access| changes.pipe(&mut access, Told { latest, wake }))
+            })
+        }));
     }
 
     /// What the session list shows of `session`, into the model.
@@ -389,24 +421,21 @@ impl Shell {
                     false
                 }
             });
-        for hosted in kept.hosted.borrow_mut().values_mut() {
-            let Some(watching) = &mut hosted.watching else {
+        let mut summaries = Vec::new();
+        for (session, hosted) in kept.hosted.borrow_mut().iter_mut() {
+            let Some(followed) = &mut hosted.summary else {
                 continue;
             };
-            match watching.answered.try_recv() {
-                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {}
-                answer => {
-                    let answer = answer
-                        .map_err(|_| "no answer came".to_string())
-                        .and_then(|a| a);
-                    let mut watching = hosted.watching.take().expect("watching");
-                    came.push((watching.then_taken(), answer));
-                }
+            if followed.has_changed().unwrap_or(false) {
+                summaries.push((*session, followed.borrow_and_update().clone()));
             }
         }
         drop(kept);
         for (then, answer) in came {
             then(*self, answer);
+        }
+        for (session, summary) in summaries {
+            self.take_in_summary(session, summary);
         }
     }
 }

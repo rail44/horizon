@@ -1064,6 +1064,58 @@ pub fn state<T: 'static>((now, mut changes): (T, wit_bindgen::StreamReader<T>)) 
     value
 }
 
+/// A state of the plugin's, for the host -- what a function a plugin
+/// exports gives as `tuple<T, stream<T>>`, made of the signal `value` as
+/// [`state`] makes one of it: its value now, and a stream that gives the
+/// latest each time it changes (one the host has not read before the
+/// next is skipped). Given until the host lets go of the stream, or what
+/// it was made under goes. `stream` is a new stream of the plugin's
+/// bindings, which only they make.
+///
+/// ```ignore
+/// guest::give(summary, bindings::wit_stream::new())
+/// ```
+pub fn give<T: Clone + 'static>(
+    value: Accessor<T>,
+    (mut writer, reader): (wit_bindgen::StreamWriter<T>, wit_bindgen::StreamReader<T>),
+) -> (T, wit_bindgen::StreamReader<T>) {
+    let _ = Executor::init_local_custom_executor(Effects);
+    let now = value.get_untracked();
+    // The latest not yet given, and the task that waits for one.
+    let latest: Rc<RefCell<(Option<T>, Option<std::task::Waker>)>> = Rc::default();
+    let told = latest.clone();
+    // (Its first run gives again what was given now, at worst: whether it
+    // changed in between is not known without comparing.)
+    Effect::new(move |_| {
+        let now = value.get();
+        let mut told = told.borrow_mut();
+        told.0 = Some(now);
+        if let Some(waits) = told.1.take() {
+            waits.wake();
+        }
+    });
+    spawn(async move {
+        loop {
+            let next = std::future::poll_fn(|context| {
+                let mut latest = latest.borrow_mut();
+                match latest.0.take() {
+                    Some(next) => std::task::Poll::Ready(next),
+                    None => {
+                        latest.1 = Some(context.waker().clone());
+                        std::task::Poll::Pending
+                    }
+                }
+            })
+            .await;
+            // (Given back: the host has let go of the stream.)
+            if writer.write_one(next).await.is_some() {
+                break;
+            }
+        }
+    });
+    (now, reader)
+}
+
 /// Runs `task` as a job of the plugin's: apart from the view that starts
 /// it, which may go before it is done, the plugin's instance kept while it
 /// runs (`horizon:ui/jobs`).
