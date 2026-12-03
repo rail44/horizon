@@ -83,7 +83,8 @@ wasmtime::component::bindgen!({
     },
 });
 
-use self::exports::horizon::ui::events::{EventData, KeyEvent, PointerEvent};
+use self::exports::horizon::ui::events as dispatched;
+use self::exports::horizon::ui::events::EventData;
 use self::horizon::ui::document::{Bounds, Host};
 
 /// What an extension's run has failed of, if it has: written where it
@@ -388,25 +389,49 @@ pub const MEMORY_LIMIT: usize = 512 << 20;
 /// what its tasks do when they are woken.
 pub const CALL_LIMIT: Duration = Duration::from_secs(5);
 
-/// The DOM events a plugin may listen for, as the names the layer keeps.
+/// The DOM events a plugin may listen for: every one the layer
+/// dispatches, by the names it keeps (`composition` an input method's).
 const EVENTS: &[&str] = &[
-    "click",
-    "dblclick",
-    "contextmenu",
-    "pointerdown",
     "pointermove",
+    "pointerdown",
     "pointerup",
-    "mousedown",
+    "pointercancel",
+    "gotpointercapture",
+    "lostpointercapture",
+    "pointerenter",
+    "pointerleave",
+    "pointerover",
+    "pointerout",
     "mousemove",
+    "mousedown",
     "mouseup",
+    "mouseenter",
+    "mouseleave",
+    "mouseover",
+    "mouseout",
+    "touchstart",
+    "touchmove",
+    "touchend",
+    "touchcancel",
+    "scroll",
+    "wheel",
+    "resize",
+    "click",
+    "contextmenu",
+    "dblclick",
+    "keypress",
     "keydown",
     "keyup",
-    "keypress",
     "input",
+    "composition",
     "focus",
     "blur",
     "focusin",
     "focusout",
+    "dragenter",
+    "dragover",
+    "dragleave",
+    "drop",
 ];
 
 /// What a plugin's store keeps.
@@ -1247,15 +1272,55 @@ impl State {
 
 /// What crosses of an event's payload.
 fn payload(event: &DomEvent) -> EventData {
+    use horizon_ui::blitz_traits::events::{
+        BlitzImeEvent, BlitzPointerEvent, BlitzWheelDelta, BlitzWheelPhase, BlitzWheelSource,
+        PointerCoords,
+    };
+    use keyboard_types::Location;
+    let coords = |coords: &PointerCoords, element: (f32, f32)| dispatched::Coords {
+        page_x: coords.page_x,
+        page_y: coords.page_y,
+        client_x: coords.client_x,
+        client_y: coords.client_y,
+        screen_x: coords.screen_x,
+        screen_y: coords.screen_y,
+        element_x: element.0,
+        element_y: element.1,
+    };
+    let pointer = |pointer: &BlitzPointerEvent| {
+        EventData::Pointer(dispatched::PointerEvent {
+            id: pointer.id.as_i32(),
+            primary: pointer.is_primary,
+            at: coords(&pointer.coords, (pointer.element.x, pointer.element.y)),
+            button: pointer.button as u8,
+            buttons: pointer.buttons.bits(),
+            modifiers: pointer.mods.bits(),
+            pressure: pointer.details.pressure,
+            tangential_pressure: pointer.details.tangential_pressure,
+            tilt_x: pointer.details.tilt_x,
+            tilt_y: pointer.details.tilt_y,
+            twist: pointer.details.twist,
+            altitude: pointer.details.altitude,
+            azimuth: pointer.details.azimuth,
+        })
+    };
+    let bytes = |count: usize| u32::try_from(count).unwrap_or(u32::MAX);
     match &event.data {
         DomEventData::KeyDown(key) | DomEventData::KeyUp(key) | DomEventData::KeyPress(key) => {
             let (named, character) = match &key.key {
                 Key::Named(named) => (Some(named.to_string()), None),
                 Key::Character(character) => (None, Some(character.clone())),
             };
-            EventData::Key(KeyEvent {
+            EventData::Key(dispatched::KeyEvent {
                 named,
                 character,
+                code: key.code.to_string(),
+                location: match key.location {
+                    Location::Left => dispatched::KeyLocation::Left,
+                    Location::Right => dispatched::KeyLocation::Right,
+                    Location::Numpad => dispatched::KeyLocation::Numpad,
+                    _ => dispatched::KeyLocation::Standard,
+                },
                 modifiers: key.modifiers.bits(),
                 repeat: key.is_auto_repeating,
                 composing: key.is_composing,
@@ -1263,24 +1328,109 @@ fn payload(event: &DomEvent) -> EventData {
             })
         }
         DomEventData::Input(input) => EventData::Input(input.value.clone()),
-        DomEventData::PointerDown(pointer)
-        | DomEventData::PointerMove(pointer)
-        | DomEventData::PointerUp(pointer)
-        | DomEventData::MouseDown(pointer)
-        | DomEventData::MouseMove(pointer)
-        | DomEventData::MouseUp(pointer)
-        | DomEventData::Click(pointer)
-        | DomEventData::DoubleClick(pointer)
-        | DomEventData::ContextMenu(pointer) => EventData::Pointer(PointerEvent {
-            page_x: pointer.page_x(),
-            page_y: pointer.page_y(),
-            client_x: pointer.client_x(),
-            client_y: pointer.client_y(),
-            button: pointer.button as u8,
-            buttons: pointer.buttons.bits(),
-            modifiers: pointer.mods.bits(),
+        DomEventData::PointerMove(event)
+        | DomEventData::PointerDown(event)
+        | DomEventData::PointerUp(event)
+        | DomEventData::PointerCancel(event)
+        | DomEventData::GotPointerCapture(event)
+        | DomEventData::LostPointerCapture(event)
+        | DomEventData::PointerEnter(event)
+        | DomEventData::PointerLeave(event)
+        | DomEventData::PointerOver(event)
+        | DomEventData::PointerOut(event)
+        | DomEventData::MouseMove(event)
+        | DomEventData::MouseDown(event)
+        | DomEventData::MouseUp(event)
+        | DomEventData::MouseEnter(event)
+        | DomEventData::MouseLeave(event)
+        | DomEventData::MouseOver(event)
+        | DomEventData::MouseOut(event)
+        | DomEventData::TouchStart(event)
+        | DomEventData::TouchMove(event)
+        | DomEventData::TouchEnd(event)
+        | DomEventData::TouchCancel(event)
+        | DomEventData::Click(event)
+        | DomEventData::ContextMenu(event)
+        | DomEventData::DoubleClick(event) => pointer(event),
+        DomEventData::Wheel(wheel) => EventData::Wheel(dispatched::WheelEvent {
+            delta: match wheel.delta {
+                BlitzWheelDelta::Lines(x, y) => dispatched::WheelDelta::Lines((x, y)),
+                BlitzWheelDelta::Pixels(x, y) => dispatched::WheelDelta::Pixels((x, y)),
+            },
+            phase: match wheel.phase {
+                BlitzWheelPhase::Started => dispatched::WheelPhase::Started,
+                BlitzWheelPhase::Moved => dispatched::WheelPhase::Moved,
+                BlitzWheelPhase::Ended => dispatched::WheelPhase::Ended,
+                BlitzWheelPhase::Cancelled => dispatched::WheelPhase::Cancelled,
+            },
+            source: match wheel.source {
+                BlitzWheelSource::Unknown => dispatched::WheelSource::Unknown,
+                BlitzWheelSource::Wheel => dispatched::WheelSource::Wheel,
+                BlitzWheelSource::Finger => dispatched::WheelSource::Finger,
+                BlitzWheelSource::Momentum => dispatched::WheelSource::Momentum,
+            },
+            at: coords(&wheel.coords, (wheel.element.x, wheel.element.y)),
+            buttons: wheel.buttons.bits(),
+            modifiers: wheel.mods.bits(),
         }),
-        _ => EventData::Other,
+        DomEventData::Scroll(scroll) => EventData::Scroll(dispatched::ScrollEvent {
+            top: scroll.scroll_top,
+            left: scroll.scroll_left,
+            width: scroll.scroll_width,
+            height: scroll.scroll_height,
+            client_width: scroll.client_width,
+            client_height: scroll.client_height,
+        }),
+        DomEventData::Resize(resize) => EventData::Resize(dispatched::ResizeEvent {
+            border_width: resize.border_box_width,
+            border_height: resize.border_box_height,
+            content_width: resize.content_box_width,
+            content_height: resize.content_box_height,
+        }),
+        DomEventData::Ime(ime) => EventData::Ime(match ime {
+            BlitzImeEvent::Enabled => dispatched::ImeEvent::Enabled,
+            BlitzImeEvent::Preedit(text, cursor) => dispatched::ImeEvent::Preedit((
+                text.clone(),
+                cursor.map(|(start, end)| (bytes(start), bytes(end))),
+            )),
+            BlitzImeEvent::Commit(text) => dispatched::ImeEvent::Commit(text.clone()),
+            BlitzImeEvent::DeleteSurrounding {
+                before_bytes,
+                after_bytes,
+            } => {
+                dispatched::ImeEvent::DeleteSurrounding((bytes(*before_bytes), bytes(*after_bytes)))
+            }
+            BlitzImeEvent::Disabled => dispatched::ImeEvent::Disabled,
+        }),
+        DomEventData::DragEnter(drag)
+        | DomEventData::DragOver(drag)
+        | DomEventData::DragLeave(drag)
+        | DomEventData::Drop(drag) => {
+            let carried = drag.data_transfer();
+            let types = carried.types();
+            let strings = (types.iter())
+                .filter_map(|format| Some((format.clone(), carried.get_data(format)?)))
+                .collect();
+            let files = (carried.files())
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect();
+            EventData::Drag(dispatched::DragEvent {
+                at: coords(&drag.coords, (drag.element.x, drag.element.y)),
+                button: drag.button as u8,
+                buttons: drag.buttons.bits(),
+                modifiers: drag.mods.bits(),
+                types,
+                strings,
+                files,
+            })
+        }
+        DomEventData::Focus(_)
+        | DomEventData::Blur(_)
+        | DomEventData::FocusIn(_)
+        | DomEventData::FocusOut(_) => EventData::Focus,
+        DomEventData::AppleStandardKeybinding(selector) => {
+            EventData::Keybinding(selector.to_string())
+        }
     }
 }
 
@@ -2142,6 +2292,15 @@ pub fn instantiate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_event_a_plugin_listens_for_is_one_the_layer_dispatches() {
+        use horizon_ui::blitz_traits::events::DomEventKind;
+        use std::str::FromStr;
+        for name in EVENTS {
+            assert!(DomEventKind::from_str(name).is_ok(), "{name}");
+        }
+    }
 
     #[test]
     fn uses_names_an_interface_whole_or_one_thing_of_it() {

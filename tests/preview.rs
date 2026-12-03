@@ -263,6 +263,47 @@ fn a_view_in_an_extension_is_drawn_in_this_document_and_takes_its_keys() {
 }
 
 #[test]
+fn an_extension_hears_all_of_an_event_in_its_data() {
+    use horizon_ui::blitz_traits::events::{
+        BlitzWheelDelta, BlitzWheelEvent, MouseEventButtons, Point, PointerCoords, UiEvent,
+    };
+    let opened = open("heard");
+    opened.until("the box", || opened.all("heard").len() == 1);
+    let heard = opened.all("heard")[0];
+    let (left, top, _, _) = opened.bounds(heard);
+    let (x, y) = (left as f32 + 30., top as f32 + 20.);
+
+    // A wheel, at what the pointer is over: what was turned crosses,
+    // which crossed as nothing before.
+    pointer(&opened.app, x, y, Pointer::Move);
+    opened.app.dispatch(UiEvent::Wheel(BlitzWheelEvent {
+        delta: BlitzWheelDelta::Pixels(0., 48.),
+        phase: Default::default(),
+        source: Default::default(),
+        coords: PointerCoords {
+            page_x: x,
+            page_y: y,
+            screen_x: x,
+            screen_y: y,
+            client_x: x,
+            client_y: y,
+        },
+        buttons: MouseEventButtons::empty(),
+        mods: Default::default(),
+        element: Point::default(),
+    }));
+    opened.until("the wheel heard", || {
+        opened.text_of(heard).trim() == "wheel 0 48"
+    });
+
+    // A press: where in the box it was, without asking the page.
+    pointer(&opened.app, x, y, Pointer::Down);
+    opened.until("the press heard", || {
+        opened.text_of(heard).trim() == "pressed 30 20"
+    });
+}
+
+#[test]
 fn an_extension_hears_what_is_selected_of_its_own_text() {
     let opened = open("selection");
     opened.until("the words", || opened.all("words").len() == 1);

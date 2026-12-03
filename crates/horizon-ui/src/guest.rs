@@ -22,9 +22,11 @@ use std::str::FromStr;
 
 use any_spawner::Executor;
 use blitz_traits::events::{
-    BlitzFocusEvent, BlitzInputEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, DomEvent,
-    DomEventData, EventDispatchSource, KeyState, MouseEventButton, MouseEventButtons,
-    PointerCoords,
+    BlitzDataTransfer, BlitzDragDataStoreMode, BlitzDragEvent, BlitzFocusEvent, BlitzImeEvent,
+    BlitzInputEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, BlitzResizeEvent,
+    BlitzScrollEvent, BlitzWheelDelta, BlitzWheelEvent, BlitzWheelPhase, BlitzWheelSource,
+    DomEvent, DomEventData, EventDispatchSource, KeyState, MouseEventButton, MouseEventButtons,
+    Point, PointerCoords, PointerDetails,
 };
 use blitz_traits::node_id::NodeId;
 use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
@@ -51,7 +53,10 @@ pub mod bindings {
     });
 }
 
-use bindings::exports::horizon::ui::events::{EventData, Handled, KeyEvent, PointerEvent};
+use bindings::exports::horizon::ui::events::{
+    Coords, DragEvent, EventData, Handled, ImeEvent, KeyEvent, KeyLocation, PointerEvent,
+    WheelDelta, WheelEvent, WheelPhase, WheelSource,
+};
 use bindings::horizon::ui::document as host;
 
 thread_local! {
@@ -520,7 +525,7 @@ pub fn relayout() {
 
 // -- what the host calls ----------------------------------------------------
 
-fn key_event(event: &KeyEvent) -> BlitzKeyEvent {
+fn key_event(event: &KeyEvent, state: KeyState) -> BlitzKeyEvent {
     let key = match (&event.named, &event.character) {
         (Some(named), _) => {
             NamedKey::from_str(named).map_or(Key::Named(NamedKey::Unidentified), Key::Named)
@@ -530,67 +535,207 @@ fn key_event(event: &KeyEvent) -> BlitzKeyEvent {
     };
     BlitzKeyEvent {
         key,
-        code: Code::Unidentified,
+        code: Code::from_str(&event.code).unwrap_or(Code::Unidentified),
         modifiers: Modifiers::from_bits_truncate(event.modifiers),
-        location: Location::Standard,
+        location: match event.location {
+            KeyLocation::Standard => Location::Standard,
+            KeyLocation::Left => Location::Left,
+            KeyLocation::Right => Location::Right,
+            KeyLocation::Numpad => Location::Numpad,
+        },
         is_auto_repeating: event.repeat,
         is_composing: event.composing,
-        state: KeyState::Pressed,
+        state,
         text: event.text.as_deref().map(Into::into),
     }
 }
 
+fn coords(at: &Coords) -> (PointerCoords, Point<f32>) {
+    (
+        PointerCoords {
+            page_x: at.page_x,
+            page_y: at.page_y,
+            screen_x: at.screen_x,
+            screen_y: at.screen_y,
+            client_x: at.client_x,
+            client_y: at.client_y,
+        },
+        Point {
+            x: at.element_x,
+            y: at.element_y,
+        },
+    )
+}
+
+fn button(number: u8) -> MouseEventButton {
+    match number {
+        1 => MouseEventButton::Auxiliary,
+        2 => MouseEventButton::Secondary,
+        3 => MouseEventButton::Fourth,
+        4 => MouseEventButton::Fifth,
+        _ => MouseEventButton::Main,
+    }
+}
+
 fn pointer_event(event: &PointerEvent) -> BlitzPointerEvent {
+    let (at, element) = coords(&event.at);
     BlitzPointerEvent {
-        id: BlitzPointerId::MOUSE,
-        is_primary: true,
-        coords: PointerCoords {
-            page_x: event.page_x,
-            page_y: event.page_y,
-            screen_x: event.page_x,
-            screen_y: event.page_y,
-            client_x: event.client_x,
-            client_y: event.client_y,
-        },
-        button: match event.button {
-            1 => MouseEventButton::Auxiliary,
-            2 => MouseEventButton::Secondary,
-            3 => MouseEventButton::Fourth,
-            4 => MouseEventButton::Fifth,
-            _ => MouseEventButton::Main,
-        },
+        id: BlitzPointerId::from_i32(event.id).unwrap_or(BlitzPointerId::MOUSE),
+        is_primary: event.primary,
+        coords: at,
+        button: button(event.button),
         buttons: MouseEventButtons::from_bits_truncate(event.buttons),
         mods: Modifiers::from_bits_truncate(event.modifiers),
-        details: Default::default(),
-        element: Default::default(),
+        details: PointerDetails {
+            pressure: event.pressure,
+            tangential_pressure: event.tangential_pressure,
+            tilt_x: event.tilt_x,
+            tilt_y: event.tilt_y,
+            twist: event.twist,
+            altitude: event.altitude,
+            azimuth: event.azimuth,
+        },
+        element,
         active_pointers: Default::default(),
     }
 }
 
-/// The event `name` with what crossed of its payload, if the layer has
-/// that event here.
+fn wheel_event(event: &WheelEvent) -> BlitzWheelEvent {
+    let (at, element) = coords(&event.at);
+    BlitzWheelEvent {
+        delta: match event.delta {
+            WheelDelta::Lines((x, y)) => BlitzWheelDelta::Lines(x, y),
+            WheelDelta::Pixels((x, y)) => BlitzWheelDelta::Pixels(x, y),
+        },
+        phase: match event.phase {
+            WheelPhase::Started => BlitzWheelPhase::Started,
+            WheelPhase::Moved => BlitzWheelPhase::Moved,
+            WheelPhase::Ended => BlitzWheelPhase::Ended,
+            WheelPhase::Cancelled => BlitzWheelPhase::Cancelled,
+        },
+        source: match event.source {
+            WheelSource::Unknown => BlitzWheelSource::Unknown,
+            WheelSource::Wheel => BlitzWheelSource::Wheel,
+            WheelSource::Finger => BlitzWheelSource::Finger,
+            WheelSource::Momentum => BlitzWheelSource::Momentum,
+        },
+        coords: at,
+        buttons: MouseEventButtons::from_bits_truncate(event.buttons),
+        mods: Modifiers::from_bits_truncate(event.modifiers),
+        element,
+    }
+}
+
+/// A drag as far as its event may read it: what is carried is readable
+/// at the drop only, as on the web.
+fn drag_event(event: &DragEvent, drop: bool) -> BlitzDragEvent {
+    let (at, element) = coords(&event.at);
+    let mut carried = BlitzDataTransfer::new();
+    for format in &event.types {
+        match (event.strings.iter()).find(|(given, _)| given == format) {
+            Some((_, data)) => carried.set_data_unchecked(format, data.clone()),
+            None if format != "Files" => carried.add_unfetched(format),
+            None => {}
+        }
+    }
+    for file in &event.files {
+        carried.add_file(file.into());
+    }
+    carried.set_mode(match drop {
+        true => BlitzDragDataStoreMode::ReadOnly,
+        false => BlitzDragDataStoreMode::Protected,
+    });
+    let mut made = BlitzDragEvent::new(at, carried);
+    made.element = element;
+    made.mods = Modifiers::from_bits_truncate(event.modifiers);
+    made.button = button(event.button);
+    made.buttons = MouseEventButtons::from_bits_truncate(event.buttons);
+    made
+}
+
+/// The event `name` with all of its payload, if the layer has that event
+/// here.
 fn event(name: &str, target: NodeId, data: &EventData) -> Option<DomEvent> {
     let data = match (name, data) {
-        ("keydown", EventData::Key(key)) => DomEventData::KeyDown(key_event(key)),
-        ("keyup", EventData::Key(key)) => DomEventData::KeyUp(key_event(key)),
-        ("keypress", EventData::Key(key)) => DomEventData::KeyPress(key_event(key)),
+        ("keydown", EventData::Key(key)) => {
+            DomEventData::KeyDown(key_event(key, KeyState::Pressed))
+        }
+        ("keyup", EventData::Key(key)) => DomEventData::KeyUp(key_event(key, KeyState::Released)),
+        ("keypress", EventData::Key(key)) => {
+            DomEventData::KeyPress(key_event(key, KeyState::Pressed))
+        }
         ("input", EventData::Input(value)) => DomEventData::Input(BlitzInputEvent {
             value: value.clone(),
         }),
-        // (Nothing of a focus event crosses but its name.)
-        ("focus", _) => DomEventData::Focus(BlitzFocusEvent),
-        ("blur", _) => DomEventData::Blur(BlitzFocusEvent),
-        ("focusin", _) => DomEventData::FocusIn(BlitzFocusEvent),
-        ("focusout", _) => DomEventData::FocusOut(BlitzFocusEvent),
+        ("focus", EventData::Focus) => DomEventData::Focus(BlitzFocusEvent),
+        ("blur", EventData::Focus) => DomEventData::Blur(BlitzFocusEvent),
+        ("focusin", EventData::Focus) => DomEventData::FocusIn(BlitzFocusEvent),
+        ("focusout", EventData::Focus) => DomEventData::FocusOut(BlitzFocusEvent),
+        ("wheel", EventData::Wheel(wheel)) => DomEventData::Wheel(wheel_event(wheel)),
+        ("scroll", EventData::Scroll(scroll)) => DomEventData::Scroll(BlitzScrollEvent {
+            scroll_top: scroll.top,
+            scroll_left: scroll.left,
+            scroll_width: scroll.width,
+            scroll_height: scroll.height,
+            client_width: scroll.client_width,
+            client_height: scroll.client_height,
+        }),
+        ("resize", EventData::Resize(resize)) => DomEventData::Resize(BlitzResizeEvent {
+            border_box_width: resize.border_width,
+            border_box_height: resize.border_height,
+            content_box_width: resize.content_width,
+            content_box_height: resize.content_height,
+        }),
+        ("composition", EventData::Ime(ime)) => DomEventData::Ime(match ime {
+            ImeEvent::Enabled => BlitzImeEvent::Enabled,
+            ImeEvent::Preedit((text, cursor)) => BlitzImeEvent::Preedit(
+                text.clone(),
+                cursor.map(|(start, end)| (start as usize, end as usize)),
+            ),
+            ImeEvent::Commit(text) => BlitzImeEvent::Commit(text.clone()),
+            ImeEvent::DeleteSurrounding((before, after)) => BlitzImeEvent::DeleteSurrounding {
+                before_bytes: *before as usize,
+                after_bytes: *after as usize,
+            },
+            ImeEvent::Disabled => BlitzImeEvent::Disabled,
+        }),
+        (_, EventData::Drag(drag)) => {
+            let drag = drag_event(drag, name == "drop");
+            match name {
+                "dragenter" => DomEventData::DragEnter(drag),
+                "dragover" => DomEventData::DragOver(drag),
+                "dragleave" => DomEventData::DragLeave(drag),
+                "drop" => DomEventData::Drop(drag),
+                _ => return None,
+            }
+        }
+        (_, EventData::Keybinding(selector)) => {
+            DomEventData::AppleStandardKeybinding(selector.as_str().into())
+        }
         (_, EventData::Pointer(pointer)) => {
             let pointer = pointer_event(pointer);
             match name {
-                "pointerdown" => DomEventData::PointerDown(pointer),
                 "pointermove" => DomEventData::PointerMove(pointer),
+                "pointerdown" => DomEventData::PointerDown(pointer),
                 "pointerup" => DomEventData::PointerUp(pointer),
-                "mousedown" => DomEventData::MouseDown(pointer),
+                "pointercancel" => DomEventData::PointerCancel(pointer),
+                "gotpointercapture" => DomEventData::GotPointerCapture(pointer),
+                "lostpointercapture" => DomEventData::LostPointerCapture(pointer),
+                "pointerenter" => DomEventData::PointerEnter(pointer),
+                "pointerleave" => DomEventData::PointerLeave(pointer),
+                "pointerover" => DomEventData::PointerOver(pointer),
+                "pointerout" => DomEventData::PointerOut(pointer),
                 "mousemove" => DomEventData::MouseMove(pointer),
+                "mousedown" => DomEventData::MouseDown(pointer),
                 "mouseup" => DomEventData::MouseUp(pointer),
+                "mouseenter" => DomEventData::MouseEnter(pointer),
+                "mouseleave" => DomEventData::MouseLeave(pointer),
+                "mouseover" => DomEventData::MouseOver(pointer),
+                "mouseout" => DomEventData::MouseOut(pointer),
+                "touchstart" => DomEventData::TouchStart(pointer),
+                "touchmove" => DomEventData::TouchMove(pointer),
+                "touchend" => DomEventData::TouchEnd(pointer),
+                "touchcancel" => DomEventData::TouchCancel(pointer),
                 "click" => DomEventData::Click(pointer),
                 "dblclick" => DomEventData::DoubleClick(pointer),
                 "contextmenu" => DomEventData::ContextMenu(pointer),
