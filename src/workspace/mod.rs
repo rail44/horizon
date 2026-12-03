@@ -493,9 +493,8 @@ struct Kept {
     extensions_read: Cell<bool>,
     /// The extensions whose components are watched.
     watched: RefCell<Vec<extensions::Watched>>,
-    /// What plugins are told the workspace's sessions are.
-    sessions_feed: Arc<crate::plugin_host::SessionsFeed>,
-    /// What plugins are told the workspace's focus and cursor are.
+    /// What plugins are told the workspace -- its sessions, the focus and
+    /// the cursor -- is.
     workspace_feed: Arc<crate::plugin_host::WorkspaceFeed>,
     /// Where the status bar is shown, and what shows it (`hints`).
     status_place: Cell<Option<El>>,
@@ -1247,7 +1246,6 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
             tried_extensions: RefCell::default(),
             extensions_read: Cell::new(false),
             watched: RefCell::default(),
-            sessions_feed: Arc::default(),
             workspace_feed: Arc::default(),
             status_place: Cell::new(None),
             status_bar: RefCell::new(None),

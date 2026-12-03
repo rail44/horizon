@@ -256,10 +256,10 @@ opened over the workspace from the palette in the mode, moves the cursor
 shown, and the mode's comes back once the sheet is gone. The list of
 sessions marks its own cursor, the chosen row, by a line in the accent.
 
-An extension reads the focus and the cursor as two things, as the shell
-has them (`horizon:ui/workspace`'s `focus` and `cursor`, with a `watch`
-that comes back when either changes or the sessions do, the three said
-together so that what is read is of one moment;
+An extension is given the focus and the cursor as two things, as the
+shell has them, with the sessions they name: `horizon:ui/workspace`'s
+`workspace`, a state of the three, one value so that they are of one
+moment (`docs/host-state-streams-design.md`;
 `src/workspace/lent_cursor.rs`'s `feed_workspace`). `focus` is the session of the pane with the keys, none
 while something over the workspace has them; `cursor` is what the cursor
 shown is on -- a session, a pane that shows none, or a tab group's strip

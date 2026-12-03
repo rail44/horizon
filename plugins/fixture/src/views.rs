@@ -13,7 +13,7 @@ pub const NAMES: [&str; 12] = [
     "selection",
     "over",
     "stuck",
-    "sessions",
+    "control",
     "job",
     "tally",
     "tally-dropped",
@@ -38,10 +38,10 @@ pub fn view(name: &str) -> Option<El> {
             horizon_ui::guest::job(wait_for_another_session());
             Some(el("div").text("job started"))
         }
-        // The sessions, which the manifest does not say it uses.
-        "sessions" => {
-            let sessions = horizon_ui::guest::bindings::horizon::ui::sessions::all();
-            Some(el("div").text(format!("{} sessions", sessions.len())))
+        // A session shown, which the manifest does not say it does.
+        "control" => {
+            horizon_ui::guest::bindings::horizon::ui::session_control::show("none");
+            Some(el("div").text("shown"))
         }
         // Never comes back: what the host's limit on a call is for.
         "stuck" => {
@@ -177,17 +177,18 @@ fn over() -> El {
 /// counted.
 /// Done once the keys have gone to a session, and from it to another.
 async fn wait_for_another_session() {
-    let watching = horizon_ui::guest::bindings::horizon::ui::workspace::Watch::new();
+    let (now, mut changes) = horizon_ui::guest::bindings::horizon::ui::workspace::workspace();
     let mut first = None;
-    loop {
-        if let Some(focus) = horizon_ui::guest::focus() {
+    let mut at = Some(now);
+    while let Some(now) = at {
+        if let Some(focus) = now.focus {
             match &first {
                 None => first = Some(focus),
                 Some(first) if *first != focus => return,
                 Some(_) => {}
             }
         }
-        watching.changed().await;
+        at = changes.next().await;
     }
 }
 

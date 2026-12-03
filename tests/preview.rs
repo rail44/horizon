@@ -283,11 +283,11 @@ fn what_cannot_be_shown_is_said_in_the_pane() {
 
     // What of the host's its manifest does not say it uses, whoever shows
     // it.
-    let opened = open("sessions");
+    let opened = open("control");
     opened.until("what it was refused", || !opened.all("failed").is_empty());
     let said = opened.text_of(opened.all("failed")[0]);
     assert!(
-        said.contains("sessions.all is not in this plugin's uses"),
+        said.contains("session-control.show is not in this plugin's uses"),
         "{said}"
     );
 
