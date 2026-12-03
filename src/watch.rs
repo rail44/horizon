@@ -203,78 +203,50 @@ pub(crate) fn on(file: PathBuf, changed: Changed, wake: Wake) -> Option<Watched>
     watch(&file, Arc::new(told))
 }
 
-/// What a [`Kept`] watch shares with its thread: whether a change has
-/// come that nobody was told of yet, and who waits for one.
-type Waiting = Arc<Mutex<(bool, Option<std::task::Waker>)>>;
-
-/// A file watched for as long as this is kept, for a plugin that holds a
-/// watch on it (`files.watch`): each change that has sat still is told
-/// once, at the next wait. It is kept between one wait and the next, so a
-/// change that comes while the plugin does not wait -- it is reading the
-/// file, or has not asked again yet -- is told then and not lost.
-pub(crate) struct Kept {
-    waiting: Waiting,
-    _watched: Watched,
-}
-
-/// Comes back once the file a [`Kept`] watches changed and has sat still.
-pub(crate) struct NextChange(Arc<Kept>);
-
-impl std::future::Future for NextChange {
-    type Output = ();
-
-    fn poll(
-        self: std::pin::Pin<&mut Self>,
-        context: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<()> {
-        let mut waiting = self.0.waiting.lock().unwrap();
-        if std::mem::take(&mut waiting.0) {
-            return std::task::Poll::Ready(());
-        }
-        waiting.1 = Some(context.waker().clone());
-        std::task::Poll::Pending
-    }
-}
-
-impl Kept {
-    /// The next change of the file that nobody was told of.
-    pub(crate) fn next(self: &Arc<Self>) -> NextChange {
-        NextChange(self.clone())
-    }
-}
-
-/// A watch on `file`, as [`on`] watches it, kept for a plugin's waits.
-/// `None` when it cannot be watched.
-pub(crate) fn kept(file: PathBuf) -> Option<Arc<Kept>> {
+/// Watches `file` for a plugin (`files.changes`), calling `settled` once
+/// for each change that has sat still, from the watcher's side: until what
+/// is returned is dropped. `None` when it cannot be watched.
+pub(crate) fn settles(
+    file: PathBuf,
+    settled: impl Fn() + Send + Sync + 'static,
+) -> Option<Watched> {
     let changed = Changed::default();
-    let waiting: Waiting = Arc::default();
-    let waits = waiting.clone();
+    let settled = Arc::new(settled);
     let told = move || {
         if !changed.note() {
             return;
         }
-        let (changed, waits) = (changed.clone(), waits.clone());
+        let (changed, settled) = (changed.clone(), settled.clone());
         std::thread::spawn(move || {
             while !changed.settled() {
                 std::thread::sleep(SETTLE + Duration::from_millis(20));
             }
-            let mut waits = waits.lock().unwrap();
-            waits.0 = true;
-            if let Some(waker) = waits.1.take() {
-                waker.wake();
-            }
+            settled();
         });
     };
-    let watched = watch(&file, Arc::new(told))?;
-    Some(Arc::new(Kept {
-        waiting,
-        _watched: watched,
-    }))
+    watch(&file, Arc::new(told))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// A watch made as a plugin's is, and whether it has told of a change.
+    struct Kept {
+        told: Arc<AtomicBool>,
+        _watched: Watched,
+    }
+
+    fn kept(file: PathBuf) -> Option<Kept> {
+        let told = Arc::new(AtomicBool::new(false));
+        let telling = told.clone();
+        let watched = settles(file, move || telling.store(true, Ordering::Relaxed))?;
+        Some(Kept {
+            told,
+            _watched: watched,
+        })
+    }
 
     /// Watches are made and let go of while events of other files are
     /// being handed out: neither waits for the other for good.
@@ -344,7 +316,7 @@ mod tests {
         let heard = kept(canary.clone()).expect("a watch");
         std::fs::write(&canary, "two").unwrap();
         let started = Instant::now();
-        while !heard.waiting.lock().unwrap().0 {
+        while !heard.told.load(Ordering::Relaxed) {
             assert!(
                 started.elapsed() < Duration::from_secs(10),
                 "canary not told"
@@ -353,17 +325,17 @@ mod tests {
         }
         drop(heard);
         for (_, watch) in &watches {
-            watch.waiting.lock().unwrap().0 = false;
+            watch.told.store(false, Ordering::Relaxed);
         }
         // A change of the last of them is told to it and to no other.
         let (file, last) = watches.last().unwrap();
         std::fs::write(file, "two").unwrap();
         let started = Instant::now();
-        while !last.waiting.lock().unwrap().0 {
+        while !last.told.load(Ordering::Relaxed) {
             assert!(started.elapsed() < Duration::from_secs(10), "not told");
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(!watches[0].1.waiting.lock().unwrap().0);
+        assert!(!watches[0].1.told.load(Ordering::Relaxed));
         // Let go of, they leave nothing watched.
         drop(watches);
         let table = hub().table.lock().unwrap();

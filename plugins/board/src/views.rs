@@ -10,6 +10,7 @@ use std::pin::Pin;
 use horizon_board::{Item, Store, StoreError};
 use horizon_components::{Chip, Tone};
 use horizon_ui::commands::Command;
+use horizon_ui::guest::bindings::horizon::ui::workspace;
 use horizon_ui::guest::{self, Place};
 use horizon_ui::{Accessor, Callback, Component, El, memo};
 
@@ -78,14 +79,14 @@ pub fn follow(source: &Source, written: impl Fn() + 'static) -> guest::Watch {
 pub type Activity = Accessor<HashMap<String, BoardSessionActivity>>;
 
 /// The workspace as it is now, read once.
-fn workspace_now() -> guest::Workspace {
-    let (now, _) = guest::bindings::horizon::ui::workspace::workspace();
+fn workspace_now() -> workspace::State {
+    let (now, _) = workspace::workspace();
     now
 }
 
 /// What the workspace's sessions are doing, as a board row says it.
 fn activity() -> Activity {
-    let workspace = guest::workspace();
+    let workspace = guest::state(workspace::workspace());
     memo(move |_| {
         workspace.with(|at| {
             (at.sessions.iter())

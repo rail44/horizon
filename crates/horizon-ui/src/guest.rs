@@ -973,32 +973,47 @@ fn spawn_unowned(task: impl std::future::Future<Output = ()> + 'static) {
 pub fn spawn(task: impl std::future::Future<Output = ()> + 'static) {
     // (Started by a view, it ends with that view: dropped, with what it
     // waits on, when what it was started under is let go of.)
-    let task: Task = match Owner::current() {
+    match Owner::current() {
         Some(_) => {
-            let ended = Rc::new(Cell::new(false));
-            let waits: Rc<RefCell<Option<std::task::Waker>>> = Rc::default();
-            let (ending, woken) = (ended.clone(), waits.clone());
-            crate::reactive::on_cleanup(move || {
-                ending.set(true);
-                if let Some(waker) = woken.borrow_mut().take() {
-                    waker.wake();
-                }
-            });
-            let mut task = Box::pin(task);
-            Box::pin(std::future::poll_fn(move |context| {
-                if ended.get() {
-                    return std::task::Poll::Ready(());
-                }
-                *waits.borrow_mut() = Some(context.waker().clone());
-                task.as_mut().poll(context)
-            }))
+            let end = Rc::new(End::default());
+            let ending = end.clone();
+            crate::reactive::on_cleanup(move || ending.end());
+            spawn_unowned(ended_by(end, task));
         }
-        None => Box::pin(task),
-    };
-    ASKED.with(|asked| asked.borrow_mut().push(task));
-    if let Some(starter) = STARTER.with(|starter| starter.borrow().clone()) {
-        starter.wake();
+        None => spawn_unowned(task),
     }
+}
+
+/// What ends a task ([`ended_by`]): ended, the task is woken, and drops
+/// what it waits on.
+#[derive(Default)]
+struct End {
+    ended: Cell<bool>,
+    waits: RefCell<Option<std::task::Waker>>,
+}
+
+impl End {
+    fn end(&self) {
+        self.ended.set(true);
+        if let Some(waker) = self.waits.borrow_mut().take() {
+            waker.wake();
+        }
+    }
+}
+
+/// `task`, until `end` is ended.
+fn ended_by(
+    end: Rc<End>,
+    task: impl std::future::Future<Output = ()> + 'static,
+) -> impl std::future::Future<Output = ()> + 'static {
+    let mut task = Box::pin(task);
+    std::future::poll_fn(move |context| {
+        if end.ended.get() {
+            return std::task::Poll::Ready(());
+        }
+        *end.waits.borrow_mut() = Some(context.waker().clone());
+        task.as_mut().poll(context)
+    })
 }
 
 /// Starts the task that starts the tasks asked for (`events.tasks`).
@@ -1017,52 +1032,41 @@ pub fn start_tasks() {
 /// the file and writes signals, whose effects draw it; it does not
 /// change the document itself, which may not be changed when it is
 /// called.
-pub struct Watch(Rc<Cell<bool>>);
+pub struct Watch(Rc<End>);
 
 impl Drop for Watch {
+    /// The task that follows the file ends, with the stream it reads.
     fn drop(&mut self) {
-        self.0.set(true);
+        self.0.end();
     }
 }
 
-/// Watches the file at `path`.
+/// Watches the file at `path` (`horizon:ui/files`' `changes`, a state
+/// followed for each change).
 pub fn watch(path: &str, changed: impl Fn() + 'static) -> Watch {
-    let dropped = Rc::new(Cell::new(false));
-    let stops = dropped.clone();
     // Watched from here on, not from when the task first runs: a change
-    // before that would not be seen. (Held for as long as the task runs:
-    // a change between two waits is told at the second.)
-    let watching = bindings::horizon::ui::files::Watch::new(path);
-    spawn_unowned(async move {
-        while !stops.get() {
-            let waited = watching.changed().await;
-            if stops.get() || waited.is_err() {
-                break;
-            }
-            // (What it writes to signals is drawn when the host next runs
-            // the plugin's effects: a task does not change the document.)
+    // before that would not be seen.
+    let (_, mut changes) = bindings::horizon::ui::files::changes(path);
+    let end = Rc::new(End::default());
+    spawn_unowned(ended_by(end.clone(), async move {
+        // (What it writes to signals is drawn when the host next runs the
+        // plugin's effects: a task does not change the document.)
+        while let Some(Ok(_)) = changes.next().await {
             changed();
         }
-    });
-    Watch(dropped)
+    }));
+    Watch(end)
 }
 
-/// One moment of the workspace (`horizon:ui/workspace`'s `state`): its
-/// sessions, the session of the pane that has the keys, and the cursor
-/// while it is shown.
-pub use bindings::horizon::ui::workspace::State as Workspace;
-
-/// The workspace ([`Workspace`]), as it changes: followed for as long as
-/// what it was made under lasts. The plugin's `uses` names `workspace`.
-pub fn workspace() -> Accessor<Workspace> {
-    let (now, changes) = bindings::horizon::ui::workspace::workspace();
-    state(now, changes)
-}
-
-/// A state of the host's -- the value as it is now, and a stream that
-/// gives the latest each time it changes -- as a signal: followed for as
-/// long as what it was made under lasts, and the stream let go of with it.
-fn state<T: 'static>(now: T, mut changes: wit_bindgen::StreamReader<T>) -> Accessor<T> {
+/// A state of the host's, as a function of `plugin.wit` gives it -- the
+/// value as it is now, and a stream that gives the latest each time it
+/// changes -- as a signal: followed for as long as what it was made under
+/// lasts, and the stream let go of with it.
+///
+/// ```ignore
+/// let workspace = guest::state(workspace::workspace());
+/// ```
+pub fn state<T: 'static>((now, mut changes): (T, wit_bindgen::StreamReader<T>)) -> Accessor<T> {
     let (value, set) = crate::reactive::signal(now);
     spawn(async move {
         while let Some(now) = changes.next().await {
@@ -1106,22 +1110,12 @@ pub fn wave_string(text: &str) -> String {
 
 /// What a view over the workspace takes itself away with.
 #[derive(Clone, Default)]
-pub struct Close(Rc<Closing>);
-
-#[derive(Default)]
-struct Closing {
-    asked: Cell<bool>,
-    /// What waits to hear of it.
-    waits: RefCell<Option<std::task::Waker>>,
-}
+pub struct Close(Rc<End>);
 
 impl Close {
     /// Takes the view away.
     pub fn close(&self) {
-        self.0.asked.set(true);
-        if let Some(waits) = self.0.waits.borrow_mut().take() {
-            waits.wake();
-        }
+        self.0.end();
     }
 }
 
@@ -1163,19 +1157,13 @@ pub fn modal(view: impl FnOnce(Close) -> El) {
             }
         })
     });
-    let closing = close.0;
+    let (_, mut changes) = shown.shown();
     spawn_unowned(async move {
-        {
-            let mut closed = std::pin::pin!(shown.closed());
-            std::future::poll_fn(|context| {
-                if closing.asked.get() {
-                    return std::task::Poll::Ready(());
-                }
-                *closing.waits.borrow_mut() = Some(context.waker().clone());
-                closed.as_mut().poll(context)
-            })
-            .await;
-        }
+        // (Until it is not there, or it is taken away.)
+        ended_by(close.0, async move {
+            while let Some(true) = changes.next().await {}
+        })
+        .await;
         // (Dropped, it is taken away if it was there still.)
         drop(shown);
         let _ = set_there.try_set(false);

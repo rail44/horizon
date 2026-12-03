@@ -259,14 +259,10 @@ interface files {
         path: func() -> string;
     }
 
-    /// A file watched for as long as this is held.
-    resource watch {
-        constructor(path: string);
-        /// Comes back once the file has changed and sat still: while this
-        /// was waited in, or since it last came back. An error when the
-        /// file cannot be watched.
-        changed: async func() -> result<_, string>;
-    }
+    /// The changes of the file at `path`, a state: how many times it has
+    /// changed and sat still since this was asked, or why it cannot be
+    /// watched. It is watched for as long as the stream is held.
+    changes: func(path: string) -> tuple<result<u64, string>, stream<result<u64, string>>>;
 }
 
 /// The shell's theme, by the seed it is derived from. A color is packed,
@@ -289,8 +285,8 @@ interface theme {
         text-contrast: f64,
     }
 
-    /// The seed of the theme as it was when the plugin was started.
-    current: func() -> seed;
+    /// The seed of the configuration's theme, a state.
+    theme: func() -> tuple<seed, stream<seed>>;
 
     /// The file a seed is saved to, if there is one.
     path: func() -> option<string>;
@@ -404,9 +400,9 @@ interface modal {
         /// the document.
         constructor(node: u64);
 
-        /// Comes back once the view is no longer over the workspace,
-        /// whoever took it away.
-        closed: async func();
+        /// Whether the view is over the workspace, a state: once it is
+        /// not, whoever took it away, it is not again.
+        shown: func() -> tuple<bool, stream<bool>>;
     }
 }
 
