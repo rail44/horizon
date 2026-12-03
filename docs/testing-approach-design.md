@@ -919,9 +919,11 @@ a terminal's cells are):
   and the right half, once, in order (the numbering's two gaps had no
   test);
 - a rounded corner leaves its cell where a light line across that edge
-  does, as wide.
+  does, as wide;
+- a line is as thick as its stroke wherever its cell is placed (added
+  2026-12-03, below).
 
-The last failed at once: at a fractional place a rounded corner stood a
+The rounded corner's property failed at once: at a fractional place a rounded corner stood a
 pixel off the line beside it (`╭─` stepped), as its centre was laid on
 the cell rounded first while a line's edges are rounded each on the
 cell as given, and the shell's cells are at fractional places (an inset
@@ -944,6 +946,20 @@ left from GPUI mended.
 cargo-mutants over the file, the glyph tests only (the crate's other
 tests make Unix sockets whose paths outgrow the limit under the copy's
 directory): 193 missed of 646 before, 29 after, none new.
+
+On 2026-12-03 the rounded corner's property found, after 4576 passing
+inputs, a cell where `╭` drew nothing (font size 11, the cell 5.5 px
+wide at x = 0.25). A light line's edges were laid at fractions of the
+cell, back on the cell as given, and rounded each: the vertical line's
+came to 2.5 and 3.4999998, both rounded to 3, so `│` was not drawn, and
+the corner, which runs where the lines are, gave up. A line was a pixel
+thinner wherever both its edges came to a half (24 of 840,000 such
+cells; a heavy line too). A line's geometry is now of its cell laid on
+whole pixels, its offset in it the centre's rounded down, as Ghostty's
+integer division is; so its thickness is its stroke's wherever the cell
+is. The input is kept in both properties' regressions, and the
+examples that pinned the half-pixel offsets of a 10 by 20 cell were set
+to the whole-pixel ones.
 
 ## 11. A pane's focus lost when the panes are arranged again (2026-12-02)
 

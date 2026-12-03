@@ -285,6 +285,37 @@ fn the_sextants_are_every_pattern_but_four_once_in_order() {
     assert_eq!(drawn, expected);
 }
 
+/// A line is as thick as its stroke wherever its cell is placed: a light
+/// line's stroke, and a heavy line's twice that, in whole pixels.
+#[ephyra::test(gen = Placed::arbitrary(), tests = 5_000)]
+fn a_line_is_as_thick_as_its_stroke_wherever_its_cell_is(placed: Placed) -> Result<(), String> {
+    let place = placed.cell();
+    let font_size = f32::from(placed.font_size);
+    let light = (font_size * 0.0675).ceil().max(1.0);
+    for (line, stroke, across) in [
+        ('─', light, false),
+        ('│', light, true),
+        ('━', light * 2.0, false),
+        ('┃', light * 2.0, true),
+    ] {
+        let (_, drawn) = shapes(place, line, font_size);
+        let [GlyphShape::Fill { bounds, .. }] = drawn[..] else {
+            return Err(format!("{line:?} drew {drawn:?}"));
+        };
+        let thickness = if across {
+            bounds.size.width
+        } else {
+            bounds.size.height
+        };
+        if thickness != stroke {
+            return Err(format!(
+                "{line:?} is {thickness} thick, its stroke {stroke}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// A rounded corner's line leaves the cell where a light line across that
 /// edge does, as wide: it joins the light lines beside it.
 #[ephyra::test(gen = Placed::arbitrary(), tests = 5_000)]

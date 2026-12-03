@@ -460,16 +460,19 @@ fn box_draw_geometry(
     let light_px = (font_size * 0.0675).ceil().max(1.0);
     let heavy_px = light_px * 2.0;
 
-    let h_light_top = ((cell_height - light_px).max(0.0)) / 2.0;
+    // A line is as thick as its stroke wherever its cell is: the cell is
+    // given in whole pixels, and a line's offset in it is whole pixels too
+    // (the centre's, rounded down, as Ghostty's integer division is).
+    let h_light_top = (((cell_height - light_px).max(0.0)) / 2.0).floor();
     let h_light_bottom = (h_light_top + light_px).min(cell_height);
-    let h_heavy_top = ((cell_height - heavy_px).max(0.0)) / 2.0;
+    let h_heavy_top = (((cell_height - heavy_px).max(0.0)) / 2.0).floor();
     let h_heavy_bottom = (h_heavy_top + heavy_px).min(cell_height);
     let h_double_top = (h_light_top - light_px).max(0.0);
     let h_double_bottom = (h_light_bottom + light_px).min(cell_height);
 
-    let v_light_left = ((cell_width - light_px).max(0.0)) / 2.0;
+    let v_light_left = (((cell_width - light_px).max(0.0)) / 2.0).floor();
     let v_light_right = (v_light_left + light_px).min(cell_width);
-    let v_heavy_left = ((cell_width - heavy_px).max(0.0)) / 2.0;
+    let v_heavy_left = (((cell_width - heavy_px).max(0.0)) / 2.0).floor();
     let v_heavy_right = (v_heavy_left + heavy_px).min(cell_width);
     let v_double_left = (v_light_left - light_px).max(0.0);
     let v_double_right = (v_light_right + light_px).min(cell_width);
@@ -1047,6 +1050,7 @@ fn light_line(
     line: char,
     font_size: Pixels,
 ) -> Option<Bounds<Pixels>> {
+    let cell_bounds = snapped_cell_bounds(cell_bounds)?;
     let geometry = box_draw_geometry_for_char(
         line,
         cell_bounds.size.width,
@@ -1227,11 +1231,24 @@ pub fn glyph_shapes(
         return true;
     }
 
-    let cell_width = cell_bounds.size.width;
-    let cell_height = cell_bounds.size.height;
+    // A line's thickness is its stroke's in whole pixels, so its geometry
+    // is of the cell laid on whole pixels; a fill's edges are the cell's
+    // own, snapped, so that neighbours' fills meet.
+    if box_draw_segments(ch).is_some() {
+        if let Some(cell_bounds) = snapped_cell_bounds(cell_bounds)
+            && let Some(geometry) = box_draw_geometry_for_char(
+                ch,
+                cell_bounds.size.width,
+                cell_bounds.size.height,
+                font_size,
+            )
+        {
+            cell_geometry_shapes(cell_bounds, &geometry, draw);
+        }
+        return true;
+    }
 
-    let geometry = box_draw_geometry_for_char(ch, cell_width, cell_height, font_size)
-        .or_else(|| block_element_geometry(ch))
+    let geometry = block_element_geometry(ch)
         .or_else(|| sextant_geometry(ch))
         .or_else(|| braille_geometry(ch));
     match geometry {
@@ -1331,8 +1348,8 @@ mod tests {
         let rect = geometry.rects()[0];
         assert_f32_eq(rect.left, 0.0);
         assert_f32_eq(rect.right, 1.0);
-        assert_f32_eq(rect.top, 0.475);
-        assert_f32_eq(rect.bottom, 0.525);
+        assert_f32_eq(rect.top, 0.45);
+        assert_f32_eq(rect.bottom, 0.5);
         assert_eq!(rect.alpha, 1.0);
     }
 
@@ -1356,16 +1373,16 @@ mod tests {
             box_draw_geometry_for_char('\u{253C}', 10.0, 20.0, 14.0).expect("expected geometry");
 
         let vertical = geometry.rects()[0];
-        assert_f32_eq(vertical.left, 0.45);
+        assert_f32_eq(vertical.left, 0.4);
         assert_f32_eq(vertical.top, 0.0);
-        assert_f32_eq(vertical.right, 0.55);
+        assert_f32_eq(vertical.right, 0.5);
         assert_f32_eq(vertical.bottom, 1.0);
 
         let horizontal = geometry.rects()[1];
         assert_f32_eq(horizontal.left, 0.0);
-        assert_f32_eq(horizontal.top, 0.475);
+        assert_f32_eq(horizontal.top, 0.45);
         assert_f32_eq(horizontal.right, 1.0);
-        assert_f32_eq(horizontal.bottom, 0.525);
+        assert_f32_eq(horizontal.bottom, 0.5);
     }
 
     #[test]
@@ -1376,10 +1393,10 @@ mod tests {
         assert_eq!(geometry.rect_count, 8);
 
         let top_left_vertical = geometry.rects()[0];
-        assert_f32_eq(top_left_vertical.left, 0.35);
-        assert_f32_eq(top_left_vertical.right, 0.45);
+        assert_f32_eq(top_left_vertical.left, 0.3);
+        assert_f32_eq(top_left_vertical.right, 0.4);
         assert_f32_eq(top_left_vertical.top, 0.0);
-        assert_f32_eq(top_left_vertical.bottom, 0.475);
+        assert_f32_eq(top_left_vertical.bottom, 0.45);
     }
 
     #[test]
@@ -1390,13 +1407,13 @@ mod tests {
         assert_eq!(geometry.rect_count, 2);
 
         let vertical = geometry.rects()[0];
-        assert_f32_eq(vertical.left, 0.45);
-        assert_f32_eq(vertical.right, 0.55);
+        assert_f32_eq(vertical.left, 0.4);
+        assert_f32_eq(vertical.right, 0.5);
         assert_f32_eq(vertical.top, 0.0);
         assert_f32_eq(vertical.bottom, 1.0);
 
         let horizontal = geometry.rects()[1];
-        assert_f32_eq(horizontal.left, 0.55);
+        assert_f32_eq(horizontal.left, 0.5);
         assert_f32_eq(horizontal.right, 1.0);
         assert_f32_eq(horizontal.top, 0.45);
         assert_f32_eq(horizontal.bottom, 0.55);
@@ -1414,18 +1431,18 @@ mod tests {
         let spec =
             rounded_corner_path_spec(bounds, '\u{256D}', 14.0).expect("expected path points");
 
-        assert_f32_eq(spec.start.x, 5.5);
+        assert_f32_eq(spec.start.x, 4.5);
         assert_f32_eq(spec.start.y, 20.0);
-        assert_f32_eq(spec.curve_start.x, 5.5);
-        assert_f32_eq(spec.curve_start.y, 15.0);
-        assert_f32_eq(spec.control_a.x, 5.5);
-        assert_f32_eq(spec.control_a.y, 11.625);
-        assert_f32_eq(spec.control_b.x, 6.625);
-        assert_f32_eq(spec.control_b.y, 10.5);
-        assert_f32_eq(spec.curve_end.x, 10.0);
-        assert_f32_eq(spec.curve_end.y, 10.5);
+        assert_f32_eq(spec.curve_start.x, 4.5);
+        assert_f32_eq(spec.curve_start.y, 14.0);
+        assert_f32_eq(spec.control_a.x, 4.5);
+        assert_f32_eq(spec.control_a.y, 10.625);
+        assert_f32_eq(spec.control_b.x, 5.625);
+        assert_f32_eq(spec.control_b.y, 9.5);
+        assert_f32_eq(spec.curve_end.x, 9.0);
+        assert_f32_eq(spec.curve_end.y, 9.5);
         assert_f32_eq(spec.end.x, 10.0);
-        assert_f32_eq(spec.end.y, 10.5);
+        assert_f32_eq(spec.end.y, 9.5);
     }
 
     #[test]
@@ -1440,12 +1457,12 @@ mod tests {
         let spec =
             rounded_corner_path_spec(bounds, '\u{256F}', 14.0).expect("expected path points");
 
-        assert_f32_eq(spec.start.x, 10.5);
+        assert_f32_eq(spec.start.x, 9.5);
         assert_f32_eq(spec.start.y, 0.0);
-        assert_f32_eq(spec.curve_end.x, 6.0);
-        assert_f32_eq(spec.curve_end.y, 5.5);
+        assert_f32_eq(spec.curve_end.x, 5.0);
+        assert_f32_eq(spec.curve_end.y, 4.5);
         assert_f32_eq(spec.end.x, 0.0);
-        assert_f32_eq(spec.end.y, 5.5);
+        assert_f32_eq(spec.end.y, 4.5);
     }
 
     #[test]
