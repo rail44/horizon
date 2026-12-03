@@ -1,13 +1,17 @@
 //! A long list in a scrolling box, with only the items near what is in
-//! view built as elements: the guest's, read through the page
-//! ([`Page`](crate::guest::Page)) as the host's is read off its document
-//! (`windowed.rs` beside this, whose doc says how it works).
+//! view built as elements: the guest's, which follows what the host lays
+//! out as states (`windowed.rs` beside this, the host's, whose doc says
+//! how it works).
 //!
-//! What differs is where the reads and the writes are: an element's top is
-//! where it is in the box's content (its place on the page, as laid out,
-//! less the box's), a scroll asked for is the page's after the work, and
-//! the blanks' heights are signals that the work after a layout writes and
-//! the page's effects carry out before it is laid out again.
+//! What differs is where the reads and the writes are. The box's size and
+//! scroll, each built item's size and the blanks' are followed
+//! ([`El::size`], [`El::scrolled`]), and the work is an effect, run as
+//! what one layout gave arrives (all of it together). An item's top is
+//! the blank above's height and those of the items built before it, from
+//! the top of the blank above: what the box has above that (its padding)
+//! is not counted, which moves which items are built by as much, well
+//! within [`OVERDRAW`]. A scroll asked for, and the blanks' heights, are
+//! the page's at its next layout.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -16,9 +20,9 @@ use std::rc::Rc;
 
 use reactive_graph::effect::Effect;
 use reactive_graph::signal::signal;
-use reactive_graph::traits::{Get, GetUntracked, Set};
+use reactive_graph::traits::{Get, GetUntracked, Set, Update};
 
-use crate::guest::{El, Page, each_layout, el, relayout};
+use crate::guest::{El, el};
 use crate::list::Keyed;
 use crate::{Accessor, Callback};
 
@@ -30,16 +34,26 @@ const FIRST_GUESS: f64 = 120.;
 /// How many items the list is first built with.
 const FIRST_RANGE: usize = 8;
 
+/// What a layout gave the work, as it last ran on it: the box's height,
+/// where it is scrolled and can be, the blanks' heights and the range
+/// built with its items' heights.
+type Laid = (f64, f64, f64, (f64, f64), (usize, usize), Vec<Option<f64>>);
+
 struct State<K> {
     order: Vec<K>,
     range: (usize, usize),
-    nodes: HashMap<K, El>,
+    /// Each built item's size as laid out.
+    nodes: HashMap<K, Accessor<Option<(f64, f64)>>>,
     heights: HashMap<K, f64>,
     guess: (f64, (usize, usize)),
     blanks: (f64, f64),
     following: bool,
     seen: (f64, f64),
     anchor: Option<(K, f64)>,
+    laid: Option<Laid>,
+    /// Where the box was last told it is scrolled to, and how far it can
+    /// be.
+    told: Option<(f64, f64)>,
 }
 
 impl<K: Eq + Hash + Clone> State<K> {
@@ -54,12 +68,43 @@ impl<K: Eq + Hash + Clone> State<K> {
     fn height(&self, position: usize, guess: f64) -> f64 {
         (self.heights.get(&self.order[position]).copied()).unwrap_or(guess)
     }
-}
 
-/// Where `element`'s top is in `scroller`'s content. (A box's place on
-/// the page is where it is laid out, however far its box is scrolled.)
-fn top_in(page: &Page, scroller: El, element: El) -> Option<f64> {
-    Some(page.bounds(element)?.y - page.bounds(scroller)?.y)
+    /// The blanks' heights for the range built: those of the items they
+    /// stand for.
+    fn blanks(&mut self) -> (f64, f64) {
+        let guess = self.guess();
+        let (start, end) = self.range;
+        let sum = |from: usize, to: usize| -> f64 {
+            (from..to)
+                .map(|position| self.height(position, guess))
+                .sum()
+        };
+        (sum(0, start), sum(end, self.order.len()))
+    }
+
+    /// The range to build with the box scrolled to `at`, `view_height`
+    /// tall.
+    fn wanted(&mut self, at: f64, view_height: f64) -> (usize, usize) {
+        let count = self.order.len();
+        let guess = self.guess();
+        let (upper, lower) = (at - OVERDRAW, at + view_height + OVERDRAW);
+        let (mut top, mut wanted) = (0., (count, count));
+        for position in 0..count {
+            let bottom = top + self.height(position, guess);
+            if wanted.0 == count && bottom > upper {
+                wanted.0 = position;
+            }
+            if top < lower {
+                wanted.1 = position + 1;
+            }
+            top = bottom;
+        }
+        if self.following {
+            wanted.1 = count;
+        }
+        wanted.0 = wanted.0.min(wanted.1);
+        wanted
+    }
 }
 
 /// Fills `scroller` with the list `items`, told apart by `key` and built by
@@ -95,13 +140,21 @@ pub fn windowed<T>(
         following: follow_tail,
         seen: (0., 0.),
         anchor: None,
+        laid: None,
+        told: None,
     }));
     let (blanks, set_blanks) = signal((0f64, 0f64));
     let above = el("div").style("height", move || format!("{}px", blanks.get().0));
     let below = el("div").style("height", move || format!("{}px", blanks.get().1));
+    let (box_size, scrolled) = (scroller.size(), scroller.scrolled());
+    let (above_size, below_size) = (above.size(), below.size());
+    // Told as a built item is measured, which the work does not follow
+    // until it runs after the item is built.
+    let (measured, set_measured) = signal(0u64);
     scroller.child(above);
     let shared = state.clone();
     let recorded = state.clone();
+    let listed = state.clone();
     let items = Accessor::from(move || {
         built.get();
         let all = items();
@@ -129,60 +182,99 @@ pub fn windowed<T>(
     scroller.children(items.map_keyed(move |item: Accessor<T>| {
         let key = item.with_untracked(Keyed::key);
         let element = view(item);
-        (recorded.borrow_mut().nodes).insert(key, element);
+        let size = element.size();
+        Effect::new(move |_| {
+            size.get();
+            set_measured.update(|measured| *measured = measured.wrapping_add(1));
+        });
+        (recorded.borrow_mut().nodes).insert(key, size);
         element
     }));
     scroller.child(below);
 
-    each_layout(move |page| {
+    Effect::new(move |_| {
+        measured.get();
+        let (Some((_, view_height)), Some((mut at, end_of_scroll))) =
+            (box_size.get(), scrolled.get())
+        else {
+            return;
+        };
+        let height = |size: Option<(f64, f64)>| size.map(|(_, height)| height);
+        let (above_height, below_height) = (height(above_size.get()), height(below_size.get()));
         let mut state = state.borrow_mut();
         let state = &mut *state;
         let count = state.order.len();
         let (start, end) = state.range;
-        let (Some((_, view_height)), Some((mut at, end_of_scroll))) =
-            (page.size(scroller), page.scrolled(scroller))
-        else {
+        let measured_now: Vec<Option<f64>> = (state.order[start..end].iter())
+            .map(|key| height(state.nodes.get(key)?.get_untracked()))
+            .collect();
+        // (Told of several changes of one layout, it works on them once.)
+        let laid: Laid = (
+            view_height,
+            at,
+            end_of_scroll,
+            (above_height.unwrap_or(-1.), below_height.unwrap_or(-1.)),
+            (start, end),
+            measured_now.clone(),
+        );
+        if state.laid.as_ref() == Some(&laid) {
             return;
-        };
+        }
+        state.laid = Some(laid);
 
-        for key in &state.order[start..end] {
-            let height = (state.nodes.get(key))
-                .and_then(|node| page.size(*node))
-                .map(|(_, height)| height);
+        for (key, height) in state.order[start..end].iter().zip(&measured_now) {
             if let Some(height) = height {
-                state.heights.insert(key.clone(), height);
+                state.heights.insert(key.clone(), *height);
             }
         }
         if state.heights.len() > 2 * count + 64 {
             let order = &state.order;
             state.heights.retain(|key, _| order.contains(key));
         }
+        // What was built or changed since (by the work below, or as the
+        // list changed) is not laid out yet: the tops would be of a guess.
+        // The work runs again on the layout of it.
+        let laid_out = above_height.is_some_and(|above| (above - state.blanks.0).abs() <= 1.)
+            && measured_now.iter().all(Option::is_some);
+        if !laid_out {
+            return;
+        }
 
-        let kept_in_range = at < state.seen.0 && (at - end_of_scroll).abs() <= 0.5;
-        let scrolled_by_hand = (at - state.seen.0).abs() > 0.5 && !kept_in_range;
+        // Told nothing new of the scroll -- run again for an item built,
+        // before the scroll it asked for is laid out -- the box is where
+        // the work had it go.
+        let told = state.told.replace((at, end_of_scroll)) != Some((at, end_of_scroll));
+        if !told {
+            at = state.seen.0;
+        }
+        let kept_in_range = told && at < state.seen.0 && (at - end_of_scroll).abs() <= 0.5;
+        let scrolled_by_hand = told && (at - state.seen.0).abs() > 0.5 && !kept_in_range;
         if scrolled_by_hand && follow_tail {
             state.following = at >= state.seen.1 - 1.;
         }
 
-        let guess = state.guess();
-        let sum = |from: usize, to: usize| -> f64 {
-            (from..to)
-                .map(|position| state.height(position, guess))
-                .sum()
-        };
-        let wanted_blanks = (sum(0, start), sum(end, count));
+        let wanted_blanks = state.blanks();
         if wanted_blanks != state.blanks {
+            // (Run again once they are laid out: their sizes change.)
             state.blanks = wanted_blanks;
             set_blanks.set(wanted_blanks);
             if kept_in_range {
                 state.seen = (at, end_of_scroll);
             }
-            relayout();
             return;
         }
 
-        // (A scroll asked for here is the page's after this work: what is
-        // built is chosen for where it goes.)
+        // Each built item's top, from the top of the blank above.
+        let guess = state.guess();
+        let mut top = above_height.unwrap_or(state.blanks.0);
+        let tops: Vec<(T::Key, f64, f64)> = (start..end)
+            .map(|position| {
+                let height = state.height(position, guess);
+                let placed = (state.order[position].clone(), top, height);
+                top += height;
+                placed
+            })
+            .collect();
         let mut going = None;
         if state.following {
             if (end_of_scroll - at).abs() > 0.5 {
@@ -191,7 +283,7 @@ pub fn windowed<T>(
             }
         } else if !scrolled_by_hand {
             let moved = state.anchor.as_ref().and_then(|(key, was)| {
-                let top = top_in(page, scroller, *state.nodes.get(key)?)?;
+                let (_, top, _) = tops.iter().find(|(placed, _, _)| placed == key)?;
                 Some(top - at - was)
             });
             if let Some(moved) = moved.filter(|moved| moved.abs() > 0.5) {
@@ -201,35 +293,38 @@ pub fn windowed<T>(
         }
         at = going.unwrap_or(at);
         state.seen = (at, end_of_scroll);
-        state.anchor = (state.order[start..end].iter()).find_map(|key| {
-            let node = *state.nodes.get(key)?;
-            let top = top_in(page, scroller, node)?;
-            let (_, height) = page.size(node)?;
-            (top + height > at).then(|| (key.clone(), top - at))
-        });
+        state.anchor = (tops.iter())
+            .find(|(_, top, height)| top + height > at)
+            .map(|(key, top, _)| (key.clone(), top - at));
 
-        let origin = top_in(page, scroller, above).unwrap_or(0.);
-        let (upper, lower) = (at - OVERDRAW - origin, at + view_height + OVERDRAW - origin);
-        let (mut top, mut wanted) = (0., (count, count));
-        for position in 0..count {
-            let bottom = top + state.height(position, guess);
-            if wanted.0 == count && bottom > upper {
-                wanted.0 = position;
-            }
-            if top < lower {
-                wanted.1 = position + 1;
-            }
-            top = bottom;
-        }
-        if state.following {
-            wanted.1 = count;
-        }
-        wanted.0 = wanted.0.min(wanted.1);
+        let wanted = state.wanted(at, view_height);
         if wanted != (start, end) {
             state.range = wanted;
             tell(wanted);
-            relayout();
         } else if built.get_untracked() != wanted {
+            tell(wanted);
+        }
+    });
+
+    // As the list changes: the blanks and the range for it, where the box
+    // is going. (Nothing is scrolled here: a scroll waits on the layout of
+    // what this changes, which the work above runs on.)
+    Effect::new(move |_| {
+        // (Brings what is kept of the list up to date.)
+        items.with(|_| ());
+        let mut state = listed.borrow_mut();
+        let Some((view_height, ..)) = state.laid else {
+            return;
+        };
+        let wanted_blanks = state.blanks();
+        if wanted_blanks != state.blanks {
+            state.blanks = wanted_blanks;
+            set_blanks.set(wanted_blanks);
+        }
+        let at = state.seen.0;
+        let wanted = state.wanted(at, view_height);
+        if wanted != state.range {
+            state.range = wanted;
             tell(wanted);
         }
     });
