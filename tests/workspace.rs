@@ -2355,3 +2355,38 @@ fn a_focused_panes_line_stays_one_display_pixel_while_the_pointer_is_over_a_pane
         );
     }
 }
+
+#[test]
+fn the_pointer_moved_after_a_view_is_dropped_and_before_a_frame_is_heard() {
+    use horizon_ui::testing::{Pointer, pointer};
+    let opened = open();
+    opened.chord();
+    opened.character("s");
+    let panes = opened.panes();
+    let settle = || {
+        for _ in 0..2 {
+            opened.app.run_effects();
+            opened.app.resolve();
+        }
+    };
+    let from = opened.middle(opened.all("tag")[0]);
+    let elements = opened.all("pane");
+    let (x, y, width, height) = opened.bounds(elements[1]);
+    let to = (x + width * 0.7, y + height / 2.);
+    let back = opened.middle(elements[0]);
+    pointer(&opened.app, from.0, from.1, Pointer::Move);
+    settle();
+    pointer(&opened.app, from.0, from.1, Pointer::Down);
+    settle();
+    pointer(&opened.app, to.0, to.1, Pointer::Drag);
+    settle();
+    // Dropped: the view's pane is put in the tree again, and the boxes of
+    // the last layout name the ones it was in. The window hands the page
+    // the pointer's next moves before it draws a frame.
+    pointer(&opened.app, to.0, to.1, Pointer::Up);
+    for at in [to, back, from] {
+        pointer(&opened.app, at.0, at.1, Pointer::Move);
+    }
+    settle();
+    assert_eq!(opened.panes(), vec![panes[1], panes[0]]);
+}

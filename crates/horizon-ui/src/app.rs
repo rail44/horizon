@@ -155,6 +155,22 @@ impl App {
                 return;
             }
         }
+        // (What finds its target from the layout, as a pointer's events
+        // do, is handed a document laid out as it is.)
+        if matches!(
+            event,
+            UiEvent::PointerMove(_)
+                | UiEvent::PointerUp(_)
+                | UiEvent::PointerDown(_)
+                | UiEvent::PointerCancel(_)
+                | UiEvent::PointerLeave(_)
+                | UiEvent::Wheel(_)
+                | UiEvent::DragOver(_)
+                | UiEvent::DragLeave(_)
+                | UiEvent::Drop(_)
+        ) {
+            crate::frame::lay_out_if_written(&self.shared);
+        }
         let mut document = self.shared.document.clone();
         let handler = Dispatch(self.shared.clone());
         self.shared.prevented.set(false);
