@@ -21,11 +21,13 @@ mod styles {
     }
     .items { flex: 1; min-height: 0; overflow-y: auto; padding: var(--u4);
         /* Keep the content inset the same after adding the row border. */
-        .item { display: flex; flex-direction: column;
+        .item { display: block;
                 padding: calc(var(--u4) - var(--line)) calc(var(--u8) - var(--line));
                 cursor: pointer; }
         .name { line-height: calc(var(--u4) * 5); }
+        /* Two lines of it at most: the rest is cut. */
         .about { font-size: var(--meta-size); line-height: var(--meta-line);
+                 max-height: calc(var(--meta-line) * 2); overflow: hidden;
                  color: var(--text-muted); }
         .item.danger .name { color: var(--danger); }
         .item.disabled { cursor: default; }
@@ -40,7 +42,8 @@ mod styles {
 pub struct PickerRow<T> {
     pub value: T,
     pub name: String,
-    /// Said under the name; with nothing, nothing is.
+    /// Said under the name, in two lines at most; with nothing, nothing
+    /// is.
     pub about: String,
     /// What it does is undone with difficulty: its name says so.
     pub danger: bool,
