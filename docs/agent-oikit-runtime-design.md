@@ -201,7 +201,7 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 - **探し直し**: ターンの始めごとに探し、一覧が記録の節と違えば `prompt` の差分として書く。skill が一つもなければ、節を消し、`load_skill` も出さない。
 - **読み込み**: oi-kit の `SkillOperation` の `load_skill`(`name`)。本文・skill のディレクトリ・添付ファイルの一覧を返し、添付ファイルは `load_skill("<skill>/<path>")` で読む(256 KiB まで)。呼ぶたびに探し直すので、会話の途中で直した skill もそのとき読める。承認は求めない。
 - **信頼**: リポジトリの skill は、プロジェクトが `trusted_projects` にあるときだけ読む。ユーザーの skill は常に読む。
-- **人が呼ぶこと**: slash command(oi-kit の `SkillOperation::commands` と `SlashCommandOperation`)はまだ入れない。ACP の `available_commands_update` を `plugins/agent` のビューが扱うときに載せる。
+- **人が呼ぶこと**: slash command(oi-kit の `SkillOperation::commands` と `SlashCommandOperation`)はまだ入れない。`plugins/agent` のビューは ACP の available commands を扱い、`/` で始まる入力に補完の一覧を出す(2026-12-03、`docs/agent-pane-design.md` の Input Model)ので、残るのはこのエージェントがコマンドを送り、プロンプトの先頭の `/name` を解釈すること。
 - **`task` の子**: 子も同じ一覧と `load_skill` を持つ。
 - **ACP**: 題は「Load skill …」、種類は `read`。
 

@@ -112,6 +112,7 @@ pub fn adapt(
             units,
             tasks: task_lines(model, &pending, now_ms),
             composer,
+            commands: model.commands.clone(),
         },
         approvals,
     }

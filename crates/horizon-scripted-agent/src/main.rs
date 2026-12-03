@@ -23,7 +23,9 @@
 //!
 //! Its sessions have a model, of two groups (`Alpha`: `alpha-1`, `alpha-2`;
 //! `Beta`: `beta-1`), and an effort (`low`, `high`), which the client can
-//! set.
+//! set. A new one offers the commands `review`, `plan` and `explain`
+//! (ACP's available commands, in its answer); a prompt that asks for one
+//! is answered as any other.
 
 use std::io::{BufRead, Write};
 
@@ -131,6 +133,18 @@ fn history(session: &v2::SessionId) {
     }
 }
 
+/// The commands a session offers.
+fn commands() -> Vec<v2::AvailableCommand> {
+    [
+        ("review", "Review the changes"),
+        ("plan", "Plan the work"),
+        ("explain", "Explain the code"),
+    ]
+    .into_iter()
+    .map(|(name, description)| v2::AvailableCommand::Command(v2::Command::new(name, description)))
+    .collect()
+}
+
 /// The session's config options, at the values set: the model's and the
 /// effort's.
 fn options(model: &str, effort: &str) -> Vec<v2::SessionConfigOption> {
@@ -229,7 +243,8 @@ fn main() {
                     cwd = given.to_string();
                 }
                 let answer = v2::NewSessionResponse::new(session.clone())
-                    .config_options(options(&model, &effort));
+                    .config_options(options(&model, &effort))
+                    .available_commands(commands());
                 respond(&id, value(answer));
                 history(&session);
             }

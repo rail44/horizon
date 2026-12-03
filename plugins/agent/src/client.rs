@@ -324,6 +324,7 @@ pub async fn start(start: Start) -> Result<Rc<Session>, String> {
     let session = Session::new(own, generation, Some(start.directory));
     let options = v2::ConfigOptionUpdate::new(response.config_options.clone());
     session.update(v2::SessionUpdate::ConfigOptionUpdate(options));
+    session.offered(response.available_commands);
     adopt(&session);
     // A session that changes nothing is put in the agent's read-only mode
     // before it is asked anything; one the agent does not put there is
@@ -389,7 +390,14 @@ async fn resume_on(
         .request::<Value>(AGENT_METHOD_NAMES.session_resume, &request)
         .await;
     match resumed {
-        Ok(_) => Ok(session),
+        Ok(answer) => {
+            // (An answer that does not read as one leaves the session as
+            // its updates made it.)
+            if let Ok(answer) = serde_json::from_value::<v2::ResumeSessionResponse>(answer) {
+                session.offered(answer.available_commands);
+            }
+            Ok(session)
+        }
         Err(error) => {
             AGENT.with(|agent| agent.sessions.borrow_mut().remove(&id));
             Err(error)
@@ -493,6 +501,16 @@ impl Session {
     fn update(&self, update: v2::SessionUpdate) {
         let message = json!({ "method": "session/update", "params": { "update": update } });
         self.event(AgentEvent::Update(Box::new(update)), message);
+    }
+
+    /// The commands an answer to `session/new` or `session/resume` says
+    /// the agent offers. An agent that lists them in its updates alone
+    /// leaves the answer's list empty, which takes nothing away.
+    fn offered(&self, commands: Vec<v2::AvailableCommand>) {
+        if !commands.is_empty() {
+            let update = v2::AvailableCommandsUpdate::new(commands);
+            self.update(v2::SessionUpdate::AvailableCommandsUpdate(update));
+        }
     }
 
     fn ended(&self) {

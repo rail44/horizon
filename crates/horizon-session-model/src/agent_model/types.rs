@@ -297,6 +297,15 @@ impl ModelChoices {
     }
 }
 
+/// A command the agent says can be asked of it by a prompt that begins
+/// with `/` and its name (ACP's available commands).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SlashCommand {
+    /// Without the `/`.
+    pub name: String,
+    pub description: String,
+}
+
 /// One of the session's config options that is neither its model nor its
 /// effort (its approval mode, an agent's own switch): what a list of them
 /// shows and changes.

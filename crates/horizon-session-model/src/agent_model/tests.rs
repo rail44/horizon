@@ -528,3 +528,27 @@ fn a_subagent_can_be_stopped_while_its_update_says_so() {
     );
     assert!(!model.subagents[0].cancellable);
 }
+
+#[test]
+fn the_commands_offered_are_the_last_list_the_agent_gave() {
+    let commands = |names: &[&str]| {
+        v2::SessionUpdate::AvailableCommandsUpdate(v2::AvailableCommandsUpdate::new(
+            (names.iter())
+                .map(|name| v2::AvailableCommand::Command(v2::Command::new(*name, "does it")))
+                .collect(),
+        ))
+    };
+    let names = |model: &AgentModel| {
+        (model.commands.iter())
+            .map(|command| command.name.clone())
+            .collect::<Vec<_>>()
+    };
+    let mut model = AgentModel::default();
+    apply(&mut model, commands(&["review", "plan"]));
+    assert_eq!(names(&model), ["review", "plan"]);
+    assert_eq!(model.commands[0].description, "does it");
+    apply(&mut model, commands(&["explain"]));
+    assert_eq!(names(&model), ["explain"]);
+    apply(&mut model, commands(&[]));
+    assert!(model.commands.is_empty());
+}

@@ -482,6 +482,122 @@ fn the_model_picker_is_over_the_workspace_and_sets_what_is_picked() {
     opened.until("the picker left", || opened.shell.modal().is_none());
 }
 
+/// The rows of the agent's commands offered over the composer, each with
+/// whether the keys are on it; none while none are offered.
+fn commands_offered(opened: &Opened) -> Vec<(String, bool)> {
+    let Some(&list) = opened.all("slash-commands").first() else {
+        return Vec::new();
+    };
+    let rows = horizon_ui::testing::find(&opened.app, list, "item");
+    (rows.into_iter())
+        .map(|row| {
+            let chosen = {
+                let document = opened.app.document();
+                let document = document.borrow();
+                let classes = (document.get_node(row))
+                    .and_then(|node| {
+                        node.element_data()?
+                            .attr(horizon_ui::blitz_dom::local_name!("class"))
+                    })
+                    .unwrap_or_default()
+                    .to_string();
+                horizon_ui::testing::has_class(&classes, "selected")
+            };
+            (opened.text_of(row), chosen)
+        })
+        .collect()
+}
+
+/// A prompt that begins with `/` offers the commands the agent says it
+/// has, over the composer: what follows the `/` narrows them, the arrows
+/// choose one, Enter, Tab or a click puts it in the field with what it
+/// takes typed after it, and Escape puts them away.
+#[test]
+fn a_leading_slash_offers_the_agents_commands_to_complete() {
+    let opened = open(0);
+    opened.click(opened.field());
+    opened.commit("/");
+    opened.until("the commands", || commands_offered(&opened).len() == 3);
+    let offered = commands_offered(&opened);
+    assert!(offered[0].0.starts_with("/review"), "{offered:?}");
+    assert!(offered[0].0.contains("Review the changes"), "{offered:?}");
+    assert!(offered[0].1, "{offered:?}");
+    opened.until("the bar says what Enter does", || {
+        opened.text().contains("complete")
+    });
+
+    // Names that begin with what is typed first, then those that hold it.
+    opened.commit("pl");
+    opened.until("the commands narrowed", || {
+        commands_offered(&opened).len() == 2
+    });
+    let offered = commands_offered(&opened);
+    assert!(offered[0].0.starts_with("/plan"), "{offered:?}");
+    assert!(offered[1].0.starts_with("/explain"), "{offered:?}");
+    opened.press(NamedKey::ArrowDown, Code::ArrowDown, false);
+    opened.until("the second chosen", || {
+        commands_offered(&opened)
+            .iter()
+            .map(|row| row.1)
+            .eq([false, true])
+    });
+    opened.press(NamedKey::ArrowUp, Code::ArrowUp, false);
+    opened.until("the first chosen", || {
+        commands_offered(&opened)
+            .iter()
+            .map(|row| row.1)
+            .eq([true, false])
+    });
+
+    // Tab puts it in the field: what is typed next follows it, and
+    // nothing more is offered.
+    opened.press(NamedKey::Tab, Code::Tab, false);
+    opened.until("the commands put away", || {
+        commands_offered(&opened).is_empty()
+    });
+    assert!(in_field(&opened));
+    opened.commit("the work");
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the answer", || {
+        opened.text().contains("answer to: /plan the work")
+    });
+
+    // A click on one does the same, and leaves the keys in the field.
+    opened.commit("/");
+    opened.until("the commands", || commands_offered(&opened).len() == 3);
+    let review = horizon_ui::testing::find(&opened.app, opened.all("slash-commands")[0], "item")[0];
+    opened.click(review);
+    opened.until("the commands put away", || {
+        commands_offered(&opened).is_empty()
+    });
+    assert!(in_field(&opened));
+    opened.commit("this");
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the answer", || {
+        opened.text().contains("answer to: /review this")
+    });
+
+    // Escape puts them away and leaves what is typed, for Enter to send;
+    // typing offers them again.
+    opened.commit("/ex");
+    opened.until("the commands", || commands_offered(&opened).len() == 1);
+    opened.press(NamedKey::Escape, Code::Escape, false);
+    opened.until("the commands put away", || {
+        commands_offered(&opened).is_empty()
+    });
+    assert!(in_field(&opened));
+    opened.commit("p");
+    opened.until("the commands again", || {
+        commands_offered(&opened).len() == 1
+    });
+    opened.press(NamedKey::Escape, Code::Escape, false);
+    opened.until("the commands put away", || {
+        commands_offered(&opened).is_empty()
+    });
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the answer", || opened.text().contains("answer to: /exp"));
+}
+
 /// What has the keyboard focus.
 fn focused(opened: &Opened) -> Option<NodeId> {
     opened.app.document().borrow().get_focussed_node_id()

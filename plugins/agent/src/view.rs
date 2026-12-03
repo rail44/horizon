@@ -18,17 +18,17 @@ use horizon_ui::{Callback, Component, El, el, prevent_default, stop_propagation}
 use horizon_ui::{Setter, memo, signal};
 
 use horizon_components::{
-    self as components, Button, ButtonKind, ButtonSize, Chip, Field, Notice as NoticeView,
-    NoticeTone, Prompt,
+    self as components, Button, ButtonKind, ButtonSize, Chip, FLOATING, Field,
+    Notice as NoticeView, NoticeTone, PickerList, PickerRow, Prompt, stepped,
 };
 use horizon_ui::keys::Key;
 use keyboard_types::Key as Pressed;
 
-use horizon_session_model::agent_display::chrome;
 use horizon_session_model::agent_display::{
-    Approval, Call, CallBody, CallStatus, ComposerMode, DiffKind, Notice, Receipt, Status,
-    Stoppable, Task, Tone, Transcript, Turn, TurnPart, TurnState, Unit,
+    Approval, Call, CallBody, CallStatus, ComposerMode, DiffKind, Notice, Receipt, SlashCommand,
+    Status, Stoppable, Task, Tone, Transcript, Turn, TurnPart, TurnState, Unit,
 };
+use horizon_session_model::agent_display::{chrome, slash};
 
 const COMPOSER_MAX_ROWS: u32 = 8;
 
@@ -96,7 +96,10 @@ pub(crate) mod styles {
         .thinking .d { animation: thinking 1.2s linear infinite; }
         .thinking .d1 { animation-delay: -0.8s; }
         .thinking .d2 { animation-delay: -0.4s; }
-        .composer { flex: none; padding: 0 var(--u16) var(--u12) var(--u16); }
+        .composer { flex: none; position: relative; padding: 0 var(--u16) var(--u12) var(--u16); }
+        .slash-commands { position: absolute; z-index: 60; left: var(--u16); right: var(--u16);
+                          bottom: 100%; margin-bottom: var(--u4); display: flex;
+                          flex-direction: column; max-height: calc(var(--u32) * 8); }
         .box { display: flex; flex-direction: column; gap: var(--u4);
                padding: var(--u8) var(--u16); border: var(--line) solid var(--border);
                border-radius: var(--radius); }
@@ -140,6 +143,14 @@ struct Agent {
     /// What the composer holds.
     typed: Accessor<String>,
     set_typed: Setter<String>,
+    /// The agent's commands whose names hold the one being typed after a
+    /// leading `/`, until Escape puts them away (`docs/agent-pane-design.md`).
+    offered: Accessor<Vec<SlashCommand>>,
+    /// Which of them the keys are on.
+    chosen: Accessor<usize>,
+    set_chosen: Setter<usize>,
+    /// Escape put the commands away; typing brings them back.
+    set_dismissed: Setter<bool>,
     ask: Callback<Asked>,
     /// The column, and the composer's field: what takes the focus when the
     /// view is given it.
@@ -171,6 +182,33 @@ impl Agent {
     fn answering(&self) -> bool {
         matches!(self.composer.get(), ComposerMode::Approval { .. })
             && self.typed.with(|typed| typed.trim().is_empty())
+    }
+
+    /// Whether commands are offered over the composer. (Followed where it
+    /// is read.)
+    fn offering(&self) -> bool {
+        self.offered.with(|offered| !offered.is_empty())
+    }
+
+    /// Moves the choice among the commands offered.
+    fn step(&self, by: isize) {
+        let count = self.offered.with_untracked(Vec::len);
+        let at = self.chosen.get_untracked().min(count.saturating_sub(1));
+        self.set_chosen.set(stepped(at, count, by));
+    }
+
+    /// Puts the command offered at `index` in the composer, for what it
+    /// takes to be typed after it. (The list may have grown shorter since
+    /// the choice was made: the last is taken then.)
+    fn complete(&self, index: usize) {
+        let picked = self.offered.with_untracked(|offered| {
+            let last = offered.len().checked_sub(1)?;
+            offered.get(index.min(last)).cloned()
+        });
+        if let Some(command) = picked {
+            self.set_typed.set(slash::completed(&command));
+            self.field.focus();
+        }
     }
 
     /// Denies the pending approval when nothing is typed; whether it did.
@@ -250,6 +288,13 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
     let (expanded, set_expanded) = signal(HashSet::new());
     let (open_bodies, set_open_bodies) = signal(HashSet::new());
     let (typed, set_typed) = signal(String::new());
+    let (chosen, set_chosen) = signal(0usize);
+    let (dismissed, set_dismissed) = signal(false);
+    let commands = memo(move |_| {
+        shown
+            .with(|shown| (shown.as_ref()).map(|shown| shown.commands.clone()))
+            .unwrap_or_default()
+    });
     let state = Agent {
         units: (move || {
             shown.with(|shown| {
@@ -284,6 +329,16 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
         set_open_bodies,
         typed,
         set_typed,
+        offered: memo(move |_| match dismissed.get() {
+            true => Vec::new(),
+            false => typed.with(|typed| match slash::typed_name(typed) {
+                Some(name) => commands.with(|commands| slash::matching(commands, name)),
+                None => Vec::new(),
+            }),
+        }),
+        chosen,
+        set_chosen,
+        set_dismissed,
         ask,
         column: el("div").class(styles::COLUMN),
         field: el("textarea"),
@@ -362,8 +417,23 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
         })
         // Waiting on an approval with nothing typed, Enter approves it and
         // Escape denies it; otherwise Enter sends what is typed and Escape
-        // leaves the field for the view. The bar says which.
+        // leaves the field for the view. The bar says which. While the
+        // agent's commands are offered, the keys are theirs: the arrows
+        // choose one, Enter or Tab puts it in the field, and Escape puts
+        // them away.
         .keys(move || {
+            if state.offering() {
+                let complete = move || state.complete(state.chosen.get_untracked());
+                return vec![
+                    Key::group("↑/↓", "choose")
+                        .bind("down", move || state.step(1))
+                        .bind("up", move || state.step(-1)),
+                    Key::group("enter/tab", "complete")
+                        .bind("enter", complete)
+                        .bind("tab", complete),
+                    Key::new("esc", "close", move || state.set_dismissed.set(true)),
+                ];
+            }
             let answering = state.answering();
             vec![
                 // (Shift+Enter is a line.)
@@ -390,7 +460,11 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
                     shown: Accessor::from(move || state.typed.get().is_empty()),
                 }),
                 value: Some(state.typed),
-                on_input: Some(Callback::new(move |typed| state.set_typed.set(typed))),
+                on_input: Some(Callback::new(move |typed| {
+                    state.set_typed.set(typed);
+                    state.set_dismissed.set(false);
+                    state.set_chosen.set(0);
+                })),
             }))
             .child(
                 el("div")
@@ -406,6 +480,7 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
                     .child(el("span").text(chrome::SEND_HINT)),
             ),
     );
+    let composer = composer.when(move || state.offering(), move || commands_offered(state));
 
     root.class(styles::AGENT)
         // (Escape denies an approval waited on with nothing typed, and is
@@ -438,6 +513,33 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
         })
         .child(state.column)
         .child(composer)
+}
+
+/// The agent's commands offered over the composer, floating above it.
+fn commands_offered(state: Agent) -> El {
+    let rows = Accessor::from(move || {
+        state.offered.with(|offered| {
+            (offered.iter())
+                .map(|command| PickerRow {
+                    value: (),
+                    name: format!("/{}", command.name),
+                    about: command.description.clone(),
+                    danger: false,
+                    disabled: false,
+                })
+                .collect::<Vec<_>>()
+        })
+    });
+    el("div")
+        .class((FLOATING, styles::SLASH_COMMANDS))
+        // A press here would take the focus from the field.
+        .on("mousedown", |_| prevent_default())
+        .child(PickerList {
+            rows,
+            chosen: state.chosen,
+            on_pick: Callback::new(move |index| state.complete(index)),
+            nothing: None,
+        })
 }
 
 fn placeholder(status: Status) -> &'static str {
