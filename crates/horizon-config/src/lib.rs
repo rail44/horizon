@@ -11,8 +11,7 @@
 //! Named `[[providers]]` entries describe endpoints and credentials only,
 //! each reached as a rig vendor (`vendor`, [`DEFAULT_VENDOR`] when unset).
 //! Models are chosen by three top-level `{ provider, model }` pairs:
-//! `default_model` for conversation sessions, `small_model` for titles (and
-//! approval judgments when no decision model is available), and
+//! `default_model` for conversation sessions, `small_model` for titles, and
 //! `decision_model` for approval judgments and turn-continuation checks.
 //! No provider entries means the built-in `default` entry, OpenAI's vendor.
 //! Endpoint URLs come only from the file; secrets remain environment-only.
@@ -58,7 +57,7 @@ pub struct RawConfig {
     pub default_model: Option<RawModelPair>,
     /// `small_model = { provider, model }`: the model titles run on. The
     /// provider's vendor must speak OpenAI's wire; `None` (or an invalid
-    /// pair) disables titles.
+    /// pair) has the session's own model make them.
     #[serde(deserialize_with = "deserialize_lenient_model_pair")]
     pub small_model: Option<RawModelPair>,
     /// `decision_model = { provider, model }`: the System One decision model
@@ -232,8 +231,7 @@ pub struct ResolvedModelPair {
 }
 
 /// [`RawConfig::resolved_small_model`]'s output: the entry the `small_model`
-/// pair names, plus the model id titles, and approval
-/// judgments when no decision model is available, run on.
+/// pair names, plus the model id titles run on.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResolvedSmallModel {
     pub provider: ResolvedProviderConfig,

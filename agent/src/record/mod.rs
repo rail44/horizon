@@ -59,6 +59,9 @@ pub(crate) struct Line {
     pub(crate) entry: Entry,
 }
 
+/// How far into a record [`Record::title`] reads, in bytes.
+const TITLE_REACH: u64 = 256 * 1024;
+
 /// What an entry is: the types the core gives a meaning.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(
@@ -100,6 +103,18 @@ pub(crate) enum Entry {
     ContinuationVerdict {
         verdict: crate::continuation::Verdict,
     },
+    /// The session's title, and what gave it.
+    Title { title: String, by: TitleBy },
+}
+
+/// What gave a session its title.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum TitleBy {
+    /// A model, from the first request.
+    Model,
+    /// The `task` call that started the session: its description.
+    Task,
 }
 
 /// One named part of the system prompt in a `prompt` entry.
@@ -235,6 +250,28 @@ impl Record {
             }
         }
         Ok(lines)
+    }
+
+    /// The title given last within the record's first [`TITLE_REACH`]
+    /// bytes, where the one made from the first request is; a cheap read
+    /// for a listing of every session.
+    pub(crate) fn title(&self) -> Option<String> {
+        let file = File::open(&self.path).ok()?;
+        let reach = std::io::Read::take(file, TITLE_REACH);
+        let mut title = None;
+        for text in BufReader::new(reach).lines().skip(1).map_while(Result::ok) {
+            if !text.contains("\"type\":\"title\"") {
+                continue;
+            }
+            if let Ok(Line {
+                entry: Entry::Title { title: given, .. },
+                ..
+            }) = serde_json::from_str(&text)
+            {
+                title = Some(given);
+            }
+        }
+        title
     }
 
     /// Appends `entries` after the leaf, each after the one before, in one

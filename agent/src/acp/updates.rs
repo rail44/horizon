@@ -153,6 +153,11 @@ pub(crate) fn moved() -> v2::SessionUpdate {
     v2::SessionUpdate::SessionInfoUpdate(v2::SessionInfoUpdate::new())
 }
 
+/// The session's title.
+pub(crate) fn titled(title: &str) -> v2::SessionUpdate {
+    v2::SessionUpdate::SessionInfoUpdate(v2::SessionInfoUpdate::new().title(title.to_string()))
+}
+
 /// What the person is told of a worktree kept when its session ended.
 pub(crate) fn worktree_kept(why: &str) -> v2::SessionUpdate {
     v2::SessionUpdate::Notice(

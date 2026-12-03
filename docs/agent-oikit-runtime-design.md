@@ -1,6 +1,6 @@
 # エージェントランタイムを oi-kit の上に組む
 
-Status: 「最初の形」と、移植の「ファイルのツール・bash・封じ込めの承認」「文脈の管理」「クライアントが渡すツール」「worktree と主チェックアウト」「実行時の切り替え」(モデルと effort)「judge と承認の方針」「task の子」「web の検索と取得」「skill」「リポジトリの指示文」を実装した(`agent/`)。ほかは移植の途中で、未決は末尾。読んだのは goose のリポジトリ(`github.com/aaif-goose/goose`)の commit 8c075f5(2026-12-01)にある `crates/oi-kit-agent`(crates.io では 0.1.0-alpha.16)と、その周りの `oi-kit-provider-types`・`oi-kit-providers`・`goose`。ビルドと実行はしていない。
+Status: 「最初の形」と、移植の「ファイルのツール・bash・封じ込めの承認」「文脈の管理」「クライアントが渡すツール」「worktree と主チェックアウト」「実行時の切り替え」(モデルと effort)「judge と承認の方針」「task の子」「web の検索と取得」「skill」「リポジトリの指示文」「タイトル」を実装した(`agent/`)。ほかは移植の途中で、未決は末尾。読んだのは goose のリポジトリ(`github.com/aaif-goose/goose`)の commit 8c075f5(2026-12-01)にある `crates/oi-kit-agent`(crates.io では 0.1.0-alpha.16)と、その周りの `oi-kit-provider-types`・`oi-kit-providers`・`goose`。ビルドと実行はしていない。
 
 ## 目的
 
@@ -155,6 +155,18 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 - **sandbox**: `horizon-sandbox` の `SandboxRuntime` trait を通して使い、ランタイムは `FenceRuntime`(`[sandbox] fence`)。書ける場所は作業場所と `[grants]` の trees、読み取り専用は `.git` の hooks と config、届く host は `[grants]` の network とセッションで許したもの、一時ディレクトリはセッションごと。
 - **`bash` の実行**: 前景で、時間と出力に上限があり、cancel でプロセスグループごと止める。バックグラウンドのジョブ、sandbox に拒まれた後で聞き直す仕組み(`docs/containment-denial-narrow-grants-design.md`)は後で載せる。
 - oi-kit の `ToolOperation`・`ToolApprovalOperation`・`UnhandledToolCallsOperation` と `subprocess`(`configure_subprocess`・`git_command`)を使う。goose 本体の開発用ツール(`developer`)は goose の crate の内部に依存し、名前と形も違うので使わない。
+
+#### タイトル
+
+十一番目に載せたまとまり(`agent/src/titles.rs`)。形は、Claude Code・Codex・OpenCode・Kilo・goose・Zed・Gemini CLI・Cline・pi のソースと文書、ACP の仕様、旧版(`131ed36d^` の `summarize.rs`)を調べて決めた(2026-12-03 時点)。oi-kit には部品がない。多くが同じなのは、小さなモデル(なければセッションのモデル)で、最初の依頼から、ターンと並行して一度作ること、頼み方(依頼と同じ言語で数語、引用符と末尾の句読点なし、依頼には答えない)、考える量を最小にし道具を渡さないこと、作れなければ最初の依頼の文面を題にすること、人が付けた題は自動の題で上書きしないこと、ACP では `session_info_update` の `title` で送ること。
+
+- **モデル**: `small_model` が届くプロバイダを指していればそれ、なければセッションのモデル。effort はそのモデルが取る最も低いもの、道具は渡さない。
+- **時機**: 人の最初の依頼を受けたとき(題がまだなく、記録に人の依頼がまだないとき)に一度、ターンと並行して。ターンは題を待たない。作り直さない。10 秒で来なければ作らない。
+- **渡すもの**: 最初の依頼の先頭 1,000 文字を `<request>` で包んで。答えは最初の空でない行の、引用符と末尾の句読点を除いた 80 文字まで。
+- **記録**: 記録の `title` の行(`title` と、何が付けたか `by`: `model`・`task`)。fold は最後のものを持つ。
+- **ACP**: 作ったら `session_info_update` の `title` で送り、resume のときにも送り直す。`session/list` の `title` には、各記録の先頭 256 KiB にある最後の `title` の行を入れる(一覧のために記録を全部は読まない。最初の依頼から作る題は、ふつうこの範囲にある)。題がない間、`plugins/agent` は最初の依頼の文面を題にする。
+- **`task` の子**: モデルでは作らず、`task` の `description` を `by: task` で記録する。
+- **人が付け直すこと**: まだない(ACP の `session/set_title` は草案)。`by` に人の値を足し、人の題があれば作らない形にできる。
 
 #### リポジトリの指示文
 

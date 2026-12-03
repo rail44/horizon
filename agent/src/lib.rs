@@ -15,6 +15,7 @@ mod prompting;
 mod provider;
 mod record;
 mod skills;
+mod titles;
 mod tools;
 mod turn;
 
