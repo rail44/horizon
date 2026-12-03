@@ -21,7 +21,7 @@ use super::turns::{
 };
 use crate::agent_display::chrome;
 use crate::agent_display::{
-    Approval, Call, CallBody, CallStatus, ComposerMode, DiffKind, DiffLine, Message, Notice,
+    Approval, Call, CallBody, CallStatus, ComposerMode, DiffKind, DiffLine, Live, Message, Notice,
     Receipt, Status, Stoppable, Task, Tone, Transcript, Turn, TurnPart, TurnState, Unit,
 };
 use crate::agent_model::{
@@ -376,6 +376,7 @@ fn span_units(
                             state: TurnState::Done,
                             parts: std::mem::take(&mut parts),
                             elapsed: None,
+                            live: None,
                         }));
                         units.append(&mut after);
                         started = false;
@@ -392,11 +393,9 @@ fn span_units(
             }
         }
     }
-    let has_text = parts.iter().any(|part| matches!(part, TurnPart::Text(_)));
-    let thinking_tail = matches!(turn_items.last(), Some(AgentFrameItem::Thought(_)));
-    if running && (thinking_tail || !has_text) {
-        parts.push(TurnPart::Thinking);
-    }
+    let thinking = matches!(turn_items.last(), Some(AgentFrameItem::Thought(_)))
+        || !parts.iter().any(|part| matches!(part, TurnPart::Text(_)));
+    let live = running.then(|| live(&parts, thinking));
     let state = match &span.ended {
         Some(end) => turn_state(end.reason),
         None if running => TurnState::Running,
@@ -412,10 +411,35 @@ fn span_units(
                 .ended
                 .as_ref()
                 .map(|end| humanize_duration(end.elapsed)),
+            live,
         }));
     }
     units.extend(after);
     units
+}
+
+/// What a turn in progress with `parts` does now: answering an approval
+/// one of its calls waits on comes first, then the last call in flight,
+/// then `thinking` (a thought streaming, or nothing said yet).
+fn live(parts: &[TurnPart], thinking: bool) -> Live {
+    let calls = || {
+        (parts.iter())
+            .filter_map(|part| match part {
+                TurnPart::Receipt(receipt) => Some(&receipt.calls),
+                TurnPart::Text(_) => None,
+            })
+            .flatten()
+    };
+    if let Some(approval) = calls().find_map(|call| call.approval.clone()) {
+        return Live::Approving(approval);
+    }
+    if let Some(call) = calls().rfind(|call| call.status == CallStatus::Running) {
+        return Live::Calling(call.title.clone());
+    }
+    match thinking {
+        true => Live::Thinking,
+        false => Live::Working,
+    }
 }
 
 fn turn_state(reason: TurnEndReason) -> TurnState {
@@ -470,8 +494,6 @@ fn receipt(
     let receipt = Receipt {
         key,
         summary: receipt_summary(&views),
-        running: calls.iter().any(|call| call.status == CallStatus::Running),
-        failed: calls.iter().any(|call| call.status == CallStatus::Failed),
         calls,
     };
     Some((receipt, views))
@@ -482,8 +504,6 @@ fn receipt(
 fn merge_receipt(receipt: &mut Receipt, next: Receipt, views: &[ToolCallView]) {
     receipt.calls.extend(next.calls);
     receipt.summary = receipt_summary(views);
-    receipt.running |= next.running;
-    receipt.failed |= next.failed;
 }
 
 fn call(
@@ -709,7 +729,7 @@ mod tests {
         assert_eq!(turn.elapsed.as_deref(), Some("48s"));
         let receipt = receipts(turn)[0];
         assert_eq!(receipt.summary, "Read 1 file");
-        assert!(!receipt.running && !receipt.failed);
+        assert_eq!(turn.live, None);
         assert_eq!(receipt.calls[0].title, "Read src/a.rs");
         assert_eq!(receipt.calls[0].status, CallStatus::Done);
         assert_eq!(turn.parts[1], TurnPart::Text("done".to_string()));
@@ -740,6 +760,7 @@ mod tests {
                     state: TurnState::Done,
                     parts: vec![TurnPart::Text("initialized".to_string())],
                     elapsed: None,
+                    live: None,
                 }),
                 Unit::User(Message {
                     text: "q".to_string(),
@@ -748,6 +769,7 @@ mod tests {
                     state: TurnState::Done,
                     parts: vec![TurnPart::Text("a".to_string())],
                     elapsed: Some("48s".to_string()),
+                    live: None,
                 }),
             ]
         );
@@ -793,7 +815,6 @@ mod tests {
         let adapted = adapt(&model(SessionPhase::Idle, items), false, 0);
         let turn = turns(&adapted.transcript)[0];
         let receipt = receipts(turn)[0];
-        assert!(receipt.failed);
         let statuses: Vec<CallStatus> = receipt.calls.iter().map(|call| call.status).collect();
         assert_eq!(
             statuses,
@@ -857,7 +878,6 @@ mod tests {
             titles,
             ["Run ls", "Run pwd", "Search x", "Run make"].map(str::to_string)
         );
-        assert!(!merged.running && !merged.failed);
         assert_eq!(receipts[1].key, 8);
         assert_eq!(receipts[1].summary, "Ran 1 command");
         std::assert_matches!(turn.parts[0], TurnPart::Receipt(_));
@@ -883,7 +903,6 @@ mod tests {
         let turn = turns(transcript)[0];
         assert_eq!(turn.state, TurnState::Running);
         let receipt = receipts(turn)[0];
-        assert!(receipt.running);
         let call = &receipt.calls[0];
         assert_eq!(call.title, "Write ~/.config/x.toml");
         assert_eq!(call.status, CallStatus::Running);
@@ -900,7 +919,8 @@ mod tests {
         );
         let identity = &adapted.approvals[&approval.id];
         assert_eq!(identity.occurrence_id, "w1");
-        assert_eq!(turn.parts.last(), Some(&TurnPart::Thinking));
+        // What the turn waits on is what it shows it does.
+        assert_eq!(turn.live, Some(Live::Approving(approval.clone())));
     }
 
     #[test]
@@ -914,7 +934,8 @@ mod tests {
             0,
         );
         let turn = turns(&thinking.transcript)[0];
-        assert_eq!(turn.parts, vec![TurnPart::Thinking]);
+        assert_eq!(turn.parts, vec![]);
+        assert_eq!(turn.live, Some(Live::Thinking));
         assert_eq!(thinking.transcript.composer, ComposerMode::Running);
 
         let answering = adapt(
@@ -931,6 +952,7 @@ mod tests {
         );
         let turn = turns(&answering.transcript)[0];
         assert_eq!(turn.parts, vec![TurnPart::Text("a".to_string())]);
+        assert_eq!(turn.live, Some(Live::Working));
 
         let thinking_again = adapt(
             &model(
@@ -945,10 +967,8 @@ mod tests {
             0,
         );
         let turn = turns(&thinking_again.transcript)[0];
-        assert_eq!(
-            turn.parts,
-            vec![TurnPart::Text("a".to_string()), TurnPart::Thinking]
-        );
+        assert_eq!(turn.parts, vec![TurnPart::Text("a".to_string())]);
+        assert_eq!(turn.live, Some(Live::Thinking));
 
         let waiting = adapt(
             &model(SessionPhase::Running, vec![user_message("q")]),
@@ -957,7 +977,33 @@ mod tests {
         );
         let turn = turns(&waiting.transcript)[0];
         assert_eq!(turn.state, TurnState::Running);
-        assert_eq!(turn.parts, vec![TurnPart::Thinking]);
+        assert_eq!(turn.parts, vec![]);
+        assert_eq!(turn.live, Some(Live::Thinking));
+    }
+
+    /// From a turn's first call to the text that follows its last, what it
+    /// does now is the call in flight, or the thinking between two.
+    #[test]
+    fn a_running_turn_does_its_call_in_flight_and_thinks_between_calls() {
+        let mut items = vec![user_message("q")];
+        let live = |items: &[AgentFrameItem]| {
+            let adapted = adapt(&model(SessionPhase::Running, items.to_vec()), false, 0);
+            turns(&adapted.transcript)[0].live.clone()
+        };
+        items.push(tool_requested("r1", "fs_read", json!({"path": "a.rs"})));
+        assert_eq!(live(&items), Some(Live::Calling("Read a.rs".to_string())));
+        items.pop();
+        items.push(tool_finished(
+            "r1",
+            "fs_read",
+            json!({"path": "a.rs"}),
+            json!({"content": "x", "start_line": 1, "end_line": 1, "total_lines": 1}),
+        ));
+        assert_eq!(live(&items), Some(Live::Thinking));
+        items.push(reasoning_delta("next"));
+        assert_eq!(live(&items), Some(Live::Thinking));
+        items.push(assistant_delta("read it"));
+        assert_eq!(live(&items), Some(Live::Working));
     }
 
     #[test]

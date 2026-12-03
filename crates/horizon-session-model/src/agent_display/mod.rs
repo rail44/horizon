@@ -45,6 +45,8 @@ pub struct Turn {
     pub state: TurnState,
     pub parts: Vec<TurnPart>,
     pub elapsed: Option<String>,
+    /// What the turn does now, while it runs: none once it has ended.
+    pub live: Option<Live>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -60,7 +62,19 @@ pub enum TurnPart {
     /// Markdown.
     Text(String),
     Receipt(Receipt),
+}
+
+/// What a turn in progress does now: one of these at a time.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Live {
+    /// Nothing said yet, or a thought streaming.
     Thinking,
+    /// A call in flight, by its title.
+    Calling(String),
+    /// A call waiting on the human's answer.
+    Approving(Approval),
+    /// Saying what it has to say, or between one thing and the next.
+    Working,
 }
 
 /// A run of tool calls between two pieces of text, summarized on one line.
@@ -69,8 +83,6 @@ pub struct Receipt {
     /// Unique within the transcript; the view keys its expansion on it.
     pub key: usize,
     pub summary: String,
-    pub running: bool,
-    pub failed: bool,
     pub calls: Vec<Call>,
 }
 
@@ -141,16 +153,6 @@ pub enum Status {
     WaitingForApproval,
     Terminated,
     Unreachable,
-}
-
-impl Status {
-    /// Whether a turn is in flight, which is when `Stop` is offered.
-    pub fn running(self) -> bool {
-        matches!(
-            self,
-            Self::Running | Self::ToolRunning | Self::WaitingForApproval
-        )
-    }
 }
 
 /// A background task the session started.

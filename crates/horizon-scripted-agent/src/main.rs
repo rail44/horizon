@@ -14,6 +14,8 @@
 //! - `stream <n>`: it says `part <i>` n times, a message each, 30 ms apart;
 //! - `think <ms>`: it thinks for that long (a thought), then says
 //!   `thought it over`;
+//! - `tools <n>`: it calls a tool n times, each after a thought, the
+//!   call running for 40 ms, then says `read <n> files`;
 //! - `job`: it starts background work, `sleep 600` in a terminal
 //!   (`job-1`) that the client can stop (`terminal/cancel`), and says
 //!   `stopped job-1` once it is stopped;
@@ -336,6 +338,32 @@ fn main() {
                         agent(&session, &format!("part {part}"));
                         std::thread::sleep(std::time::Duration::from_millis(30));
                     }
+                    idle(&session);
+                } else if let Some(count) = text
+                    .strip_prefix("tools ")
+                    .and_then(|count| count.parse::<usize>().ok())
+                {
+                    user(&session, &text);
+                    running(&session);
+                    for call in 1..=count {
+                        let thought = v2::ContentChunk::new(
+                            v2::ContentBlock::from(format!("weighing step {call}")),
+                            fresh(),
+                        );
+                        update(&session, v2::SessionUpdate::AgentThoughtChunk(thought));
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                        let id = format!("tool-{call}");
+                        let started = v2::ToolCallUpdate::new(id.clone())
+                            .title(format!("Read file {call}"))
+                            .status(v2::ToolCallStatus::InProgress);
+                        update(&session, v2::SessionUpdate::ToolCallUpdate(started));
+                        std::thread::sleep(std::time::Duration::from_millis(40));
+                        let done =
+                            v2::ToolCallUpdate::new(id).status(v2::ToolCallStatus::Completed);
+                        update(&session, v2::SessionUpdate::ToolCallUpdate(done));
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    agent(&session, &format!("read {count} files"));
                     idle(&session);
                 } else if text == "job" {
                     user(&session, &text);

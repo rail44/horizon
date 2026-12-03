@@ -5,9 +5,10 @@
 //! (`horizon_session_model::agent_display`) and its fixed labels. The column holds the
 //! units near what is in view as elements of the document
 //! ([`horizon_ui::windowed`]), or, asked to, all of them. Each place in
-//! the conversation keeps its element, so the list knows how tall it is;
-//! what is inside is built again when the unit there is another
-//! allocation (the turn in progress is one on every update).
+//! the conversation keeps its element, so the list knows how tall it is,
+//! and a turn's element follows the turn as it goes on: a part that
+//! changed is built again, and what the turn does now is said on one line
+//! at its end, in one place from its start to its end.
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -26,8 +27,8 @@ use horizon_ui::keys::Key;
 use keyboard_types::Key as Pressed;
 
 use horizon_session_model::agent_display::{
-    Approval, Call, CallBody, CallStatus, ComposerMode, DiffKind, Notice, Receipt, SlashCommand,
-    Status, Stoppable, Task, Tone, Transcript, Turn, TurnPart, TurnState, Unit,
+    Approval, Call, CallBody, CallStatus, ComposerMode, DiffKind, Live, Notice, Receipt,
+    SlashCommand, Status, Stoppable, Task, Tone, Transcript, Turn, TurnPart, TurnState, Unit,
 };
 use horizon_session_model::agent_display::{chrome, slash};
 
@@ -86,7 +87,9 @@ pub(crate) mod styles {
         .output { overflow-x: scroll; color: var(--text-muted); }
         .more { font-size: var(--micro-size); line-height: var(--micro-line);
                 color: var(--text-muted); }
-        .approval { display: flex; align-items: center; gap: var(--u8);
+        .live { font-size: var(--meta-size); line-height: var(--meta-line); }
+        .now { flex: 1; min-width: 0; display: flex; align-items: center; }
+        .approval { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--u8);
                     font-size: var(--meta-size); line-height: var(--meta-line); }
         .reason { flex: 1; min-width: 0; }
         .end { display: flex; justify-content: flex-end; align-items: baseline;
@@ -285,22 +288,23 @@ impl PartialEq for Placed {
     }
 }
 
-/// The unit at a place, told apart by its allocation: one that changed is
-/// another, built again.
-#[derive(Clone)]
-struct Allocated(Rc<Unit>);
-
-impl horizon_ui::Keyed for Allocated {
-    type Key = usize;
-
-    fn key(&self) -> Self::Key {
-        Rc::as_ptr(&self.0) as usize
-    }
+/// What is at a place, as far as its element is built of it: a message's
+/// or a notice's whole, and only that a turn is there (its element
+/// follows it).
+#[derive(Clone, PartialEq)]
+enum Shape {
+    User(String),
+    Notice(Notice),
+    Turn,
 }
 
-impl PartialEq for Allocated {
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
+impl Shape {
+    fn of(unit: &Unit) -> Self {
+        match unit {
+            Unit::User(message) => Self::User(message.text.clone()),
+            Unit::Notice(notice) => Self::Notice(notice.clone()),
+            Unit::Turn(_) => Self::Turn,
+        }
     }
 }
 
@@ -372,17 +376,31 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
             .collect::<Vec<_>>()
     };
     let unit = move |placed: Accessor<Placed>| {
-        let allocated = move || vec![Allocated(placed.with(|placed| placed.unit.clone()))];
-        el("div")
-            .class(styles::UNIT)
-            .children(Accessor::from(allocated).map_keyed(move |unit| {
-                let Allocated(unit) = unit.get_untracked();
-                match unit.as_ref() {
-                    Unit::User(message) => el("div").class(styles::USER).text(&message.text),
-                    Unit::Notice(notice) => notice_line(notice),
-                    Unit::Turn(turn) => turn_card(turn, state),
+        // A turn is followed as it goes on; a message or a notice is built
+        // again when it is another.
+        let shape = move || placed.with(|placed| Shape::of(&placed.unit));
+        let turn = move |was: Option<&Option<Turn>>| {
+            placed.with(|placed| match placed.unit.as_ref() {
+                Unit::Turn(turn) => Some(turn.clone()),
+                // (Read once more as the place's unit becomes another,
+                // before what follows it is let go of.)
+                _ => was.cloned().flatten(),
+            })
+        };
+        el("div").class(styles::UNIT).children(built(
+            move || Some(shape()),
+            move |shape| match shape {
+                Shape::User(text) => el("div").class(styles::USER).text(text),
+                Shape::Notice(notice) => notice_line(&notice),
+                Shape::Turn => {
+                    let turn = memo(turn);
+                    turn_card(
+                        Accessor::from(move || turn.with(|turn| turn.clone().expect("a turn"))),
+                        state,
+                    )
                 }
-            }))
+            },
+        ))
     };
     windowed(state.column, units, unit, true, None);
     state.column.child(
@@ -603,19 +621,6 @@ fn notice_line(notice: &Notice) -> El {
     .class(styles::NOTICE)
 }
 
-/// The running session's state, following it.
-fn session_state_chip(state: Agent) -> El {
-    Chip {
-        tone: components::Tone::Accent.into(),
-        text: (move || match state.status.get() {
-            Status::WaitingForApproval => chrome::WAITING_FOR_APPROVAL.to_string(),
-            _ => chrome::RUNNING.to_string(),
-        })
-        .into(),
-    }
-    .view()
-}
-
 fn stop_button(state: Agent) -> El {
     Button {
         label: chrome::STOP.into(),
@@ -640,112 +645,168 @@ fn thinking() -> El {
         )
 }
 
-/// One whole turn: its text and its receipt lines in order, its thinking
-/// state last. While it runs, the session's state opens its running
-/// receipt line and `Stop` ends it (or, with no running receipt, the
-/// thinking line); a finished turn ends with its elapsed time at the right.
-fn turn_card(turn: &Turn, state: Agent) -> El {
-    let running = turn.state == TurnState::Running;
-    let carried = move || running && state.status.get().running();
-    let carrier = running_receipt(turn).map(|receipt| receipt.key);
-    let card = el("div").class(styles::TURN);
-    for part in &turn.parts {
-        match part {
-            TurnPart::Text(text) => {
-                let body = horizon_components::markdown::render(
-                    text,
-                    horizon_components::markdown::Headings::Scaled,
-                    None,
-                );
-                card.child(el("div").class("text").child(body));
-            }
-            TurnPart::Receipt(receipt) => {
-                let carries = running && carrier == Some(receipt.key);
-                card.child(receipt_block(Rc::new(receipt.clone()), carries, state));
-            }
-            TurnPart::Thinking => {}
-        }
+/// A value at a version: one that changed is another, built again.
+#[derive(Clone)]
+struct Versioned<T>(u64, T);
+
+impl<T> horizon_ui::Keyed for Versioned<T> {
+    type Key = u64;
+
+    fn key(&self) -> u64 {
+        self.0
     }
-    let thinks = turn.parts.contains(&TurnPart::Thinking);
-    if running && carrier.is_none() {
-        let line = el("div")
-            .class(styles::LINE)
-            .when(carried, move || session_state_chip(state));
-        if thinks {
-            line.child(thinking());
-        }
-        line.child(el("span").class(styles::SPACER))
-            .when(carried, move || stop_button(state));
-        card.child(line);
-    } else if thinks {
-        // The state and `Stop` are on the running receipt's line: the
-        // thinking is a line of its own.
-        card.child(thinking());
-    }
-    if !running {
-        let label = match turn.state {
-            TurnState::Stopped => Some((components::Tone::Muted, chrome::STOPPED)),
-            TurnState::Failed => Some((components::Tone::Danger, chrome::FAILED)),
-            TurnState::Done | TurnState::Running => None,
-        };
-        let elapsed = turn
-            .elapsed
-            .as_ref()
-            .filter(|_| turn.state == TurnState::Done);
-        if label.is_some() || elapsed.is_some() {
-            let end = el("div").class(styles::END);
-            if let Some((tone, label)) = label {
-                end.child(Chip {
-                    tone: tone.into(),
-                    text: label.into(),
-                });
-            }
-            if let Some(elapsed) = elapsed {
-                end.child(el("span").text(elapsed));
-            }
-            card.child(end);
-        }
-    }
-    card
 }
 
-/// The last receipt of `turn`, when a call in it is in flight.
-fn running_receipt(turn: &Turn) -> Option<&Receipt> {
-    (turn.parts.iter().rev())
-        .find_map(|part| match part {
-            TurnPart::Receipt(receipt) => Some(receipt),
-            _ => None,
+impl<T> PartialEq for Versioned<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+/// What `view` builds of what `value` reads, built again as that changes,
+/// and nothing while it is none: for [`El::children`].
+fn built<T>(
+    value: impl Fn() -> Option<T> + Send + Sync + 'static,
+    view: impl Fn(T) -> El + 'static,
+) -> Accessor<Vec<El>>
+where
+    T: Clone + PartialEq + Send + Sync + 'static,
+{
+    let versioned = memo(move |was: Option<&(u64, Option<T>)>| {
+        let now = value();
+        match was {
+            Some((version, value)) if *value == now => (*version, now),
+            Some((version, _)) => (version + 1, now),
+            None => (0, now),
+        }
+    });
+    Accessor::from(move || {
+        versioned.with(|(version, value)| {
+            (value.clone().into_iter())
+                .map(|value| Versioned(*version, value))
+                .collect::<Vec<_>>()
         })
-        .filter(|receipt| receipt.running)
+    })
+    .map_keyed(move |versioned| view(versioned.with_untracked(|versioned| versioned.1.clone())))
 }
 
-/// What a receipt's line reads: while a call in it is in flight, the last
-/// such call that is not waiting on an approval; while the only thing left
-/// is a call waiting on an approval, that call's name; otherwise its
-/// summary.
-fn receipt_line_text(receipt: &Receipt) -> String {
-    if !receipt.running {
-        return receipt.summary.clone();
+/// A part of a turn where it is in the turn: the place keeps its element
+/// while what it holds changes.
+#[derive(Clone, PartialEq)]
+struct Part(usize, TurnPart);
+
+impl horizon_ui::Keyed for Part {
+    type Key = (usize, bool);
+
+    fn key(&self) -> Self::Key {
+        (self.0, matches!(self.1, TurnPart::Text(_)))
     }
-    let in_flight = (receipt.calls.iter().rev())
-        .find(|call| call.status == CallStatus::Running && call.approval.is_none())
-        .map(|call| call.title.clone());
-    let awaiting = || {
-        (receipt.calls.iter().rev())
-            .find(|call| call.approval.is_some())
-            .map(|call| call.title.clone())
-    };
-    in_flight
-        .or_else(awaiting)
-        .unwrap_or_else(|| receipt.summary.clone())
 }
 
-/// A receipt's line and, once a click has opened it, its calls. The
-/// session's state and `Stop` sit on the line when it `carries` them.
-fn receipt_block(receipt: Rc<Receipt>, carries: bool, state: Agent) -> El {
+/// One whole turn, following it as it goes on: its text and its receipt
+/// lines in order; while it runs, the line that says what it does now,
+/// with `Stop`; once it has ended, how, and how long it took, at the right.
+fn turn_card(turn: Accessor<Turn>, state: Agent) -> El {
+    let parts = move || {
+        turn.with(|turn| {
+            (turn.parts.iter().cloned().enumerate())
+                .map(|(index, part)| Part(index, part))
+                .collect::<Vec<_>>()
+        })
+    };
+    el("div")
+        .class(styles::TURN)
+        .children(Accessor::from(parts).map_keyed(move |part| {
+            let part = move || part.with(|Part(_, part)| part.clone());
+            match part() {
+                TurnPart::Text(_) => el("div").class("text").children(built(
+                    move || match part() {
+                        TurnPart::Text(text) => Some(text),
+                        TurnPart::Receipt(_) => None,
+                    },
+                    |text| {
+                        horizon_components::markdown::render(
+                            &text,
+                            horizon_components::markdown::Headings::Scaled,
+                            None,
+                        )
+                    },
+                )),
+                TurnPart::Receipt(_) => el("div").children(built(
+                    move || match part() {
+                        TurnPart::Receipt(receipt) => Some(receipt),
+                        TurnPart::Text(_) => None,
+                    },
+                    move |receipt| receipt_block(receipt, state),
+                )),
+            }
+        }))
+        .children(built(
+            move || turn.with(|turn| turn.live.is_some().then_some(())),
+            move |()| live_line(turn, state),
+        ))
+        .children(built(move || turn.with(turn_end), turn_end_line))
+}
+
+/// The line of a turn in progress: what it does now, and `Stop` at the
+/// right. It is there from the turn's start to its end, in one place; only
+/// what is in it changes.
+fn live_line(turn: Accessor<Turn>, state: Agent) -> El {
+    let live = move || turn.with(|turn| turn.live.clone());
+    el("div")
+        .class((styles::LINE, styles::LIVE))
+        .child(Chip {
+            tone: components::Tone::Accent.into(),
+            text: (move || match live() {
+                Some(Live::Approving(_)) => chrome::APPROVAL_NEEDED.to_string(),
+                _ => chrome::RUNNING.to_string(),
+            })
+            .into(),
+        })
+        .child(
+            el("div")
+                .class(styles::NOW)
+                .children(built(live, move |live| match live {
+                    Live::Thinking => thinking(),
+                    Live::Calling(title) => el("span").class(styles::TARGET).text(title),
+                    Live::Approving(approval) => approval_answer(&approval, state),
+                    Live::Working => el("span"),
+                })),
+        )
+        .child(stop_button(state))
+}
+
+/// How a turn that has ended ended, and how long it took: none for one in
+/// progress, or one done with no time.
+type Ended = (Option<TurnState>, Option<String>);
+
+fn turn_end(turn: &Turn) -> Option<Ended> {
+    let label = matches!(turn.state, TurnState::Stopped | TurnState::Failed).then_some(turn.state);
+    let elapsed = (turn.elapsed.clone()).filter(|_| turn.state == TurnState::Done);
+    (label.is_some() || elapsed.is_some()).then_some((label, elapsed))
+}
+
+fn turn_end_line((label, elapsed): Ended) -> El {
+    let end = el("div").class(styles::END);
+    let label = label.map(|state| match state {
+        TurnState::Failed => (components::Tone::Danger, chrome::FAILED),
+        _ => (components::Tone::Muted, chrome::STOPPED),
+    });
+    if let Some((tone, label)) = label {
+        end.child(Chip {
+            tone: tone.into(),
+            text: label.into(),
+        });
+    }
+    if let Some(elapsed) = elapsed {
+        end.child(el("span").text(elapsed));
+    }
+    end
+}
+
+/// A receipt's line and, once a click has opened it, its calls.
+fn receipt_block(receipt: Receipt, state: Agent) -> El {
     let key = receipt.key;
-    let expanded = move || state.expanded.get().contains(&key);
-    let carried = move || carries && state.status.get().running();
     let failed = (receipt.calls.iter())
         .filter(|call| call.status == CallStatus::Failed)
         .count();
@@ -758,40 +819,22 @@ fn receipt_block(receipt: Rc<Receipt>, carries: bool, state: Agent) -> El {
                 }
             });
         })
-        .when(carried, move || session_state_chip(state))
-        .child(el("span").text(receipt_line_text(&receipt)));
+        .child(el("span").text(&receipt.summary));
     if failed > 0 {
         line.child(Chip {
             tone: components::Tone::Danger.into(),
             text: chrome::failed_calls(failed).into(),
         });
     }
-    line.when(carried, || el("span").class(styles::SPACER))
-        .when(carried, move || stop_button(state));
-
-    let block = el("div").class(styles::RECEIPT).child(line);
-    // A pending approval sits under the line while that is collapsed, and
-    // under its call once it is open.
-    let approvals: Vec<(usize, Approval)> = (receipt.calls.iter().enumerate())
-        .filter_map(|(index, call)| Some((index, call.approval.clone()?)))
-        .collect();
-    if !approvals.is_empty() {
-        let count = approvals.len();
-        let shown = move || match expanded() {
-            true => Vec::new(),
-            false => (0..count).collect::<Vec<_>>(),
-        };
-        block.children(
-            Accessor::from(shown)
-                .map_keyed(move |index| approval_block(&approvals[index.get()].1, state)),
-        );
-    }
-    block.when(expanded, move || {
-        el("div").class(styles::CALLS).children(
-            (receipt.calls.iter().enumerate())
-                .map(|(index, call)| call_row(key, index, call, state)),
-        )
-    })
+    el("div").class(styles::RECEIPT).child(line).when(
+        move || state.expanded.get().contains(&key),
+        move || {
+            el("div").class(styles::CALLS).children(
+                (receipt.calls.iter().enumerate())
+                    .map(|(index, call)| call_row(key, index, call, state)),
+            )
+        },
+    )
 }
 
 fn call_row(receipt: usize, index: usize, call: &Call, state: Agent) -> El {
@@ -824,9 +867,6 @@ fn call_row(receipt: usize, index: usize, call: &Call, state: Agent) -> El {
             move || call_body(&body),
         );
     }
-    if let Some(approval) = &call.approval {
-        block.child(approval_block(approval, state));
-    }
     block
 }
 
@@ -847,17 +887,24 @@ fn stop_background(stoppable: Stoppable, state: Agent) -> El {
     .class(class)
 }
 
-/// A pending approval, on one line.
+/// A pending approval, on one line: for a background task's line.
 fn approval_block(approval: &Approval, state: Agent) -> El {
-    let (approve, deny) = (approval.id.clone(), approval.id.clone());
     el("div")
-        .class(styles::APPROVAL)
+        .class(styles::LINE)
         .child(Chip {
             tone: components::Tone::Accent.into(),
             text: chrome::APPROVAL_NEEDED.into(),
         })
+        .child(approval_answer(approval, state))
+}
+
+/// What an approval asks, and what answers it. (Its keys, Enter and Esc,
+/// are said by the bar at the bottom.)
+fn approval_answer(approval: &Approval, state: Agent) -> El {
+    let (approve, deny) = (approval.id.clone(), approval.id.clone());
+    el("div")
+        .class(styles::APPROVAL)
         .child(el("span").class(styles::REASON).text(&approval.reason))
-        // (Its keys, Enter and Esc, are said by the bar at the bottom.)
         .child(
             Button {
                 label: chrome::APPROVE.into(),

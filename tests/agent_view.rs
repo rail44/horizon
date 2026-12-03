@@ -782,6 +782,27 @@ fn a_turn_thinks_until_it_answers() {
     assert!(opened.all("thinking").is_empty());
 }
 
+/// What a turn does now is said on one line, with its `Stop`, which stays
+/// where it is through its calls and the thinking between them.
+#[test]
+fn a_turns_line_and_its_stop_stay_in_place_through_its_calls() {
+    let opened = open(0);
+    opened.send("tools 6");
+    opened.until("the first call", || opened.text().contains("Read file 1"));
+    let mut tops = Vec::new();
+    while !opened.text().contains("read 6 files") {
+        let lines = opened.all("live");
+        assert_eq!(lines.len(), 1, "{}", opened.text());
+        let top = opened.span(lines[0]).0;
+        if tops.last() != Some(&top) {
+            tops.push(top);
+        }
+        opened.settle();
+    }
+    assert_eq!(tops.len(), 1, "{tops:?}");
+    opened.until("the turn ended", || opened.all("live").is_empty());
+}
+
 /// The pane's commands answer what the session waits on.
 #[test]
 fn the_panes_commands_answer_the_approval() {

@@ -5,8 +5,6 @@ use super::Task;
 
 /// The running session's state chip.
 pub const RUNNING: &str = "Running";
-/// The state chip while an approval is pending.
-pub const WAITING_FOR_APPROVAL: &str = "Waiting for approval";
 pub const STOPPED: &str = "Stopped";
 pub const FAILED: &str = "Failed";
 pub const STOP: &str = "Stop";
@@ -46,7 +44,6 @@ pub fn task_line(task: &Task) -> String {
 pub fn all(count: usize, task: &Task) -> Vec<String> {
     let mut all: Vec<String> = [
         RUNNING,
-        WAITING_FOR_APPROVAL,
         STOPPED,
         FAILED,
         STOP,
