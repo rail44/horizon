@@ -203,6 +203,7 @@ fn is_prompt(message: &Message) -> bool {
         && !message.is_tool_response()
         && !message.is_compaction_summary()
         && !message.is_turn_context()
+        && !crate::instructions::gives_instructions(message)
 }
 
 /// Whether the model answered after the last summary: compacting again

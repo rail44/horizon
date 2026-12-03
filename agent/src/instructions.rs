@@ -3,12 +3,17 @@
 //! project's `AGENTS.md` at each level from its repository's top level down
 //! to where the session works,
 //! put together in that order into the system prompt's `agents_md`
-//! section.
+//! section; and the files of the levels below, as a tool reaches them
+//! ([`Nested`]).
 
 use std::path::{Path, PathBuf};
 
 use crate::context::CHARS_PER_TOKEN;
 use crate::prompting::Prompting;
+
+mod nested;
+
+pub(crate) use nested::{Nested, gives_instructions};
 
 /// The name of the system prompt's section holding the instructions.
 pub(crate) const SECTION: &str = "agents_md";
@@ -31,6 +36,20 @@ struct File {
     text: String,
 }
 
+/// The project's file at `level`, named from `top`, its repository's top
+/// level; `None` when it has none, or one that says nothing.
+fn project_file(level: &Path, top: &Path) -> Option<File> {
+    let path = level.join(NAME);
+    let text = std::fs::read_to_string(&path).ok()?;
+    if text.trim().is_empty() {
+        return None;
+    }
+    let label = (path.strip_prefix(top).unwrap_or(&path))
+        .display()
+        .to_string();
+    Some(File { label, path, text })
+}
+
 /// The files a session working in `root` reads, in the order they are put
 /// together.
 fn files(prompting: &Prompting, root: &Path) -> Vec<File> {
@@ -47,14 +66,7 @@ fn files(prompting: &Prompting, root: &Path) -> Vec<File> {
     // Named from the repository's top level, the section reads the same in
     // every checkout of it.
     let top = levels.last().cloned().unwrap_or_else(|| root.to_path_buf());
-    let project = (levels.into_iter().rev()).filter_map(|level| {
-        let path = level.join(NAME);
-        let text = std::fs::read_to_string(&path).ok()?;
-        let label = (path.strip_prefix(&top).unwrap_or(&path))
-            .display()
-            .to_string();
-        Some(File { label, path, text })
-    });
+    let project = (levels.into_iter().rev()).filter_map(|level| project_file(&level, &top));
     (user.chain(project))
         .filter(|file| !file.text.trim().is_empty())
         .collect()
@@ -67,15 +79,28 @@ pub(crate) fn section(prompting: &Prompting, root: &Path, window: Option<usize>)
     if files.is_empty() {
         return None;
     }
-    let budget = (window.map(|tokens| tokens * CHARS_PER_TOKEN * WINDOW_PERCENT / 100))
-        .unwrap_or(UNKNOWN_WINDOW_BUDGET);
-    let mut text = String::from(
-        "# Instructions\n\nWhat the user and this project's files ask of your work here. A \
-         file nearer the working directory refines those above it.",
-    );
+    Some(put_together(
+        String::from(
+            "# Instructions\n\nWhat the user and this project's files ask of your work here. \
+             A file nearer the working directory refines those above it.",
+        ),
+        &files,
+        budget(window),
+    ))
+}
+
+/// The characters instructions may take in a window of `window` tokens.
+fn budget(window: Option<usize>) -> usize {
+    (window.map(|tokens| tokens * CHARS_PER_TOKEN * WINDOW_PERCENT / 100))
+        .unwrap_or(UNKNOWN_WINDOW_BUDGET)
+}
+
+/// `files` under their names after `text`, cut at `budget` characters with
+/// where the rest is.
+fn put_together(mut text: String, files: &[File], budget: usize) -> String {
     let mut left = budget;
     let mut unread = Vec::new();
-    for file in &files {
+    for file in files {
         let part = format!("\n\n## {}\n\n{}", file.label, file.text.trim_end());
         let size = part.chars().count();
         if !unread.is_empty() {
@@ -98,7 +123,7 @@ pub(crate) fn section(prompting: &Prompting, root: &Path, window: Option<usize>)
             unread.join(", ")
         ));
     }
-    Some(text)
+    text
 }
 
 #[cfg(test)]

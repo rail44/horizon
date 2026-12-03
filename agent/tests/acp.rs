@@ -2070,6 +2070,63 @@ fn a_host_web_fetch_is_let_reach_stays_open_for_the_session() {
 }
 
 #[test]
+fn a_directorys_instructions_come_once_when_a_tool_first_reads_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(work.join(".git")).unwrap();
+    std::fs::create_dir_all(work.join("lib/deep")).unwrap();
+    std::fs::write(work.join("AGENTS.md"), "Answer in one word.\n").unwrap();
+    std::fs::write(work.join("lib/AGENTS.md"), "Lib rule.\n").unwrap();
+    std::fs::write(work.join("lib/deep/AGENTS.md"), "Deep rule.\n").unwrap();
+    std::fs::write(work.join("lib/deep/a.txt"), "a\n").unwrap();
+    std::fs::write(work.join("lib/deep/b.txt"), "b\n").unwrap();
+    let (url, bodies) = serve_script(vec![
+        Reply::Call("call_a", "fs_read", json!({ "path": "lib/deep/a.txt" })),
+        Reply::Call("call_b", "fs_read", json!({ "path": "lib/deep/b.txt" })),
+        Reply::Text(&["read"]),
+    ]);
+    configure_trusting(dir.path(), &url, Some(&work));
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": work, "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    prompt(&mut agent, &session, "read them", &mut heard);
+    assert!(agent.end().success());
+
+    let sent: Vec<String> = bodies.try_iter().map(|body| body.to_string()).collect();
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    assert!(!sent[0].contains("<instructions>"), "{}", sent[0]);
+    let after_a = &sent[1];
+    assert_eq!(after_a.matches("<instructions>").count(), 1, "{after_a}");
+    let lib = after_a
+        .find("## lib/AGENTS.md\\n\\nLib rule.")
+        .expect(after_a);
+    let deep = (after_a.find("## lib/deep/AGENTS.md\\n\\nDeep rule.")).expect(after_a);
+    assert!(lib < deep, "{after_a}");
+    // The top's file is in the system prompt alone.
+    assert_eq!(
+        after_a.matches("Answer in one word.").count(),
+        1,
+        "{after_a}"
+    );
+    // Reading there again gives nothing more.
+    assert_eq!(sent[2].matches("<instructions>").count(), 1, "{}", sent[2]);
+    assert!(
+        !(heard.iter()).any(|message| message.to_string().contains("Lib rule.")),
+        "the person is not shown them"
+    );
+}
+
+#[test]
 fn a_trusted_projects_instructions_and_skills_are_in_its_prompt_and_skills_load_unasked() {
     let dir = tempfile::tempdir().unwrap();
     let work = dir.path().join("work");

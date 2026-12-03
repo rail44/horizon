@@ -288,6 +288,24 @@ async fn compaction_sends_the_summary_the_prompt_again_and_the_recent_part_as_it
 }
 
 #[tokio::test]
+async fn the_prompt_sent_again_is_the_persons_not_instructions_a_tool_reached() {
+    let compaction = Compaction::with(Arc::new(Summarizing), 100_000, 20_000, 250);
+    let mut messages = conversation(&[("a", 4_000), ("b", 4_000)]);
+    let mut instructions = Message::user()
+        .with_text("<instructions>\nlib's\n</instructions>")
+        .with_visibility(false, true)
+        .with_id("instructions");
+    (instructions.metadata).set_operation_note(
+        "nested_instructions",
+        "files",
+        serde_json::json!({ "lib/AGENTS.md": "0" }),
+    );
+    messages.insert(3, instructions);
+    let compacted = compact(&compaction, 81_000, messages).await.unwrap();
+    assert_eq!(sent(&compacted)[1..], ["go", "ask-b", "got-b"]);
+}
+
+#[tokio::test]
 async fn a_request_refused_as_too_long_is_compacted_and_the_refusal_is_not_kept() {
     let compaction = Compaction::with(Arc::new(Summarizing), 100_000, 20_000, 250);
     let mut messages = conversation(&[("a", 4_000), ("b", 4_000)]);

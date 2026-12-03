@@ -529,8 +529,10 @@ pub(crate) async fn run(
     steps.push(Step::Operation(
         Arc::new(UnhandledToolCallsOperation::new()),
     ));
-    // The reports of jobs and children that ended, once the calls are
-    // answered and before the model is asked again.
+    // The instructions of the directories the calls reached, and the
+    // reports of jobs and children that ended, once the calls are answered
+    // and before the model is asked again.
+    steps.push(Step::Operation(Arc::new(instructions::Nested::new(window))));
     steps.push(Step::Operation(Arc::new(JobReports)));
     if let Some(decisions) = &run.continuation {
         steps.push(Step::Operation(Arc::new(Continuation::new(
