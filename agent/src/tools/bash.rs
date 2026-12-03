@@ -23,6 +23,13 @@ const OUTPUT_CAP_CHARS: usize = 30_000;
 const HEAD_SHARE: (usize, usize) = (1, 3);
 #[cfg(unix)]
 const NICE_LEVEL: i32 = 10;
+/// How long the output of a command whose shell has ended is read for
+/// still: what the shell left running may hold the output open.
+const DRAIN: Duration = Duration::from_millis(500);
+/// What a call is told when its command left processes running.
+const LEFT_RUNNING: &str = "The command left processes running after its shell exited; they \
+    were stopped. To keep a command running (a server, a watcher), call `bash` with \
+    `run_in_background`.";
 
 /// Variables a parent Git process may export that would send the command
 /// to another repository than the workspace's.
@@ -173,31 +180,36 @@ async fn execute(place: &Place, input: &Bash, cancel: &CancellationToken) -> Res
         Err(cause) => return failed(&format!("failed to start bash: {cause}"), None, false),
     };
     let group = child.id();
-    let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         return failed("failed to start bash: no output pipes", None, sandboxed);
     };
-    let read_out = tokio::spawn(async move {
-        let mut bytes = Vec::new();
-        let _ = stdout.read_to_end(&mut bytes).await;
-        bytes
-    });
-    let read_err = tokio::spawn(async move {
-        let mut bytes = Vec::new();
-        let _ = stderr.read_to_end(&mut bytes).await;
-        bytes
-    });
+    let out = Collected::start(stdout);
+    let err = Collected::start(stderr);
     let timeout = Duration::from_secs(input.timeout_secs());
     let ended = tokio::select! {
         status = child.wait() => Ended::Status(status),
         () = tokio::time::sleep(timeout) => Ended::TimedOut,
         () = cancel.cancelled() => Ended::Cancelled,
     };
-    if !matches!(ended, Ended::Status(_)) {
+    let mut left_running = false;
+    if matches!(ended, Ended::Status(_)) {
+        // The shell is gone; what it started in the background may still
+        // hold the output open, and is not this call's to keep.
+        let drained = drain(&out, &err).await;
+        left_running = group_alive(group);
+        if left_running {
+            kill_group(group);
+        }
+        if !drained {
+            drain(&out, &err).await;
+        }
+    } else {
         kill_group(group);
         let _ = child.wait().await;
+        drain(&out, &err).await;
     }
-    let raw_out = read_out.await.unwrap_or_default();
-    let raw_err = read_err.await.unwrap_or_default();
+    let raw_out = out.take();
+    let raw_err = err.take();
     let mut shown = String::from_utf8_lossy(&raw_out).into_owned();
     let runtime_lines = String::from_utf8_lossy(&raw_err);
     let refused_hosts = match sandboxed {
@@ -235,7 +247,74 @@ async fn execute(place: &Place, input: &Bash, cancel: &CancellationToken) -> Res
     if !refused_hosts.is_empty() {
         response = with_refused_hosts(response, refused_hosts);
     }
+    if left_running {
+        response = response.map_body(|body| {
+            body["left_running"] = serde_json::Value::from(LEFT_RUNNING);
+        });
+    }
     response
+}
+
+/// A pipe's bytes, read on a task of their own into a buffer that keeps
+/// what was read when the reading is given up.
+struct Collected {
+    bytes: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    reader: tokio::task::JoinHandle<()>,
+}
+
+impl Collected {
+    fn start(mut pipe: impl tokio::io::AsyncRead + Unpin + Send + 'static) -> Self {
+        let bytes = std::sync::Arc::<std::sync::Mutex<Vec<u8>>>::default();
+        let sink = bytes.clone();
+        let reader = tokio::spawn(async move {
+            let mut chunk = [0u8; 8192];
+            while let Ok(read @ 1..) = pipe.read(&mut chunk).await {
+                (sink
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner))
+                .extend_from_slice(&chunk[..read]);
+            }
+        });
+        Self { bytes, reader }
+    }
+
+    fn done(&self) -> bool {
+        self.reader.is_finished()
+    }
+
+    /// What was read; the reading stops.
+    fn take(self) -> Vec<u8> {
+        self.reader.abort();
+        std::mem::take(
+            &mut *self
+                .bytes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+}
+
+/// Waits up to [`DRAIN`] for both pipes to close; whether they did.
+async fn drain(out: &Collected, err: &Collected) -> bool {
+    let deadline = tokio::time::Instant::now() + DRAIN;
+    while !(out.done() && err.done()) {
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    true
+}
+
+/// Whether a process of `group` is still running.
+fn group_alive(group: Option<u32>) -> bool {
+    #[cfg(unix)]
+    if let Some(group) = group.and_then(|group| i32::try_from(group).ok()) {
+        // SAFETY: signal 0 only checks that the group has a process.
+        return unsafe { libc::killpg(group, 0) } == 0;
+    }
+    let _ = group;
+    false
 }
 
 enum Ended {

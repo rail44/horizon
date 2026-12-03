@@ -441,3 +441,28 @@ fn in_the_read_only_mode_the_sandbox_writes_only_the_temporary_directory() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn a_foreground_call_returns_when_its_shell_exits_and_ends_what_it_left_running() {
+    let (dir, place) = place();
+    let marker = dir.path().join("left-running");
+    let started = std::time::Instant::now();
+    let ran = tokio::time::timeout(
+        Duration::from_secs(10),
+        call(
+            &place,
+            "bash",
+            json!({"command": format!("echo started; (sleep 2; touch {}) &", marker.display())}),
+        ),
+    )
+    .await
+    .expect("the call waited for what the command left running")
+    .to_json();
+    assert!(started.elapsed() < Duration::from_secs(2), "{ran}");
+    assert_eq!(ran["termination"], json!("exited"), "{ran}");
+    assert!(ran["output"].as_str().unwrap().contains("started"), "{ran}");
+    let said = ran["left_running"].as_str().unwrap_or_default();
+    assert!(said.contains("run_in_background"), "{ran}");
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert!(!marker.exists(), "what the command left running went on");
+}
