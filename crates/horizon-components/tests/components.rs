@@ -871,3 +871,97 @@ fn markdown_code_is_on_the_bands_ground() {
     assert_eq!(most(block), band);
     assert_eq!(most(inner), band);
 }
+
+/// Markdown's headings: drawn scaled, each level a step smaller, the
+/// third at the text's size; drawn as text, every level at the text's size.
+#[test]
+fn markdown_headings_are_a_step_smaller_each_level_unless_drawn_as_text() {
+    use horizon_components::markdown::{Headings, render};
+
+    const SOURCE: &str = "# one\n\n## two\n\n### three\n\ntext\n";
+    for (headings, step) in [(Headings::Scaled, true), (Headings::AsText, false)] {
+        let app = open(|| render(SOURCE, headings, None));
+        // Each one's computed font size.
+        let sizes: Vec<f32> = ["h1", "h2", "h3", "p"]
+            .into_iter()
+            .map(|tag| {
+                let id = tagged(&app, tag)[0];
+                let document = app.document();
+                let document = document.borrow();
+                let styles = document.get_node(id).unwrap().primary_styles().unwrap();
+                styles.get_font().font_size.computed_size().px()
+            })
+            .collect();
+        if step {
+            assert!(sizes[0] > sizes[1] && sizes[1] > sizes[2], "{sizes:?}");
+            assert_eq!(sizes[2], sizes[3], "{sizes:?}");
+        } else {
+            assert!(sizes.iter().all(|size| *size == sizes[3]), "{sizes:?}");
+        }
+    }
+}
+
+/// A Markdown task is a box where the item's bullet would be, filled where
+/// it is done, and no bracket is written.
+#[test]
+fn a_markdown_task_is_a_box_in_the_place_of_the_bullet() {
+    use horizon_components::markdown::{Headings, render};
+
+    let app = open(|| render("- [x] done\n- [ ] open\n- plain\n", Headings::Scaled, None));
+    let items = tagged(&app, "li");
+    let text = |id| {
+        let document = app.document();
+        let document = document.borrow();
+        document.get_node(id).unwrap().text_content()
+    };
+    assert!(!text(items[0]).contains('['), "{}", text(items[0]));
+    assert!(!text(items[1]).contains('['), "{}", text(items[1]));
+    let boxes = all(&app, "task");
+    assert_eq!(boxes.len(), 2);
+    assert_eq!(all(&app, "done").len(), 2, "the done box and its item");
+    // The tasks' text starts where the plain item's does.
+    let starts: Vec<f32> = (items.iter())
+        .map(|item| {
+            let (x, _, _, _) = bounds(&app, *item);
+            x
+        })
+        .collect();
+    assert_eq!(starts[0], starts[2]);
+    assert_eq!(starts[1], starts[2]);
+    let (task_x, _, task_width, _) = bounds(&app, boxes[1]);
+    assert!(
+        task_x + task_width <= starts[2],
+        "the box hangs before the text"
+    );
+    // The done box is filled; the open one is not.
+    let color = painted(&app);
+    let middle = |node| {
+        let (x, y, width, height) = bounds(&app, node);
+        color(x + 2., y + height / 2.)
+            .iter()
+            .copied()
+            .zip(color(x + width / 2., y - 4.).iter().copied())
+            .any(|(inside, outside)| inside != outside)
+    };
+    assert!(middle(boxes[0]));
+    assert!(!middle(boxes[1]));
+}
+
+/// The elements of a tag on the page, in document order.
+fn tagged(app: &App, tag: &str) -> Vec<NodeId> {
+    let document = app.document();
+    let document = document.borrow();
+    let mut found = Vec::new();
+    let mut next = vec![document.root_element().id];
+    while let Some(id) = next.pop() {
+        let node = document.get_node(id).unwrap();
+        if node
+            .element_data()
+            .is_some_and(|element| &*element.name.local == tag)
+        {
+            found.push(id);
+        }
+        next.extend(node.children.iter().rev());
+    }
+    found
+}

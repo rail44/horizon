@@ -9,10 +9,15 @@ mod styles {
         .body {
             > :first-child { margin-top: 0; }
             > :last-child { margin-bottom: 0; }
-            h1 { font-size: var(--t2-size); line-height: var(--t2-line); font-weight: 600;
-                 margin: var(--u8) 0; }
-            h2, h3 { font-size: var(--body-size); line-height: var(--body-line);
-                     font-weight: 600; margin: var(--u8) 0; }
+            /* Each level a step smaller, and more room above a heading
+               than under it: it opens what is under it. */
+            h1, h2, h3 { font-weight: 600; }
+            h1 { font-size: var(--t1-size); line-height: var(--t1-line);
+                 margin: var(--u24) 0 var(--u8) 0; }
+            h2 { font-size: var(--t2-size); line-height: var(--t2-line);
+                 margin: var(--u16) 0 var(--u8) 0; }
+            h3 { font-size: var(--body-size); line-height: var(--body-line);
+                 margin: var(--u16) 0 var(--u4) 0; }
             p, ul, ol, pre, blockquote, table { margin: 0 0 var(--u8) 0; }
             ul, ol { padding-left: calc(var(--u4) * 5); }
             li { margin-bottom: var(--u4); }
@@ -39,8 +44,24 @@ mod styles {
             tr > :last-child { border-right: none; }
             tr:last-child > * { border-bottom: none; }
             th { font-weight: 600; }
+            hr { border: none; border-top: var(--line) solid var(--border);
+                 margin: var(--u12) 0; }
+            /* A task's box is where the item's bullet would be: it hangs
+               into the list's padding, so the text is where the other
+               items' is. */
+            .task-item { list-style-type: none; }
+            .task { display: inline-block; box-sizing: border-box;
+                    width: var(--u12); height: var(--u12);
+                    margin: 0 var(--u8) 0 calc(var(--u4) * -5 + var(--u2));
+                    border: var(--line) solid var(--border); border-radius: var(--radius-small);
+                    vertical-align: middle; text-align: center;
+                    font-size: var(--micro-size); line-height: var(--u12); }
+            .task.done { background: var(--accent); border-color: var(--accent);
+                         color: var(--on-accent); }
+            .task-item.done { color: var(--text-muted); }
         }
-        .body.plain-headings h1 { font-size: var(--body-size); line-height: var(--body-line); }
+        .body.plain-headings h1, .body.plain-headings h2 {
+            font-size: var(--body-size); line-height: var(--body-line); }
         .language { margin: -11px 0 var(--u2) 0; text-align: right; font-size: var(--meta-size);
                     color: var(--text-muted); }
     "}
@@ -49,7 +70,8 @@ mod styles {
 /// How big a heading is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Headings {
-    /// The first level above the text's size: a page, a message.
+    /// The first two levels above the text's size, each a step smaller:
+    /// a page, a message.
     Scaled,
     /// Every level at the text's size, in bold: a post among posts.
     AsText,
@@ -66,6 +88,8 @@ pub fn render(source: &str, headings: Headings, on_link: Option<Callback<String>
         body.class(styles::PLAIN_HEADINGS);
     }
     let mut open = vec![body];
+    // The list items open, innermost last: a task's marks its item.
+    let mut items: Vec<El> = Vec::new();
     // The table's columns' alignments, whether its cells are its head's,
     // and the column the next cell is in.
     let (mut aligned, mut in_head, mut column) = (Vec::<Alignment>::new(), false, 0usize);
@@ -98,7 +122,11 @@ pub fn render(source: &str, headings: Headings, on_link: Option<Callback<String>
                     }
                     Tag::List(Some(_)) => el("ol"),
                     Tag::List(None) => el("ul"),
-                    Tag::Item => el("li"),
+                    Tag::Item => {
+                        let item = el("li");
+                        items.push(item);
+                        item
+                    }
                     Tag::Emphasis => el("em"),
                     Tag::Strong => el("strong"),
                     Tag::Strikethrough => el("s"),
@@ -146,6 +174,9 @@ pub fn render(source: &str, headings: Headings, on_link: Option<Callback<String>
                 if end == TagEnd::TableHead {
                     in_head = false;
                 }
+                if end == TagEnd::Item {
+                    items.pop();
+                }
                 if open.len() > 1 {
                     open.pop();
                 }
@@ -166,7 +197,17 @@ pub fn render(source: &str, headings: Headings, on_link: Option<Callback<String>
                 top.child(el("hr"));
             }
             Event::TaskListMarker(done) => {
-                top.text(if done { "[x] " } else { "[ ] " });
+                if let Some(item) = items.last() {
+                    item.class(styles::TASK_ITEM);
+                    if done {
+                        item.class(styles::DONE);
+                    }
+                }
+                let task = el("span").class(styles::TASK);
+                if done {
+                    task.class(styles::DONE).text("✓");
+                }
+                top.child(task);
             }
             Event::Html(html) | Event::InlineHtml(html) => {
                 top.text(&*html);
