@@ -80,12 +80,28 @@ pub fn frame(seconds: f64) {
 
 pub(crate) fn frame_of(shared: &Rc<Shared>, seconds: f64) {
     enter(shared);
+    shared.clock.set(seconds);
     lay_out(shared, seconds);
     before_paint(shared, &mut shared.document.borrow_mut());
     flush_pending_events(shared);
     // What a handler wrote is laid out before it is painted.
     if shared.written_since_layout.get() {
         lay_out(shared, seconds);
+    }
+}
+
+/// Lays the document out before a pointer's event is handed to it, if it
+/// was written to since it was last laid out. Blitz finds the element
+/// under the pointer, and where the pointer is in it, from the boxes of
+/// the last layout, adding up an element's place through the boxes it was
+/// laid out in: a box whose node was removed since is not there to read,
+/// and that panics (a view dropped elsewhere, and the pointer moved again
+/// before a frame). Laid out at the last frame's clock, with the work that
+/// follows a layout, as a frame lays it out.
+pub(crate) fn lay_out_if_written(shared: &Rc<Shared>) {
+    if shared.written_since_layout.get() {
+        enter(shared);
+        lay_out(shared, shared.clock.get());
     }
 }
 

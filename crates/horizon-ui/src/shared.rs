@@ -104,12 +104,16 @@ pub(crate) struct Shared {
     /// The display's scale the document's styles were last computed at
     /// (`display_scale.rs`).
     pub(crate) styled_at: Cell<f32>,
+    /// The animation clock the last frame was laid out at: what a layout
+    /// between frames (before an input event) runs at.
+    pub(crate) clock: Cell<f64>,
 }
 
 impl Shared {
     pub(crate) fn new(document: BaseDocument) -> Self {
         Self {
             styled_at: Cell::new(document.viewport().scale()),
+            clock: Cell::new(0.0),
             document: Rc::new(RefCell::new(document)),
             handlers: RefCell::default(),
             captures: RefCell::default(),
