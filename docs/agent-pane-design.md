@@ -92,6 +92,22 @@ When an Agent pane is active:
 This avoids introducing an Agent-specific mode system before there is enough
 pane-local complexity to justify it.
 
+The agent's own commands (ACP's available commands: the list in the answer
+to `session/new` or `session/resume`, replaced by each
+`available_commands_update`) are offered over the composer while what is
+typed begins with `/` and has no whitespace yet (a command's name has
+none). What follows the `/` narrows them, by name: those that begin with
+it first, then those that hold it. The arrows choose one; Enter, Tab or a
+click only completes it, putting `/<name> ` in the composer with the caret
+after it, and a second Enter sends. Escape puts the list away until the
+next keystroke; Enter then sends what is typed as it is. The prompt goes to
+the agent as typed; what `/<name>` does is the agent's. Owner decision
+2026-12-03, taking the recommended form: completion only (as Zed does),
+rather than sending a command that takes no input on the first Enter (as
+Claude Code does); the recommendation's reason was that picking one then
+behaves the same for every command. Only commands of ACP's `command` kind are offered; kinds this
+client does not know are left out.
+
 Pane-local modes may be introduced later for features such as:
 
 - Transcript navigation.

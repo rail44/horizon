@@ -2,9 +2,12 @@
 //! what is typed into it. The arrows and Tab move the choice, and Enter
 //! or a click picks the row chosen. What is typed and which row is chosen
 //! are the picker's own: a picker made again starts empty.
+//!
+//! The rows alone are a [`PickerList`], for a field that is not the
+//! picker's own to follow.
 
 use horizon_ui::keys::Key;
-use horizon_ui::{Accessor, Callback, Component, El, Keyed, el, memo, signal, untrack};
+use horizon_ui::{Accessor, Callback, Component, El, Keyed, effect, el, memo, signal, untrack};
 
 use crate::{Field, LIST_ROW, Prompt, ROW_SELECTED};
 
@@ -15,7 +18,8 @@ mod styles {
                   height: var(--u32); padding: 0 var(--u12);
                   border-bottom: var(--line) solid var(--border); }
         .search > * { flex: 1; font-size: var(--body-size); line-height: calc(var(--u4) * 5); }
-        .items { flex: 1; min-height: 0; overflow-y: auto; padding: var(--u4); }
+    }
+    .items { flex: 1; min-height: 0; overflow-y: auto; padding: var(--u4);
         /* Keep the content inset the same after adding the row border. */
         .item { display: flex; flex-direction: column;
                 padding: calc(var(--u4) - var(--line)) calc(var(--u8) - var(--line));
@@ -93,17 +97,7 @@ impl<T: 'static> Component for Picker<T> {
         } = self;
         let (query, set_query) = signal(String::new());
         let (chosen, set_chosen) = signal(0usize);
-        let shown = memo(move |_| {
-            (rows.run(query.get()).into_iter().enumerate())
-                .map(|(index, row)| Shown {
-                    index,
-                    name: row.name,
-                    about: row.about,
-                    danger: row.danger,
-                    disabled: row.disabled,
-                })
-                .collect::<Vec<_>>()
-        });
+        let listed = Accessor::from(move || rows.run(query.get()));
         let pick = move |index: usize| {
             let row = untrack(|| rows.run(query.get_untracked()))
                 .into_iter()
@@ -113,54 +107,15 @@ impl<T: 'static> Component for Picker<T> {
             }
         };
         let input = el("input").attr("type", "text").focus();
-        let items = el("div")
-            .class(styles::ITEMS)
-            .children(shown.map_keyed(move |row| {
-                let index = move || row.with(|row| row.index);
-                el("div")
-                    .class(LIST_ROW)
-                    .class(styles::ITEM)
-                    .class(move || {
-                        row.with(|row| {
-                            (
-                                row.danger.then_some(styles::DANGER),
-                                row.disabled.then_some(styles::DISABLED),
-                            )
-                        })
-                    })
-                    .class(move || (chosen.get() == index()).then_some(ROW_SELECTED))
-                    .on("click", move |_| pick(untrack(index)))
-                    .child(
-                        el("div")
-                            .class(styles::NAME)
-                            .text(move || row.with(|row| row.name.clone())),
-                    )
-                    .when(
-                        move || row.with(|row| !row.about.is_empty()),
-                        move || {
-                            el("div")
-                                .class(styles::ABOUT)
-                                .text(move || row.with(|row| row.about.clone()))
-                        },
-                    )
-            }));
-        let items = match nothing {
-            Some(said) => items.when(
-                move || shown.with(Vec::is_empty),
-                move || el("div").class(styles::NOTHING).text(said),
-            ),
-            None => items,
-        };
         // The choice, among the rows there are now.
         let now = move || {
-            let count = shown.with_untracked(Vec::len);
+            let count = untrack(|| listed.with(Vec::len));
             (chosen.get_untracked().min(count.saturating_sub(1)), count)
         };
         let step = move |by: isize| {
             move || {
                 let (at, count) = now();
-                let to = (at as isize + by).clamp(0, count.saturating_sub(1) as isize);
-                set_chosen.set(to as usize);
+                set_chosen.set(stepped(at, count, by));
             }
         };
         el("div")
@@ -195,6 +150,105 @@ impl<T: 'static> Component for Picker<T> {
                     set_chosen.set(0);
                 })),
             }))
-            .child(items)
+            .child(PickerList {
+                rows: listed,
+                chosen,
+                on_pick: Callback::new(pick),
+                nothing,
+            })
+    }
+}
+
+/// The row `by` rows on from row `at` of `count`, kept among them.
+pub fn stepped(at: usize, count: usize, by: isize) -> usize {
+    (at as isize + by).clamp(0, count.saturating_sub(1) as isize) as usize
+}
+
+/// A picker's rows, one of them chosen: the list under a [`Picker`]'s
+/// field, or one that follows a field elsewhere (what is typed into an
+/// agent's composer). Which row is chosen, and the keys that move the
+/// choice, are whoever holds the list's; the chosen row is scrolled to.
+pub struct PickerList<T: 'static> {
+    /// The rows, read again as they change.
+    pub rows: Accessor<Vec<PickerRow<T>>>,
+    /// Where the choice is among them.
+    pub chosen: Accessor<usize>,
+    /// Told where the row clicked is, unless it is disabled.
+    pub on_pick: Callback<usize>,
+    /// What the list says while there is no row; with none, nothing.
+    pub nothing: Option<Accessor<String>>,
+}
+
+impl<T: 'static> Component for PickerList<T> {
+    fn view(self) -> El {
+        let PickerList {
+            rows,
+            chosen,
+            on_pick,
+            nothing,
+        } = self;
+        let shown = memo(move |_| {
+            rows.with(|rows| {
+                (rows.iter().enumerate())
+                    .map(|(index, row)| Shown {
+                        index,
+                        name: row.name.clone(),
+                        about: row.about.clone(),
+                        danger: row.danger,
+                        disabled: row.disabled,
+                    })
+                    .collect::<Vec<_>>()
+            })
+        });
+        let items = el("div")
+            .class(styles::ITEMS)
+            .children(shown.map_keyed(move |row| {
+                let index = move || row.with(|row| row.index);
+                let is_chosen = move || chosen.get() == index();
+                let item = el("div")
+                    .class(LIST_ROW)
+                    .class(styles::ITEM)
+                    .class(move || {
+                        row.with(|row| {
+                            (
+                                row.danger.then_some(styles::DANGER),
+                                row.disabled.then_some(styles::DISABLED),
+                            )
+                        })
+                    })
+                    .class(move || is_chosen().then_some(ROW_SELECTED))
+                    .on("click", move |_| {
+                        if !row.with_untracked(|row| row.disabled) {
+                            on_pick.run(untrack(index));
+                        }
+                    })
+                    .child(
+                        el("div")
+                            .class(styles::NAME)
+                            .text(move || row.with(|row| row.name.clone())),
+                    )
+                    .when(
+                        move || row.with(|row| !row.about.is_empty()),
+                        move || {
+                            el("div")
+                                .class(styles::ABOUT)
+                                .text(move || row.with(|row| row.about.clone()))
+                        },
+                    );
+                // The keys move the choice past the rows in view.
+                effect(move |_| {
+                    if is_chosen() {
+                        item.scroll_into_view();
+                    }
+                });
+                item
+            }));
+        match nothing {
+            Some(said) => items.when(
+                move || shown.with(Vec::is_empty),
+                move || el("div").class(styles::NOTHING).text(said),
+            ),
+            None => items,
+        }
     }
 }

@@ -3,8 +3,11 @@
 //! wording; the view only lays it out.
 
 pub mod chrome;
+pub mod slash;
 
 use std::rc::Rc;
+
+pub use crate::agent_model::SlashCommand;
 
 /// One agent session, as the pane shows it.
 #[derive(Clone, Debug, PartialEq)]
@@ -18,6 +21,8 @@ pub struct Transcript {
     pub units: Vec<Rc<Unit>>,
     pub tasks: Vec<Task>,
     pub composer: ComposerMode,
+    /// The commands the agent offers, for the composer to complete.
+    pub commands: Vec<SlashCommand>,
 }
 
 /// One unit of the conversation, in order.

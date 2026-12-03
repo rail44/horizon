@@ -48,6 +48,8 @@ pub struct AgentModel {
     /// The title the agent gives the session (`session_info_update`), once
     /// it has given one.
     pub title: Option<String>,
+    /// The commands the agent offers, as it last listed them.
+    pub commands: Vec<SlashCommand>,
     clock: TurnClock,
 }
 
@@ -170,6 +172,10 @@ impl AgentModel {
                 // no effort comes without the option.
                 self.effort = effort_selection(&update.config_options);
                 self.options = other_options(&update.config_options);
+            }
+            // Every update carries the whole list.
+            v2::SessionUpdate::AvailableCommandsUpdate(update) => {
+                self.commands = slash_commands(&update.available_commands);
             }
             _ => {}
         }
@@ -589,6 +595,20 @@ pub fn effort_selection(options: &[v2::SessionConfigOption]) -> Option<EffortSel
 
 /// The options of the set that are neither the model's nor the effort's,
 /// those of a kind this client can set (a select or a boolean).
+/// The slash commands among the commands an agent lists: those of a kind
+/// this client does not know are left out.
+pub fn slash_commands(commands: &[v2::AvailableCommand]) -> Vec<SlashCommand> {
+    (commands.iter())
+        .filter_map(|command| match command {
+            v2::AvailableCommand::Command(command) => Some(SlashCommand {
+                name: command.name.clone(),
+                description: command.description.clone(),
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
 pub fn other_options(options: &[v2::SessionConfigOption]) -> Vec<OtherOption> {
     let taken = [
         v2::SessionConfigOptionCategory::Model,

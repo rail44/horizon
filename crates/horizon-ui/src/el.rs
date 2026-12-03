@@ -229,11 +229,19 @@ impl El {
         self
     }
 
-    /// Replaces what a text field holds.
+    /// Replaces what a text field holds. Text that is not what it held
+    /// puts the caret at its end, as setting a field's `value` does on the
+    /// web: what is typed next follows it.
     pub fn set_value(self, text: &str) -> Self {
         let text = text.to_string();
         write(move |document| {
+            let held = (document.get_node(self.0))
+                .and_then(|node| node.element_data()?.text_input_data())
+                .map(|input| input.editor.text().to_string());
             (document.mutate()).set_attribute(self.0, name("value"), &text);
+            if held.is_some_and(|held| held != text) {
+                document.with_text_input(self.0, |mut editor| editor.move_to_text_end());
+            }
         });
         self
     }
