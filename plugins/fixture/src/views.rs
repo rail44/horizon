@@ -362,17 +362,13 @@ fn agent() -> El {
             Err(error) => return set_said.set(format!("refused {error}")),
         };
         let id = session.id();
-        let _ = session.messages();
+        let (_, mut coming) = session.messages();
         session.prompt("hello");
         let mut heard = 0;
         set_said.set(format!("session {id} heard {heard}"));
-        loop {
-            session.changed().await;
-            heard += session.messages().len();
+        if coming.next().await.is_some() {
+            heard += 1;
             set_said.set(format!("session {id} heard {heard}"));
-            if heard > 0 {
-                break;
-            }
         }
         // (Held while the task is: for as long as the pane's view is.)
         std::future::pending::<()>().await;

@@ -22,17 +22,15 @@ interface sessions {
         id: func() -> string;
         /// Sends it a prompt (ACP's `session/prompt`).
         prompt: func(text: string);
-        /// What the agent has sent for it since this was last called, as
-        /// ACP JSON: each a `session/update`'s or a
-        /// `session/request_permission`'s `{"method", "params"}`, and
-        /// what this client says of the session in the same shape:
-        /// `horizon/permission-resolved` (`{"toolCallId", "decision"}`,
-        /// the decision `approved`, `denied` or `cancelled`) and
-        /// `horizon/ended`. The first call gives its history.
-        messages: func() -> list<string>;
-        /// Comes back once a message has come: while this was waited in,
-        /// or since `messages` was last called.
-        changed: async func();
+        /// What the agent has sent for it, as ACP JSON: each a
+        /// `session/update`'s or a `session/request_permission`'s
+        /// `{"method", "params"}`, and what this client says of the
+        /// session in the same shape: `horizon/permission-resolved`
+        /// (`{"toolCallId", "decision"}`, the decision `approved`,
+        /// `denied` or `cancelled`) and `horizon/ended`. The messages so
+        /// far, its history, then every one that comes after, in order,
+        /// for as long as this is held.
+        messages: func() -> tuple<list<string>, stream<string>>;
         /// Answers a `session/request_permission` of the tool call
         /// `tool-call` (its `toolCallId`).
         approve: func(tool-call: string);

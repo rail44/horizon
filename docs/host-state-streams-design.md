@@ -2,7 +2,7 @@
 
 Status: decided 2026-12-03 (board #95); built.
 
-What a plugin learns from the host crosses the boundary in one of four
+What a plugin learns from the host crosses the boundary in one of five
 forms, by what it is. The host's state -- what has a value now and
 changes -- reaches a plugin as that value and a stream of it, which the
 SDK makes one signal of. So the SDK has one thing to do for every state
@@ -10,13 +10,14 @@ the host has, and a change to what a guest reaches is made in the WIT
 and the host (`crates/horizon-ui/wit/plugin.wit`, `src/plugin_host.rs`),
 not by more of the SDK making up for the host's shape.
 
-## Four forms
+## Five forms
 
 | What | Form |
 |---|---|
 | State: a value now, which changes | `tuple<T, stream<T>>`: the value now, then the latest each time it changes |
 | An event: something that happened at a node | `events.handle`, with all of the event in its data |
 | Input and output: items, each of which counts | `stream<T>` alone: every item, in order |
+| Input and output with what came before | `tuple<list<T>, stream<T>>`: the items so far, then every item after, in order |
 | A question of the page at a moment | a function taking what is asked about (`under(x, y)`) |
 
 **State.** A function that gives a value with a stream of it gives the
@@ -32,9 +33,28 @@ the element, read as `page.bounds` in a slider's handler) is a gap in the
 event's data, not a question.
 
 **Input and output** is a stream of items none of which may be lost:
-none crosses as a stream yet (the agent program's lines are `receive`, an
-`async func` of its `process`); one that does is a `stream<T>` given
+the agent program's lines do not cross as one yet (they are `receive`,
+an `async func` of its `process`); one that does is a `stream<T>` given
 alone.
+
+**Input and output with what came before** gives the items so far as a
+list, then every one after: a reader that must know what came before it
+acts (the wiki asks a session for an answer only if it was not asked
+already) knows where that ends. It is told from a state by its type: a
+state's value and its stream's items are one type (a state whose value is
+a list is `tuple<list<T>, stream<list<T>>>`, the whole list each time),
+and this one's value is a list of its stream's items. So `guest::state`,
+which takes a `T` and a stream of `T`, does not take one; the SDK has
+nothing for it, a guest reads the list and then the stream as
+wit-bindgen gives them. `horizon-ext:agent/sessions`' `messages` is one:
+a session's messages so far, then each the agent sends.
+
+**Between extensions** a value crosses through the host
+(`src/provided.rs`), which carries a stream in it as well, item by item
+and none dropped, whichever form it is in. It carries only a stream of
+strings: wasmtime has the host read a stream into a type of the host's
+own, not into a value it reads the type of as it goes, as the rest of
+what crosses is read. A stream of anything else is refused there.
 
 **A question** takes what it asks about and is answered from the page as
 it is while the host has called the plugin (`document.under`). What the
@@ -131,14 +151,6 @@ extension named in `config.toml`'s `extensions` is built again.
   (`host::focused`, `host::typing`), and the wiki and the fixture what
   is selected: on the web these are events (`focusin`,
   `selectionchange`), and go with the events whose data does not cross.
-- `horizon-ext:agent/sessions`, which the agent extension provides to
-  others (the wiki), gives a session's new messages in the old shape,
-  `messages` with a `changed` to wait on: input and output, a
-  `stream<string>` alone. It crosses from one extension's store to
-  another's through the host (`src/provided.rs`), which cannot read a
-  stream it does not know the type of (wasmtime reads one into a type of
-  the host's): it is moved apart from this, and how the host carries it
-  is brought to the owner then.
 - The events whose data does not cross (`event-data`'s `other`) and the
   handlers that read the page for what their event should have said:
   found and brought to the owner, apart from this.

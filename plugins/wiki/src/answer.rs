@@ -74,11 +74,9 @@ async fn session_of(store: &Store, root: &str) -> Result<AgentSession, String> {
     Ok(session)
 }
 
-/// Takes in what the agent has sent since last time.
-fn read(session: &AgentSession, seen: &mut Vec<Value>) {
-    seen.extend(
-        (session.messages().iter()).filter_map(|message| serde_json::from_str(message).ok()),
-    );
+/// Takes in what the agent has sent.
+fn read(seen: &mut Vec<Value>, messages: impl IntoIterator<Item = String>) {
+    seen.extend((messages.into_iter()).filter_map(|message| serde_json::from_str(&message).ok()));
 }
 
 async fn answer(store: &Store, page: &str, root: &str) -> Result<(), String> {
@@ -92,6 +90,8 @@ async fn answer(store: &Store, page: &str, root: &str) -> Result<(), String> {
     let session = session_of(store, root).await?;
     let session_id = Uuid::parse_str(&session.id()).map_err(|error| error.to_string())?;
     let mut seen = Vec::new();
+    let (past, mut coming) = session.messages();
+    read(&mut seen, past);
     loop {
         let thread = thread(store, page_id, root)?;
         let Some(asked) = agent::unanswered(&thread)
@@ -101,7 +101,6 @@ async fn answer(store: &Store, page: &str, root: &str) -> Result<(), String> {
             return Ok(());
         };
         let _ = store.mark_replying(&asked.id, true);
-        read(&session, &mut seen);
         let mut answered = agent::answered(&seen, &asked.id);
         if !answered.asked {
             session.prompt(&agent::comment_prompt(store, &name, &thread, &asked));
@@ -110,8 +109,10 @@ async fn answer(store: &Store, page: &str, root: &str) -> Result<(), String> {
             if let Some(text) = answered.answer {
                 break text;
             }
-            session.changed().await;
-            read(&session, &mut seen);
+            let Some(message) = coming.next().await else {
+                return Err("the agent's session ended without an answer".to_string());
+            };
+            read(&mut seen, [message]);
             answered = agent::answered(&seen, &asked.id);
         };
         let _ = store.mark_replying(&asked.id, false);
