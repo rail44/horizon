@@ -869,6 +869,65 @@ fn a_rebuilt_agent_takes_the_new_sessions_and_the_older_one_ends() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The agent extension used from a file of its own (`horizon extension
+/// use`) while one of its sessions is open: a session started after it is
+/// shown in its pane and answers there. The scripted agent lists only the
+/// session of its own process, so a view in another instance of the
+/// extension than the one that started the session would not find it.
+#[test]
+fn a_session_started_after_the_extension_is_used_from_a_file_is_shown() {
+    let opened = open(0);
+    opened.send("first");
+    opened.until("the first answer", || {
+        opened.text().contains("answer to: first")
+    });
+
+    let dir = std::env::temp_dir().join(format!("hz-agent-use-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let tried = dir.join("agent.wasm");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/wasm32-wasip2/debug/horizon_agent_plugin.wasm"),
+        &tried,
+    )
+    .unwrap();
+    let answer = opened.answered(
+        "extension-use",
+        serde_json::json!({ "file": tried.to_string_lossy() }),
+    );
+    std::assert_matches!(answer, EnvelopeBody::Extensions(_), "{answer:?}");
+
+    let answer = opened.answered(
+        "new",
+        serde_json::json!({ "plugin": "agent", "directory": "/tmp", "activate": true }),
+    );
+    let EnvelopeBody::Ok {
+        session_id: Some(later),
+    } = answer
+    else {
+        panic!("{answer:?}");
+    };
+    let answer = opened.answered(
+        "plugin-command",
+        serde_json::json!({
+            "extension": "agent", "name": "send",
+            "arguments": [format!("\"{later}\""), "\"second\""],
+        }),
+    );
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+    let started = std::time::Instant::now();
+    while !opened.text().contains("answer to: second") && started.elapsed() < Duration::from_secs(10)
+    {
+        opened.settle();
+    }
+    let text = opened.text();
+    assert!(
+        text.contains("answer to: second") && !text.contains("no agent has the session"),
+        "{text}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// While an approval waits with nothing typed, the bar says that Enter
 /// approves and Escape denies; once something is typed, that Enter sends
 /// it and Escape leaves the field.

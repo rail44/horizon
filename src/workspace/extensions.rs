@@ -92,7 +92,10 @@ impl Shell {
                     }
                     plugins::put(Arc::new(extension));
                     shell.watch_extensions();
+                    shell.forget_hosted_of(name);
+                    shell.let_go_of_provider(name);
                     shell.remake_panes_of(&[name]);
+                    shell.keep_hosted_now();
                     then(shell, Ok(name));
                 }
                 Err(error) => then(shell, Err(error)),

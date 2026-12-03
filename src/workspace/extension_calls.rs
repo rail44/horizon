@@ -167,6 +167,11 @@ impl Shell {
         }
     }
 
+    /// EXPERIMENT: lets go of `name`'s instance as a provider.
+    pub(super) fn let_go_of_provider(&self, name: &str) {
+        (self.kept().providing.borrow_mut()).retain(|providing| providing.name != name);
+    }
+
     /// How many instances of providers there are.
     pub fn providing(&self) -> usize {
         self.kept().providing.borrow().len()

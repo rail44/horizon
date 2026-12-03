@@ -379,6 +379,12 @@ impl Shell {
         }
     }
 
+    /// EXPERIMENT: forgets the sessions `extension` hosts, held in an
+    /// instance that is being let go of.
+    pub(super) fn forget_hosted_of(&self, extension: &str) {
+        (self.kept().hosted.borrow_mut()).retain(|_, hosted| hosted.extension != extension);
+    }
+
     /// Whether the workspace keeps `session` of an extension's.
     pub fn keeps_hosted(&self, session: SessionId) -> bool {
         self.kept().hosted.borrow().contains_key(&session)
