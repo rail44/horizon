@@ -247,20 +247,29 @@ pub fn windowed<T>(
         if !told {
             at = state.seen.0;
         }
-        let kept_in_range = told && at < state.seen.0 && (at - end_of_scroll).abs() <= 0.5;
-        let scrolled_by_hand = told && (at - state.seen.0).abs() > 0.5 && !kept_in_range;
-        if scrolled_by_hand && follow_tail {
-            state.following = at >= state.seen.1 - 1.;
+        // Moved since, not by the work: by hand, or held back to an end
+        // that came nearer. A box at its end follows it; one moved up short
+        // of it was scrolled away by hand.
+        let moved = at != state.seen.0;
+        let at_end = at >= end_of_scroll;
+        if follow_tail {
+            if at_end {
+                state.following = true;
+            } else if at < state.seen.0 {
+                state.following = false;
+            }
         }
+        if moved {
+            // (What was in view is where the scroll took it: taken again.)
+            state.anchor = None;
+        }
+        state.seen = (at, end_of_scroll);
 
         let wanted_blanks = state.blanks();
         if wanted_blanks != state.blanks {
             // (Run again once they are laid out: their sizes change.)
             state.blanks = wanted_blanks;
             set_blanks.set(wanted_blanks);
-            if kept_in_range {
-                state.seen = (at, end_of_scroll);
-            }
             return;
         }
 
@@ -277,16 +286,16 @@ pub fn windowed<T>(
             .collect();
         let mut going = None;
         if state.following {
-            if (end_of_scroll - at).abs() > 0.5 {
+            if !at_end {
                 scroller.scroll_to(0., end_of_scroll);
                 going = Some(end_of_scroll);
             }
-        } else if !scrolled_by_hand {
+        } else {
             let moved = state.anchor.as_ref().and_then(|(key, was)| {
                 let (_, top, _) = tops.iter().find(|(placed, _, _)| placed == key)?;
                 Some(top - at - was)
             });
-            if let Some(moved) = moved.filter(|moved| moved.abs() > 0.5) {
+            if let Some(moved) = moved.filter(|moved| *moved != 0.) {
                 scroller.scroll_by(0., moved);
                 going = Some(at + moved);
             }
@@ -336,20 +345,25 @@ pub fn windowed<T>(
 pub fn follow_tail(scroller: El) {
     let scrolled = scroller.scrolled();
     let mut following = true;
-    let mut seen = (0.0f64, 0.0f64);
+    // Where the box was, or was sent, at the last layout.
+    let mut seen = 0.0f64;
     Effect::new(move |_| {
         let Some((at, end)) = scrolled.get() else {
             return;
         };
-        if (at - seen.0).abs() > 0.5 {
-            following = at >= seen.1.min(end) - 1.;
+        // At its end it follows it; moved up short of it, it was scrolled
+        // away by hand.
+        if at >= end {
+            following = true;
+        } else if at < seen {
+            following = false;
         }
-        if following && (end - at).abs() > 0.5 {
+        if following && at < end {
             // (Where it is then is given at the next layout.)
             scroller.scroll_to(0., end);
-            seen = (end, end);
+            seen = end;
         } else {
-            seen = (at, end);
+            seen = at;
         }
     });
 }

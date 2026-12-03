@@ -180,15 +180,25 @@ pub fn windowed<T>(
             state.heights.retain(|key, _| order.contains(key));
         }
 
-        // The offset as the last layout left it, unless scrolled by hand.
-        // The document keeps it in the box's range, so content that shrank
-        // takes it back to the new end: that is not a scroll by hand.
+        // Moved since the last layout, not by this work: by hand, or held
+        // back to an end that came nearer (the document keeps the offset in
+        // the box's range). A box at its end follows it; one moved up short
+        // of it was scrolled away by hand.
         let end_of_scroll = node.final_layout().scroll_height() as f64;
-        let kept_in_range = at < state.seen.0 && (at - end_of_scroll).abs() <= 0.5;
-        let scrolled_by_hand = (at - state.seen.0).abs() > 0.5 && !kept_in_range;
-        if scrolled_by_hand && follow_tail {
-            state.following = at >= state.seen.1 - 1.;
+        let moved = at != state.seen.0;
+        let at_end = at >= end_of_scroll;
+        if follow_tail {
+            if at_end {
+                state.following = true;
+            } else if at < state.seen.0 {
+                state.following = false;
+            }
         }
+        if moved {
+            // (What was in view is where the scroll took it: taken again.)
+            state.anchor = None;
+        }
+        state.seen = (at, end_of_scroll);
 
         // The blanks, as tall as what they stand for.
         let guess = state.guess();
@@ -203,25 +213,22 @@ pub fn windowed<T>(
             let mut mutator = document.mutate();
             mutator.set_style_property(above.0, "height", &format!("{}px", blanks.0));
             mutator.set_style_property(below.0, "height", &format!("{}px", blanks.1));
-            if kept_in_range {
-                state.seen = (at, end_of_scroll);
-            }
             relayout();
             return;
         }
 
         if state.following {
-            if (end_of_scroll - at).abs() > 0.5 {
+            if !at_end {
                 document.scroll_to(scroller.0, 0., end_of_scroll, ScrollBehavior::Instant);
             }
-        } else if !scrolled_by_hand {
+        } else {
             // What was in view stays where it was, whatever was built
             // above it since.
             let moved = state.anchor.as_ref().and_then(|(key, was)| {
                 let top = top_of(document, *state.nodes.get(key)?)?;
                 Some(top - at - was)
             });
-            if let Some(moved) = moved.filter(|moved| moved.abs() > 0.5) {
+            if let Some(moved) = moved.filter(|moved| *moved != 0.) {
                 document.scroll_by(scroller.0, 0., moved, ScrollBehavior::Instant);
             }
         }
@@ -269,22 +276,24 @@ pub fn windowed<T>(
 /// again. ([`windowed`] does this itself when asked to.)
 pub fn follow_tail(scroller: El) {
     let mut following = true;
-    // Where the box was and how far it could go, at the last layout.
-    let mut seen = (0.0f64, 0.0f64);
+    // Where the box was at the last layout.
+    let mut seen = 0.0f64;
     each_layout_raw(move |document| {
         let Some(node) = document.get_node(scroller.0) else {
             return;
         };
         let end = node.final_layout().scroll_height() as f64;
         let at = node.scroll_offset().y;
-        if (at - seen.0).abs() > 0.5 {
-            // Not this function's doing: it was scrolled by hand.
-            following = at >= seen.1.min(end) - 1.;
+        // At its end it follows it; moved up short of it, it was scrolled
+        // away by hand.
+        if at >= end {
+            following = true;
+        } else if at < seen {
+            following = false;
         }
-        if following && (end - at).abs() > 0.5 {
+        if following && at < end {
             document.scroll_to(scroller.0, 0., end, ScrollBehavior::Instant);
         }
-        let at = (document.get_node(scroller.0)).map_or(at, |node| node.scroll_offset().y);
-        seen = (at, end);
+        seen = (document.get_node(scroller.0)).map_or(at, |node| node.scroll_offset().y);
     });
 }
