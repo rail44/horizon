@@ -18,10 +18,12 @@ mod styles {
             li { margin-bottom: var(--u4); }
             pre { padding: var(--u16); border: var(--line) solid var(--border);
                   border-radius: var(--radius-large); line-height: 1.5;
-                  background: var(--code); overflow-x: scroll; }
+                  background: var(--band); overflow-x: scroll; }
             code { font-family: var(--font-family); }
+            /* (A block's code is on the block's ground.) */
+            pre code { background: transparent; }
             :not(pre) > code { padding: 0 var(--u4); border-radius: var(--radius-small);
-                               font-size: var(--meta-size); background: var(--code); }
+                               font-size: var(--meta-size); background: var(--band); }
             blockquote { padding-left: var(--u12);
                          border-left: var(--line-strong) solid var(--border);
                          color: var(--text-muted); }

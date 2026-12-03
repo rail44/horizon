@@ -825,3 +825,75 @@ fn a_markdown_table_has_a_head_aligned_columns_and_one_line_between_cells() {
         "{drawn:?}"
     );
 }
+
+/// Code in Markdown is on a faint ground, the bands' (`--band`), not the
+/// panels': in a line of text and as a block, and a block's code on the
+/// block's ground with none of its own.
+#[test]
+fn markdown_code_is_on_the_bands_ground() {
+    use horizon_components::markdown::{Headings, render};
+
+    let app = open(|| {
+        render(
+            "a `word` here\n\n```\nfn a() {}\n```\n",
+            Headings::AsText,
+            None,
+        )
+    });
+    let document = app.document();
+    let (inline, block, inner) = {
+        let document = document.borrow();
+        let (mut inline, mut block, mut inner) = (None, None, None);
+        let mut next = vec![document.root_element().id];
+        while let Some(id) = next.pop() {
+            let node = document.get_node(id).unwrap();
+            if let Some(element) = node.element_data() {
+                let in_pre = (node.parent.and_then(|parent| document.get_node(parent)))
+                    .and_then(|parent| parent.element_data())
+                    .is_some_and(|parent| &*parent.name.local == "pre");
+                match &*element.name.local {
+                    "pre" => block = Some(id),
+                    "code" if in_pre => inner = Some(id),
+                    "code" => inline = Some(id),
+                    _ => {}
+                }
+            }
+            next.extend(node.children.iter().rev());
+        }
+        (inline.unwrap(), block.unwrap(), inner.unwrap())
+    };
+    let band = {
+        let theme = horizon_theme_css::Theme::built_in();
+        let variables = theme.variables();
+        let at = variables.find("--band:").expect("the band") + "--band:".len();
+        let (value, _) = variables[at..].split_once(';').expect("the band's end");
+        value.trim().to_string()
+    };
+    let color = painted(&app);
+    let hex = |[r, g, b]: [u8; 3]| format!("#{r:02x}{g:02x}{b:02x}");
+    // The color most of each box is, but the page's ground: the line's
+    // code's box is its line's, taller than its ground.
+    let ground = {
+        let (x, y, _, _) = bounds(&app, block);
+        color(x - 4., y - 4.)
+    };
+    let most = |node| {
+        let (x, y, width, height) = bounds(&app, node);
+        let mut counts = std::collections::HashMap::<[u8; 3], usize>::new();
+        for down in 0..height as usize {
+            for across in 0..width as usize {
+                let at = color(x + across as f32 + 0.5, y + down as f32 + 0.5);
+                if at != ground {
+                    *counts.entry(at).or_default() += 1;
+                }
+            }
+        }
+        let (most, _) = (counts.into_iter())
+            .max_by_key(|(_, count)| *count)
+            .unwrap();
+        hex(most)
+    };
+    assert_eq!(most(inline), band);
+    assert_eq!(most(block), band);
+    assert_eq!(most(inner), band);
+}
