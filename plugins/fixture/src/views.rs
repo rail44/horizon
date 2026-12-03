@@ -5,7 +5,7 @@ use horizon_ui::{El, dispatched, each_layout, el, relayout, stop_propagation};
 use horizon_ui::{Setter, signal};
 use keyboard_types::Key;
 
-pub const NAMES: [&str; 13] = [
+pub const NAMES: [&str; 14] = [
     "agent",
     "program",
     "terminated",
@@ -19,6 +19,7 @@ pub const NAMES: [&str; 13] = [
     "tally-dropped",
     "added",
     "tail",
+    "pair",
 ];
 
 pub fn view(name: &str) -> Option<El> {
@@ -27,6 +28,7 @@ pub fn view(name: &str) -> Option<El> {
         "selection" => Some(selection()),
         "over" => Some(over()),
         "tail" => Some(tail()),
+        "pair" => Some(pair()),
         "tally" | "tally-dropped" | "added" => Some(provided(name)),
         "program" => Some(program()),
         "agent" => Some(agent()),
@@ -70,6 +72,50 @@ mod styles {
         .tail-box { display: flex; flex-direction: column; height: 100%; outline: none; }
         .scroller { flex: 1; overflow-y: auto; }
     "}
+}
+
+/// Two boxes as wide as each other, whose sizes the view follows: `j`
+/// widens both. Said below is the width each was last seen at, and how
+/// many times the view saw them apart -- which it would if the sizes of
+/// one layout reached it in two runs of its effects.
+fn pair() -> El {
+    let (width, set_width) = signal(100u32);
+    let boxed = move || {
+        el("div")
+            .style("width", move || format!("{}px", width.get()))
+            .style("height", "10px")
+    };
+    let (one, two) = (boxed(), boxed());
+    let (one_size, two_size) = (one.size(), two.size());
+    let (apart, set_apart) = signal(0u32);
+    horizon_ui::effect(move |_: Option<()>| {
+        if let (Some((one, _)), Some((two, _))) = (one_size.get(), two_size.get())
+            && one != two
+        {
+            set_apart.update(|apart| *apart += 1);
+        }
+    });
+    el("div")
+        .attr("tabindex", "0")
+        .on("keydown", move |event| {
+            if let DomEventData::KeyDown(key) = &event.data
+                && key.key == Key::Character("j".into())
+            {
+                set_width.update(|width| *width += 100);
+                stop_propagation();
+            }
+        })
+        .child(one)
+        .child(two)
+        .child(el("div").text(move || {
+            let seen = |size: Option<(f64, f64)>| size.map_or(0., |(width, _)| width);
+            format!(
+                "widths {:.0} {:.0} apart {}",
+                seen(one_size.get()),
+                seen(two_size.get()),
+                apart.get()
+            )
+        }))
 }
 
 /// Lines in a box that follows its end (`follow_tail`), and below it how

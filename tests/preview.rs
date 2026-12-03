@@ -197,6 +197,21 @@ fn scrolled(opened: &Opened) -> Option<(f64, f64)> {
 }
 
 #[test]
+fn the_sizes_of_one_layout_reach_an_extension_together() {
+    let opened = open("pair");
+    opened.until("both boxes measured", || {
+        opened.text().contains("widths 100 100")
+    });
+    for width in [200, 300, 400] {
+        opened.character("j");
+        opened.until("both boxes measured again", || {
+            opened.text().contains(&format!("widths {width} {width}"))
+        });
+    }
+    assert!(opened.text().contains("apart 0"), "{}", opened.text());
+}
+
+#[test]
 fn an_extension_follows_how_far_a_box_is_scrolled_and_keeps_it_at_its_end() {
     let opened = open("tail");
     // The box is scrolled to its end as it is first laid out, and the
