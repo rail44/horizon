@@ -449,10 +449,10 @@ The decisions and who made them are on board #76. What they come to:
   lost. A view watches one with `horizon_ui::guest::watch`, which calls
   what it is given at each change.
 - **A view reads what is selected of its own text.** The selection is the
-  page's, as the DOM's is the document's: `document.selection` gives, for
-  each element of the plugin's whose own lines of text it covers part of,
-  the bytes it covers, and `document.inline-text` that text;
-  `document.attribute` reads an element's attribute and
+  page's, as the DOM's is the document's: `document.selection`, a state
+  (`docs/host-state-streams-design.md`), gives, for each element of the
+  plugin's whose own lines of text it covers part of, that text and the
+  bytes it covers; `document.attribute` reads an element's attribute and
   `document.contains` whether one is inside another, as the DOM's
   `getAttribute` and `contains` do. What is selected in another view's
   elements is not said. Setting the selection

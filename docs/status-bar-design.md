@@ -20,11 +20,12 @@ The shell keeps no more of the bar than the place, and its own keys
 
 ## 2. What it says
 
-What the elements the focus is in keep of their keys, read after each
-layout through `horizon:ui/keys` (`focused`: each element's keys, from
-the one with the focus outwards, and whether it takes every key;
-`typing`: whether the focus is in a text field), and made into what is
-said by `horizon_ui::keys::said`:
+What the elements the focus is in keep of their keys, a state the host
+gives as it is after each layout (`horizon:ui/keys`' `focused`, as
+`docs/host-state-streams-design.md` gives a state: each element's keys,
+from the one with the focus outwards, and whether it takes every key;
+and whether the focus is in a text field), made into what is said by
+`horizon_ui::keys::said`:
 
 - each element's keys, in their order, up to an element that takes
   every key;
