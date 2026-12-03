@@ -724,14 +724,21 @@ impl Host for State {
         Ok(host::lent(|page| page.has_focus_within(element)).unwrap_or(false))
     }
 
+    // (A node a state named may be gone by when it is asked about, the
+    // page drawn again since: one not the plugin's has no attribute and
+    // contains nothing.)
     fn attribute(&mut self, node: u64, name: String) -> wasmtime::Result<Option<String>> {
-        let element = El(self.own(node)?);
-        Ok(host::lent(|page| page.attribute(element, &name)).flatten())
+        let Ok(element) = self.own(node) else {
+            return Ok(None);
+        };
+        Ok(host::lent(|page| page.attribute(El(element), &name)).flatten())
     }
 
     fn contains(&mut self, ancestor: u64, node: u64) -> wasmtime::Result<bool> {
-        let (ancestor, element) = (El(self.own(ancestor)?), El(self.own(node)?));
-        Ok(host::lent(|page| page.contains(ancestor, element)).unwrap_or(false))
+        let (Ok(ancestor), Ok(element)) = (self.own(ancestor), self.own(node)) else {
+            return Ok(false);
+        };
+        Ok(host::lent(|page| page.contains(El(ancestor), El(element))).unwrap_or(false))
     }
 }
 
