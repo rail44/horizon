@@ -327,6 +327,45 @@ fn a_scroll_away_from_the_end_stops_the_following_and_back_resumes_it() {
 }
 
 #[test]
+fn a_turn_taller_than_the_view_is_followed_as_it_grows() {
+    use horizon_ui::blitz_traits::shell::{ColorScheme, Viewport};
+
+    let opened = open(30);
+    (opened.app.document().borrow_mut()).set_viewport(Viewport::new(
+        1125,
+        875,
+        1.25,
+        ColorScheme::Light,
+    ));
+    opened.app.resolve();
+    opened.settle();
+    // How far the column is scrolled and can be.
+    let scroll = || {
+        let column = opened.all("column")[0];
+        let document = opened.app.document();
+        let document = document.borrow();
+        let node = document.get_node(column).unwrap();
+        (
+            node.scroll_offset().y,
+            node.final_layout().scroll_height() as f64,
+        )
+    };
+    opened.send("stream 150");
+    let mut away = Vec::new();
+    while !opened.text().contains("part 150") {
+        opened.settle();
+        let (at, end) = scroll();
+        if end - at > 1. {
+            away.push((at, end));
+        }
+    }
+    opened.settle();
+    assert!(away.is_empty(), "{away:?}");
+    let (at, end) = scroll();
+    assert!(end - at <= 1., "{at} {end}");
+}
+
+#[test]
 fn a_long_history_is_scrolled_through_with_few_units_built() {
     let opened = open(200);
     opened.settle();

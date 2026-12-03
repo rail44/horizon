@@ -4,9 +4,10 @@
 //! What it draws is the display model
 //! (`horizon_session_model::agent_display`) and its fixed labels. The column holds the
 //! units near what is in view as elements of the document
-//! ([`horizon_ui::windowed`]), or, asked to, all of them. A unit that is the same allocation as before keeps its
-//! elements; the turn in progress is a new allocation on every update and
-//! is built again.
+//! ([`horizon_ui::windowed`]), or, asked to, all of them. Each place in
+//! the conversation keeps its element, so the list knows how tall it is;
+//! what is inside is built again when the unit there is another
+//! allocation (the turn in progress is one on every update).
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -258,9 +259,11 @@ impl horizon_ui::Keyed for TaskLine {
     }
 }
 
-/// A unit where it is in the conversation. A unit kept from the last
-/// update is the allocation it was: one that changed is another, built
-/// again.
+/// A unit where it is in the conversation, told apart by its place: the
+/// place keeps its element, and with it the height the list read off it,
+/// while the unit there changes. (A turn in progress is a new allocation
+/// on every update: told apart by that, it would be an element of unknown
+/// height each time, which the list guesses at.)
 #[derive(Clone)]
 struct Placed {
     index: usize,
@@ -268,17 +271,36 @@ struct Placed {
 }
 
 impl horizon_ui::Keyed for Placed {
-    type Key = (usize, usize);
+    type Key = usize;
 
     fn key(&self) -> Self::Key {
-        (self.index, Rc::as_ptr(&self.unit) as usize)
+        self.index
     }
 }
 
-/// (As it is told apart.)
+/// (A unit kept from the last update is the allocation it was.)
 impl PartialEq for Placed {
     fn eq(&self, other: &Self) -> bool {
         self.index == other.index && Rc::ptr_eq(&self.unit, &other.unit)
+    }
+}
+
+/// The unit at a place, told apart by its allocation: one that changed is
+/// another, built again.
+#[derive(Clone)]
+struct Allocated(Rc<Unit>);
+
+impl horizon_ui::Keyed for Allocated {
+    type Key = usize;
+
+    fn key(&self) -> Self::Key {
+        Rc::as_ptr(&self.0) as usize
+    }
+}
+
+impl PartialEq for Allocated {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
     }
 }
 
@@ -350,12 +372,17 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
             .collect::<Vec<_>>()
     };
     let unit = move |placed: Accessor<Placed>| {
-        let unit = placed.with_untracked(|placed| placed.unit.clone());
-        el("div").class(styles::UNIT).child(match unit.as_ref() {
-            Unit::User(message) => el("div").class(styles::USER).text(&message.text),
-            Unit::Notice(notice) => notice_line(notice),
-            Unit::Turn(turn) => turn_card(turn, state),
-        })
+        let allocated = move || vec![Allocated(placed.with(|placed| placed.unit.clone()))];
+        el("div")
+            .class(styles::UNIT)
+            .children(Accessor::from(allocated).map_keyed(move |unit| {
+                let Allocated(unit) = unit.get_untracked();
+                match unit.as_ref() {
+                    Unit::User(message) => el("div").class(styles::USER).text(&message.text),
+                    Unit::Notice(notice) => notice_line(notice),
+                    Unit::Turn(turn) => turn_card(turn, state),
+                }
+            }))
     };
     windowed(state.column, units, unit, true, None);
     state.column.child(
