@@ -318,3 +318,128 @@ fn the_whole_state_comes_once_the_output_has_calmed(steps: Vec<Step>) -> Result<
     }
     Ok(())
 }
+
+/// What the PTY says, as it reaches the loop: text, or a question the
+/// terminal answers, which a read may cut in two.
+#[derive(Clone, Copy, Debug, PartialEq, ephyra::Arbitrary)]
+enum Said {
+    Text,
+    /// The background color asked (`OSC 11;?`), ended by BEL or by ST.
+    Background {
+        st: bool,
+        cut: bool,
+    },
+    /// The terminal's status asked (`CSI 5 n`).
+    Status {
+        cut: bool,
+    },
+}
+
+/// What the terminal answers to a question.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Answer {
+    Background,
+    Status,
+}
+
+impl Answer {
+    fn is(self, bytes: &[u8]) -> bool {
+        match self {
+            Self::Background => bytes.starts_with(b"\x1b]11;rgb:"),
+            Self::Status => bytes == b"\x1b[0n",
+        }
+    }
+}
+
+impl Said {
+    /// The chunks it reaches the loop in, each with what the terminal
+    /// answers once that chunk is read.
+    fn chunks(self) -> Vec<(Vec<u8>, Option<Answer>)> {
+        let (bytes, answer, cut): (&[u8], Answer, bool) = match self {
+            Self::Text => return vec![(b"ab\r\n".to_vec(), None)],
+            Self::Background { st: false, cut } => (b"\x1b]11;?\x07", Answer::Background, cut),
+            Self::Background { st: true, cut } => (b"\x1b]11;?\x1b\\", Answer::Background, cut),
+            Self::Status { cut } => (b"\x1b[5n", Answer::Status, cut),
+        };
+        match cut {
+            false => vec![(bytes.to_vec(), Some(answer))],
+            true => vec![
+                (bytes[..3].to_vec(), None),
+                (bytes[3..].to_vec(), Some(answer)),
+            ],
+        }
+    }
+}
+
+/// The PTY says something, or a client's keystroke comes.
+#[derive(Clone, Debug, PartialEq, ephyra::Arbitrary)]
+enum Turn {
+    Output {
+        #[ephyra(gen = gens::vec(Said::arbitrary()).len(1..=8))]
+        said: Vec<Said>,
+    },
+    Key,
+}
+
+/// A client's keystroke is written once what the PTY said before it is
+/// answered, up to [`PTY_DRAIN_BUDGET`] chunks of it: more than that waits
+/// for the loop, as a flood is not to keep the keys back. What the PTY
+/// said is answered in the order it was said.
+#[ephyra::test(gen = gens::vec(Turn::arbitrary()).len(1..=12), tests = 2_000)]
+fn a_keystroke_is_written_after_the_answers_to_what_the_pty_said_before_it(
+    turns: Vec<Turn>,
+) -> Result<(), String> {
+    let (pty_tx, pty_rx) = crossbeam_channel::unbounded();
+    let (to_pty, written) = crossbeam_channel::unbounded();
+    let (update_tx, _updates) = crossbeam_channel::unbounded();
+    let mut core = TerminalCore::new(TerminalSize::new(20, 10));
+    let mut sync_flush_rx = crossbeam_channel::never();
+    let mut stream = Stream::default();
+    // What the loop has not read yet, with what each chunk is answered.
+    let mut unread = std::collections::VecDeque::new();
+    for (at, turn) in turns.iter().enumerate() {
+        match turn {
+            Turn::Output { said } => {
+                for (bytes, answer) in said.iter().flat_map(|said| said.chunks()) {
+                    pty_tx.send(bytes).unwrap();
+                    unread.push_back(answer);
+                }
+            }
+            Turn::Key => {
+                let key = format!("key {at}").into_bytes();
+                let going = forward_input(
+                    &mut core,
+                    &pty_rx,
+                    &to_pty,
+                    &update_tx,
+                    &mut sync_flush_rx,
+                    &mut stream,
+                    key.clone(),
+                );
+                if !going {
+                    return Err(format!("turn {at}: the PTY is gone"));
+                }
+                let read = unread.len().min(PTY_DRAIN_BUDGET);
+                let answers: Vec<Answer> = unread.drain(..read).flatten().collect();
+                let came: Vec<Vec<u8>> = written.try_iter().collect();
+                let (last, before) = came.split_last().ok_or(format!("turn {at}: nothing"))?;
+                let answered = before.len() == answers.len()
+                    && answers
+                        .iter()
+                        .zip(before)
+                        .all(|(answer, bytes)| answer.is(bytes));
+                if !answered || *last != key {
+                    return Err(format!("turn {at}: {came:?} for {answers:?} then the key"));
+                }
+                if pty_rx.len() != unread.len() {
+                    return Err(format!(
+                        "turn {at}: {} chunks unread, not {}",
+                        pty_rx.len(),
+                        unread.len()
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}

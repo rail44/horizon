@@ -905,6 +905,17 @@ the test fails. The threaded test caught nothing the new one does not,
 and was deleted. cargo-mutants over the file: 13 missed of 64, none new,
 `forward_input`'s three caught.
 
+That test was itself one case, a query and a key; the fact is about any
+order of the PTY's output and the keys, so it was then written as a
+property in `src/session_loop/properties.rs` (owner decision
+2026-12-04): over generated output (text, the background color or the
+terminal's status asked, a question cut across two reads) and keys, a
+key is written once the questions in what the PTY said before it are
+answered, in order, up to `PTY_DRAIN_BUDGET` chunks, the rest left for
+the loop. It fails with the drain left out and with the budget one
+less or one more; the example was deleted. cargo-mutants over the file:
+13 missed of 64, as before, none new.
+
 cargo-mutants over `session_loop.rs` (61 mutants, 3 unviable): 21 missed
 before, 13 after, none new.
 

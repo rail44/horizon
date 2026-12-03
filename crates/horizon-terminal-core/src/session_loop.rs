@@ -1028,38 +1028,6 @@ mod tests {
         false
     }
 
-    /// A query the PTY sent before a client's keystroke is answered before
-    /// the keystroke is written to the shell: fish 4.x probes the
-    /// background color with `OSC 11;?` around every prompt, and a reply
-    /// written after the Enter that execs the next program is that
-    /// program's input -- gh's survey prompt loop aborts on it with
-    /// "unexpected escape sequence from terminal: ['\x1b' ']']".
-    #[test]
-    fn a_query_the_pty_sent_is_answered_before_a_keystroke_is_written() {
-        let (pty_tx, pty_rx) = crossbeam_channel::unbounded();
-        let (to_pty, written) = crossbeam_channel::unbounded();
-        let (update_tx, _updates) = crossbeam_channel::unbounded();
-        let mut core = TerminalCore::new(TerminalSize::new(20, 10));
-        let mut sync_flush_rx = crossbeam_channel::never();
-        let mut stream = Stream::default();
-
-        pty_tx.send(b"\x1b]11;?\x07".to_vec()).unwrap();
-        let going = forward_input(
-            &mut core,
-            &pty_rx,
-            &to_pty,
-            &update_tx,
-            &mut sync_flush_rx,
-            &mut stream,
-            b"\r".to_vec(),
-        );
-        assert!(going);
-        let written: Vec<Vec<u8>> = written.try_iter().collect();
-        assert_eq!(written.len(), 2, "{written:?}");
-        assert!(written[0].starts_with(b"\x1b]11;rgb:"), "{written:?}");
-        assert_eq!(written[1], b"\r");
-    }
-
     #[test]
     fn run_terminal_core_answers_a_status_query_and_forwards_the_reports() {
         let (pty_tx, pty_rx) = crossbeam_channel::unbounded();
