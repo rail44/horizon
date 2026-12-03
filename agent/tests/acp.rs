@@ -384,6 +384,36 @@ fn a_turn_without_a_model_to_run_on_fails_and_says_why() {
         &mut heard,
     );
     let session = started["sessionId"].as_str().unwrap().to_string();
+    // The mode does not need a model: it is the one option, and is set;
+    // the model is not.
+    let listed: Vec<&Value> = started["configOptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .collect();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0]["configId"], json!("mode"));
+    let set = agent.ask(
+        "session/set_config_option",
+        json!({ "sessionId": session, "configId": "mode", "type": "id", "value": "read-only" }),
+        &mut heard,
+    );
+    assert_eq!(
+        option(&set["configOptions"], "mode")["currentValue"],
+        json!("read-only")
+    );
+    let refused = agent.ask_refused(
+        "session/set_config_option",
+        json!({ "sessionId": session, "configId": "model", "type": "id", "value": "local/m" }),
+    );
+    assert!(
+        refused["message"]
+            .as_str()
+            .unwrap()
+            .contains("no option to set"),
+        "{refused}"
+    );
+    heard.clear();
     agent.ask(
         "session/prompt",
         json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "hello" }] }),
@@ -1896,5 +1926,132 @@ fn a_title_is_made_by_small_model_when_there_is_one() {
     }
     // The turn itself ran on the session's model.
     assert_eq!(bodies.try_iter().count(), 1);
+    assert!(agent.end().success());
+}
+
+#[test]
+fn in_the_read_only_mode_a_write_is_refused_unasked_and_the_mode_is_there_without_a_judge() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let (url, bodies) = serve_script(vec![
+        Reply::Call(
+            "call_write",
+            "fs_write",
+            json!({ "path": "a.txt", "content": "a" }),
+        ),
+        Reply::Call("call_enter", "worktree_enter", json!({})),
+        Reply::Text(&["done"]),
+    ]);
+    configure(dir.path(), &url);
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": work, "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    // With no decision model, the mode is there: read-only or ask, ask
+    // first; there is no auto.
+    let mode = option(&started["configOptions"], "mode");
+    assert_eq!(mode["category"], json!("mode"));
+    assert_eq!(mode["currentValue"], json!("ask"));
+    let modes: Vec<&str> = (mode["options"].as_array().unwrap().iter())
+        .map(|entry| entry["value"].as_str().unwrap())
+        .collect();
+    assert_eq!(modes, ["read-only", "ask"]);
+    let refused = agent.ask_refused(
+        "session/set_config_option",
+        json!({ "sessionId": session, "configId": "mode", "type": "id", "value": "auto" }),
+    );
+    assert_eq!(refused["code"], json!(-32602), "{refused}");
+    agent.ask(
+        "session/set_config_option",
+        json!({ "sessionId": session, "configId": "mode", "type": "id", "value": "read-only" }),
+        &mut heard,
+    );
+
+    prompt(&mut agent, &session, "write a file", &mut heard);
+    assert!(
+        !(heard.iter()).any(|message| message["method"] == json!("session/request_permission")),
+        "a refused call is not asked about"
+    );
+    assert!(!work.join("a.txt").exists());
+    let sent: Vec<Value> = bodies.try_iter().collect();
+    // The tools are offered as in any mode; the model is told each call
+    // was not run, and why.
+    assert!(offered(&sent[0]).contains(&"fs_write".to_string()));
+    let after_write = sent[1].to_string();
+    assert!(
+        after_write.contains("read-only mode") && after_write.contains("`fs_write` changes files"),
+        "{after_write}"
+    );
+    let after_enter = sent[2].to_string();
+    assert!(
+        after_enter.contains("`worktree_enter` changes the repository"),
+        "{after_enter}"
+    );
+    assert!(agent.end().success());
+}
+
+#[test]
+fn with_clearing_and_compaction_off_the_conversation_is_sent_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    for name in ["a", "b", "c", "d", "e"] {
+        let line = format!("FILE-{}-{}\n", name.to_uppercase(), "x".repeat(91));
+        std::fs::write(work.join(format!("{name}.txt")), line.repeat(400)).unwrap();
+    }
+    // Past both thresholds of a 200k window, as in the test with them on.
+    let (url, bodies) = serve_endpoint(
+        vec![
+            using(1_000, read_of("call_a", "a.txt")),
+            using(1_000, read_of("call_b", "b.txt")),
+            using(1_000, read_of("call_c", "c.txt")),
+            using(1_000, read_of("call_d", "d.txt")),
+            using(150_000, read_of("call_e", "e.txt")),
+            using(190_000, Reply::Text(&["read them"])),
+            Reply::Text(&["after"]),
+        ],
+        json!({ "data": [{ "id": "m", "context_length": 200_000 }] }),
+    );
+    configure(dir.path(), &url);
+    let config = dir.path().join("config.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str("\n[context]\nclearing = false\ncompaction = false\n");
+    std::fs::write(&config, text).unwrap();
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": work, "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+
+    prompt(&mut agent, &session, "read the files", &mut heard);
+    prompt(&mut agent, &session, "go on", &mut heard);
+    let sent: Vec<Value> = bodies.try_iter().collect();
+    // No summary was asked for, and the last request has every read whole.
+    assert_eq!(sent.len(), 7, "{sent:?}");
+    let last = sent[6].to_string();
+    assert!(!last.contains("An old tool result was cleared"), "{last}");
+    assert!(!last.contains("Please summarize"), "{last}");
+    for marker in ["FILE-A", "FILE-B", "FILE-C", "FILE-D", "FILE-E"] {
+        assert!(last.contains(marker), "{marker}");
+    }
+    assert!(!(heard.iter()).any(|message| kind(message) == "compaction_update"));
     assert!(agent.end().success());
 }

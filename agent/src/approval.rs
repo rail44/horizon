@@ -2,7 +2,8 @@
 //! ツール・bash・封じ込めの承認"): from what a call reaches alone, whether it
 //! runs or a person is asked. Nothing here knows how a tool runs. In the
 //! `auto` mode a call the tiers would ask about is put to the judge first
-//! ("judge と承認の方針").
+//! ("judge と承認の方針"); in the `read-only` mode a call that changes files
+//! or the repository, or runs outside the sandbox, is refused.
 
 use async_trait::async_trait;
 use oi_kit_agent::tool_approval::{ApprovalDecision, ToolApproval};
@@ -91,13 +92,19 @@ impl<S: HasPlace + Send + Sync + 'static> ToolApproval<S> for Tiers {
         for request in requests {
             let decision = match &request.tool_call {
                 Ok(call) => match reach(session, &call.name, &call.arguments).await {
-                    Some(reach) => match (verdict(&call.name, &reach), &self.judge) {
-                        (asked @ ApprovalDecision::Ask { .. }, Some(judge)) => {
-                            self.judged(judge, conversation, request, &reach, asked)
-                                .await
+                    Some(reach) => {
+                        let refused = (session.place().read_only())
+                            .then(|| refused_read_only(&call.name, &reach))
+                            .flatten();
+                        match (refused, verdict(&call.name, &reach), &self.judge) {
+                            (Some(reason), _, _) => ApprovalDecision::Deny { reason },
+                            (None, asked @ ApprovalDecision::Ask { .. }, Some(judge)) => {
+                                self.judged(judge, conversation, request, &reach, asked)
+                                    .await
+                            }
+                            (None, decided, _) => decided,
                         }
-                        (decided, _) => decided,
-                    },
+                    }
                     // No tool's, or not readable: what answers it is an
                     // error, which runs nothing.
                     None => ApprovalDecision::Allow,
@@ -158,6 +165,22 @@ async fn reach<S: HasPlace>(
         handed: Some(handed),
         ..Reach::default()
     })
+}
+
+/// Why a call of `tool` that reaches `reach` is refused in the read-only
+/// mode; `None` for one that changes nothing beyond the session's temporary
+/// directory. A tool the client handed it is left to the tiers.
+pub(crate) fn refused_read_only(tool: &str, reach: &Reach) -> Option<String> {
+    let what = match tool {
+        "fs_write" | "fs_edit" => "changes files",
+        "worktree_enter" => "changes the repository",
+        "bash" if reach.runs_on_host => "runs outside the sandbox",
+        _ => return None,
+    };
+    Some(format!(
+        "The session is in the read-only mode, and `{tool}` {what}: it was not run. A person \
+         can change the mode to let it run."
+    ))
 }
 
 /// Whether a call of `tool` that reaches `reach` runs or is put to a
@@ -226,6 +249,36 @@ mod tests {
             ApprovalDecision::Ask { prompt } => prompt,
             ApprovalDecision::Allow => None,
             ApprovalDecision::Deny { reason } => panic!("denied: {reason}"),
+        }
+    }
+
+    #[test]
+    fn the_read_only_mode_refuses_what_changes_files_the_repository_or_runs_outside() {
+        let outside = Reach {
+            runs_on_host: true,
+            ..Reach::default()
+        };
+        for (tool, reach) in [
+            ("fs_write", Reach::default()),
+            ("fs_edit", Reach::default()),
+            ("worktree_enter", Reach::default()),
+            ("bash", outside),
+        ] {
+            let why = refused_read_only(tool, &reach).unwrap_or_else(|| panic!("{tool}"));
+            assert!(why.contains("read-only mode"), "{why}");
+        }
+        for tool in [
+            "fs_read",
+            "fs_grep",
+            "bash",
+            "web_fetch",
+            "load_skill",
+            "board_add",
+        ] {
+            assert!(
+                refused_read_only(tool, &Reach::default()).is_none(),
+                "{tool}"
+            );
         }
     }
 

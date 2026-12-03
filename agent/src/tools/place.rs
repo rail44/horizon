@@ -89,6 +89,8 @@ pub(crate) struct Place {
     primary: bool,
     /// Whether the session writes nowhere (an `explore` task).
     writes_nowhere: bool,
+    /// Whether the session is in the read-only mode, as its turn started.
+    read_only: AtomicBool,
     /// The hosts a person let the session reach, beyond its grants: shared
     /// by every place of one session.
     hosts: Arc<Mutex<BTreeSet<String>>>,
@@ -111,6 +113,7 @@ impl Place {
             primary: super::worktree::checkout(&root) == super::worktree::Checkout::Primary,
             primary_allowed: AtomicBool::new(false),
             writes_nowhere: false,
+            read_only: AtomicBool::new(false),
             hosts: Arc::default(),
             search: None,
             prompting: Arc::default(),
@@ -147,6 +150,23 @@ impl Place {
 
     pub(crate) fn writes_nowhere(&self) -> bool {
         self.writes_nowhere
+    }
+
+    /// Puts the session in the read-only mode, or takes it out.
+    pub(crate) fn set_read_only(&self, read_only: bool) {
+        self.read_only.store(read_only, Ordering::SeqCst);
+    }
+
+    /// Whether the session is in the read-only mode: its calls that change
+    /// files or run outside the sandbox are refused.
+    pub(crate) fn read_only(&self) -> bool {
+        self.read_only.load(Ordering::SeqCst)
+    }
+
+    /// Whether its sandbox writes only its temporary directory: it writes
+    /// nowhere, or is in the read-only mode.
+    pub(crate) fn writes_only_temp(&self) -> bool {
+        self.writes_nowhere || self.read_only()
     }
 
     /// The place, sharing `hosts` with the session's other places.

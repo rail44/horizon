@@ -339,6 +339,19 @@ cyan = "#56b6c2"
 # command = ["/usr/local/bin/some-acp-agent", "--acp"]
 
 # ---------------------------------------------------------------------------
+# [context] — what horizon-agent does as a session's conversation nears its
+# model's window (docs/agent-oikit-runtime-design.md, "文脈の管理").
+#
+#   clearing   — old tool results are sent as a line saying what they were.
+#   compaction — the conversation's earlier part is summarized. Off, a
+#                request too long for the window ends the turn.
+#
+# Both default to on. Read when the agent starts.
+# [context]
+# clearing = true
+# compaction = true
+
+# ---------------------------------------------------------------------------
 # [grants] — per-project filesystem trees and network destinations agent
 # sessions start with.
 #

@@ -411,3 +411,33 @@ fn a_worktrees_sandbox_writes_the_repositorys_common_git_directory_but_not_its_h
         "{contained:?}"
     );
 }
+
+#[test]
+fn in_the_read_only_mode_the_sandbox_writes_only_the_temporary_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let tree = tempfile::tempdir().unwrap();
+    let place = Place::new(
+        &root,
+        place::Grants {
+            trees: vec![tree.path().to_path_buf()],
+            domains: Vec::new(),
+        },
+        Arc::new(place::NoSandbox),
+        root.join(".tmp"),
+    );
+    let contained = bash::containment(&place, &bash_input("true"));
+    assert!(contained.writable.contains(&root), "{contained:?}");
+    assert_eq!(contained.writable.len(), 2, "{contained:?}");
+
+    place.set_read_only(true);
+    let contained = bash::containment(&place, &bash_input("true"));
+    assert!(contained.writable.is_empty(), "{contained:?}");
+    assert_eq!(contained.temp_dir, Some(root.join(".tmp")));
+    place.set_read_only(false);
+    assert!(
+        !bash::containment(&place, &bash_input("true"))
+            .writable
+            .is_empty()
+    );
+}

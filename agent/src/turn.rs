@@ -419,6 +419,10 @@ pub(crate) struct Run {
     /// The `task` tool and what runs its children, for a session a person
     /// started.
     pub(crate) tasks: Option<Tasking>,
+    /// Whether the session is in the read-only mode.
+    pub(crate) read_only: bool,
+    /// Whether clearing and compaction run.
+    pub(crate) context: horizon_config::RawContextConfig,
     /// What tells the person of a skill file that did not read.
     pub(crate) tell: Tell,
 }
@@ -449,6 +453,7 @@ pub(crate) async fn run(
     // would ask about runs unasked; the unclaimed calls answered before the
     // model is asked again; the continuation check before the model is
     // asked, on a reply that ended the turn.
+    store.place().set_read_only(run.read_only);
     let window = model.window.tokens().await;
     let has_skills = read_files(store, window, &run.tell)?;
     let mut steps: Vec<Step<'_, Loaded, Effect>> = Vec::new();
@@ -457,10 +462,14 @@ pub(crate) async fn run(
             model.provider.clone(),
             model.config.clone(),
         ));
-        steps.push(Step::Operation(Arc::new(Clearing::new(window))));
-        steps.push(Step::Operation(Arc::new(Compaction::new(
-            summarizer, window,
-        ))));
+        if run.context.clearing {
+            steps.push(Step::Operation(Arc::new(Clearing::new(window))));
+        }
+        if run.context.compaction {
+            steps.push(Step::Operation(Arc::new(Compaction::new(
+                summarizer, window,
+            ))));
+        }
     }
     let tiers = Tiers::new(run.judge.clone(), store.record.clone());
     steps.extend([

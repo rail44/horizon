@@ -44,6 +44,7 @@ pub async fn serve(
     models: Result<Models, String>,
     decisions: Option<Decisions>,
     places: Places,
+    context: horizon_config::RawContextConfig,
 ) -> anyhow::Result<()> {
     let (out, mut outgoing) = Out::new();
     let writer = tokio::spawn(async move {
@@ -60,6 +61,7 @@ pub async fn serve(
         models: models.map(Arc::new),
         decisions: decisions.map(Arc::new),
         places,
+        context,
         servers: Arc::default(),
         out,
         sessions: Mutex::default(),
@@ -89,6 +91,8 @@ struct Agent {
     /// The decision model the judge and the continuation check ask.
     decisions: Option<Arc<Decisions>>,
     places: Places,
+    /// Whether clearing and compaction run.
+    context: horizon_config::RawContextConfig,
     /// The MCP servers the client hands its sessions.
     servers: Arc<Servers>,
     out: Out,
@@ -342,16 +346,20 @@ impl Agent {
         v2::CloseSessionResponse::new()
     }
 
-    /// Session `id`'s config options; none when there is no model to run
-    /// on, or no such session here.
+    /// Session `id`'s config options: its mechanisms' alone when there is
+    /// no model to run on; none when there is no such session here.
     fn config_options(&self, id: &str) -> Vec<v2::SessionConfigOption> {
-        let (Ok(models), Some(session)) = (&self.models, self.held(id)) else {
+        let Some(session) = self.held(id) else {
             return Vec::new();
         };
         let Ok(loaded) = session.store.load() else {
             return Vec::new();
         };
         let judging = self.decisions.is_some();
+        let Ok(models) = &self.models else {
+            let mechanisms = options::mechanisms(&loaded.folded, judging);
+            return options::mechanism_options(mechanisms, judging);
+        };
         let selection = options::selection(models, &loaded.folded, judging);
         let groups = models.groups_read().unwrap_or_default();
         options::options(models, &selection, groups, judging)
@@ -385,18 +393,17 @@ impl Agent {
         let id = request.session_id.0.to_string();
         let session = (self.held(&id))
             .ok_or_else(|| RpcError::invalid_params(format!("no session {id} here")))?;
-        let models = (self.models.as_ref())
-            .map_err(|why| RpcError::invalid_params(format!("no option to set: {why}")))?;
-        let loaded = session.store.load().map_err(internal)?;
         let judging = self.decisions.is_some();
-        let selection = options::selection(models, &loaded.folded, judging);
-        let entry = options::change(
-            models,
-            &selection,
-            judging,
-            &request.config_id.0,
-            &request.value,
-        )?;
+        let entry = match options::change_mechanism(judging, &request.config_id.0, &request.value) {
+            Some(entry) => entry?,
+            None => {
+                let models = (self.models.as_ref())
+                    .map_err(|why| RpcError::invalid_params(format!("no option to set: {why}")))?;
+                let loaded = session.store.load().map_err(internal)?;
+                let selection = options::selection(models, &loaded.folded, judging);
+                options::change(models, &selection, &request.config_id.0, &request.value)?
+            }
+        };
         (session.store.record.append([entry])).map_err(internal)?;
         let options = self.config_options(&id);
         self.update(&id, updates::options(options.clone()));

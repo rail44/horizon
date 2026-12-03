@@ -34,6 +34,8 @@ pub struct Start {
     /// The decision model, when one is configured; why it is not reached.
     pub decisions: Option<Result<DecisionModel, String>>,
     pub places: Places,
+    /// Whether clearing and compaction run.
+    pub context: horizon_config::RawContextConfig,
 }
 
 /// The decision model the judge and the continuation check ask.
@@ -64,6 +66,7 @@ impl Start {
                 var("HOME").map(PathBuf::from),
                 horizon_config::trusted_projects(config),
             )),
+            context: config.context,
         }
     }
 }
@@ -95,6 +98,7 @@ pub async fn serve_stdio(start: Start) -> anyhow::Result<()> {
             None => None,
         },
         start.places,
+        start.context,
     )
     .await
 }

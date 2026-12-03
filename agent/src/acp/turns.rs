@@ -126,7 +126,7 @@ impl Agent {
             let run = turn::Run {
                 model,
                 judge: (self.decisions.clone())
-                    .filter(|_| selection.auto)
+                    .filter(|_| selection.mode == options::Mode::Auto)
                     .map(|decisions| Arc::new(Judge::new(decisions))),
                 continuation: self.decisions.clone().filter(|_| selection.continuation),
                 // A child starts no child of its own.
@@ -134,6 +134,8 @@ impl Agent {
                     tool: Arc::new(Tasks::new(self.clone())),
                     children: Arc::new(Children::new(self.clone())),
                 }),
+                read_only: selection.mode == options::Mode::ReadOnly,
+                context: self.context,
                 tell: {
                     let (agent, id) = (self.clone(), id.to_string());
                     Arc::new(move |unread| agent.update(&id, updates::skill_unread(unread)))
