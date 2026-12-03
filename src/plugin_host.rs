@@ -1937,7 +1937,10 @@ impl Linked {
         let mut handed = Vec::new();
         let mut args = Vec::new();
         for param in params {
-            args.push(Carried::of(param.clone(), &mut |any| {
+            args.push(Carried::of(param.clone(), &mut |named| {
+                let crate::provided::Named::Resource(any) = named else {
+                    return Err(wasmtime::Error::msg("a stream is not given to a provider"));
+                };
                 let held = ResourceDynamic::try_from_resource_any(any, &mut store)?;
                 let resource = (self.resources.iter())
                     .find(|resource| {
@@ -1985,7 +1988,11 @@ impl Linked {
             .map_err(wasmtime::Error::msg)?;
         let mut taken = Vec::new();
         for (slot, carried) in results.iter_mut().zip(given) {
-            *slot = carried.into_val(&mut |id, resource, _| {
+            *slot = carried.into_val(&mut |made| {
+                let (id, resource) = match made {
+                    crate::provided::Making::Held { id, resource, .. } => (id, resource),
+                    crate::provided::Making::Lines(lines) => return lines.given(&mut store),
+                };
                 taken.push(id);
                 let ty = crate::provided::resource_type(interface, &resource);
                 let held = ResourceDynamic::new_own(id, ty);

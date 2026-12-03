@@ -24,11 +24,18 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::pin::Pin;
 use std::rc::Rc;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use wasmtime::StoreContextMut;
 use wasmtime::component::types::ComponentItem;
-use wasmtime::component::{Accessor, Component, ResourceAny, ResourceType, Val};
+use wasmtime::component::{
+    Accessor, Component, Destination, ResourceAny, ResourceType, Source, StreamAny, StreamConsumer,
+    StreamProducer, StreamReader, StreamResult, Val,
+};
 
 use crate::plugin_host::{Calling, Plugin, State};
 use crate::wake::Wake;
@@ -71,13 +78,146 @@ pub enum Carried {
         resource: String,
         owned: bool,
     },
+    /// A stream of strings of the provider's, which the host reads.
+    Lines(Lines),
+}
+
+/// What of a store a value names, which is not carried as it is.
+pub enum Named {
+    Resource(ResourceAny),
+    Stream(StreamAny),
+}
+
+/// What is made in a store of a value carried there, which is not a value
+/// of its own.
+pub enum Making {
+    /// A resource of the provider's: the number it is held under, which of
+    /// the interface's resources it is, and whether it is handed over.
+    Held {
+        id: u32,
+        resource: String,
+        owned: bool,
+    },
+    Lines(Lines),
+}
+
+/// A stream of strings of one store, as the host reads it for another:
+/// the strings read, in order, and none past its end. A stream carries
+/// only strings, as wasmtime has the host read a stream into a type of
+/// its own and not into a [`Val`].
+#[derive(Clone)]
+pub struct Lines(Arc<Mutex<Option<UnboundedReceiver<String>>>>);
+
+impl std::fmt::Debug for Lines {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Lines")
+    }
+}
+
+impl PartialEq for Lines {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Lines {
+    /// The stream `any` of the store `access` is of, read from now on.
+    fn read(
+        any: StreamAny,
+        access: impl wasmtime::AsContextMut<Data = State>,
+    ) -> wasmtime::Result<Self> {
+        let reader = (any.try_into_stream_reader::<String>()).map_err(|_| {
+            wasmtime::Error::msg(
+                "a stream of anything but strings is not carried between extensions",
+            )
+        })?;
+        let (read, lines) = tokio::sync::mpsc::unbounded_channel();
+        reader.pipe(access, ReadLines(read))?;
+        Ok(Self(Arc::new(Mutex::new(Some(lines)))))
+    }
+
+    /// A stream of the store `access` is of that gives the strings read.
+    pub fn given<D: 'static>(
+        self,
+        mut access: impl wasmtime::AsContextMut<Data = D>,
+    ) -> wasmtime::Result<Val> {
+        let lines = (self.0.lock().unwrap().take())
+            .ok_or_else(|| wasmtime::Error::msg("a stream is given once"))?;
+        let reader = StreamReader::new(&mut access, GiveLines { lines, next: None })?;
+        Ok(Val::Stream(StreamAny::try_from_stream_reader(
+            &mut access,
+            reader,
+        )?))
+    }
+}
+
+/// Reads a stream of strings of a provider's into a channel.
+struct ReadLines(UnboundedSender<String>);
+
+impl<D> StreamConsumer<D> for ReadLines {
+    type Item = String;
+
+    fn poll_consume(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        store: StoreContextMut<D>,
+        mut source: Source<'_, String>,
+        _: bool,
+    ) -> Poll<wasmtime::Result<StreamResult>> {
+        let mut taken = None;
+        source.read(store, &mut taken)?;
+        if let Some(line) = taken
+            && self.0.send(line).is_err()
+        {
+            // (Whoever it was given to has let go of it.)
+            return Poll::Ready(Ok(StreamResult::Dropped));
+        }
+        Poll::Ready(Ok(StreamResult::Completed))
+    }
+}
+
+/// Gives what was read of a provider's stream, as a stream of the store
+/// it is given in.
+struct GiveLines {
+    lines: UnboundedReceiver<String>,
+    /// One read off the channel, not yet given.
+    next: Option<String>,
+}
+
+impl<D> StreamProducer<D> for GiveLines {
+    type Item = String;
+    type Buffer = Option<String>;
+
+    fn poll_produce<'a>(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        store: StoreContextMut<'a, D>,
+        mut destination: Destination<'a, String, Option<String>>,
+        finish: bool,
+    ) -> Poll<wasmtime::Result<StreamResult>> {
+        let this = self.get_mut();
+        if this.next.is_none() {
+            match this.lines.poll_recv(cx) {
+                Poll::Ready(Some(line)) => this.next = Some(line),
+                Poll::Ready(None) => return Poll::Ready(Ok(StreamResult::Dropped)),
+                Poll::Pending if finish => return Poll::Ready(Ok(StreamResult::Cancelled)),
+                Poll::Pending => return Poll::Pending,
+            }
+        }
+        // (A read of no items asks only whether one is there.)
+        if destination.remaining(store)? == Some(0) {
+            return Poll::Ready(Ok(StreamResult::Completed));
+        }
+        destination.set_buffer(this.next.take());
+        Poll::Ready(Ok(StreamResult::Completed))
+    }
 }
 
 impl Carried {
-    /// `value` carried, each resource in it as `resource` says.
+    /// `value` carried, each resource or stream in it as `resource` says.
     pub fn of(
         value: Val,
-        resource: &mut impl FnMut(ResourceAny) -> wasmtime::Result<Carried>,
+        resource: &mut impl FnMut(Named) -> wasmtime::Result<Carried>,
     ) -> wasmtime::Result<Self> {
         let each = |values: Vec<Val>, resource: &mut _| {
             (values.into_iter())
@@ -122,19 +262,21 @@ impl Carried {
             Val::Result(Ok(value)) => Self::Result(Ok(boxed(value, resource)?)),
             Val::Result(Err(value)) => Self::Result(Err(boxed(value, resource)?)),
             Val::Flags(flags) => Self::Flags(flags),
-            Val::Resource(any) => resource(any)?,
-            Val::Future(_) | Val::Stream(_) | Val::ErrorContext(_) => {
+            Val::Resource(any) => resource(Named::Resource(any))?,
+            Val::Stream(any) => resource(Named::Stream(any))?,
+            Val::Future(_) | Val::ErrorContext(_) => {
                 return Err(wasmtime::Error::msg(
-                    "a future, a stream or an error context is not carried between extensions",
+                    "a future or an error context is not carried between extensions",
                 ));
             }
         })
     }
 
-    /// The value in a store, each resource in it as `resource` makes it.
+    /// The value in a store, each resource or stream in it as `resource`
+    /// makes it.
     pub fn into_val(
         self,
-        resource: &mut impl FnMut(u32, String, bool) -> wasmtime::Result<Val>,
+        resource: &mut impl FnMut(Making) -> wasmtime::Result<Val>,
     ) -> wasmtime::Result<Val> {
         let each = |values: Vec<Carried>, resource: &mut _| {
             (values.into_iter())
@@ -183,7 +325,12 @@ impl Carried {
                 id,
                 resource: name,
                 owned,
-            } => resource(id, name, owned)?,
+            } => resource(Making::Held {
+                id,
+                resource: name,
+                owned,
+            })?,
+            Self::Lines(lines) => resource(Making::Lines(lines))?,
         })
     }
 }
@@ -439,7 +586,10 @@ impl Serving {
         })?;
         let params = (args.into_iter())
             .map(|arg| {
-                arg.into_val(&mut |id, _, owned| {
+                arg.into_val(&mut |made| {
+                    let Making::Held { id, owned, .. } = made else {
+                        return Err(wasmtime::Error::msg("a stream is not given to a provider"));
+                    };
                     let any = match owned {
                         // Handed back: the provider's own again.
                         true => self.held.borrow_mut().remove(&id),
@@ -477,7 +627,15 @@ impl Serving {
         finished?;
         let carried = (results.into_iter())
             .map(|result| {
-                Carried::of(result, &mut |any| {
+                Carried::of(result, &mut |named| {
+                    let any = match named {
+                        Named::Resource(any) => any,
+                        Named::Stream(any) => {
+                            return accessor
+                                .with(|access| Lines::read(any, access))
+                                .map(Carried::Lines);
+                        }
+                    };
                     let resource = (types.iter())
                         .find(|(ty, _)| *ty == any.ty())
                         .map(|(_, name)| name.clone())
@@ -601,7 +759,7 @@ mod tests {
             ),
         ]);
         let carried = Carried::of(value.clone(), &mut |_| unreachable!()).unwrap();
-        let back = (carried.into_val(&mut |_, _, _| unreachable!())).unwrap();
+        let back = (carried.into_val(&mut |_| unreachable!())).unwrap();
         assert_eq!(back, value);
         let held = Carried::Option(Some(Box::new(Carried::Held {
             id: 7,
@@ -609,8 +767,15 @@ mod tests {
             owned: false,
         })));
         let mut named = Vec::new();
-        let _ = held.into_val(&mut |id, resource, owned| {
-            named.push((id, resource, owned));
+        let _ = held.into_val(&mut |made| {
+            if let Making::Held {
+                id,
+                resource,
+                owned,
+            } = made
+            {
+                named.push((id, resource, owned));
+            }
             Ok(Val::Bool(true))
         });
         assert_eq!(named, [(7, "tally".to_string(), false)]);
