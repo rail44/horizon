@@ -1,13 +1,13 @@
 //! Skills (docs/agent-oikit-runtime-design.md, "skill"): `SKILL.md`
 //! directories of the Agent Skills format, listed in the system prompt by
 //! name and description and loaded by the model with oi-kit's `load_skill`
-//! when one fits. A project's are found from where the session works up to
-//! its repository's top level, in `.horizon/skills`, `.agents/skills` and
-//! `.claude/skills` at each level; then the user's, in `~/.agents/skills`
-//! and `~/.claude/skills`. Of skills sharing a name, the first found is
+//! when one fits. A trusted project's are found from where the session
+//! works up to its repository's top level, in `.horizon/skills`,
+//! `.agents/skills` and `.claude/skills` at each level; then the user's, in
+//! `~/.agents/skills` and `~/.claude/skills`. Of skills sharing a name, the first found is
 //! kept: the nearest project's, and of one level `.horizon`'s.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
@@ -15,6 +15,7 @@ use goose_acp_types::custom_requests::SourceEntry;
 use oi_kit_agent::skills::{SkillRoot, SkillSource, discover_skills};
 use serde::Deserialize;
 
+use crate::prompting::Prompting;
 use crate::tools::HasPlace;
 
 /// The name of the system prompt's section listing the skills.
@@ -35,53 +36,27 @@ const SHORTEST_DESCRIPTION: usize = 40;
 /// A skill's file `load_skill` reads, at most, in bytes.
 const MAX_FILE_BYTES: u64 = 256 * 1024;
 
-/// Where the user's skills are.
-#[derive(Clone, Debug, Default)]
-pub struct UserSkills(Vec<PathBuf>);
-
-impl UserSkills {
-    /// The user's skill directories under `home`.
-    pub fn under(home: Option<&Path>) -> Self {
-        Self(
-            (home.into_iter())
-                .flat_map(|home| USER_DIRS.iter().map(|dir| home.join(dir)))
-                .collect(),
-        )
-    }
-
-    /// The skills a session working in `root` has, in the order they are
-    /// found; those a person alone may call left out.
-    pub(crate) fn find(&self, root: &Path) -> Vec<SourceEntry> {
-        let project = (levels(root).into_iter())
-            .flat_map(|level| PROJECT_DIRS.iter().map(move |dir| level.join(dir)))
-            .map(|path| (path, false));
-        let user = (self.0.iter()).map(|path| (path.clone(), true));
-        let roots =
-            (project.chain(user))
-                .filter(|(path, _)| path.is_dir())
-                .map(|(path, global)| SkillRoot {
-                    path,
-                    global,
-                    writable: false,
-                    preserve_path: false,
-                });
-        (discover_skills(roots).into_iter())
-            .filter(|skill| !person_only(Path::new(&skill.path)))
-            .collect()
-    }
-}
-
-/// `root` and the directories above it, up to its repository's top level;
-/// `root` alone outside a repository.
-fn levels(root: &Path) -> Vec<PathBuf> {
-    let top = (root.ancestors()).find(|dir| dir.join(".git").exists());
-    match top {
-        Some(top) => (root.ancestors())
-            .take_while(|dir| dir.starts_with(top))
-            .map(Path::to_path_buf)
-            .collect(),
-        None => vec![root.to_path_buf()],
-    }
+/// The skills a session working in `root` has, in the order they are
+/// found: its project's when `prompting` trusts it, then the user's; those
+/// a person alone may call left out.
+pub(crate) fn find(prompting: &Prompting, root: &Path) -> Vec<SourceEntry> {
+    let project = (prompting.levels(root).into_iter())
+        .flat_map(|level| PROJECT_DIRS.iter().map(move |dir| level.join(dir)))
+        .map(|path| (path, false));
+    let user = (prompting.home().into_iter())
+        .flat_map(|home| USER_DIRS.iter().map(move |dir| home.join(dir)))
+        .map(|path| (path, true));
+    let roots = (project.chain(user))
+        .filter(|(path, _)| path.is_dir())
+        .map(|(path, global)| SkillRoot {
+            path,
+            global,
+            writable: false,
+            preserve_path: false,
+        });
+    (discover_skills(roots).into_iter())
+        .filter(|skill| !person_only(Path::new(&skill.path)))
+        .collect()
 }
 
 #[derive(Deserialize, Default)]
@@ -156,7 +131,7 @@ pub(crate) struct Found;
 impl<S: HasPlace + Send + Sync> SkillSource<S> for Found {
     async fn skills(&self, session: &S) -> Result<Vec<SourceEntry>> {
         let place = session.place();
-        Ok(place.user_skills().find(place.root()))
+        Ok(find(place.prompting(), place.root()))
     }
 
     async fn read_supporting_file(&self, skill: &SourceEntry, relative: &Path) -> Result<String> {

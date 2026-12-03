@@ -55,7 +55,8 @@ fn the_nearest_skill_of_a_name_wins_and_those_for_a_person_alone_are_left_out() 
         "",
     );
 
-    let found = UserSkills::under(Some(&home)).find(&below);
+    let prompting = Prompting::new(Some(home.clone()), vec![repo.clone()]);
+    let found = find(&prompting, &below);
     assert_eq!(
         names(&found),
         [
@@ -66,6 +67,15 @@ fn the_nearest_skill_of_a_name_wins_and_those_for_a_person_alone_are_left_out() 
     );
     let notes = found.iter().find(|skill| skill.name == "notes").unwrap();
     assert!(notes.global);
+    // A project not trusted adds none of its own; the user's still come.
+    let untrusted = find(&Prompting::new(Some(home), Vec::new()), &below);
+    assert_eq!(
+        names(&untrusted),
+        [
+            ("notes".into(), "the user's notes".into()),
+            ("review".into(), "the user's".into()),
+        ]
+    );
 }
 
 #[test]
@@ -79,7 +89,7 @@ fn outside_a_repository_only_the_directory_itself_is_looked_in() {
         "",
     );
     skill(&below.join(".agents/skills"), "here", "reached", "");
-    let found = UserSkills::default().find(&below);
+    let found = find(&Prompting::new(None, vec![below.clone()]), &below);
     assert_eq!(names(&found), [("here".into(), "reached".into())]);
 }
 

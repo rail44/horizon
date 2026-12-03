@@ -90,15 +90,12 @@ pub struct RawConfig {
     /// [`RawAgentConfig`].
     pub agent: RawAgentConfig,
     /// `trusted_projects`: absolute repository toplevels whose repository
-    /// content (`.horizon/skills/` skills, `AGENTS.md`/`CLAUDE.md`
-    /// instructions) an agent session may load into its system prompt. A
-    /// session whose project root is NOT listed here gets embedded skills
-    /// only and no repository instructions — the prompt-injection surface
-    /// `skills`' module doc's trust note used to accept unconditionally is
-    /// now gated behind this user-owned, per-project decision (owner
-    /// decision 2026-08-05). Same semantics as `[[grants.project]]` `root`:
-    /// each entry is the project's main-repository toplevel, a session in
-    /// an isolated worktree resolves back to it, and matching is exact.
+    /// content (its skills, its `AGENTS.md`/`CLAUDE.md` instructions) an
+    /// agent session may load into its system prompt. A session whose
+    /// project root is NOT listed here gets the user's skills and
+    /// `~/.agents/AGENTS.md` only. Same semantics as `[[grants.project]]`
+    /// `root`: each entry is the project's main-repository toplevel, a
+    /// session in a worktree resolves back to it, and matching is exact.
     pub trusted_projects: Vec<String>,
     /// `extensions`: the directories of the extension packages panes can
     /// show, each holding a `plugin.toml` and the component it names. Read
@@ -680,7 +677,7 @@ pub fn project_grants(config: &RawConfig) -> Vec<ProjectGrant> {
 
 /// Every validated `trusted_projects` entry — what decides whether
 /// repository skills and `AGENTS.md`/`CLAUDE.md` instructions may be
-/// loaded into the prompt; the agent on oi-kit does not consult it yet. Each
+/// loaded into the prompt (`agent/src/prompting.rs`). Each
 /// entry is expanded the same way `[[grants.project]]` `root` is (a leading
 /// `~/` against `$HOME`, then required to be absolute); an entry that
 /// doesn't survive that expansion is warned about on stderr and dropped,

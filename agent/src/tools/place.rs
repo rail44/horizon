@@ -11,7 +11,7 @@ use std::time::SystemTime;
 use horizon_sandbox::runtime::SandboxRuntime;
 
 use super::web::Search;
-use crate::skills::UserSkills;
+use crate::prompting::Prompting;
 
 /// What the configuration grants a project's sessions
 /// (`[[grants.project]]`).
@@ -32,7 +32,7 @@ pub struct Places {
     temp_root: PathBuf,
     /// The search service `web_search` asks, when there is one.
     search: Option<Arc<dyn Search>>,
-    user_skills: Arc<UserSkills>,
+    prompting: Arc<Prompting>,
 }
 
 impl Places {
@@ -46,13 +46,13 @@ impl Places {
             sandbox,
             temp_root,
             search: None,
-            user_skills: Arc::default(),
+            prompting: Arc::default(),
         }
     }
 
-    /// The places, with the user's skills in `skills`.
-    pub fn with_user_skills(mut self, skills: UserSkills) -> Self {
-        self.user_skills = Arc::new(skills);
+    /// The places, with where their sessions' prompts read files from.
+    pub fn with_prompting(mut self, prompting: Prompting) -> Self {
+        self.prompting = Arc::new(prompting);
         self
     }
 
@@ -72,7 +72,7 @@ impl Places {
         };
         let mut place = Place::new(root, grants, self.sandbox.clone(), self.temp_root.join(id));
         place.search = self.search.clone();
-        place.user_skills = self.user_skills.clone();
+        place.prompting = self.prompting.clone();
         place
     }
 }
@@ -93,7 +93,7 @@ pub(crate) struct Place {
     /// by every place of one session.
     hosts: Arc<Mutex<BTreeSet<String>>>,
     search: Option<Arc<dyn Search>>,
-    user_skills: Arc<UserSkills>,
+    prompting: Arc<Prompting>,
     /// Whether a person let the session write its primary checkout.
     primary_allowed: AtomicBool,
 }
@@ -113,7 +113,7 @@ impl Place {
             writes_nowhere: false,
             hosts: Arc::default(),
             search: None,
-            user_skills: Arc::default(),
+            prompting: Arc::default(),
             root,
             grants: Grants {
                 trees: (grants.trees.into_iter())
@@ -188,9 +188,9 @@ impl Place {
         self.search.as_ref()
     }
 
-    /// Where the user's skills are.
-    pub(crate) fn user_skills(&self) -> &UserSkills {
-        &self.user_skills
+    /// Where the session's prompt reads files from.
+    pub(crate) fn prompting(&self) -> &Prompting {
+        &self.prompting
     }
 
     pub(crate) fn primary_read_only(&self) -> bool {

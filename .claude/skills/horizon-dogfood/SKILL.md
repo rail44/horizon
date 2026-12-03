@@ -9,10 +9,10 @@ description: Drive and observe Horizon's built-in agent sessions from a Claude C
 > (`docs/agent-oikit-runtime-design.md`). The agent now has the file
 > tools, `bash` in the sandbox, the containment tiers' approvals, the
 > board and wiki MCP tools, `worktree_enter`, the approval judge, the
-> turn-continuation check, `task` children, the web tools and skills; what
-> is not carried over yet comes one part at a time. What follows of the
-> CLI control plane still holds; what it says of the parts not carried
-> over does not.
+> turn-continuation check, `task` children, the web tools, skills and
+> repository instructions; what is not carried over yet comes one part at
+> a time. What follows of the CLI control plane still holds; what it says
+> of the parts not carried over does not.
 
 You are (probably) running inside a Horizon terminal pane. Confirm:
 `HORIZON_SOCKET` and `HORIZON_SESSION_ID` are set in your environment —

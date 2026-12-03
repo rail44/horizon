@@ -225,10 +225,19 @@ fn serve_endpoint(replies: Vec<Reply>, listing: Value) -> (String, mpsc::Receive
 }
 
 fn configure(dir: &Path, base_url: &str) {
+    configure_trusting(dir, base_url, None);
+}
+
+/// `configure`, with `trusted` the one project trusted to add to the
+/// prompt.
+fn configure_trusting(dir: &Path, base_url: &str, trusted: Option<&Path>) {
+    let trusted = trusted.map_or_else(String::new, |trusted| {
+        format!("trusted_projects = [\"{}\"]\n", trusted.display())
+    });
     std::fs::write(
         dir.join("config.toml"),
         format!(
-            "default_model = {{ provider = \"local\", model = \"m\" }}\n\n\
+            "{trusted}default_model = {{ provider = \"local\", model = \"m\" }}\n\n\
              [[providers]]\nname = \"local\"\nvendor = \"openai\"\n\
              api_key_env = \"HORIZON_TEST_AGENT_KEY\"\nbase_url = \"{base_url}\"\n"
         ),
@@ -1715,7 +1724,7 @@ fn a_host_web_fetch_is_let_reach_stays_open_for_the_session() {
 }
 
 #[test]
-fn a_projects_skill_is_listed_and_loaded_with_its_files_unasked() {
+fn a_trusted_projects_instructions_and_skills_are_in_its_prompt_and_skills_load_unasked() {
     let dir = tempfile::tempdir().unwrap();
     let work = dir.path().join("work");
     let skill = work.join(".agents/skills/greet");
@@ -1727,6 +1736,7 @@ fn a_projects_skill_is_listed_and_loaded_with_its_files_unasked() {
     )
     .unwrap();
     std::fs::write(skill.join("references/names.md"), "Use the given name.\n").unwrap();
+    std::fs::write(work.join("AGENTS.md"), "Answer in one word.\n").unwrap();
     let (url, bodies) = serve_script(vec![
         Reply::Call("call_skill", "load_skill", json!({ "name": "greet" })),
         Reply::Call(
@@ -1736,7 +1746,7 @@ fn a_projects_skill_is_listed_and_loaded_with_its_files_unasked() {
         ),
         Reply::Text(&["hello"]),
     ]);
-    configure(dir.path(), &url);
+    configure_trusting(dir.path(), &url, Some(&work));
     let mut agent = Agent::start(dir.path(), Some("key"));
     let mut heard = Vec::new();
     agent.ask(
@@ -1768,6 +1778,10 @@ fn a_projects_skill_is_listed_and_loaded_with_its_files_unasked() {
     let sent: Vec<Value> = bodies.try_iter().collect();
     assert_eq!(sent.len(), 3, "{sent:?}");
     let system = sent[0]["messages"][0]["content"].to_string();
+    assert!(
+        system.contains("## AGENTS.md\\n\\nAnswer in one word."),
+        "{system}"
+    );
     assert!(system.contains("# Skills"), "{system}");
     assert!(
         system.contains("greet: Greets the reader by name."),

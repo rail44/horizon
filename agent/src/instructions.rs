@@ -1,0 +1,107 @@
+//! The instructions files give (docs/agent-oikit-runtime-design.md,
+//! "リポジトリの指示文"): the user's `~/.agents/AGENTS.md`, then a trusted
+//! project's `AGENTS.md` (or `CLAUDE.md` where a directory has none) at each
+//! level from its repository's top level down to where the session works,
+//! put together in that order into the system prompt's `agents_md`
+//! section.
+
+use std::path::{Path, PathBuf};
+
+use crate::context::CHARS_PER_TOKEN;
+use crate::prompting::Prompting;
+
+/// The name of the system prompt's section holding the instructions.
+pub(crate) const SECTION: &str = "agents_md";
+
+/// The files read at a project's level, the first one there is.
+const NAMES: &[&str] = &["AGENTS.md", "CLAUDE.md"];
+/// The user's file, under their home.
+const USER_FILE: &str = ".agents/AGENTS.md";
+
+/// The section's size when the window is not known, in characters.
+const UNKNOWN_WINDOW_BUDGET: usize = 32 * 1024;
+/// The share of the window the section may take, in hundredths.
+const WINDOW_PERCENT: usize = 5;
+
+/// A file of instructions: what it is called in the section, where it is,
+/// and what it says.
+struct File {
+    label: String,
+    path: PathBuf,
+    text: String,
+}
+
+/// The files a session working in `root` reads, in the order they are put
+/// together.
+fn files(prompting: &Prompting, root: &Path) -> Vec<File> {
+    let user = (prompting.home().into_iter()).filter_map(|home| {
+        let path = home.join(USER_FILE);
+        let text = std::fs::read_to_string(&path).ok()?;
+        Some(File {
+            label: format!("~/{USER_FILE}"),
+            path,
+            text,
+        })
+    });
+    let levels = prompting.levels(root);
+    // Named from the repository's top level, the section reads the same in
+    // every checkout of it.
+    let top = levels.last().cloned().unwrap_or_else(|| root.to_path_buf());
+    let project = (levels.into_iter().rev()).filter_map(|level| {
+        (NAMES.iter()).find_map(|name| {
+            let path = level.join(name);
+            let text = std::fs::read_to_string(&path).ok()?;
+            let label = (path.strip_prefix(&top).unwrap_or(&path))
+                .display()
+                .to_string();
+            Some(File { label, path, text })
+        })
+    });
+    (user.chain(project))
+        .filter(|file| !file.text.trim().is_empty())
+        .collect()
+}
+
+/// The `agents_md` section for a session working in `root`, within the
+/// budget a window of `window` tokens gives; `None` when no file gives any.
+pub(crate) fn section(prompting: &Prompting, root: &Path, window: Option<usize>) -> Option<String> {
+    let files = files(prompting, root);
+    if files.is_empty() {
+        return None;
+    }
+    let budget = (window.map(|tokens| tokens * CHARS_PER_TOKEN * WINDOW_PERCENT / 100))
+        .unwrap_or(UNKNOWN_WINDOW_BUDGET);
+    let mut text = String::from(
+        "# Instructions\n\nWhat the user and this project's files ask of your work here. A \
+         file nearer the working directory refines those above it.",
+    );
+    let mut left = budget;
+    let mut unread = Vec::new();
+    for file in &files {
+        let part = format!("\n\n## {}\n\n{}", file.label, file.text.trim_end());
+        let size = part.chars().count();
+        if !unread.is_empty() {
+            unread.push(file.path.display().to_string());
+            continue;
+        }
+        if size <= left {
+            text.push_str(&part);
+            left -= size;
+            continue;
+        }
+        text.extend(part.chars().take(left));
+        left = 0;
+        unread.push(file.path.display().to_string());
+    }
+    if !unread.is_empty() {
+        text.push_str(&format!(
+            "\n\n[The instructions are cut here, at {budget} characters. Read the rest with \
+             fs_read: {}.]",
+            unread.join(", ")
+        ));
+    }
+    Some(text)
+}
+
+#[cfg(test)]
+mod tests;

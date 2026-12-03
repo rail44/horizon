@@ -396,18 +396,19 @@ cyan = "#56b6c2"
 # trusted_projects — repository trust gate (owner decision 2026-08-05).
 #
 # A top-level array of absolute repository toplevels. An agent session whose
-# project root is NOT listed here gets embedded skills only (no .horizon/skills/
-# repository skills) and no AGENTS.md/CLAUDE.md repository instructions in its
-# system prompt. A session whose project root IS listed here gets both, as
-# before. Behavioral defense (sandbox, approval) is unaffected either way — an
-# untrusted session still runs, just without repository-authored prompt
-# content.
+# project root is NOT listed here gets only the user's skills (~/.agents/skills,
+# ~/.claude/skills) and ~/.agents/AGENTS.md in its system prompt: none of the
+# repository's skills (.horizon/skills, .agents/skills, .claude/skills) and
+# none of its AGENTS.md/CLAUDE.md instructions. A session whose project root IS
+# listed here gets both. Behavioral defense (sandbox, approval) is unaffected
+# either way — an untrusted session still runs, just without
+# repository-authored prompt content.
 #
 # Each entry is a project's main-repository toplevel (the directory `git
 # rev-parse --show-toplevel` reports) — the same semantics as [[grants.project]]
-# `root`. A session in an isolated worktree under .horizon/worktrees/ resolves
-# back to this root, so isolated sessions inherit the project's trust. Matched
-# exactly: naming a parent directory does NOT cover the projects beneath it.
+# `root`. A session in a worktree of the project resolves back to this root,
+# so worktree sessions inherit the project's trust. Matched exactly: naming a
+# parent directory does NOT cover the projects beneath it.
 # A leading "~/" is expanded against $HOME.
 #
 # This lives here, in YOUR config file, for the same reason [grants] does: a

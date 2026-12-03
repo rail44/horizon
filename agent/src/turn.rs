@@ -37,10 +37,10 @@ use crate::decision::Decisions;
 use crate::judge::Judge;
 use crate::provider::Model;
 use crate::record::{Entry, Folded, MessageEdit, Record, Section, Task, fold};
-use crate::skills;
 use crate::tools::place::{Place, Places};
 use crate::tools::worktree::{self, Entered};
 use crate::tools::{BuiltIn, HasPlace};
+use crate::{instructions, skills};
 use oi_kit_agent::skills::SkillOperation;
 use oi_kit_agent::subagent::{SubagentOperation, SubagentRunner};
 use oi_kit_agent::tool::ToolProvider;
@@ -434,7 +434,7 @@ pub(crate) async fn run(
     // model is asked again; the continuation check before the model is
     // asked, on a reply that ended the turn.
     let window = model.window.tokens().await;
-    let has_skills = list_skills(store, window)?;
+    let has_skills = read_files(store, window)?;
     let mut steps: Vec<Step<'_, Loaded, Effect>> = Vec::new();
     if let Some(window) = window {
         let summarizer = Arc::new(ProviderModel::new(
@@ -486,24 +486,34 @@ pub(crate) async fn run(
         .await
 }
 
-/// Records the section listing the skills the session has now, when it
-/// is not what the record holds: the skills are found again at each turn.
-/// Whether it has any.
-fn list_skills(store: &Store, window: Option<usize>) -> Result<bool> {
+/// Records the sections the session's files give now, its instructions
+/// and the skills it has, where they are not what the record holds: the
+/// files are read again at each turn. Whether it has skills.
+fn read_files(store: &Store, window: Option<usize>) -> Result<bool> {
     let loaded = store.load()?;
     let place = loaded.place();
-    let listed = skills::section(&place.user_skills().find(place.root()), window);
-    let held = (loaded.folded.sections.iter())
-        .find(|(name, _)| name == skills::SECTION)
-        .map(|(_, text)| text.clone());
-    let has_skills = listed.is_some();
-    if listed != held {
-        store.record.append([Entry::Prompt {
-            sections: vec![Section {
-                name: skills::SECTION.to_string(),
-                text: listed,
-            }],
-        }])?;
+    let prompting = place.prompting();
+    let skills = skills::section(&skills::find(prompting, place.root()), window);
+    let has_skills = skills.is_some();
+    let now = [
+        (
+            instructions::SECTION,
+            instructions::section(prompting, place.root(), window),
+        ),
+        (skills::SECTION, skills),
+    ];
+    let changed: Vec<Section> = (now.into_iter())
+        .filter(|(name, text)| {
+            let held = (loaded.folded.sections.iter()).find(|(held, _)| held == name);
+            held.map(|(_, held)| held) != text.as_ref()
+        })
+        .map(|(name, text)| Section {
+            name: name.to_string(),
+            text,
+        })
+        .collect();
+    if !changed.is_empty() {
+        store.record.append([Entry::Prompt { sections: changed }])?;
     }
     Ok(has_skills)
 }

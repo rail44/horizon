@@ -1,6 +1,6 @@
 # エージェントランタイムを oi-kit の上に組む
 
-Status: 「最初の形」と、移植の「ファイルのツール・bash・封じ込めの承認」「文脈の管理」「クライアントが渡すツール」「worktree と主チェックアウト」「実行時の切り替え」(モデルと effort)「judge と承認の方針」「task の子」「web の検索と取得」「skill」を実装した(`agent/`)。ほかは移植の途中で、未決は末尾。読んだのは goose のリポジトリ(`github.com/aaif-goose/goose`)の commit 8c075f5(2026-12-01)にある `crates/oi-kit-agent`(crates.io では 0.1.0-alpha.16)と、その周りの `oi-kit-provider-types`・`oi-kit-providers`・`goose`。ビルドと実行はしていない。
+Status: 「最初の形」と、移植の「ファイルのツール・bash・封じ込めの承認」「文脈の管理」「クライアントが渡すツール」「worktree と主チェックアウト」「実行時の切り替え」(モデルと effort)「judge と承認の方針」「task の子」「web の検索と取得」「skill」「リポジトリの指示文」を実装した(`agent/`)。ほかは移植の途中で、未決は末尾。読んだのは goose のリポジトリ(`github.com/aaif-goose/goose`)の commit 8c075f5(2026-12-01)にある `crates/oi-kit-agent`(crates.io では 0.1.0-alpha.16)と、その周りの `oi-kit-provider-types`・`oi-kit-providers`・`goose`。ビルドと実行はしていない。
 
 ## 目的
 
@@ -156,16 +156,27 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 - **`bash` の実行**: 前景で、時間と出力に上限があり、cancel でプロセスグループごと止める。バックグラウンドのジョブ、sandbox に拒まれた後で聞き直す仕組み(`docs/containment-denial-narrow-grants-design.md`)は後で載せる。
 - oi-kit の `ToolOperation`・`ToolApprovalOperation`・`UnhandledToolCallsOperation` と `subprocess`(`configure_subprocess`・`git_command`)を使う。goose 本体の開発用ツール(`developer`)は goose の crate の内部に依存し、名前と形も違うので使わない。
 
+#### リポジトリの指示文
+
+十番目に載せたまとまり(`agent/src/instructions.rs`、`agent/src/prompting.rs`)。形は、agents.md の仕様と、Claude Code・Codex・Gemini CLI・OpenCode・goose・Amp・Cursor・Cline・Kilo・pi の文書とソース、旧版(`131ed36d^` の `instructions.rs`)を調べて決めた(2026-12-03 時点)。oi-kit には読む部品がない。多くが同じなのは、`AGENTS.md` を読むこと、働く場所から上へ遡り、上の階層を先、近い階層を後に連結すること、ユーザー単位のファイルを最初に置くこと、各ファイルに場所の見出しを付けること、下の階層のファイルは道具がそこに触れたときに渡すこと。分かれるのは、system prompt に置くか人のメッセージに置くか、どこまで遡るか、`@path` の取り込み、読み直しの時機、信頼のゲート。
+
+- **読むもの**: ユーザーの `~/.agents/AGENTS.md`(`HOME` はエージェントの起動時に読む)、次にリポジトリの最上位から働く場所までの各階層の `AGENTS.md`(その階層になければ `CLAUDE.md`)。リポジトリの外では働く場所だけ。`AGENTS.override.md`・`@path` の取り込み・下の階層のファイルは読まない。
+- **置く場所**: system prompt の `agents_md` の節。各ファイルの見出しは、ユーザーのものは `~/.agents/AGENTS.md`、プロジェクトのものはリポジトリの最上位からの場所(worktree に入っても文面が変わらない)。クライアントが `session/new` の `systemPrompt` で渡すものは、別の節(`instructions`)のまま。
+- **大きさ**: 窓の 5%(窓が分からなければ 32 KiB)まで。超えたらそこで切り、切ったことと、読み残したファイルの絶対パスを書き添える(`fs_read` で読める)。
+- **読み直し**: skill と同じく、ターンの始めごとに読み、記録の節と違えば `prompt` の差分として書く。worktree に入ったときや、ファイルを直したときにも追従する。
+- **信頼**: `config.toml` の `trusted_projects` に、プロジェクトの主チェックアウトの最上位(worktree なら主チェックアウトのもの、リポジトリの外なら働く場所)がそのままあるときだけ、プロジェクトのファイルと skill を読む。ユーザーのファイルと skill は常に読む。
+- **`task` の子**: 子も同じ節を持つ。
+
 #### skill
 
 九つ目に載せたまとまり(`agent/src/skills.rs`)。形は、Agent Skills の仕様(agentskills.io)と、Claude Code・Codex・Gemini CLI・OpenCode・goose・Cursor・Amp・Cline・Kilo・pi の文書とソース、oi-kit の `skills`、旧版(`docs/agent-roles-and-skills-design.md`)を調べて決めた(2026-12-03 時点)。多くが同じなのは、`SKILL.md`(frontmatter の `name`・`description` と Markdown の本文)の形、プロジェクトの `.agents/skills` とユーザーの `~/.agents/skills`(多くは `.claude/skills` も)、system prompt に名前と説明の一覧だけを載せ本文は要るときに読み込むこと、読み込みは専用の道具が多いこと、人が `/name` で呼べること、会話の途中の変更が反映されること。分かれるのは、名前が重なったときにプロジェクトとユーザーのどちらが勝つか、上の階層へ遡るか、信頼の確認をするか。
 
-- **探す場所**: セッションが働く場所(worktree に入ればその中)から、リポジトリの最上位まで遡り、各階層の `.horizon/skills`・`.agents/skills`・`.claude/skills`。リポジトリの外では、その場所だけ。その後にユーザーの `~/.agents/skills`・`~/.claude/skills`(`HOME` はエージェントの起動時に読む)。見つけるのは oi-kit の `discover_skills`(各置き場所の下を再帰的に探す)。
+- **探す場所**: プロジェクトが `trusted_projects` にあれば(「リポジトリの指示文」の「信頼」)、セッションが働く場所(worktree に入ればその中)から、リポジトリの最上位まで遡り、各階層の `.horizon/skills`・`.agents/skills`・`.claude/skills`。リポジトリの外では、その場所だけ。その後にユーザーの `~/.agents/skills`・`~/.claude/skills`(`HOME` はエージェントの起動時に読む)。見つけるのは oi-kit の `discover_skills`(各置き場所の下を再帰的に探す)。
 - **名前が重なったとき**: 先に見つけたものが勝つ。近い階層が遠い階層に、プロジェクトがユーザーに、同じ階層では `.horizon`・`.agents`・`.claude` の順に勝つ。
 - **一覧**: system prompt の `skills` の節に、名前・説明・置き場所を並べる。大きさは窓の 2%(窓が分からなければ 8,000 文字)まで。超えれば説明を縮め(40 文字まで)、それでも超えれば名前の順で後ろの skill を省き、省いた数を書く。frontmatter が `disable-model-invocation: true` の skill は載せない(人が呼ぶ口がまだないので、どこにも出ない)。`allowed-tools` は承認を変えない。
 - **探し直し**: ターンの始めごとに探し、一覧が記録の節と違えば `prompt` の差分として書く。skill が一つもなければ、節を消し、`load_skill` も出さない。
 - **読み込み**: oi-kit の `SkillOperation` の `load_skill`(`name`)。本文・skill のディレクトリ・添付ファイルの一覧を返し、添付ファイルは `load_skill("<skill>/<path>")` で読む(256 KiB まで)。呼ぶたびに探し直すので、会話の途中で直した skill もそのとき読める。承認は求めない。
-- **信頼**: 確認はしない。リポジトリの skill は、ほかのリポジトリのファイルと同じく読み込む。
+- **信頼**: リポジトリの skill は、プロジェクトが `trusted_projects` にあるときだけ読む。ユーザーの skill は常に読む。
 - **人が呼ぶこと**: slash command(oi-kit の `SkillOperation::commands` と `SlashCommandOperation`)はまだ入れない。ACP の `available_commands_update` を `plugins/agent` のビューが扱うときに載せる。
 - **`task` の子**: 子も同じ一覧と `load_skill` を持つ。
 - **ACP**: 題は「Load skill …」、種類は `read`。
