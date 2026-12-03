@@ -159,6 +159,8 @@ pub(crate) struct Store {
     pub(crate) task: Option<Task>,
     /// The hosts a person let the session reach, kept across its places.
     hosts: Arc<Mutex<BTreeSet<String>>>,
+    /// The skill files that did not read the session was told of.
+    told: Mutex<BTreeSet<std::path::PathBuf>>,
 }
 
 impl Store {
@@ -183,7 +185,16 @@ impl Store {
             client_tools,
             task,
             hosts,
+            told: Mutex::default(),
         }
+    }
+
+    /// Of `unread`, those the session was not told of yet, now told.
+    fn first_told(&self, unread: Vec<skills::Unread>) -> Vec<skills::Unread> {
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        (unread.into_iter())
+            .filter(|unread| told.insert(unread.path.clone()))
+            .collect()
     }
 
     /// Where the session works now.
@@ -408,7 +419,12 @@ pub(crate) struct Run {
     /// The `task` tool and what runs its children, for a session a person
     /// started.
     pub(crate) tasks: Option<Tasking>,
+    /// What tells the person of a skill file that did not read.
+    pub(crate) tell: Tell,
 }
+
+/// What tells the person of a skill file that did not read, once a session.
+pub(crate) type Tell = Arc<dyn Fn(&skills::Unread) + Send + Sync>;
 
 /// The `task` tool, and what runs the children it starts.
 pub(crate) struct Tasking {
@@ -434,7 +450,7 @@ pub(crate) async fn run(
     // model is asked again; the continuation check before the model is
     // asked, on a reply that ended the turn.
     let window = model.window.tokens().await;
-    let has_skills = read_files(store, window)?;
+    let has_skills = read_files(store, window, &run.tell)?;
     let mut steps: Vec<Step<'_, Loaded, Effect>> = Vec::new();
     if let Some(window) = window {
         let summarizer = Arc::new(ProviderModel::new(
@@ -489,11 +505,20 @@ pub(crate) async fn run(
 /// Records the sections the session's files give now, its instructions
 /// and the skills it has, where they are not what the record holds: the
 /// files are read again at each turn. Whether it has skills.
-fn read_files(store: &Store, window: Option<usize>) -> Result<bool> {
+fn read_files(store: &Store, window: Option<usize>, tell: &Tell) -> Result<bool> {
     let loaded = store.load()?;
     let place = loaded.place();
     let prompting = place.prompting();
-    let skills = skills::section(&skills::find(prompting, place.root()), window);
+    let scan = skills::scan(prompting, place.root());
+    for unread in store.first_told(scan.unread) {
+        eprintln!(
+            "horizon-agent: skill {} left out: {}",
+            unread.path.display(),
+            unread.why
+        );
+        tell(&unread);
+    }
+    let skills = skills::section(&scan.skills, window);
     let has_skills = skills.is_some();
     let now = [
         (

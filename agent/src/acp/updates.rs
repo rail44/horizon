@@ -147,6 +147,14 @@ pub(crate) fn server_not_started(why: &str) -> v2::SessionUpdate {
     )
 }
 
+/// That a skill file did not read, and so is not offered.
+pub(crate) fn skill_unread(unread: &crate::skills::Unread) -> v2::SessionUpdate {
+    v2::SessionUpdate::Notice(
+        v2::Notice::new(v2::NoticeSeverity::Warning, "A skill is not available")
+            .description(format!("{}: {}", unread.path.display(), unread.why)),
+    )
+}
+
 /// That the session's information changed: the client reads where it
 /// works again.
 pub(crate) fn moved() -> v2::SessionUpdate {

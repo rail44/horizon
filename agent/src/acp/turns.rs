@@ -134,6 +134,10 @@ impl Agent {
                     tool: Arc::new(Tasks::new(self.clone())),
                     children: Arc::new(Children::new(self.clone())),
                 }),
+                tell: {
+                    let (agent, id) = (self.clone(), id.to_string());
+                    Arc::new(move |unread| agent.update(&id, updates::skill_unread(unread)))
+                },
             };
             if !pending.is_empty() {
                 self.update(id, updates::requires_action());

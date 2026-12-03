@@ -107,6 +107,7 @@ async fn a_turn_answers_the_recorded_conversation_with_the_recorded_prompt_and_r
         judge: None,
         continuation: None,
         tasks: None,
+        tell: Arc::new(|_| {}),
     };
     let left = super::run(&store, &run, cancel, &emit).await.unwrap();
 
