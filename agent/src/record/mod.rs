@@ -105,6 +105,15 @@ pub(crate) enum Entry {
     },
     /// The session's title, and what gave it.
     Title { title: String, by: TitleBy },
+    /// A background job started: its id, its command, and the file its
+    /// output goes to.
+    JobStarted {
+        job: String,
+        command: String,
+        log: String,
+    },
+    /// A background job ended.
+    JobEnded { job: String },
 }
 
 /// What gave a session its title.

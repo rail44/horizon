@@ -37,6 +37,8 @@ use crate::decision::Decisions;
 use crate::judge::Judge;
 use crate::provider::Model;
 use crate::record::{Entry, Folded, MessageEdit, Record, Section, Task, fold};
+use crate::reports::JobReports;
+use crate::tools::jobs::{self, Jobs};
 use crate::tools::place::{Place, Places};
 use crate::tools::worktree::{self, Entered};
 use crate::tools::{BuiltIn, HasPlace};
@@ -159,6 +161,8 @@ pub(crate) struct Store {
     pub(crate) task: Option<Task>,
     /// The hosts a person let the session reach, kept across its places.
     hosts: Arc<Mutex<BTreeSet<String>>>,
+    /// The session's background jobs, kept across its places.
+    jobs: Arc<Jobs>,
     /// The skill files that did not read the session was told of.
     told: Mutex<BTreeSet<std::path::PathBuf>>,
 }
@@ -174,8 +178,30 @@ impl Store {
     ) -> Self {
         let task = record.header().ok().and_then(|header| header.task);
         let hosts = Arc::default();
+        let jobs = Arc::new(Jobs::new(
+            Some(record.clone()),
+            task.is_some()
+                .then_some("a task's session runs no background jobs"),
+        ));
+        // Jobs the record says were running ran in an agent process that
+        // is gone.
+        if let Ok(lines) = record.lines() {
+            let started = (fold(&lines).jobs.into_iter())
+                .map(|(id, (command, log))| jobs::Listing {
+                    id,
+                    command,
+                    cwd: started_in.to_path_buf(),
+                    log: PathBuf::from(log),
+                })
+                .collect();
+            jobs.lost(started);
+        }
         let place = placed(&places, id, started_in, started_in, task.as_ref());
-        let place = Arc::new(place.sharing_hosts(Arc::clone(&hosts)));
+        let place = Arc::new(
+            place
+                .sharing_hosts(Arc::clone(&hosts))
+                .sharing_jobs(Arc::clone(&jobs)),
+        );
         Self {
             id: id.to_string(),
             record,
@@ -185,8 +211,14 @@ impl Store {
             client_tools,
             task,
             hosts,
+            jobs,
             told: Mutex::default(),
         }
+    }
+
+    /// The session's background jobs.
+    pub(crate) fn jobs(&self) -> &Arc<Jobs> {
+        &self.jobs
     }
 
     /// Of `unread`, those the session was not told of yet, now told.
@@ -225,7 +257,11 @@ impl Store {
                     &self.started_in,
                     self.task.as_ref(),
                 );
-                *place = Arc::new(moved.sharing_hosts(self.hosts.clone()));
+                *place = Arc::new(
+                    moved
+                        .sharing_hosts(self.hosts.clone())
+                        .sharing_jobs(self.jobs.clone()),
+                );
             }
             place.clone()
         };
@@ -500,6 +536,9 @@ pub(crate) async fn run(
     steps.push(Step::Operation(
         Arc::new(UnhandledToolCallsOperation::new()),
     ));
+    // The reports of jobs that ended, once the calls are answered and
+    // before the model is asked again.
+    steps.push(Step::Operation(Arc::new(JobReports)));
     if let Some(decisions) = &run.continuation {
         steps.push(Step::Operation(Arc::new(Continuation::new(
             decisions.clone(),

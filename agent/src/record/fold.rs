@@ -33,6 +33,9 @@ pub(crate) struct Folded {
     pub(crate) options: std::collections::BTreeMap<String, serde_json::Value>,
     /// The title given last.
     pub(crate) title: Option<String>,
+    /// The background jobs started and not ended, by id: their command and
+    /// the file their output goes to.
+    pub(crate) jobs: std::collections::BTreeMap<String, (String, String)>,
 }
 
 /// Folds the branch that ends at the last of `lines`.
@@ -46,6 +49,7 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
     let mut effort = None;
     let mut options = std::collections::BTreeMap::new();
     let mut title = None;
+    let mut jobs = std::collections::BTreeMap::new();
     for line in &branch {
         match &line.entry {
             Entry::Message { message } => messages.push(message.clone()),
@@ -86,6 +90,12 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
                 options.insert(config_id.clone(), value.clone());
             }
             Entry::Title { title: given, .. } => title = Some(given.clone()),
+            Entry::JobStarted { job, command, log } => {
+                jobs.insert(job.clone(), (command.clone(), log.clone()));
+            }
+            Entry::JobEnded { job } => {
+                jobs.remove(job);
+            }
             // Kept for what was decided, not for the conversation.
             Entry::JudgeVerdict { .. } | Entry::ContinuationVerdict { .. } => {}
             Entry::Usage { usage: used } => {
@@ -103,6 +113,7 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
         effort,
         options,
         title,
+        jobs,
     }
 }
 

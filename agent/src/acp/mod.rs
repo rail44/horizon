@@ -28,6 +28,7 @@ use crate::decision::Decisions;
 use crate::provider::Models;
 use crate::record::{self, Entry, Record, Section, TitleBy};
 use crate::titles;
+use crate::tools::jobs;
 use crate::tools::place::Places;
 use crate::tools::worktree;
 use crate::turn::{Store, first_sections};
@@ -106,6 +107,9 @@ struct Agent {
 struct Session {
     store: Arc<Store>,
     turns: Mutex<Turns>,
+    /// The state the client was told last, without its background list:
+    /// told again when the list changes.
+    state: Mutex<Option<Value>>,
 }
 
 /// What a session's turns are doing.
@@ -128,6 +132,8 @@ enum Work {
     Input { message_id: String, text: String },
     /// Put the calls that wait for a person, after a resume, to the client.
     Settle,
+    /// Tell the model of the background jobs that ended.
+    Reports,
 }
 
 impl Agent {
@@ -155,6 +161,9 @@ impl Agent {
         }
         if method == METHODS.session_close {
             return answer(self.close(read(params)?));
+        }
+        if method == TERMINAL_CANCEL {
+            return self.cancel_terminal(&params);
         }
         Err(RpcError::method_not_found(method))
     }
@@ -248,6 +257,10 @@ impl Agent {
         for update in updates::replay(&loaded.folded.conversation, &root) {
             self.update(&id, update);
         }
+        // Its running jobs, before a state lists them.
+        for listing in session.store.jobs().running() {
+            self.update_json(&id, updates::terminal_started(&listing));
+        }
         if let Some(title) = &loaded.folded.title {
             self.update(&id, updates::titled(title));
         }
@@ -333,6 +346,7 @@ impl Agent {
             .remove(request.session_id.0.as_ref());
         if let Some(session) = removed {
             session.cancel();
+            session.store.jobs().close();
             let (servers, id) = (self.servers.clone(), request.session_id.0.to_string());
             tokio::spawn(async move { servers.release(&id).await });
             // The worktree the session entered goes with it, unless it holds
@@ -429,7 +443,7 @@ impl Agent {
     /// of `servers`, which start apart from the request. A server that does
     /// not start is told of, and the session goes on without its tools.
     fn hold(
-        &self,
+        self: &Arc<Self>,
         id: &str,
         record: Record,
         cwd: &std::path::Path,
@@ -452,9 +466,16 @@ impl Agent {
         if let Ok(loaded) = store.load() {
             restore_versions(&store.place(), &loaded.folded.conversation);
         }
+        let (agent, session_id) = (Arc::downgrade(self), id.to_string());
+        store.jobs().watch(Arc::new(move |event| {
+            if let Some(agent) = agent.upgrade() {
+                agent.job_event(&session_id, event);
+            }
+        }));
         let session = Arc::new(Session {
             store: Arc::new(store),
             turns: Mutex::default(),
+            state: Mutex::default(),
         });
         (self.sessions.lock().unwrap_or_else(PoisonError::into_inner))
             .insert(id.to_string(), session.clone());
@@ -474,6 +495,7 @@ impl Agent {
         let session = Arc::new(Session {
             store: Arc::new(store),
             turns: Mutex::default(),
+            state: Mutex::default(),
         });
         (self.sessions.lock().unwrap_or_else(PoisonError::into_inner))
             .insert(id.to_string(), session.clone());
@@ -491,15 +513,94 @@ impl Agent {
             .cloned()
     }
 
+    /// Tells session `id`'s client `update`; a state, with the session's
+    /// background list.
     fn update(&self, id: &str, update: v2::SessionUpdate) {
+        if let v2::SessionUpdate::StateUpdate(_) = &update
+            && let Some(session) = self.held(id)
+            && let Ok(state) = serde_json::to_value(&update)
+        {
+            *session.state.lock().unwrap_or_else(PoisonError::into_inner) = Some(state.clone());
+            self.update_json(id, with_background(state, &session));
+            return;
+        }
         send_update(&self.out, id, update);
     }
 
-    /// The client is gone: every turn stops.
+    /// Tells session `id`'s client `update`, given as JSON: a kind the
+    /// runtime's ACP types do not have.
+    fn update_json(&self, id: &str, update: Value) {
+        (self.out).notify(
+            v2::CLIENT_METHOD_NAMES.session_update,
+            serde_json::json!({ "sessionId": id, "update": update }),
+        );
+    }
+
+    /// Tells session `id`'s client its state again, with its background
+    /// list as it is now.
+    fn repeat_state(&self, id: &str) {
+        let Some(session) = self.held(id) else {
+            return;
+        };
+        let state = (session.state.lock().unwrap_or_else(PoisonError::into_inner)).clone();
+        let state = state
+            .or_else(|| serde_json::to_value(updates::idle(None)).ok())
+            .unwrap_or(Value::Null);
+        self.update_json(id, with_background(state, &session));
+    }
+
+    /// What session `id`'s client is told of a job that started or ended;
+    /// a job that ended on its own starts a turn that tells the model.
+    fn job_event(self: &Arc<Self>, id: &str, event: jobs::Event) {
+        match event {
+            jobs::Event::Started(listing) => {
+                self.update_json(id, updates::terminal_started(&listing));
+            }
+            jobs::Event::Ended { id: job, ending } => {
+                self.update_json(id, updates::terminal_ended(&job, &ending));
+                // The list without it, before a turn the report starts
+                // says it runs.
+                self.repeat_state(id);
+                if let Some(session) = self.held(id)
+                    && session.store.jobs().wakes()
+                    && !self.ending.load(Ordering::SeqCst)
+                {
+                    self.start(id, &session, Work::Reports);
+                }
+                return;
+            }
+        }
+        self.repeat_state(id);
+    }
+
+    /// Stops the background job a `terminal/cancel` request names.
+    fn cancel_terminal(&self, params: &Value) -> Result<Value, RpcError> {
+        let (Some(session_id), Some(terminal)) =
+            (params["sessionId"].as_str(), params["terminalId"].as_str())
+        else {
+            return Err(RpcError::invalid_params(
+                "`sessionId` and `terminalId` are required",
+            ));
+        };
+        let session = (self.held(session_id))
+            .ok_or_else(|| RpcError::invalid_params(format!("no session {session_id} here")))?;
+        let jobs = session.store.jobs().clone();
+        if !(jobs.running().iter()).any(|listing| listing.id == terminal) {
+            return Err(RpcError::invalid_params(format!(
+                "no running terminal {terminal}"
+            )));
+        }
+        let terminal = terminal.to_string();
+        tokio::spawn(async move { jobs.stop(&terminal).await });
+        Ok(serde_json::json!({}))
+    }
+
+    /// The client is gone: every turn stops, and every background job ends.
     fn end(&self) {
         self.ending.store(true, Ordering::SeqCst);
         for session in (self.sessions.lock().unwrap_or_else(PoisonError::into_inner)).values() {
             session.cancel();
+            session.store.jobs().end_all_now();
         }
     }
 }
@@ -547,6 +648,21 @@ fn restore_versions(
         Some((*names.get(response.id.as_str())?, output))
     });
     crate::tools::fs::restore_versions(place, answered);
+}
+
+/// The method a client stops a background job with (ACP v2's "Cancelling
+/// terminals"), which the runtime's ACP types do not have.
+const TERMINAL_CANCEL: &str = "terminal/cancel";
+
+/// `state`, a state update, with `session`'s running jobs as its background
+/// list.
+fn with_background(mut state: Value, session: &Session) -> Value {
+    state["background"] = Value::Array(
+        (session.store.jobs().running().iter())
+            .map(|listing| serde_json::json!({ "type": "terminal", "terminalId": listing.id }))
+            .collect(),
+    );
+    state
 }
 
 fn send_update(out: &Out, id: &str, update: v2::SessionUpdate) {

@@ -149,9 +149,16 @@ impl TryFrom<EditFilesArgs> for EditFiles {
 pub(crate) struct Bash {
     /// Shell command, running in the session's working directory.
     pub(crate) command: String,
-    /// Execution timeout in seconds (default 300, at most 1800).
+    /// How long to wait for the command, in seconds (default 300, at most
+    /// 1800); one still running then goes on in the background, as with
+    /// `run_in_background`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) timeout_secs: Option<u64>,
+    /// Start the command as a background job and return at once (after a
+    /// second, to catch a command that fails right away): for a server, a
+    /// watcher, or a long build or test run to go on while you work.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) run_in_background: bool,
     /// Run this call once outside the sandbox, with the host's ordinary
     /// authority. Only after a sandboxed run failed because the sandbox
     /// blocked it (a read-only file system, a refused host); it needs
@@ -174,6 +181,13 @@ impl Bash {
             BASH_TIMEOUT_MAX_SECS,
         )
     }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BashStop {
+    /// The background job to stop, as `bash` named it (`job_...`).
+    pub(crate) job_id: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -225,6 +239,7 @@ pub(crate) enum Input {
     WriteFile(WriteFile),
     EditFiles(EditFiles),
     Bash(Bash),
+    BashStop(BashStop),
     WorktreeEnter,
     WebSearch(WebSearch),
     WebFetch(WebFetch),
@@ -253,6 +268,7 @@ impl Input {
                 }
                 Self::Bash(bash)
             }
+            "bash_stop" => Self::BashStop(decode(name, arguments)?),
             "web_search" => Self::WebSearch(decode(name, arguments)?),
             "web_fetch" => Self::WebFetch(decode(name, arguments)?),
             "worktree_enter" => {
