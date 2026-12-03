@@ -437,18 +437,17 @@ The decisions and who made them are on board #76. What they come to:
 - **What the host offers beside the document is grouped by what it is
   about**, one interface each in `horizon:ui`: `desktop` (`open-url`),
   `pane` (`set-state`, `show`), `files` (the `file` and `working-directory`
-  resources, and `watch`), `theme` (the seed the shell's theme is derived
-  from: `current`, `apply`, which draws the theme of a seed and writes
-  nothing, `save`, which writes one and is `async`, and `path`). A file's changes are watched by the host:
-  `wasi:filesystem` 0.3 has no way to wait for one, and the host already
-  watches files for its own views (`src/watch.rs`). A watch
-  is a resource the plugin holds (`files.watch`): the file is watched
-  for as long as it is held, and `changed` comes back for a change that
-  came while it was waited in or since it last came back. (It was a
-  function that watched for the length of one wait, and a change
-  between two waits was lost.) A view
-  watches one with `horizon_ui::guest::watch`, which reruns the plugin's
-  effects after each change.
+  resources, and `changes`), `theme` (the seed the shell's theme is
+  derived from: `theme`, a state, `apply`, which draws the theme of a
+  seed and writes nothing, `save`, which writes one and is `async`, and
+  `path`). A file's changes are watched by the host: `wasi:filesystem`
+  0.3 has no way to wait for one, and the host already watches files for
+  its own views (`src/watch.rs`). They are a state (`files.changes`,
+  `docs/host-state-streams-design.md`): how many times the file has
+  changed and sat still, the file watched for as long as the stream is
+  held, so a change that comes while the plugin reads the file is not
+  lost. A view watches one with `horizon_ui::guest::watch`, which calls
+  what it is given at each change.
 - **A view reads what is selected of its own text.** The selection is the
   page's, as the DOM's is the document's: `document.selection` gives, for
   each element of the plugin's whose own lines of text it covers part of,
@@ -620,10 +619,10 @@ The decisions and who made them are on board #76. What they come to:
 - **An extension puts a view over the workspace by holding a resource**
   (`modal.modal`): the view is in the sheet the shell's own lists are in
   (`src/workspace/over.rs`), with the keys, for as long as the resource
-  is held, and `closed` comes back once it is there no longer -- the
-  resource dropped, a press outside the sheet, Escape the view did not
-  stop, or something else put over the workspace (one thing is there at
-  a time). The view stays the extension's: the shell makes the sheet
+  is held, and its `shown`, a state, says once it is there no longer --
+  the resource dropped, a press outside the sheet, Escape the view did
+  not stop, or something else put over the workspace (one thing is there
+  at a time). The view stays the extension's: the shell makes the sheet
   around it and removes the sheet from around it, and it holds the
   extension's instance while it is there. One a view opens goes if that
   view does. `horizon_ui::guest::modal` is the SDK's way to it.

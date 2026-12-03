@@ -22,15 +22,15 @@ impl<T: Clone + PartialEq + Lower + Lift + Send + Sync + 'static> Feed<T> {
     }
 
     /// Says what the state is: the streams are told where that is not
-    /// what it was.
-    pub fn set(&self, now: T) {
+    /// what it was. Whether it was not.
+    pub fn set(&self, now: T) -> bool {
         self.0.send_if_modified(|was| {
             let changed = *was != now;
             if changed {
                 *was = now;
             }
             changed
-        });
+        })
     }
 
     /// How many streams of the state are held.

@@ -63,6 +63,8 @@ wasmtime::component::bindgen!({
         "horizon:ui/theme.theme": store | trappable,
         "horizon:ui/theme.save": async | store | trappable,
         "horizon:ui/workspace.workspace": store | trappable,
+        "horizon:ui/document.size": store | trappable,
+        "horizon:ui/document.scrolled": store | trappable,
         "horizon:ui/modal.[method]modal.shown": store | trappable,
         "horizon:ui/agent-program.[method]process.receive": async | store | trappable,
         default: trappable,
@@ -436,6 +438,9 @@ pub struct State {
     /// and the numbers they are held under: those it has not let go of are
     /// as it goes.
     held: Arc<Mutex<HashSet<(String, u32)>>>,
+    /// What it follows of its nodes as laid out (`document.size`,
+    /// `document.scrolled`).
+    laid_out: LaidOut,
     /// The agent's program, if whoever shows it gives it.
     agent_program: Option<Arc<crate::agent_program::AgentProgram>>,
 }
@@ -667,7 +672,7 @@ impl Host for State {
             .collect())
     }
 
-    fn scrolled(&mut self, node: u64) -> wasmtime::Result<Option<(f64, f64)>> {
+    fn scrolled_of(&mut self, node: u64) -> wasmtime::Result<Option<(f64, f64)>> {
         let element = El(self.own(node)?);
         Ok(host::lent(|page| page.scrolled(element)).flatten())
     }
@@ -1070,6 +1075,72 @@ impl<T: Send> self::horizon::ui::workspace::HostWithStore<T> for HasSelf<State> 
     }
 }
 
+/// What is laid out of a node, two lengths: its size, or how far it is
+/// scrolled and can be (`document.size`, `document.scrolled`).
+type Measured = Option<(f64, f64)>;
+
+/// Reads one of those of a node from the page.
+type Measure = fn(&horizon_ui::Page, El) -> Measured;
+
+/// What a plugin follows of its nodes as laid out, each with its feed:
+/// told after each layout.
+#[derive(Clone, Default)]
+struct LaidOut(Arc<Mutex<Vec<Followed>>>);
+
+struct Followed {
+    node: NodeId,
+    measure: Measure,
+    feed: Arc<crate::host_state::Feed<Measured>>,
+}
+
+impl LaidOut {
+    /// Tells each what `page` has laid out, letting go of those no stream
+    /// follows any more: whether one changed.
+    fn tell(&self, page: &horizon_ui::Page) -> bool {
+        let mut followed = self.0.lock().unwrap();
+        followed.retain(|followed| followed.feed.followers() > 0);
+        let mut changed = false;
+        for followed in followed.iter() {
+            changed |= (followed.feed).set((followed.measure)(page, El(followed.node)));
+        }
+        changed
+    }
+}
+
+/// `measure` of `node`, a state followed after each layout.
+fn follow_laid_out<T: Send>(
+    mut host: wasmtime::component::Access<'_, T, HasSelf<State>>,
+    node: u64,
+    measure: Measure,
+) -> wasmtime::Result<(Measured, StreamReader<Measured>)> {
+    let state = host.get();
+    let node = state.own(node)?;
+    let now = host::lent(|page| measure(page, El(node))).flatten();
+    let feed = Arc::new(crate::host_state::Feed::new(now));
+    (state.laid_out.0.lock().unwrap()).push(Followed {
+        node,
+        measure,
+        feed: feed.clone(),
+    });
+    feed.given(&mut host)
+}
+
+impl<T: Send> self::horizon::ui::document::HostWithStore<T> for HasSelf<State> {
+    fn size(
+        host: wasmtime::component::Access<'_, T, Self>,
+        node: u64,
+    ) -> wasmtime::Result<(Measured, StreamReader<Measured>)> {
+        follow_laid_out(host, node, |page, node| page.size(node))
+    }
+
+    fn scrolled(
+        host: wasmtime::component::Access<'_, T, Self>,
+        node: u64,
+    ) -> wasmtime::Result<(Measured, StreamReader<Measured>)> {
+        follow_laid_out(host, node, |page, node| page.scrolled(node))
+    }
+}
+
 impl self::horizon::ui::modal::Host for State {}
 
 impl self::horizon::ui::modal::HostModal for State {
@@ -1343,6 +1414,8 @@ pub struct Loaded {
     done: Cell<bool>,
     /// The resources of other extensions' it holds (`State::held`).
     held: Arc<Mutex<HashSet<(String, u32)>>>,
+    /// What it follows of its nodes as laid out (`State::laid_out`).
+    laid_out: LaidOut,
 }
 
 impl Drop for Loaded {
@@ -1693,6 +1766,11 @@ impl Loaded {
     pub fn follow(self: &Rc<Self>) {
         let (laid_out, effects) = (self.clone(), self.clone());
         horizon_ui::each_layout(move |page| {
+            // (What it is given of a size that changed is laid out again
+            // before the frame is painted: given as the page's effects run.)
+            if laid_out.laid_out.tell(page) {
+                relayout();
+            }
             if laid_out.layout_work.get() {
                 host::lend(page, || laid_out.after_layout());
             }
@@ -1951,6 +2029,7 @@ pub fn instantiate(
     })?;
     let left = Arc::new(Mutex::new(Left::default()));
     let held = Arc::new(Mutex::new(HashSet::new()));
+    let laid_out = LaidOut::default();
     let mut store = Store::new(
         &compiled.engine,
         State {
@@ -1967,6 +2046,7 @@ pub fn instantiate(
             jobs: 0,
             uses,
             held: held.clone(),
+            laid_out: laid_out.clone(),
             agent_program: asks.agent_program.clone(),
         },
     );
@@ -2037,6 +2117,7 @@ pub fn instantiate(
         cursored: RefCell::default(),
         done: Cell::new(false),
         held,
+        laid_out,
     });
     // The plugin is made by the future's first polls: a call that asks
     // nothing of it is answered once it is there.

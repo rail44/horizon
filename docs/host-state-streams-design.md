@@ -1,6 +1,7 @@
 # The host's state as streams
 
-Status: decided 2026-12-03 (board #95); being built.
+Status: decided 2026-12-03 (board #95); built, but for the windowed
+list (see Later).
 
 What a plugin learns from the host crosses the boundary in one of four
 forms, by what it is. The host's state -- what has a value now and
@@ -52,15 +53,23 @@ not a question.
   when its own value changes. `horizon:ui/sessions` keeps the session's
   types and has no function; reading the sessions is using the
   workspace.
-- **The theme's seed.**
-- **An element's size as laid out**, and **where a scrolled element is
-  scrolled to.**
-- **A file's changes**: a watched file, as the number of times it has
-  changed and sat still, or why it cannot be watched.
-- **Whether a modal view is over the workspace.**
+- **The theme's seed** (`theme.theme`).
+- **An element's size as laid out** (`document.size`), and **how far a
+  scrolling element is scrolled and can be** (`document.scrolled`). The
+  host tells them after each layout and asks for the page to be laid out
+  again when one changed, so what a view does with a size is laid out
+  before the frame is painted. `size-of` and `scrolled-of` are the same
+  read as questions, which the windowed list still asks.
+- **A file's changes** (`files.changes`): a watched file, as the number
+  of times it has changed and sat still, or why it cannot be watched.
+  The stream holds the watch.
+- **Whether a modal view is over the workspace** (the `modal` resource's
+  `shown`).
 
 Each is one function in its interface, and `uses` names it as it names
-any (`workspace.workspace`, or the interface whole).
+any (`workspace.workspace`, or the interface whole). A record and a
+function of an interface share one namespace, so the workspace's record
+is `state` and the theme's is `seed`.
 
 ## On each side
 
@@ -70,10 +79,15 @@ the value given now as already given, and at each read gives the value
 if it changed since the last given, else waits. A function that gives a
 state is that one writer over its feed and nothing else.
 
-**The SDK** makes every state's signal with one function, which takes
-the value now and the stream: the signal starts on the value, and a task
-reads the stream into it for as long as what made it lasts. A view reads
-the signal, as it reads any.
+**The SDK** makes every state's signal with one function,
+`horizon_ui::guest::state`, which takes what the WIT's function gives:
+the signal starts on the value, and a task reads the stream into it for
+as long as what made it lasts. A view reads the signal, as it reads any
+(`guest::state(workspace::workspace())`). What the SDK keeps beside it
+for a state is only what a view is given in place of a signal: a
+`Watch` that calls a function at each change of a file, and a modal's
+`Close`; the task under either ends, with its stream, through the same
+`End` that ends a task when its view goes.
 
 ## When a value arrives
 
@@ -88,11 +102,21 @@ from this design and not changed by it.
 `sessions.all` and `sessions.watch`, `workspace.focus`, `cursor` and
 `watch`, `theme.current`, `files.watch` and `modal.closed`, with what
 the SDK did around them: the task that waited on a watch and read again,
-and the reading again after every layout that `El::size`, the windowed
-list and `follow_tail` do. Nothing is kept for a plugin built before
-this: an extension named in `config.toml`'s `extensions` is built again.
+and the reading again after every layout that `El::size` and
+`follow_tail` did. Nothing is kept for a plugin built before this: an
+extension named in `config.toml`'s `extensions` is built again.
 
 ## Later
+
+- The windowed list (`horizon_ui::windowed`) still reads its box's size
+  and scroll and its rows' heights after each layout (`each_layout`,
+  `size-of`, `scrolled-of`): it measures rows it has just made, which is
+  a layout's own work more than a state followed. Whether and how it
+  moves is brought to the owner.
+- `hosted-sessions.session`, which an extension exports, gives its
+  summary in the old shape, `summary` with a `changed` to wait on: a
+  state the guest has for the host. Whether it moves is brought to the
+  owner.
 
 - The events whose data does not cross (`event-data`'s `other`) and the
   handlers that read the page for what their event should have said:

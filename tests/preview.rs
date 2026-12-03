@@ -186,6 +186,32 @@ fn the_keys_reach_an_extension_read_before_the_pane_is_first_drawn() {
     assert_eq!(opened.selected(), Some(1));
 }
 
+/// How far the fixture's `tail` box says it is scrolled, of how far it
+/// can be.
+fn scrolled(opened: &Opened) -> Option<(f64, f64)> {
+    let text = opened.text();
+    let (_, said) = text.split_once("scrolled ")?;
+    let (at, end) = said.split_once(" of ")?;
+    let end = end.split(|c: char| !c.is_ascii_digit()).next()?;
+    Some((at.parse().ok()?, end.parse().ok()?))
+}
+
+#[test]
+fn an_extension_follows_how_far_a_box_is_scrolled_and_keeps_it_at_its_end() {
+    let opened = open("tail");
+    // The box is scrolled to its end as it is first laid out, and the
+    // extension is told so.
+    opened.until("the box at its end", || {
+        scrolled(&opened).is_some_and(|(at, end)| end > 0. && at == end)
+    });
+    let (_, first) = scrolled(&opened).unwrap();
+    // Lines added, it is kept at its new end.
+    opened.character("j");
+    opened.until("the box at its new end", || {
+        scrolled(&opened).is_some_and(|(at, end)| end > first && at == end)
+    });
+}
+
 #[test]
 fn a_view_in_an_extension_is_drawn_in_this_document_and_takes_its_keys() {
     let opened = open("rows");

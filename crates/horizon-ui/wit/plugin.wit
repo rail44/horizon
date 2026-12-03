@@ -110,9 +110,17 @@ interface document {
     }
     bounds-of: func(node: u64) -> option<bounds>;
     size-of: func(node: u64) -> option<tuple<f64, f64>>;
+    /// A node's size as laid out, width and height, a state: none before
+    /// it is laid out. A change is given in the frame it is laid out in,
+    /// and what follows from it is laid out again before that frame is
+    /// painted.
+    size: func(node: u64) -> tuple<option<tuple<f64, f64>>, stream<option<tuple<f64, f64>>>>;
     /// The plugin's nodes drawn at a point, innermost first.
     under: func(x: f32, y: f32) -> list<u64>;
-    scrolled: func(node: u64) -> option<tuple<f64, f64>>;
+    scrolled-of: func(node: u64) -> option<tuple<f64, f64>>;
+    /// How far a scrolling node is scrolled down, and how far it can be,
+    /// a state: given as `size` is.
+    scrolled: func(node: u64) -> tuple<option<tuple<f64, f64>>, stream<option<tuple<f64, f64>>>>;
     lines: func(node: u64) -> option<u32>;
     has-focus: func(node: u64) -> bool;
     has-focus-within: func(node: u64) -> bool;
@@ -203,8 +211,8 @@ interface events {
     after-layout: func();
     /// Runs the effects of the signals written since the last call.
     run-effects: func();
-    /// Starts what runs the plugin's own tasks (a file's changes waited
-    /// on, ...), and comes back: they go on, the host giving them a turn
+    /// Starts what runs the plugin's own tasks (a state's stream read
+    /// from, ...), and comes back: they go on, the host giving them a turn
     /// whenever one of them is woken.
     tasks: async func();
 }

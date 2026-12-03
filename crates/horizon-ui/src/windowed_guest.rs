@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::rc::Rc;
 
+use reactive_graph::effect::Effect;
 use reactive_graph::signal::signal;
 use reactive_graph::traits::{Get, GetUntracked, Set};
 
@@ -238,19 +239,22 @@ pub fn windowed<T>(
 /// scroll away from the end; a scroll back down to the end takes it up
 /// again. ([`windowed`] does this itself when asked to.)
 pub fn follow_tail(scroller: El) {
+    let scrolled = scroller.scrolled();
     let mut following = true;
     let mut seen = (0.0f64, 0.0f64);
-    each_layout(move |page| {
-        let Some((at, end)) = page.scrolled(scroller) else {
+    Effect::new(move |_| {
+        let Some((at, end)) = scrolled.get() else {
             return;
         };
         if (at - seen.0).abs() > 0.5 {
             following = at >= seen.1.min(end) - 1.;
         }
         if following && (end - at).abs() > 0.5 {
+            // (Where it is then is given at the next layout.)
             scroller.scroll_to(0., end);
+            seen = (end, end);
+        } else {
+            seen = (at, end);
         }
-        let at = page.scrolled(scroller).map_or(at, |(at, _)| at);
-        seen = (at, end);
     });
 }

@@ -341,15 +341,13 @@ impl El {
     /// it changes (`ResizeObserver`): nothing before it is laid out. What
     /// changes as it does is laid out again before the frame is painted.
     pub fn size(self) -> Accessor<Option<(f64, f64)>> {
-        let (size, set_size) = crate::reactive::signal(None);
-        each_layout(move |page| {
-            let now = page.size(self);
-            if size.with_untracked(|was| *was != now) {
-                set_size.set(now);
-                relayout();
-            }
-        });
-        size
+        state(host::size(id(self)))
+    }
+
+    /// How far the element is scrolled down and how far it can be, as
+    /// laid out, following it as it changes: given as [`El::size`] is.
+    pub fn scrolled(self) -> Accessor<Option<(f64, f64)>> {
+        state(host::scrolled(id(self)))
     }
 
     /// Whether the focus is on the element itself (`:focus`), as the
@@ -437,7 +435,7 @@ impl Page<'_> {
 
     /// How far a scrolling element is scrolled down, and how far it can be.
     pub fn scrolled(&self, element: El) -> Option<(f64, f64)> {
-        host::scrolled(id(element))
+        host::scrolled_of(id(element))
     }
 
     /// How many lines a text field's text takes, wrapped ones counted.
