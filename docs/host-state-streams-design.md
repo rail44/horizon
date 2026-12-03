@@ -1,7 +1,6 @@
 # The host's state as streams
 
-Status: decided 2026-12-03 (board #95); built, but for the windowed
-list (see Later).
+Status: decided 2026-12-03 (board #95); built.
 
 What a plugin learns from the host crosses the boundary in one of four
 forms, by what it is. The host's state -- what has a value now and
@@ -40,7 +39,11 @@ alone.
 **A question** takes what it asks about and is answered from the page as
 it is while the host has called the plugin (`document.under`). What the
 SDK reads again after every layout to see whether it changed is state,
-not a question.
+not a question -- but for where an element is: a view that places
+something by where another element was laid out (a menu turned upward,
+the wiki's comments beside their blocks, the board's posts in view)
+asks the page in `each_layout`, the work after a layout, as a page on
+the web reads `getBoundingClientRect` in a layout effect.
 
 ## The state a plugin follows
 
@@ -59,7 +62,11 @@ not a question.
   host tells them after each layout and asks for the page to be laid out
   again when one changed, so what a view does with a size is laid out
   before the frame is painted. `size-of` and `scrolled-of` are the same
-  read as questions, which the windowed list still asks.
+  read as questions. The windowed list (`horizon_ui::windowed`) follows
+  its box's size and scroll, its blanks' sizes and each item built's,
+  as a list on the web does with a `ResizeObserver` for each item: what
+  one layout gives arrives together, and its work is an effect run on
+  it.
 - **A file's changes** (`files.changes`): a watched file, as the number
   of times it has changed and sat still, or why it cannot be watched.
   The stream holds the watch.
@@ -108,21 +115,18 @@ extension named in `config.toml`'s `extensions` is built again.
 
 ## Later
 
-- The windowed list (`horizon_ui::windowed`) still reads its box's size
-  and scroll and its rows' heights after each layout (`each_layout`,
-  `size-of`, `scrolled-of`): it measures rows it has just made, which is
-  a layout's own work more than a state followed. Whether and how it
-  moves is brought to the owner.
+- The status bar reads where the focus is after each layout
+  (`host::focused`, `host::typing`), and the wiki and the fixture what
+  is selected: on the web these are events (`focusin`,
+  `selectionchange`), and go with the events whose data does not cross.
 - `hosted-sessions.session`, which an extension exports, gives its
   summary in the old shape, `summary` with a `changed` to wait on: a
-  state the guest has for the host. Whether it moves is brought to the
-  owner.
-
+  state the guest has for the host. It is to be given as a state too
+  (`tuple<summary, stream<summary>>`), the guest's SDK writing the
+  stream; the form of that writer is brought to the owner first.
 - The events whose data does not cross (`event-data`'s `other`) and the
   handlers that read the page for what their event should have said:
   found and brought to the owner, apart from this.
-- The page's selection (`document.selection`, `inline-text`) stays a
-  question for now.
 - The agent program's lines may become a `stream<string>` given alone.
 
 ## Stages
