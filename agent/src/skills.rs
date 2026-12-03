@@ -2,10 +2,10 @@
 //! directories of the Agent Skills format, listed in the system prompt by
 //! name and description and loaded by the model with oi-kit's `load_skill`
 //! when one fits. A trusted project's are found from where the session
-//! works up to its repository's top level, in `.horizon/skills`,
-//! `.agents/skills` and `.claude/skills` at each level; then the user's, in
-//! `~/.agents/skills` and `~/.claude/skills`. Of skills sharing a name, the first found is
-//! kept: the nearest project's, and of one level `.horizon`'s.
+//! works up to its repository's top level, in `.horizon/skills` and
+//! `.agents/skills` at each level; then the user's, in `~/.agents/skills`.
+//! Of skills sharing a name, the first found is kept: the nearest
+//! project's, and of one level `.horizon`'s.
 
 use std::path::Path;
 
@@ -23,8 +23,8 @@ pub(crate) const SECTION: &str = "skills";
 
 /// The directories under a project's level, and the user's home, skills
 /// are found in; the first wins.
-const PROJECT_DIRS: &[&str] = &[".horizon/skills", ".agents/skills", ".claude/skills"];
-const USER_DIRS: &[&str] = &[".agents/skills", ".claude/skills"];
+const PROJECT_DIRS: &[&str] = &[".horizon/skills", ".agents/skills"];
+const USER_DIRS: &[&str] = &[".agents/skills"];
 
 /// The listing's size when the window is not known, in characters.
 const UNKNOWN_WINDOW_BUDGET: usize = 8_000;

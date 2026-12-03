@@ -21,7 +21,8 @@ fn the_users_file_comes_first_then_the_projects_from_its_top_down() {
     fs::write(home.join(".agents/AGENTS.md"), "the user's\n").unwrap();
     fs::write(repo.join("AGENTS.md"), "the top's\n").unwrap();
     fs::write(repo.join("CLAUDE.md"), "@AGENTS.md\n").unwrap();
-    fs::write(app.join("CLAUDE.md"), "the app's\n").unwrap();
+    fs::write(app.join("AGENTS.md"), "the app's\n").unwrap();
+    fs::write(app.join("CLAUDE.md"), "another client's\n").unwrap();
     let prompting = Prompting::new(Some(home), vec![repo]);
     let text = section(&prompting, &app, Some(100_000)).unwrap();
     let at = |needle: &str| {
@@ -29,11 +30,13 @@ fn the_users_file_comes_first_then_the_projects_from_its_top_down() {
             .unwrap_or_else(|| panic!("{needle}: {text}"))
     };
     assert!(at("## ~/.agents/AGENTS.md\n\nthe user's") < at("## AGENTS.md\n\nthe top's"));
-    assert!(at("the top's") < at("## app/CLAUDE.md\n\nthe app's"));
-    // A level's CLAUDE.md is read only where it has no AGENTS.md; nothing
-    // above the repository is read.
+    assert!(at("the top's") < at("## app/AGENTS.md\n\nthe app's"));
+    // Another client's own file is not read, nor anything above the
+    // repository.
     assert!(
-        !text.contains("@AGENTS.md") && !text.contains("above the repo"),
+        !text.contains("@AGENTS.md")
+            && !text.contains("another client's")
+            && !text.contains("above the repo"),
         "{text}"
     );
 }

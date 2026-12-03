@@ -1,7 +1,7 @@
 //! The instructions files give (docs/agent-oikit-runtime-design.md,
 //! "リポジトリの指示文"): the user's `~/.agents/AGENTS.md`, then a trusted
-//! project's `AGENTS.md` (or `CLAUDE.md` where a directory has none) at each
-//! level from its repository's top level down to where the session works,
+//! project's `AGENTS.md` at each level from its repository's top level down
+//! to where the session works,
 //! put together in that order into the system prompt's `agents_md`
 //! section.
 
@@ -13,8 +13,8 @@ use crate::prompting::Prompting;
 /// The name of the system prompt's section holding the instructions.
 pub(crate) const SECTION: &str = "agents_md";
 
-/// The files read at a project's level, the first one there is.
-const NAMES: &[&str] = &["AGENTS.md", "CLAUDE.md"];
+/// The file read at a project's level.
+const NAME: &str = "AGENTS.md";
 /// The user's file, under their home.
 const USER_FILE: &str = ".agents/AGENTS.md";
 
@@ -48,14 +48,12 @@ fn files(prompting: &Prompting, root: &Path) -> Vec<File> {
     // every checkout of it.
     let top = levels.last().cloned().unwrap_or_else(|| root.to_path_buf());
     let project = (levels.into_iter().rev()).filter_map(|level| {
-        (NAMES.iter()).find_map(|name| {
-            let path = level.join(name);
-            let text = std::fs::read_to_string(&path).ok()?;
-            let label = (path.strip_prefix(&top).unwrap_or(&path))
-                .display()
-                .to_string();
-            Some(File { label, path, text })
-        })
+        let path = level.join(NAME);
+        let text = std::fs::read_to_string(&path).ok()?;
+        let label = (path.strip_prefix(&top).unwrap_or(&path))
+            .display()
+            .to_string();
+        Some(File { label, path, text })
     });
     (user.chain(project))
         .filter(|file| !file.text.trim().is_empty())

@@ -89,7 +89,7 @@ pub struct RawConfig {
     /// [`RawAgentConfig`].
     pub agent: RawAgentConfig,
     /// `trusted_projects`: absolute repository toplevels whose repository
-    /// content (its skills, its `AGENTS.md`/`CLAUDE.md` instructions) an
+    /// content (its skills, its `AGENTS.md` instructions) an
     /// agent session may load into its system prompt. A session whose
     /// project root is NOT listed here gets the user's skills and
     /// `~/.agents/AGENTS.md` only. Same semantics as `[[grants.project]]`
@@ -674,7 +674,7 @@ pub fn project_grants(config: &RawConfig) -> Vec<ProjectGrant> {
 }
 
 /// Every validated `trusted_projects` entry — what decides whether
-/// repository skills and `AGENTS.md`/`CLAUDE.md` instructions may be
+/// repository skills and `AGENTS.md` instructions may be
 /// loaded into the prompt (`agent/src/prompting.rs`). Each
 /// entry is expanded the same way `[[grants.project]]` `root` is (a leading
 /// `~/` against `$HOME`, then required to be absolute); an entry that
