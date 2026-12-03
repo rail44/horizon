@@ -202,7 +202,7 @@ impl Theme {
         color("on-accent", palette::primary_foreground_for(scheme.accent));
         // What an element is in a state: under the pointer, with the keys,
         // not to be used. (Under the pointer, a control and a row alike.)
-        color("hover", scheme.surface_raised);
+        color("hover", scheme.hover);
         color("focus", scheme.accent);
         color("text-disabled", scheme.text_muted);
 
