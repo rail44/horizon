@@ -1,25 +1,26 @@
 //! Task children (docs/agent-oikit-runtime-design.md, "task の子"): the
-//! `task` tool starts a session of its own for a prompt, and oi-kit's
-//! subagent operation waits for it, several at once, and hands its last
-//! reply back to the session that started it. A child starts from the
-//! prompt alone, on its parent's model, effort and approval mode, in its
-//! parent's directory; an `explore` child writes nowhere, a `general` one
-//! has its parent's tools. A child starts no child of its own.
+//! `task` tool starts a session of its own for a prompt, which runs in the
+//! background, apart from its parent's turns; its last reply is told to the
+//! parent as background work that ended (`tools::jobs`), and `task_stop`
+//! stops it. A child starts from the prompt alone, on its parent's model,
+//! effort and approval mode, in its parent's directory; an `explore` child
+//! writes nowhere, a `general` one has its parent's tools. A child starts no
+//! child of its own.
 //!
 //! A child is recorded as a session whose header names its parent; it is
 //! not listed. Its parent's client is told of it with `subagent_update`, and
-//! its questions to a person are asked under its own session id, which the
-//! client shows on its parent's.
+//! lists it in the parent's background work while it runs; its questions to
+//! a person are asked under its own session id, which the client shows on
+//! its parent's.
 
 use std::sync::Arc;
 
 use agent_client_protocol_schema::v2;
 use async_trait::async_trait;
 use oi_kit_agent::machine::MachineSession;
-use oi_kit_agent::operation::{Emitter, OperationStream};
-use oi_kit_agent::subagent::{SubagentOutcome, SubagentRunner, SubagentUpdate};
+use oi_kit_agent::operation::Emitter;
 use oi_kit_agent::tool::ToolProvider;
-use oi_kit_provider_types::conversation::message::{Message, MessageContent};
+use oi_kit_provider_types::conversation::message::Message;
 use rmcp::model::{CallToolRequestParams, CallToolResult, ErrorData, Tool};
 use rmcp::schemars::{self, JsonSchema};
 use serde::Deserialize;
@@ -31,11 +32,14 @@ use super::updates::Stop;
 use super::{Agent, Session};
 use crate::provider::effort_word;
 use crate::record::{Entry, Record, Section, Task, TitleBy};
+use crate::tools::jobs::{TASK_TAG, TaskEnding};
 use crate::tools::{HasPlace, output};
 use crate::turn::{EXPLORE, GENERAL, Loaded};
 
 /// The name of the tool.
 pub(crate) const TOOL: &str = "task";
+/// The tool that stops a child.
+const STOP_TOOL: &str = "task_stop";
 /// The key of a `task` result that names the child it started.
 const STARTED: &str = "taskSessionId";
 
@@ -55,7 +59,15 @@ pub(crate) struct Input {
     role: Option<String>,
 }
 
-/// The `task` tool, for a session a person started.
+/// `task_stop`'s input.
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StopInput {
+    /// The task to stop, as `task` named it.
+    task_id: String,
+}
+
+/// The `task` and `task_stop` tools, for a session a person started.
 pub(crate) struct Tasks {
     agent: Arc<Agent>,
 }
@@ -66,30 +78,44 @@ impl Tasks {
     }
 }
 
-fn definition() -> Tool {
-    let schema = serde_json::to_value(schemars::schema_for!(Input)).unwrap_or_default();
-    let schema = match schema {
-        Value::Object(map) => map,
-        _ => serde_json::Map::new(),
-    };
-    Tool::new(
-        TOOL,
-        "Start a task: a session of its own that works on `prompt` and reports back. It \
-         starts with nothing but the prompt, so say everything it needs. Use it to keep a \
-         broad search or a separable piece of work out of this conversation; several `task` \
-         calls in one reply run at once. Role `explore` (the default) reads, searches and \
-         runs sandboxed commands and writes nowhere; `general` has this session's tools, and \
-         works in this session's directory, so give parallel tasks separate files. A task \
-         starts no task of its own. Its final reply comes back to you when it ends."
-            .to_string(),
-        Arc::new(schema),
-    )
+fn schema<T: JsonSchema>() -> Arc<serde_json::Map<String, Value>> {
+    match serde_json::to_value(schemars::schema_for!(T)).unwrap_or_default() {
+        Value::Object(map) => Arc::new(map),
+        _ => Arc::default(),
+    }
+}
+
+fn definitions() -> Vec<Tool> {
+    vec![
+        Tool::new(
+            TOOL,
+            format!(
+                "Start a task: a session of its own that works on `prompt` in the background \
+                 and reports back. It starts with nothing but the prompt, so say everything it \
+                 needs. Use it to keep a broad search or a separable piece of work out of this \
+                 conversation; several tasks run at once. Role `explore` (the default) reads, \
+                 searches and runs sandboxed commands and writes nowhere; `general` has this \
+                 session's tools, and works in this session's directory, so give parallel \
+                 tasks separate files. A task starts no task of its own. The call returns at \
+                 once; the task's final reply comes to you in a <{TASK_TAG}> message when it \
+                 ends, and wakes you if you have ended your turn. Do not wait or poll for it, \
+                 or do its work yourself: go on with what does not need it, or tell the person \
+                 what you started and end your turn. `task_stop` stops a task."
+            ),
+            schema::<Input>(),
+        ),
+        Tool::new(
+            STOP_TOOL,
+            "Stop a task `task` started, by its id. You are not told of it again.".to_string(),
+            schema::<StopInput>(),
+        ),
+    ]
 }
 
 #[async_trait]
 impl ToolProvider<Loaded> for Tasks {
     async fn tools(&self, _session: &Loaded) -> anyhow::Result<Vec<Tool>> {
-        Ok(vec![definition()])
+        Ok(definitions())
     }
 
     async fn call(
@@ -99,10 +125,29 @@ impl ToolProvider<Loaded> for Tasks {
         call: CallToolRequestParams,
         _emit: &Emitter,
     ) -> Result<CallToolResult, ErrorData> {
+        let arguments = Value::Object(call.arguments.unwrap_or_default());
+        if call.name == STOP_TOOL {
+            let input: StopInput = match serde_json::from_value(arguments) {
+                Ok(input) => input,
+                Err(error) => {
+                    let message = format!("invalid task_stop input: {error}");
+                    return Ok(output::error(message).into_result());
+                }
+            };
+            let id = input.task_id;
+            let stopped = session.place().jobs().stop_task(&id).await;
+            let answer = match stopped {
+                true => output::Response::succeeded(json!({
+                    "stopped": id,
+                    "message": format!("{id} was stopped; you will not be told of it again"),
+                })),
+                false => output::error(format!("no task {id} is running")),
+            };
+            return Ok(answer.into_result());
+        }
         if call.name != TOOL {
             return Ok(output::error(format!("no tool `{}`", call.name)).into_result());
         }
-        let arguments = Value::Object(call.arguments.unwrap_or_default());
         let input: Input = match serde_json::from_value(arguments) {
             Ok(input) => input,
             Err(error) => {
@@ -114,68 +159,61 @@ impl ToolProvider<Loaded> for Tasks {
             let message = format!("no role `{role}`: `explore` or `general`");
             return Ok(output::error(message).into_result());
         }
-        let child = match self.agent.start_task(session, &input, &role) {
+        let jobs = session.place().jobs().clone();
+        let id = uuid::Uuid::new_v4().to_string();
+        if let Err(why) = self.agent.start_task(session, &id, &input, &role) {
+            return Ok(output::error(why).into_result());
+        }
+        let (agent, parent) = (self.agent.clone(), session.id().to_string());
+        // Kept once the client was told of it, which is before it is listed.
+        let child = match jobs.adopt_task(&id, &input.description) {
             Ok(child) => child,
-            Err(why) => return Ok(output::error(why).into_result()),
+            Err(why) => {
+                agent.tell_task(&parent, &id, None, "idle");
+                return Ok(output::error(why).into_result());
+            }
         };
+        // The list of the parent's background work, with the child.
+        agent.repeat_state(&parent);
+        let child_id = id.clone();
+        tokio::spawn(async move {
+            let stop = child.stop.clone();
+            let ending = agent.clone().run_task(&parent, &child_id, stop).await;
+            jobs.task_ended(child, &child_id, ending);
+        });
         let body = json!({
-            STARTED: child,
+            STARTED: id,
             "description": input.description,
             "role": role,
-            "message": "The task started; its report comes back when it ends.",
+            "message": format!(
+                "The task runs in the background as {id}. Its final reply comes to you in a \
+                 <{TASK_TAG}> message when it ends; do not wait or poll for it. Stop it with \
+                 `task_stop`."
+            ),
         });
         Ok(output::Response::succeeded(body).into_result())
     }
 }
 
-/// Runs the children `task` started, for the session that started them.
-pub(crate) struct Children {
-    agent: Arc<Agent>,
-}
-
-impl Children {
-    pub(crate) fn new(agent: Arc<Agent>) -> Self {
-        Self { agent }
-    }
-}
-
-#[async_trait]
-impl SubagentRunner<Loaded> for Children {
-    fn requested_subagent_session_ids(&self, _parent: &Loaded, message: &Message) -> Vec<String> {
-        started(message)
-    }
-
-    async fn start(
+impl Agent {
+    /// Records child `id` of `parent` for `input` in role `role`: its
+    /// prompt, and the parent's model, effort and approval mode, the
+    /// continuation check off; or why it was not started.
+    fn start_task(
         &self,
         parent: &Loaded,
-        child: &str,
-        cancel: CancellationToken,
-    ) -> OperationStream<'static, SubagentUpdate> {
-        let (agent, parent, child) = (
-            self.agent.clone(),
-            parent.id().to_string(),
-            child.to_string(),
-        );
-        Box::pin(futures::stream::once(async move {
-            SubagentUpdate::Finished(agent.run_task(&parent, &child, cancel).await)
-        }))
-    }
-}
-
-impl Agent {
-    /// Records a child of `parent` for `input` in role `role`: its prompt,
-    /// and the parent's model, effort and approval mode, the continuation
-    /// check off. Its id, or why it was not started.
-    fn start_task(&self, parent: &Loaded, input: &Input, role: &str) -> Result<String, String> {
+        id: &str,
+        input: &Input,
+        role: &str,
+    ) -> Result<(), String> {
         let models = self.models.as_ref().map_err(Clone::clone)?;
         let selection = options::selection(models, &parent.folded, self.decisions.is_some());
-        let id = uuid::Uuid::new_v4().to_string();
         let cwd = parent.place().root().to_path_buf();
         let task = Task {
             parent: parent.id().to_string(),
             role: role.to_string(),
         };
-        let record = Record::create_with(&self.dir, &id, &cwd, Some(task))
+        let record = Record::create_with(&self.dir, id, &cwd, Some(task))
             .map_err(|error| error.to_string())?;
         let mut sections = crate::turn::first_sections(&cwd);
         sections.push(Section {
@@ -213,22 +251,22 @@ impl Agent {
         });
         record.append(entries).map_err(|error| error.to_string())?;
         // The client is told of the child before anything of it.
-        self.tell_task(parent.id(), &id, Some(&input.description), "running");
-        Ok(id)
+        self.tell_task(parent.id(), id, Some(&input.description), "running");
+        Ok(())
     }
 
-    /// Runs child `child` of `parent` until its turn ends; what it ends
-    /// with.
+    /// Runs child `child` of `parent` until its turn ends; how it ended, or
+    /// `None` when `cancel` stopped it.
     async fn run_task(
         self: Arc<Self>,
         parent: &str,
         child: &str,
         cancel: CancellationToken,
-    ) -> SubagentOutcome {
+    ) -> Option<TaskEnding> {
         let record = Record::at(&self.dir, child);
         let header = match record.header() {
             Ok(header) => header,
-            Err(error) => return SubagentOutcome::Failed(error.to_string()),
+            Err(error) => return Some(TaskEnding::Failed(error.to_string())),
         };
         // A `general` child works with its parent's client tools.
         let handed = (header.task.as_ref())
@@ -238,30 +276,37 @@ impl Agent {
         let session = self.hold_task(child, record, &header.cwd, handed);
         self.tell_task(parent, child, None, "running");
         let stop = self.settle(child, &session, None, &cancel).await;
-        let outcome = match stop {
-            Stop::EndTurn => SubagentOutcome::Completed(report(&session)),
-            Stop::Cancelled => SubagentOutcome::Cancelled,
-            Stop::Failed(why) => SubagentOutcome::Failed(why),
+        let ending = match stop {
+            _ if cancel.is_cancelled() => None,
+            Stop::EndTurn => Some(TaskEnding::Completed(report(&session))),
+            Stop::Cancelled => Some(TaskEnding::Failed("it was cancelled".to_string())),
+            Stop::Failed(why) => Some(TaskEnding::Failed(why)),
         };
         self.tell_task(parent, child, None, "idle");
         self.release(child);
-        outcome
+        ending
     }
 
     /// Tells `parent`'s client of its child `child`: its description when
-    /// it is first told, and its state.
-    fn tell_task(&self, parent: &str, child: &str, description: Option<&str>, state: &str) {
-        let state = match state {
-            "running" => {
-                serde_json::to_value(v2::StateUpdate::Running(v2::RunningStateUpdate::new()))
-            }
-            _ => serde_json::to_value(v2::StateUpdate::Idle(v2::IdleStateUpdate::new())),
+    /// it is first told, and its state; a running child can be stopped.
+    pub(super) fn tell_task(
+        &self,
+        parent: &str,
+        child: &str,
+        description: Option<&str>,
+        state: &str,
+    ) {
+        let running = state == "running";
+        let state = match running {
+            true => serde_json::to_value(v2::StateUpdate::Running(v2::RunningStateUpdate::new())),
+            false => serde_json::to_value(v2::StateUpdate::Idle(v2::IdleStateUpdate::new())),
         }
         .unwrap_or(Value::Null);
         let mut update = json!({
             "sessionUpdate": "subagent_update",
             "sessionId": child,
             "state": state,
+            "capabilities": running.then(|| json!({ "cancel": {} })),
         });
         if let Some(description) = description {
             update["title"] = Value::from(description);
@@ -271,18 +316,6 @@ impl Agent {
             json!({ "sessionId": parent, "update": update }),
         );
     }
-}
-
-/// The children the `task` results of `message` started.
-fn started(message: &Message) -> Vec<String> {
-    (message.content.iter())
-        .filter_map(|content| match content {
-            MessageContent::ToolResponse(response) => response.tool_result.as_ref().ok(),
-            _ => None,
-        })
-        .filter_map(|result| result.structured_content.as_ref()?.get(STARTED)?.as_str())
-        .map(str::to_string)
-        .collect()
 }
 
 /// The child's last reply, as its parent is given it.
@@ -313,23 +346,5 @@ fn role_text(role: &str) -> String {
              what you find rather than changing anything."
         ),
         _ => common.to_string(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_result_names_the_child_it_started() {
-        let result = output::Response::succeeded(json!({ STARTED: "child-1", "role": "explore" }))
-            .into_result();
-        let message = Message::user().with_tool_response("call", Ok(result));
-        assert_eq!(started(&message), ["child-1"]);
-        let other = Message::user().with_tool_response(
-            "other",
-            Ok(output::Response::succeeded(json!({ "x": 1 })).into_result()),
-        );
-        assert!(started(&other).is_empty());
     }
 }

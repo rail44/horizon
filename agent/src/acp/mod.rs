@@ -173,7 +173,14 @@ impl Agent {
             && let Ok(cancel) = read::<v2::CancelSessionNotification>(params)
             && let Some(session) = self.held(&cancel.session_id.0)
         {
-            session.cancel();
+            // A child is stopped as its parent's background work.
+            match (session.store.task.as_ref()).and_then(|task| self.held(&task.parent)) {
+                Some(parent) => {
+                    let (jobs, child) = (parent.store.jobs().clone(), cancel.session_id.0);
+                    tokio::spawn(async move { jobs.stop_task(&child).await });
+                }
+                None => session.cancel(),
+            }
         }
     }
 
@@ -257,9 +264,12 @@ impl Agent {
         for update in updates::replay(&loaded.folded.conversation, &root) {
             self.update(&id, update);
         }
-        // Its running jobs, before a state lists them.
+        // Its running jobs and children, before a state lists them.
         for listing in session.store.jobs().running() {
             self.update_json(&id, updates::terminal_started(&listing));
+        }
+        for (child, description) in session.store.jobs().tasks_running() {
+            self.tell_task(&id, &child, Some(&description), "running");
         }
         if let Some(title) = &loaded.folded.title {
             self.update(&id, updates::titled(title));
@@ -556,12 +566,14 @@ impl Agent {
     /// What session `id`'s client is told of a job that started or ended;
     /// a job that ended on its own starts a turn that tells the model.
     fn job_event(self: &Arc<Self>, id: &str, event: jobs::Event) {
-        match event {
+        match &event {
             jobs::Event::Started(listing) => {
-                self.update_json(id, updates::terminal_started(&listing));
+                self.update_json(id, updates::terminal_started(listing));
             }
-            jobs::Event::Ended { id: job, ending } => {
-                self.update_json(id, updates::terminal_ended(&job, &ending));
+            jobs::Event::Ended { .. } | jobs::Event::TaskEnded => {
+                if let jobs::Event::Ended { id: job, ending } = &event {
+                    self.update_json(id, updates::terminal_ended(job, ending));
+                }
                 // The list without it, before a turn the report starts
                 // says it runs.
                 self.repeat_state(id);
@@ -661,11 +673,12 @@ const TERMINAL_CANCEL: &str = "terminal/cancel";
 /// `state`, a state update, with `session`'s running jobs as its background
 /// list.
 fn with_background(mut state: Value, session: &Session) -> Value {
-    state["background"] = Value::Array(
-        (session.store.jobs().running().iter())
-            .map(|listing| serde_json::json!({ "type": "terminal", "terminalId": listing.id }))
-            .collect(),
-    );
+    let jobs = session.store.jobs();
+    let terminals = (jobs.running().into_iter())
+        .map(|listing| serde_json::json!({ "type": "terminal", "terminalId": listing.id }));
+    let children = (jobs.tasks_running().into_iter())
+        .map(|(child, _)| serde_json::json!({ "type": "subagent", "sessionId": child }));
+    state["background"] = Value::Array(terminals.chain(children).collect());
     state
 }
 

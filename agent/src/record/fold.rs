@@ -36,6 +36,8 @@ pub(crate) struct Folded {
     /// The background jobs started and not ended, by id: their command and
     /// the file their output goes to.
     pub(crate) jobs: std::collections::BTreeMap<String, (String, String)>,
+    /// The children `task` started and not ended, by id: what each is for.
+    pub(crate) tasks: std::collections::BTreeMap<String, String>,
 }
 
 /// Folds the branch that ends at the last of `lines`.
@@ -50,6 +52,7 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
     let mut options = std::collections::BTreeMap::new();
     let mut title = None;
     let mut jobs = std::collections::BTreeMap::new();
+    let mut tasks = std::collections::BTreeMap::new();
     for line in &branch {
         match &line.entry {
             Entry::Message { message } => messages.push(message.clone()),
@@ -96,6 +99,12 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
             Entry::JobEnded { job } => {
                 jobs.remove(job);
             }
+            Entry::TaskStarted { task, description } => {
+                tasks.insert(task.clone(), description.clone());
+            }
+            Entry::TaskEnded { task } => {
+                tasks.remove(task);
+            }
             // Kept for what was decided, not for the conversation.
             Entry::JudgeVerdict { .. } | Entry::ContinuationVerdict { .. } => {}
             Entry::Usage { usage: used } => {
@@ -114,6 +123,7 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
         options,
         title,
         jobs,
+        tasks,
     }
 }
 

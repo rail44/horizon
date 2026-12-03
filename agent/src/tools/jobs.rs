@@ -1,7 +1,10 @@
-//! A session's background jobs (docs/agent-oikit-runtime-design.md,
+//! A session's background work (docs/agent-oikit-runtime-design.md,
 //! "バックグラウンドのジョブ"): commands `bash` keeps running while the
 //! session's turns go on, their output written to a file in the session's
-//! temporary directory, and what the model is told when one ends.
+//! temporary directory, the children `task` started (`tasks`), and what the
+//! model is told when one ends.
+
+mod tasks;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -15,6 +18,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::process::{Process, kill_group};
 use crate::record::{Entry, Record};
+
+pub(crate) use tasks::{TASK_TAG, TaskEnding, TaskReport};
 
 /// The most jobs a session runs at once.
 pub(crate) const MAX_RUNNING: usize = 16;
@@ -72,24 +77,58 @@ impl Ending {
 #[derive(Clone, Debug)]
 pub(crate) enum Event {
     Started(Listing),
-    Ended { id: String, ending: Ending },
+    Ended {
+        id: String,
+        ending: Ending,
+    },
+    /// A child `task` started ended, on its own or stopped.
+    TaskEnded,
+}
+
+/// What the model is told of background work that ended on its own.
+#[derive(Clone, Debug)]
+pub(crate) enum Report {
+    Job(JobReport),
+    Task(TaskReport),
+}
+
+impl Report {
+    /// The id of the work.
+    pub(crate) fn id(&self) -> &str {
+        match self {
+            Self::Job(report) => &report.listing.id,
+            Self::Task(report) => &report.id,
+        }
+    }
+
+    /// The report as the model reads it.
+    pub(crate) fn text(&self) -> String {
+        match self {
+            Self::Job(report) => report.text(),
+            Self::Task(report) => report.text(),
+        }
+    }
+
+    /// Whether a turn starts to tell it: work that ended in this process.
+    /// Work lost with an earlier process is told of at the next turn.
+    fn wakes(&self) -> bool {
+        match self {
+            Self::Job(report) => report.ending != Ending::Lost,
+            Self::Task(report) => report.ending != TaskEnding::Lost,
+        }
+    }
 }
 
 /// What the model is told of a job that ended on its own.
 #[derive(Clone, Debug)]
-pub(crate) struct Report {
+pub(crate) struct JobReport {
     listing: Listing,
-    ending: Ending,
+    pub(crate) ending: Ending,
     /// The last of its output.
     tail: String,
 }
 
-impl Report {
-    /// The job's id.
-    pub(crate) fn id(&self) -> &str {
-        &self.listing.id
-    }
-
+impl JobReport {
     /// The report as the model reads it.
     pub(crate) fn text(&self) -> String {
         let Listing {
@@ -155,6 +194,8 @@ pub(crate) struct Jobs {
 #[derive(Default)]
 struct State {
     running: BTreeMap<String, Running>,
+    /// The children `task` started that run.
+    tasks: BTreeMap<String, tasks::RunningTask>,
     /// What the model is told next.
     reports: Vec<Report>,
 }
@@ -304,17 +345,30 @@ impl Jobs {
         true
     }
 
-    /// Asks every job to stop, without waiting, and records them ended:
-    /// what the session's closing does.
+    /// Asks every job and child to stop, without waiting, and records them
+    /// ended: what the session's closing does.
     pub(crate) fn close(&self) {
-        let ids: Vec<String> = (self.state().running.iter())
-            .map(|(id, running)| {
-                running.stop.cancel();
-                id.clone()
-            })
-            .collect();
-        for id in ids {
+        let (jobs, tasks): (Vec<String>, Vec<String>) = {
+            let state = self.state();
+            let jobs = (state.running.iter())
+                .map(|(id, running)| {
+                    running.stop.cancel();
+                    id.clone()
+                })
+                .collect();
+            let tasks = (state.tasks.iter())
+                .map(|(id, task)| {
+                    task.cancel();
+                    id.clone()
+                })
+                .collect();
+            (jobs, tasks)
+        };
+        for id in jobs {
             self.keep(Entry::JobEnded { job: id });
+        }
+        for id in tasks {
+            self.keep(Entry::TaskEnded { task: id });
         }
     }
 
@@ -322,8 +376,12 @@ impl Jobs {
     /// process ends.
     pub(crate) fn end_all_now(&self) {
         self.ending.store(true, Ordering::SeqCst);
-        for running in self.state().running.values() {
+        let state = self.state();
+        for running in state.running.values() {
             kill_group(running.group);
+        }
+        for task in state.tasks.values() {
+            task.cancel();
         }
     }
 
@@ -331,7 +389,7 @@ impl Jobs {
     /// job that ended in this process. A job lost with an earlier process
     /// is told of at the next turn, which it does not start.
     pub(crate) fn wakes(&self) -> bool {
-        (self.state().reports.iter()).any(|report| report.ending != Ending::Lost)
+        (self.state().reports.iter()).any(Report::wakes)
     }
 
     /// The reports that wait for the model, which then no longer wait.
@@ -349,11 +407,11 @@ impl Jobs {
             self.keep(Entry::JobEnded {
                 job: listing.id.clone(),
             });
-            self.state().reports.push(Report {
+            self.state().reports.push(Report::Job(JobReport {
                 listing,
                 ending: Ending::Lost,
                 tail: String::new(),
-            });
+            }));
         }
     }
 
@@ -368,11 +426,11 @@ impl Jobs {
             let mut state = self.state();
             state.running.remove(&id);
             if !stopped {
-                state.reports.push(Report {
+                state.reports.push(Report::Job(JobReport {
                     listing,
                     ending: ending.clone(),
                     tail,
-                });
+                }));
             }
         }
         self.keep(Entry::JobEnded { job: id.clone() });

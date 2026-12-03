@@ -18,7 +18,7 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::tasks::{Children, Tasks};
+use super::tasks::Tasks;
 use super::updates::{self, Stop};
 use super::{Agent, Session, Work, options, send_update, tool_calls};
 use crate::judge::Judge;
@@ -148,7 +148,6 @@ impl Agent {
                 // A child starts no child of its own.
                 tasks: (session.store.task.is_none()).then(|| turn::Tasking {
                     tool: Arc::new(Tasks::new(self.clone())),
-                    children: Arc::new(Children::new(self.clone())),
                 }),
                 read_only: selection.mode == options::Mode::ReadOnly,
                 context: self.context,

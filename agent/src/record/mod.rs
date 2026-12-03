@@ -114,6 +114,10 @@ pub(crate) enum Entry {
     },
     /// A background job ended.
     JobEnded { job: String },
+    /// A child `task` started runs: its session's id, and what it is for.
+    TaskStarted { task: String, description: String },
+    /// A child `task` started ended.
+    TaskEnded { task: String },
 }
 
 /// What gave a session its title.

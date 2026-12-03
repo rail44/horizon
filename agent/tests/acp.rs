@@ -120,6 +120,11 @@ enum Reply {
     Call(&'static str, &'static str, Value),
     /// The reply, said to have used this many tokens.
     Using(u64, Box<Reply>),
+    /// The reply, sent after this long; others are answered meanwhile.
+    After(Duration, Box<Reply>),
+    /// A call of `task_stop`, with this id, on the task the request's
+    /// history started.
+    StopTask(&'static str),
 }
 
 /// Serves one chat completion on OpenAI's wire, streamed as `pieces`, to
@@ -151,11 +156,34 @@ fn serve_script(replies: Vec<Reply>) -> (String, mpsc::Receiver<Value>) {
 
 /// [`serve_script`], with `listing` its answer to `GET /models`.
 fn serve_endpoint(replies: Vec<Reply>, listing: Value) -> (String, mpsc::Receiver<Value>) {
+    serve_routed(Vec::new(), replies, listing)
+}
+
+/// The id of the task `text`, a request, says was started last.
+fn started_task(text: &str) -> Option<String> {
+    let at = text.rfind("taskSessionId")?;
+    let rest = &text[at + "taskSessionId".len()..];
+    let start = rest.find(|c: char| c.is_ascii_hexdigit())?;
+    Some(rest[start..start + 36].to_string())
+}
+
+/// The marker of a task child's requests: its role's section.
+const CHILD_ASKS: &str = "You are a task another agent session started";
+
+/// [`serve_script`], a request taken by the first of `routes` whose text it
+/// has, and answered from that route's replies in order; the rest from
+/// `replies`. Sessions that run at once are answered apart.
+fn serve_routed(
+    routes: Vec<(&'static str, Vec<Reply>)>,
+    replies: Vec<Reply>,
+    listing: Value,
+) -> (String, mpsc::Receiver<Value>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let (bodies, sent) = mpsc::channel();
     std::thread::spawn(move || {
         let mut served = 0;
+        let mut taken = vec![0; routes.len() + 1];
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { return };
             let mut reader = BufReader::new(stream.try_clone().unwrap());
@@ -187,20 +215,34 @@ fn serve_endpoint(replies: Vec<Reply>, listing: Value) -> (String, mpsc::Receive
             let mut body = vec![0; length];
             reader.read_exact(&mut body).unwrap();
             let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            let text = body.to_string();
             // A session's title is asked for beside its turn: answered on
             // its own, out of the script and the bodies the turns send.
-            let mut reply = if body.to_string().contains(TITLE_ASKED) {
+            let mut reply = if text.contains(TITLE_ASKED) {
                 let model = body["model"].as_str().unwrap_or_default();
                 Reply::Text(Box::leak(Box::new([title_given(model)])))
             } else {
                 let _ = bodies.send(body);
                 served += 1;
-                replies[(served - 1).min(replies.len() - 1)].clone()
+                let route = (routes.iter()).position(|(marker, _)| text.contains(marker));
+                let script = route.map_or(&replies, |route| &routes[route].1);
+                let at = &mut taken[route.unwrap_or(routes.len())];
+                *at += 1;
+                script[(*at - 1).min(script.len() - 1)].clone()
             };
             let mut used = 7;
+            let mut delay = Duration::ZERO;
+            if let Reply::After(wait, inner) = reply {
+                delay = wait;
+                reply = *inner;
+            }
             if let Reply::Using(tokens, inner) = reply {
                 used = tokens;
                 reply = *inner;
+            }
+            if let Reply::StopTask(id) = reply {
+                let child = started_task(&text).expect("a task was started");
+                reply = Reply::Call(id, "task_stop", json!({ "task_id": child }));
             }
             let mut response = String::from(
                 "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
@@ -228,14 +270,20 @@ fn serve_endpoint(replies: Vec<Reply>, listing: Value) -> (String, mpsc::Receive
                     response.push_str(&format!("data: {}\n\n", chunk(delta, Value::Null)));
                     "tool_calls"
                 }
-                Reply::Using(..) => unreachable!("a reply says its usage once"),
+                Reply::Using(..) | Reply::After(..) | Reply::StopTask(..) => {
+                    unreachable!("a reply says its usage and delay once")
+                }
             };
             let mut last = chunk(json!({}), json!(finish));
             last["usage"] = json!({
                 "prompt_tokens": used - 2, "completion_tokens": 2, "total_tokens": used,
             });
             response.push_str(&format!("data: {last}\n\ndata: [DONE]\n\n"));
-            stream.write_all(response.as_bytes()).unwrap();
+            // Answered on a thread of its own, so a late reply holds no other.
+            std::thread::spawn(move || {
+                std::thread::sleep(delay);
+                let _ = stream.write_all(response.as_bytes());
+            });
         }
     });
     (format!("http://{address}/v1"), sent)
@@ -1574,114 +1622,30 @@ fn offered(body: &Value) -> Vec<String> {
         .collect()
 }
 
-#[test]
-fn a_task_runs_as_a_session_of_its_own_and_its_reply_comes_back() {
-    let dir = tempfile::tempdir().unwrap();
-    let work = dir.path().join("work");
-    std::fs::create_dir_all(&work).unwrap();
-    let (url, bodies) = serve_script(vec![
-        Reply::Call(
-            "call_task",
-            "task",
-            json!({ "description": "find the greeting", "prompt": "Find where hello is said." }),
-        ),
-        // The child's one reply.
-        Reply::Text(&["hello is in a.txt"]),
-        Reply::Text(&["done"]),
-    ]);
-    configure(dir.path(), &url);
-    let mut agent = Agent::start(dir.path(), Some("key"));
-    let mut heard = Vec::new();
-    agent.ask(
-        "initialize",
-        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
-        &mut heard,
-    );
-    let started = agent.ask(
-        "session/new",
-        json!({ "cwd": work, "mcpServers": [] }),
-        &mut heard,
-    );
-    let session = started["sessionId"].as_str().unwrap().to_string();
-    prompt(&mut agent, &session, "where is hello?", &mut heard);
-
-    // The client was told of the child on the parent's session.
-    let told: Vec<&Value> = (heard.iter())
-        .filter(|message| kind(message) == "subagent_update")
-        .collect();
-    assert!(!told.is_empty());
-    assert!(
-        told.iter()
-            .all(|message| message["params"]["sessionId"] == json!(session))
-    );
-    let child = update(told[0])["sessionId"].as_str().unwrap().to_string();
-    assert_eq!(update(told[0])["title"], json!("find the greeting"));
-    assert_eq!(
-        update(told.last().unwrap())["state"]["state"],
-        json!("idle")
-    );
-
-    let sent: Vec<Value> = bodies.try_iter().collect();
-    assert_eq!(sent.len(), 3, "{sent:?}");
-    // The parent was offered `task`; the child was not, nor any writing tool.
-    assert!(offered(&sent[0]).contains(&"task".to_string()));
-    let child_tools = offered(&sent[1]);
-    assert_eq!(
-        child_tools,
-        ["fs_read", "fs_glob", "fs_grep", "bash", "web_fetch"],
-        "{child_tools:?}"
-    );
-    let child_request = sent[1].to_string();
-    assert!(child_request.contains("Find where hello is said."));
-    assert!(child_request.contains("write nowhere"));
-    assert!(
-        !child_request.contains("where is hello?"),
-        "the child sees only its prompt"
-    );
-    // Its reply came back to the parent.
-    let last = sent[2].to_string();
-    assert!(
-        last.contains(&format!("Subagent {child} completed: hello is in a.txt")),
-        "{last}"
-    );
-    assert_eq!(
-        update(heard.last().unwrap())["stopReason"],
-        json!("end_turn")
-    );
-
-    // Only the parent is listed; the child is recorded, naming it.
-    let listed = agent.ask("session/list", json!({}), &mut heard);
-    assert_eq!(listed["sessions"].as_array().unwrap().len(), 1);
-    let record =
-        std::fs::read_to_string(dir.path().join("sessions").join(format!("{child}.jsonl")))
-            .unwrap();
-    let header: Value = serde_json::from_str(record.lines().next().unwrap()).unwrap();
-    assert_eq!(header["task"]["parent"], json!(session));
-    assert_eq!(header["task"]["role"], json!("explore"));
-    assert!(agent.end().success());
+/// A session in `dir` with a task child's requests answered by `child`
+/// and the rest by `parent`, prompted with `text`; the agent, the session,
+/// what it said up to the first turn's end, and the bodies sent.
+fn tasking(
+    dir: &Path,
+    parent: Vec<Reply>,
+    child: Vec<Reply>,
+    text: &str,
+) -> (Agent, String, Vec<Value>, mpsc::Receiver<Value>) {
+    tasking_routed(dir, parent, vec![(CHILD_ASKS, child)], text)
 }
 
-#[test]
-fn a_task_asks_a_person_under_its_own_session() {
-    let dir = tempfile::tempdir().unwrap();
-    let work = dir.path().join("work");
+/// [`tasking`], with `routes` for the requests they mark.
+fn tasking_routed(
+    dir: &Path,
+    parent: Vec<Reply>,
+    routes: Vec<(&'static str, Vec<Reply>)>,
+    text: &str,
+) -> (Agent, String, Vec<Value>, mpsc::Receiver<Value>) {
+    let work = dir.join("work");
     std::fs::create_dir_all(&work).unwrap();
-    let (url, _bodies) = serve_script(vec![
-        Reply::Call(
-            "call_task",
-            "task",
-            json!({ "description": "run it", "prompt": "Run echo.", "role": "general" }),
-        ),
-        Reply::Call(
-            "call_bash",
-            "bash",
-            json!({ "command": "echo from-the-child", "outside_sandbox": true }),
-        ),
-        Reply::Text(&["ran it"]),
-        Reply::Text(&["done"]),
-    ]);
-    configure(dir.path(), &url);
-    let mut agent = Agent::start(dir.path(), Some("key"));
+    let (url, bodies) = serve_routed(routes, parent, json!({ "data": [] }));
+    configure(dir, &url);
+    let mut agent = Agent::start(dir, Some("key"));
     let mut heard = Vec::new();
     agent.ask(
         "initialize",
@@ -1696,26 +1660,347 @@ fn a_task_asks_a_person_under_its_own_session() {
     let session = started["sessionId"].as_str().unwrap().to_string();
     agent.ask(
         "session/prompt",
-        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "go" }] }),
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": text }] }),
         &mut heard,
     );
+    (agent, session, heard, bodies)
+}
+
+/// Whether `message` is the agent saying `text`.
+fn says(message: &Value, text: &str) -> bool {
+    kind(message) == "agent_message" && update(message)["content"][0]["text"] == json!(text)
+}
+
+/// The child the session was told of first.
+fn told_child(heard: &[Value]) -> String {
+    (heard.iter())
+        .find(|message| kind(message) == "subagent_update")
+        .and_then(|message| update(message)["sessionId"].as_str())
+        .expect("a child was told of")
+        .to_string()
+}
+
+/// The bodies sent for the parent and for the child.
+fn split(bodies: &mpsc::Receiver<Value>) -> (Vec<Value>, Vec<Value>) {
+    bodies
+        .try_iter()
+        .partition(|body| !body.to_string().contains(CHILD_ASKS))
+}
+
+#[test]
+fn a_task_runs_in_the_background_and_its_reply_wakes_the_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    let (agent, session, mut heard, bodies) = tasking(
+        dir.path(),
+        vec![
+            Reply::Call(
+                "call_task",
+                "task",
+                json!({ "description": "find the greeting", "prompt": "Find where hello is said." }),
+            ),
+            Reply::Text(&["started"]),
+            Reply::Text(&["noted"]),
+        ],
+        vec![Reply::After(
+            Duration::from_millis(1500),
+            Box::new(Reply::Text(&["hello is in a.txt"])),
+        )],
+        "where is hello?",
+    );
+    // The call returns at once: the turn ends while the child runs.
+    agent.updates_until(&mut heard, |message| says(message, "started"));
+    agent.updates_until(&mut heard, is_idle);
+    let child = told_child(&heard);
+    let ran = tool_call(&heard, "call_task", "completed").expect("task ran");
+    assert_eq!(ran["rawOutput"]["taskSessionId"], json!(child), "{ran}");
+    assert!(
+        update(heard.last().unwrap())["background"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({ "type": "subagent", "sessionId": child })),
+        "{}",
+        heard.last().unwrap()
+    );
+    let first = (heard.iter())
+        .find(|message| kind(message) == "subagent_update")
+        .unwrap();
+    assert_eq!(first["params"]["sessionId"], json!(session));
+    assert_eq!(update(first)["title"], json!("find the greeting"));
+    assert_eq!(update(first)["capabilities"], json!({ "cancel": {} }));
+
+    // Its reply wakes the parent.
+    agent.updates_until(&mut heard, |message| says(message, "noted"));
+    agent.updates_until(&mut heard, is_idle);
+    assert_eq!(update(heard.last().unwrap())["background"], json!([]));
+    let last_told = (heard.iter())
+        .rfind(|message| kind(message) == "subagent_update")
+        .unwrap();
+    assert_eq!(update(last_told)["state"]["state"], json!("idle"));
+    assert_eq!(update(last_told)["capabilities"], Value::Null);
+
+    let (parent, children) = split(&bodies);
+    assert_eq!((parent.len(), children.len()), (3, 1));
+    assert!(offered(&parent[0]).contains(&"task".to_string()));
+    assert!(offered(&parent[0]).contains(&"task_stop".to_string()));
+    assert_eq!(
+        offered(&children[0]),
+        ["fs_read", "fs_glob", "fs_grep", "bash", "web_fetch"],
+    );
+    let child_request = children[0].to_string();
+    assert!(child_request.contains("Find where hello is said."));
+    assert!(child_request.contains("write nowhere"));
+    assert!(
+        !child_request.contains("where is hello?"),
+        "the child sees only its prompt"
+    );
+    assert!(!parent[1].to_string().contains("<task_result id="));
+    let told = parent[2].to_string();
+    assert!(
+        told.contains(&format!(
+            "<task_result id=\\\"{child}\\\" status=\\\"completed\\\">"
+        )),
+        "{told}"
+    );
+    assert!(told.contains("hello is in a.txt"), "{told}");
+    assert!(told.contains("not the person"), "{told}");
+
+    // Only the parent is listed; the child is recorded, naming it.
+    let mut agent = agent;
+    let listed = agent.ask("session/list", json!({}), &mut heard);
+    assert_eq!(listed["sessions"].as_array().unwrap().len(), 1);
+    let record =
+        std::fs::read_to_string(dir.path().join("sessions").join(format!("{child}.jsonl")))
+            .unwrap();
+    let header: Value = serde_json::from_str(record.lines().next().unwrap()).unwrap();
+    assert_eq!(header["task"]["parent"], json!(session));
+    assert_eq!(header["task"]["role"], json!("explore"));
+    assert!(agent.end().success());
+}
+
+#[test]
+fn a_task_asks_a_person_under_its_own_session_while_its_parent_is_idle() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, session, mut heard, _bodies) = tasking(
+        dir.path(),
+        vec![
+            Reply::Call(
+                "call_task",
+                "task",
+                json!({ "description": "run it", "prompt": "Run echo.", "role": "general" }),
+            ),
+            Reply::Text(&["started"]),
+            Reply::Text(&["done"]),
+        ],
+        vec![
+            Reply::After(
+                Duration::from_millis(1000),
+                Box::new(Reply::Call(
+                    "call_bash",
+                    "bash",
+                    json!({ "command": "echo from-the-child", "outside_sandbox": true }),
+                )),
+            ),
+            Reply::Text(&["ran it"]),
+        ],
+        "go",
+    );
+    agent.updates_until(&mut heard, |message| says(message, "started"));
+    agent.updates_until(&mut heard, is_idle);
     agent.updates_until(&mut heard, |message| {
         message["method"] == json!("session/request_permission")
     });
-    let child = (heard.iter())
-        .find(|message| kind(message) == "subagent_update")
-        .map(|message| update(message)["sessionId"].clone())
-        .expect("the child was told of first");
+    let child = told_child(&heard);
     let asked = heard.last().unwrap().clone();
-    assert_eq!(asked["params"]["sessionId"], child);
+    assert_eq!(asked["params"]["sessionId"], json!(child));
+    assert_ne!(child, session);
     agent.send(json!({ "jsonrpc": "2.0", "id": asked["id"],
                        "result": { "outcome": { "outcome": "selected", "optionId": "allow_once" } } }));
+    agent.updates_until(&mut heard, |message| says(message, "done"));
     agent.updates_until(&mut heard, is_idle);
-    assert_eq!(
-        update(heard.last().unwrap())["stopReason"],
-        json!("end_turn")
+    assert!(agent.end().success());
+}
+
+#[test]
+fn a_task_the_model_stops_is_not_told_of_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (agent, _session, mut heard, bodies) = tasking(
+        dir.path(),
+        vec![
+            Reply::Call(
+                "call_task",
+                "task",
+                json!({ "description": "slow", "prompt": "Take your time." }),
+            ),
+            Reply::StopTask("call_stop"),
+            Reply::Text(&["stopped it"]),
+        ],
+        vec![Reply::After(
+            Duration::from_secs(3),
+            Box::new(Reply::Text(&["late"])),
+        )],
+        "go",
+    );
+    agent.updates_until(&mut heard, |message| says(message, "stopped it"));
+    agent.updates_until(&mut heard, is_idle);
+    let stopped = tool_call(&heard, "call_stop", "completed").expect("task_stop ran");
+    assert!(stopped["rawOutput"]["stopped"].is_string(), "{stopped}");
+    assert_eq!(update(heard.last().unwrap())["background"], json!([]));
+    // Nothing more: the child's late reply starts no turn.
+    std::thread::sleep(Duration::from_secs(4));
+    let more: Vec<Value> = agent.said.try_iter().collect();
+    assert!(
+        !more.iter().any(|message| says(message, "late")),
+        "{more:?}"
+    );
+    let (parent, _) = split(&bodies);
+    assert_eq!(parent.len(), 3);
+    assert!(
+        !parent
+            .iter()
+            .any(|body| body.to_string().contains("<task_result id=")),
+    );
+    heard.extend(more);
+    assert!(agent.end().success());
+}
+
+#[test]
+fn a_task_goes_on_past_its_parents_cancel_and_the_client_can_stop_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, session, mut heard, bodies) = tasking_routed(
+        dir.path(),
+        // The turn that is cancelled.
+        vec![
+            Reply::Call(
+                "call_task",
+                "task",
+                json!({ "description": "quick", "prompt": "Say done." }),
+            ),
+            Reply::After(Duration::from_secs(3), Box::new(Reply::Text(&["never"]))),
+        ],
+        vec![
+            (
+                CHILD_ASKS,
+                vec![
+                    Reply::After(Duration::from_secs(1), Box::new(Reply::Text(&["done"]))),
+                    Reply::After(Duration::from_secs(4), Box::new(Reply::Text(&["late"]))),
+                ],
+            ),
+            // The second prompt's turn, which starts the second child.
+            (
+                "again, slowly",
+                vec![
+                    Reply::Call(
+                        "call_task_2",
+                        "task",
+                        json!({ "description": "slow", "prompt": "Say late." }),
+                    ),
+                    Reply::Text(&["started again"]),
+                ],
+            ),
+            // The turn the first child's report starts.
+            ("<task_result id=", vec![Reply::Text(&["noted"])]),
+        ],
+        "go",
+    );
+    // The parent's turn is cancelled while its child runs.
+    agent.updates_until(&mut heard, |message| kind(message) == "subagent_update");
+    let first = told_child(&heard);
+    agent.send(json!({ "jsonrpc": "2.0", "method": "session/cancel",
+                       "params": { "sessionId": session } }));
+    agent.updates_until(&mut heard, |message| {
+        is_idle(message) && update(message)["stopReason"] == json!("cancelled")
+    });
+    // The child still reports, and wakes the parent.
+    agent.updates_until(&mut heard, |message| says(message, "noted"));
+    agent.updates_until(&mut heard, is_idle);
+
+    // A child the client stops is not told of.
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "again, slowly" }] }),
+        &mut heard,
+    );
+    agent.updates_until(&mut heard, |message| says(message, "started again"));
+    agent.updates_until(&mut heard, is_idle);
+    let second = (heard.iter())
+        .filter(|message| kind(message) == "subagent_update")
+        .filter_map(|message| update(message)["sessionId"].as_str())
+        .find(|child| *child != first)
+        .unwrap()
+        .to_string();
+    agent.send(json!({ "jsonrpc": "2.0", "method": "session/cancel",
+                       "params": { "sessionId": second } }));
+    agent.updates_until(&mut heard, |message| {
+        kind(message) == "state_update" && update(message)["background"] == json!([])
+    });
+    std::thread::sleep(Duration::from_secs(4));
+    let more: Vec<Value> = agent.said.try_iter().collect();
+    assert!(
+        !more.iter().any(|message| kind(message) == "agent_message"),
+        "{more:?}"
+    );
+    let (parent, _) = split(&bodies);
+    let told = format!("<task_result id=\\\"{second}\\\"");
+    assert!(
+        !(parent.iter()).any(|body| body.to_string().contains(&told)),
+        "the stopped child was told of"
     );
     assert!(agent.end().success());
+}
+
+#[test]
+fn a_task_running_when_the_agent_ends_is_told_as_lost_in_the_next_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let (agent, session, mut heard, _bodies) = tasking(
+        dir.path(),
+        vec![
+            Reply::Call(
+                "call_task",
+                "task",
+                json!({ "description": "slow", "prompt": "Take your time." }),
+            ),
+            Reply::Text(&["started"]),
+        ],
+        vec![Reply::After(
+            Duration::from_secs(30),
+            Box::new(Reply::Text(&["late"])),
+        )],
+        "go",
+    );
+    agent.updates_until(&mut heard, |message| says(message, "started"));
+    agent.updates_until(&mut heard, is_idle);
+    let child = told_child(&heard);
+    assert!(agent.end().success());
+
+    let (url, bodies) = serve_script(vec![Reply::Text(&["ok"])]);
+    configure(dir.path(), &url);
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    agent.ask(
+        "session/resume",
+        json!({ "sessionId": session, "cwd": dir.path().join("work"), "mcpServers": [] }),
+        &mut heard,
+    );
+    assert!(
+        !heard
+            .iter()
+            .any(|message| kind(message) == "subagent_update"),
+        "no child runs"
+    );
+    prompt(&mut agent, &session, "again", &mut heard);
+    assert!(agent.end().success());
+    let sent = bodies.try_iter().next().unwrap().to_string();
+    assert!(
+        sent.contains(&format!(
+            "<task_result id=\\\"{child}\\\" status=\\\"lost\\\">"
+        )),
+        "{sent}"
+    );
 }
 
 #[test]

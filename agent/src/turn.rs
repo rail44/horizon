@@ -44,7 +44,6 @@ use crate::tools::worktree::{self, Entered};
 use crate::tools::{BuiltIn, HasPlace};
 use crate::{instructions, skills};
 use oi_kit_agent::skills::SkillOperation;
-use oi_kit_agent::subagent::{SubagentOperation, SubagentRunner};
 use oi_kit_agent::tool::ToolProvider;
 
 /// What a pass of the machine does, as the record keeps it.
@@ -186,7 +185,9 @@ impl Store {
         // Jobs the record says were running ran in an agent process that
         // is gone.
         if let Ok(lines) = record.lines() {
-            let started = (fold(&lines).jobs.into_iter())
+            let folded = fold(&lines);
+            jobs.lost_tasks(folded.tasks.into_iter().collect());
+            let started = (folded.jobs.into_iter())
                 .map(|(id, (command, log))| jobs::Listing {
                     id,
                     command,
@@ -466,10 +467,9 @@ pub(crate) struct Run {
 /// What tells the person of a skill file that did not read, once a session.
 pub(crate) type Tell = Arc<dyn Fn(&skills::Unread) + Send + Sync>;
 
-/// The `task` tool, and what runs the children it starts.
+/// The `task` and `task_stop` tools.
 pub(crate) struct Tasking {
     pub(crate) tool: Arc<dyn ToolProvider<Loaded>>,
-    pub(crate) children: Arc<dyn SubagentRunner<Loaded>>,
 }
 
 /// Runs the machine over `store` until it yields or `cancel` stops it; the
@@ -526,18 +526,11 @@ pub(crate) async fn run(
             skills::Found,
         )))));
     }
-    // The children the tools started, waited for before the model is asked
-    // again.
-    if let Some(tasks) = &run.tasks {
-        steps.push(Step::Operation(Arc::new(SubagentOperation::new(
-            tasks.children.clone(),
-        ))));
-    }
     steps.push(Step::Operation(
         Arc::new(UnhandledToolCallsOperation::new()),
     ));
-    // The reports of jobs that ended, once the calls are answered and
-    // before the model is asked again.
+    // The reports of jobs and children that ended, once the calls are
+    // answered and before the model is asked again.
     steps.push(Step::Operation(Arc::new(JobReports)));
     if let Some(decisions) = &run.continuation {
         steps.push(Step::Operation(Arc::new(Continuation::new(
