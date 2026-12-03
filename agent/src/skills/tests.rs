@@ -38,7 +38,9 @@ fn the_nearest_skill_of_a_name_wins_and_those_for_a_person_alone_are_left_out() 
         "",
     );
     skill(&repo.join(".agents/skills"), "deploy", "the top's", "");
-    skill(&below.join(".claude/skills"), "deploy", "the level's", "");
+    skill(&below.join(".agents/skills"), "deploy", "the level's", "");
+    // Another client's own directory: not read.
+    skill(&below.join(".claude/skills"), "theirs", "claude's", "");
     skill(&below.join(".horizon/skills"), "review", "horizon's", "");
     skill(&below.join(".agents/skills"), "review", "agents'", "");
     skill(
@@ -49,11 +51,12 @@ fn the_nearest_skill_of_a_name_wins_and_those_for_a_person_alone_are_left_out() 
     );
     skill(&home.join(".agents/skills"), "review", "the user's", "");
     skill(
-        &home.join(".claude/skills"),
+        &home.join(".agents/skills"),
         "notes",
         "the user's notes",
         "",
     );
+    skill(&home.join(".claude/skills"), "theirs", "claude's", "");
 
     let prompting = Prompting::new(Some(home.clone()), vec![repo.clone()]);
     let found = find(&prompting, &below);

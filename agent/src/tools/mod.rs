@@ -312,7 +312,7 @@ fn definitions() -> Vec<Tool> {
             "Move this session into a new git worktree of its repository, on a new branch \
              `horizon/<name>` at the current HEAD, made under `.horizon/worktrees/` at the \
              repository's top level. Use it when the person or the project's instructions \
-             (AGENTS.md, CLAUDE.md) ask you to work in a worktree, or before writing a \
+             (AGENTS.md) ask you to work in a worktree, or before writing a \
              repository's primary checkout, which the sandbox does not write until a person \
              allows it. From the next call on, every tool works there and relative paths \
              resolve there. Uncommitted changes are not carried over; files the repository \
