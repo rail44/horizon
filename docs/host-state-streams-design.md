@@ -1,0 +1,113 @@
+# The host's state as streams
+
+Status: decided 2026-12-03 (board #95); being built.
+
+What a plugin learns from the host crosses the boundary in one of four
+forms, by what it is. The host's state -- what has a value now and
+changes -- reaches a plugin as that value and a stream of it, which the
+SDK makes one signal of. So the SDK has one thing to do for every state
+the host has, and a change to what a guest reaches is made in the WIT
+and the host (`crates/horizon-ui/wit/plugin.wit`, `src/plugin_host.rs`),
+not by more of the SDK making up for the host's shape.
+
+## Four forms
+
+| What | Form |
+|---|---|
+| State: a value now, which changes | `tuple<T, stream<T>>`: the value now, then the latest each time it changes |
+| An event: something that happened at a node | `events.handle`, with all of the event in its data |
+| Input and output: items, each of which counts | `stream<T>` alone: every item, in order |
+| A question of the page at a moment | a function taking what is asked about (`under(x, y)`) |
+
+**State.** A function that gives a value with a stream of it gives the
+value as it is now, then the latest each time it changes: a value not
+read before the next is skipped. Dropping the stream stops it; the host
+follows a state only while a plugin holds a stream of it. The value now
+is part of the type, so a signal made of it has a value before the view
+first draws, without relying on when a read is answered.
+
+**An event** carries what a handler needs of it. A handler that reads the
+page to learn what its event should have said (a pointer's place within
+the element, read as `page.bounds` in a slider's handler) is a gap in the
+event's data, not a question.
+
+**Input and output** is a stream of items none of which may be lost:
+none crosses as a stream yet (the agent program's lines are `receive`, an
+`async func` of its `process`); one that does is a `stream<T>` given
+alone.
+
+**A question** takes what it asks about and is answered from the page as
+it is while the host has called the plugin (`document.under`). What the
+SDK reads again after every layout to see whether it changed is state,
+not a question.
+
+## The state a plugin follows
+
+- **The workspace**: one record of its sessions, the session of the pane
+  with the keys (`focus`) and what the cursor is on (`cursor`). They are
+  one value because they refer to each other -- the focus and the cursor
+  name sessions of the list -- and a plugin given them apart could see
+  the cursor on a session the list does not have yet. A view that uses
+  one of them takes it out with a `memo`, which passes a change on only
+  when its own value changes. `horizon:ui/sessions` keeps the session's
+  types and has no function; reading the sessions is using the
+  workspace.
+- **The theme's seed.**
+- **An element's size as laid out**, and **where a scrolled element is
+  scrolled to.**
+- **A file's changes**: a watched file, as the number of times it has
+  changed and sat still, or why it cannot be watched.
+- **Whether a modal view is over the workspace.**
+
+Each is one function in its interface, and `uses` names it as it names
+any (`workspace.workspace`, or the interface whole).
+
+## On each side
+
+**The host** makes every state's stream with one writer, `Latest<T>`, a
+wasmtime `StreamProducer` over the feed of that state: it starts with
+the value given now as already given, and at each read gives the value
+if it changed since the last given, else waits. A function that gives a
+state is that one writer over its feed and nothing else.
+
+**The SDK** makes every state's signal with one function, which takes
+the value now and the stream: the signal starts on the value, and a task
+reads the stream into it for as long as what made it lasts. A view reads
+the signal, as it reads any.
+
+## When a value arrives
+
+A value arrives as the plugin's task reads it, which is when the host
+next drives the plugin's tasks: as a watch's `changed` coming back does
+now. A plugin that waits on many things one after another (the board
+reading its file in many reads) waits a frame each time; that is apart
+from this design and not changed by it.
+
+## What goes
+
+`sessions.all` and `sessions.watch`, `workspace.focus`, `cursor` and
+`watch`, `theme.current`, `files.watch` and `modal.closed`, with what
+the SDK did around them: the task that waited on a watch and read again,
+and the reading again after every layout that `El::size`, the windowed
+list and `follow_tail` do. Nothing is kept for a plugin built before
+this: an extension named in `config.toml`'s `extensions` is built again.
+
+## Later
+
+- The events whose data does not cross (`event-data`'s `other`) and the
+  handlers that read the page for what their event should have said:
+  found and brought to the owner, apart from this.
+- The page's selection (`document.selection`, `inline-text`) stays a
+  question for now.
+- The agent program's lines may become a `stream<string>` given alone.
+
+## Stages
+
+1. The workspace as a state, the host's writer and the SDK's function,
+   with the list of sessions and the board moved to it. What is checked:
+   that a stream the host writes runs in the plugin's `run_concurrent`,
+   that a `tuple<T, stream<T>>` is generated and runs, that dropping the
+   stream stops the writer, that a value reaches the page no later than a
+   watch's did, and that an open stream does not keep a plugin's
+   instance.
+2. The rest of the state, and what goes.
