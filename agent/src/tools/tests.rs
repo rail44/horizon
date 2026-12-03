@@ -468,3 +468,31 @@ async fn a_foreground_call_returns_when_its_shell_exits_and_ends_what_it_left_ru
     tokio::time::sleep(Duration::from_millis(2500)).await;
     assert!(!marker.exists(), "what the command left running went on");
 }
+
+#[test]
+fn a_search_without_a_key_reaches_exas_public_server_once_a_person_lets_it() {
+    use web::search::{Exa, ExaPublic};
+    let dir = tempfile::tempdir().unwrap();
+    let searching = |search: Arc<dyn web::Search>| {
+        place::Places::for_test(dir.path())
+            .searching(Some(search))
+            .place("s", dir.path(), dir.path())
+    };
+    let search = json!({ "query": "x" });
+    let keyless = searching(Arc::new(ExaPublic::new().unwrap()));
+    let asked = reach(&keyless, "web_search", search.clone()).unwrap();
+    assert_eq!(asked.hosts, ["mcp.exa.ai"]);
+    keyless.allow_host("mcp.exa.ai");
+    assert!(
+        (reach(&keyless, "web_search", search.clone()).unwrap())
+            .hosts
+            .is_empty()
+    );
+    // A key of the person's names the service: it is not asked about.
+    let keyed = searching(Arc::new(Exa::with_key(Some("key".into())).unwrap()));
+    assert!(
+        (reach(&keyed, "web_search", search).unwrap())
+            .hosts
+            .is_empty()
+    );
+}

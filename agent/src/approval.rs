@@ -135,7 +135,7 @@ impl<S: HasPlace + Send + Sync + 'static> ToolApproval<S> for Tiers {
         let Some(reach) = reach(session, &call.name, &call.arguments).await else {
             return Ok(());
         };
-        if call.name == "web_fetch" {
+        if call.name == "web_fetch" || call.name == "web_search" {
             for host in &reach.hosts {
                 session.place().allow_host(host);
             }
@@ -225,6 +225,14 @@ pub(crate) fn verdict(tool: &str, reach: &Reach) -> ApprovalDecision {
     }
     if !reach.hosts.is_empty() {
         let hosts: Vec<String> = reach.hosts.iter().map(|host| format!("`{host}`")).collect();
+        if tool == "web_search" {
+            return ask(format!(
+                "`web_search` asks to send its query to {}, Exa's public search, used when no \
+                 EXA_API_KEY is set. Allowing opens it for the rest of the session (for bash in \
+                 the sandbox too).",
+                hosts.join(", ")
+            ));
+        }
         if tool == "web_fetch" {
             return ask(format!(
                 "`web_fetch` asks to reach {}. Allowing opens it for the rest of the session \
@@ -325,6 +333,15 @@ mod tests {
             asks(verdict("bash", &hosts))
                 .unwrap()
                 .contains("`example.com`")
+        );
+        let public = Reach {
+            hosts: vec!["mcp.exa.ai".into()],
+            ..Reach::default()
+        };
+        let asked = asks(verdict("web_search", &public)).unwrap();
+        assert!(
+            asked.contains("`mcp.exa.ai`") && asked.contains("EXA_API_KEY"),
+            "{asked}"
         );
     }
 

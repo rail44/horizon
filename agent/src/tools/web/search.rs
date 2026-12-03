@@ -1,13 +1,18 @@
 //! `web_search` through a search service, behind [`Search`] so another can
-//! stand in. The one there is now is Exa's search API, its key
-//! `EXA_API_KEY` read from the environment when the agent starts.
+//! stand in. Exa answers it: through its search API with the key
+//! `EXA_API_KEY` read from the environment when the agent starts, or
+//! without a key through its public MCP server ([`ExaPublic`]), which a
+//! person lets the session reach first. What one call returns of the
+//! results' excerpts is capped in all ([`MAX_TOTAL_CONTENT_CHARACTERS`]).
 
+use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use reqwest::header::HeaderValue;
-use reqwest::{Client, Url, redirect};
+use reqwest::header::{HeaderValue, RETRY_AFTER};
+use reqwest::{Client, StatusCode, Url, redirect};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use super::{cut, read_capped};
 use crate::tools::input::WebSearch as Input;
@@ -17,10 +22,15 @@ use crate::tools::output::{Response, SearchResult, WebSearch, error};
 pub(crate) const EXA_KEY: &str = "EXA_API_KEY";
 
 const EXA_ENDPOINT: &str = "https://api.exa.ai/search";
+/// Exa's public MCP server, which answers without a key.
+const EXA_PUBLIC_ENDPOINT: &str = "https://mcp.exa.ai/mcp";
+/// The host of [`EXA_PUBLIC_ENDPOINT`].
+const EXA_PUBLIC_HOST: &str = "mcp.exa.ai";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
-const MAX_TOTAL_CONTENT_CHARACTERS: usize = 20_000;
+/// The excerpts one call returns in all, in characters: 10,000 tokens.
+pub(crate) const MAX_TOTAL_CONTENT_CHARACTERS: usize = 40_000;
 const MAX_TITLE_CHARACTERS: usize = 500;
 const MAX_URL_CHARACTERS: usize = 2_048;
 const MAX_FIELD_CHARACTERS: usize = 500;
@@ -28,14 +38,25 @@ const MAX_FIELD_CHARACTERS: usize = 500;
 /// A search service.
 #[async_trait]
 pub(crate) trait Search: Send + Sync {
-    /// At most `count` results for `query`, each with at most
-    /// `max_characters` of what it says.
-    async fn search(
-        &self,
-        query: &str,
-        count: usize,
-        max_characters: usize,
-    ) -> Result<Vec<SearchResult>, String>;
+    /// At most `count` results for `query`, each with what the service
+    /// excerpts of it.
+    async fn search(&self, query: &str, count: usize) -> Result<Vec<SearchResult>, String>;
+
+    /// The host queries go to, when no key of the person's names the
+    /// service: a person lets the session reach it first.
+    fn asks_to_reach(&self) -> Option<&str> {
+        None
+    }
+}
+
+/// A client of a search service: HTTPS alone, no proxy, no redirect.
+fn client() -> reqwest::ClientBuilder {
+    Client::builder()
+        .https_only(true)
+        .no_proxy()
+        .redirect(redirect::Policy::none())
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(REQUEST_TIMEOUT)
 }
 
 /// Exa's search API.
@@ -48,14 +69,7 @@ impl Exa {
     /// Exa with `key`; `None` when no key is given.
     pub(crate) fn with_key(key: Option<String>) -> Option<Self> {
         let key = key.filter(|key| !key.trim().is_empty())?;
-        let client = Client::builder()
-            .https_only(true)
-            .no_proxy()
-            .redirect(redirect::Policy::none())
-            .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(REQUEST_TIMEOUT)
-            .build()
-            .ok()?;
+        let client = client().build().ok()?;
         Some(Self { client, key })
     }
 
@@ -69,19 +83,13 @@ impl Exa {
 struct ExaRequest<'a> {
     query: &'a str,
     num_results: usize,
-    contents: ExaContents<'a>,
+    contents: ExaContents,
 }
 
+/// Exa's own excerpts, as long as it makes them.
 #[derive(Serialize)]
-struct ExaContents<'a> {
-    highlights: ExaHighlights<'a>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ExaHighlights<'a> {
-    query: &'a str,
-    max_characters: usize,
+struct ExaContents {
+    highlights: bool,
 }
 
 #[derive(Deserialize)]
@@ -108,21 +116,11 @@ struct ExaResult {
 
 #[async_trait]
 impl Search for Exa {
-    async fn search(
-        &self,
-        query: &str,
-        count: usize,
-        max_characters: usize,
-    ) -> Result<Vec<SearchResult>, String> {
+    async fn search(&self, query: &str, count: usize) -> Result<Vec<SearchResult>, String> {
         let body = ExaRequest {
             query,
             num_results: count,
-            contents: ExaContents {
-                highlights: ExaHighlights {
-                    query,
-                    max_characters,
-                },
-            },
+            contents: ExaContents { highlights: true },
         };
         let body = serde_json::to_vec(&body).map_err(|why| why.to_string())?;
         let mut key = HeaderValue::from_str(&self.key)
@@ -146,38 +144,204 @@ impl Search for Exa {
         }
         let response: ExaResponse = serde_json::from_slice(&bytes)
             .map_err(|why| format!("Exa search returned invalid JSON: {why}"))?;
-        let mut remaining = MAX_TOTAL_CONTENT_CHARACTERS;
-        let mut results = Vec::new();
-        for result in response.results.into_iter().take(count) {
-            let Some(url) = public_url(self.redact(&result.url)) else {
-                continue;
-            };
-            let content = match result.highlights.is_empty() {
-                true => result.text.unwrap_or_default(),
-                false => result.highlights.join("\n\n"),
-            };
-            let (content, _) = cut(&self.redact(&content), remaining.min(max_characters));
-            remaining = remaining.saturating_sub(content.chars().count());
-            let field = |value: Option<String>| {
-                value.map(|value| cut(&self.redact(&value), MAX_FIELD_CHARACTERS).0)
-            };
-            results.push(SearchResult {
-                title: cut(
-                    &self.redact(&result.title.unwrap_or_default()),
-                    MAX_TITLE_CHARACTERS,
+        Ok((response.results.into_iter().take(count))
+            .filter_map(|result| {
+                let content = match result.highlights.is_empty() {
+                    true => result.text.unwrap_or_default(),
+                    false => result.highlights.join("\n\n"),
+                };
+                found(
+                    self.redact(&result.title.unwrap_or_default()),
+                    self.redact(&result.url),
+                    self.redact(&content),
+                    result.published_date.map(|value| self.redact(&value)),
+                    result.author.map(|value| self.redact(&value)),
                 )
-                .0,
-                url,
-                content,
-                published_date: field(result.published_date),
-                author: field(result.author),
-            });
-            if remaining == 0 {
-                break;
-            }
-        }
-        Ok(results)
+            })
+            .collect())
     }
+}
+
+/// Exa's public MCP server, asked with no key: its search tool called
+/// alone, without a session. It answers only over IPv4 reached directly.
+pub(crate) struct ExaPublic {
+    client: Client,
+}
+
+impl ExaPublic {
+    pub(crate) fn new() -> Option<Self> {
+        let client = (client().local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED)))
+            .build()
+            .ok()?;
+        Some(Self { client })
+    }
+}
+
+/// The MCP call of Exa's search tool for `query`.
+fn public_request(query: &str, count: usize) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": "web_search_exa",
+            "arguments": { "query": query, "numResults": count },
+        },
+    })
+}
+
+#[async_trait]
+impl Search for ExaPublic {
+    async fn search(&self, query: &str, count: usize) -> Result<Vec<SearchResult>, String> {
+        let body =
+            serde_json::to_vec(&public_request(query, count)).map_err(|why| why.to_string())?;
+        let mut response = (self.client.post(EXA_PUBLIC_ENDPOINT))
+            .header("content-type", "application/json")
+            .header("accept", "application/json, text/event-stream")
+            .body(body)
+            .send()
+            .await
+            .map_err(|why| format!("Exa's public search request failed: {why}"))?;
+        let status = response.status();
+        let retry = (response.headers().get(RETRY_AFTER))
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
+        let bytes = read_capped(&mut response, MAX_RESPONSE_BYTES, "Exa").await?;
+        let results = public_answer(status, retry.as_deref(), &bytes)?;
+        Ok(results.into_iter().take(count).collect())
+    }
+
+    fn asks_to_reach(&self) -> Option<&str> {
+        Some(EXA_PUBLIC_HOST)
+    }
+}
+
+/// What lifts the public server's limits, told with each of its failures.
+const KEY_HINT: &str = "Searching without a key is limited by Exa; with EXA_API_KEY set in \
+                        Horizon's environment it is not.";
+
+/// The results an answer of Exa's public server gives, or why there are
+/// none.
+fn public_answer(
+    status: StatusCode,
+    retry: Option<&str>,
+    bytes: &[u8],
+) -> Result<Vec<SearchResult>, String> {
+    if status == StatusCode::TOO_MANY_REQUESTS {
+        let wait = retry.map_or_else(String::new, |retry| format!(" (retry after {retry})"));
+        return Err(format!(
+            "Exa's public search refused the query: its free limit is reached{wait}. {KEY_HINT}"
+        ));
+    }
+    let text = String::from_utf8_lossy(bytes);
+    if !status.is_success() {
+        return Err(format!(
+            "Exa's public search returned HTTP {status}: {}. {KEY_HINT}",
+            cut(text.trim(), 2_000).0
+        ));
+    }
+    // One JSON object, or the events of a stream with it as their data.
+    let message: Value = serde_json::from_str(text.trim())
+        .ok()
+        .or_else(|| {
+            (text.lines())
+                .filter_map(|line| line.strip_prefix("data:"))
+                .find_map(|data| serde_json::from_str(data.trim()).ok())
+        })
+        .ok_or_else(|| "Exa's public search returned no JSON-RPC message".to_string())?;
+    if let Some(failure) = message.get("error") {
+        let said = failure["message"].as_str().unwrap_or("an error");
+        return Err(format!(
+            "Exa's public search failed: {}. {KEY_HINT}",
+            cut(said, 2_000).0
+        ));
+    }
+    let result = &message["result"];
+    let said: String = (result["content"].as_array().into_iter().flatten())
+        .filter_map(|content| content["text"].as_str())
+        .collect::<Vec<_>>()
+        .join(RULE);
+    if result["isError"] == json!(true) {
+        return Err(format!(
+            "Exa's public search failed: {}. {KEY_HINT}",
+            cut(said.trim(), 2_000).0
+        ));
+    }
+    Ok(blocks(&said))
+}
+
+/// The rule between results in what Exa's search tool writes.
+const RULE: &str = "\n\n---\n\n";
+/// The fields of a result, each on a line of its own.
+const FIELDS: [&str; 4] = ["Title:", "URL:", "Published:", "Author:"];
+
+/// The results Exa's search tool writes as text: blocks apart by a rule,
+/// each `Title:`, `URL:`, `Published:` and `Author:` on lines of their own,
+/// then `Highlights:` (or `Text:`) and the excerpts to the block's end. A
+/// rule in the excerpts, not followed by a result's first field, is theirs.
+fn blocks(said: &str) -> Vec<SearchResult> {
+    let mut parts: Vec<String> = Vec::new();
+    for part in said.split(RULE) {
+        let starts = FIELDS[..2]
+            .iter()
+            .any(|name| part.trim_start().starts_with(name));
+        match parts.last_mut() {
+            Some(last) if !starts => {
+                last.push_str(RULE);
+                last.push_str(part);
+            }
+            _ => parts.push(part.to_string()),
+        }
+    }
+    (parts.iter()).filter_map(|part| block(part)).collect()
+}
+
+/// One result Exa's search tool writes.
+fn block(part: &str) -> Option<SearchResult> {
+    let mut fields: [Option<String>; 4] = Default::default();
+    let mut lines = part.trim().lines();
+    let mut content = Vec::new();
+    for line in lines.by_ref() {
+        if let Some((at, value)) = (FIELDS.iter().enumerate())
+            .find_map(|(at, name)| Some((at, line.strip_prefix(name)?.trim())))
+        {
+            fields[at] = (!value.is_empty() && value != "N/A").then(|| value.to_string());
+        } else if let Some(rest) =
+            (line.strip_prefix("Highlights:")).or_else(|| line.strip_prefix("Text:"))
+        {
+            content.push(rest.trim_start());
+            break;
+        }
+    }
+    content.extend(lines);
+    let [title, url, published, author] = fields;
+    found(
+        title.unwrap_or_default(),
+        url?,
+        content.join("\n").trim().to_string(),
+        published,
+        author,
+    )
+}
+
+/// A result, its fields within their sizes; `None` when its URL is not an
+/// http(s) one of a sensible length.
+fn found(
+    title: String,
+    url: String,
+    content: String,
+    published_date: Option<String>,
+    author: Option<String>,
+) -> Option<SearchResult> {
+    let url = public_url(url)?;
+    let field = |value: Option<String>| value.map(|value| cut(&value, MAX_FIELD_CHARACTERS).0);
+    Some(SearchResult {
+        title: cut(&title, MAX_TITLE_CHARACTERS).0,
+        url,
+        content,
+        published_date: field(published_date),
+        author: field(author),
+    })
 }
 
 /// `url`, when it is an http(s) URL of a sensible length.
@@ -189,28 +353,37 @@ fn public_url(url: String) -> Option<String> {
     matches!(parsed.scheme(), "http" | "https").then_some(url)
 }
 
+/// `results` with their excerpts cut to `budget` characters in all, those
+/// past it kept by title and URL; whether any was cut.
+fn within(results: Vec<SearchResult>, budget: usize) -> (Vec<SearchResult>, bool) {
+    let mut left = budget;
+    let mut truncated = false;
+    let results = (results.into_iter())
+        .map(|mut result| {
+            let (content, was_cut) = cut(&result.content, left);
+            truncated |= was_cut;
+            left -= content.chars().count();
+            result.content = content;
+            result
+        })
+        .collect();
+    (results, truncated)
+}
+
 /// Searches for `input` with `service`.
 pub(crate) async fn search(service: &dyn Search, input: &Input) -> Response {
-    match (service.search(&input.query, input.count(), input.max_characters())).await {
-        Ok(results) => Response::succeeded(WebSearch {
-            query: input.query.clone(),
-            results,
-        }),
+    match (service.search(&input.query, input.count())).await {
+        Ok(results) => {
+            let (results, truncated) = within(results, MAX_TOTAL_CONTENT_CHARACTERS);
+            Response::succeeded(WebSearch {
+                query: input.query.clone(),
+                results,
+                truncated,
+            })
+        }
         Err(why) => error(why),
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn exa_needs_a_key_and_hides_it_in_what_it_answers() {
-        assert!(Exa::with_key(None).is_none());
-        assert!(Exa::with_key(Some("  ".into())).is_none());
-        let exa = Exa::with_key(Some("secret-key".into())).unwrap();
-        assert_eq!(exa.redact("bad key secret-key"), "bad key [REDACTED]");
-        assert_eq!(public_url("ftp://example.com".into()), None);
-        assert!(public_url("https://example.com/a".into()).is_some());
-    }
-}
+mod tests;

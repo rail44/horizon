@@ -60,8 +60,11 @@ impl Start {
                 std::env::temp_dir().join("horizon-agent"),
             )
             .searching(
-                tools::web::search::Exa::with_key(var(tools::web::search::EXA_KEY))
-                    .map(|exa| Arc::new(exa) as Arc<dyn tools::web::Search>),
+                match tools::web::search::Exa::with_key(var(tools::web::search::EXA_KEY)) {
+                    Some(exa) => Some(Arc::new(exa) as Arc<dyn tools::web::Search>),
+                    None => (tools::web::search::ExaPublic::new())
+                        .map(|exa| Arc::new(exa) as Arc<dyn tools::web::Search>),
+                },
             )
             .with_prompting(Prompting::new(
                 var("HOME").map(PathBuf::from),

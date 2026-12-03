@@ -162,6 +162,9 @@ pub(crate) struct WebFetch {
 pub(crate) struct WebSearch {
     pub(crate) query: String,
     pub(crate) results: Vec<SearchResult>,
+    /// Whether the excerpts were cut, at the most one call returns.
+    #[serde(default)]
+    pub(crate) truncated: bool,
 }
 
 /// One result of `web_search`.
