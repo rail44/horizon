@@ -355,6 +355,12 @@ impl El {
         state(host::scrolled(id(self)))
     }
 
+    /// How many lines a text field's text takes, wrapped ones counted,
+    /// following it as it changes: given as [`El::size`] is.
+    pub fn lines(self) -> Accessor<Option<u32>> {
+        state(host::lines(id(self)))
+    }
+
     /// Whether the focus is on the element itself (`:focus`), as the
     /// focus events say.
     pub fn has_focus(self) -> Accessor<bool> {
@@ -425,27 +431,12 @@ impl Page<'_> {
         })
     }
 
-    /// An element's width and height.
-    pub fn size(&self, element: El) -> Option<(f64, f64)> {
-        host::size_of(id(element))
-    }
-
     /// The plugin's elements drawn at a point of the page, innermost
     /// first.
     pub fn under(&self, x: f32, y: f32) -> Vec<El> {
         (host::under(x, y).into_iter())
             .map(|under| El(node(under)))
             .collect()
-    }
-
-    /// How far a scrolling element is scrolled down, and how far it can be.
-    pub fn scrolled(&self, element: El) -> Option<(f64, f64)> {
-        host::scrolled_of(id(element))
-    }
-
-    /// How many lines a text field's text takes, wrapped ones counted.
-    pub fn lines(&self, field: El) -> Option<usize> {
-        host::lines(id(field)).map(|lines| lines as usize)
     }
 
     /// Whether the keys go to this element.
@@ -457,28 +448,22 @@ impl Page<'_> {
     pub fn has_focus_within(&self, element: El) -> bool {
         host::has_focus_within(id(element))
     }
+}
 
-    /// The text selected on the page outside any field, as far as it is
-    /// in the plugin's own elements: for each element whose own lines of
-    /// text the selection covers part of, the bytes of that text
-    /// ([`inline_text`](Self::inline_text)) it covers.
-    pub fn selection(&self) -> Vec<(El, usize, usize)> {
-        (host::selection().into_iter())
-            .map(|selected| {
-                (
-                    El(node(selected.node)),
-                    selected.start as usize,
-                    selected.end as usize,
-                )
-            })
-            .collect()
-    }
+/// The text selected on the page outside any field, as far as it is in
+/// the plugin's own elements, following it as it changes: for each
+/// element whose own lines of text the selection covers part of, that
+/// text and the bytes of it covered.
+pub fn selection() -> Accessor<Vec<Selected>> {
+    state(host::selection())
+}
 
-    /// The text an element lays out in lines of its own: its text nodes'
-    /// and its inline descendants', in order. `None` for an element that
-    /// lays out blocks, or has not been laid out.
-    pub fn inline_text(&self, element: El) -> Option<String> {
-        host::inline_text(id(element))
+pub use bindings::horizon::ui::document::Selected;
+
+impl Selected {
+    /// The element.
+    pub fn element(&self) -> El {
+        El(node(self.node))
     }
 }
 

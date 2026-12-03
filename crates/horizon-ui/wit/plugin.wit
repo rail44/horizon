@@ -109,7 +109,6 @@ interface document {
         height: f64,
     }
     bounds-of: func(node: u64) -> option<bounds>;
-    size-of: func(node: u64) -> option<tuple<f64, f64>>;
     /// A node's size as laid out, width and height, a state: none before
     /// it is laid out. A change is given in the frame it is laid out in,
     /// and what follows from it is laid out again before that frame is
@@ -117,29 +116,29 @@ interface document {
     size: func(node: u64) -> tuple<option<tuple<f64, f64>>, stream<option<tuple<f64, f64>>>>;
     /// The plugin's nodes drawn at a point, innermost first.
     under: func(x: f32, y: f32) -> list<u64>;
-    scrolled-of: func(node: u64) -> option<tuple<f64, f64>>;
     /// How far a scrolling node is scrolled down, and how far it can be,
     /// a state: given as `size` is.
     scrolled: func(node: u64) -> tuple<option<tuple<f64, f64>>, stream<option<tuple<f64, f64>>>>;
-    lines: func(node: u64) -> option<u32>;
+    /// How many lines a text field's text takes, wrapped ones counted, a
+    /// state: given as `size` is.
+    lines: func(node: u64) -> tuple<option<u32>, stream<option<u32>>>;
     has-focus: func(node: u64) -> bool;
     has-focus-within: func(node: u64) -> bool;
 
     /// A part of the text selected on the page: an element of the
-    /// plugin's whose own lines of text the selection covers part of, and
-    /// the bytes of that text (`inline-text`) it covers.
+    /// plugin's whose own lines of text the selection covers part of, the
+    /// text it lays out in lines of its own (its text nodes' and its
+    /// inline descendants', in order), and the bytes of that text it
+    /// covers.
     record selected {
         node: u64,
+        text: string,
         start: u32,
         end: u32,
     }
     /// The text selected on the page outside any field, as far as it is
-    /// in the plugin's own elements.
-    selection: func() -> list<selected>;
-    /// The text an element lays out in lines of its own: its text nodes'
-    /// and its inline descendants', in order. None for an element that
-    /// lays out blocks, or has not been laid out.
-    inline-text: func(node: u64) -> option<string>;
+    /// in the plugin's own elements, a state: as it is after each layout.
+    selection: func() -> tuple<list<selected>, stream<list<selected>>>;
 }
 
 /// What every plugin exports: the events at the nodes it listens at,
@@ -598,12 +597,20 @@ interface keys {
         alone: bool,
     }
 
-    /// From the element with the focus outwards, those that keep keys.
-    /// Asked while the page is lent, as `has-focus-within` is.
-    focused: func() -> list<kept>;
+    /// Where the focus is, as far as its keys go.
+    record focus {
+        /// From the element with the focus outwards, those that keep
+        /// keys.
+        kept: list<kept>,
+        /// Whether the element with the focus is a field text is typed
+        /// into.
+        typing: bool,
+    }
 
-    /// Whether the element with the focus is a field text is typed into.
-    typing: func() -> bool;
+    /// Where the focus is, a state: as it is after each layout, which a
+    /// move of the focus or a change of the keys an element keeps is
+    /// laid out in.
+    focused: func() -> tuple<focus, stream<focus>>;
 }
 
 /// What a plugin that shows the status bar exports: the view the bottom

@@ -11,7 +11,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use horizon_ui::Accessor;
-use horizon_ui::{Callback, El, Page, el};
+use horizon_ui::guest::Selected;
+use horizon_ui::{Callback, El, el};
 use horizon_ui::{Resource, Setter, Stored, effect, memo, signal, untrack};
 use horizon_wiki::Store;
 
@@ -505,16 +506,15 @@ impl State {
         self.on_back.run(());
     }
 
-    /// The logical characters the page's selection covers, read through
-    /// the runs of text the blocks drew.
-    pub(super) fn selected(&self, page: &Page) -> Option<Range<usize>> {
+    /// The logical characters `selection` covers, read through the runs
+    /// of text the blocks drew.
+    pub(super) fn selected(&self, selection: &[Selected]) -> Option<Range<usize>> {
         let held = self.held();
         let pieces = held.pieces.borrow();
         let mut covered: Option<Range<usize>> = None;
-        for (root, start, end) in page.selection() {
-            let Some(text) = page.inline_text(root) else {
-                continue;
-            };
+        for selected in selection {
+            let (root, text) = (selected.element(), &selected.text);
+            let (start, end) = (selected.start as usize, selected.end as usize);
             // Each run is found where it is in the element's text, in
             // order.
             let mut from = 0;

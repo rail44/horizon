@@ -35,8 +35,7 @@ use std::rc::Rc;
 
 use horizon_ui::{Accessor, Keyed};
 use horizon_ui::{
-    Callback, Component, El, dispatched, each_layout, el, prevent_default, relayout,
-    stop_propagation,
+    Callback, Component, El, each_layout, el, prevent_default, relayout, stop_propagation,
 };
 use horizon_ui::{effect, memo, untrack};
 
@@ -477,17 +476,24 @@ fn build(given: Wiki) -> El {
         }),
     );
 
-    // After each layout: the selection as it is now, and the passage to
-    // bring into view.
+    // The selection, as the page's characters it covers.
+    let selection = horizon_ui::guest::selection();
+    effect(move |_: Option<()>| {
+        let given = selection.get();
+        if state.page.get_untracked().is_none() {
+            return;
+        }
+        let selected = state.selected(&given);
+        if selected != state.selection.get_untracked() {
+            state.set_selection.set(selected);
+        }
+    });
+
+    // After each layout: the passage to bring into view.
     let laid = held.clone();
     each_layout(move |page| {
         if state.page.get_untracked().is_none() {
             return;
-        }
-        let selected = state.selected(page);
-        if selected != state.selection.get_untracked() {
-            state.set_selection.set(selected);
-            relayout();
         }
         let fits = margin_width.get_untracked();
         let scale = unit_size
@@ -531,12 +537,11 @@ fn build(given: Wiki) -> El {
     });
 
     // A line is three of the body's lines; a page most of the box.
+    let size = scroll.size();
     let scroll_by = move |lines: f64, pages: f64| {
         move || {
-            dispatched(move |page| {
-                let height = page.size(scroll).map_or(0., |(_, height)| height);
-                scroll.scroll_by(0., lines * 26. * 3. + pages * height * 0.8);
-            });
+            let height = size.get_untracked().map_or(0., |(_, height)| height);
+            scroll.scroll_by(0., lines * 26. * 3. + pages * height * 0.8);
         }
     };
     // The next thread, or the one before, around the page's.

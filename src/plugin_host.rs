@@ -65,6 +65,9 @@ wasmtime::component::bindgen!({
         "horizon:ui/workspace.workspace": store | trappable,
         "horizon:ui/document.size": store | trappable,
         "horizon:ui/document.scrolled": store | trappable,
+        "horizon:ui/document.lines": store | trappable,
+        "horizon:ui/document.selection": store | trappable,
+        "horizon:ui/keys.focused": store | trappable,
         "horizon:ui/modal.[method]modal.shown": store | trappable,
         "horizon:ui/agent-program.[method]process.receive": async | store | trappable,
         default: trappable,
@@ -342,7 +345,7 @@ const USED: &[(&str, &[&str])] = &[
     ),
     ("modal", &["modal"]),
     ("workspace", &["workspace", "set-cursor"]),
-    ("keys", &["focused", "typing"]),
+    ("keys", &["focused"]),
     ("agent-program", &["start", "mcp-servers", "process"]),
 ];
 
@@ -442,7 +445,7 @@ pub struct State {
     /// What the plugin leaves for this shell to do.
     left: Arc<Mutex<Left>>,
     /// The nodes the plugin made: the only ones it may name.
-    owned: HashSet<NodeId>,
+    owned: Owned,
     /// The theme's seed and the file one is saved to, if whoever shows it
     /// gives it the theme.
     theme: Option<(Arc<ThemeFeed>, Option<PathBuf>)>,
@@ -494,6 +497,25 @@ impl WasiView for State {
             ctx: &mut self.wasi,
             table: &mut self.table,
         }
+    }
+}
+
+/// The nodes a plugin made, which what it follows after each layout
+/// reads too.
+#[derive(Clone, Default)]
+struct Owned(Arc<Mutex<HashSet<NodeId>>>);
+
+impl Owned {
+    fn contains(&self, node: &NodeId) -> bool {
+        self.0.lock().unwrap().contains(node)
+    }
+
+    fn insert(&self, node: NodeId) {
+        self.0.lock().unwrap().insert(node);
+    }
+
+    fn remove(&self, node: &NodeId) {
+        self.0.lock().unwrap().remove(node);
     }
 }
 
@@ -684,29 +706,12 @@ impl Host for State {
             }))
     }
 
-    fn size_of(&mut self, node: u64) -> wasmtime::Result<Option<(f64, f64)>> {
-        let element = El(self.own(node)?);
-        Ok(host::lent(|page| page.size(element)).flatten())
-    }
-
     fn under(&mut self, x: f32, y: f32) -> wasmtime::Result<Vec<u64>> {
         let under = host::lent(|page| page.under(x, y)).unwrap_or_default();
         Ok((under.into_iter())
             .filter(|element| self.owned.contains(&element.0))
             .map(|element| element.0.as_u64())
             .collect())
-    }
-
-    fn scrolled_of(&mut self, node: u64) -> wasmtime::Result<Option<(f64, f64)>> {
-        let element = El(self.own(node)?);
-        Ok(host::lent(|page| page.scrolled(element)).flatten())
-    }
-
-    fn lines(&mut self, node: u64) -> wasmtime::Result<Option<u32>> {
-        let element = El(self.own(node)?);
-        Ok(host::lent(|page| page.lines(element))
-            .flatten()
-            .map(|lines| lines as u32))
     }
 
     fn has_focus(&mut self, node: u64) -> wasmtime::Result<bool> {
@@ -717,27 +722,6 @@ impl Host for State {
     fn has_focus_within(&mut self, node: u64) -> wasmtime::Result<bool> {
         let element = El(self.own(node)?);
         Ok(host::lent(|page| page.has_focus_within(element)).unwrap_or(false))
-    }
-
-    fn selection(&mut self) -> wasmtime::Result<Vec<self::horizon::ui::document::Selected>> {
-        let selection = host::lent(|page| page.selection()).unwrap_or_default();
-        // (What is selected in another view's elements is not this
-        // plugin's to hear of.)
-        Ok((selection.into_iter())
-            .filter(|(element, ..)| self.owned.contains(&element.0))
-            .map(
-                |(element, start, end)| self::horizon::ui::document::Selected {
-                    node: element.0.as_u64(),
-                    start: start as u32,
-                    end: end as u32,
-                },
-            )
-            .collect())
-    }
-
-    fn inline_text(&mut self, node: u64) -> wasmtime::Result<Option<String>> {
-        let element = El(self.own(node)?);
-        Ok(host::lent(|page| page.inline_text(element)).flatten())
     }
 }
 
@@ -1033,18 +1017,24 @@ impl State {
     }
 }
 
-impl self::horizon::ui::keys::Host for State {
-    fn focused(&mut self) -> wasmtime::Result<Vec<self::horizon::ui::keys::Kept>> {
-        self.may("keys", "focused")?;
-        let focused = host::lent(|page| page.focused_kept()).unwrap_or_default();
-        Ok((focused.into_iter())
-            .map(|(keys, alone)| self::horizon::ui::keys::Kept { keys, alone })
-            .collect())
-    }
+impl self::horizon::ui::keys::Host for State {}
 
-    fn typing(&mut self) -> wasmtime::Result<bool> {
-        self.may("keys", "typing")?;
-        Ok(host::lent(|page| page.typing()).unwrap_or(false))
+impl<T: Send> self::horizon::ui::keys::HostWithStore<T> for HasSelf<State> {
+    fn focused(
+        mut host: wasmtime::component::Access<'_, T, Self>,
+    ) -> wasmtime::Result<(Focus, StreamReader<Focus>)> {
+        host.get().may("keys", "focused")?;
+        let focus = |page: &horizon_ui::Page| Focus {
+            kept: (page.focused_kept().into_iter())
+                .map(|(keys, alone)| self::horizon::ui::keys::Kept { keys, alone })
+                .collect(),
+            typing: page.typing(),
+        };
+        let none = Focus {
+            kept: Vec::new(),
+            typing: false,
+        };
+        follow_laid_out(host, none, focus)
     }
 }
 
@@ -1077,18 +1067,39 @@ impl<T: Send> self::horizon::ui::workspace::HostWithStore<T> for HasSelf<State> 
 /// scrolled and can be (`document.size`, `document.scrolled`).
 type Measured = Option<(f64, f64)>;
 
-/// Reads one of those of a node from the page.
-type Measure = fn(&horizon_ui::Page, El) -> Measured;
+use self::horizon::ui::document::Selected;
+use self::horizon::ui::keys::Focus;
+use wasmtime::component::{Lift, Lower};
 
-/// What a plugin follows of its nodes as laid out, each with its feed:
+/// What a plugin follows of the page as laid out, each with its feed:
 /// told after each layout.
 #[derive(Clone, Default)]
-struct LaidOut(Arc<Mutex<Vec<Followed>>>);
+struct LaidOut(Arc<Mutex<Vec<Box<dyn Follow>>>>);
 
-struct Followed {
-    node: NodeId,
-    measure: Measure,
-    feed: Arc<crate::host_state::Feed<Measured>>,
+/// One state read from the page as laid out.
+trait Follow: Send {
+    /// Reads it from `page` into its feed: whether it changed.
+    fn tell(&self, page: &horizon_ui::Page) -> bool;
+    /// Whether a stream of it is still held.
+    fn followed(&self) -> bool;
+}
+
+struct Followed<T> {
+    read: Box<dyn Fn(&horizon_ui::Page) -> T + Send>,
+    feed: Arc<crate::host_state::Feed<T>>,
+}
+
+impl<T> Follow for Followed<T>
+where
+    T: Clone + PartialEq + Lower + Lift + Send + Sync + 'static,
+{
+    fn tell(&self, page: &horizon_ui::Page) -> bool {
+        self.feed.set((self.read)(page))
+    }
+
+    fn followed(&self) -> bool {
+        self.feed.followers() > 0
+    }
 }
 
 impl LaidOut {
@@ -1096,31 +1107,45 @@ impl LaidOut {
     /// follows any more: whether one changed.
     fn tell(&self, page: &horizon_ui::Page) -> bool {
         let mut followed = self.0.lock().unwrap();
-        followed.retain(|followed| followed.feed.followers() > 0);
+        followed.retain(|followed| followed.followed());
         let mut changed = false;
         for followed in followed.iter() {
-            changed |= (followed.feed).set((followed.measure)(page, El(followed.node)));
+            changed |= followed.tell(page);
         }
         changed
     }
 }
 
-/// `measure` of `node`, a state followed after each layout.
-fn follow_laid_out<T: Send>(
-    mut host: wasmtime::component::Access<'_, T, HasSelf<State>>,
-    node: u64,
-    measure: Measure,
-) -> wasmtime::Result<(Measured, StreamReader<Measured>)> {
-    let state = host.get();
-    let node = state.own(node)?;
-    let now = host::lent(|page| measure(page, El(node))).flatten();
+/// What `read` reads of the page, a state followed after each layout:
+/// `none` until the page is laid out with it followed.
+fn follow_laid_out<T, D>(
+    mut host: wasmtime::component::Access<'_, D, HasSelf<State>>,
+    none: T,
+    read: impl Fn(&horizon_ui::Page) -> T + Send + 'static,
+) -> wasmtime::Result<(T, StreamReader<T>)>
+where
+    T: Clone + PartialEq + Lower + Lift + Send + Sync + 'static,
+{
+    let now = host::lent(&read).unwrap_or(none);
     let feed = Arc::new(crate::host_state::Feed::new(now));
-    (state.laid_out.0.lock().unwrap()).push(Followed {
-        node,
-        measure,
+    (host.get().laid_out.0.lock().unwrap()).push(Box::new(Followed {
+        read: Box::new(read),
         feed: feed.clone(),
-    });
+    }));
     feed.given(&mut host)
+}
+
+/// `measure` of the plugin's `node`, followed after each layout.
+fn follow_node<T, D>(
+    mut host: wasmtime::component::Access<'_, D, HasSelf<State>>,
+    node: u64,
+    measure: fn(&horizon_ui::Page, El) -> Option<T>,
+) -> wasmtime::Result<(Option<T>, StreamReader<Option<T>>)>
+where
+    Option<T>: Clone + PartialEq + Lower + Lift + Send + Sync + 'static,
+{
+    let node = El(host.get().own(node)?);
+    follow_laid_out(host, None, move |page| measure(page, node))
 }
 
 impl<T: Send> self::horizon::ui::document::HostWithStore<T> for HasSelf<State> {
@@ -1128,14 +1153,44 @@ impl<T: Send> self::horizon::ui::document::HostWithStore<T> for HasSelf<State> {
         host: wasmtime::component::Access<'_, T, Self>,
         node: u64,
     ) -> wasmtime::Result<(Measured, StreamReader<Measured>)> {
-        follow_laid_out(host, node, |page, node| page.size(node))
+        follow_node(host, node, |page, node| page.size(node))
     }
 
     fn scrolled(
         host: wasmtime::component::Access<'_, T, Self>,
         node: u64,
     ) -> wasmtime::Result<(Measured, StreamReader<Measured>)> {
-        follow_laid_out(host, node, |page, node| page.scrolled(node))
+        follow_node(host, node, |page, node| page.scrolled(node))
+    }
+
+    fn lines(
+        host: wasmtime::component::Access<'_, T, Self>,
+        node: u64,
+    ) -> wasmtime::Result<(Option<u32>, StreamReader<Option<u32>>)> {
+        follow_node(host, node, |page, node| {
+            (page.lines(node)).map(|lines| u32::try_from(lines).unwrap_or(u32::MAX))
+        })
+    }
+
+    fn selection(
+        mut host: wasmtime::component::Access<'_, T, Self>,
+    ) -> wasmtime::Result<(Vec<Selected>, StreamReader<Vec<Selected>>)> {
+        // (What is selected in another view's elements is not this
+        // plugin's to hear of.)
+        let owned = host.get().owned.clone();
+        follow_laid_out(host, Vec::new(), move |page| {
+            (page.selection().into_iter())
+                .filter(|(element, ..)| owned.contains(&element.0))
+                .filter_map(|(element, start, end)| {
+                    Some(Selected {
+                        node: element.0.as_u64(),
+                        text: page.inline_text(element)?,
+                        start: u32::try_from(start).ok()?,
+                        end: u32::try_from(end).ok()?,
+                    })
+                })
+                .collect()
+        })
     }
 }
 
@@ -2167,7 +2222,7 @@ pub fn instantiate(
             table: ResourceTable::new(),
             left: left.clone(),
             limits: StoreLimitsBuilder::new().memory_size(limits.memory).build(),
-            owned: HashSet::new(),
+            owned: Owned::default(),
             theme: (asks.theme.as_ref()).map(|theme| (theme.feed.clone(), theme.path.clone())),
             sessions: asks.sessions.is_some(),
             modal: asks.modal.is_some(),
