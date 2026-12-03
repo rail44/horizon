@@ -62,6 +62,58 @@ fn a_click_writes_a_signal_and_one_text_node_follows() {
 }
 
 #[test]
+fn a_click_is_heard_by_what_both_the_press_and_the_release_were_in() {
+    use horizon_ui::testing::{Pointer, pointer};
+    let ((column, set_column), (first, set_first), (second, set_second)) =
+        (signal(0u32), signal(0u32), signal(0u32));
+    let mut buttons = None;
+    let app = App::new(800, 600, "Test", CSS, || {
+        let (one, two) = (
+            el("div")
+                .class("button")
+                .text("one")
+                .on("click", move |_| set_first.update(|count| *count += 1)),
+            el("div")
+                .class("button")
+                .text("two")
+                .on("click", move |_| set_second.update(|count| *count += 1)),
+        );
+        buttons = Some((one, two));
+        el("div")
+            .class("column")
+            .on("click", move |_| set_column.update(|count| *count += 1))
+            .child(one)
+            .child(two)
+    });
+    app.resolve();
+    let middle = |button: El| {
+        let document = app.document();
+        let bounds = document
+            .borrow()
+            .get_client_bounding_rect(button.0)
+            .unwrap();
+        (
+            (bounds.x + bounds.width / 2.) as f32,
+            (bounds.y + bounds.height / 2.) as f32,
+        )
+    };
+    let (one, two) = buttons.unwrap();
+    let (one, two) = (middle(one), middle(two));
+
+    // Pressed on one and released on the other: neither button's click,
+    // the column's around both. (No move between: a drag over the text
+    // would be a selection, which blitz-dom has no click follow.)
+    pointer(&app, one.0, one.1, Pointer::Move);
+    pointer(&app, one.0, one.1, Pointer::Down);
+    pointer(&app, two.0, two.1, Pointer::Up);
+    assert_eq!((column.get(), first.get(), second.get()), (1, 0, 0));
+
+    // Pressed and released on one: its click, and the column's.
+    click_at(&app, two.0, two.1);
+    assert_eq!((column.get(), first.get(), second.get()), (2, 0, 1));
+}
+
+#[test]
 fn a_keyed_list_keeps_the_nodes_of_the_items_that_stay() {
     let (items, set_items) = signal(vec![1u32, 2, 3]);
     let mut list = None;

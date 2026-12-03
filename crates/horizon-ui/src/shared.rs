@@ -107,6 +107,9 @@ pub(crate) struct Shared {
     /// The animation clock the last frame was laid out at: what a layout
     /// between frames (before an input event) runs at.
     pub(crate) clock: Cell<f64>,
+    /// The elements the main button's press went to, innermost first,
+    /// until the button comes up: what a click is heard by is in them too.
+    pub(crate) pressed: RefCell<Option<Vec<NodeId>>>,
 }
 
 impl Shared {
@@ -114,6 +117,7 @@ impl Shared {
         Self {
             styled_at: Cell::new(document.viewport().scale()),
             clock: Cell::new(0.0),
+            pressed: RefCell::default(),
             document: Rc::new(RefCell::new(document)),
             handlers: RefCell::default(),
             captures: RefCell::default(),
