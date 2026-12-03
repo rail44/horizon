@@ -144,7 +144,14 @@ things keep a change of them in one place:
   implements `Driven` (its `App`, and what it shows when that is not the
   page's words) and has `until`, `key`, `key_with`, `character`,
   `type_text` and `text_of`; what opening a view takes stays each
-  file's own `Opened` and `open`.
+  file's own `Opened` and `open`;
+- a page painted into pixels is `horizon_ui::testing::paint` (on the
+  CPU; `paint_with` takes a renderer, one on the GPU where a test is
+  about what the window paints there, and `paint_on` one kept across
+  paints), at the document's viewport, as a `Picture` read by its pixels
+  or written as a PPM for a person. It is behind `horizon-ui`'s `paint`
+  feature, which the tests' dependencies turn on, so nothing that ships
+  takes the renderer (owner decision 2026-12-02).
 
 Before (2026-12-02), 14 files had their own wait, 10 their own key, in
 11 and 8 ways: 10 s or 20 s, the effects run or not, the condition read
@@ -989,6 +996,42 @@ was removed with it. Checked by `tests/workspace.rs`'s control-plane test
 and by `crates/horizon-ui/tests/moved_focus.rs`. The workspace's and the
 terminal's tests now settle as every view's do, and `Driven::settle`, a
 hook for those two, is gone.
+
+## 12. The shell's own tests: `tests/workspace.rs` (2026-12-02)
+
+The root package's tests stay scenarios (§2.3), so nothing replaces
+them; they were read as §6 read a crate's, beginning with the
+workspace's, where §11's fault had hidden.
+
+- What was copied is written once. The page painted into pixels had
+  been written out 21 times across six files (nine here), with the PPM
+  for a person four times; it is now `horizon_ui::testing::paint` (§2.3)
+  everywhere. Here, too: the display's scale set (five times), the
+  colors across a box's sides and their runs (three), and a settle of
+  the page's own in seven tests,
+  some running its effects two or three times over, now one `settle`.
+  A typed line is `type_text`, a node's text `text_of`.
+- The shell is driven by its input (owner decision 2026-12-02): a pane
+  is made active by a press on it, not by the model's `activate_pane`
+  (five places); a pane is closed by `x` on it once a press has made it
+  active, not with the model's cursor set; and the terminal on the
+  left of the tab group is made by the palette's Split Left from the
+  strip, not by the model's split.
+- What two tests held: `split_left_from_a_strip...` was, once the
+  helper above drove the palette, that helper and the second half of
+  `a_pane_beside_the_tab_group...`; it was deleted, its one fact of its
+  own (Tab in the mode goes round the group's tabs only) moved there.
+- What a name said and the test did not: the tag "with its name" now
+  checks the name is the pane's label; two comments saying the same of
+  a card were made one.
+
+cargo-mutants over `src/workspace/` with this file's tests alone: 251
+caught of 715 before (321 missed, 143 unviable), and every one of the
+251 caught after. The root package builds the shell again for each
+mutant, 90 to 190 s, so the run took ten hours with three at once; the
+run after measured only the 251, one at a time, after one with three at
+once had been under way when the machine stopped answering (2026-12-03;
+the cause was not found). Such a run is costed before it starts.
 
 ## 5. Open
 

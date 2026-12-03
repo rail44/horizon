@@ -1272,8 +1272,6 @@ fn a_working_sessions_icon_turns() {
 #[test]
 #[ignore = "writes a picture for a person: set HORIZON_SESSIONS_OUT"]
 fn paint_the_list() {
-    use anyrender::ImageRenderer as _;
-
     let out = std::env::var("HORIZON_SESSIONS_OUT").expect("HORIZON_SESSIONS_OUT");
     let opened = open_with(Opening {
         config: horizon_config::load().clone(),
@@ -1293,21 +1291,7 @@ fn paint_the_list() {
         opened.until("the question", || opened.asked().is_some());
     }
     menu_if_asked(&opened);
-    let (width, height) = (1200u32, 800u32);
-    let mut renderer = anyrender_vello_cpu::VelloCpuImageRenderer::new(width, height);
-    let mut pixels = Vec::new();
-    let document = opened.app.document();
-    renderer.render_to_vec(
-        |scene| {
-            blitz_paint::paint_scene(scene, &mut document.borrow_mut(), 1.0, width, height, 0, 0)
-        },
-        &mut pixels,
-    );
-    let mut picture = format!("P6\n{width} {height}\n255\n").into_bytes();
-    for [red, green, blue, _] in pixels.as_chunks::<4>().0 {
-        picture.extend_from_slice(&[*red, *green, *blue]);
-    }
-    std::fs::write(out, picture).expect("the picture written");
+    horizon_ui::testing::paint(&opened.app).write_ppm(out);
 }
 
 /// For a picture: the menu of the row `HORIZON_SESSIONS_MENU` names
@@ -1400,8 +1384,6 @@ fn the_list_left_of_the_tab_group_is_not_cut_by_what_it_opens() {
 #[test]
 #[ignore = "writes a picture for a person: set HORIZON_SIDEBAR_OUT"]
 fn paint_the_sidebar() {
-    use anyrender::ImageRenderer as _;
-
     let out = std::env::var("HORIZON_SIDEBAR_OUT").expect("HORIZON_SIDEBAR_OUT");
     let mine = horizon_config::load();
     let mut opening = with_layouts();
@@ -1414,21 +1396,7 @@ fn paint_the_sidebar() {
     opened.until("the list", || lists(&opened).len() == 1);
     opened.until("the rows", || opened.titles().len() == 5);
     menu_if_asked(&opened);
-    let (width, height) = (1200u32, 800u32);
-    let mut renderer = anyrender_vello_cpu::VelloCpuImageRenderer::new(width, height);
-    let mut pixels = Vec::new();
-    let document = opened.app.document();
-    renderer.render_to_vec(
-        |scene| {
-            blitz_paint::paint_scene(scene, &mut document.borrow_mut(), 1.0, width, height, 0, 0)
-        },
-        &mut pixels,
-    );
-    let mut picture = format!("P6\n{width} {height}\n255\n").into_bytes();
-    for [red, green, blue, _] in pixels.as_chunks::<4>().0 {
-        picture.extend_from_slice(&[*red, *green, *blue]);
-    }
-    std::fs::write(out, picture).expect("the picture written");
+    horizon_ui::testing::paint(&opened.app).write_ppm(out);
 }
 
 #[test]

@@ -12,8 +12,8 @@ use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{
     BlitzImeEvent, BlitzKeyEvent, BlitzPointerId, KeyState, UiEvent,
 };
-use horizon_ui::testing::{Pointer, click_at, pointer};
-use horizon_workspace::{Cursor, PaneId, SessionId, SessionKind, Side, Workspace};
+use horizon_ui::testing::{Picture, Pointer, click_at, pointer};
+use horizon_workspace::{Cursor, PaneId, SessionId, Workspace};
 use keyboard_types::{Key, Modifiers, NamedKey};
 
 mod support;
@@ -64,14 +64,44 @@ impl Opened {
         self.model(|model| model.session_summaries().len())
     }
 
-    /// Closes a pane as `x` on it does.
-    fn model_closing(&self, pane: PaneId) {
-        self.chord();
-        self.shell.set_model.update(|model| {
-            model.commit_workspace_mode_to(pane);
-        });
+    /// Runs the page's effects and lays it out.
+    fn settle(&self) {
+        horizon_ui::testing::settle(&self.app);
+    }
+
+    /// A press in the middle of `pane`, which takes the focus there.
+    fn click_pane(&self, pane: PaneId) {
+        let index = (self.panes().iter())
+            .position(|shown| *shown == pane)
+            .expect("the pane is shown");
+        let (x, y) = self.middle(self.all("pane")[index]);
+        click_at(&self.app, x, y);
+        self.settle();
+    }
+
+    /// Closes a pane as `x` on it does: the mode's cursor starts on the
+    /// pane with the focus.
+    fn closing(&self, pane: PaneId) {
+        self.click_pane(pane);
         self.chord();
         self.character("x");
+    }
+
+    /// The display as it is set: `width` by `height` device pixels, at
+    /// `scale` of them to a CSS pixel.
+    fn at_scale(&self, width: u32, height: u32, scale: f32) {
+        use horizon_ui::blitz_traits::shell::{ColorScheme, Viewport};
+        (self.app.document().borrow_mut()).set_viewport(Viewport::new(
+            width,
+            height,
+            scale,
+            ColorScheme::Light,
+        ));
+        self.app.resolve();
+    }
+
+    fn paint(&self) -> Picture {
+        horizon_ui::testing::paint(&self.app)
     }
 
     fn mode(&self) -> bool {
@@ -114,14 +144,12 @@ impl Opened {
     fn commit(&self, text: &str) {
         self.app
             .dispatch(UiEvent::Ime(BlitzImeEvent::Commit(text.to_string())));
-        self.app.resolve();
+        self.settle();
     }
 
     /// Types a command into whatever has the focus, and Enter.
     fn run(&self, command: &str) {
-        for character in command.chars() {
-            self.character(&character.to_string());
-        }
+        self.type_text(command);
         self.named(NamedKey::Enter);
     }
 
@@ -277,23 +305,20 @@ fn a_pane_that_is_all_of_its_tab_has_a_tag_with_its_name() {
         width > 0. && height > 0.,
         "the tag is laid out: {width}x{height}"
     );
-    assert_eq!(opened.all("tag-name").len(), 1);
+    // Its name is the pane's label.
+    let label = opened.model(|model| model.pane_label(opened.panes()[0]));
+    let names = opened.all("tag-name");
+    assert_eq!(names.len(), 1);
+    assert_eq!(Some(opened.text_of(names[0])), label);
 }
 
 #[test]
 fn a_view_dragged_by_its_tag_goes_beside_another_or_is_a_new_tab() {
-    use horizon_ui::testing::{Pointer, pointer};
     let opened = open();
     opened.chord();
     opened.character("s");
     let panes = opened.panes();
     assert_eq!(panes.len(), 2);
-    let settle = || {
-        for _ in 0..2 {
-            opened.app.run_effects();
-            opened.app.resolve();
-        }
-    };
     let hidden = || opened.all("hidden").len();
 
     // A pane of a split tab has a tag -- its tab's label names the other
@@ -306,14 +331,14 @@ fn a_view_dragged_by_its_tag_goes_beside_another_or_is_a_new_tab() {
     // Nearer the other pane's right side than any other.
     let to = (x + width * 0.7, y + height / 2.);
     pointer(&opened.app, from.0, from.1, Pointer::Move);
-    settle();
+    opened.settle();
     // Taken and moved over the other pane, a line marks that pane's side
     // nearest the pointer, and the view's title goes beside the pointer.
     pointer(&opened.app, from.0, from.1, Pointer::Down);
-    settle();
+    opened.settle();
     assert_eq!(hidden(), 1, "the title waits for a move");
     pointer(&opened.app, to.0, to.1, Pointer::Drag);
-    settle();
+    opened.settle();
     assert_eq!(opened.all("landing").len(), 1);
     assert_eq!(opened.all("to-right").len(), 1);
     // (The view taken is faded by what is laid over it.)
@@ -321,7 +346,7 @@ fn a_view_dragged_by_its_tag_goes_beside_another_or_is_a_new_tab() {
     assert_eq!(hidden(), 0);
     // Dropped there, it goes beside it on that side.
     pointer(&opened.app, to.0, to.1, Pointer::Up);
-    settle();
+    opened.settle();
     assert_eq!(opened.panes(), vec![panes[1], panes[0]]);
     assert!(opened.all("landing").is_empty());
     assert_eq!(hidden(), 1);
@@ -329,11 +354,11 @@ fn a_view_dragged_by_its_tag_goes_beside_another_or_is_a_new_tab() {
     // A press that does not go far is no move.
     let tag = opened.middle(opened.all("tag")[0]);
     pointer(&opened.app, tag.0, tag.1, Pointer::Move);
-    settle();
+    opened.settle();
     pointer(&opened.app, tag.0, tag.1, Pointer::Down);
     pointer(&opened.app, tag.0 + 1., tag.1, Pointer::Drag);
     pointer(&opened.app, tag.0 + 1., tag.1, Pointer::Up);
-    settle();
+    opened.settle();
     assert_eq!(opened.panes(), vec![panes[1], panes[0]]);
 
     // On the second half of the group's one label, a line after it: the
@@ -342,14 +367,14 @@ fn a_view_dragged_by_its_tag_goes_beside_another_or_is_a_new_tab() {
     let (x, y, width, height) = opened.bounds(opened.all("tab-label")[0]);
     let strip = (x + width * 0.75, y + height / 2.);
     pointer(&opened.app, tag.0, tag.1, Pointer::Move);
-    settle();
+    opened.settle();
     pointer(&opened.app, tag.0, tag.1, Pointer::Down);
     pointer(&opened.app, strip.0, strip.1, Pointer::Drag);
-    settle();
+    opened.settle();
     assert_eq!(opened.all("landing").len(), 1);
     assert_eq!(opened.all("to-right").len(), 1);
     pointer(&opened.app, strip.0, strip.1, Pointer::Up);
-    settle();
+    opened.settle();
     assert_eq!(opened.model(Workspace::tab_count), tabs + 1);
     assert_eq!(opened.model(Workspace::active_tab_index), 1);
     assert_eq!(opened.panes(), vec![panes[1]]);
@@ -357,14 +382,7 @@ fn a_view_dragged_by_its_tag_goes_beside_another_or_is_a_new_tab() {
 
 #[test]
 fn a_tab_dragged_by_its_label_moves_between_the_labels_with_its_views() {
-    use horizon_ui::testing::{Pointer, pointer};
     let opened = open();
-    let settle = || {
-        for _ in 0..2 {
-            opened.app.run_effects();
-            opened.app.resolve();
-        }
-    };
     // A first tab of two panes, and a second of one, shown.
     opened.chord();
     opened.character("s");
@@ -385,14 +403,14 @@ fn a_tab_dragged_by_its_label_moves_between_the_labels_with_its_views() {
     pointer(&opened.app, from.0, from.1, Pointer::Move);
     pointer(&opened.app, from.0, from.1, Pointer::Down);
     pointer(&opened.app, to.0, to.1, Pointer::Drag);
-    settle();
+    opened.settle();
     assert_eq!(opened.model(Workspace::active_tab_index), 1);
     assert_eq!(opened.panes(), second);
     assert_eq!(opened.all("to-right").len(), 1);
     assert_eq!(opened.all("hidden").len(), 0, "the tab's title goes along");
     // Dropped there, the tab is last, shown, with both its views.
     pointer(&opened.app, to.0, to.1, Pointer::Up);
-    settle();
+    opened.settle();
     assert_eq!(opened.model(Workspace::tab_count), 2);
     assert_eq!(opened.model(Workspace::active_tab_index), 1);
     assert_eq!(opened.panes(), split);
@@ -406,20 +424,19 @@ fn a_tab_dragged_by_its_label_moves_between_the_labels_with_its_views() {
     pointer(&opened.app, from.0, from.1, Pointer::Down);
     let own = on(labels[0], 0.75);
     pointer(&opened.app, own.0, own.1, Pointer::Drag);
-    settle();
+    opened.settle();
     assert!(opened.all("landing").is_empty());
     pointer(&opened.app, view.0, view.1, Pointer::Drag);
-    settle();
+    opened.settle();
     assert!(opened.all("landing").is_empty());
     pointer(&opened.app, view.0, view.1, Pointer::Up);
-    settle();
+    opened.settle();
     assert_eq!(opened.model(Workspace::tab_count), 2);
     assert_eq!(opened.panes(), split);
 }
 
 #[test]
 fn a_tab_dragged_by_its_label_selects_no_text() {
-    use horizon_ui::testing::{Pointer, pointer};
     let opened = open();
     opened.chord();
     opened.character("t");
@@ -428,18 +445,15 @@ fn a_tab_dragged_by_its_label_selects_no_text() {
     pointer(&opened.app, from.0, from.1, Pointer::Move);
     pointer(&opened.app, from.0, from.1, Pointer::Down);
     pointer(&opened.app, to.0, to.1, Pointer::Drag);
-    opened.app.run_effects();
-    opened.app.resolve();
+    opened.settle();
     let selected = opened.app.document().borrow().get_text_selection_ranges();
     assert!(selected.is_empty(), "{selected:?}");
     pointer(&opened.app, to.0, to.1, Pointer::Up);
-    opened.app.run_effects();
-    opened.app.resolve();
+    opened.settle();
     // (A click on a label still shows its tab.)
     let (x, y) = opened.middle(opened.all("tab-label")[0]);
     click_at(&opened.app, x, y);
-    opened.app.run_effects();
-    opened.app.resolve();
+    opened.settle();
     assert_eq!(opened.model(Workspace::active_tab_index), 0);
 }
 
@@ -448,8 +462,7 @@ fn a_label_clicked_with_a_move_while_pressed_shows_its_tab() {
     let opened = open();
     opened.chord();
     opened.character("t");
-    opened.app.run_effects();
-    opened.app.resolve();
+    opened.settle();
     assert_eq!(opened.model(Workspace::active_tab_index), 1);
     // A move in place while the button is down: the press on the label,
     // whose default is prevented, is still where a drag is measured from,
@@ -459,33 +472,21 @@ fn a_label_clicked_with_a_move_while_pressed_shows_its_tab() {
     pointer(&opened.app, x, y, Pointer::Down);
     pointer(&opened.app, x, y, Pointer::Drag);
     pointer(&opened.app, x, y, Pointer::Up);
-    opened.app.run_effects();
-    opened.app.resolve();
+    opened.settle();
     assert_eq!(opened.model(Workspace::active_tab_index), 0);
 }
 
 #[test]
 fn a_tab_dragged_onto_another_groups_strip_goes_into_it() {
-    use horizon_ui::testing::{Pointer, pointer};
     let opened = open();
-    let settle = || {
-        for _ in 0..2 {
-            opened.app.run_effects();
-            opened.app.resolve();
-        }
-    };
     let first = opened.panes()[0];
     // A group of its own on the left: a pane beside the group, with a
     // tab opened from it.
     let left = left_of_the_group(&opened);
-    opened
-        .shell
-        .set_model
-        .update(|model| _ = model.activate_pane(left));
-    opened.app.run_effects();
+    opened.click_pane(left);
     opened.chord();
     opened.character("t");
-    settle();
+    opened.settle();
     assert_eq!(opened.model(|model| model.tab_groups().len()), 2);
     // (The left group's two labels, then the first group's one.)
     let labels = opened.all("tab-label");
@@ -499,10 +500,10 @@ fn a_tab_dragged_onto_another_groups_strip_goes_into_it() {
     pointer(&opened.app, from.0, from.1, Pointer::Move);
     pointer(&opened.app, from.0, from.1, Pointer::Down);
     pointer(&opened.app, to.0, to.1, Pointer::Drag);
-    settle();
+    opened.settle();
     assert_eq!(opened.all("to-left").len(), 1);
     pointer(&opened.app, to.0, to.1, Pointer::Up);
-    settle();
+    opened.settle();
     let groups = opened.model(|model| {
         (model.tab_groups().iter())
             .map(|group| group.tabs.len())
@@ -515,14 +516,7 @@ fn a_tab_dragged_onto_another_groups_strip_goes_into_it() {
 
 #[test]
 fn a_view_taken_by_its_tag_goes_into_a_tab_shown_on_the_way() {
-    use horizon_ui::testing::{Pointer, pointer};
     let opened = open();
-    let settle = || {
-        for _ in 0..2 {
-            opened.app.run_effects();
-            opened.app.resolve();
-        }
-    };
     let first = opened.panes()[0];
     opened.chord();
     opened.character("t");
@@ -534,10 +528,10 @@ fn a_view_taken_by_its_tag_goes_into_a_tab_shown_on_the_way() {
     let from = opened.middle(opened.all("tag")[0]);
     let label = opened.middle(opened.all("tab-label")[0]);
     pointer(&opened.app, from.0, from.1, Pointer::Move);
-    settle();
+    opened.settle();
     pointer(&opened.app, from.0, from.1, Pointer::Down);
     pointer(&opened.app, label.0, label.1, Pointer::Drag);
-    settle();
+    opened.settle();
     assert_eq!(opened.model(Workspace::active_tab_index), 0);
 
     // Still held, onto the lower edge of the first tab's view: the view
@@ -545,10 +539,10 @@ fn a_view_taken_by_its_tag_goes_into_a_tab_shown_on_the_way() {
     let (x, y, width, height) = opened.bounds(opened.all("pane")[0]);
     let edge = (x + width / 2., y + height * 0.9);
     pointer(&opened.app, edge.0, edge.1, Pointer::Drag);
-    settle();
+    opened.settle();
     assert_eq!(opened.all("to-bottom").len(), 1);
     pointer(&opened.app, edge.0, edge.1, Pointer::Up);
-    settle();
+    opened.settle();
     assert_eq!(opened.model(Workspace::tab_count), 1);
     assert_eq!(opened.panes(), vec![first, second]);
     let panes = opened.all("pane");
@@ -587,7 +581,7 @@ fn tabs_open_cycle_and_are_picked_from_the_strip() {
 
     let (x, y) = opened.middle(labels[0]);
     click_at(&opened.app, x, y);
-    opened.app.resolve();
+    opened.settle();
     assert_eq!(opened.model(Workspace::active_tab_index), 0);
     assert_eq!(opened.all("active"), vec![labels[0]]);
     // The first tab's terminal is the one it had, and has the keys.
@@ -704,11 +698,11 @@ fn a_boundary_dragged_changes_the_panes_shares_and_builds_nothing() {
     pointer(&opened.app, 400., y + 60., Pointer::Drag);
     pointer(&opened.app, 400., y + 60., Pointer::Up);
     assert_eq!(captured(), None);
-    opened.app.resolve();
+    opened.settle();
     let after = opened.bounds(panes[0]);
-    // (Two panes in a tab's card, a line between them.)
     let card = opened.bounds(opened.all("shown-tab")[0]);
-    // (Each inside the card's border, the boundary's line between them.)
+    // (Two panes, each inside the card's border, the boundary's line
+    // between them.)
     assert!(
         (before.2 - (card.2 - 3.) / 2.).abs() < 1.,
         "{before:?} {card:?}"
@@ -718,7 +712,7 @@ fn a_boundary_dragged_changes_the_panes_shares_and_builds_nothing() {
     assert_eq!(opened.all("pane"), panes);
     // Released: a further move does nothing.
     pointer(&opened.app, 700., y, Pointer::Move);
-    opened.app.resolve();
+    opened.settle();
     assert_eq!(opened.bounds(panes[0]), after);
 }
 
@@ -738,9 +732,9 @@ fn right_edges_after_closing_the_right_one_of_three(dragged: bool) -> (f32, f32)
         pointer(&opened.app, x, y, Pointer::Down);
         pointer(&opened.app, x - 20., y, Pointer::Drag);
         pointer(&opened.app, x - 20., y, Pointer::Up);
-        opened.app.resolve();
+        opened.settle();
     }
-    opened.model_closing(panes[2]);
+    opened.closing(panes[2]);
     assert_eq!(opened.panes(), panes[..2]);
     let card = opened.bounds(opened.all("shown-tab")[0]);
     let last = *opened.all("pane").last().expect("a pane");
@@ -818,7 +812,7 @@ fn a_shell_that_exits_takes_its_pane_and_the_last_leaves_an_empty_workspace() {
 #[test]
 fn a_workspace_with_no_tab_shows_the_views_a_tab_can_show_to_pick_from() {
     let opened = open();
-    opened.model_closing(opened.panes()[0]);
+    opened.closing(opened.panes()[0]);
     opened.until("an empty workspace", || {
         opened.model(Workspace::tab_count) == 0
     });
@@ -847,9 +841,7 @@ fn a_workspace_with_no_tab_shows_the_views_a_tab_can_show_to_pick_from() {
     assert_eq!(opened.shell.modal(), None);
 
     // What is typed searches the views, not the mode's keys (`t`).
-    for character in ["t", "e", "r"] {
-        opened.character(character);
-    }
+    opened.type_text("ter");
     assert_eq!(names(), ["Terminal"]);
     assert_eq!(opened.model(Workspace::tab_count), 0);
     // Enter opens the one chosen, in a tab.
@@ -965,7 +957,7 @@ fn a_tabs_close_button_closes_it_and_keeps_its_session() {
     // The first tab's, while the second is the one shown.
     let (x, y) = opened.middle(opened.all("close")[0]);
     click_at(&opened.app, x, y);
-    opened.app.resolve();
+    opened.settle();
     assert_eq!(opened.model(Workspace::tab_count), 1);
     assert_eq!(opened.all("tab-label").len(), 1);
     assert_eq!(opened.sessions(), 2);
@@ -986,12 +978,6 @@ fn a_tags_close_button_closes_its_pane_then_its_tab() {
     opened.character("s");
     let panes = opened.panes();
     assert_eq!(panes.len(), 2);
-    let settle = || {
-        for _ in 0..2 {
-            opened.app.run_effects();
-            opened.app.resolve();
-        }
-    };
 
     // Pressed and dragged away, the button takes no view to move it.
     let (x, y) = opened.middle(opened.all("tag-close")[0]);
@@ -999,16 +985,16 @@ fn a_tags_close_button_closes_its_pane_then_its_tab() {
     pointer(&opened.app, x, y, Pointer::Move);
     pointer(&opened.app, x, y, Pointer::Down);
     pointer(&opened.app, to.0, to.1, Pointer::Drag);
-    settle();
+    opened.settle();
     assert!(opened.all("drop").is_empty());
     pointer(&opened.app, to.0, to.1, Pointer::Up);
-    settle();
+    opened.settle();
     assert_eq!(opened.panes(), panes);
 
     // The first pane's, while the focus is on the second: the first goes,
     // its session detached, and the tab stays.
     click_at(&opened.app, x, y);
-    settle();
+    opened.settle();
     assert_eq!(opened.panes(), vec![panes[1]]);
     assert_eq!(opened.model(Workspace::tab_count), 1);
     assert_eq!(opened.sessions(), 2);
@@ -1017,7 +1003,7 @@ fn a_tags_close_button_closes_its_pane_then_its_tab() {
     // The tab's last pane's closes the tab.
     let (x, y) = opened.middle(opened.all("tag-close")[0]);
     click_at(&opened.app, x, y);
-    settle();
+    opened.settle();
     assert_eq!(opened.model(Workspace::tab_count), 0);
     assert_eq!(opened.sessions(), 2);
     assert_eq!(opened.model(Workspace::detached_session_count), 2);
@@ -1037,7 +1023,7 @@ fn the_control_plane_makes_lists_attaches_and_ends_sessions() {
             let asked = scope.spawn(|| asking.execute(request));
             while !asked.is_finished() {
                 requests.answer(std::task::Waker::noop(), &opened.shell);
-                opened.app.resolve();
+                opened.settle();
                 std::thread::sleep(Duration::from_millis(1));
             }
             asked.join().unwrap()
@@ -1104,7 +1090,7 @@ fn the_control_plane_makes_lists_attaches_and_ends_sessions() {
 
     // Closed, the new one is detached; `attach` puts it back, and
     // `terminate-session` ends it.
-    opened.model_closing(panes[1]);
+    opened.closing(panes[1]);
     assert_eq!(opened.model(Workspace::detached_session_count), 1);
     let attached = invoke(
         "attach",
@@ -1210,8 +1196,7 @@ fn a_notification_a_program_asks_for_is_posted_unless_its_pane_is_looked_at() {
 
     // A click on a banner brings its session's pane to the front.
     opened.shell.reveal_session(session);
-    opened.app.run_effects();
-    opened.app.resolve();
+    opened.settle();
     assert!(opened.model(|model| model.is_active_pane(first)));
 }
 
@@ -1233,12 +1218,7 @@ fn what_a_program_says_of_its_state_is_on_its_tab() {
         }
     };
     let state = || program().map(|program| program.state);
-    let text_of = |node: NodeId| {
-        let document = opened.app.document();
-        let document = document.borrow();
-        document.get_node(node).unwrap().text_content()
-    };
-    let tab = |index: usize| text_of(opened.all("tab-label")[index]);
+    let tab = |index: usize| opened.text_of(opened.all("tab-label")[index]);
     assert!(!tab(0).starts_with('◐'), "{}", tab(0));
 
     // A program that says nothing of itself has no mark; one that reports
@@ -1276,7 +1256,7 @@ fn what_a_program_says_of_its_state_is_on_its_tab() {
 
     // Looked at, it is news no longer, and marked as a program at rest.
     opened.shell.reveal_session(session);
-    opened.app.run_effects();
+    opened.settle();
     opened.until("seen", || activity().is_some_and(|activity| activity.seen));
     assert!(tab(0).starts_with("✳ "), "{}", tab(0));
 
@@ -1289,30 +1269,8 @@ fn what_a_program_says_of_its_state_is_on_its_tab() {
 
 /// The page painted, as the color at a point of it.
 fn painted_at(opened: &Opened) -> impl Fn(f32, f32) -> [u8; 3] {
-    use anyrender::ImageRenderer as _;
-
-    let (width, height) = (1200usize, 800usize);
-    let mut renderer = anyrender_vello_cpu::VelloCpuImageRenderer::new(width as u32, height as u32);
-    let mut pixels = Vec::new();
-    let document = opened.app.document();
-    renderer.render_to_vec(
-        |scene| {
-            blitz_paint::paint_scene(
-                scene,
-                &mut document.borrow_mut(),
-                1.0,
-                width as u32,
-                height as u32,
-                0,
-                0,
-            )
-        },
-        &mut pixels,
-    );
-    move |x: f32, y: f32| {
-        let at = (y as usize * width + x as usize) * 4;
-        [pixels[at], pixels[at + 1], pixels[at + 2]]
-    }
+    let picture = opened.paint();
+    move |x: f32, y: f32| picture.at(x as usize, y as usize)
 }
 
 #[test]
@@ -1339,29 +1297,14 @@ fn the_modes_cursor_tints_the_pane_it_is_on_as_it_moves() {
 
 /// How many pixels of the page inside a node's box are not `background`.
 fn inked(opened: &Opened, node: NodeId, background: [u8; 3]) -> usize {
-    use anyrender::ImageRenderer as _;
-
-    let (width, height) = (1200, 800);
-    let mut renderer = anyrender_vello_cpu::VelloCpuImageRenderer::new(width, height);
-    let mut pixels = Vec::new();
-    let document = opened.app.document();
-    renderer.render_to_vec(
-        |scene| {
-            blitz_paint::paint_scene(scene, &mut document.borrow_mut(), 1.0, width, height, 0, 0)
-        },
-        &mut pixels,
-    );
+    let picture = opened.paint();
     let (x, y, wide, tall) = opened.bounds(node);
-    let mut inked = 0;
-    for row in (y as usize + 2)..((y + tall) as usize - 2) {
-        for column in (x as usize + 2)..((x + wide) as usize - 2) {
-            let at = (row * width as usize + column) * 4;
-            if [pixels[at], pixels[at + 1], pixels[at + 2]] != background {
-                inked += 1;
-            }
-        }
-    }
-    inked
+    ((y as usize + 2)..((y + tall) as usize - 2))
+        .flat_map(|row| {
+            ((x as usize + 2)..((x + wide) as usize - 2)).map(move |column| (column, row))
+        })
+        .filter(|(column, row)| picture.at(*column, *row) != background)
+        .count()
 }
 
 #[test]
@@ -1387,7 +1330,7 @@ fn a_terminal_that_was_there_before_a_split_is_still_drawn_after_it() {
     opened.wait(first, "what it showed", |text| {
         text.contains("before-the-split")
     });
-    opened.app.resolve();
+    opened.settle();
     assert_eq!(opened.all("terminal").len(), 2);
     let (left, right) = (
         inked(&opened, screen(0), background),
@@ -1399,22 +1342,10 @@ fn a_terminal_that_was_there_before_a_split_is_still_drawn_after_it() {
 
 #[test]
 fn block_art_has_no_seams_in_either_pane_of_a_split_at_a_fractional_scale() {
-    use anyrender::ImageRenderer as _;
-    use horizon_ui::blitz_traits::shell::{ColorScheme, Viewport};
-
     let blocks = r"clear; printf '\342\226\210\342\226\210\342\226\210\342\226\210\n\342\226\210\342\226\210\342\226\210\342\226\210\n\342\226\210\342\226\210\342\226\210\342\226\210\n'";
     for scale in [1.25f32, 1.5, 1.75, 2.] {
         let opened = open();
-        {
-            let document = opened.app.document();
-            (document.borrow_mut()).set_viewport(Viewport::new(
-                1200,
-                800,
-                scale,
-                ColorScheme::Light,
-            ));
-        }
-        opened.app.resolve();
+        opened.at_scale(1200, 800, scale);
         let first = opened.panes()[0];
         opened.prompt(first);
         opened.run(blocks);
@@ -1425,34 +1356,22 @@ fn block_art_has_no_seams_in_either_pane_of_a_split_at_a_fractional_scale() {
         opened.prompt(second);
         opened.run(blocks);
         opened.wait(second, "the blocks", |text| text.contains("████"));
-        opened.app.resolve();
+        opened.settle();
 
-        let (width, height) = (1200u32, 800u32);
         // Painted on the GPU, as the window paints: each terminal's rows
         // come from the texture it keeps them in, a strip each, and the
         // strips meet with nothing between them.
-        let mut renderer = anyrender_vello::VelloImageRenderer::new(width, height);
-        let mut pixels = Vec::new();
-        let document = opened.app.document();
-        renderer.render_to_vec(
-            |scene| {
-                let mut document = document.borrow_mut();
-                blitz_paint::paint_scene(scene, &mut document, scale as f64, width, height, 0, 0)
-            },
-            &mut pixels,
-        );
+        let picture =
+            horizon_ui::testing::paint_with::<anyrender_vello::VelloImageRenderer>(&opened.app);
         if let Some(path) = std::env::var_os("HORIZON_TEST_DUMP") {
             let path = format!("{}-{scale}", path.to_string_lossy());
-            std::fs::write(path, &pixels).unwrap();
+            std::fs::write(path, &picture.pixels).unwrap();
         }
         let foreground = opened
             .shell
             .theme
             .with_untracked(|theme| theme.terminal().foreground);
-        let at = |x: usize, y: usize| {
-            let pixel = (y * width as usize + x) * 4;
-            [pixels[pixel], pixels[pixel + 1], pixels[pixel + 2]]
-        };
+        let at = |x: usize, y: usize| picture.at(x, y);
         for (pane, screen) in opened.all("terminal").into_iter().enumerate() {
             let (x, y, wide, _) = opened.bounds(screen);
             // The blocks are at the box's top left: the foreground's box
@@ -1489,39 +1408,59 @@ fn block_art_has_no_seams_in_either_pane_of_a_split_at_a_fractional_scale() {
     }
 }
 
+/// The colors across each side of `node`'s box as `picture` has them,
+/// from `reach` display pixels outside the side to as many inside, at
+/// `along` of the way along it.
+fn across_sides(
+    opened: &Opened,
+    picture: &Picture,
+    node: NodeId,
+    along: f32,
+    reach: i64,
+) -> [(&'static str, Vec<[u8; 3]>); 4] {
+    let scale = opened.app.document().borrow().viewport().scale();
+    let (x, y, wide, tall) = opened.bounds(node);
+    let (left, top) = ((x * scale).round() as i64, (y * scale).round() as i64);
+    let (right, bottom) = (
+        ((x + wide) * scale).round() as i64,
+        ((y + tall) * scale).round() as i64,
+    );
+    let along_x = left + ((right - left) as f32 * along) as i64;
+    let along_y = top + ((bottom - top) as f32 * along) as i64;
+    let at = |x: i64, y: i64| picture.at(x as usize, y as usize);
+    let across = |edge: i64, pixel: &dyn Fn(i64) -> [u8; 3]| {
+        (edge - reach..edge + reach).map(pixel).collect::<Vec<_>>()
+    };
+    [
+        ("left", across(left, &|x| at(x, along_y))),
+        ("right", across(right, &|x| at(x, along_y))),
+        ("top", across(top, &|y| at(along_x, y))),
+        ("bottom", across(bottom, &|y| at(along_x, y))),
+    ]
+}
+
+/// The colors in turn along `pixels`, each with how many pixels it lasts.
+fn runs(pixels: &[[u8; 3]]) -> Vec<([u8; 3], usize)> {
+    let mut runs: Vec<([u8; 3], usize)> = Vec::new();
+    for pixel in pixels {
+        match runs.last_mut() {
+            Some((color, length)) if color == pixel => *length += 1,
+            _ => runs.push((*pixel, 1)),
+        }
+    }
+    runs
+}
+
 #[test]
 fn the_panes_of_a_split_in_a_tab_have_one_line_between_them_the_focused_ones() {
-    use anyrender::ImageRenderer as _;
-    use horizon_ui::blitz_traits::shell::{ColorScheme, Viewport};
-
     for scale in [1.0f32, 1.5] {
         let opened = open();
-        let (width, height) = (1200u32, 800u32);
-        (opened.app.document().borrow_mut()).set_viewport(Viewport::new(
-            width,
-            height,
-            scale,
-            ColorScheme::Light,
-        ));
-        opened.app.resolve();
+        opened.at_scale(1200, 800, scale);
         // Split: the new pane, on the right, has the focus.
         opened.chord();
         opened.character("s");
-        opened.app.resolve();
-        let mut renderer = anyrender_vello_cpu::VelloCpuImageRenderer::new(width, height);
-        let mut pixels = Vec::new();
-        let document = opened.app.document();
-        renderer.render_to_vec(
-            |scene| {
-                let mut document = document.borrow_mut();
-                blitz_paint::paint_scene(scene, &mut document, scale as f64, width, height, 0, 0)
-            },
-            &mut pixels,
-        );
-        let at = |x: i64, y: i64| {
-            let pixel = (y as usize * width as usize + x as usize) * 4;
-            [pixels[pixel], pixels[pixel + 1], pixels[pixel + 2]]
-        };
+        let picture = opened.paint();
+        let at = |x: i64, y: i64| picture.at(x as usize, y as usize);
         let (x, y, wide, tall) = opened.bounds(opened.all("divider")[0]);
         let row = ((y + tall / 2.) * scale) as i64;
         let (from, to) = ((x * scale) as i64 - 2, ((x + wide) * scale) as i64 + 2);
@@ -1543,8 +1482,6 @@ fn the_panes_of_a_split_in_a_tab_have_one_line_between_them_the_focused_ones() {
 
 #[test]
 fn a_focused_panes_line_lies_on_the_line_beside_it_wherever_the_boundaries_are() {
-    use anyrender::ImageRenderer as _;
-    use horizon_ui::blitz_traits::shell::{ColorScheme, Viewport};
     use horizon_workspace::commands::CommandId;
 
     // Arrangements whose edges land on a half display pixel, where two
@@ -1566,24 +1503,12 @@ fn a_focused_panes_line_lies_on_the_line_beside_it_wherever_the_boundaries_are()
             "",
         ),
     ];
-    let settle = |opened: &Opened| {
-        for _ in 0..3 {
-            opened.app.run_effects();
-            opened.app.resolve();
-        }
-    };
     for (scale, width, height, splits, shares) in arrangements {
         let opened = open();
-        (opened.app.document().borrow_mut()).set_viewport(Viewport::new(
-            width,
-            height,
-            scale,
-            ColorScheme::Light,
-        ));
-        opened.app.resolve();
+        opened.at_scale(width, height, scale);
         for split in splits {
             opened.shell.execute(*split);
-            settle(&opened);
+            opened.settle();
         }
         if !shares.is_empty() {
             opened.chord();
@@ -1591,71 +1516,19 @@ fn a_focused_panes_line_lies_on_the_line_beside_it_wherever_the_boundaries_are()
                 opened.character(&key.to_string());
             }
             opened.named(NamedKey::Escape);
-            settle(&opened);
+            opened.settle();
         }
         for (index, pane) in opened.panes().into_iter().enumerate() {
-            opened
-                .shell
-                .set_model
-                .update(|model| _ = model.activate_pane(pane));
-            settle(&opened);
+            opened.click_pane(pane);
             let element = opened.all("pane")[index];
             assert!(opened.all("focused").contains(&element));
-            let mut renderer = anyrender_vello_cpu::VelloCpuImageRenderer::new(width, height);
-            let mut pixels = Vec::new();
-            let document = opened.app.document();
-            renderer.render_to_vec(
-                |scene| {
-                    let mut document = document.borrow_mut();
-                    blitz_paint::paint_scene(
-                        scene,
-                        &mut document,
-                        scale as f64,
-                        width,
-                        height,
-                        0,
-                        0,
-                    )
-                },
-                &mut pixels,
-            );
-            let at = |x: i64, y: i64| {
-                let pixel = (y as usize * width as usize + x as usize) * 4;
-                [pixels[pixel], pixels[pixel + 1], pixels[pixel + 2]]
-            };
             // Across each side, a third of the way along it (clear of a
             // boundary meeting it from the other side): the pane's ground,
             // its line one display pixel wide, and what is beyond -- with no
             // other line beside its own.
-            let (x, y, wide, tall) = opened.bounds(element);
-            let (left, top) = ((x * scale) as i64, (y * scale) as i64);
-            let (right, bottom) = (((x + wide) * scale) as i64, ((y + tall) * scale) as i64);
-            let (along_x, along_y) = (left + (right - left) / 3, top + (bottom - top) / 3);
-            let sides = [
-                (
-                    "left",
-                    (left - 4..left + 4).map(|c| at(c, along_y)).collect(),
-                ),
-                (
-                    "right",
-                    (right - 4..right + 4).map(|c| at(c, along_y)).collect(),
-                ),
-                ("top", (top - 4..top + 4).map(|r| at(along_x, r)).collect()),
-                (
-                    "bottom",
-                    (bottom - 4..bottom + 4)
-                        .map(|r| at(along_x, r))
-                        .collect::<Vec<_>>(),
-                ),
-            ];
-            for (side, across) in sides {
-                let mut runs: Vec<([u8; 3], usize)> = Vec::new();
-                for pixel in across {
-                    match runs.last_mut() {
-                        Some((color, length)) if *color == pixel => *length += 1,
-                        _ => runs.push((pixel, 1)),
-                    }
-                }
+            let picture = opened.paint();
+            for (side, across) in across_sides(&opened, &picture, element, 1. / 3., 4) {
+                let runs = runs(&across);
                 assert!(
                     runs.len() == 3 && runs[1].1 == 1,
                     "pane {index}'s {side} side at {scale}: {runs:?}"
@@ -1667,64 +1540,20 @@ fn a_focused_panes_line_lies_on_the_line_beside_it_wherever_the_boundaries_are()
 
 #[test]
 fn a_tabs_outline_is_one_display_pixel_on_every_side_at_a_fractional_scale() {
-    use anyrender::ImageRenderer as _;
-    use horizon_ui::blitz_traits::shell::{ColorScheme, Viewport};
-
     for scale in [1.25f32, 1.5, 1.75] {
         let opened = open();
-        let (width, height) = (1200u32, 800u32);
-        (opened.app.document().borrow_mut()).set_viewport(Viewport::new(
-            width,
-            height,
-            scale,
-            ColorScheme::Light,
-        ));
-        opened.app.resolve();
-        let mut renderer = anyrender_vello_cpu::VelloCpuImageRenderer::new(width, height);
-        let mut pixels = Vec::new();
-        let document = opened.app.document();
-        renderer.render_to_vec(
-            |scene| {
-                let mut document = document.borrow_mut();
-                blitz_paint::paint_scene(scene, &mut document, scale as f64, width, height, 0, 0)
-            },
-            &mut pixels,
-        );
-        let at = |x: i64, y: i64| {
-            let pixel = (y as usize * width as usize + x as usize) * 4;
-            [pixels[pixel], pixels[pixel + 1], pixels[pixel + 2]]
-        };
+        opened.at_scale(1200, 800, scale);
+        let picture = opened.paint();
+        let at = |x: i64, y: i64| picture.at(x as usize, y as usize);
         let label = opened.all("tab-label")[0];
-        let (x, y, wide, tall) = opened.bounds(label);
-        let (left, top) = ((x * scale).round() as i64, (y * scale).round() as i64);
-        let (right, bottom) = (
-            ((x + wide) * scale).round() as i64,
-            ((y + tall) * scale).round() as i64,
+        let (x, y, _, tall) = opened.bounds(label);
+        let background = at(
+            (x * scale).round() as i64 - 4,
+            ((y + tall / 2.) * scale).round() as i64,
         );
-        let (middle_x, middle_y) = ((left + right) / 2, (top + bottom) / 2);
-        let background = at(left - 4, middle_y);
         // Each side, from a few pixels outside the box to a few inside it:
         // what is not the page's ground there is the side's line.
-        let sides = [
-            (
-                "top",
-                (top - 3..top + 3)
-                    .map(|y| at(middle_x, y))
-                    .collect::<Vec<_>>(),
-            ),
-            (
-                "bottom",
-                (bottom - 3..bottom + 3).map(|y| at(middle_x, y)).collect(),
-            ),
-            (
-                "left",
-                (left - 3..left + 3).map(|x| at(x, middle_y)).collect(),
-            ),
-            (
-                "right",
-                (right - 3..right + 3).map(|x| at(x, middle_y)).collect(),
-            ),
-        ];
+        let sides = across_sides(&opened, &picture, label, 0.5, 3);
         let lines: Vec<(&str, Vec<[u8; 3]>)> = (sides.into_iter())
             .map(|(side, run)| {
                 (
@@ -1752,9 +1581,7 @@ fn a_terminals_copy_chord_is_not_typed_into_it() {
     opened.prompt(pane);
     // Typed into the terminal, the chord would be the program's Ctrl+C,
     // which drops the line begun.
-    for character in "echo cop".chars() {
-        opened.character(&character.to_string());
-    }
+    opened.type_text("echo cop");
     opened.key_with(
         Key::Character("C".into()),
         Modifiers::CONTROL | Modifiers::SHIFT,
@@ -1820,12 +1647,10 @@ fn tabs_are_shown_in_turn_in_the_mode_with_a_split_tab_among_them() {
         CommandId::SplitRight,
     ] {
         opened.shell.execute(split);
-        opened.app.run_effects();
-        opened.app.resolve();
+        opened.settle();
     }
     opened.shell.execute(CommandId::NewTab);
-    opened.app.run_effects();
-    opened.app.resolve();
+    opened.settle();
     // The mode puts a veil over every pane, those of the tab not shown
     // too: they are not on the page then, and come back to it with what
     // was added inside them.
@@ -1962,7 +1787,7 @@ fn a_terminal_off_the_page_has_no_terminal_of_its_own_until_it_is_back() {
     opened.prompt(second);
     // What is written to the first is not taken in by anything here.
     std::thread::sleep(Duration::from_millis(1300));
-    opened.app.resolve();
+    opened.settle();
     assert!(!terminal.has_a_terminal());
 
     opened.chord();
@@ -1982,9 +1807,9 @@ fn a_terminal_off_the_page_has_no_terminal_of_its_own_until_it_is_back() {
     });
 }
 
-/// A terminal put on the left of the tab group, with the cursor on the
-/// group's strip: what keeps a pane on screen whatever tab is shown
-/// (`docs/workspace-layout-design.md`). Returns the new pane.
+/// A terminal put on the left of the tab group, from the group's strip
+/// by the palette's Split Left: what keeps a pane on screen whatever tab
+/// is shown (`docs/workspace-layout-design.md`). Returns the new pane.
 fn left_of_the_group(opened: &Opened) -> PaneId {
     opened.chord();
     opened.character("k");
@@ -1996,13 +1821,15 @@ fn left_of_the_group(opened: &Opened) -> PaneId {
     // (The strip is marked while the cursor is on it.)
     let strip = opened.all("tabs")[0];
     assert!(opened.all("cursor").contains(&strip));
-    opened.shell.set_model.update(|model| {
-        model.split_cursor_with_new_session(SessionKind::Terminal, Side::Left, true);
-        model.exit_workspace_mode();
-    });
-    opened.app.run_effects();
-    opened.app.resolve();
-    opened.model(|model| model.cursor_pane_id().expect("the new pane has focus"))
+    // With nothing but terminals to choose from, a terminal at once, with
+    // the focus, and the mode off.
+    opened.character(":");
+    opened.commit("split left");
+    opened.named(NamedKey::Enter);
+    assert!(!opened.mode());
+    let left = opened.panes()[0];
+    assert_eq!(opened.model(|model| model.cursor_pane_id()), Some(left));
+    left
 }
 
 #[test]
@@ -2012,8 +1839,9 @@ fn a_pane_beside_the_tab_group_runs_the_full_height_and_stays_across_tabs() {
     let left = left_of_the_group(&opened);
     assert_ne!(left, first);
 
-    // One strip, above the group only: the pane on its left starts at the
-    // top of the window and the strip right of it.
+    // Under no group, and the one strip, above the group only: the pane on
+    // its left starts at the top of the window and the strip right of it.
+    assert_eq!(opened.model(|model| model.tab_groups().len()), 1);
     let strips = opened.all("tabs");
     assert_eq!(strips.len(), 1);
     let panes = opened.all("pane");
@@ -2028,20 +1856,17 @@ fn a_pane_beside_the_tab_group_runs_the_full_height_and_stays_across_tabs() {
 
     // A tab opened from the group's pane goes in the group; the pane on the
     // left stays, whichever tab is shown.
-    opened
-        .shell
-        .set_model
-        .update(|model| _ = model.activate_pane(first));
-    opened.app.run_effects();
-    opened.app.resolve();
+    opened.click_pane(first);
     opened.chord();
     opened.character("t");
     assert_eq!(opened.model(Workspace::tab_count), 2);
     assert_eq!(opened.all("tab-label").len(), 2);
     assert!(opened.panes().contains(&left), "{:?}", opened.panes());
+    // Tab in the mode goes round the group's tabs only.
     opened.chord();
     opened.named(NamedKey::Tab);
     opened.named(NamedKey::Escape);
+    assert_eq!(opened.model(Workspace::active_tab_index), 0);
     assert!(opened.panes().contains(&left));
     assert!(opened.panes().contains(&first));
 }
@@ -2053,8 +1878,6 @@ fn a_pane_beside_the_tab_group_runs_the_full_height_and_stays_across_tabs() {
 #[test]
 #[ignore = "writes a picture for a person: set HORIZON_LAYOUT_OUT"]
 fn paint_the_layout() {
-    use anyrender::ImageRenderer as _;
-
     let out = std::env::var("HORIZON_LAYOUT_OUT").expect("HORIZON_LAYOUT_OUT");
     let opened = open_with(Opening {
         config: horizon_config::load().clone(),
@@ -2064,87 +1887,19 @@ fn paint_the_layout() {
     opened.prompt(first);
     let left = left_of_the_group(&opened);
     opened.prompt(left);
-    opened
-        .shell
-        .set_model
-        .update(|model| _ = model.activate_pane(first));
-    opened.app.run_effects();
+    opened.click_pane(first);
     opened.chord();
     opened.character("t");
     if std::env::var_os("HORIZON_LAYOUT_TWO").is_some() {
         // A tab opened from the pane under no group makes its place a group.
-        opened
-            .shell
-            .set_model
-            .update(|model| _ = model.activate_pane(left));
-        opened.app.run_effects();
+        opened.click_pane(left);
         opened.chord();
         opened.character("t");
     }
     for pane in opened.panes() {
         opened.prompt(pane);
     }
-    let (width, height) = (1200u32, 800u32);
-    let mut renderer = anyrender_vello_cpu::VelloCpuImageRenderer::new(width, height);
-    let mut pixels = Vec::new();
-    let document = opened.app.document();
-    renderer.render_to_vec(
-        |scene| {
-            blitz_paint::paint_scene(scene, &mut document.borrow_mut(), 1.0, width, height, 0, 0)
-        },
-        &mut pixels,
-    );
-    let mut picture = format!("P6\n{width} {height}\n255\n").into_bytes();
-    for [red, green, blue, _] in pixels.as_chunks::<4>().0 {
-        picture.extend_from_slice(&[*red, *green, *blue]);
-    }
-    std::fs::write(out, picture).expect("the picture written");
-}
-
-#[test]
-fn split_left_from_a_strip_puts_a_terminal_beside_the_whole_group() {
-    let opened = open();
-    let first = opened.panes()[0];
-    opened.prompt(first);
-
-    // From the strip, the palette's Split Left: with nothing but
-    // terminals to choose from, a terminal at once.
-    opened.chord();
-    opened.character("k");
-    opened.character(":");
-    opened.commit("split left");
-    opened.named(NamedKey::Enter);
-    assert!(!opened.mode());
-    let panes = opened.panes();
-    assert_eq!(panes.len(), 2);
-    let left = panes[0];
-    assert_ne!(left, first);
-    assert_eq!(opened.model(|model| model.cursor_pane_id()), Some(left));
-    // It is under no group: the one strip is right of it.
-    assert_eq!(opened.model(|model| model.tab_groups().len()), 1);
-    let (strip_x, ..) = opened.bounds(opened.all("tabs")[0]);
-    let (left_x, _, left_wide, _) = opened.bounds(opened.all("pane")[0]);
-    assert!(strip_x >= left_x + left_wide - 1.);
-    opened.prompt(left);
-
-    // Tab in the mode, from the group's pane, goes round the group's tabs
-    // only: the terminal on the left stays.
-    opened
-        .shell
-        .set_model
-        .update(|model| _ = model.activate_pane(first));
-    opened.app.run_effects();
-    opened.app.resolve();
-    opened.chord();
-    opened.character("t");
-    opened.chord();
-    opened.named(NamedKey::Tab);
-    assert_eq!(opened.model(Workspace::active_tab_index), 0);
-    assert!(opened.panes().contains(&left));
-    opened.named(NamedKey::Tab);
-    assert_eq!(opened.model(Workspace::active_tab_index), 1);
-    assert!(opened.panes().contains(&left));
-    opened.named(NamedKey::Escape);
+    opened.paint().write_ppm(out);
 }
 
 #[test]
@@ -2154,7 +1909,7 @@ fn the_modes_keys_make_views_from_a_pane_with_no_group_left() {
     let left = left_of_the_group(&opened);
     // The group's one tab closed: the pane on the left is all there is,
     // under no group, and no tab is counted.
-    opened.model_closing(first);
+    opened.closing(first);
     assert_eq!(opened.panes(), [left]);
     assert!(opened.model(|model| model.tab_groups().is_empty()));
     assert_eq!(opened.model(Workspace::tab_count), 0);
@@ -2192,9 +1947,6 @@ fn the_modes_keys_make_views_from_a_pane_with_no_group_left() {
 #[test]
 #[ignore = "writes a picture for a person: set HORIZON_MOVING_OUT"]
 fn paint_a_view_moving() {
-    use anyrender::ImageRenderer as _;
-    use horizon_ui::testing::{Pointer, pointer};
-
     let out = std::env::var("HORIZON_MOVING_OUT").expect("HORIZON_MOVING_OUT");
     let mine = horizon_config::load();
     let config = horizon_config::RawConfig {
@@ -2238,35 +1990,16 @@ fn paint_a_view_moving() {
         pointer(&opened.app, x + width - 60., y + 6., Pointer::Move);
     } else {
         pointer(&opened.app, handle.0, handle.1, Pointer::Move);
-        opened.app.resolve();
+        opened.settle();
         pointer(&opened.app, handle.0, handle.1, Pointer::Down);
         pointer(&opened.app, to.0, to.1, Pointer::Drag);
     }
-    for _ in 0..3 {
-        opened.app.run_effects();
-        opened.app.resolve();
-    }
-    let (width, height) = (1200u32, 800u32);
-    let mut renderer = anyrender_vello_cpu::VelloCpuImageRenderer::new(width, height);
-    let mut pixels = Vec::new();
-    let document = opened.app.document();
-    renderer.render_to_vec(
-        |scene| {
-            blitz_paint::paint_scene(scene, &mut document.borrow_mut(), 1.0, width, height, 0, 0)
-        },
-        &mut pixels,
-    );
-    let mut picture = format!("P6\n{width} {height}\n255\n").into_bytes();
-    for [red, green, blue, _] in pixels.as_chunks::<4>().0 {
-        picture.extend_from_slice(&[*red, *green, *blue]);
-    }
-    std::fs::write(out, picture).expect("the picture written");
+    opened.settle();
+    opened.paint().write_ppm(out);
 }
 
 #[test]
 fn a_focused_panes_line_stays_one_display_pixel_while_the_pointer_is_over_a_pane() {
-    use anyrender::ImageRenderer as _;
-    use horizon_ui::blitz_traits::shell::{ColorScheme, Viewport};
     use horizon_workspace::commands::CommandId;
 
     // The pointer over a pane shows its tag. blitz-dom follows the pointer
@@ -2274,74 +2007,23 @@ fn a_focused_panes_line_stays_one_display_pixel_while_the_pointer_is_over_a_pane
     // box over others (the focused pane is one) from the layout before it
     // is rounded to the display's pixels: that focused pane's line was then
     // painted half a pixel off, blurred across two.
-    let settle = |opened: &Opened| {
-        for _ in 0..3 {
-            opened.app.run_effects();
-            opened.app.resolve();
-        }
-    };
     for scale in [1.25f32, 1.5] {
-        let (width, height) = (1200u32, 800u32);
         let opened = open();
-        (opened.app.document().borrow_mut()).set_viewport(Viewport::new(
-            width,
-            height,
-            scale,
-            ColorScheme::Light,
-        ));
-        opened.app.resolve();
+        opened.at_scale(1200, 800, scale);
         opened.shell.execute(CommandId::SplitRight);
-        settle(&opened);
+        opened.settle();
         let panes = opened.all("pane");
         let focused = *(panes.iter())
             .find(|pane| opened.all("focused").contains(pane))
             .expect("a focused pane");
         let over = opened.middle(panes[0]);
         pointer(&opened.app, over.0, over.1, Pointer::Move);
-        settle(&opened);
+        opened.settle();
 
-        let mut renderer = anyrender_vello_cpu::VelloCpuImageRenderer::new(width, height);
-        let mut pixels = Vec::new();
-        let document = opened.app.document();
-        renderer.render_to_vec(
-            |scene| {
-                let mut document = document.borrow_mut();
-                blitz_paint::paint_scene(scene, &mut document, scale as f64, width, height, 0, 0)
-            },
-            &mut pixels,
-        );
-        let at = |x: i64, y: i64| {
-            let pixel = (y as usize * width as usize + x as usize) * 4;
-            [pixels[pixel], pixels[pixel + 1], pixels[pixel + 2]]
-        };
-        let (x, y, wide, tall) = opened.bounds(focused);
-        let (left, top) = ((x * scale) as i64, (y * scale) as i64);
-        let (right, bottom) = (((x + wide) * scale) as i64, ((y + tall) * scale) as i64);
-        let (along_x, along_y) = (left + (right - left) / 3, top + (bottom - top) / 3);
-        let sides: [(&str, Vec<[u8; 3]>); 4] = [
-            ("top", (top - 4..top + 4).map(|r| at(along_x, r)).collect()),
-            (
-                "bottom",
-                (bottom - 4..bottom + 4).map(|r| at(along_x, r)).collect(),
-            ),
-            (
-                "left",
-                (left - 4..left + 4).map(|c| at(c, along_y)).collect(),
-            ),
-            (
-                "right",
-                (right - 4..right + 4).map(|c| at(c, along_y)).collect(),
-            ),
-        ];
+        let picture = opened.paint();
         let mut lines = Vec::new();
-        for (side, across) in sides {
-            let mut runs: Vec<([u8; 3], usize)> = Vec::new();
-            for pixel in across {
-                match runs.last_mut() {
-                    Some((color, length)) if *color == pixel => *length += 1,
-                    _ => runs.push((pixel, 1)),
-                }
-            }
+        for (side, across) in across_sides(&opened, &picture, focused, 1. / 3., 4) {
+            let runs = runs(&across);
             // The ground, the line one display pixel wide, the ground.
             assert!(
                 runs.len() == 3 && runs[0].0 == runs[2].0 && runs[1].1 == 1,

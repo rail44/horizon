@@ -98,19 +98,8 @@ fn named(app: &App, named: NamedKey) {
 
 /// The page as pixels, and the color at a point of it.
 fn painted(app: &App) -> impl Fn(f32, f32) -> [u8; 3] {
-    use anyrender::ImageRenderer as _;
-
-    let mut renderer = anyrender_vello_cpu::VelloCpuImageRenderer::new(400, 400);
-    let mut pixels = Vec::new();
-    let document = app.document();
-    renderer.render_to_vec(
-        |scene| blitz_paint::paint_scene(scene, &mut document.borrow_mut(), 1.0, 400, 400, 0, 0),
-        &mut pixels,
-    );
-    move |x: f32, y: f32| {
-        let at = (y as usize * 400 + x as usize) * 4;
-        [pixels[at], pixels[at + 1], pixels[at + 2]]
-    }
+    let picture = horizon_ui::testing::paint(app);
+    move |x: f32, y: f32| picture.at(x as usize, y as usize)
 }
 
 #[test]
@@ -685,28 +674,13 @@ fn a_button_is_pressed_by_a_click_and_by_enter_or_space_and_leaves_the_keys_wher
 #[test]
 #[ignore = "writes a picture for a person: set HORIZON_GALLERY_OUT"]
 fn paint_the_gallery() {
-    use anyrender::ImageRenderer as _;
-
     let out = std::env::var_os("HORIZON_GALLERY_OUT").expect("HORIZON_GALLERY_OUT");
     let (width, height) = (900u32, 840u32);
     let app = App::new(width, height, "Test", horizon_theme_css::CSS, || {
         themed(Theme::of_this_machine, horizon_components::gallery())
     });
     app.resolve();
-    let mut renderer = anyrender_vello_cpu::VelloCpuImageRenderer::new(width, height);
-    let mut pixels = Vec::new();
-    let document = app.document();
-    renderer.render_to_vec(
-        |scene| {
-            blitz_paint::paint_scene(scene, &mut document.borrow_mut(), 1.0, width, height, 0, 0)
-        },
-        &mut pixels,
-    );
-    let mut picture = format!("P6\n{width} {height}\n255\n").into_bytes();
-    for [red, green, blue, _] in pixels.as_chunks::<4>().0 {
-        picture.extend_from_slice(&[*red, *green, *blue]);
-    }
-    std::fs::write(out, picture).expect("the picture written");
+    horizon_ui::testing::paint(&app).write_ppm(out);
 }
 
 /// A field over a value: it holds what the value says, and tells what is

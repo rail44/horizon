@@ -146,8 +146,6 @@ fn directories_that_do_not_fit_are_cut_and_the_row_says_so() {
 #[test]
 #[ignore = "writes a picture for a person: set HORIZON_FINDER_OUT"]
 fn paint_the_finder() {
-    use anyrender::ImageRenderer as _;
-
     let out = std::env::var("HORIZON_FINDER_OUT").expect("HORIZON_FINDER_OUT");
     let query = std::env::var("HORIZON_FINDER_QUERY").unwrap_or_default();
     let listed = match std::env::var_os("HORIZON_FINDER_FILES") {
@@ -167,18 +165,5 @@ fn paint_the_finder() {
     opened.type_text(&query);
     // (Until the matching has come to rest.)
     opened.until("the files found", || !opened.text().contains('+'));
-    let mut renderer = anyrender_vello_cpu::VelloCpuImageRenderer::new(width, height);
-    let mut pixels = Vec::new();
-    let document = opened.app.document();
-    renderer.render_to_vec(
-        |scene| {
-            blitz_paint::paint_scene(scene, &mut document.borrow_mut(), 1.0, width, height, 0, 0)
-        },
-        &mut pixels,
-    );
-    let mut picture = format!("P6\n{width} {height}\n255\n").into_bytes();
-    for [red, green, blue, _] in pixels.as_chunks::<4>().0 {
-        picture.extend_from_slice(&[*red, *green, *blue]);
-    }
-    std::fs::write(out, picture).expect("the picture written");
+    horizon_ui::testing::paint(&opened.app).write_ppm(out);
 }

@@ -2183,7 +2183,6 @@ version = "0.1.0"
 dependencies = [
  "anyrender",
  "anyrender_vello",
- "anyrender_vello_cpu",
  "blitz-dom",
  "blitz-paint",
  "blitz-shell",
@@ -2303,9 +2302,6 @@ dependencies = [
 name = "horizon-components"
 version = "0.1.0"
 dependencies = [
- "anyrender",
- "anyrender_vello_cpu",
- "blitz-paint",
  "horizon-theme-css",
  "horizon-ui",
  "keyboard-types",
@@ -2543,7 +2539,10 @@ name = "horizon-ui"
 version = "0.1.0"
 dependencies = [
  "any_spawner",
+ "anyrender",
+ "anyrender_vello_cpu",
  "blitz-dom",
+ "blitz-paint",
  "blitz-traits",
  "horizon-ui-macros",
  "image",

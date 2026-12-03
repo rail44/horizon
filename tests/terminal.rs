@@ -464,32 +464,18 @@ fn a_tab_is_a_blank_cell_and_what_follows_it_is_at_the_tab_stop() {
 
 #[test]
 fn the_screen_is_painted_and_not_only_held() {
-    use anyrender::ImageRenderer as _;
-
     let opened = open();
     opened.run("echo painted");
     opened.wait("the line", |text| {
         text.lines().any(|line| line == "painted")
     });
-    let (width, height) = (900, 540);
-    let mut renderer = anyrender_vello_cpu::VelloCpuImageRenderer::new(width, height);
-    let mut pixels = Vec::new();
-    let document = opened.app.document();
-    renderer.render_to_vec(
-        |scene| {
-            blitz_paint::paint_scene(scene, &mut document.borrow_mut(), 1.0, width, height, 0, 0)
-        },
-        &mut pixels,
-    );
+    let picture = horizon_ui::testing::paint(&opened.app);
     // A renderer with no GPU device keeps no rows: the screen is drawn whole.
     assert!(!opened.terminal.painted_from_kept_rows());
     // The screen's own background fills the page, and the text on it is
     // pixels of its foreground.
     let look = Theme::built_in().terminal();
-    let (rgba, _) = pixels.as_chunks::<4>();
-    let colors: Vec<[u8; 3]> = (rgba.iter())
-        .map(|pixel| [pixel[0], pixel[1], pixel[2]])
-        .collect();
+    let colors = picture.colors();
     let of = |color: [u8; 3]| colors.iter().filter(|pixel| **pixel == color).count();
     let filled = of(look.background);
     assert!(
@@ -513,18 +499,14 @@ fn the_screen_is_painted_and_not_only_held() {
         opened.app.resolve();
         std::thread::sleep(Duration::from_millis(5));
     }
-    renderer.render_to_vec(
-        |scene| {
-            blitz_paint::paint_scene(scene, &mut document.borrow_mut(), 1.0, width, height, 0, 0)
-        },
-        &mut pixels,
-    );
-    let (rgba, _) = pixels.as_chunks::<4>();
+    let picture = horizon_ui::testing::paint(&opened.app);
+    let colors = picture.colors();
+    let width = picture.width as usize;
     // A glyph's pixels are the foreground at its core and blends toward the
     // background at its edges, in proportions the rasterizer decides: count
     // every pixel nearer the foreground than the background, not only the
     // exact foreground, so the count is the text's and not the antialiasing's.
-    let nearer_foreground = |pixel: &[u8; 4]| {
+    let nearer_foreground = |pixel: &[u8; 3]| {
         let distance = |color: [u8; 3]| -> u32 {
             (0..3)
                 .map(|channel| u32::from(pixel[channel].abs_diff(color[channel])).pow(2))
@@ -533,11 +515,11 @@ fn the_screen_is_painted_and_not_only_held() {
         distance(look.foreground) < distance(look.background)
     };
     let text_in = |rows: std::ops::Range<usize>| {
-        (rgba[rows.start * width as usize..rows.end * width as usize].iter())
+        (colors[rows.start * width..rows.end * width].iter())
             .filter(|pixel| nearer_foreground(pixel))
             .count()
     };
-    assert!(text_in(0..height as usize) > 200, "the numbers");
+    assert!(text_in(0..picture.height as usize) > 200, "the numbers");
     // The first whole row starts half a row down: its glyphs are in the
     // band a row would not have reached into from the top.
     assert!(text_in(9..27) > text_in(0..9), "a row half a row down");
@@ -764,33 +746,20 @@ fn a_selection_is_the_primary_selection_and_the_middle_button_pastes_it() {
 
 #[test]
 fn block_characters_fill_their_cells_with_no_seam_between_them() {
-    use anyrender::ImageRenderer as _;
-
     let opened = open();
     // Two rows of three full blocks, then a row of lower halves, and the
     // art a program draws with such characters.
     opened.run(r"clear; printf '\342\226\210\342\226\210\342\226\210\n\342\226\210\342\226\210\342\226\210\n\342\226\204\342\226\204\342\226\204\n'; printf ' \342\226\220\342\226\233\342\226\210\342\226\210\342\226\210\342\226\234\342\226\214\n\342\226\235\342\226\234\342\226\210\342\226\210\342\226\210\342\226\210\342\226\210\342\226\233\342\226\230\n  \342\226\230\342\226\230 \342\226\235\342\226\235\n'");
     opened.wait("the blocks", |text| text.contains("▘▘ ▝▝"));
     let row = opened.row_of("███");
-    let (width, height) = (900, 540);
-    let mut renderer = anyrender_vello::VelloImageRenderer::new(width, height);
-    let mut pixels = Vec::new();
-    let document = opened.app.document();
-    renderer.render_to_vec(
-        |scene| {
-            blitz_paint::paint_scene(scene, &mut document.borrow_mut(), 1.0, width, height, 0, 0)
-        },
-        &mut pixels,
-    );
+    let picture =
+        horizon_ui::testing::paint_with::<anyrender_vello::VelloImageRenderer>(&opened.app);
     // (For a person to look at: the page as raw RGBA.)
     if let Some(path) = std::env::var_os("HORIZON_TEST_DUMP") {
-        std::fs::write(path, &pixels).unwrap();
+        std::fs::write(path, &picture.pixels).unwrap();
     }
     let look = Theme::built_in().terminal();
-    let at = |x: usize, y: usize| {
-        let pixel = (y * width as usize + x) * 4;
-        [pixels[pixel], pixels[pixel + 1], pixels[pixel + 2]]
-    };
+    let at = |x: usize, y: usize| picture.at(x, y);
     // The box of the six full blocks: from the first cell's left edge to
     // the third's right, two rows tall.
     let (left, top) = opened.cell(row, 0);
@@ -823,8 +792,6 @@ fn block_characters_fill_their_cells_with_no_seam_between_them() {
 
 #[test]
 fn blocks_have_no_seam_in_a_view_that_is_not_on_whole_pixels() {
-    use anyrender::ImageRenderer as _;
-
     // A display that is not at one device pixel to the CSS pixel, and a
     // view whose box starts at an odd CSS pixel: its place on the display
     // is part of a device pixel in, as a pane's beside a split is.
@@ -839,25 +806,13 @@ fn blocks_have_no_seam_in_a_view_that_is_not_on_whole_pixels() {
     opened.run(r"clear; printf '\342\226\210\342\226\210\342\226\210\342\226\210\n\342\226\210\342\226\210\342\226\210\342\226\210\n\342\226\210\342\226\210\342\226\210\342\226\210\n'; printf ' \342\226\220\342\226\233\342\226\210\342\226\210\342\226\210\342\226\234\342\226\214\n\342\226\235\342\226\234\342\226\210\342\226\210\342\226\210\342\226\210\342\226\210\342\226\233\342\226\230\n  \342\226\230\342\226\230 \342\226\235\342\226\235\n'");
     opened.wait("the blocks", |text| text.contains("▘▘ ▝▝"));
     opened.app.resolve();
-    let (width, height) = (900, 540);
-    let mut renderer = anyrender_vello::VelloImageRenderer::new(width, height);
-    let mut pixels = Vec::new();
-    let document = opened.app.document();
-    renderer.render_to_vec(
-        |scene| {
-            let mut document = document.borrow_mut();
-            blitz_paint::paint_scene(scene, &mut document, scale as f64, width, height, 0, 0)
-        },
-        &mut pixels,
-    );
+    let picture =
+        horizon_ui::testing::paint_with::<anyrender_vello::VelloImageRenderer>(&opened.app);
     if let Some(path) = std::env::var_os("HORIZON_TEST_DUMP") {
-        std::fs::write(path, &pixels).unwrap();
+        std::fs::write(path, &picture.pixels).unwrap();
     }
     let look = Theme::built_in().terminal();
-    let at = |x: usize, y: usize| {
-        let pixel = (y * width as usize + x) * 4;
-        [pixels[pixel], pixels[pixel + 1], pixels[pixel + 2]]
-    };
+    let at = |x: usize, y: usize| picture.at(x, y);
     // The blocks' box: where the page is the foreground, in the rows the
     // blocks are in (above the prompt's own text).
     let inked: Vec<(usize, usize)> = (0..105)
@@ -890,22 +845,7 @@ fn blocks_have_no_seam_in_a_view_that_is_not_on_whole_pixels() {
 /// The page as it is painted: each pixel's color, a row of pixels after
 /// another, 900 across.
 fn painted(opened: &Opened) -> Vec<[u8; 3]> {
-    use anyrender::ImageRenderer as _;
-
-    let (width, height) = (900, 540);
-    let mut renderer = anyrender_vello::VelloImageRenderer::new(width, height);
-    let mut pixels = Vec::new();
-    let document = opened.app.document();
-    renderer.render_to_vec(
-        |scene| {
-            blitz_paint::paint_scene(scene, &mut document.borrow_mut(), 1.0, width, height, 0, 0)
-        },
-        &mut pixels,
-    );
-    let (rgba, _) = pixels.as_chunks::<4>();
-    (rgba.iter())
-        .map(|pixel| [pixel[0], pixel[1], pixel[2]])
-        .collect()
+    horizon_ui::testing::paint_with::<anyrender_vello::VelloImageRenderer>(&opened.app).colors()
 }
 
 /// The most pixels of `color` any one row of pixels has, among those of
@@ -1262,24 +1202,9 @@ fn an_update_held_and_never_let_go_is_shown_when_the_daemon_lets_it_go() {
 
 /// The page painted on the GPU with Vello, the way the window paints it:
 /// a terminal keeps its rows as pixels on that renderer's device.
-fn paint_on_gpu(
-    opened: &Opened,
-    renderer: &mut anyrender_vello::VelloImageRenderer,
-    scale: f32,
-    (width, height): (u32, u32),
-) -> Vec<u8> {
-    use anyrender::ImageRenderer as _;
+fn paint_on_gpu(opened: &Opened, renderer: &mut anyrender_vello::VelloImageRenderer) -> Vec<u8> {
     opened.app.resolve();
-    let mut pixels = Vec::new();
-    let document = opened.app.document();
-    renderer.render_to_vec(
-        |scene| {
-            let mut document = document.borrow_mut();
-            blitz_paint::paint_scene(scene, &mut document, scale as f64, width, height, 0, 0)
-        },
-        &mut pixels,
-    );
-    pixels
+    horizon_ui::testing::paint_on(&opened.app, renderer).pixels
 }
 
 /// The screen after `change`, painted from the rows a renderer kept of it
@@ -1306,15 +1231,15 @@ fn kept_rows_paint_what_painting_anew_paints(
     opened.app.resolve();
     setup(&opened);
     let mut kept = anyrender_vello::VelloImageRenderer::new(size.0, size.1);
-    paint_on_gpu(&opened, &mut kept, scale, size);
+    paint_on_gpu(&opened, &mut kept);
     change(&opened);
     let terminal = &opened.terminal;
-    let with_new = paint_on_gpu(&opened, &mut kept, scale, size);
+    let with_new = paint_on_gpu(&opened, &mut kept);
     assert!(
         terminal.painted_from_kept_rows() && terminal.rows_painted_beside_kept() > 0,
         "{what} at {scale}: the rows new to the screen painted themselves"
     );
-    let all_kept = paint_on_gpu(&opened, &mut kept, scale, size);
+    let all_kept = paint_on_gpu(&opened, &mut kept);
     assert!(
         terminal.painted_from_kept_rows() && terminal.rows_painted_beside_kept() == 0,
         "{what} at {scale}: painted again, every row from those kept"
@@ -1323,8 +1248,8 @@ fn kept_rows_paint_what_painting_anew_paints(
     // (`blitz-shell`'s suspend): what was kept on the one before is gone.
     opened.app.document().borrow_mut().destroy_surfaces();
     let mut another = anyrender_vello::VelloImageRenderer::new(size.0, size.1);
-    paint_on_gpu(&opened, &mut another, scale, size);
-    let anew = paint_on_gpu(&opened, &mut another, scale, size);
+    paint_on_gpu(&opened, &mut another);
+    let anew = paint_on_gpu(&opened, &mut another);
     assert!(
         terminal.painted_from_kept_rows() && terminal.rows_painted_beside_kept() == 0,
         "{what} at {scale}: painted anew, then from the rows kept"

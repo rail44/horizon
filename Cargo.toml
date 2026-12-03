@@ -190,7 +190,7 @@ wasmtime-wasi = "51"
 # The terminal view's tests run the terminal core over a PTY of their own.
 portable-pty = "0.9.0"
 # The view painted into pixels, with no window and no GPU.
-anyrender_vello_cpu = "0.19"
+horizon-ui = { path = "crates/horizon-ui", features = ["paint"] }
 # The wiki a test of the wiki's extension is shown over.
 horizon-wiki = { path = "crates/horizon-wiki" }
 horizon-project = { path = "crates/horizon-project" }

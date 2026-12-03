@@ -141,29 +141,11 @@ impl Opened {
 
 /// The page painted into pixels: the color at a point of it.
 fn painted(opened: &Opened) -> impl Fn(usize, usize) -> [u8; 3] {
-    use anyrender::ImageRenderer as _;
-
-    let (width, height) = (1200, 800);
-    let mut renderer = anyrender_vello_cpu::VelloCpuImageRenderer::new(width, height);
-    let mut pixels = Vec::new();
-    let document = opened.app.document();
-    renderer.render_to_vec(
-        |scene| {
-            blitz_paint::paint_scene(scene, &mut document.borrow_mut(), 1.0, width, height, 0, 0)
-        },
-        &mut pixels,
-    );
+    let picture = horizon_ui::testing::paint(&opened.app);
     if let Some(out) = std::env::var_os("HORIZON_IMAGE_OUT") {
-        let mut ppm = format!("P6 {width} {height} 255\n").into_bytes();
-        for pixel in pixels.chunks(4) {
-            ppm.extend_from_slice(&pixel[..3]);
-        }
-        std::fs::write(out, ppm).unwrap();
+        picture.write_ppm(out);
     }
-    move |x, y| {
-        let at = (y * width as usize + x) * 4;
-        [pixels[at], pixels[at + 1], pixels[at + 2]]
-    }
+    move |x, y| picture.at(x, y)
 }
 
 /// A PNG `width` by `height`, all of it red.

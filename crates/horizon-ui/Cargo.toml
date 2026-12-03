@@ -5,6 +5,11 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+# A test's page painted into pixels, with no window and no GPU
+# (`testing::paint`).
+paint = ["dep:anyrender", "dep:anyrender_vello_cpu", "dep:blitz-paint"]
+
 [dependencies]
 blitz-traits = { workspace = true }
 reactive_graph = { workspace = true }
@@ -24,6 +29,11 @@ taffy = { workspace = true }
 # decodes with `image` and turns none of its formats on itself
 # (`src/files.rs`).
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+# The page painted into pixels for a test (`testing::paint`, the `paint`
+# feature): what tests turn on, and nothing that ships takes.
+anyrender = { version = "0.15", optional = true }
+anyrender_vello_cpu = { version = "0.19", optional = true }
+blitz-paint = { workspace = true, optional = true }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 wit-bindgen = { version = "0.63", features = ["async", "async-spawn", "inter-task-wakeup"] }

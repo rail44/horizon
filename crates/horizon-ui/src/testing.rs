@@ -172,6 +172,80 @@ fn wait(what: &str, mut met: impl FnMut() -> bool, settle: impl Fn(), shown: imp
     }
 }
 
+/// The page painted into pixels on the CPU, as the window paints it at
+/// the document's viewport: its size in display pixels, and its scale.
+#[cfg(feature = "paint")]
+pub fn paint(app: &App) -> Picture {
+    paint_with::<anyrender_vello_cpu::VelloCpuImageRenderer>(app)
+}
+
+/// [`paint`] with a renderer `R` of its own: one on the GPU paints as the
+/// window does where that differs (a terminal's rows kept in a texture).
+#[cfg(feature = "paint")]
+pub fn paint_with<R: anyrender::ImageRenderer>(app: &App) -> Picture {
+    let (width, height) = app.document().borrow().viewport().window_size;
+    paint_on(app, &mut R::new(width, height))
+}
+
+/// [`paint`] with `renderer`, which keeps what it kept from its paints
+/// before, as the window's does. It is as large as the viewport.
+#[cfg(feature = "paint")]
+pub fn paint_on<R: anyrender::ImageRenderer>(app: &App, renderer: &mut R) -> Picture {
+    let document = app.document();
+    let (width, height, scale) = {
+        let document = document.borrow();
+        let viewport = document.viewport();
+        let (width, height) = viewport.window_size;
+        (width, height, viewport.scale_f64())
+    };
+    let mut pixels = Vec::new();
+    renderer.render_to_vec(
+        |scene| {
+            let mut document = document.borrow_mut();
+            blitz_paint::paint_scene(scene, &mut document, scale, width, height, 0, 0)
+        },
+        &mut pixels,
+    );
+    Picture {
+        width,
+        height,
+        pixels,
+    }
+}
+
+/// A page painted ([`paint`]): RGBA, a row of display pixels after another.
+#[cfg(feature = "paint")]
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+#[cfg(feature = "paint")]
+impl Picture {
+    /// The color at a display pixel.
+    pub fn at(&self, x: usize, y: usize) -> [u8; 3] {
+        let at = (y * self.width as usize + x) * 4;
+        [self.pixels[at], self.pixels[at + 1], self.pixels[at + 2]]
+    }
+
+    /// Each pixel's color, a row after another.
+    pub fn colors(&self) -> Vec<[u8; 3]> {
+        (self.pixels.as_chunks::<4>().0.iter())
+            .map(|[red, green, blue, _]| [*red, *green, *blue])
+            .collect()
+    }
+
+    /// The picture as a PPM file at `path`, for a person to look at.
+    pub fn write_ppm(&self, path: impl AsRef<std::path::Path>) {
+        let mut picture = format!("P6\n{} {}\n255\n", self.width, self.height).into_bytes();
+        for [red, green, blue, _] in self.pixels.as_chunks::<4>().0 {
+            picture.extend_from_slice(&[*red, *green, *blue]);
+        }
+        std::fs::write(path, picture).expect("the picture written");
+    }
+}
+
 /// Runs `app`'s effects and resolves it.
 pub fn settle(app: &App) {
     app.run_effects();
