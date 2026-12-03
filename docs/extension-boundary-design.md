@@ -722,6 +722,11 @@ The decisions and who made them are on board #76. What they come to:
   `watch` follows its sessions too, so that what is read when it comes
   back is of one moment. A plugin written without the SDK finds there
   all it has to keep to.
+- **The host's state reaches a plugin as a value and a stream of it**
+  (`docs/host-state-streams-design.md`): what a plugin learns from the
+  host is state, an event, input and output, or a question of the page,
+  each in a form of its own, and the SDK makes every state one signal
+  the same way.
 
 Open: a sheet from a guest not written with the SDK (above); where extensions that are not this repository's
 live; a command's parameters beyond the one file a pane is made on.
