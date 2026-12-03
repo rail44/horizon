@@ -150,6 +150,10 @@ interface events {
         /// A named key (`Enter`), or the characters a key gives.
         named: option<string>,
         character: option<string>,
+        /// The key's place on the keyboard, as `keyboard-types` writes
+        /// its `Code` (`KeyA`).
+        code: string,
+        location: key-location,
         /// `keyboard-types`' modifier bits.
         modifiers: u32,
         repeat: bool,
@@ -157,24 +161,138 @@ interface events {
         text: option<string>,
     }
 
-    record pointer-event {
+    enum key-location {
+        standard,
+        left,
+        right,
+        numpad,
+    }
+
+    /// Where a pointer is: on the page, in the window, on the screen, and
+    /// within the element the event is at (its target, as the DOM's
+    /// `offsetX`/`offsetY`).
+    record coords {
         page-x: f32,
         page-y: f32,
         client-x: f32,
         client-y: f32,
+        screen-x: f32,
+        screen-y: f32,
+        element-x: f32,
+        element-y: f32,
+    }
+
+    record pointer-event {
+        /// Which pointer, as the DOM's `pointerId`: 0 the mouse, 1 a pen,
+        /// a finger from 2 on.
+        id: s32,
+        primary: bool,
+        at: coords,
         /// The button that changed, and the buttons held, as the DOM
         /// numbers them.
         button: u8,
         buttons: u8,
         modifiers: u32,
+        /// How a pen or a finger presses and is held, as the DOM's pointer
+        /// event says.
+        pressure: f64,
+        tangential-pressure: f32,
+        tilt-x: s8,
+        tilt-y: s8,
+        twist: u16,
+        altitude: f64,
+        azimuth: f64,
     }
 
+    variant wheel-delta {
+        lines(tuple<f64, f64>),
+        pixels(tuple<f64, f64>),
+    }
+
+    /// Where a wheel event falls in a scroll gesture.
+    enum wheel-phase {
+        started,
+        moved,
+        ended,
+        cancelled,
+    }
+
+    /// What drives a wheel event.
+    enum wheel-source {
+        unknown,
+        wheel,
+        finger,
+        momentum,
+    }
+
+    record wheel-event {
+        delta: wheel-delta,
+        phase: wheel-phase,
+        source: wheel-source,
+        at: coords,
+        buttons: u8,
+        modifiers: u32,
+    }
+
+    /// How far an element is scrolled, and how large it and what it
+    /// scrolls are.
+    record scroll-event {
+        top: f64,
+        left: f64,
+        width: s32,
+        height: s32,
+        client-width: s32,
+        client-height: s32,
+    }
+
+    /// An element's size as laid out.
+    record resize-event {
+        border-width: f32,
+        border-height: f32,
+        content-width: f32,
+        content-height: f32,
+    }
+
+    /// What the input method says.
+    variant ime-event {
+        enabled,
+        /// The text being composed, and the cursor's bytes in it.
+        preedit(tuple<string, option<tuple<u32, u32>>>),
+        commit(string),
+        /// The bytes to remove before and after the cursor.
+        delete-surrounding(tuple<u32, u32>),
+        disabled,
+    }
+
+    /// What a drag carries, as far as the event may read it: its strings'
+    /// formats (and `Files` if it carries files) at every event, and the
+    /// strings and the files' paths at the drop.
+    record drag-event {
+        at: coords,
+        button: u8,
+        buttons: u8,
+        modifiers: u32,
+        types: list<string>,
+        /// Each string by its format.
+        strings: list<tuple<string, string>>,
+        files: list<string>,
+    }
+
+    /// All of what happened, by the kind of event.
     variant event-data {
         key(key-event),
         pointer(pointer-event),
         input(string),
-        /// An event whose payload does not cross yet.
-        other,
+        wheel(wheel-event),
+        scroll(scroll-event),
+        resize(resize-event),
+        ime(ime-event),
+        drag(drag-event),
+        /// A focus event, which says nothing but its name.
+        focus,
+        /// A keybinding of the platform's (macOS's standard ones), by its
+        /// selector.
+        keybinding(string),
     }
 
     record handled {

@@ -5,7 +5,8 @@ use horizon_ui::{El, dispatched, each_layout, el, relayout, stop_propagation};
 use horizon_ui::{Setter, signal};
 use keyboard_types::Key;
 
-pub const NAMES: [&str; 14] = [
+pub const NAMES: [&str; 15] = [
+    "heard",
     "agent",
     "program",
     "terminated",
@@ -24,6 +25,7 @@ pub const NAMES: [&str; 14] = [
 
 pub fn view(name: &str) -> Option<El> {
     match name {
+        "heard" => Some(heard()),
         "rows" => Some(rows()),
         "selection" => Some(selection()),
         "over" => Some(over()),
@@ -71,6 +73,7 @@ mod styles {
         }
         .tail-box { display: flex; flex-direction: column; height: 100%; outline: none; }
         .scroller { flex: 1; overflow-y: auto; }
+        .heard { width: 200px; height: 100px; }
     "}
 }
 
@@ -147,6 +150,28 @@ fn tail() -> El {
 }
 
 /// Three rows: the keys and a click move which is selected, and a row
+/// What a box hears of a wheel turned and a press on it, from the data
+/// of the events alone: how far the wheel was turned, and where in the
+/// box it was pressed.
+fn heard() -> El {
+    let (said, set_said) = signal(String::new());
+    el("div")
+        .class(styles::HEARD)
+        .text(move || said.get())
+        .on("wheel", move |event| {
+            if let DomEventData::Wheel(wheel) = &event.data {
+                let (x, y) = wheel.delta.to_pixels(1.);
+                set_said.set(format!("wheel {x} {y}"));
+            }
+        })
+        .on("pointerdown", move |event| {
+            if let DomEventData::PointerDown(pointer) = &event.data {
+                let (x, y) = (pointer.element.x.round(), pointer.element.y.round());
+                set_said.set(format!("pressed {x} {y}"));
+            }
+        })
+}
+
 /// pressed and carried marks the row the pointer is over, which it asks
 /// the page for. Its sheet comes with it: a row is one line, its tail at
 /// the far end from its title.
