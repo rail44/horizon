@@ -17,7 +17,7 @@ use tokio::sync::{Notify, watch};
 use tokio_util::sync::CancellationToken;
 
 use super::process::{Process, kill_group};
-use crate::record::{Entry, Record};
+use crate::record::{Folded, Record};
 
 pub(crate) use tasks::{TASK_TAG, TaskEnding, TaskReport};
 
@@ -175,6 +175,56 @@ impl JobReport {
     }
 }
 
+/// The name the jobs' and children's starts and ends are kept under in the
+/// record.
+const PART: &str = "jobs";
+
+/// A start or an end the record keeps.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum Kept {
+    /// A background job started: its id, its command, and the file its
+    /// output goes to.
+    JobStarted {
+        job: String,
+        command: String,
+        log: String,
+    },
+    /// A background job ended.
+    JobEnded { job: String },
+    /// A child `task` started runs: its session's id, and what it is for.
+    TaskStarted { task: String, description: String },
+    /// A child `task` started ended.
+    TaskEnded { task: String },
+}
+
+/// What `folded` says runs: the jobs started and not ended, by id, with
+/// their command and the file their output goes to; and the children
+/// started and not ended, by id, with what each is for.
+pub(crate) fn recorded(
+    folded: &Folded,
+) -> (BTreeMap<String, (String, String)>, BTreeMap<String, String>) {
+    let (mut jobs, mut tasks) = (BTreeMap::new(), BTreeMap::new());
+    let kept = (folded.states(PART)).filter_map(|value| serde_json::from_value(value.clone()).ok());
+    for kept in kept {
+        match kept {
+            Kept::JobStarted { job, command, log } => {
+                jobs.insert(job, (command, log));
+            }
+            Kept::JobEnded { job } => {
+                jobs.remove(&job);
+            }
+            Kept::TaskStarted { task, description } => {
+                tasks.insert(task, description);
+            }
+            Kept::TaskEnded { task } => {
+                tasks.remove(&task);
+            }
+        }
+    }
+    (jobs, tasks)
+}
+
 /// What watches a session's jobs.
 pub(crate) type Watch = Arc<dyn Fn(Event) + Send + Sync>;
 
@@ -242,10 +292,10 @@ impl Jobs {
         }
     }
 
-    fn keep(&self, entry: Entry) {
+    fn keep(&self, kept: Kept) {
         if let Some(record) = &self.record {
             // A record that cannot be written loses only the job's trace.
-            let _ = record.append([entry]);
+            let _ = record.keep(crate::record::State::of(PART, &kept));
         }
     }
 
@@ -311,7 +361,7 @@ impl Jobs {
                 ended: ended_heard,
             },
         );
-        self.keep(Entry::JobStarted {
+        self.keep(Kept::JobStarted {
             job: id,
             command: command.to_string(),
             log: log.display().to_string(),
@@ -365,10 +415,10 @@ impl Jobs {
             (jobs, tasks)
         };
         for id in jobs {
-            self.keep(Entry::JobEnded { job: id });
+            self.keep(Kept::JobEnded { job: id });
         }
         for id in tasks {
-            self.keep(Entry::TaskEnded { task: id });
+            self.keep(Kept::TaskEnded { task: id });
         }
     }
 
@@ -404,7 +454,7 @@ impl Jobs {
             if self.state().running.contains_key(&listing.id) {
                 continue;
             }
-            self.keep(Entry::JobEnded {
+            self.keep(Kept::JobEnded {
                 job: listing.id.clone(),
             });
             self.state().reports.push(Report::Job(JobReport {
@@ -433,7 +483,7 @@ impl Jobs {
                 }));
             }
         }
-        self.keep(Entry::JobEnded { job: id.clone() });
+        self.keep(Kept::JobEnded { job: id.clone() });
         self.tell(Event::Ended { id, ending });
     }
 }

@@ -1524,7 +1524,9 @@ fn in_auto_the_judge_runs_a_call_it_clears_and_leaves_the_rest_to_the_person() {
     let record =
         std::fs::read_to_string(sessions.into_iter().next().unwrap().unwrap().path()).unwrap();
     assert_eq!(
-        record.matches("\"type\":\"judge_verdict\"").count(),
+        record
+            .matches("\"type\":\"state\",\"part\":\"judge\"")
+            .count(),
         2,
         "{record}"
     );

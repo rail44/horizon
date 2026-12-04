@@ -26,7 +26,7 @@ use tokio_util::sync::CancellationToken;
 use crate::client_tools::Servers;
 use crate::decision::Decisions;
 use crate::provider::Models;
-use crate::record::{self, Entry, Record, Section, TitleBy};
+use crate::record::{self, Entry, Record, Section};
 use crate::titles;
 use crate::tools::jobs;
 use crate::tools::place::Places;
@@ -230,7 +230,7 @@ impl Agent {
                 let cwd = (self.held(&header.id)).map_or(header.cwd, |session| {
                     session.store.place().root().to_path_buf()
                 });
-                let title = Record::at(&self.dir, &header.id).title();
+                let title = titles::listed(&Record::at(&self.dir, &header.id));
                 v2::SessionInfo::new(v2::SessionId::new(header.id), cwd).title(title)
             })
             .collect();
@@ -271,8 +271,8 @@ impl Agent {
         for (child, description) in session.store.jobs().tasks_running() {
             self.tell_task(&id, &child, Some(&description), "running");
         }
-        if let Some(title) = &loaded.folded.title {
-            self.update(&id, updates::titled(title));
+        if let Some(title) = titles::of(&loaded.folded) {
+            self.update(&id, updates::titled(&title));
         }
         // Calls that waited for a person when the session stopped are put to
         // the client again.
@@ -321,11 +321,11 @@ impl Agent {
                 let Some(title) = titles::title(&model, &text).await else {
                     return;
                 };
-                let entry = Entry::Title {
+                let given = titles::Given {
                     title: title.clone(),
-                    by: TitleBy::Model,
+                    by: titles::By::Model,
                 };
-                if record.append([entry]).is_ok() {
+                if record.keep(given.state()).is_ok() {
                     agent.update(&id, updates::titled(&title));
                 }
             });
@@ -341,7 +341,7 @@ impl Agent {
         let asked = (loaded.folded.conversation.iter()).any(|message| {
             message.role == Role::User && message.is_user_visible() && !message.is_tool_response()
         });
-        if asked || loaded.folded.title.is_some() || session.store.task.is_some() {
+        if asked || titles::of(&loaded.folded).is_some() || session.store.task.is_some() {
             return None;
         }
         if std::mem::replace(&mut session.turns().titling, true) {

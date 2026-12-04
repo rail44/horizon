@@ -31,13 +31,21 @@ pub(crate) struct Folded {
     pub(crate) effort: Option<String>,
     /// The mechanism options set last, by id.
     pub(crate) options: std::collections::BTreeMap<String, serde_json::Value>,
-    /// The title given last.
-    pub(crate) title: Option<String>,
-    /// The background jobs started and not ended, by id: their command and
-    /// the file their output goes to.
-    pub(crate) jobs: std::collections::BTreeMap<String, (String, String)>,
-    /// The children `task` started and not ended, by id: what each is for.
-    pub(crate) tasks: std::collections::BTreeMap<String, String>,
+    /// What the parts kept of themselves, in order: each part's name and
+    /// what it kept.
+    pub(crate) states: Vec<(String, serde_json::Value)>,
+}
+
+impl Folded {
+    /// What `part` kept of itself, in order.
+    pub(crate) fn states<'a>(
+        &'a self,
+        part: &'a str,
+    ) -> impl Iterator<Item = &'a serde_json::Value> + 'a {
+        (self.states.iter())
+            .filter(move |(of, _)| of == part)
+            .map(|(_, value)| value)
+    }
 }
 
 /// Folds the branch that ends at the last of `lines`.
@@ -50,9 +58,7 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
     let mut model = None;
     let mut effort = None;
     let mut options = std::collections::BTreeMap::new();
-    let mut title = None;
-    let mut jobs = std::collections::BTreeMap::new();
-    let mut tasks = std::collections::BTreeMap::new();
+    let mut states = Vec::new();
     for line in &branch {
         match &line.entry {
             Entry::Message { message } => messages.push(message.clone()),
@@ -92,21 +98,8 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
             Entry::OptionChange { config_id, value } => {
                 options.insert(config_id.clone(), value.clone());
             }
-            Entry::Title { title: given, .. } => title = Some(given.clone()),
-            Entry::JobStarted { job, command, log } => {
-                jobs.insert(job.clone(), (command.clone(), log.clone()));
-            }
-            Entry::JobEnded { job } => {
-                jobs.remove(job);
-            }
-            Entry::TaskStarted { task, description } => {
-                tasks.insert(task.clone(), description.clone());
-            }
-            Entry::TaskEnded { task } => {
-                tasks.remove(task);
-            }
-            // Kept for what was decided, not for the conversation.
-            Entry::JudgeVerdict { .. } | Entry::ContinuationVerdict { .. } => {}
+            Entry::State { part, value } => states.push((part.clone(), value.clone())),
+            Entry::Unknown => {}
             Entry::Usage { usage: used } => {
                 usage = Some((**used).clone());
                 cleared_chars = 0;
@@ -121,9 +114,7 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
         model,
         effort,
         options,
-        title,
-        jobs,
-        tasks,
+        states,
     }
 }
 

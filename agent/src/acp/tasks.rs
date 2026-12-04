@@ -31,7 +31,8 @@ use super::options::{self, CONTINUATION, MODE};
 use super::updates::Stop;
 use super::{Agent, Session};
 use crate::provider::effort_word;
-use crate::record::{Entry, Record, Section, Task, TitleBy};
+use crate::record::{Entry, Record, Section, Task};
+use crate::titles;
 use crate::tools::jobs::{TASK_TAG, TaskEnding};
 use crate::tools::{HasPlace, output};
 use crate::turn::{EXPLORE, GENERAL, Loaded};
@@ -222,10 +223,13 @@ impl Agent {
         });
         let mut entries = vec![
             Entry::Prompt { sections },
-            Entry::Title {
-                title: input.description.clone(),
-                by: TitleBy::Task,
-            },
+            Entry::from(
+                titles::Given {
+                    title: input.description.clone(),
+                    by: titles::By::Task,
+                }
+                .state(),
+            ),
             Entry::ModelChange {
                 provider: selection.choice.provider.clone(),
                 model: selection.choice.model.clone(),

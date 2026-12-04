@@ -8,8 +8,60 @@
 use std::time::Duration;
 
 use oi_kit_provider_types::conversation::message::Message;
+use serde::{Deserialize, Serialize};
 
 use crate::provider::Model;
+use crate::record::{Folded, Record, State};
+
+/// The name a title is kept under in the record.
+const PART: &str = "title";
+/// How far into a record [`listed`] reads, in bytes: where the title made
+/// from the first request is.
+const LISTING_REACH: u64 = 256 * 1024;
+
+/// A title given, and what gave it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Given {
+    pub(crate) title: String,
+    pub(crate) by: By,
+}
+
+/// What gave a session its title.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum By {
+    /// A model, from the first request.
+    Model,
+    /// The `task` call that started the session: its description.
+    Task,
+}
+
+impl Given {
+    /// What the record keeps of the title.
+    pub(crate) fn state(&self) -> State {
+        State::of(PART, self)
+    }
+}
+
+/// The title given last in `folded`.
+pub(crate) fn of(folded: &Folded) -> Option<String> {
+    (folded.states(PART).filter_map(read).last()).map(|given| given.title)
+}
+
+/// The title given last near the start of `record`; a cheap read for a
+/// listing of every session.
+pub(crate) fn listed(record: &Record) -> Option<String> {
+    (record
+        .states_within(PART, LISTING_REACH)
+        .iter()
+        .filter_map(read)
+        .next_back())
+    .map(|given| given.title)
+}
+
+fn read(value: &serde_json::Value) -> Option<Given> {
+    serde_json::from_value(value.clone()).ok()
+}
 
 /// How long a title may take.
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(10);

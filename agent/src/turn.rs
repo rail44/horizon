@@ -32,11 +32,11 @@ use oi_kit_agent::mcp::{ExtensionOperation, ExtensionSource};
 use crate::approval::{Mode, Tiers};
 use crate::client_tools::ClientTools;
 use crate::context::{CHARS_PER_TOKEN, Cleared, Clearing, Compaction};
-use crate::continuation::{self, Continuation, Decided};
+use crate::continuation::Continuation;
 use crate::decision::Decisions;
 use crate::judge::Judge;
 use crate::provider::Model;
-use crate::record::{Entry, Folded, MessageEdit, Record, Section, Task, fold};
+use crate::record::{Entry, Folded, MessageEdit, Record, Section, State, Task, fold};
 use crate::reports::JobReports;
 use crate::tools::jobs::{self, Jobs};
 use crate::tools::place::{Place, Places};
@@ -51,12 +51,12 @@ pub(crate) enum Effect {
     Conversation(ConversationEffect),
     Usage(Box<ProviderUsage>),
     Clear(Cleared),
-    Continuation(Box<continuation::Verdict>),
+    State(State),
 }
 
-impl From<Decided> for Effect {
-    fn from(Decided(verdict): Decided) -> Self {
-        Self::Continuation(Box::new(verdict))
+impl From<State> for Effect {
+    fn from(state: State) -> Self {
+        Self::State(state)
     }
 }
 
@@ -185,9 +185,9 @@ impl Store {
         // Jobs the record says were running ran in an agent process that
         // is gone.
         if let Ok(lines) = record.lines() {
-            let folded = fold(&lines);
-            jobs.lost_tasks(folded.tasks.into_iter().collect());
-            let started = (folded.jobs.into_iter())
+            let (started, tasks) = jobs::recorded(&fold(&lines));
+            jobs.lost_tasks(tasks.into_iter().collect());
+            let started = (started.into_iter())
                 .map(|(id, (command, log))| jobs::Listing {
                     id,
                     command,
@@ -370,9 +370,7 @@ fn entries(conversation: &Conversation, effects: &[Effect]) -> Vec<Entry> {
                     placeholders: cleared.placeholders.clone(),
                 },
             },
-            Effect::Continuation(verdict) => Entry::ContinuationVerdict {
-                verdict: (**verdict).clone(),
-            },
+            Effect::State(state) => Entry::from(state.clone()),
         };
         flush(&mut messages, &mut entries);
         entries.push(entry);

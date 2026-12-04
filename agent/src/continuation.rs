@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::decision::{Answer, Decisions, Question, Request};
+use crate::record::State;
 
 const NAME: &str = "continuation";
 /// The note a continuation's message carries.
@@ -70,9 +71,6 @@ pub(crate) struct Verdict {
     pub(crate) latency_ms: u64,
 }
 
-/// A verdict to record.
-pub(crate) struct Decided(pub(crate) Verdict);
-
 /// The check over a decision model.
 pub(crate) struct Continuation {
     decisions: Arc<Decisions>,
@@ -88,7 +86,7 @@ impl Continuation {
 impl<S, E> Operation<S, E> for Continuation
 where
     S: Send + Sync + 'static,
-    E: From<Message> + From<Decided> + Send + 'static,
+    E: From<Message> + From<State> + Send + 'static,
 {
     fn name(&self) -> &'static str {
         NAME
@@ -164,7 +162,7 @@ where
             error,
             latency_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         };
-        let mut effects = vec![E::from(Decided(verdict))];
+        let mut effects = vec![E::from(State::of(NAME, &verdict))];
         if continued {
             let mut message = Message::user().with_text(PROMPT);
             (message.metadata).set_operation_note(NAME, NOTE, Value::Bool(true));

@@ -8,8 +8,8 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
+use super::Kept;
 use super::{Event, Jobs, Report};
-use crate::record::Entry;
 
 /// The most children a session runs at once.
 pub(crate) const MAX_TASKS: usize = 6;
@@ -120,7 +120,7 @@ impl Jobs {
                 },
             );
         }
-        self.keep(Entry::TaskStarted {
+        self.keep(Kept::TaskStarted {
             task: id.to_string(),
             description: description.to_string(),
         });
@@ -164,7 +164,7 @@ impl Jobs {
                 removed.is_some()
             };
             if removed {
-                self.keep(Entry::TaskEnded {
+                self.keep(Kept::TaskEnded {
                     task: id.to_string(),
                 });
                 self.tell(Event::TaskEnded);
@@ -180,7 +180,7 @@ impl Jobs {
             if self.state().tasks.contains_key(&id) {
                 continue;
             }
-            self.keep(Entry::TaskEnded { task: id.clone() });
+            self.keep(Kept::TaskEnded { task: id.clone() });
             self.state().reports.push(Report::Task(TaskReport {
                 id,
                 description,
