@@ -127,18 +127,6 @@ impl Opened {
         )
     }
 
-    /// The middle of the box the pane `pane` is drawn in.
-    fn middle_of(&self, pane: horizon_workspace::PaneId) -> (f32, f32) {
-        let element = self.shell.pane_element(pane).expect("the pane is drawn");
-        let document = self.app.document();
-        let document = document.borrow();
-        let bounds = (document.get_client_bounding_rect(element)).expect("a box");
-        (
-            (bounds.x + bounds.width / 2.) as f32,
-            (bounds.y + bounds.height / 2.) as f32,
-        )
-    }
-
     /// The elements of a class within the list, in document order.
     /// What the bar at the bottom of the window says.
     fn bar(&self) -> String {
@@ -154,17 +142,6 @@ impl Opened {
         (lists.into_iter())
             .flat_map(|list| horizon_ui::testing::find(&self.app, list, class))
             .collect()
-    }
-
-    /// The middle of an element of the page.
-    fn middle(&self, node: NodeId) -> (f32, f32) {
-        let document = self.app.document();
-        let document = document.borrow();
-        let bounds = (document.get_client_bounding_rect(node)).expect("a box");
-        (
-            (bounds.x + bounds.width / 2.) as f32,
-            (bounds.y + bounds.height / 2.) as f32,
-        )
     }
 
     /// A click, or a right-click, on the middle of the element of the
@@ -1438,14 +1415,14 @@ fn menu_if_asked(opened: &Opened) {
     }
 }
 
-#[test]
-fn the_list_left_of_the_tab_group_is_not_cut_by_what_it_opens() {
+/// The list on the left of the tab group, put there from the group's
+/// strip, over the sessions [`make`] makes, with the keys: the shell, the
+/// places, the sessions and the list's pane.
+fn the_list_left_of_the_group() -> (Opened, Places, Made, horizon_workspace::PaneId) {
     use horizon_workspace::{PluginPane, Side};
-
     let opened = open();
     let places = Places::made("left");
     let made = make(&opened, &places);
-    // The list on the left of the group, put there from the group's strip.
     opened.shell.set_model.update(|model| {
         model.enter_workspace_mode();
         model.move_cursor(horizon_workspace::Direction::Up);
@@ -1458,31 +1435,36 @@ fn the_list_left_of_the_tab_group_is_not_cut_by_what_it_opens() {
         },
         horizon::workspace::Placement::Split(Side::Left),
     );
-    opened.app.run_effects();
-    opened.app.resolve();
+    opened.settle();
     opened.until("the rows", || opened.titles().len() == 5);
     let list = opened.model(|model| model.cursor_pane_id().expect("the list has the keys"));
     // (Laid out, the list has the keys.)
-    opened.app.run_effects();
-    opened.app.resolve();
-    let beside = |opened: &Opened| {
-        opened.model(|model| match model.layout() {
+    opened.settle();
+    assert_eq!(opened.beside_the_group(), 2);
+    (opened, places, made, list)
+}
+
+impl Opened {
+    /// How many are side by side at the top of the workspace.
+    fn beside_the_group(&self) -> usize {
+        self.model(|model| match model.layout() {
             horizon_workspace::types::LayoutNode::Split { children, .. } => children.len(),
             _ => 0,
         })
-    };
-    assert_eq!(beside(&opened), 2);
+    }
+}
 
-    // Enter on a session no pane shows: its pane is in the group, and the
-    // list keeps its place and its width.
-    opened.choose("build");
-    opened.character("n");
-    assert_eq!(opened.chosen().as_deref(), Some("measure"));
+/// Enter on a session no pane shows: its pane is in the group, and the
+/// list keeps its place.
+#[test]
+fn a_session_gone_to_from_the_list_left_of_the_group_is_in_the_group() {
+    let (opened, _places, made, list) = the_list_left_of_the_group();
+    opened.choose("measure");
     opened.key(Key::Named(NamedKey::Enter));
     opened.until("the session's pane", || {
         opened.model(|model| model.pane_location_for_session(made.finished).is_some())
     });
-    assert_eq!(beside(&opened), 2);
+    assert_eq!(opened.beside_the_group(), 2);
     let in_group = opened.model(|model| {
         let pane = model
             .pane_location_for_session(made.finished)
@@ -1491,13 +1473,13 @@ fn the_list_left_of_the_tab_group_is_not_cut_by_what_it_opens() {
             && model.tab_panes(pane).contains(&pane)
     });
     assert!(in_group);
+}
 
-    // `t` from the list: a terminal in a tab of the group, not a group
-    // made of the list.
-    let (x, y) = opened.middle_of(list);
-    horizon_ui::testing::click_at(&opened.app, x, y);
-    opened.app.run_effects();
-    opened.app.resolve();
+/// `t` from the list left of the group: a terminal in a tab of the group,
+/// not a group made of the list.
+#[test]
+fn a_terminal_opened_from_the_list_left_of_the_group_is_a_tab_of_the_group() {
+    let (opened, _places, _, list) = the_list_left_of_the_group();
     assert!(opened.model(|model| model.is_active_pane(list)));
     let tabs = opened.model(Workspace::tab_count);
     opened.character("t");
@@ -1505,7 +1487,7 @@ fn the_list_left_of_the_tab_group_is_not_cut_by_what_it_opens() {
         opened.model(Workspace::tab_count) == tabs + 1
     });
     assert_eq!(opened.model(|model| model.tab_groups().len()), 1);
-    assert_eq!(beside(&opened), 2);
+    assert_eq!(opened.beside_the_group(), 2);
 }
 
 /// Paints the workspace put in a layout with the list of sessions on the
