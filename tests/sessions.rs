@@ -404,27 +404,20 @@ fn make(opened: &Opened, places: &Places) -> Made {
     }
 }
 
-#[test]
-fn where_the_chosen_session_is_the_workspace_shows_as_workspace_mode_does() {
-    let opened = open();
-    let places = Places::made("cursor");
-    let made = make(&opened, &places);
-    opened.list();
-    opened.until("the rows", || opened.titles().len() == 5);
-    // The list moved beside the first terminal, in its tab, as a person
-    // moves it: both on the page, the keys the list's.
+/// The list moved beside the first terminal, in its tab, as a person
+/// moves it, both on the page, the keys the list's: the shell, the
+/// places, the sessions, the list's pane and the terminal's.
+fn the_list_beside_the_terminal() -> (
+    Opened,
+    Places,
+    Made,
+    horizon_workspace::PaneId,
+    horizon_workspace::PaneId,
+) {
+    let (opened, places, made) = listing("cursor");
     let list = opened.model(|model| model.cursor_pane_id().unwrap());
     let terminal = opened.model(|model| model.pane_location_for_session(made.first).unwrap());
-    opened.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
-        text: None,
-        key: Key::Character("'".into()),
-        code: keyboard_types::Code::Unidentified,
-        modifiers: Modifiers::CONTROL,
-        location: keyboard_types::Location::Standard,
-        is_auto_repeating: false,
-        is_composing: false,
-        state: KeyState::Pressed,
-    }));
+    opened.key_with(Key::Character("'".into()), Modifiers::CONTROL);
     opened.character("m");
     opened.key(Key::Named(NamedKey::ArrowDown));
     opened.key(Key::Named(NamedKey::Enter));
@@ -433,49 +426,68 @@ fn where_the_chosen_session_is_the_workspace_shows_as_workspace_mode_does() {
         opened.model(|model| model.tab_of(list)),
         opened.model(|model| model.tab_of(terminal))
     );
-    let element = |pane| opened.shell.pane_element(pane).expect("the pane is drawn");
-    let marked = |pane, class: &str| {
-        horizon_ui::testing::find(&opened.app, element(pane), class)
-            .first()
-            .is_some_and(|first| *first == element(pane))
-    };
-    let veiled = |pane| !horizon_ui::testing::find(&opened.app, element(pane), "veil").is_empty();
-    let settle = || {
-        for _ in 0..3 {
-            opened.app.run_effects();
-            opened.app.resolve();
-        }
-    };
+    opened.settle();
     // Opened from the mode, its cursor on the terminal, the list's cursor
     // starts on the terminal's session.
-    settle();
     assert_eq!(opened.chosen().as_deref(), Some("shell"));
-    // With the focus in the list, on a session no pane shows: every pane
-    // but the list's is veiled, and the cursor is on none.
+    (opened, places, made, list, terminal)
+}
+
+impl Opened {
+    /// Whether the pane's own element is of `class`.
+    fn marked(&self, pane: horizon_workspace::PaneId, class: &str) -> bool {
+        let element = self.shell.pane_element(pane).expect("the pane is drawn");
+        horizon_ui::testing::find(&self.app, element, class)
+            .first()
+            .is_some_and(|first| *first == element)
+    }
+
+    fn veiled(&self, pane: horizon_workspace::PaneId) -> bool {
+        let element = self.shell.pane_element(pane).expect("the pane is drawn");
+        !horizon_ui::testing::find(&self.app, element, "veil").is_empty()
+    }
+}
+
+/// With the focus in the list, on a session no pane shows: every pane but
+/// the list's is veiled, as workspace mode veils them, and the cursor is
+/// on none.
+#[test]
+fn on_a_session_no_pane_shows_the_list_veils_every_other_pane() {
+    let (opened, _places, _, list, terminal) = the_list_beside_the_terminal();
     opened.choose("build");
-    settle();
+    opened.settle();
     assert_eq!(opened.chosen().as_deref(), Some("build"));
-    assert!(veiled(terminal) && !veiled(list));
-    assert!(!marked(terminal, "cursor"));
-    assert!(marked(list, "focused"));
-    // On the terminal's session: its pane is the cursor's. The focus and
-    // the keys stay the list's.
+    assert!(opened.veiled(terminal) && !opened.veiled(list));
+    assert!(!opened.marked(terminal, "cursor"));
+    assert!(opened.marked(list, "focused"));
+}
+
+/// On the terminal's session: its pane is the cursor's, as in workspace
+/// mode. The focus and the keys stay the list's.
+#[test]
+fn on_a_session_a_pane_shows_that_pane_is_the_cursors() {
+    let (opened, _places, _, list, terminal) = the_list_beside_the_terminal();
+    opened.choose("build");
+    opened.settle();
     for _ in 0..3 {
         opened.key(Key::Named(NamedKey::ArrowDown));
     }
-    settle();
+    opened.settle();
     assert_eq!(opened.chosen().as_deref(), Some("shell"));
-    assert!(marked(terminal, "cursor"));
-    assert!(!veiled(list));
-    assert!(marked(list, "focused") && !marked(terminal, "focused"));
+    assert!(opened.marked(terminal, "cursor"));
+    assert!(!opened.veiled(list));
+    assert!(opened.marked(list, "focused") && !opened.marked(terminal, "focused"));
 }
 
-#[test]
-fn the_lists_cursor_follows_the_focus_and_the_modes_cursor() {
-    use horizon_workspace::{Direction, Side};
-
-    // The list in a group on the left, and two terminals side by side in
-    // one on the right.
+/// The list in a group on the left, and two terminals side by side in one
+/// on the right, the second with the focus: the shell, and the panes and
+/// sessions of the two.
+fn the_list_and_two_terminals() -> (
+    Opened,
+    horizon_workspace::PaneId,
+    horizon_workspace::SessionId,
+) {
+    use horizon_workspace::Side;
     let config = horizon_config::parse(
         r#"
         startup_layout = "two"
@@ -505,35 +517,37 @@ fn the_lists_cursor_follows_the_focus_and_the_modes_cursor() {
     });
     let second = second.expect("the model");
     opened.until("the second terminal", || opened.titles().len() == 2);
-    let settle = || {
-        for _ in 0..3 {
-            opened.app.run_effects();
-            opened.app.resolve();
-        }
-    };
+    opened.settle();
+    (opened, first, second)
+}
 
-    // The focus on the second terminal, and on the first: the list's
-    // cursor is on the session of the one with it.
-    settle();
+/// The focus on the second terminal, and on the first: the list's cursor
+/// is on the session of the one with it.
+#[test]
+fn the_lists_cursor_follows_the_focus() {
+    let (opened, first, _) = the_list_and_two_terminals();
     assert_eq!(opened.chosen().as_deref(), Some("Terminal #2"));
     opened.shell.set_model.update(|model| {
         model.activate_pane(first);
     });
-    settle();
+    opened.settle();
     assert_eq!(opened.chosen().as_deref(), Some("Terminal #1"));
+}
 
-    // In workspace mode, the list's cursor follows the mode's, and the
-    // focus stays where it was.
-    opened
-        .shell
-        .set_model
-        .update(Workspace::enter_workspace_mode);
-    settle();
-    opened
-        .shell
-        .set_model
-        .update(|model| model.move_cursor(Direction::Right));
-    settle();
+/// In workspace mode, the list's cursor follows the mode's, and the focus
+/// stays where it was.
+#[test]
+fn in_workspace_mode_the_lists_cursor_follows_the_modes() {
+    use horizon_workspace::Direction;
+    let (opened, first, second) = the_list_and_two_terminals();
+    opened.shell.set_model.update(|model| {
+        model.activate_pane(first);
+    });
+    opened.settle();
+    (opened.shell.set_model).update(Workspace::enter_workspace_mode);
+    opened.settle();
+    (opened.shell.set_model).update(|model| model.move_cursor(Direction::Right));
+    opened.settle();
     assert_eq!(
         opened.model(|model| model.cursor_session_id()),
         Some(second)
@@ -543,19 +557,23 @@ fn the_lists_cursor_follows_the_focus_and_the_modes_cursor() {
         opened.model(|model| model.active_session_id()),
         Some(second)
     );
-    // Back on the first, and on to the list's own pane, which shows no
-    // session: the list's cursor stays where it was.
-    opened
-        .shell
-        .set_model
-        .update(|model| model.move_cursor(Direction::Left));
-    settle();
+}
+
+/// The mode's cursor on the list's own pane, which shows no session: the
+/// list's cursor stays where it was.
+#[test]
+fn on_the_lists_own_pane_the_lists_cursor_stays() {
+    use horizon_workspace::Direction;
+    let (opened, first, _) = the_list_and_two_terminals();
+    opened.shell.set_model.update(|model| {
+        model.activate_pane(first);
+    });
+    opened.settle();
+    (opened.shell.set_model).update(Workspace::enter_workspace_mode);
+    opened.settle();
     assert_eq!(opened.chosen().as_deref(), Some("Terminal #1"));
-    opened
-        .shell
-        .set_model
-        .update(|model| model.move_cursor(Direction::Left));
-    settle();
+    (opened.shell.set_model).update(|model| model.move_cursor(Direction::Left));
+    opened.settle();
     assert_eq!(opened.model(|model| model.cursor_session_id()), None);
     assert_eq!(opened.chosen().as_deref(), Some("Terminal #1"));
 }
