@@ -23,6 +23,7 @@ use serde_json::Value;
 use tokio::sync::OnceCell;
 
 use crate::context::{Window, window};
+use crate::record::Folded;
 
 /// A model of a provider entry, as a session names it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -289,6 +290,33 @@ pub(crate) fn effort_word(effort: ThinkingEffort) -> &'static str {
 
 /// The effort a word names: a config option's value, or `config.toml`'s
 /// `effort`, whose `none`, `minimal` and `xhigh` take the nearest level.
+/// What a session runs on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Selection {
+    pub(crate) choice: Choice,
+    /// `None` for a model that takes none.
+    pub(crate) effort: Option<ThinkingEffort>,
+}
+
+/// What the session of `folded` runs on of `models`: what its record
+/// switched to last, else the defaults. A model whose entry is no longer
+/// reached is left for the default; an effort the model does not take, for
+/// the default effort.
+pub(crate) fn selection(models: &Models, folded: &Folded) -> Selection {
+    let recorded = (folded.model.clone())
+        .map(|(provider, model)| Choice { provider, model })
+        .filter(|choice| models.reaches(choice));
+    let choice = recorded.unwrap_or_else(|| models.default_choice().clone());
+    let efforts = models.efforts(&choice);
+    let effort = (!efforts.is_empty()).then(|| {
+        (folded.effort.as_deref())
+            .and_then(effort_of_word)
+            .filter(|effort| efforts.contains(effort))
+            .unwrap_or_else(|| models.default_effort())
+    });
+    Selection { choice, effort }
+}
+
 pub(crate) fn effort_of_word(word: &str) -> Option<ThinkingEffort> {
     match word {
         "off" | "none" => Some(ThinkingEffort::Off),

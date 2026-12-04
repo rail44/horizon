@@ -28,13 +28,12 @@ use oi_kit_context_management::ProviderModel;
 use oi_kit_agent::extension::ExtensionConfig;
 use oi_kit_agent::mcp::{ExtensionOperation, ExtensionSource};
 
-use crate::approval::{Mode, Tiers};
+use crate::approval::{self, Mode, Tiers};
 use crate::client_tools::ClientTools;
 use crate::context::{CHARS_PER_TOKEN, Cleared, Clearing, Compaction};
-use crate::continuation::Continuation;
+use crate::continuation::{self, Continuation};
 use crate::decision::Decisions;
 use crate::judge::Judge;
-use crate::parts::{Calls, ShowsCalls};
 use crate::parts::{Data, Severity, Show, Shown};
 use crate::provider::Model;
 use crate::record::{Entry, Folded, MessageEdit, Record, Section, State, apply_sections, fold};
@@ -43,8 +42,8 @@ use crate::task::{self, Task};
 use crate::tools::jobs::{self, Jobs};
 use crate::tools::place::{Place, Places};
 use crate::tools::worktree;
-use crate::tools::{Group, HasPlace, Provider, bash, fs, web};
-use crate::{Services, instructions, skills};
+use crate::tools::{HasPlace, Provider};
+use crate::{Services, assembly, instructions, skills};
 use oi_kit_agent::tool::ToolProvider;
 
 /// What a pass of the machine does, as the record keeps it.
@@ -449,10 +448,6 @@ pub(crate) struct Run {
     pub(crate) model: Model,
     /// The decision model, when there is one.
     pub(crate) decisions: Option<Arc<Decisions>>,
-    /// The session's approval mode.
-    pub(crate) mode: Mode,
-    /// Whether the continuation check is on.
-    pub(crate) continuation: bool,
     /// What runs the `task` and `task_stop` tools, when there is one.
     pub(crate) tasks: Option<Arc<dyn ToolProvider<Loaded>>>,
     /// Whether clearing and compaction run.
@@ -494,7 +489,12 @@ fn steps<'a>(
     window: Option<usize>,
 ) -> Result<Vec<Step<'a, Loaded, Effect>>> {
     let model = &run.model;
-    store.data.insert(run.mode);
+    let folded = fold(&store.record.lines()?);
+    let judging = run.decisions.is_some();
+    let mode = approval::mode(&folded, judging);
+    // A child does not go on past a reply of its own.
+    let continuing = continuation::on(&folded, judging) && store.task().is_none();
+    store.data.insert(mode);
     let place = store.place();
     let prompting = &run.services.prompting;
     let scan = skills::scan(prompting, place.root());
@@ -527,9 +527,9 @@ fn steps<'a>(
         }
     }
     let judge = (run.decisions.clone())
-        .filter(|_| run.mode == Mode::Auto)
+        .filter(|_| mode == Mode::Auto)
         .map(|decisions| Arc::new(Judge::new(decisions)));
-    let groups = tool_groups(&run.services);
+    let groups = assembly::tool_groups(&run.services);
     let tiers = Tiers::new(judge, store.record.clone(), groups.clone());
     steps.extend([
         Step::Operation(Arc::new(ExitOnErrorOperation)),
@@ -567,7 +567,7 @@ fn steps<'a>(
         window,
     ))));
     steps.push(Step::Operation(Arc::new(JobReports)));
-    if let Some(decisions) = run.decisions.clone().filter(|_| run.continuation) {
+    if let Some(decisions) = run.decisions.clone().filter(|_| continuing) {
         steps.push(Step::Operation(Arc::new(Continuation::new(decisions))));
     }
     let inference = InferenceRunner::new(model.provider.clone(), model.config.clone())
@@ -576,28 +576,6 @@ fn steps<'a>(
         }));
     steps.push(Step::Inference(Arc::new(inference)));
     Ok(steps)
-}
-
-/// The groups of built-in tools a session is given: the file tools, `bash`,
-/// the web tools with the agent's search service, and the worktree.
-pub(crate) fn tool_groups(services: &Services) -> Vec<Arc<dyn Group>> {
-    vec![
-        Arc::new(fs::Files),
-        Arc::new(bash::Shell),
-        Arc::new(web::Web::new(services.search.clone())),
-        Arc::new(worktree::Worktree),
-    ]
-}
-
-/// What shows a session's tool calls to its client: the built-in groups
-/// and the skills' loading.
-pub(crate) fn calls(services: &Services) -> Calls {
-    let groups = tool_groups(services).into_iter().map(|group| {
-        let shows: Arc<dyn ShowsCalls> = group;
-        shows
-    });
-    let skills: Arc<dyn ShowsCalls> = Arc::new(skills::Loading);
-    Calls::new(groups.chain([skills]).collect())
 }
 
 #[cfg(test)]

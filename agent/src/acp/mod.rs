@@ -25,16 +25,14 @@ use tokio_util::sync::CancellationToken;
 
 use crate::client_tools::Servers;
 use crate::decision::Decisions;
-use crate::parts::{Calls, Item, Part, Show, Shown};
+use crate::parts::{Calls, Item, Part, Settings, Show, Shown};
 use crate::provider::Models;
 use crate::record::{self, Entry, Record, Section};
-use crate::task;
-use crate::titles::{self, Titling};
-use crate::tools::jobs::JobsPart;
+use crate::titles;
 use crate::tools::place::Places;
-use crate::tools::worktree::WorktreePart;
 use crate::turn::{Store, first_sections};
 use crate::{DecisionModel, ModelChoice, Services, Start};
+use crate::{assembly, provider, task};
 use rpc::{Incoming, Out, RpcError};
 
 /// Serves the client that writes `input` and reads `output` until it closes
@@ -67,9 +65,10 @@ pub async fn serve(
     let agent = Arc::new(Agent {
         dir: start.sessions,
         models: start.model.map(|ModelChoice(models)| Arc::new(models)),
+        settings: assembly::settings(decisions.is_some()),
         decisions: decisions.map(Arc::new),
         places: start.places,
-        calls: crate::turn::calls(&start.services),
+        calls: assembly::calls(&start.services),
         services: start.services,
         context: start.context,
         servers: Arc::default(),
@@ -105,6 +104,8 @@ struct Agent {
     services: Services,
     /// What shows the sessions' tool calls.
     calls: Calls,
+    /// The settings the parts give a session.
+    settings: Vec<Arc<dyn Settings>>,
     /// Whether clearing and compaction run.
     context: horizon_config::RawContextConfig,
     /// The MCP servers the client hands its sessions.
@@ -355,14 +356,17 @@ impl Agent {
         let Ok(loaded) = session.store.load() else {
             return Vec::new();
         };
-        let judging = self.decisions.is_some();
-        let Ok(models) = &self.models else {
-            let mechanisms = options::mechanisms(&loaded.folded, judging);
-            return options::mechanism_options(mechanisms, judging);
+        let mut options = match &self.models {
+            Ok(models) => {
+                let selection = provider::selection(models, &loaded.folded);
+                let groups = models.groups_read().unwrap_or_default();
+                options::options(models, &selection, groups)
+            }
+            Err(_) => Vec::new(),
         };
-        let selection = options::selection(models, &loaded.folded, judging);
-        let groups = models.groups_read().unwrap_or_default();
-        options::options(models, &selection, groups, judging)
+        let settings = (self.settings.iter()).flat_map(|part| part.settings(&loaded.folded));
+        options.extend(options::of_settings(settings.collect()));
+        options
     }
 
     /// Reads the models the providers list, when they were not read yet,
@@ -393,15 +397,19 @@ impl Agent {
         let id = request.session_id.0.to_string();
         let session = (self.held(&id))
             .ok_or_else(|| RpcError::invalid_params(format!("no session {id} here")))?;
-        let judging = self.decisions.is_some();
-        let entry = match options::change_mechanism(judging, &request.config_id.0, &request.value) {
-            Some(entry) => entry?,
+        let config_id = request.config_id.0.to_string();
+        let set = options::set_of(&request.value);
+        let entry = match (self.settings.iter()).find_map(|part| part.set(&config_id, set)) {
+            Some(value) => Entry::OptionChange {
+                config_id,
+                value: value.map_err(RpcError::invalid_params)?,
+            },
             None => {
                 let models = (self.models.as_ref())
                     .map_err(|why| RpcError::invalid_params(format!("no option to set: {why}")))?;
                 let loaded = session.store.load().map_err(internal)?;
-                let selection = options::selection(models, &loaded.folded, judging);
-                options::change(models, &selection, &request.config_id.0, &request.value)?
+                let selection = provider::selection(models, &loaded.folded);
+                options::change(models, &selection, &config_id, &request.value)?
             }
         };
         (session.store.record.append([entry])).map_err(internal)?;
@@ -449,10 +457,7 @@ impl Agent {
             });
         }
         let store = Store::new(id, record.clone(), self.places.clone(), cwd, client_tools);
-        if let Ok(loaded) = store.load() {
-            restore_versions(&store.place(), &loaded.folded.conversation);
-        }
-        let parts = self.parts(&store, record);
+        let parts = assembly::session_parts(&store, record, self.models.clone());
         let (agent, session_id) = (Arc::downgrade(self), id.to_string());
         let show: Show = Arc::new(move |shown| {
             if let Some(agent) = agent.upgrade() {
@@ -461,6 +466,7 @@ impl Agent {
         });
         for part in &parts {
             part.show_to(show.clone());
+            part.held();
         }
         let session = Arc::new(Session {
             store: Arc::new(store),
@@ -492,22 +498,6 @@ impl Agent {
         (self.sessions.lock().unwrap_or_else(PoisonError::into_inner))
             .insert(id.to_string(), session.clone());
         session
-    }
-
-    /// The parts of a session a person started, of `store` and its
-    /// `record`: its jobs and children, its title and its worktree.
-    fn parts(&self, store: &Store, record: Record) -> Vec<Arc<dyn Part>> {
-        let (models, judging) = (self.models.clone(), self.decisions.is_some());
-        let maker: titles::Maker = Box::new(move |folded| {
-            let models = models.as_ref().ok()?;
-            let selection = options::selection(models, folded, judging);
-            models.titling(&selection.choice).ok()
-        });
-        vec![
-            Arc::new(JobsPart(store.jobs().clone())),
-            Arc::new(Titling::new(record.clone(), maker)),
-            Arc::new(WorktreePart::new(record)),
-        ]
     }
 
     /// Lets session `id` go.
@@ -632,32 +622,6 @@ impl Session {
             cancel.cancel();
         }
     }
-}
-
-/// The versions of the files the conversation's calls read and wrote.
-fn restore_versions(
-    place: &crate::tools::place::Place,
-    conversation: &oi_kit_provider_types::conversation::Conversation,
-) {
-    let contents = || conversation.iter().flat_map(|message| &message.content);
-    let names: HashMap<&str, &str> = contents()
-        .filter_map(|content| match content {
-            MessageContent::ToolRequest(request) => (request.tool_call.as_ref().ok())
-                .map(|call| (request.id.as_str(), call.name.as_ref())),
-            _ => None,
-        })
-        .collect();
-    let answered = contents().filter_map(|content| {
-        let response = content.as_tool_response()?;
-        let output = response
-            .tool_result
-            .as_ref()
-            .ok()?
-            .structured_content
-            .as_ref()?;
-        Some((*names.get(response.id.as_str())?, output))
-    });
-    crate::tools::fs::restore_versions(place, answered);
 }
 
 /// The method a client stops a background job with (ACP v2's "Cancelling
