@@ -645,26 +645,25 @@ fn an_extension_with_nothing_happening_has_nothing_to_draw() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
-/// The theme settings are an extension too: the seed is the shell's,
-/// which draws the theme of it as it changes and writes it when asked
-/// (`horizon:ui/theme`), and a pane of it keeps nothing.
-#[test]
-fn the_theme_settings_apply_a_seed_as_it_changes_and_save_it_when_asked() {
-    use std::cell::RefCell;
-    use std::rc::Rc;
+/// What the theme settings' pane has the shell write: the accents of the
+/// seeds it was asked to save.
+type Saved = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
 
-    let saved = Rc::new(RefCell::new(Vec::new()));
+/// The theme settings, an extension too: the seed is the shell's, which
+/// draws the theme of it as it changes and writes it when asked
+/// (`horizon:ui/theme`). A pane of them, its swatches drawn: the shell and
+/// what it was asked to save.
+fn theme_settings() -> (Opened, Saved) {
+    let saved = Saved::default();
     let log = saved.clone();
     let opened = open_with(Opening {
         extensions: vec![built("theme_settings")],
-        save_theme: Some(Rc::new(move |seed: &horizon_theme::seed::Seed| {
+        save_theme: Some(std::rc::Rc::new(move |seed: &horizon_theme::seed::Seed| {
             log.borrow_mut().push(seed.accent_config_value());
             Ok(PathBuf::from("/somewhere/config.toml"))
         })),
         ..Opening::default()
     });
-    let scheme = |opened: &Opened| opened.shell.theme.with_untracked(|theme| *theme.scheme());
-    let before = scheme(&opened);
     let answer = opened.ask(
         "new",
         serde_json::json!({ "plugin": "theme-settings", "directory": "/", "activate": true }),
@@ -672,43 +671,81 @@ fn the_theme_settings_apply_a_seed_as_it_changes_and_save_it_when_asked() {
     std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
     // The derived colors, as swatches: sixteen, three, five, four, four.
     opened.until("the swatches", || opened.all("chip").len() == 32);
-    assert!(opened.all("unsaved").is_empty());
-    // (Nothing is kept of the pane but which plugin it shows.)
-    assert_eq!(opened.kept().1, "");
+    (opened, saved)
+}
 
-    // The accent, chosen by name: the theme is drawn with that hue at
-    // once, and nothing is written.
-    let click = |class: &str, index: usize| {
-        let (x, y) = opened.middle(opened.all(class)[index]);
-        click_at(&opened.app, x, y);
-        opened.settle();
-    };
-    click("trigger", 0);
-    opened.until("the choices", || !opened.all("option").is_empty());
-    click("option", 0);
+impl Opened {
+    /// A click on the element of `class` at `index` in the cursor's pane.
+    fn click_on(&self, class: &str, index: usize) {
+        let (x, y) = self.middle(self.all(class)[index]);
+        click_at(&self.app, x, y);
+        self.settle();
+    }
+
+    /// The theme's colors as drawn.
+    fn scheme(&self) -> horizon_theme::scheme::Scheme {
+        self.shell.theme.with_untracked(|theme| *theme.scheme())
+    }
+
+    /// The first accent of the theme settings' choices chosen.
+    fn first_accent(&self) {
+        self.click_on("trigger", 0);
+        self.until("the choices", || !self.all("option").is_empty());
+        self.click_on("option", 0);
+    }
+}
+
+/// Nothing is unsaved at first, and nothing is kept of the pane but which
+/// plugin it shows.
+#[test]
+fn the_theme_settings_start_saved_and_their_pane_keeps_nothing() {
+    let (opened, _) = theme_settings();
+    assert!(opened.all("unsaved").is_empty());
+    assert_eq!(opened.kept().1, "");
+}
+
+/// The accent, chosen by name: the theme is drawn with that hue at once,
+/// and nothing is written.
+#[test]
+fn an_accent_chosen_is_drawn_at_once_and_not_written() {
+    let (opened, saved) = theme_settings();
+    let before = opened.scheme();
+    opened.first_accent();
     opened.until("the accent drawn", || {
-        scheme(&opened).accent != before.accent
+        opened.scheme().accent != before.accent
     });
     opened.until("unsaved", || opened.all("unsaved").len() == 1);
     assert!(saved.borrow().is_empty());
+}
 
-    // The text contrast, from the keys of its slider.
-    click("track", 0);
+#[test]
+fn the_text_contrast_follows_the_keys_of_its_slider() {
+    let (opened, _) = theme_settings();
+    opened.click_on("track", 0);
     opened.key(Key::Named(NamedKey::Home));
-    let low = scheme(&opened).foreground;
+    let low = opened.scheme().foreground;
     opened.key(Key::Named(NamedKey::End));
-    opened.until("the contrast drawn", || scheme(&opened).foreground != low);
+    opened.until("the contrast drawn", || opened.scheme().foreground != low);
+}
 
-    // Save: the shell writes the seed, and the view says where once it
-    // has.
-    click("save", 0);
+/// Save: the shell writes the seed, and the view says where once it has.
+#[test]
+fn save_has_the_shell_write_the_seed_and_the_view_says_where() {
+    let (opened, saved) = theme_settings();
+    opened.first_accent();
+    opened.until("unsaved", || opened.all("unsaved").len() == 1);
+    opened.click_on("save", 0);
     opened.until("saved", || *saved.borrow() == ["red"]);
     opened.until("no longer unsaved", || opened.all("unsaved").is_empty());
     opened.until("where it was saved", || {
         opened.text().contains("Saved to /somewhere/config.toml")
     });
+}
 
-    // Asked for again, the pane there is is the one.
+/// Asked for again, the pane of the theme settings there is is the one.
+#[test]
+fn the_theme_settings_asked_for_again_are_the_pane_there_is() {
+    let (opened, _) = theme_settings();
     let tabs = opened.model(Workspace::tab_count);
     let answer = opened.ask(
         "new",
@@ -1303,14 +1340,12 @@ fn offline_agent() -> (PathBuf, Arc<horizon::agent_program::AgentProgram>) {
     (dir, program)
 }
 
-/// The workspace's agent session, through the agent extension that comes
-/// with the shell (`docs/agent-as-extension-design.md`): `new agent`
-/// starts it and is answered with the agent's name for it, its pane is the
-/// extension's view, what the session list shows of it is the
-/// extension's, and the control plane's `send` reaches it as the
-/// extension's command.
-#[test]
-fn a_new_agent_session_is_the_agent_extensions() {
+/// An agent session of the workspace, through the agent extension that
+/// comes with the shell (`docs/agent-as-extension-design.md`), over the
+/// real agent with a second agent configured, `offline-acp`, and made
+/// with it from the command line, told `hello`: the shell, the agent's
+/// directory, the agent's name for the session and the workspace's.
+fn an_agent_session() -> (Opened, PathBuf, String, SessionId) {
     let (dir, mut program) = offline_agent();
     let program_config = Arc::get_mut(&mut program).unwrap();
     let mut configured = program_config.agents[0].clone();
@@ -1335,7 +1370,15 @@ fn a_new_agent_session_is_the_agent_extensions() {
         panic!("{answer:?}");
     };
     let session = SessionId::from_uuid(uuid::Uuid::parse_str(&named).unwrap());
-    // The pane is the extension's view of it, with what it was told.
+    (opened, dir, named, session)
+}
+
+/// `new agent` starts a session and is answered with the agent's name for
+/// it; its pane is the extension's view, with what it was told, and what
+/// the session list shows of it is the extension's.
+#[test]
+fn a_new_agent_session_is_the_agent_extensions() {
+    let (opened, _, _, session) = an_agent_session();
     opened.until("the session's view", || opened.text().contains("hello"));
     opened.until("the session's title", || {
         opened
@@ -1343,8 +1386,14 @@ fn a_new_agent_session_is_the_agent_extensions() {
             .is_some_and(|summary| summary.title == "hello")
     });
     assert!(opened.shell.keeps_hosted(session));
-    // The control plane's `send`, as the CLI sends it: the agent
-    // extension's command.
+}
+
+/// The control plane's `send`, as the CLI sends it, is the agent
+/// extension's command: the session is sent it, and the agent keeps what
+/// it was sent in the session's record.
+#[test]
+fn the_control_planes_send_reaches_an_agent_session_through_its_extension() {
+    let (opened, dir, named, _) = an_agent_session();
     let answer = opened.answered(
         "plugin-command",
         serde_json::json!({
@@ -1354,7 +1403,16 @@ fn a_new_agent_session_is_the_agent_extensions() {
     );
     std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
     opened.until("what was sent", || opened.text().contains("and again"));
+    let record = dir.join("sessions").join(format!("{named}.jsonl"));
+    opened.until("the session's record", || {
+        std::fs::read_to_string(&record)
+            .is_ok_and(|text| text.contains("\"hello\"") && text.contains("and again"))
+    });
+}
 
+#[test]
+fn the_session_list_shows_the_agent_a_session_was_made_with() {
+    let (opened, ..) = an_agent_session();
     let answer = opened.answered(
         "new",
         serde_json::json!({ "plugin": "sessions", "directory": "/", "activate": true }),
@@ -1363,22 +1421,30 @@ fn a_new_agent_session_is_the_agent_extensions() {
     opened.until("the configured agent in the session list", || {
         opened.text().contains("offline-acp")
     });
+}
 
-    // Terminated, it is let go of.
+#[test]
+fn an_agent_session_terminated_is_let_go_of() {
+    let (opened, _, named, session) = an_agent_session();
+    opened.until("kept", || opened.shell.keeps_hosted(session));
     let answer = opened.ask(
         "terminate-session",
         serde_json::json!({ "session_id": named }),
     );
     std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
     opened.until("let go of", || !opened.shell.keeps_hosted(session));
-    // The agent keeps what it was sent in the session's record.
-    let record = dir.join("sessions").join(format!("{named}.jsonl"));
-    opened.until("the session's record", || {
-        std::fs::read_to_string(&record)
-            .is_ok_and(|text| text.contains("\"hello\"") && text.contains("and again"))
-    });
+}
 
-    // A session the agent has not is out of reach, and not asked for again.
+/// A session the agent has not, kept from the last run, is out of reach,
+/// and not asked for again.
+#[test]
+fn an_agent_session_the_agent_has_not_is_out_of_reach() {
+    let (_dir, program) = offline_agent();
+    let opened = open_with(Opening {
+        extensions: vec![built("agent")],
+        agent_program: Some(program),
+        ..Opening::default()
+    });
     let gone = SessionId::new();
     (opened.shell.set_model)
         .update(|model| model.register_detached_session(SessionKind::Hosted("agent"), gone));
@@ -1389,7 +1455,6 @@ fn a_new_agent_session_is_the_agent_extensions() {
                 .is_some_and(|activity| activity.state() == "unavailable" && !activity.present())
         })
     });
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The agent extension used from a file of its own while one of its
@@ -1490,76 +1555,126 @@ fn the_agent_extension_starts_a_session_another_extension_prompts() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// An extension with several views of a pane names each by itself and
-/// the view, and a view shows another of the extension's beside itself,
-/// in its place, or in a new tab.
-#[test]
-fn an_extensions_view_shows_another_of_its_views() {
+/// The fixture's view `named`, on `rows`, in a pane of its own with the
+/// keys: an extension with several views of a pane, one of which shows
+/// another (`words`). The shell and the pane.
+fn the_rows_view() -> (Opened, PaneId) {
     let opened = open_with(Opening {
         extensions: vec![fixture()],
         ..Opening::default()
     });
-    let new = |plugin: &str| {
-        opened.ask(
+    opened.new_fixture_view("fixture.named");
+    opened.until("the pane's view", || !opened.all("row").is_empty());
+    let pane = opened.model(Workspace::cursor_pane_id).unwrap();
+    (opened, pane)
+}
+
+impl Opened {
+    /// `horizon new <plugin> rows`.
+    fn new_fixture_view(&self, plugin: &str) -> EnvelopeBody {
+        self.ask(
             "new",
             serde_json::json!({
                 "plugin": plugin, "arguments": ["rows"], "directory": "/", "activate": true,
             }),
         )
-    };
-    // Of several views, the extension's name alone names none.
-    let answer = new("fixture");
-    std::assert_matches!(answer, EnvelopeBody::Error { .. }, "{answer:?}");
-    let answer = new("fixture.named");
-    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
-    opened.until("the pane's view", || !opened.all("row").is_empty());
-    let cursor = || opened.model(|model| model.cursor_pane_id()).unwrap();
-    let named = cursor();
-    let in_tab = || opened.model(|model| model.tab_panes(named).len());
-    let plugin =
-        |pane| opened.model(|model| model.pane_plugin(pane).map(|plugin| plugin.name.clone()));
-    // (A view's commands are read from its document after a layout.)
-    let run = |command: &str| {
-        opened.until(command, || opened.shell.execute_plugin(command));
-    };
-    let back_to_named = || {
-        opened
-            .shell
-            .set_model
-            .update(|model| _ = model.reveal_pane(named));
-        opened.settle();
-    };
+    }
 
-    // Beside: in a split of the asking view's pane, with the keys.
-    run("show-words-beside");
+    /// The command of the cursor's pane's view, once the view, laid out,
+    /// has it.
+    fn run_views(&self, command: &str) {
+        self.until(command, || self.shell.execute_plugin(command));
+    }
+
+    /// The pane in front again, with the keys.
+    fn back_to(&self, pane: PaneId) {
+        self.shell
+            .set_model
+            .update(|model| _ = model.reveal_pane(pane));
+        self.settle();
+    }
+
+    fn plugin_of(&self, pane: PaneId) -> Option<String> {
+        self.model(|model| model.pane_plugin(pane).map(|plugin| plugin.name.clone()))
+    }
+
+    /// How many panes the tab of `pane` has.
+    fn in_tab(&self, pane: PaneId) -> usize {
+        self.model(|model| model.tab_panes(pane).len())
+    }
+}
+
+/// Of several views, the extension's name alone names none; the
+/// extension's name and the view's name one.
+#[test]
+fn an_extensions_view_is_named_by_the_extension_and_the_view() {
+    let opened = open_with(Opening {
+        extensions: vec![fixture()],
+        ..Opening::default()
+    });
+    let answer = opened.new_fixture_view("fixture");
+    std::assert_matches!(answer, EnvelopeBody::Error { .. }, "{answer:?}");
+    let answer = opened.new_fixture_view("fixture.named");
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+}
+
+/// Beside: in a split of the asking view's pane, with the keys.
+#[test]
+fn an_extensions_view_shows_another_beside_itself() {
+    let (opened, named) = the_rows_view();
+    opened.run_views("show-words-beside");
     opened.until("the words beside", || {
         opened.text().contains("words beside")
     });
-    let words = cursor();
+    let words = opened.model(Workspace::cursor_pane_id).unwrap();
     assert_ne!(words, named);
-    assert_eq!(in_tab(), 2);
-    assert_eq!(plugin(words).as_deref(), Some("fixture.words"));
+    assert_eq!(opened.in_tab(named), 2);
+    assert_eq!(opened.plugin_of(words).as_deref(), Some("fixture.words"));
+}
 
-    // Beside again: the tab's pane of that view, made again on the state.
-    back_to_named();
-    run("show-words-in-a-new-tab");
+/// Beside again: the tab's pane of that view, made again on the state.
+#[test]
+fn an_extensions_view_shown_beside_again_is_the_pane_it_has_there() {
+    let (opened, named) = the_rows_view();
+    opened.run_views("show-words-beside");
+    opened.until("the words beside", || {
+        opened.text().contains("words beside")
+    });
+    let words = opened.model(Workspace::cursor_pane_id).unwrap();
+    opened.back_to(named);
+    opened.run_views("show-words-beside");
+    opened.until("the words pane on it again", || {
+        opened.model(Workspace::cursor_pane_id) == Some(words)
+    });
+    assert_eq!(opened.in_tab(named), 2);
+}
+
+#[test]
+fn an_extensions_view_shows_another_in_a_new_tab() {
+    let (opened, named) = the_rows_view();
+    opened.run_views("show-words-in-a-new-tab");
     opened.until("the words in a new tab", || {
         opened.text().contains("words in a new tab")
     });
-    assert_eq!(in_tab(), 2);
-    assert_ne!(opened.model(|model| model.tab_panes(cursor()).len()), 2);
-    back_to_named();
-    run("show-words-beside");
-    opened.until("the words pane on it again", || cursor() == words);
-    assert_eq!(in_tab(), 2);
+    let words = opened.model(Workspace::cursor_pane_id).unwrap();
+    assert_eq!(opened.in_tab(named), 1);
+    assert_eq!(opened.in_tab(words), 1);
+    assert_ne!(
+        opened.model(|model| model.tab_of(words)),
+        opened.model(|model| model.tab_of(named))
+    );
+}
 
-    // Here: in the asking view's place.
-    back_to_named();
-    run("show-words-here");
+/// Here: in the asking view's place.
+#[test]
+fn an_extensions_view_shows_another_in_its_place() {
+    let (opened, named) = the_rows_view();
+    opened.run_views("show-words-here");
     opened.until("the words here", || {
-        plugin(named).as_deref() == Some("fixture.words") && opened.text().contains("words here")
+        opened.plugin_of(named).as_deref() == Some("fixture.words")
+            && opened.text().contains("words here")
     });
-    assert_eq!(in_tab(), 2);
+    assert_eq!(opened.in_tab(named), 1);
 }
 
 /// A view that traps as it is made says what it said in its pane, for as
