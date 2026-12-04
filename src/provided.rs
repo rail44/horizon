@@ -122,9 +122,9 @@ impl PartialEq for Lines {
 
 impl Lines {
     /// The stream `any` of the store `access` is of, read from now on.
-    fn read(
+    fn read<D: 'static>(
         any: StreamAny,
-        access: impl wasmtime::AsContextMut<Data = State>,
+        access: impl wasmtime::AsContextMut<Data = D>,
     ) -> wasmtime::Result<Self> {
         let reader = (any.try_into_stream_reader::<String>()).map_err(|_| {
             wasmtime::Error::msg(
