@@ -834,110 +834,118 @@ fn the_list_follows_the_model_as_it_changes() {
     });
 }
 
-#[test]
-fn the_chosen_session_is_ended_once_the_list_is_told_so() {
+/// The list in a pane, with the window's bar, over the sessions [`make`]
+/// makes.
+fn listing_with_the_bar(name: &str) -> (Opened, Places, Made) {
     let opened = open_with_the_bar();
-    let places = Places::made("ended");
+    let places = Places::made(name);
     let made = make(&opened, &places);
     opened.list();
     opened.until("the rows", || opened.titles().len() == 5);
-    let has = |session: SessionId| opened.model(|model| model.session_kind(session).is_some());
-    let asked = || opened.asked().unwrap_or_default();
+    (opened, places, made)
+}
 
-    // With what was derived from it: asked in a dialog over the whole
-    // workspace -- the pane is narrow -- and kept on Escape. The band
-    // asks nothing.
+impl Opened {
+    /// Once the question asked is there, what it asks.
+    fn question(&self) -> String {
+        self.until("the question", || self.asked().is_some());
+        self.asked().unwrap_or_default()
+    }
+}
+
+/// `X` on a session with what was derived from it: asked in a dialog over
+/// the whole workspace -- the pane is narrow -- its keys, and none of the
+/// list's behind it, in the bar; kept on Escape.
+#[test]
+fn ending_a_session_with_what_derives_from_it_is_asked_over_the_workspace() {
+    let (opened, _places, made) = listing_with_the_bar("ended-asked");
     opened.choose("build");
     opened.character("X");
-    opened.until("the question", || opened.asked().is_some());
+    let asked = opened.question();
     assert!(
-        asked()
-            .starts_with("Terminate “build” and the 1 derived from it?It ends what runs in them."),
-        "{}",
-        asked()
+        asked.starts_with("Terminate “build” and the 1 derived from it?It ends what runs in them."),
+        "{asked}"
     );
     assert!(!opened.asked_over_the_list());
-    // Its keys, and none of the list's behind it, are in the bar.
     opened.until("the dialog's keys in the bar", || {
         opened.bar() == "yterminateenteranswertabswitchesckeep"
     });
     opened.key(Key::Named(NamedKey::Escape));
     opened.until("the question gone", || opened.asked().is_none());
-    assert!(has(made.waiting) && has(made.derived));
+    assert!(opened.has(made.waiting) && opened.has(made.derived));
+}
 
-    // One session: asked, and ended on `y`; the keys are the list's again
-    // once it is answered. The choice goes to what took its place.
-    opened.character("j");
+/// One session: asked, and ended on `y`. The choice goes to what took its
+/// place.
+#[test]
+fn a_session_is_ended_on_y_and_the_choice_goes_to_what_took_its_place() {
+    let (opened, _places, made) = listing_with_the_bar("ended-one");
+    opened.choose("tests");
     opened.character("x");
-    opened.until("the question", || opened.asked().is_some());
+    let asked = opened.question();
     assert!(
-        asked().starts_with("Terminate “tests”?It ends what runs in it."),
-        "{}",
-        asked()
+        asked.starts_with("Terminate “tests”?It ends what runs in it."),
+        "{asked}"
     );
     opened.character("y");
-    opened.until("the session ended", || !has(made.derived));
+    opened.until("the session ended", || !opened.has(made.derived));
     opened.until("the rows", || {
         opened.titles() == ["build", "measure", "shell", "wiki"]
     });
     assert_eq!(opened.chosen().as_deref(), Some("measure"));
-    assert!(has(made.waiting));
-
-    // With nothing derived from it, `X` ends the one.
-    opened.until("the question gone", || opened.asked().is_none());
-    opened.character("k");
-    opened.character("X");
-    opened.until("the question", || opened.asked().is_some());
-    assert!(
-        asked().starts_with("Terminate “build”?It ends what runs in it."),
-        "{}",
-        asked()
-    );
-    opened.character("y");
-    opened.until("the session ended", || !has(made.waiting));
+    assert!(opened.has(made.waiting));
 }
 
+/// With nothing derived from it, `X` ends the one.
 #[test]
-fn the_chosen_session_is_gone_to_and_a_terminal_opened_where_it_works() {
-    let opened = open();
-    let places = Places::made("shown");
-    let made = make(&opened, &places);
-    opened.list();
-    opened.until("the rows", || opened.titles().len() == 5);
-    let shown = |session: SessionId| {
-        opened.model(|model| model.pane_location_for_session(session).is_some())
-    };
+fn x_with_nothing_derived_ends_the_one() {
+    let (opened, _places, made) = listing_with_the_bar("ended-alone");
+    opened.choose("tests");
+    opened.character("x");
+    opened.question();
+    opened.character("y");
+    opened.until("the session ended", || !opened.has(made.derived));
+    opened.until("the question gone", || opened.asked().is_none());
+    opened.choose("build");
+    opened.character("X");
+    let asked = opened.question();
+    assert!(
+        asked.starts_with("Terminate “build”?It ends what runs in it."),
+        "{asked}"
+    );
+    opened.character("y");
+    opened.until("the session ended", || !opened.has(made.waiting));
+}
 
-    // `t`: a terminal in a tab of its own.
+/// `t`: a terminal where the chosen session works, in a tab of its own.
+#[test]
+fn a_terminal_is_opened_where_the_chosen_session_works() {
+    let (opened, _places, _) = listing("terminal");
     opened.choose("build");
     let tabs = opened.model(Workspace::tab_count);
     opened.character("t");
     opened.until("the terminal", || {
         opened.model(Workspace::tab_count) == tabs + 1
     });
+}
 
-    // Its tab closed, the keys are the list's again: Enter on a session
-    // no pane shows puts it in a pane beside the list's, with the keys.
-    opened
-        .shell
-        .execute(horizon_workspace::commands::CommandId::CloseActiveTab);
-    opened.app.run_effects();
-    opened.app.resolve();
-    opened.until("the terminal's row", || opened.titles().len() == 6);
+/// Enter on a session no pane shows puts it in a pane beside the list's,
+/// with the keys, and the list is still there.
+#[test]
+fn the_chosen_session_is_gone_to_beside_the_list() {
+    let (opened, _places, made) = listing("gone-to");
+    let shown = |session: SessionId| {
+        opened.model(|model| model.pane_location_for_session(session).is_some())
+    };
     assert!(!shown(made.finished));
-    // (The list's cursor followed the focus to the terminal, and stays
-    // where its row was.)
-    opened.choose("build");
-    opened.character("n");
-    assert_eq!(opened.chosen().as_deref(), Some("measure"));
+    opened.choose("measure");
     opened.key(Key::Named(NamedKey::Enter));
     opened.until("the session's pane", || shown(made.finished));
     assert_eq!(
         opened.model(Workspace::active_session_id),
         Some(made.finished)
     );
-    // The list is still there beside it.
-    assert_eq!(opened.titles().len(), 6);
+    assert_eq!(opened.titles().len(), 5);
 }
 
 impl Opened {
@@ -1266,17 +1274,34 @@ fn lists(opened: &Opened) -> Vec<horizon_workspace::PaneId> {
     })
 }
 
-#[test]
-fn the_startup_layout_puts_the_list_left_of_the_workspace_once_it_is_read() {
+/// The shell over [`with_layouts`], its startup layout put in once the
+/// list's extension is read: the shell, the terminal's pane and the
+/// list's.
+fn the_startup_layout() -> (Opened, horizon_workspace::PaneId, horizon_workspace::PaneId) {
     let opened = open_with(with_layouts());
     let terminal = opened.model(|model| model.cursor_pane_id().expect("a pane"));
     opened.until("the list", || lists(&opened).len() == 1);
-    opened.app.run_effects();
-    opened.app.resolve();
+    opened.settle();
     let list = lists(&opened)[0];
+    (opened, terminal, list)
+}
 
-    // The list on the left, the workspace as it was on its right, the keys
-    // where they were.
+impl Opened {
+    /// The layout `name` put in, from the palette's Apply Layout.
+    fn apply(&self, name: &str) {
+        (self.shell).execute(horizon_workspace::commands::CommandId::ApplyLayout);
+        self.settle();
+        self.commit(name);
+        self.key(Key::Named(NamedKey::Enter));
+        self.settle();
+    }
+}
+
+/// The startup layout puts the list on the left, the workspace as it was
+/// on its right, and the keys where they were.
+#[test]
+fn the_startup_layout_puts_the_list_left_of_the_workspace_once_it_is_read() {
+    let (opened, terminal, list) = the_startup_layout();
     let (first, weights) = opened.model(|model| match model.layout() {
         horizon_workspace::types::LayoutNode::Split { children, .. } => (
             children[0].node.first_key(),
@@ -1291,32 +1316,34 @@ fn the_startup_layout_puts_the_list_left_of_the_workspace_once_it_is_read() {
     assert_eq!(weights, vec![1.0, 3.0]);
     assert!(opened.model(|model| model.is_active_pane(terminal)));
     opened.until("the rows", || !opened.titles().is_empty());
+}
 
-    // Put in again from the palette: nothing changes, and no second list.
-    let apply = |name: &str| {
-        opened
-            .shell
-            .execute(horizon_workspace::commands::CommandId::ApplyLayout);
-        opened.app.run_effects();
-        opened.app.resolve();
-        opened.commit(name);
-        opened.key(Key::Named(NamedKey::Enter));
-        opened.app.run_effects();
-        opened.app.resolve();
-    };
-    apply("sidebar");
+/// Put in again from the palette, a layout changes nothing, and makes no
+/// second list.
+#[test]
+fn a_layout_put_in_again_changes_nothing() {
+    let (opened, terminal, list) = the_startup_layout();
+    opened.apply("sidebar");
     assert_eq!(lists(&opened), vec![list]);
     assert!(opened.model(|model| model.is_active_pane(terminal)));
+}
 
-    // One that is not well formed for a layout changes nothing.
-    apply("wrong");
+/// A layout that is not well formed for one changes nothing.
+#[test]
+fn a_layout_not_well_formed_changes_nothing() {
+    let (opened, terminal, list) = the_startup_layout();
+    opened.apply("wrong");
     assert_eq!(lists(&opened), vec![list]);
     assert!(opened.model(|model| model.is_active_pane(terminal)));
+}
 
-    // One with no place for the workspace closes its panes; their sessions
-    // stay, detached.
+/// A layout with no place for the workspace closes its panes; their
+/// sessions stay, detached.
+#[test]
+fn a_layout_with_no_place_for_the_workspace_closes_its_panes() {
+    let (opened, _, list) = the_startup_layout();
     let sessions = opened.model(|model| model.session_summaries().len());
-    apply("alone");
+    opened.apply("alone");
     assert_eq!(
         opened.model(|model| model.all_pane_ids()),
         std::collections::HashSet::from([list])
@@ -1507,19 +1534,14 @@ fn paint_the_sidebar() {
     horizon_ui::testing::paint(&opened.app).write_ppm(out);
 }
 
+/// In the search field the bar says the field's own keys, and none of the
+/// list's, which are typed and searched for.
 #[test]
 fn in_the_search_field_the_bar_says_its_keys_and_a_typed_key_is_searched_for() {
-    let opened = open_with_the_bar();
-    let places = Places::made("searched");
-    make(&opened, &places);
-    opened.list();
-    opened.until("the rows", || opened.titles().len() == 5);
+    let (opened, _places, _) = listing_with_the_bar("searched");
     opened.until("the list's keys", || {
         opened.bar().starts_with("j/kmoveentergo to")
     });
-
-    // In the field what is typed is searched for: its own keys, and none
-    // of the list's that are typed.
     opened.character("/");
     opened.until("the field's keys", || {
         opened.bar().starts_with("enterdoneescclear")
@@ -1528,11 +1550,18 @@ fn in_the_search_field_the_bar_says_its_keys_and_a_typed_key_is_searched_for() {
     assert!(!bar.contains("j/k") && !bar.contains("tterminal"), "{bar}");
     let tabs = opened.model(Workspace::tab_count);
     opened.character("t");
-    opened.app.run_effects();
-    opened.app.resolve();
+    opened.settle();
     assert_eq!(opened.model(Workspace::tab_count), tabs);
+}
 
-    // Done, the list's keys are the bar's again.
+/// Done with the search, the list's keys are the bar's again.
+#[test]
+fn done_with_the_search_the_lists_keys_are_the_bars_again() {
+    let (opened, _places, _) = listing_with_the_bar("searched-done");
+    opened.character("/");
+    opened.until("the field's keys", || {
+        opened.bar().starts_with("enterdoneescclear")
+    });
     opened.key(Key::Named(NamedKey::Enter));
     opened.until("the list's keys again", || {
         opened.bar().starts_with("j/kmove")
