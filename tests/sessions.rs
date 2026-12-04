@@ -1014,91 +1014,137 @@ fn a_session_is_ended_with_the_pointer_as_a_window_has_it() {
     opened.until("the session ended", || !has(made.derived));
 }
 
+/// The list over the workspace, as `Manage Sessions` puts it there, over
+/// the sessions [`make`] makes, with the window's bar: the shell, the
+/// places and the sessions. It has the keys.
+fn managing(name: &str) -> (Opened, Places, Made) {
+    let opened = open_with_the_bar();
+    let places = Places::made(name);
+    let made = make(&opened, &places);
+    opened.manage_laid_out();
+    (opened, places, made)
+}
+
+impl Opened {
+    /// The list over the workspace, its rows there and laid out, with the
+    /// keys.
+    fn manage_laid_out(&self) {
+        self.manage();
+        self.until("the rows", || self.titles().len() >= 4);
+        self.settle();
+    }
+
+    /// Once the list over the workspace is left.
+    fn left(&self) {
+        self.until("the list left", || {
+            !self.managed() && self.titles().is_empty()
+        });
+    }
+
+    fn has(&self, session: SessionId) -> bool {
+        self.model(|model| model.session_kind(session).is_some())
+    }
+}
+
+/// The session manager is the list over the workspace, as large as the
+/// shell's lists over the workspace are.
 #[test]
 fn the_session_manager_is_the_list_over_the_workspace() {
-    let opened = open_with_the_bar();
-    let places = Places::made("managed");
-    let made = make(&opened, &places);
-    let manage = || {
-        opened.manage();
-        opened.until("the rows", || opened.titles().len() >= 4);
-        // (Laid out, it has the keys.)
-        opened.app.run_effects();
-        opened.app.resolve();
-    };
-    let left = || {
-        opened.until("the list left", || {
-            !opened.managed() && opened.titles().is_empty()
-        })
-    };
-    let has = |session: SessionId| opened.model(|model| model.session_kind(session).is_some());
-    let panes = || opened.model(|model| model.all_pane_ids().len());
-
-    // The list, with the keys, and what leaves it in the window's bar. A
-    // session ended, the list stays.
-    manage();
+    let (opened, _places, _) = managing("managed");
     assert_eq!(
         opened.titles(),
         ["build", "tests", "measure", "shell", "wiki"]
     );
-    // As large as the shell's lists over the workspace are.
     let over = horizon_ui::testing::find_one(&opened.app, opened.root, "over");
-    let bounds = (opened.app.document().borrow())
-        .get_client_bounding_rect(over)
-        .expect("a box");
-    assert_eq!(bounds.width, 560.);
-    assert!(bounds.height <= 400., "{bounds:?}");
+    let (_, _, width, height) = opened.bounds(over);
+    assert_eq!(width, 560.);
+    assert!(height <= 400., "{height}");
+}
+
+/// The bar says the list's keys, and what leaves it.
+#[test]
+fn the_session_managers_keys_are_in_the_bar() {
+    let (opened, _places, _) = managing("managed-keys");
     opened.until("the list's keys in the bar", || {
         let bar = opened.bar();
         bar.starts_with("j/kmove") && bar.ends_with("escclose")
     });
-    // Its cursor starts on the session the focus was on.
+}
+
+#[test]
+fn the_session_managers_cursor_starts_on_the_session_with_the_focus() {
+    let (opened, _places, _) = managing("managed-cursor");
     assert_eq!(opened.chosen().as_deref(), Some("shell"));
-    // Asked over the list itself, which is over the workspace already.
+}
+
+/// A session is ended after a question asked over the list itself, which
+/// is over the workspace already, and the list stays.
+#[test]
+fn a_session_ended_from_the_session_manager_is_asked_over_it_and_it_stays() {
+    let (opened, _places, made) = managing("managed-ended");
     opened.choose("tests");
     opened.character("x");
     opened.until("the question", || opened.asked().is_some());
     assert!(opened.asked_over_the_list());
     opened.character("y");
-    opened.until("the session ended", || !has(made.derived));
+    opened.until("the session ended", || !opened.has(made.derived));
     assert!(opened.managed());
     opened.until("the question gone", || opened.asked().is_none());
     opened.until("the rows", || opened.titles().len() == 4);
+}
 
-    // Gone to, a session no pane shows is in a pane beside the active
-    // one, and the list is left: what carried the command out with it.
+/// Gone to, a session no pane shows is in a pane beside the active one,
+/// and the list is left, with what carried the command out.
+#[test]
+fn a_session_gone_to_from_the_session_manager_is_beside_the_active_pane() {
+    let (opened, _places, made) = managing("managed-gone-to");
+    let panes = || opened.model(|model| model.all_pane_ids().len());
     assert_eq!(panes(), 1);
-    opened.character("n");
-    opened.character("n");
-    assert_eq!(opened.chosen().as_deref(), Some("measure"));
+    opened.choose("measure");
     opened.key(Key::Named(NamedKey::Enter));
-    left();
+    opened.left();
     assert_eq!(panes(), 2);
     assert_eq!(
         opened.model(Workspace::active_session_id),
         Some(made.finished)
     );
     opened.until("let go of", || !opened.shell.running("sessions"));
+}
 
-    // Escape leaves it, a search under way or not: the keys go back to
-    // the pane that had them.
-    manage();
+/// Escape leaves the list, a search under way or not: the keys go back to
+/// the pane that had them.
+#[test]
+fn escape_leaves_the_session_manager_with_a_search_under_way() {
+    let (opened, _places, made) = managing("managed-escape");
     opened.character("/");
     opened.until("the field", || !opened.texts("search").is_empty());
-    opened.commit("build");
-    opened.until("the one found", || opened.titles() == ["build"]);
+    opened.commit("measure");
+    opened.until("the one found", || opened.titles() == ["measure"]);
     opened.key(Key::Named(NamedKey::Escape));
-    left();
-    assert_eq!(
-        opened.model(Workspace::active_session_id),
-        Some(made.finished)
-    );
-    // (Asked for again, it is the list as it is first shown.)
-    manage();
-    assert_eq!(opened.titles().len(), 4);
+    opened.left();
+    assert_eq!(opened.model(Workspace::active_session_id), Some(made.first));
+}
+
+/// Asked for again, the list is as it is first shown.
+#[test]
+fn the_session_manager_asked_for_again_is_as_it_is_first_shown() {
+    let (opened, _places, _) = managing("managed-again");
+    opened.character("/");
+    opened.until("the field", || !opened.texts("search").is_empty());
+    opened.commit("measure");
+    opened.until("the one found", || opened.titles() == ["measure"]);
+    opened.key(Key::Named(NamedKey::Escape));
+    opened.left();
+    opened.manage_laid_out();
+    assert_eq!(opened.titles().len(), 5);
     assert!(opened.texts("search").is_empty());
-    // Escape with a question asked answers the question, and the sheet
-    // stays; so does a press beside the dialog.
+}
+
+/// Escape with a question asked answers the question, and the list stays;
+/// so does a press beside the dialog.
+#[test]
+fn escape_or_a_press_beside_the_question_answers_it_and_the_session_manager_stays() {
+    let (opened, _places, _) = managing("managed-question");
     opened.character("x");
     opened.until("the question", || opened.asked().is_some());
     opened.key(Key::Named(NamedKey::Escape));
@@ -1110,20 +1156,19 @@ fn the_session_manager_is_the_list_over_the_workspace() {
     let over = opened.nodes("dialog-over")[0];
     let (x, y) = opened.middle(over);
     horizon_ui::testing::click_at(&opened.app, x, y + 100.);
-    opened.app.run_effects();
-    opened.app.resolve();
+    opened.settle();
     opened.until("the question gone", || opened.asked().is_none());
     assert!(opened.managed());
-    opened.key(Key::Named(NamedKey::Escape));
-    left();
+}
 
-    // A terminal opened where a session works leaves it too.
-    manage();
+/// A terminal opened where a session works leaves the list too.
+#[test]
+fn a_terminal_opened_from_the_session_manager_leaves_it() {
+    let (opened, _places, _) = managing("managed-terminal");
     let tabs = opened.model(Workspace::tab_count);
     opened.character("t");
-    left();
+    opened.left();
     assert_eq!(opened.model(Workspace::tab_count), tabs + 1);
-    let _ = made.first;
 }
 
 /// What a view follows of the workspace is a stream it holds while it is
