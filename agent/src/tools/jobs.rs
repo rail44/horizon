@@ -17,6 +17,7 @@ use tokio::sync::{Notify, watch};
 use tokio_util::sync::CancellationToken;
 
 use super::process::{Process, kill_group};
+use crate::parts::{Item, Part, Show, Shown, Terminal};
 use crate::record::{Folded, Record};
 
 pub(crate) use tasks::{TASK_TAG, TaskEnding, TaskReport};
@@ -574,6 +575,93 @@ fn tail_of(bytes: &[u8]) -> String {
     chars[chars.len().saturating_sub(TAIL_CHARS)..]
         .iter()
         .collect()
+}
+
+/// A session's jobs and children as a part of it: terminals and child
+/// sessions in its background.
+pub(crate) struct JobsPart(pub(crate) Arc<Jobs>);
+
+impl Part for JobsPart {
+    fn show_to(&self, show: Show) {
+        self.0.watch(Arc::new(move |event| {
+            for shown in shown(&event) {
+                show(shown);
+            }
+        }));
+    }
+
+    fn resumed(&self) -> Vec<Shown> {
+        let terminals = (self.0.running().into_iter()).map(|listing| started(&listing));
+        let children =
+            (self.0.tasks_running().into_iter()).map(|(id, description)| Shown::Subagent {
+                id,
+                title: Some(description),
+                running: true,
+            });
+        terminals.chain(children).collect()
+    }
+
+    fn background(&self) -> Vec<Item> {
+        let terminals = (self.0.running().into_iter()).map(|listing| Item::Terminal(listing.id));
+        let children = (self.0.tasks_running().into_iter()).map(|(id, _)| Item::Subagent(id));
+        terminals.chain(children).collect()
+    }
+
+    fn cancel(&self, item: &Item) -> bool {
+        let jobs = self.0.clone();
+        match item {
+            Item::Terminal(id) if (jobs.running().iter()).any(|listing| listing.id == *id) => {
+                let id = id.clone();
+                tokio::spawn(async move { jobs.stop(&id).await });
+                true
+            }
+            Item::Subagent(id) if (jobs.tasks_running().iter()).any(|(child, _)| child == id) => {
+                let id = id.clone();
+                tokio::spawn(async move { jobs.stop_task(&id).await });
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn wakes(&self) -> bool {
+        self.0.wakes()
+    }
+
+    fn closed(&self) -> Vec<Shown> {
+        self.0.close();
+        Vec::new()
+    }
+
+    fn ended(&self) {
+        self.0.end_all_now();
+    }
+}
+
+/// What the client is shown of `event`.
+fn shown(event: &Event) -> Vec<Shown> {
+    match event {
+        Event::Started(listing) => vec![started(listing), Shown::Background],
+        Event::Ended { id, ending } => {
+            let (exit_code, signal) = ending.status();
+            let ended = Terminal::Ended {
+                id: id.clone(),
+                exit_code,
+                signal,
+            };
+            vec![Shown::Terminal(ended), Shown::Background]
+        }
+        Event::TaskEnded => vec![Shown::Background],
+    }
+}
+
+/// What the client is shown of job `listing` that runs.
+fn started(listing: &Listing) -> Shown {
+    Shown::Terminal(Terminal::Started {
+        id: listing.id.clone(),
+        command: listing.command.clone(),
+        cwd: listing.cwd.clone(),
+    })
 }
 
 #[cfg(test)]

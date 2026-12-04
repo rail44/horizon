@@ -109,7 +109,7 @@ async fn a_turn_answers_the_recorded_conversation_with_the_recorded_prompt_and_r
         continuation: false,
         tasks: None,
         context: horizon_config::RawContextConfig::default(),
-        tell: Arc::new(|_| {}),
+        show: Arc::new(|_| {}),
     };
     let left = super::run(&store, &run, cancel, &emit).await.unwrap();
 

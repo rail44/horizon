@@ -35,6 +35,7 @@ use crate::context::{CHARS_PER_TOKEN, Cleared, Clearing, Compaction};
 use crate::continuation::Continuation;
 use crate::decision::Decisions;
 use crate::judge::Judge;
+use crate::parts::{Severity, Show, Shown};
 use crate::provider::Model;
 use crate::record::{
     Entry, Folded, MessageEdit, Record, Section, State, Task, apply_sections, fold,
@@ -42,7 +43,7 @@ use crate::record::{
 use crate::reports::JobReports;
 use crate::tools::jobs::{self, Jobs};
 use crate::tools::place::{Place, Places};
-use crate::tools::worktree::{self, Entered};
+use crate::tools::worktree;
 use crate::tools::{BuiltIn, HasPlace};
 use crate::{instructions, skills};
 use oi_kit_agent::tool::ToolProvider;
@@ -237,11 +238,6 @@ impl Store {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
-    }
-
-    /// The worktree the session entered, when it entered one.
-    pub(crate) fn entered(&self) -> Result<Option<Entered>> {
-        Ok(worktree::entered(&fold(&self.record.lines()?).conversation))
     }
 
     pub(crate) fn load(&self) -> Result<Loaded> {
@@ -496,12 +492,10 @@ pub(crate) struct Run {
     pub(crate) tasks: Option<Arc<dyn ToolProvider<Loaded>>>,
     /// Whether clearing and compaction run.
     pub(crate) context: horizon_config::RawContextConfig,
-    /// What tells the person of a skill file that did not read.
-    pub(crate) tell: Tell,
+    /// What shows the session's client what the turn's parts show: a skill
+    /// file that did not read, once a session.
+    pub(crate) show: Show,
 }
-
-/// What tells the person of a skill file that did not read, once a session.
-pub(crate) type Tell = Arc<dyn Fn(&skills::Unread) + Send + Sync>;
 
 /// Runs the machine over `store` until it yields or `cancel` stops it; the
 /// session as it was left.
@@ -542,7 +536,11 @@ fn steps<'a>(
             unread.path.display(),
             unread.why
         );
-        (run.tell)(&unread);
+        (run.show)(Shown::Notice {
+            severity: Severity::Warning,
+            title: "A skill is not available".to_string(),
+            description: format!("{}: {}", unread.path.display(), unread.why),
+        });
     }
     let mut steps: Vec<Step<'_, Loaded, Effect>> = Vec::new();
     if let Some(window) = window {
