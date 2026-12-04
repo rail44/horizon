@@ -172,10 +172,10 @@ mod tests {
         // `contrast_safe_default` (a BT.601-luma polarity check) for
         // `contrast_snap` (a WCAG-ratio floor). Assert -- rather than
         // assume -- that the built-in constants already clear the floor
-        // against the built-in background, so the zero-config scheme
-        // stays byte-identical (`default_scheme_matches_agent_views_pre_
-        // existing_hex_values` is the byte-identity half of this
-        // guarantee; this is the "why" half).
+        // against the built-in background, so the built-in scheme keeps
+        // them exactly (`an_empty_config_keeps_the_built_in_accent_and_
+        // semantic_colors` is the equality half of this guarantee; this is
+        // the "why" half).
         for candidate in [
             DANGER_DEFAULT,
             WARNING_DEFAULT,

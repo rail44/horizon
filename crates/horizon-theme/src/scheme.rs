@@ -1,13 +1,12 @@
 //! [`Scheme`] resolution: the `[theme]`/`[theme.ansi]` seed derivation
-//! (`docs/theme-design.md`), and the accent/seed-presence helpers
-//! ([`SeedHues`], [`resolve_accent`], [`seed_is_configured`]).
+//! (`docs/theme-design.md`), and the accent helpers ([`SeedHues`],
+//! [`resolve_accent`]).
 
 use super::palette::{blend, contrast_snap, parse_hex};
 use super::warnings::{warn_invalid_theme_ansi, warn_invalid_theme_colors};
 use super::written::Written;
 
 pub const BACKGROUND_DEFAULT: u32 = 0x16181d; // SURFACE_BASE_DEFAULT
-pub const FOREGROUND_DEFAULT: u32 = 0xe9ecf2; // TEXT_PRIMARY_DEFAULT
 pub const CURSOR_DEFAULT: u32 = 0x84dcc6; // ACCENT_DEFAULT
 
 // Agent-pane role defaults -- historically chosen to match
@@ -24,8 +23,8 @@ pub const CURSOR_DEFAULT: u32 = 0x84dcc6; // ACCENT_DEFAULT
 // override now reaches the matching unset semantic color too. These four
 // constants are kept only as `#[cfg(test)]` fixtures (their numeric
 // equality with `ANSI16_DEFAULT`'s red/yellow/green/blue is exactly what
-// keeps the zero-config scheme byte-identical to its historical values --
-// see this module's tests) -- production code no longer reads them
+// keeps the built-in scheme's semantic colors equal to them -- see this
+// module's tests) -- production code no longer reads them
 // directly.
 #[cfg(test)]
 pub const DANGER_DEFAULT: u32 = 0xe06c75;
@@ -35,48 +34,32 @@ pub const WARNING_DEFAULT: u32 = 0xe5c07b;
 pub const SUCCESS_DEFAULT: u32 = 0x98c379;
 #[cfg(test)]
 pub const INFO_DEFAULT: u32 = 0x61afef; // the assistant message label
-pub const TEXT_MUTED_DEFAULT: u32 = 0x8a90a0; // status line / exited state
-pub const TEXT_SUBTLE_DEFAULT: u32 = 0x5f6370; // thinking deltas / tool-preparing text
-
-/// How far a border sits from `background` toward `text_subtle`. Blending
-/// toward the scheme's own subtle-text role -- rather than a fixed
-/// lighten/darken direction -- keeps a border correctly a bit *more*
-/// prominent than the background on both a dark and a light scheme,
-/// since `text_subtle` is itself already resolved on the legible side of
-/// `background`.
-const BORDER_BLEND_RATIO: f32 = 0.35;
-
-/// How far a lifted panel surface (`surface_panel`'s built-in default)
-/// sits from `background` toward `foreground`. Small, so it stays a
-/// subtle lift rather than a visible block; blending toward `foreground`
-/// (rather than a fixed lighten/darken) is what keeps the lift direction
-/// correct on both polarities, since `foreground` is by construction the
-/// higher-contrast color against `background`.
-pub const SURFACE_LIFT_RATIO: f32 = 0.035;
+// The built-in scheme's colors from before every role was derived from
+// the seed (until 2026-12-04 a config with no seed resolved to these
+// literally): the derivation from the built-in seed is checked to land
+// close to them.
+#[cfg(test)]
+const FOREGROUND_DEFAULT: u32 = 0xe9ecf2;
+#[cfg(test)]
+const TEXT_MUTED_DEFAULT: u32 = 0x8a90a0;
+#[cfg(test)]
+const TEXT_SUBTLE_DEFAULT: u32 = 0x5f6370;
 
 /// How far a diff surface's built-in default sits from `background`
 /// toward the matching semantic color (`success` for additions, `danger`
 /// for removals) -- low, so it stays a tint rather than a solid fill.
 const DIFF_SURFACE_BLEND_RATIO: f32 = 0.12;
 
-/// Background-to-accent blend for the selected-row color in both
-/// zero-config and seeded schemes.
+/// Background-to-accent blend for the selected-row color.
 pub const LIST_ACTIVE_BLEND_RATIO: f32 = 0.1;
 
 // --- Seed derivation (`docs/theme-design.md`) ---------------------------
 //
-// Every constant below feeds a role's *derived* default -- the value used
-// only when both the role key itself AND the seed (`surface_base`, the six
-// `[theme.ansi]` hues, `text_contrast`) are unset. The moment any seed key
-// is set (`seed_configured` below), these formulas replace the legacy
-// constants/blend-ratios above for every role this design doc names;
-// `Written::default()` (nothing set at all) keeps resolving through the
-// untouched legacy path instead, so today's built-in scheme stays the
-// literal zero-config answer -- see `scheme_from`'s `seed_configured` gate
-// and this module's `derivation_reproduces_the_builtin_scheme_within_tolerance`
-// test (the reproduction is checked with tolerance, not exact equality,
-// since OKLCH contrast-solving and RGB-linear `blend()` are different
-// color spaces that were never going to land on identical bytes).
+// Every constant below feeds a role's derived value. Every role is derived
+// from the seed (`surface_base`, the six `[theme.ansi]` hues,
+// `text_contrast`), each part of it falling back to its built-in value
+// when unset: a config with no `[theme]` at all derives from the built-in
+// seed like any other.
 
 /// `text_contrast`'s floor -- WCAG 2.x AA's normal-text contrast
 /// threshold. No knob value may go below it. `pub`: the theme
@@ -155,7 +138,7 @@ pub const ANSI16_DEFAULT: [u32; 16] = [
     0xffffff, // bright white
 ];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Scheme {
     pub background: u32,
     pub foreground: u32,
@@ -177,8 +160,7 @@ pub struct Scheme {
     /// The tab strip's own chrome background (`tab_bar`/
     /// `tab_bar.segmented` in [`gpui_component_theme_config`]) -- a
     /// neutral-ladder step from `background` toward `foreground`
-    /// (`SURFACE_CHROME_STEP`) on a seeded scheme, or plain `background`
-    /// on the zero-config path; the segmented track's existing
+    /// (`SURFACE_CHROME_STEP`); the segmented track's existing
     /// contrast-blend toward `surface_panel`
     /// (`SEGMENTED_TRACK_BLEND_RATIO`) is computed from *this* role.
     pub surface_chrome: u32,
@@ -195,22 +177,19 @@ pub struct Scheme {
     /// a `surface_selected` key.
     pub surface_selected: u32,
     /// A subtle separator line: a neutral-ladder step from `background`
-    /// toward `foreground` (`BORDER_STEP`) on a seeded scheme, or a blend
-    /// of `background` toward `text_subtle` (`BORDER_BLEND_RATIO`) on the
-    /// zero-config path. Purely derived since 2026-07-16 -- no longer
+    /// toward `foreground` (`BORDER_STEP`). Purely derived since
+    /// 2026-07-16 -- no longer
     /// independently overridable via a `border_default`/`border_subtle`
     /// key.
     pub border: u32,
     /// An elevated surface for floating chrome (popover/dropdown-menu
     /// chrome), stepped from `background` toward `foreground`
-    /// (`SURFACE_RAISED_STEP`) on a seeded scheme, or plain `background`
-    /// on the zero-config path (i.e. no distinct raise by default -- see
-    /// [`surface_raised`]'s own doc for who reads it). Purely derived since 2026-07-16 -- no
+    /// (`SURFACE_RAISED_STEP`) -- see [`surface_raised`]'s own doc for
+    /// who reads it. Purely derived since 2026-07-16 -- no
     /// longer independently overridable via a `surface_raised` key.
     pub surface_raised: u32,
     /// What is under the pointer (a control, a row): a light step from
-    /// `background` toward `foreground` (`HOVER_STEP`) on a seeded scheme,
-    /// or plain `background` on the zero-config path. Not a step of the
+    /// `background` toward `foreground` (`HOVER_STEP`). Not a step of the
     /// ladder above: it is a state, kept faint so the row the keys are on
     /// still stands out over it (owner, 2026-12-03: `surface_raised`,
     /// which it was until then, was too dark).
@@ -263,29 +242,6 @@ fn resolve_accent(colors_accent: Option<&String>, hues: &SeedHues, default: u32)
     }
 }
 
-/// True once the user has customized any part of the seed (the
-/// `surface_base` anchor, any of the six hue slots, or the `text_contrast`
-/// knob) -- gates every seed-derived default in [`scheme_from`] below.
-/// Deliberately a *presence* check on the raw config, not a check of
-/// whether the resolved values happen to differ from Horizon's built-ins:
-/// a config that spells out the built-in seed explicitly (e.g. to tweak
-/// just `text_contrast`) must still route through the new derivation,
-/// while `Written::default()` (nothing set at all) must still resolve
-/// through the untouched legacy path -- see this module's
-/// `derivation_reproduces_the_builtin_scheme_within_tolerance` test for the
-/// former and `default_scheme_matches_agent_views_pre_existing_hex_values`
-/// for the latter. `surface_base` anchors both the UI and the terminal.
-fn seed_is_configured(theme: &Written) -> bool {
-    theme.surface_base.is_some()
-        || theme.ansi.red.is_some()
-        || theme.ansi.green.is_some()
-        || theme.ansi.yellow.is_some()
-        || theme.ansi.blue.is_some()
-        || theme.ansi.magenta.is_some()
-        || theme.ansi.cyan.is_some()
-        || theme.text_contrast.is_some()
-}
-
 /// Clamps a raw `text_contrast` value to `[TEXT_CONTRAST_FLOOR,
 /// TEXT_CONTRAST_CEIL]`, falling back to `TEXT_CONTRAST_DEFAULT` when
 /// unset or non-finite (`nan`/`inf` are valid TOML float literals, so
@@ -307,8 +263,7 @@ pub fn scheme_from(raw: &Written) -> Scheme {
     let ansi_raw = &raw.ansi;
 
     // The seed: the six hue slots (doubling as `[theme.ansi]`'s normal
-    // colors), the `surface_base` anchor, `text_contrast`, and whether
-    // any of that was actually configured. Resolved ahead of everything
+    // colors), the `surface_base` anchor and `text_contrast`. Resolved ahead of everything
     // else: every derived role below reads from these and `accent`.
     let hues = SeedHues {
         red: ansi_slot(&ansi_raw.red, ANSI16_DEFAULT[1]),
@@ -326,85 +281,45 @@ pub fn scheme_from(raw: &Written) -> Scheme {
         .and_then(parse_hex)
         .unwrap_or(BACKGROUND_DEFAULT);
     let text_contrast = resolve_text_contrast(raw.text_contrast);
-    let seed_configured = seed_is_configured(raw);
     // Polarity, from the seed anchor's own OKLab lightness -- generalizes
     // `is_light`'s BT.601-luma polarity check to the perceptually-uniform
     // space the rest of this derivation solves in.
     let dark = super::oklab::lightness(background) < 0.5;
 
-    let foreground = if seed_configured {
-        super::oklab::tint_for_contrast(background, text_contrast)
-    } else {
-        FOREGROUND_DEFAULT
-    };
-    let text_subtle = if seed_configured {
-        super::oklab::step_lightness_toward(background, foreground, TEXT_SUBTLE_LADDER_FRACTION)
-    } else {
-        TEXT_SUBTLE_DEFAULT
-    };
+    let foreground = super::oklab::tint_for_contrast(background, text_contrast);
+    let text_subtle =
+        super::oklab::step_lightness_toward(background, foreground, TEXT_SUBTLE_LADDER_FRACTION);
     let accent = resolve_accent(raw.accent.as_ref(), &hues, CURSOR_DEFAULT);
     let danger = contrast_snap(hues.red, background);
     let warning = contrast_snap(hues.yellow, background);
     let success = contrast_snap(hues.green, background);
     let info = contrast_snap(hues.blue, background);
-    let surface_panel = if seed_configured {
-        super::oklab::step_lightness_toward(background, foreground, SURFACE_PANEL_STEP)
-    } else {
-        blend(background, foreground, SURFACE_LIFT_RATIO)
-    };
-    let surface_chrome = if seed_configured {
-        super::oklab::step_lightness_toward(background, foreground, SURFACE_CHROME_STEP)
-    } else {
-        background
-    };
+    let surface_panel =
+        super::oklab::step_lightness_toward(background, foreground, SURFACE_PANEL_STEP);
+    let surface_chrome =
+        super::oklab::step_lightness_toward(background, foreground, SURFACE_CHROME_STEP);
     // Unlike every other neutral-ladder role above, `surface_selected`
     // stays accent-anchored rather than stepping toward `foreground` --
     // a blend of `background` toward the resolved `accent`
-    // (`LIST_ACTIVE_BLEND_RATIO`), the same ratio on both derivation
-    // paths.
+    // (`LIST_ACTIVE_BLEND_RATIO`).
     let surface_selected = blend(background, accent, LIST_ACTIVE_BLEND_RATIO);
-    let surface_raised = if seed_configured {
-        super::oklab::step_lightness_toward(background, foreground, SURFACE_RAISED_STEP)
-    } else {
-        background
-    };
-    let hover = if seed_configured {
-        super::oklab::step_lightness_toward(background, foreground, HOVER_STEP)
-    } else {
-        background
-    };
-    let text_muted = if seed_configured {
+    let surface_raised =
+        super::oklab::step_lightness_toward(background, foreground, SURFACE_RAISED_STEP);
+    let hover = super::oklab::step_lightness_toward(background, foreground, HOVER_STEP);
+    let text_muted = {
         let target = TEXT_CONTRAST_FLOOR
             + (text_contrast - TEXT_CONTRAST_FLOOR) * TEXT_MUTED_CONTRAST_FRACTION;
         super::oklab::tint_for_contrast(background, target)
-    } else {
-        TEXT_MUTED_DEFAULT
     };
-    let border = if seed_configured {
-        super::oklab::step_lightness_toward(background, foreground, BORDER_STEP)
-    } else {
-        blend(background, text_subtle, BORDER_BLEND_RATIO)
-    };
+    let border = super::oklab::step_lightness_toward(background, foreground, BORDER_STEP);
 
     // ANSI `black` and `white` follow the background and foreground roles,
     // respectively, even on a light background (the Base16 ANSI-0 convention).
-    let ansi_black = if seed_configured {
-        background
-    } else {
-        ANSI16_DEFAULT[0]
-    };
-    let ansi_white = if seed_configured {
-        foreground
-    } else {
-        ANSI16_DEFAULT[7]
-    };
+    let ansi_black = background;
+    let ansi_white = foreground;
     // `bright_black` is the terminal's dim text color (e.g. shell
     // autosuggestions); `text_subtle` keeps it distinct from `background`.
-    let ansi_bright_black = if seed_configured {
-        text_subtle
-    } else {
-        ANSI16_DEFAULT[8]
-    };
+    let ansi_bright_black = text_subtle;
     // `bright_white`: the "lightest foreground" slot -- `foreground`
     // itself pushed further in the polarity direction
     // (`BRIGHT_HUE_EMPHASIS_DELTA`, the same mechanism the six colored
@@ -413,41 +328,20 @@ pub fn scheme_from(raw: &Written) -> Scheme {
     // `0xe9ecf2` clamped to the `l=1.0` bound -- not bit-exact, since
     // `foreground`'s own small residual chroma keeps the clamped
     // projection from landing precisely on `(1,1,1)`).
-    let ansi_bright_white = if seed_configured {
-        super::oklab::emphasize_lightness(foreground, BRIGHT_HUE_EMPHASIS_DELTA, dark)
-    } else {
-        ANSI16_DEFAULT[15]
-    };
-    let ansi_bright_red = if seed_configured {
-        super::oklab::emphasize_lightness(hues.red, BRIGHT_HUE_EMPHASIS_DELTA, dark)
-    } else {
-        ANSI16_DEFAULT[9]
-    };
-    let ansi_bright_green = if seed_configured {
-        super::oklab::emphasize_lightness(hues.green, BRIGHT_HUE_EMPHASIS_DELTA, dark)
-    } else {
-        ANSI16_DEFAULT[10]
-    };
-    let ansi_bright_yellow = if seed_configured {
-        super::oklab::emphasize_lightness(hues.yellow, BRIGHT_HUE_EMPHASIS_DELTA, dark)
-    } else {
-        ANSI16_DEFAULT[11]
-    };
-    let ansi_bright_blue = if seed_configured {
-        super::oklab::emphasize_lightness(hues.blue, BRIGHT_HUE_EMPHASIS_DELTA, dark)
-    } else {
-        ANSI16_DEFAULT[12]
-    };
-    let ansi_bright_magenta = if seed_configured {
-        super::oklab::emphasize_lightness(hues.magenta, BRIGHT_HUE_EMPHASIS_DELTA, dark)
-    } else {
-        ANSI16_DEFAULT[13]
-    };
-    let ansi_bright_cyan = if seed_configured {
-        super::oklab::emphasize_lightness(hues.cyan, BRIGHT_HUE_EMPHASIS_DELTA, dark)
-    } else {
-        ANSI16_DEFAULT[14]
-    };
+    let ansi_bright_white =
+        super::oklab::emphasize_lightness(foreground, BRIGHT_HUE_EMPHASIS_DELTA, dark);
+    let ansi_bright_red =
+        super::oklab::emphasize_lightness(hues.red, BRIGHT_HUE_EMPHASIS_DELTA, dark);
+    let ansi_bright_green =
+        super::oklab::emphasize_lightness(hues.green, BRIGHT_HUE_EMPHASIS_DELTA, dark);
+    let ansi_bright_yellow =
+        super::oklab::emphasize_lightness(hues.yellow, BRIGHT_HUE_EMPHASIS_DELTA, dark);
+    let ansi_bright_blue =
+        super::oklab::emphasize_lightness(hues.blue, BRIGHT_HUE_EMPHASIS_DELTA, dark);
+    let ansi_bright_magenta =
+        super::oklab::emphasize_lightness(hues.magenta, BRIGHT_HUE_EMPHASIS_DELTA, dark);
+    let ansi_bright_cyan =
+        super::oklab::emphasize_lightness(hues.cyan, BRIGHT_HUE_EMPHASIS_DELTA, dark);
 
     // Resolved ahead of the struct literal (rather than inline, like the
     // roles above) so `diff_added_text`/`diff_removed_text`'s own default
@@ -517,40 +411,29 @@ mod tests {
     };
 
     #[test]
-    fn default_scheme_matches_agent_views_pre_existing_hex_values() {
+    fn an_empty_config_keeps_the_built_in_accent_and_semantic_colors() {
         let scheme = scheme_from(&Written::default());
         assert_eq!(scheme.accent, 0x84dcc6);
         assert_eq!(scheme.danger, 0xe06c75);
         assert_eq!(scheme.warning, 0xe5c07b);
         assert_eq!(scheme.success, 0x98c379);
         assert_eq!(scheme.info, 0x61afef);
-        assert_eq!(scheme.text_muted, 0x8a90a0);
-        assert_eq!(scheme.text_subtle, 0x5f6370);
-        assert_eq!(scheme.foreground, 0xe9ecf2);
     }
 
     #[test]
-    fn surface_panel_defaults_to_a_lift_above_the_base_background_on_a_dark_scheme_with_no_seed() {
-        // `surface_panel` was retired as an override key (2026-07-16,
-        // `docs/theme-design.md`) -- only the zero-config derived default
-        // is checkable here now.
-        let default_scheme = scheme_from(&Written::default());
+    fn an_empty_config_derives_from_the_built_in_seed() {
         assert_eq!(
-            default_scheme.surface_panel,
-            blend(BACKGROUND_DEFAULT, FOREGROUND_DEFAULT, SURFACE_LIFT_RATIO)
+            scheme_from(&Written::default()),
+            scheme_from(&config_with(&[("surface_base", "#16181d")]))
         );
-        assert_ne!(default_scheme.surface_panel, default_scheme.background);
     }
 
     #[test]
-    fn border_default_derives_when_unset_on_a_dark_scheme_with_no_seed() {
-        // Nothing seed-related set at all: the legacy blend-toward-
-        // text_subtle formula still applies (back-compat invariant (b)).
+    fn hover_and_the_raised_surfaces_stand_apart_from_the_background_with_no_theme_written() {
         let scheme = scheme_from(&Written::default());
-        assert_eq!(
-            scheme.border,
-            blend(BACKGROUND_DEFAULT, TEXT_SUBTLE_DEFAULT, BORDER_BLEND_RATIO)
-        );
+        assert_ne!(scheme.hover, scheme.background);
+        assert_ne!(scheme.surface_chrome, scheme.background);
+        assert_ne!(scheme.surface_raised, scheme.background);
     }
 
     #[test]
@@ -572,20 +455,9 @@ mod tests {
     }
 
     #[test]
-    fn surface_chrome_defaults_to_background_on_a_dark_scheme_with_no_seed() {
-        // `surface_chrome` was retired as an override key (2026-07-16,
-        // `docs/theme-design.md`) -- only the zero-config derived default
-        // is checkable here now.
-        let default_scheme = scheme_from(&Written::default());
-        assert_eq!(default_scheme.surface_chrome, default_scheme.background);
-    }
-
-    #[test]
     fn surface_chrome_steps_along_the_neutral_ladder_when_unset_on_a_seeded_light_scheme() {
-        // Activating the seed derivation (`surface_base` set) means
-        // `surface_chrome` no longer stays inert at plain `background`
-        // (the legacy, seed-unconfigured default); it steps toward the
-        // derived foreground instead.
+        // `surface_chrome` steps from the background toward the derived
+        // foreground.
         let scheme = owner_seeded_light_scheme();
         assert_eq!(
             scheme.surface_chrome,
@@ -601,8 +473,7 @@ mod tests {
     #[test]
     fn surface_selected_defaults_to_a_background_accent_blend_on_a_dark_scheme_with_no_seed() {
         // `surface_selected` was retired as an override key (2026-07-16,
-        // `docs/theme-design.md`) -- only the zero-config derived default
-        // is checkable here now.
+        // `docs/theme-design.md`) -- only the derived value is checkable.
         let default_scheme = scheme_from(&Written::default());
         assert_eq!(
             default_scheme.surface_selected,
@@ -615,9 +486,8 @@ mod tests {
         // Unlike `surface_chrome`/`surface_panel`/`surface_raised`/`border`
         // (the neutral ladder), `surface_selected`'s seeded default stays
         // accent-anchored: a blend of the seed background toward the
-        // resolved accent, `LIST_ACTIVE_BLEND_RATIO` -- the same ratio the
-        // zero-config path always used, restoring the accent-tinted
-        // list-selection character for the seeded path too
+        // resolved accent, `LIST_ACTIVE_BLEND_RATIO`, keeping the
+        // accent-tinted list-selection character
         // (`docs/theme-design.md`'s "Accent-as-hex" note).
         let scheme = owner_seeded_light_scheme();
         assert_eq!(
@@ -630,50 +500,13 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_config_resolves_to_the_literal_built_in_scheme() {
-        // Invariant (b), first half: nothing seed-related set at all
-        // keeps resolving through the pre-derivation code path, byte-
-        // identical to the historical defaults -- `seed_is_configured`
-        // gates the new formulas off entirely for `Written::default()`.
-        // Covers the roles this task actually changed (foreground, the
-        // neutral ladder, ansi black/white/brights) that
-        // `default_scheme_matches_agent_views_pre_existing_hex_values`
-        // doesn't.
-        let scheme = scheme_from(&Written::default());
-        assert_eq!(scheme.foreground, FOREGROUND_DEFAULT);
-        assert_eq!(scheme.text_muted, TEXT_MUTED_DEFAULT);
-        assert_eq!(scheme.text_subtle, TEXT_SUBTLE_DEFAULT);
-        assert_eq!(
-            scheme.surface_panel,
-            blend(BACKGROUND_DEFAULT, FOREGROUND_DEFAULT, SURFACE_LIFT_RATIO)
-        );
-        assert_eq!(scheme.surface_chrome, BACKGROUND_DEFAULT);
-        assert_eq!(scheme.surface_raised, BACKGROUND_DEFAULT);
-        assert_eq!(
-            scheme.surface_selected,
-            blend(BACKGROUND_DEFAULT, CURSOR_DEFAULT, LIST_ACTIVE_BLEND_RATIO)
-        );
-        assert_eq!(
-            scheme.border,
-            blend(BACKGROUND_DEFAULT, TEXT_SUBTLE_DEFAULT, BORDER_BLEND_RATIO)
-        );
-        assert_eq!(scheme.ansi, ANSI16_DEFAULT);
-    }
-
-    #[test]
     fn derivation_reproduces_the_builtin_scheme_within_tolerance() {
-        // Invariant (b), second half (the "derivation-quality check"): a
-        // config that spells out the built-in seed *explicitly*
-        // (`surface_base` -- the six hue slots and the contrast knob stay
-        // unset, which resolves to those exact same built-in values
-        // anyway) activates the real OKLCH derivation (unlike
-        // `Written::default()` above, which never touches it) and must
-        // land *close to*, though not bit-identical to, the historical
-        // WCAG-contrast-based roles -- OKLCH contrast-solving and the old
-        // RGB-linear `blend()`/fixed-constant formulas are different
-        // color-math approaches that were never going to land on
-        // identical bytes (`docs/theme-design.md`).
-        let scheme = scheme_from(&config_with(&[("surface_base", "#16181d")]));
+        // The built-in seed derives a scheme close to, though not
+        // bit-identical to, the built-in scheme's colors from before every
+        // role was derived -- OKLCH contrast-solving and the old fixed
+        // constants were never going to land on identical bytes
+        // (`docs/theme-design.md`).
+        let scheme = scheme_from(&Written::default());
 
         let close = |actual: u32, expected: u32, tolerance: i64, label: &str| {
             let channel = |value: u32, shift: u32| ((value >> shift) & 0xff) as i64;

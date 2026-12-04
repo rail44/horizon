@@ -11,9 +11,9 @@ use horizon_ui::{App, el};
 fn the_built_in_theme_is_the_default_scheme_and_the_scale_at_thirteen() {
     let variables = Theme::built_in().variables();
     for expected in [
-        // `horizon-theme`'s defaults.
+        // `horizon-theme`'s built-in seed, and the text derived from it.
         "--background: #16181d;",
-        "--text: #e9ecf2;",
+        "--text: #eaedf4;",
         // `horizon-theme`'s `spec` at a base of 13: body 13/24, meta 11/17.
         "--body-size: 13px; --body-line: 24px;",
         "--meta-size: 11px; --meta-line: 17px;",

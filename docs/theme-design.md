@@ -467,6 +467,20 @@ deferred to the same future interactive settings view mentioned above and
 in "Deferred / out of scope" below, alongside the still-open brights
 verdict from the 2026-07-15 contrast audit -- not reopened piecemeal here.
 
+**No separate path for a config without a seed -- DECIDED (owner,
+2026-12-04).** Until then a config that set no part of the seed resolved
+every role through the built-in scheme's literal colors and blends (the
+"zero-config" path below), and only a config that set some part of the
+seed was derived. Roles added after the seed (`surface_chrome`,
+`surface_raised`, `hover`) had no literal of their own there and resolved
+to `background`, so with no `[theme]` written a hovered row did not show.
+Now every config is derived, each part of the seed falling back to its
+built-in value: a config with no `[theme]` derives from the built-in seed
+like any other. The built-in dark scheme's look moves by the derivation's
+small distance from the old literals (`foreground` `#e9ecf2` becomes
+`#eaedf4`), and its neutral surfaces and border take the ladder's steps.
+Mentions of the zero-config path below are history.
+
 ## Provisional details (settle at implementation or through dogfooding)
 
 The owner approved the decisions above while noting they may be revisited
