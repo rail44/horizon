@@ -555,80 +555,6 @@ impl LayoutState {
         })
     }
 
-    /// Holds the tree to the invariants (`docs/workspace-layout-design.md`)
-    /// and gathers its panes, and its groups' and tabs' ids to be told apart.
-    fn validate<'a>(
-        &'a self,
-        parent_axis: Option<AxisState>,
-        root: bool,
-        found: &mut Found<'a>,
-    ) -> Result<(), WorkspaceStateError> {
-        match self {
-            Self::Pane { pane } => found.panes.push(pane),
-            Self::Tabs { id, shown, tabs } => {
-                if !found.groups.insert(*id) {
-                    return Err(state_error(format!("duplicate tab group id {id:?}")));
-                }
-                if tabs.is_empty() && !root {
-                    return Err(state_error("only the root tab group may have no tab"));
-                }
-                if !tabs.is_empty() && !tabs.iter().any(|tab| tab.id == *shown) {
-                    return Err(state_error(format!(
-                        "tab group {id:?} shows a tab it does not have"
-                    )));
-                }
-                for tab in tabs {
-                    if !found.tabs.insert(tab.id) {
-                        return Err(state_error(format!("duplicate tab id {:?}", tab.id)));
-                    }
-                    tab.root.validate(None, false, found)?;
-                    let mut nested = Vec::new();
-                    tab.root.collect_panes(&mut nested);
-                    if !nested.iter().any(|pane| pane.id == tab.active_pane) {
-                        return Err(state_error(format!(
-                            "active pane {:?} is not in tab {:?}",
-                            tab.active_pane, tab.id
-                        )));
-                    }
-                }
-            }
-            Self::Split { axis, children } => {
-                if children.len() < 2 {
-                    return Err(state_error("split must contain at least two children"));
-                }
-                if parent_axis.is_some_and(|parent| parent == *axis) {
-                    return Err(state_error(
-                        "nested splits with the same axis are not canonical",
-                    ));
-                }
-                for child in children {
-                    if !child.weight.is_finite() || child.weight <= 0.0 {
-                        return Err(state_error("split weights must be finite and positive"));
-                    }
-                    child.node.validate(Some(*axis), false, found)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Every pane in this subtree, in the tabs of its groups too.
-    fn collect_panes<'a>(&'a self, out: &mut Vec<&'a PaneState>) {
-        match self {
-            Self::Pane { pane } => out.push(pane),
-            Self::Split { children, .. } => {
-                for child in children {
-                    child.node.collect_panes(out);
-                }
-            }
-            Self::Tabs { tabs, .. } => {
-                for tab in tabs {
-                    tab.root.collect_panes(out);
-                }
-            }
-        }
-    }
-
     fn into_layout(self, panes: &mut Vec<Pane>) -> LayoutNode {
         match self {
             Self::Pane { pane } => {
@@ -664,15 +590,6 @@ impl LayoutState {
             }),
         }
     }
-}
-
-/// What validating a tree has met so far: its panes, and its groups' and
-/// tabs' ids.
-#[derive(Default)]
-struct Found<'a> {
-    panes: Vec<&'a PaneState>,
-    groups: HashSet<TabGroupId>,
-    tabs: HashSet<TabId>,
 }
 
 impl From<SessionKind> for SessionKindState {
