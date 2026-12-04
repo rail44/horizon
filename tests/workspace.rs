@@ -6,13 +6,15 @@ use horizon_ui::testing::Driven;
 use std::time::{Duration, Instant};
 
 use horizon::workspace::{Modal, Opening, Shell};
+use horizon_control::contract::{EnvelopeBody, Invoke, Query};
+use horizon_control::host::executor::ControlRequest;
 use horizon_ui::App;
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{
     BlitzImeEvent, BlitzKeyEvent, BlitzPointerId, KeyState, UiEvent,
 };
 use horizon_ui::testing::{Picture, Pointer, click_at, pointer};
-use horizon_workspace::{Cursor, PaneId, SessionId, Workspace};
+use horizon_workspace::{Cursor, PaneId, Workspace};
 use keyboard_types::{Key, Modifiers, NamedKey};
 
 mod support;
@@ -277,30 +279,42 @@ fn a_pane_that_is_all_of_its_tab_has_a_tag_with_its_name() {
     assert_eq!(Some(opened.text_of(names[0])), label);
 }
 
-#[test]
-fn a_view_dragged_by_its_tag_goes_beside_another_or_is_a_new_tab() {
-    let opened = open();
-    opened.chord();
-    opened.character("s");
-    let panes = opened.panes();
-    assert_eq!(panes.len(), 2);
-    let hidden = || opened.all("hidden").len();
+impl Opened {
+    /// Two panes side by side, each with its tag. The panes.
+    fn split_with_tags(&self) -> Vec<PaneId> {
+        self.chord();
+        self.character("s");
+        let panes = self.panes();
+        assert_eq!(panes.len(), 2);
+        assert_eq!(self.all("tag").len(), 2);
+        panes
+    }
 
-    // A pane of a split tab has a tag -- its tab's label names the other
-    // pane, or both -- which shows while the pointer is over the pane.
-    let tags = opened.all("tag");
-    assert_eq!(tags.len(), 2);
-    let elements = opened.all("pane");
-    let from = opened.middle(tags[0]);
-    let (x, y, width, height) = opened.bounds(elements[1]);
+    /// The first pane taken by its tag, the pointer over it first.
+    fn take_by_the_tag(&self) -> (f32, f32) {
+        let tag = self.middle(self.all("tag")[0]);
+        pointer(&self.app, tag.0, tag.1, Pointer::Move);
+        self.settle();
+        pointer(&self.app, tag.0, tag.1, Pointer::Down);
+        self.settle();
+        tag
+    }
+}
+
+/// A pane of a split tab has a tag -- its tab's label names the other
+/// pane, or both -- which shows while the pointer is over the pane. Taken
+/// by it and moved over the other pane, a line marks that pane's side
+/// nearest the pointer and the view's title goes beside the pointer;
+/// dropped there, it goes beside the other pane on that side.
+#[test]
+fn a_view_dragged_by_its_tag_over_another_goes_beside_it() {
+    let opened = open();
+    let panes = opened.split_with_tags();
+    let hidden = || opened.all("hidden").len();
+    let (x, y, width, height) = opened.bounds(opened.all("pane")[1]);
     // Nearer the other pane's right side than any other.
     let to = (x + width * 0.7, y + height / 2.);
-    pointer(&opened.app, from.0, from.1, Pointer::Move);
-    opened.settle();
-    // Taken and moved over the other pane, a line marks that pane's side
-    // nearest the pointer, and the view's title goes beside the pointer.
-    pointer(&opened.app, from.0, from.1, Pointer::Down);
-    opened.settle();
+    opened.take_by_the_tag();
     assert_eq!(hidden(), 1, "the title waits for a move");
     pointer(&opened.app, to.0, to.1, Pointer::Drag);
     opened.settle();
@@ -309,31 +323,34 @@ fn a_view_dragged_by_its_tag_goes_beside_another_or_is_a_new_tab() {
     // (The view taken is faded by what is laid over it.)
     assert_eq!(opened.all("lifted").len(), 1);
     assert_eq!(hidden(), 0);
-    // Dropped there, it goes beside it on that side.
     pointer(&opened.app, to.0, to.1, Pointer::Up);
     opened.settle();
     assert_eq!(opened.panes(), vec![panes[1], panes[0]]);
     assert!(opened.all("landing").is_empty());
     assert_eq!(hidden(), 1);
+}
 
-    // A press that does not go far is no move.
-    let tag = opened.middle(opened.all("tag")[0]);
-    pointer(&opened.app, tag.0, tag.1, Pointer::Move);
-    opened.settle();
-    pointer(&opened.app, tag.0, tag.1, Pointer::Down);
+#[test]
+fn a_press_on_a_tag_that_does_not_go_far_moves_nothing() {
+    let opened = open();
+    let panes = opened.split_with_tags();
+    let tag = opened.take_by_the_tag();
     pointer(&opened.app, tag.0 + 1., tag.1, Pointer::Drag);
     pointer(&opened.app, tag.0 + 1., tag.1, Pointer::Up);
     opened.settle();
-    assert_eq!(opened.panes(), vec![panes[1], panes[0]]);
+    assert_eq!(opened.panes(), panes);
+}
 
-    // On the second half of the group's one label, a line after it: the
-    // view is a new tab of the group there.
+/// On the second half of the group's one label, a line after it: the view
+/// dropped there is a new tab of the group.
+#[test]
+fn a_view_dragged_by_its_tag_onto_the_strip_is_a_new_tab_there() {
+    let opened = open();
+    let panes = opened.split_with_tags();
     let tabs = opened.model(Workspace::tab_count);
     let (x, y, width, height) = opened.bounds(opened.all("tab-label")[0]);
     let strip = (x + width * 0.75, y + height / 2.);
-    pointer(&opened.app, tag.0, tag.1, Pointer::Move);
-    opened.settle();
-    pointer(&opened.app, tag.0, tag.1, Pointer::Down);
+    opened.take_by_the_tag();
     pointer(&opened.app, strip.0, strip.1, Pointer::Drag);
     opened.settle();
     assert_eq!(opened.all("landing").len(), 1);
@@ -342,7 +359,8 @@ fn a_view_dragged_by_its_tag_goes_beside_another_or_is_a_new_tab() {
     opened.settle();
     assert_eq!(opened.model(Workspace::tab_count), tabs + 1);
     assert_eq!(opened.model(Workspace::active_tab_index), 1);
-    assert_eq!(opened.panes(), vec![panes[1]]);
+    // (The view taken, the first.)
+    assert_eq!(opened.panes(), vec![panes[0]]);
 }
 
 #[test]
@@ -974,53 +992,86 @@ fn a_tags_close_button_closes_its_pane_then_its_tab() {
     assert_eq!(opened.model(Workspace::detached_session_count), 2);
 }
 
-#[test]
-fn the_control_plane_makes_lists_attaches_and_ends_sessions() {
-    use horizon_control::contract::{EnvelopeBody, Invoke, Query};
-    use horizon_control::host::executor::{ControlExecutor, ControlRequest};
+/// The control plane as the socket's listener reaches it: asked from
+/// another thread, and answered on the page's at each poll.
+struct Control<'a> {
+    opened: &'a Opened,
+    asking: horizon::control::Asking,
+    requests: horizon::control::Requests,
+}
 
-    let opened = open();
-    let (asking, requests) = horizon::control::bridge();
-    // Asked from another thread, as the socket's listener asks, and
-    // answered on this one at each poll.
-    let ask = |request: ControlRequest| -> EnvelopeBody {
+impl<'a> Control<'a> {
+    fn of(opened: &'a Opened) -> Self {
+        let (asking, requests) = horizon::control::bridge();
+        Self {
+            opened,
+            asking,
+            requests,
+        }
+    }
+
+    fn ask(&self, request: ControlRequest) -> EnvelopeBody {
+        use horizon_control::host::executor::ControlExecutor;
         std::thread::scope(|scope| {
-            let asked = scope.spawn(|| asking.execute(request));
+            let asking = &self.asking;
+            let asked = scope.spawn(move || asking.execute(request));
             while !asked.is_finished() {
-                requests.answer(std::task::Waker::noop(), &opened.shell);
-                opened.settle();
+                (self.requests).answer(std::task::Waker::noop(), &self.opened.shell);
+                self.opened.settle();
                 std::thread::sleep(Duration::from_millis(1));
             }
             asked.join().unwrap()
         })
-    };
-    let invoke = |command: &str, args: serde_json::Value| {
-        ask(ControlRequest::Invoke(Invoke {
+    }
+
+    fn invoke(&self, command: &str, args: serde_json::Value) -> EnvelopeBody {
+        self.ask(ControlRequest::Invoke(Invoke {
             command: command.to_string(),
             args,
         }))
-    };
-    let first = opened.panes()[0];
-    let session = opened.model(|model| model.terminal_session_id(first).unwrap());
-    let id = |session: SessionId| session.as_uuid().to_string();
+    }
 
-    // A terminal beside the first, without taking the focus.
-    let made = invoke(
-        "new",
-        serde_json::json!({ "plugin": "terminal", "split": id(session) }),
-    );
-    let EnvelopeBody::Ok {
-        session_id: Some(made),
-    } = made
-    else {
-        panic!("{made:?}");
-    };
+    fn query(&self, what: &str) -> EnvelopeBody {
+        self.ask(ControlRequest::Query(Query {
+            what: what.to_string(),
+        }))
+    }
+
+    /// `horizon new terminal --split <the first pane's session>`: a
+    /// terminal beside the first pane, which keeps the focus. Its session.
+    fn beside_the_first(&self) -> String {
+        let first = self.opened.panes()[0];
+        let session = (self.opened)
+            .model(|model| model.terminal_session_id(first).unwrap())
+            .as_uuid()
+            .to_string();
+        let made = self.invoke(
+            "new",
+            serde_json::json!({ "plugin": "terminal", "split": session }),
+        );
+        let EnvelopeBody::Ok {
+            session_id: Some(made),
+        } = made
+        else {
+            panic!("{made:?}");
+        };
+        made
+    }
+}
+
+#[test]
+fn the_control_plane_makes_a_terminal_beside_another_that_keeps_the_keys() {
+    let opened = open();
+    let first = opened.panes()[0];
+    let made = Control::of(&opened).beside_the_first();
     let panes = opened.panes();
     assert_eq!(panes.len(), 2);
     assert!(opened.model(|model| model.is_active_pane(first)));
     assert_eq!(
-        opened.model(|model| model.terminal_session_id(panes[1]).map(id)),
-        Some(made.clone())
+        opened
+            .model(|model| model.terminal_session_id(panes[1]))
+            .map(|session| session.as_uuid().to_string()),
+        Some(made)
     );
     opened.prompt(panes[1]);
     // The keys stay with the first, though its pane was taken out of the
@@ -1029,19 +1080,27 @@ fn the_control_plane_makes_lists_attaches_and_ends_sessions() {
     opened.run("echo first-$((1+1))");
     opened.wait(first, "the output", |text| text.contains("first-2"));
     assert!(!opened.text(panes[1]).contains("first"));
+}
 
-    let EnvelopeBody::Sessions(listed) = ask(ControlRequest::Query(Query {
-        what: "sessions".to_string(),
-    })) else {
+#[test]
+fn the_control_plane_lists_the_sessions_and_says_whether_each_is_attached() {
+    let opened = open();
+    let control = Control::of(&opened);
+    control.beside_the_first();
+    let EnvelopeBody::Sessions(listed) = control.query("sessions") else {
         panic!("no sessions");
     };
     assert_eq!(listed.sessions.len(), 2);
     assert!(listed.sessions.iter().all(|session| session.attached));
+}
 
-    // The workspace as the agent's `workspace_snapshot` reads it.
-    let EnvelopeBody::Workspace(workspace) = ask(ControlRequest::Query(Query {
-        what: "workspace".to_string(),
-    })) else {
+/// The workspace as the agent's `workspace_snapshot` reads it.
+#[test]
+fn the_control_plane_reads_the_workspace_as_the_agents_snapshot_does() {
+    let opened = open();
+    let control = Control::of(&opened);
+    control.beside_the_first();
+    let EnvelopeBody::Workspace(workspace) = control.query("workspace") else {
         panic!("no workspace");
     };
     assert_eq!(
@@ -1052,12 +1111,19 @@ fn the_control_plane_makes_lists_attaches_and_ends_sessions() {
         workspace.snapshot["sessions"].as_array().map(Vec::len),
         Some(2)
     );
+}
 
-    // Closed, the new one is detached; `attach` puts it back, and
-    // `terminate-session` ends it.
-    opened.closing(panes[1]);
+/// Closed, a session is detached; `attach` puts it back, and
+/// `terminate-session` ends it, after which it is not there to end.
+#[test]
+fn the_control_plane_attaches_a_detached_session_and_ends_it() {
+    let opened = open();
+    let control = Control::of(&opened);
+    let first = opened.panes()[0];
+    let made = control.beside_the_first();
+    opened.closing(opened.panes()[1]);
     assert_eq!(opened.model(Workspace::detached_session_count), 1);
-    let attached = invoke(
+    let attached = control.invoke(
         "attach",
         serde_json::json!({ "session_id": made, "activate": true }),
     );
@@ -1068,15 +1134,25 @@ fn the_control_plane_makes_lists_attaches_and_ends_sessions() {
     );
     assert_eq!(opened.panes().len(), 2);
     assert_eq!(opened.model(Workspace::detached_session_count), 0);
-    let ended = invoke(
+    let ended = control.invoke(
         "terminate-session",
         serde_json::json!({ "session_id": made }),
     );
     std::assert_matches!(ended, EnvelopeBody::Ok { .. }, "{ended:?}");
     assert_eq!(opened.panes(), vec![first]);
     assert_eq!(opened.sessions(), 1);
+    let again = control.invoke(
+        "terminate-session",
+        serde_json::json!({ "session_id": made }),
+    );
+    std::assert_matches!(again, EnvelopeBody::Error(_), "{again:?}");
+}
 
-    // What is not a command, and what this shell has no runtime for.
+/// What is not a command, and what this shell has no runtime for.
+#[test]
+fn what_the_control_plane_cannot_do_is_refused() {
+    let opened = open();
+    let control = Control::of(&opened);
     for (command, args) in [
         ("no-such-command", serde_json::json!({})),
         ("new", serde_json::json!({ "plugin": "agent" })),
@@ -1086,12 +1162,8 @@ fn the_control_plane_makes_lists_attaches_and_ends_sessions() {
             "new",
             serde_json::json!({ "plugin": "terminal", "arguments": ["extra"] }),
         ),
-        (
-            "terminate-session",
-            serde_json::json!({ "session_id": made }),
-        ),
     ] {
-        let answer = invoke(command, args);
+        let answer = control.invoke(command, args);
         std::assert_matches!(answer, EnvelopeBody::Error(_), "{command}: {answer:?}");
     }
 }
@@ -1165,71 +1237,140 @@ fn a_notification_a_program_asks_for_is_posted_unless_its_pane_is_looked_at() {
     assert!(opened.model(|model| model.is_active_pane(first)));
 }
 
-#[test]
-fn what_a_program_says_of_its_state_is_on_its_tab() {
-    use horizon_workspace::types::{Doing, ProgramState, ProgramStatus, SessionActivity};
+/// The first pane's terminal, at its prompt, for a program in it to say
+/// what it is doing (OSC 7501).
+struct Reporting<'a> {
+    opened: &'a Opened,
+    pane: PaneId,
+    session: horizon_workspace::SessionId,
+}
 
-    let opened = open();
-    let first = opened.panes()[0];
-    let session = opened.model(|model| model.terminal_session_id(first).unwrap());
-    opened.prompt(first);
-    let activity = || -> Option<SessionActivity> {
-        opened.model(|model| model.session_activity(session).cloned())
-    };
-    let program = || -> Option<ProgramStatus> {
-        match activity()?.doing {
-            Doing::Program(program) => Some(program),
-            Doing::Hosted(_) => None,
+impl<'a> Reporting<'a> {
+    fn of(opened: &'a Opened) -> Self {
+        let pane = opened.panes()[0];
+        let session = opened.model(|model| model.terminal_session_id(pane).unwrap());
+        opened.prompt(pane);
+        Self {
+            opened,
+            pane,
+            session,
         }
-    };
-    let state = || program().map(|program| program.state);
-    let tab = |index: usize| opened.text_of(opened.all("tab-label")[index]);
-    assert!(!tab(0).starts_with('◐'), "{}", tab(0));
+    }
 
-    // A program that says nothing of itself has no mark; one that reports
-    // has the mark of what it reports before its title.
-    opened.run(r"printf '\033]7501;state=working:app=claude-code\033\\'");
-    opened.until("working", || state() == Some(ProgramState::Working));
-    assert!(tab(0).starts_with("◐ "), "{}", tab(0));
+    fn activity(&self) -> Option<horizon_workspace::types::SessionActivity> {
+        (self.opened).model(|model| model.session_activity(self.session).cloned())
+    }
 
-    opened.run(
-        r"printf '\033]7501;state=blocked:app=claude-code:kind=permission:msg=YXBwcm92ZSBCYXNoOiBscw==\033\\'",
+    fn program(&self) -> Option<horizon_workspace::types::ProgramStatus> {
+        match self.activity()?.doing {
+            horizon_workspace::types::Doing::Program(program) => Some(program),
+            horizon_workspace::types::Doing::Hosted(_) => None,
+        }
+    }
+
+    /// What the program says, once the workspace has taken it in.
+    fn says(&self, state: &str, extra: &str, then: horizon_workspace::types::ProgramState) {
+        (self.opened).run(&format!(
+            r"printf '\033]7501;state={state}:app=claude-code{extra}\033\\'"
+        ));
+        (self.opened).until(state, || {
+            self.program().map(|program| program.state) == Some(then)
+        });
+    }
+
+    /// The label of the tab at `index`.
+    fn tab(&self, index: usize) -> String {
+        let opened = self.opened;
+        opened.text_of(opened.all("tab-label")[index])
+    }
+
+    /// The program says it is done while a second tab is looked at: told
+    /// to once that tab is shown.
+    fn done_while_away(&self) {
+        use horizon_workspace::types::ProgramState;
+        let go = go_file("done");
+        self.opened.run(&format!(
+            r"until [ -e {go} ]; do sleep 0.02; done; printf '\033]7501;state=done:app=claude-code\033\\'",
+            go = go.display()
+        ));
+        self.opened.chord();
+        self.opened.character("t");
+        assert_eq!(self.opened.model(Workspace::active_tab_index), 1);
+        std::fs::write(&go, "").unwrap();
+        (self.opened).until("done", || {
+            self.program().map(|program| program.state) == Some(ProgramState::Done)
+        });
+        let _ = std::fs::remove_file(&go);
+    }
+}
+
+/// A program that says nothing of itself has no mark on its tab; one that
+/// says it is working has that mark before its title.
+#[test]
+fn a_working_program_s_tab_has_the_working_mark() {
+    use horizon_workspace::types::ProgramState;
+    let opened = open();
+    let reporting = Reporting::of(&opened);
+    assert!(!reporting.tab(0).starts_with('◐'), "{}", reporting.tab(0));
+    reporting.says("working", "", ProgramState::Working);
+    assert!(reporting.tab(0).starts_with("◐ "), "{}", reporting.tab(0));
+}
+
+#[test]
+fn a_blocked_program_s_tab_is_marked_and_its_session_says_what_it_asks() {
+    use horizon_workspace::types::ProgramState;
+    let opened = open();
+    let reporting = Reporting::of(&opened);
+    reporting.says(
+        "blocked",
+        ":kind=permission:msg=YXBwcm92ZSBCYXNoOiBscw==",
+        ProgramState::Blocked,
     );
-    opened.until("blocked", || state() == Some(ProgramState::Blocked));
-    assert!(tab(0).starts_with("? "), "{}", tab(0));
+    assert!(reporting.tab(0).starts_with("? "), "{}", reporting.tab(0));
     assert_eq!(
-        activity().and_then(|activity| activity.detail).as_deref(),
+        reporting
+            .activity()
+            .and_then(|activity| activity.detail)
+            .as_deref(),
         Some("approve Bash: ls")
     );
+}
 
-    // Done while another tab is the one looked at: news, on the tab. (The
-    // program says it once the other tab is looked at, when told to.)
-    let go = go_file("done");
-    opened.run(&format!(
-        r"until [ -e {go} ]; do sleep 0.02; done; printf '\033]7501;state=done:app=claude-code\033\\'",
-        go = go.display()
-    ));
-    opened.chord();
-    opened.character("t");
-    assert_eq!(opened.model(Workspace::active_tab_index), 1);
-    std::fs::write(&go, "").unwrap();
-    opened.until("done", || state() == Some(ProgramState::Done));
-    let _ = std::fs::remove_file(&go);
-    assert!(activity().is_some_and(|activity| !activity.seen));
-    assert!(tab(0).starts_with("● "), "{}", tab(0));
-    assert!(!tab(1).starts_with('●'), "{}", tab(1));
+/// Done while another tab is the one looked at: news, on its tab alone.
+#[test]
+fn a_program_done_while_another_tab_is_looked_at_is_news_on_its_tab() {
+    let opened = open();
+    let reporting = Reporting::of(&opened);
+    reporting.done_while_away();
+    assert!(reporting.activity().is_some_and(|activity| !activity.seen));
+    assert!(reporting.tab(0).starts_with("● "), "{}", reporting.tab(0));
+    assert!(!reporting.tab(1).starts_with('●'), "{}", reporting.tab(1));
+}
 
-    // Looked at, it is news no longer, and marked as a program at rest.
-    opened.shell.reveal_session(session);
-    opened.settle();
-    opened.until("seen", || activity().is_some_and(|activity| activity.seen));
-    assert!(tab(0).starts_with("✳ "), "{}", tab(0));
+/// Looked at, news is news no longer, and marked as a program at rest.
+#[test]
+fn news_looked_at_is_marked_as_a_program_at_rest() {
+    let opened = open();
+    let reporting = Reporting::of(&opened);
+    reporting.done_while_away();
+    opened.shell.reveal_session(reporting.session);
+    opened.until("seen", || {
+        reporting.activity().is_some_and(|activity| activity.seen)
+    });
+    assert!(reporting.tab(0).starts_with("✳ "), "{}", reporting.tab(0));
+}
 
-    // Taken back, as a program does on its way out: no mark.
-    opened.prompt(first);
+/// Taken back, as a program does on its way out: no mark.
+#[test]
+fn a_program_that_takes_its_state_back_has_no_mark() {
+    use horizon_workspace::types::ProgramState;
+    let opened = open();
+    let reporting = Reporting::of(&opened);
+    reporting.says("working", "", ProgramState::Working);
+    opened.prompt(reporting.pane);
     opened.run(r"printf '\033]7501;state=clear\033\\'");
-    opened.until("cleared", || program().is_none());
-    assert!(!tab(0).starts_with('✳'), "{}", tab(0));
+    opened.until("cleared", || reporting.program().is_none());
+    assert!(!reporting.tab(0).starts_with('◐'), "{}", reporting.tab(0));
 }
 
 /// The page painted, as the color at a point of it.

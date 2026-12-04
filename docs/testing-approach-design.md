@@ -1112,6 +1112,13 @@ says:
   had taken for a second fact held twice, a file read again, the three
   places are three facts: a file overwritten, one gone and written
   again, and the page still once it is read.
+- `workspace.rs`: the control plane's scenario (119 lines, 17 checks)
+  is five tests over one `Control`, which asks from another thread as
+  the socket's listener does; a session ended is refused when ended
+  again in the test that ends it. The tag's drag (65, 16) is three, and
+  what a program says of its state (64, 15) five over one `Reporting`;
+  of those, the mark of news looked at keeps the steps that make the
+  news, as the fact is that order.
 
 ## 5. Open
 
