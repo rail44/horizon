@@ -10,7 +10,9 @@ pub(super) mod safety;
 mod traverse;
 mod write;
 
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use rmcp::model::Tool;
@@ -21,7 +23,11 @@ use super::input::{EditFiles, EditFilesArgs, Glob, Grep, ReadFile, WriteFile};
 use super::output::{Response, error};
 use super::place::Place;
 use super::{Group, Reach, Working, decoded, not_a_tool, schema};
-use crate::parts::{Call, Kind, ShowsCalls};
+use oi_kit_provider_types::conversation::Conversation;
+use oi_kit_provider_types::conversation::message::MessageContent;
+
+use crate::parts::{Call, Kind, Part, ShowsCalls};
+use crate::record::{Record, fold};
 
 pub(super) use edit::execute as edit;
 pub(super) use glob::execute as glob;
@@ -299,4 +305,49 @@ fn edit_paths(input: &Value) -> Vec<String> {
         }
     }
     paths
+}
+
+/// The versions of the files a session's calls read and wrote, as a part
+/// of it: set again where it works once it is held, so a file it read
+/// before it was held again is written without a read.
+pub(crate) struct Versions {
+    place: Arc<Place>,
+    record: Record,
+}
+
+impl Versions {
+    pub(crate) fn new(place: Arc<Place>, record: Record) -> Self {
+        Self { place, record }
+    }
+}
+
+impl Part for Versions {
+    fn held(&self) {
+        if let Ok(lines) = self.record.lines() {
+            restore_answered(&self.place, &fold(&lines).conversation);
+        }
+    }
+}
+
+/// The versions of the files the conversation's calls read and wrote.
+fn restore_answered(place: &Place, conversation: &Conversation) {
+    let contents = || conversation.iter().flat_map(|message| &message.content);
+    let names: HashMap<&str, &str> = contents()
+        .filter_map(|content| match content {
+            MessageContent::ToolRequest(request) => (request.tool_call.as_ref().ok())
+                .map(|call| (request.id.as_str(), call.name.as_ref())),
+            _ => None,
+        })
+        .collect();
+    let answered = contents().filter_map(|content| {
+        let response = content.as_tool_response()?;
+        let output = response
+            .tool_result
+            .as_ref()
+            .ok()?
+            .structured_content
+            .as_ref()?;
+        Some((*names.get(response.id.as_str())?, output))
+    });
+    restore_versions(place, answered);
 }

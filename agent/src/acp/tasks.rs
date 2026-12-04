@@ -26,11 +26,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use super::options::{self, CONTINUATION, MODE};
 use super::updates::{self, Stop};
 use super::{Agent, Session};
 use crate::parts::Shown;
-use crate::provider::effort_word;
+use crate::provider::{self, effort_word};
 use crate::record::{Entry, Record, Section};
 use crate::task::{self, EXPLORE, GENERAL, Task};
 use crate::titles;
@@ -199,8 +198,8 @@ impl ToolProvider<Loaded> for Tasks {
 
 impl Agent {
     /// Records child `id` of `parent` for `input` in role `role`: its
-    /// prompt, and the parent's model, effort and approval mode, the
-    /// continuation check off; or why it was not started.
+    /// prompt, and the parent's model, effort and settings; or why it was
+    /// not started.
     fn start_task(
         &self,
         parent: &Loaded,
@@ -209,7 +208,7 @@ impl Agent {
         role: &str,
     ) -> Result<(), String> {
         let models = self.models.as_ref().map_err(Clone::clone)?;
-        let selection = options::selection(models, &parent.folded, self.decisions.is_some());
+        let selection = provider::selection(models, &parent.folded);
         let cwd = parent.place().root().to_path_buf();
         let task = Task {
             parent: parent.id().to_string(),
@@ -235,15 +234,13 @@ impl Agent {
                 provider: selection.choice.provider.clone(),
                 model: selection.choice.model.clone(),
             },
-            Entry::OptionChange {
-                config_id: MODE.to_string(),
-                value: Value::from(selection.mode.id()),
-            },
-            Entry::OptionChange {
-                config_id: CONTINUATION.to_string(),
-                value: Value::Bool(false),
-            },
         ];
+        entries.extend((parent.folded.options.iter()).map(|(config_id, value)| {
+            Entry::OptionChange {
+                config_id: config_id.clone(),
+                value: value.clone(),
+            }
+        }));
         if let Some(effort) = selection.effort {
             entries.push(Entry::ThinkingLevelChange {
                 level: effort_word(effort).to_string(),

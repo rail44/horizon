@@ -162,6 +162,59 @@ pub(crate) trait Part: Send + Sync {
 
     /// The agent ends: what runs of the part ends now.
     fn ended(&self) {}
+
+    /// The session is held here, its parts put together.
+    fn held(&self) {}
+}
+
+/// A setting a part gives a session, as its client sets it (one of ACP's
+/// config options).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Setting {
+    pub(crate) id: &'static str,
+    pub(crate) name: &'static str,
+    pub(crate) description: Option<&'static str>,
+    /// Whether it is the session's mode (ACP's `mode` category).
+    pub(crate) mode: bool,
+    pub(crate) value: SettingValue,
+}
+
+/// A setting's value, and what it can be.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum SettingValue {
+    /// One of `of`, `current` now.
+    One {
+        current: &'static str,
+        of: Vec<Pick>,
+    },
+    /// On or off.
+    Toggle(bool),
+}
+
+/// One value a setting can be.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Pick {
+    pub(crate) id: &'static str,
+    pub(crate) name: &'static str,
+    pub(crate) description: &'static str,
+}
+
+/// What a client sets a setting to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Set<'a> {
+    Id(&'a str),
+    Bool(bool),
+    Other,
+}
+
+/// What gives a session settings, read from its record's options.
+pub(crate) trait Settings: Send + Sync {
+    /// Its settings for the session as `folded`.
+    fn settings(&self, folded: &crate::record::Folded) -> Vec<Setting>;
+
+    /// The value its setting `id` is recorded as when set to `set`, or why
+    /// it cannot be; `None` when `id` is not its setting.
+    fn set(&self, id: &str, set: Set<'_>) -> Option<Result<serde_json::Value, String>>;
 }
 
 /// What a session's parts keep while it is held, one value of each type:

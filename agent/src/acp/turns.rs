@@ -18,7 +18,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::tasks::Tasks;
 use super::updates::{self, Stop};
-use super::{Agent, Session, Work, options, tool_calls};
+use super::{Agent, Session, Work, tool_calls};
+use crate::provider;
 use crate::record::{Entry, Folded};
 use crate::tools::output;
 use crate::turn;
@@ -164,7 +165,7 @@ impl Agent {
     /// model and effort switched to last, the mode, and the agent's own.
     fn turn_run(self: &Arc<Self>, id: &str, folded: &Folded) -> Result<turn::Run, String> {
         let models = self.models.as_ref().map_err(Clone::clone)?;
-        let selection = options::selection(models, folded, self.decisions.is_some());
+        let selection = provider::selection(models, folded);
         let mut model = models.model(&selection.choice)?;
         if let Some(effort) = selection.effort {
             model.config = models.with_effort(&selection.choice, model.config, effort);
@@ -172,8 +173,6 @@ impl Agent {
         Ok(turn::Run {
             model,
             decisions: self.decisions.clone(),
-            mode: selection.mode,
-            continuation: selection.continuation,
             tasks: Some(Arc::new(Tasks::new(self.clone()))),
             context: self.context,
             services: self.services.clone(),

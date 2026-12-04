@@ -4,6 +4,7 @@
 
 mod acp;
 mod approval;
+mod assembly;
 mod client_tools;
 mod context;
 mod continuation;

@@ -21,7 +21,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::decision::{Answer, Decisions, Question, Request};
-use crate::record::State;
+use crate::parts::{Set, Setting, SettingValue, Settings};
+use crate::record::{Folded, State};
 
 const NAME: &str = "continuation";
 /// The note a continuation's message carries.
@@ -56,6 +57,51 @@ const INSTRUCTIONS: &str = "Decide who should act next, given the user's request
 pub(crate) const PROMPT: &str = "Your previous reply announced a next step without taking it. \
      Continue the work. End the turn only when the request is complete or you need something \
      only the user can give (a decision, access, or information).";
+
+/// The setting of the check.
+pub(crate) const SETTING: &str = "continuation";
+
+/// Whether the check runs for the session of `folded`: only with a
+/// decision model (`judging`), and then unless its record turned it off.
+pub(crate) fn on(folded: &Folded, judging: bool) -> bool {
+    judging
+        && (folded.options.get(SETTING))
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+}
+
+/// The check as a session's setting, when there is a decision model.
+pub(crate) struct Toggle {
+    pub(crate) judging: bool,
+}
+
+impl Settings for Toggle {
+    fn settings(&self, folded: &Folded) -> Vec<Setting> {
+        if !self.judging {
+            return Vec::new();
+        }
+        vec![Setting {
+            id: SETTING,
+            name: "Continue the turn",
+            description: Some(
+                "When a reply announces a next step without taking it, ask the decision model \
+                 whether to go on",
+            ),
+            mode: false,
+            value: SettingValue::Toggle(on(folded, self.judging)),
+        }]
+    }
+
+    fn set(&self, id: &str, set: Set<'_>) -> Option<Result<Value, String>> {
+        if !self.judging || id != SETTING {
+            return None;
+        }
+        Some(match set {
+            Set::Bool(value) => Ok(Value::Bool(value)),
+            _ => Err(format!("`{id}` takes a boolean")),
+        })
+    }
+}
 
 /// What the check decided at the end of a reply, as the record keeps it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

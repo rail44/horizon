@@ -1,96 +1,26 @@
 //! A session's config options (docs/agent-oikit-runtime-design.md, "実行時
-//! の切り替え", "judge と承認の方針"): the model it runs on, grouped by the
+//! の切り替え", "部品とクライアント"): the model it runs on, grouped by the
 //! provider entry that lists it, its reasoning effort when the model takes
-//! one, its approval mode, and, when there is a decision model, whether the
-//! continuation check runs. A change is recorded, and the session runs
-//! on it from its next turn on.
+//! one, and the settings its parts give it. A change is recorded, and the
+//! session runs on it from its next turn on.
 
 use agent_client_protocol_schema::v2;
-use oi_kit_provider_types::thinking::ThinkingEffort;
 
 use super::rpc::RpcError;
-use crate::approval::{ASK, AUTO, Mode, READ_ONLY};
-use crate::provider::{Choice, EFFORTS, Group, Models, effort_of_word, effort_word};
-use crate::record::{Entry, Folded};
+use crate::parts::{Set, Setting, SettingValue};
+use crate::provider::{Choice, EFFORTS, Group, Models, Selection, effort_of_word, effort_word};
+use crate::record::Entry;
 
 /// The option of the model.
 pub(crate) const MODEL: &str = "model";
 /// The option of the effort.
 pub(crate) const EFFORT: &str = "effort";
-/// The option of the approval mode.
-pub(crate) const MODE: &str = "mode";
-/// The option of the continuation check.
-pub(crate) const CONTINUATION: &str = "continuation";
-/// How a session's calls are let run, and whether its turns are checked:
-/// what holds whether or not there is a model to run on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Mechanisms {
-    pub(crate) mode: Mode,
-    /// Whether the continuation check runs.
-    pub(crate) continuation: bool,
-}
-
-/// The mechanisms of the session of `folded`: what its record switched to
-/// last, else the defaults. Without a decision model (`judging` false) it
-/// runs in `ask` unless set to `read-only`, unchecked; with one, `auto` and
-/// the check are the defaults.
-pub(crate) fn mechanisms(folded: &Folded, judging: bool) -> Mechanisms {
-    let mode = match folded.options.get(MODE).and_then(serde_json::Value::as_str) {
-        Some(READ_ONLY) => Mode::ReadOnly,
-        Some(ASK) => Mode::Ask,
-        _ if judging => Mode::Auto,
-        _ => Mode::Ask,
-    };
-    let continuation = (folded.options.get(CONTINUATION)).and_then(serde_json::Value::as_bool);
-    Mechanisms {
-        mode,
-        continuation: judging && continuation.unwrap_or(true),
-    }
-}
-
-/// What a session runs on.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Selection {
-    pub(crate) choice: Choice,
-    /// `None` for a model that takes none.
-    pub(crate) effort: Option<ThinkingEffort>,
-    pub(crate) mode: Mode,
-    /// Whether the continuation check runs.
-    pub(crate) continuation: bool,
-}
-
-/// What the session of `folded` runs on: what its record switched to last,
-/// else the defaults. A model whose entry is no longer reached is left for
-/// the default; an effort the model does not take, for the default effort.
-/// Its mode and check are its [`mechanisms`].
-pub(crate) fn selection(models: &Models, folded: &Folded, judging: bool) -> Selection {
-    let recorded = (folded.model.clone())
-        .map(|(provider, model)| Choice { provider, model })
-        .filter(|choice| models.reaches(choice));
-    let choice = recorded.unwrap_or_else(|| models.default_choice().clone());
-    let efforts = models.efforts(&choice);
-    let effort = (!efforts.is_empty()).then(|| {
-        (folded.effort.as_deref())
-            .and_then(effort_of_word)
-            .filter(|effort| efforts.contains(effort))
-            .unwrap_or_else(|| models.default_effort())
-    });
-    let Mechanisms { mode, continuation } = mechanisms(folded, judging);
-    Selection {
-        choice,
-        effort,
-        mode,
-        continuation,
-    }
-}
-
 /// The options of a session on `selection`, the models those `groups` list
 /// to choose from (and the session's own model, listed or not).
 pub(crate) fn options(
     models: &Models,
     selection: &Selection,
     groups: &[Group],
-    judging: bool,
 ) -> Vec<v2::SessionConfigOption> {
     let current = &selection.choice;
     let mut groups = groups.to_vec();
@@ -145,99 +75,51 @@ pub(crate) fn options(
             .category(v2::SessionConfigOptionCategory::ThoughtLevel),
         );
     }
-    options.extend(mechanism_options(
-        Mechanisms {
-            mode: selection.mode,
-            continuation: selection.continuation,
-        },
-        judging,
-    ));
     options
 }
 
-/// The options of the mechanisms, `mechanisms` their values: all a session
-/// has when there is no model to run on.
-pub(crate) fn mechanism_options(
-    mechanisms: Mechanisms,
-    judging: bool,
-) -> Vec<v2::SessionConfigOption> {
-    let mut modes = vec![
-        v2::SessionConfigSelectOption::new(READ_ONLY, "Read only").description(
-            "Read and run sandboxed commands; a call that changes files, or runs outside the \
-             sandbox, is refused"
-                .to_string(),
-        ),
-        v2::SessionConfigSelectOption::new(ASK, "Ask")
-            .description("Ask before a call crosses the sandbox or the workspace".to_string()),
-    ];
-    if judging {
-        modes.push(
-            v2::SessionConfigSelectOption::new(AUTO, "Auto").description(
-                "The judge decides such a call first, and asks when it does not clear it"
-                    .to_string(),
-            ),
-        );
-    }
-    let mut options = vec![
-        v2::SessionConfigOption::select(
-            MODE,
-            "Approval",
-            mechanisms.mode.id(),
-            v2::SessionConfigSelectOptions::Ungrouped(modes),
-        )
-        .category(v2::SessionConfigOptionCategory::Mode),
-    ];
-    if judging {
-        options.push(
-            v2::SessionConfigOption::boolean(
-                CONTINUATION,
-                "Continue the turn",
-                mechanisms.continuation,
-            )
-            .description(
-                "When a reply announces a next step without taking it, ask the decision model \
-                 whether to go on"
-                    .to_string(),
-            ),
-        );
-    }
-    options
+/// The options of `settings`, the parts' settings of a session.
+pub(crate) fn of_settings(settings: Vec<Setting>) -> Vec<v2::SessionConfigOption> {
+    (settings.into_iter())
+        .map(|setting| {
+            let option = match setting.value {
+                SettingValue::One { current, of } => {
+                    let picks = (of.into_iter())
+                        .map(|pick| {
+                            v2::SessionConfigSelectOption::new(pick.id, pick.name)
+                                .description(pick.description.to_string())
+                        })
+                        .collect();
+                    v2::SessionConfigOption::select(
+                        setting.id,
+                        setting.name,
+                        current,
+                        v2::SessionConfigSelectOptions::Ungrouped(picks),
+                    )
+                }
+                SettingValue::Toggle(on) => {
+                    v2::SessionConfigOption::boolean(setting.id, setting.name, on)
+                }
+            };
+            let option = match setting.description {
+                Some(description) => option.description(description.to_string()),
+                None => option,
+            };
+            match setting.mode {
+                true => option.category(v2::SessionConfigOptionCategory::Mode),
+                false => option,
+            }
+        })
+        .collect()
 }
 
-/// The entry that records setting the mechanism `config_id` to `value`,
-/// or why not; `None` for an option that is not a mechanism's.
-pub(crate) fn change_mechanism(
-    judging: bool,
-    config_id: &str,
-    value: &v2::SessionConfigOptionValue,
-) -> Option<Result<Entry, RpcError>> {
-    match (config_id, value) {
-        (CONTINUATION, v2::SessionConfigOptionValue::Boolean { value }) if judging => {
-            Some(Ok(Entry::OptionChange {
-                config_id: CONTINUATION.to_string(),
-                value: serde_json::Value::Bool(*value),
-            }))
-        }
-        (CONTINUATION, _) if judging => Some(Err(RpcError::invalid_params(format!(
-            "`{config_id}` takes a boolean"
-        )))),
-        (MODE, v2::SessionConfigOptionValue::Id { value }) => {
-            let value = value.0.as_ref();
-            Some(
-                if [READ_ONLY, ASK].contains(&value) || (judging && value == AUTO) {
-                    Ok(Entry::OptionChange {
-                        config_id: MODE.to_string(),
-                        value: serde_json::Value::from(value),
-                    })
-                } else {
-                    Err(RpcError::invalid_params(format!("no mode `{value}`")))
-                },
-            )
-        }
-        (MODE, _) => Some(Err(RpcError::invalid_params(format!(
-            "`{config_id}` takes a value id"
-        )))),
-        _ => None,
+/// What a client sets an option to, as a setting reads it.
+pub(crate) fn set_of(value: &v2::SessionConfigOptionValue) -> Set<'_> {
+    match value {
+        v2::SessionConfigOptionValue::Id { value } => Set::Id(value.0.as_ref()),
+        v2::SessionConfigOptionValue::Boolean { value } => Set::Bool(*value),
+        #[allow(unreachable_patterns)]
+        _ => Set::Other,
     }
 }
 

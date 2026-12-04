@@ -43,13 +43,15 @@ goose 本体(`goose` crate)にある hooks(Open Plugins の形式のコマンド
 
 部品がクライアントに見せるものは、ACP 自身の単位で出す(`agent/src/parts.rs` の `Shown`): バックグラウンドの terminal(始まりと終わり)、子のセッション(始まり、動いているか)、セッションのタイトル、作業場所が変わったこと、人への通知、バックグラウンドの一覧が変わったこと。ACP の側(`agent/src/acp/updates.rs` の `shown`)は、それぞれを ACP v2 の更新に写すだけで、どの部品のものかは知らない。一覧が変わったときは、状態を一覧つきで送り直し、モデルに渡すものを持つ部品があればターンを始める。goose と Codex も、部品は決まった型の出来事を出し、サーバーが写す形をとる。ACP v2 はバックグラウンドの作業と子を、この既存の単位で表す。
 
-ACP の側は、セッションの時機ごとに部品を呼ぶ(`Part`): 見せ先を渡す、再開のときに今の姿を見せ直す(`resumed`)、バックグラウンドで動いているものを並べる(`background`)、止める(`cancel`。`terminal/cancel` と、子のセッションへの `session/cancel` を、その terminal や子を持つ部品に回す)、人の依頼が届く(`prompted`)、モデルに渡すものがあるか(`wakes`)、閉じる(`closed`)、エージェントが終わる(`ended`)。oi-kit の operation にはこの時機がないので、ランタイムが持つ。形は Codex の `ThreadLifecycleContributor`(`on_thread_start`・`resume`・`stop`)、pi の `session_start`・`session_shutdown` と同じ。
+ACP の側は、セッションの時機ごとに部品を呼ぶ(`Part`): 見せ先を渡す、再開のときに今の姿を見せ直す(`resumed`)、バックグラウンドで動いているものを並べる(`background`)、止める(`cancel`。`terminal/cancel` と、子のセッションへの `session/cancel` を、その terminal や子を持つ部品に回す)、人の依頼が届く(`prompted`)、モデルに渡すものがあるか(`wakes`)、閉じる(`closed`)、エージェントが終わる(`ended`)、組み立てられてセッションを持った(`held`)。oi-kit の operation にはこの時機がないので、ランタイムが持つ。形は Codex の `ThreadLifecycleContributor`(`on_thread_start`・`resume`・`stop`)、pi の `session_start`・`session_shutdown` と同じ。
 
-人が始めたセッションの部品は、ジョブと子(`tools::jobs::JobsPart`)、タイトル(`titles::Titling`)、worktree(`tools::worktree::WorktreePart`)で、組むのは `agent/src/acp/mod.rs` の `parts` の一か所。`task` の子のセッションは部品を持たない。skill のファイルが読めなかったことは、ターンの組み立てが同じ見せ先に通知として出す。
+人が始めたセッションの部品は、読んだファイルの版(`tools::fs::Versions`。持ったときに、記録の呼び出しの結果から作業場所に戻す)、ジョブと子(`tools::jobs::JobsPart`)、タイトル(`titles::Titling`)、worktree(`tools::worktree::WorktreePart`)。部品を組むのは `agent/src/assembly.rs` の一か所で、ここで組み込みのツールの組(`tool_groups`)、呼び出しを見せる部品(`calls`)、部品がセッションに出す設定(`settings`)も組む。ターンの step を並べる `turn.rs` の `steps` は、ここのツールの組を使う。`task` の子のセッションは部品を持たない。skill のファイルが読めなかったことは、ターンの組み立てが同じ見せ先に通知として出す。
 
 セッションを持つ間に部品が保つものは、型ごとに一つの値を置くセッションの置き場(`parts::Data`。Codex の `ExtensionData` と同じ形)に置く: バックグラウンドのジョブと子(`Jobs`)、人が許したこと(届く host と主チェックアウトへの書き込み、`approval::Allowed`)、ターンの始めの承認の mode、子であること(`task::Task`)、ツールが触れたファイル(`tools::Reached`)、読めなかったと伝えた skill のファイル(`skills::Told`)。置き場はセッションの作業場所より長く生き、worktree に入って作業場所が変わっても残る。作業場所(`tools::place::Place`)が持つのは、作業場所そのもの、grants、sandbox、一時ディレクトリ、読んだファイルの版だけ。組み込みのツールは作業場所と置き場を合わせたもの(`tools::Working`)で動く。検索のサービスと指示文の読み方はエージェント全体のもの(`Services`)で、ターンの組み立てが使う部品に渡す。
 
-子を動かす `task` の実装(`agent/src/acp/tasks.rs`)は、ターンを回す ACP の側の仕組みで子を動かすので、ACP の側にある。`session/list` のタイトルと子の除外、セッションを持つときのファイルの版の復元も、ACP の側にある。
+子を動かす `task` の実装(`agent/src/acp/tasks.rs`)は、ターンを回す ACP の側の仕組みで子を動かすので、ACP の側にある。`session/list` のタイトルと子の除外も、ACP の側にある。
+
+部品はセッションに設定を出せる(`parts::Settings`): 承認の mode(`approval::Modes`)と、判定のモデルがあるときの継続の判断(`continuation::Toggle`)。設定の値は記録の `option_change` に残り、部品が自分の値を記録から読む(`approval::mode`・`continuation::on`)。ACP の側は、設定を ACP の config option に写し(`acp/options.rs` の `of_settings`)、`session/set_config_option` を設定を持つ部品に回すだけで、設定の名前を知らない。モデルと effort の選び方はコア(`provider::selection`)で、その config option は ACP の側が出す。`task` の子は親の設定を写して始まり、継続の判断は子では動かない(ターンの組み立てが決める)。
 
 ## 記録
 
@@ -167,7 +169,7 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 最初に載せるまとまり。
 
 - **ツール**: `fs_read`・`fs_glob`・`fs_grep`・`fs_write`・`fs_edit`・`bash`。名前と入力・出力の形は今までのまま(`horizon-session-model` の `agent_view/turns` が名前と欄で表示を変える)。中身は git の履歴(6fa6600d の `crates/horizon-agent/src/tools`)から移す。
-- **ツールの組**: 組み込みのツールは、ファイル(`tools::fs::Files`)、`bash` と `bash_stop`(`tools::bash::Shell`)、web(`tools::web::Web`)、worktree(`tools::worktree::Worktree`)の組に分かれ、組ごとに一つの `ToolProvider` として載る(`tools::Provider`)。どの組を載せるかは `turn.rs` の `tool_groups` の一か所で決める。組は共通の口(`tools::Group`)で、自分のツールの定義、書かないセッション(`explore` の子)に出すツール、呼び出しの実行、呼び出しが届く先、呼び出しの見せ方(`parts::ShowsCalls`。タイトル、ACP のツールの種類、触れるファイル)を答える。承認と ACP の側は組の一覧に尋ね、ツールの名前を知らない。`load_skill` の見せ方は skill の部品が答え、どの部品も答えない呼び出しは名前で見せる。
+- **ツールの組**: 組み込みのツールは、ファイル(`tools::fs::Files`)、`bash` と `bash_stop`(`tools::bash::Shell`)、web(`tools::web::Web`)、worktree(`tools::worktree::Worktree`)の組に分かれ、組ごとに一つの `ToolProvider` として載る(`tools::Provider`)。どの組を載せるかは `assembly.rs` の `tool_groups` の一か所で決める。組は共通の口(`tools::Group`)で、自分のツールの定義、書かないセッション(`explore` の子)に出すツール、呼び出しの実行、呼び出しが届く先、呼び出しの見せ方(`parts::ShowsCalls`。タイトル、ACP のツールの種類、触れるファイル)を答える。承認と ACP の側は組の一覧に尋ね、ツールの名前を知らない。`load_skill` の見せ方は skill の部品が答え、どの部品も答えない呼び出しは名前で見せる。
 - **届く先と判定**: ツールは呼び出しが届く先を事実として返す(読む・書くパス、作業場所の中か外か、`.git` の中か、sandbox の外か、何を変えるか、届く host と、許した host をセッションの間開くか)。判定はその事実だけを見て決める `ToolApproval` で、判定の規則を替えてもツールは変わらない。規則は封じ込めの tier: 作業場所の中を読む・書くのはそのまま、外を読むのは聞く、`.git` の中に書くのは聞く、sandbox の中の `bash` はそのまま、sandbox の外で動くものと許していない host に届くものは聞く。主チェックアウトへの書き込みの規則は「worktree と主チェックアウト」。
 - **承認の答え**: 承認はその一回で、`bash` が求めた host もその呼び出しの間だけ開く(`web_fetch` で許した host はセッションの間開き、`bash` の sandbox にも開く。「web の検索と取得」)。拒否の理由は、`plugins/agent` が拒否の後に送る prompt として届く。ACP では `session/request_permission` で聞き、答えを待つ間の状態は `RequiresAction`。確認の要求と答えは oi-kit のメッセージとして記録に入り、resume のときに答えの無い確認は聞き直す。
 - **sandbox**: `horizon-sandbox` の `SandboxRuntime` trait を通して使い、ランタイムは `FenceRuntime`(`[sandbox] fence`)。書ける場所は作業場所と `[grants]` の trees、読み取り専用は `.git` の hooks と config、届く host は `[grants]` の network とセッションで許したもの、一時ディレクトリはセッションごと。

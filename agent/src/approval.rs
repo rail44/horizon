@@ -19,7 +19,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use rmcp::model::Role;
 
 use crate::judge::{self, Judge};
-use crate::record::{Record, State};
+use crate::parts::{Pick, Set, Setting, SettingValue, Settings};
+use crate::record::{Folded, Record, State};
 use crate::tools::{Group, HasPlace, Reach};
 
 /// The mode that changes nothing beyond the session's temporary directory.
@@ -28,6 +29,78 @@ pub(crate) const READ_ONLY: &str = "read-only";
 pub(crate) const ASK: &str = "ask";
 /// The mode the judge decides in first.
 pub(crate) const AUTO: &str = "auto";
+
+/// The setting of the approval mode.
+pub(crate) const SETTING: &str = "mode";
+
+/// The approval mode of the session of `folded`: what its record set last,
+/// else the default. Without a decision model (`judging` false) it runs in
+/// `ask` unless set to `read-only`; with one, `auto` is the default.
+pub(crate) fn mode(folded: &Folded, judging: bool) -> Mode {
+    match folded.options.get(SETTING).and_then(Value::as_str) {
+        Some(READ_ONLY) => Mode::ReadOnly,
+        Some(ASK) => Mode::Ask,
+        _ if judging => Mode::Auto,
+        _ => Mode::Ask,
+    }
+}
+
+/// The approval mode as a session's setting: `read-only` and `ask`, and
+/// `auto` when there is a decision model (`judging`).
+pub(crate) struct Modes {
+    pub(crate) judging: bool,
+}
+
+impl Settings for Modes {
+    fn settings(&self, folded: &Folded) -> Vec<Setting> {
+        let mut of = vec![
+            Pick {
+                id: READ_ONLY,
+                name: "Read only",
+                description: "Read and run sandboxed commands; a call that changes files, or \
+                              runs outside the sandbox, is refused",
+            },
+            Pick {
+                id: ASK,
+                name: "Ask",
+                description: "Ask before a call crosses the sandbox or the workspace",
+            },
+        ];
+        if self.judging {
+            of.push(Pick {
+                id: AUTO,
+                name: "Auto",
+                description: "The judge decides such a call first, and asks when it does not \
+                              clear it",
+            });
+        }
+        vec![Setting {
+            id: SETTING,
+            name: "Approval",
+            description: None,
+            mode: true,
+            value: SettingValue::One {
+                current: mode(folded, self.judging).id(),
+                of,
+            },
+        }]
+    }
+
+    fn set(&self, id: &str, set: Set<'_>) -> Option<Result<Value, String>> {
+        if id != SETTING {
+            return None;
+        }
+        Some(match set {
+            Set::Id(value)
+                if [READ_ONLY, ASK].contains(&value) || (self.judging && value == AUTO) =>
+            {
+                Ok(Value::from(value))
+            }
+            Set::Id(value) => Err(format!("no mode `{value}`")),
+            _ => Err(format!("`{id}` takes a value id")),
+        })
+    }
+}
 
 /// How a session's calls are let run (docs/agent-oikit-runtime-design.md,
 /// "judge と承認の方針").
