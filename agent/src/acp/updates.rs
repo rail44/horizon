@@ -1,13 +1,16 @@
 //! A session's messages as ACP's session updates.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use agent_client_protocol_schema::v2;
+use oi_kit_agent::events::AgentEvent;
 use oi_kit_provider_types::conversation::message::{Message, MessageContent};
 use oi_kit_provider_types::conversation::{Conversation, EffectiveRole, effective_role};
 use serde_json::{Value, json};
 
 use crate::parts::{Item, Severity, Shown, Terminal};
+
+use super::rpc::Out;
 
 /// How a turn ended.
 #[derive(Clone, Debug, PartialEq)]
@@ -16,6 +19,38 @@ pub(crate) enum Stop {
     Cancelled,
     /// It failed; why, as the person is told.
     Failed(String),
+}
+
+/// What carries a run's events to the client as the session `id`'s
+/// updates, a session working in `root`, and the work that does, which
+/// ends once the sender is dropped.
+pub(super) fn forward(
+    out: Out,
+    id: String,
+    root: PathBuf,
+) -> (
+    tokio::sync::mpsc::UnboundedSender<AgentEvent>,
+    tokio::task::JoinHandle<()>,
+) {
+    let (events, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let forwarding = tokio::spawn(async move {
+        while let Some(event) = heard.recv().await {
+            match event {
+                AgentEvent::Message(message) => {
+                    for update in pieces(&message, &root) {
+                        super::send_update(&out, &id, update);
+                    }
+                }
+                AgentEvent::HistoryReplaced(conversation) => {
+                    if let Some(summary) = summary_of(&conversation) {
+                        super::send_update(&out, &id, compacted(summary));
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
+    (events, forwarding)
 }
 
 /// What a streamed piece of `message` adds: its text and its reasoning,

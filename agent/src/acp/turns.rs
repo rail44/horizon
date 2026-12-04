@@ -6,7 +6,6 @@
 use std::sync::Arc;
 
 use agent_client_protocol_schema::v2;
-use oi_kit_agent::events::AgentEvent;
 use oi_kit_agent::operation::Emitter;
 use oi_kit_agent::tool_approval::confirmation_response_message;
 use oi_kit_provider_types::conversation::Conversation;
@@ -15,13 +14,12 @@ use oi_kit_provider_types::conversation::message::{
 };
 use oi_kit_provider_types::permission::Permission;
 use serde_json::Value;
-use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::tasks::Tasks;
 use super::updates::{self, Stop};
-use super::{Agent, Session, Work, options, send_update, tool_calls};
-use crate::record::Entry;
+use super::{Agent, Session, Work, options, tool_calls};
+use crate::record::{Entry, Folded};
 use crate::tools::output;
 use crate::turn;
 
@@ -117,87 +115,32 @@ impl Agent {
         after: Option<String>,
         cancel: &CancellationToken,
     ) -> Stop {
-        let models = match &self.models {
-            Ok(models) => models,
-            Err(why) => return Stop::Failed(why.clone()),
-        };
         loop {
-            let (pending, selection) = match session.store.load() {
-                Ok(loaded) => (
-                    unanswered(&loaded.folded.conversation),
-                    options::selection(models, &loaded.folded, self.decisions.is_some()),
-                ),
+            // (Read again each time round: the mode and the model switched
+            // while a call waited to be confirmed are the next run's.)
+            let loaded = match session.store.load() {
+                Ok(loaded) => loaded,
                 Err(error) => return Stop::Failed(error.to_string()),
             };
-            // The model and effort switched to last, as the turn starts.
-            let model = match models.model(&selection.choice) {
-                Ok(model) => model,
+            let run = match self.turn_run(id, &loaded.folded) {
+                Ok(run) => run,
                 Err(why) => return Stop::Failed(why),
             };
-            let mut model = model;
-            if let Some(effort) = selection.effort {
-                model.config = models.with_effort(&selection.choice, model.config, effort);
-            }
-            let run = turn::Run {
-                model,
-                decisions: self.decisions.clone(),
-                mode: selection.mode,
-                continuation: selection.continuation,
-                tasks: Some(Arc::new(Tasks::new(self.clone()))),
-                context: self.context,
-                services: self.services.clone(),
-                show: {
-                    let (agent, id) = (self.clone(), id.to_string());
-                    Arc::new(move |shown| agent.show(&id, shown))
-                },
-            };
-            if !pending.is_empty() {
-                self.update(id, updates::requires_action());
-                for confirmation in pending {
-                    let Some(permission) = self.ask(id, &confirmation, cancel).await else {
-                        if !self.ending.load(std::sync::atomic::Ordering::SeqCst) {
-                            self.close_unanswered(id, session);
-                        }
-                        return Stop::Cancelled;
-                    };
-                    let answer =
-                        confirmation_response_message(&confirmation.id, permission.clone());
-                    if let Err(error) =
-                        (session.store.record).append([Entry::Message { message: answer }])
-                    {
-                        return Stop::Failed(error.to_string());
-                    }
-                    if permission == Permission::AllowOnce {
-                        self.update(id, tool_calls::running(&confirmation.id));
-                    }
-                }
+            let pending = unanswered(&loaded.folded.conversation);
+            if let Err(stop) = self.confirm(id, session, pending, cancel).await {
+                return stop;
             }
             self.update(id, updates::running());
-            let (events, mut heard) = mpsc::unbounded_channel();
-            let (out, session_id) = (self.out.clone(), id.to_string());
-            let root = session.store.place().root().to_path_buf();
-            let forward = tokio::spawn(async move {
-                while let Some(event) = heard.recv().await {
-                    match event {
-                        AgentEvent::Message(message) => {
-                            for update in updates::pieces(&message, &root) {
-                                send_update(&out, &session_id, update);
-                            }
-                        }
-                        AgentEvent::HistoryReplaced(conversation) => {
-                            if let Some(summary) = updates::summary_of(&conversation) {
-                                send_update(&out, &session_id, updates::compacted(summary));
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            });
+            let (events, forwarding) = updates::forward(
+                self.out.clone(),
+                id.to_string(),
+                session.store.place().root().to_path_buf(),
+            );
             let emit = Emitter::new(events, cancel.clone());
             let before = session.store.place().root().to_path_buf();
             let ran = turn::run(&session.store, &run, cancel.clone(), &emit).await;
             drop(emit);
-            let _ = forward.await;
+            let _ = forwarding.await;
             // The session moved into a worktree: the client reads its
             // directory again.
             if session.store.place().root() != before {
@@ -214,6 +157,61 @@ impl Agent {
                 return self.ended(id, &loaded.folded.conversation, after.as_deref());
             }
         }
+    }
+
+    /// What one run of the machine over the session `id` is given: the
+    /// model and effort switched to last, the mode, and the agent's own.
+    fn turn_run(self: &Arc<Self>, id: &str, folded: &Folded) -> Result<turn::Run, String> {
+        let models = self.models.as_ref().map_err(Clone::clone)?;
+        let selection = options::selection(models, folded, self.decisions.is_some());
+        let mut model = models.model(&selection.choice)?;
+        if let Some(effort) = selection.effort {
+            model.config = models.with_effort(&selection.choice, model.config, effort);
+        }
+        Ok(turn::Run {
+            model,
+            decisions: self.decisions.clone(),
+            mode: selection.mode,
+            continuation: selection.continuation,
+            tasks: Some(Arc::new(Tasks::new(self.clone()))),
+            context: self.context,
+            services: self.services.clone(),
+            show: {
+                let (agent, id) = (self.clone(), id.to_string());
+                Arc::new(move |shown| agent.show(&id, shown))
+            },
+        })
+    }
+
+    /// Puts each of `pending` to the client and records its answer; how
+    /// the turn ended when one was not answered or not recorded.
+    async fn confirm(
+        &self,
+        id: &str,
+        session: &Session,
+        pending: Vec<Confirmation>,
+        cancel: &CancellationToken,
+    ) -> Result<(), Stop> {
+        if pending.is_empty() {
+            return Ok(());
+        }
+        self.update(id, updates::requires_action());
+        for confirmation in pending {
+            let Some(permission) = self.ask(id, &confirmation, cancel).await else {
+                if !self.ending.load(std::sync::atomic::Ordering::SeqCst) {
+                    self.close_unanswered(id, session);
+                }
+                return Err(Stop::Cancelled);
+            };
+            let answer = confirmation_response_message(&confirmation.id, permission.clone());
+            (session.store.record)
+                .append([Entry::Message { message: answer }])
+                .map_err(|error| Stop::Failed(error.to_string()))?;
+            if permission == Permission::AllowOnce {
+                self.update(id, tool_calls::running(&confirmation.id));
+            }
+        }
+        Ok(())
     }
 
     /// Puts `confirmation` to the client; its answer, or `None` when the turn
