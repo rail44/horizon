@@ -10,14 +10,59 @@
 //! the `Reset Extensions` command) lets go of it or the shell is started
 //! again. Reading the configuration again leaves it in.
 
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use horizon_control::contract::{EnvelopeBody, ExtensionEntry, Extensions};
+use horizon_control::contract::{EnvelopeBody, ExtensionEntry};
 
-use super::{Shell, plugins};
+use super::{ReadExtensions, Shell};
 use crate::extension::Extension;
 use crate::watch::{self, Changed};
+
+/// The extensions the shell has loaded and what reads them. Only this
+/// module takes one in, and it does so by [`Shell::take_in`], which also
+/// lets go of what ran of the one it replaces: reading an extension again
+/// makes all of it again (`docs/extension-boundary-design.md`, "One
+/// instance for each extension").
+pub(super) struct Extensions {
+    /// The extensions loaded: the shell's own, `config.toml`'s
+    /// `extensions` and those in use for now.
+    loaded: RefCell<Vec<Arc<Extension>>>,
+    /// The components of the extensions that come with the shell.
+    own: Vec<PathBuf>,
+    /// What reads the extensions.
+    read: ReadExtensions,
+    /// The extensions in use for now from files `horizon extension use`
+    /// named, by their names: each in place of the one of its name until
+    /// it is reset.
+    tried: RefCell<Vec<(&'static str, PathBuf)>>,
+    /// The extensions have been read, since the shell was started.
+    read_yet: Cell<bool>,
+    /// The extensions whose components are watched.
+    watched: RefCell<Vec<Watched>>,
+}
+
+impl Extensions {
+    pub(super) fn new(own: Vec<PathBuf>, read: ReadExtensions) -> Self {
+        Self {
+            loaded: RefCell::default(),
+            own,
+            read,
+            tried: RefCell::default(),
+            read_yet: Cell::new(false),
+            watched: RefCell::default(),
+        }
+    }
+}
+
+/// What is taken in when extensions are read.
+enum Read {
+    /// All of them, in place of every one loaded.
+    All(Vec<Arc<Extension>>),
+    /// One, in place of the one of its name.
+    One(Arc<Extension>),
+}
 
 /// An extension whose component is watched.
 pub(super) struct Watched {
@@ -28,6 +73,63 @@ pub(super) struct Watched {
 }
 
 impl Shell {
+    /// The extensions loaded.
+    pub(super) fn extensions(&self) -> Vec<Arc<Extension>> {
+        self.kept().extensions.loaded.borrow().clone()
+    }
+
+    /// The extension named `name`, if one was loaded.
+    pub(super) fn extension(&self, name: &str) -> Option<Arc<Extension>> {
+        (self.kept().extensions.loaded.borrow().iter())
+            .find(|extension| extension.name == name)
+            .cloned()
+    }
+
+    /// The extension, and its view of a pane, that the plugin name `name`
+    /// names (`crate::extension::view_named`), if one was loaded.
+    pub(super) fn extension_view(&self, name: &str) -> Option<(Arc<Extension>, &'static str)> {
+        let (named, view) = crate::extension::view_named(name);
+        let extension = self.extension(named)?;
+        let view = extension.view(view)?.name;
+        Some((extension, view))
+    }
+
+    /// Whether the extensions have been read since the shell was
+    /// started: they are read once it is drawn, and a pane of one is
+    /// there to make from then.
+    pub fn extensions_read(&self) -> bool {
+        self.kept().extensions.read_yet.get()
+    }
+
+    /// Takes `read` in, and lets go of what ran of each extension it
+    /// replaces: its instance, its instance as a provider and the sessions
+    /// it hosted. The panes showing one are made again, in an instance of
+    /// it as it is now.
+    fn take_in(&self, read: Read) {
+        let names: Vec<&'static str> = {
+            let kept = self.kept();
+            let mut loaded = kept.extensions.loaded.borrow_mut();
+            match read {
+                Read::All(extensions) => {
+                    let mut names: Vec<&'static str> =
+                        loaded.iter().map(|extension| extension.name).collect();
+                    names.extend(extensions.iter().map(|extension| extension.name));
+                    *loaded = extensions;
+                    names
+                }
+                Read::One(extension) => {
+                    let name = extension.name;
+                    match loaded.iter_mut().find(|loaded| loaded.name == name) {
+                        Some(loaded) => *loaded = extension,
+                        None => loaded.push(extension),
+                    }
+                    vec![name]
+                }
+            }
+        };
+        self.remake_panes_of(&names);
+    }
+
     /// Reads the components at `files` and the shell's own again, off the
     /// UI thread, and takes them in place of the extensions loaded.
     pub(super) fn reload_extensions(&self, files: Vec<String>) {
@@ -43,9 +145,9 @@ impl Shell {
         then: impl FnOnce(Shell) + Send + 'static,
     ) {
         let kept = self.kept();
-        let own = kept.own_extensions.clone();
-        let read = kept.read_extensions.clone();
-        let mut tried: Vec<String> = (kept.tried_extensions.borrow().iter())
+        let own = kept.extensions.own.clone();
+        let read = kept.extensions.read.clone();
+        let mut tried: Vec<String> = (kept.extensions.tried.borrow().iter())
             .map(|(_, file)| file.to_string_lossy().into_owned())
             .collect();
         tried.extend(files);
@@ -53,15 +155,10 @@ impl Shell {
         self.in_background(
             move || read(&files, &own),
             |shell, loaded| {
-                let mut names: Vec<&str> = (plugins::extensions().iter())
-                    .map(|extension| extension.name)
-                    .collect();
-                names.extend(loaded.iter().map(|extension| extension.name));
-                plugins::take_in(loaded);
-                shell.kept().extensions_read.set(true);
+                shell.kept().extensions.read_yet.set(true);
+                shell.take_in(Read::All(loaded));
                 shell.apply_startup_layout();
                 shell.watch_extensions();
-                shell.remake_panes_of(&names);
                 // The sessions extensions host are kept from here. (No
                 // element is made now: the panes are arranged again.)
                 shell.remake_hosted_panes();
@@ -86,13 +183,12 @@ impl Shell {
                     let name = extension.name;
                     {
                         let kept = shell.kept();
-                        let mut tried = kept.tried_extensions.borrow_mut();
+                        let mut tried = kept.extensions.tried.borrow_mut();
                         tried.retain(|(other, _)| *other != name);
                         tried.push((name, file));
                     }
-                    plugins::put(Arc::new(extension));
+                    shell.take_in(Read::One(Arc::new(extension)));
                     shell.watch_extensions();
-                    shell.remake_panes_of(&[name]);
                     then(shell, Ok(name));
                 }
                 Err(error) => then(shell, Err(error)),
@@ -111,7 +207,7 @@ impl Shell {
     ) -> Result<(), String> {
         let kept = self.kept();
         {
-            let mut tried = kept.tried_extensions.borrow_mut();
+            let mut tried = kept.extensions.tried.borrow_mut();
             match name {
                 Some(name) if !tried.iter().any(|(other, _)| *other == name) => {
                     return Err(format!(
@@ -131,12 +227,12 @@ impl Shell {
     /// says them.
     pub(super) fn extensions_body(&self) -> EnvelopeBody {
         let kept = self.kept();
-        let tried = kept.tried_extensions.borrow();
-        let extensions = (plugins::extensions().iter())
+        let tried = kept.extensions.tried.borrow();
+        let extensions = (kept.extensions.loaded.borrow().iter())
             .map(|extension| {
                 let source = if tried.iter().any(|(_, file)| *file == extension.file) {
                     "temporary"
-                } else if kept.own_extensions.contains(&extension.file) {
+                } else if kept.extensions.own.contains(&extension.file) {
                     "own"
                 } else {
                     "configured"
@@ -148,13 +244,13 @@ impl Shell {
                 }
             })
             .collect();
-        EnvelopeBody::Extensions(Extensions { extensions })
+        EnvelopeBody::Extensions(horizon_control::contract::Extensions { extensions })
     }
 
     /// Watches the component of each extension loaded.
     pub(super) fn watch_extensions(&self) {
         let kept = self.kept();
-        let watched = (plugins::extensions().iter())
+        let watched = (kept.extensions.loaded.borrow().iter())
             .filter_map(|extension| {
                 let changed = Changed::default();
                 let watcher =
@@ -166,14 +262,14 @@ impl Shell {
                 })
             })
             .collect();
-        *kept.watched.borrow_mut() = watched;
+        *kept.extensions.watched.borrow_mut() = watched;
     }
 
     /// Reads again the extensions whose components were built again since
     /// this was last asked. One that does not load leaves the extension
     /// as it was.
     pub(super) fn follow_extensions(&self) {
-        let built: Vec<PathBuf> = (self.kept().watched.borrow().iter())
+        let built: Vec<PathBuf> = (self.kept().extensions.watched.borrow().iter())
             .filter(|watched| watched.changed.settled())
             .map(|watched| watched.file.clone())
             .collect();
@@ -181,11 +277,7 @@ impl Shell {
             self.in_background(
                 move || Extension::load(&file).map_err(|error| (file, error)),
                 |shell, loaded| match loaded {
-                    Ok(extension) => {
-                        let name = extension.name;
-                        plugins::put(Arc::new(extension));
-                        shell.remake_panes_of(&[name]);
-                    }
+                    Ok(extension) => shell.take_in(Read::One(Arc::new(extension))),
                     Err((directory, error)) => {
                         eprintln!("horizon extension {}: {error}", directory.display());
                     }

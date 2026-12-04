@@ -7,7 +7,7 @@ use horizon_ui::{Callback, Component, El, el};
 use horizon_workspace::PluginPane;
 use std::path::{Path, PathBuf};
 
-use super::{Placement, Shell, plugins};
+use super::{Placement, Shell};
 use crate::finder::{Finder, Source};
 
 impl Shell {
@@ -31,7 +31,7 @@ pub(super) fn view(
     view: &'static str,
     placement: Placement,
 ) -> El {
-    let Some(extension) = plugins::extension(extension) else {
+    let Some(extension) = shell.extension(extension) else {
         return el("div");
     };
     let Some(types) = extension.file_asked_for(view).map(<[String]>::to_vec) else {

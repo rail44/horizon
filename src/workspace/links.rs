@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use horizon_shell_runtime::terminal_links::is_openable_url;
 use horizon_ui::blitz_traits::net::Url;
 
-use super::{Shell, plugins};
+use super::Shell;
 
 impl Shell {
     /// Follows `link`, a URI a view was asked to open: what a terminal
@@ -27,7 +27,7 @@ impl Shell {
     /// Opens the file at `path` with the first extension that opens files
     /// of its media type; `false` when none does.
     pub(super) fn open_file(&self, path: &Path) -> bool {
-        let Some(extension) = (plugins::extensions().into_iter()).find(|found| found.opens(path))
+        let Some(extension) = (self.extensions().into_iter()).find(|found| found.opens(path))
         else {
             return false;
         };

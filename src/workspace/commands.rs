@@ -7,7 +7,7 @@ use std::sync::Arc;
 use horizon_workspace::commands::{CommandCategory, CommandId, CommandState, command_entries};
 use horizon_workspace::{CloseCursorOutcome, Side, Workspace};
 
-use super::{Modal, Placement, Shell, plugins};
+use super::{Modal, Placement, Shell};
 use crate::extension::{Extension, Running};
 
 /// Says that an extension's own command was not carried out, or stopped.
@@ -68,7 +68,7 @@ impl Shell {
             enabled: entry.enabled,
             by: By::Shell(entry.spec.id),
         });
-        let extensions = plugins::extensions();
+        let extensions = self.extensions();
         // (One that takes arguments is asked for with them, not listed.)
         let of_extensions = extensions.iter().flat_map(|extension| {
             (extension.commands.iter())
@@ -106,7 +106,7 @@ impl Shell {
                 true
             }
             By::Pane => self.execute_plugin(&command.name),
-            By::Extension(extension) => match plugins::extension(extension) {
+            By::Extension(extension) => match self.extension(extension) {
                 Some(extension) => {
                     self.run_extension_command(&extension, &command.name);
                     true

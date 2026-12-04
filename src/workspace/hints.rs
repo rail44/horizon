@@ -14,9 +14,9 @@ use horizon_ui::{El, each_layout};
 use horizon_ui::{effect, signal};
 use horizon_workspace::Workspace;
 
+use super::Shell;
 use super::keymap::Bound;
 use super::keys::MODE;
-use super::{Shell, plugins};
 
 /// The extension the status bar is.
 const STATUS_BAR: &str = "status-bar";
@@ -129,7 +129,7 @@ impl Shell {
             shown.held.instance().unmount(shown.root.0.as_u64());
             horizon_ui::host::remove(shown.root.0);
         }
-        let Some(extension) = plugins::extension(STATUS_BAR) else {
+        let Some(extension) = self.extension(STATUS_BAR) else {
             return;
         };
         let shown = self.hold(&extension).and_then(|held| {

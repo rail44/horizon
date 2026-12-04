@@ -23,6 +23,13 @@ use crate::plugin_host::{Asks, Failure, JobAsks};
 /// pane, and what is told the state the view says.
 type Panes = Rc<RefCell<HashMap<u64, (PaneId, Rc<dyn Fn(String)>)>>>;
 
+/// Each extension's instance, by its name: the one running, while
+/// something holds it.
+#[derive(Default)]
+pub(super) struct Instances {
+    by_name: RefCell<HashMap<&'static str, Rc<Instance>>>,
+}
+
 /// An extension's instance, and what holds it.
 pub(super) struct Instance {
     pub running: Rc<Running>,
@@ -73,7 +80,7 @@ impl Drop for Hold {
         let Some(kept) = self.shell.kept.try_with(Rc::clone) else {
             return;
         };
-        let mut instances = kept.instances.borrow_mut();
+        let mut instances = kept.instances.by_name.borrow_mut();
         let this = (instances.get(self.name)).is_some_and(|kept| Rc::ptr_eq(kept, &self.instance));
         if this {
             instances.remove(self.name);
@@ -88,14 +95,14 @@ impl Shell {
     /// it.
     pub(super) fn hold(&self, extension: &Arc<Extension>) -> Result<Hold, String> {
         let kept = self.kept();
-        let running = (kept.instances.borrow().get(extension.name))
+        let running = (kept.instances.by_name.borrow().get(extension.name))
             .filter(|instance| !instance.running.stopped())
             .cloned();
         let instance = match running {
             Some(instance) => instance,
             None => {
                 let instance = self.instantiate(extension)?;
-                (kept.instances.borrow_mut()).insert(extension.name, instance.clone());
+                (kept.instances.by_name.borrow_mut()).insert(extension.name, instance.clone());
                 instance
             }
         };
@@ -139,13 +146,13 @@ impl Shell {
 
     /// Whether the extension `name` has an instance running.
     pub fn running(&self, name: &str) -> bool {
-        self.kept().instances.borrow().contains_key(name)
+        self.kept().instances.by_name.borrow().contains_key(name)
     }
 
     /// Has the next to ask for `name`'s instance given another: the one
     /// there is left to what holds it (an extension read again).
     pub(super) fn forget_instance(&self, name: &str) {
-        self.kept().instances.borrow_mut().remove(name);
+        self.kept().instances.by_name.borrow_mut().remove(name);
     }
 
     /// `extension` in an instance of its own, given all the shell lends

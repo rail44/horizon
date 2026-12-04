@@ -71,7 +71,7 @@ impl Shell {
                 name,
                 arguments,
             }) => {
-                let found = (plugins::extension(&extension))
+                let found = (self.extension(&extension))
                     .ok_or_else(|| format!("no extension `{extension}`"))
                     .and_then(|found| {
                         let command = (found.commands.iter())
@@ -196,7 +196,9 @@ impl Shell {
         }
         // A session of an extension that hosts them, as it is first told
         // `--prompt`, of what `--agent` names.
-        let hosting = plugins::extension(name).filter(|extension| super::hosted::hosts(extension));
+        let hosting = self
+            .extension(name)
+            .filter(|extension| super::hosted::hosts(extension));
         if let Some(extension) = hosting {
             let mut given = given;
             let prompt = given.named("prompt");
@@ -248,7 +250,7 @@ impl Shell {
         name: &str,
         mut given: Given,
     ) -> Result<PluginPane, String> {
-        let (extension, view) = plugins::view(name).ok_or_else(|| {
+        let (extension, view) = self.extension_view(name).ok_or_else(|| {
             if !self.extensions_read() {
                 return format!(
                     "the extensions are still being read; `{name}` may be one of them: ask again"
@@ -257,7 +259,7 @@ impl Shell {
             let mut known: Vec<String> = (plugins::NAMES.iter())
                 .map(|name| name.to_string())
                 .collect();
-            for extension in plugins::extensions() {
+            for extension in self.extensions() {
                 known.extend((extension.views.iter()).map(|view| view.named.to_string()));
             }
             format!("unknown plugin `{name}` (there are: {})", known.join(", "))
@@ -285,7 +287,7 @@ impl Shell {
         activate: bool,
     ) -> Result<EnvelopeBody, String> {
         let kept = self.kept();
-        if kind != SessionKind::Terminal && super::hosted::host_of(kind).is_none() {
+        if kind != SessionKind::Terminal && self.host_of(kind).is_none() {
             return Err(NOT_YET.to_string());
         }
         let Begins { prompt, variant } = begins;

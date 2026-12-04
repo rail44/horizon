@@ -162,11 +162,9 @@ pub(super) struct Group {
 impl Group {
     /// Whether its keys work in `shell`: a new session of a kind needs the
     /// extension that hosts it.
-    pub(super) fn here(&self, _shell: Shell) -> bool {
+    pub(super) fn here(&self, shell: Shell) -> bool {
         match self.bound {
-            [(_, Act::NewSession(kind))] => {
-                super::hosted::host_of(SessionKind::hosted(kind)).is_some()
-            }
+            [(_, Act::NewSession(kind))] => shell.host_of(SessionKind::hosted(kind)).is_some(),
             _ => true,
         }
     }

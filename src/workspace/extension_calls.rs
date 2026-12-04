@@ -3,6 +3,7 @@
 //! while a call into it has not returned or a resource it handed out is
 //! held.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::Shell;
@@ -10,10 +11,17 @@ use crate::extension::Running;
 use crate::plugin_host::ProvidedAsks;
 use crate::provided::{ProvidedCall, ProvidedNow, Serving};
 
+/// The instances of the extensions that provide interfaces to others,
+/// while something keeps each.
+#[derive(Default)]
+pub(super) struct Providers {
+    instances: RefCell<Vec<Providing>>,
+}
+
 /// An extension providing interfaces to others: what serves them, and
 /// what holds its instance while a call into it has not returned or a
 /// resource it handed out is held.
-pub(super) struct Providing {
+struct Providing {
     name: &'static str,
     held: super::instances::Hold,
     serving: Rc<Serving>,
@@ -65,7 +73,7 @@ impl Shell {
         named: Option<&str>,
     ) -> Result<(Rc<Running>, Rc<Serving>), String> {
         let kept = self.kept();
-        let running = (kept.providing.borrow().iter())
+        let running = (kept.providers.instances.borrow().iter())
             .find(|providing| {
                 providing.serving.provides(interface)
                     && named.is_none_or(|named| providing.name == named)
@@ -75,7 +83,7 @@ impl Shell {
         if let Some(running) = running {
             return Ok(running);
         }
-        let extension = (super::plugins::extensions().into_iter())
+        let extension = (self.extensions().into_iter())
             .find(|extension| {
                 extension.provides.contains_key(interface)
                     && named.is_none_or(|named| extension.name == named)
@@ -92,7 +100,7 @@ impl Shell {
         })?;
         let running = held.instance().running.clone();
         let serving = Serving::new(extension.provides.clone(), kept.wake.clone());
-        kept.providing.borrow_mut().push(Providing {
+        kept.providers.instances.borrow_mut().push(Providing {
             name: extension.name,
             held,
             serving: serving.clone(),
@@ -120,7 +128,7 @@ impl Shell {
         let Some(kept) = self.kept.try_with(Rc::clone) else {
             return;
         };
-        let providing = (kept.providing.borrow().iter())
+        let providing = (kept.providers.instances.borrow().iter())
             .find(|providing| providing.serving.provides(interface))
             .map(|providing| (providing.running().clone(), providing.serving.clone()));
         match providing {
@@ -136,7 +144,7 @@ impl Shell {
         let Some(kept) = self.kept.try_with(Rc::clone) else {
             return;
         };
-        let providing = (kept.providing.borrow().iter())
+        let providing = (kept.providers.instances.borrow().iter())
             .find(|providing| providing.name == extension)
             .map(|providing| (providing.running().clone(), providing.serving.clone()));
         if let Some((running, serving)) = providing {
@@ -148,10 +156,11 @@ impl Shell {
     /// stopped: what one said when it trapped is said.
     pub(super) fn let_go_of_idle_providers(&self) {
         let kept = self.kept();
-        let (go, stay): (Vec<Providing>, Vec<Providing>) = (kept.providing.take().into_iter())
-            .partition(|providing| providing.serving.idle() || providing.running().stopped());
+        let (go, stay): (Vec<Providing>, Vec<Providing>) =
+            (kept.providers.instances.take().into_iter())
+                .partition(|providing| providing.serving.idle() || providing.running().stopped());
         // (One made while these go is kept.)
-        kept.providing.borrow_mut().splice(0..0, stay);
+        kept.providers.instances.borrow_mut().splice(0..0, stay);
         for gone in go {
             let failed = gone
                 .held
@@ -174,8 +183,9 @@ impl Shell {
     pub(super) fn let_go_of_provider(&self, name: &str) {
         let kept = self.kept();
         let (gone, stay): (Vec<Providing>, Vec<Providing>) =
-            (kept.providing.take().into_iter()).partition(|providing| providing.name == name);
-        kept.providing.borrow_mut().splice(0..0, stay);
+            (kept.providers.instances.take().into_iter())
+                .partition(|providing| providing.name == name);
+        kept.providers.instances.borrow_mut().splice(0..0, stay);
         if !gone.is_empty() {
             self.forget_hosted_of(name);
         }
@@ -185,6 +195,6 @@ impl Shell {
 
     /// How many instances of providers there are.
     pub fn providing(&self) -> usize {
-        self.kept().providing.borrow().len()
+        self.kept().providers.instances.borrow().len()
     }
 }

@@ -8,7 +8,7 @@ use horizon_components::{Picker, PickerRow};
 use horizon_ui::{Callback, Component, El};
 use horizon_workspace::{PluginPane, SessionKind};
 
-use super::{Modal, Placement, Shell, plugins, styles};
+use super::{Modal, Placement, Shell, styles};
 use crate::extension::Extension;
 use std::sync::Arc;
 
@@ -20,14 +20,14 @@ enum Choice {
 }
 
 /// The views to choose from whose titles hold `query`.
-fn matching(query: &str) -> Vec<(String, Choice)> {
+fn matching(shell: Shell, query: &str) -> Vec<(String, Choice)> {
     let mut choices = vec![(
         "Terminal".to_string(),
         Choice::Session(SessionKind::Terminal),
     )];
     // A session of each extension that hosts them, by its title; its
     // pane is the session's.
-    let extensions = plugins::extensions();
+    let extensions = shell.extensions();
     for extension in extensions
         .iter()
         .filter(|extension| super::hosted::hosts(extension))
@@ -52,8 +52,8 @@ fn matching(query: &str) -> Vec<(String, Choice)> {
 /// The views a new pane can show, to pick one for `placement` from: in a
 /// sheet over the workspace, or as what a workspace with no tab shows.
 pub(super) fn view(shell: Shell, placement: Placement) -> El {
-    let rows = |query: String| {
-        (matching(&query).into_iter())
+    let rows = move |query: String| {
+        (matching(shell, &query).into_iter())
             .map(|(title, choice)| PickerRow {
                 value: choice,
                 name: title,

@@ -10,7 +10,8 @@
 //! own: a call's answer is taken in once the page's effects run after it
 //! has come.
 
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use horizon_ui::El;
@@ -41,15 +42,6 @@ pub(super) fn hosts(extension: &crate::extension::Extension) -> bool {
     extension.provides.contains_key(HOSTED)
 }
 
-/// The extension that hosts sessions of `kind`: the one of the kind's name.
-pub(super) fn host_of(kind: SessionKind) -> Option<&'static str> {
-    let SessionKind::Hosted(name) = kind else {
-        return None;
-    };
-    let extension = plugins::extension(name).filter(|extension| hosts(extension))?;
-    Some(extension.name)
-}
-
 /// What a call of a hosting extension gave.
 type Answer = Result<Vec<Carried>, String>;
 
@@ -57,13 +49,32 @@ type Answer = Result<Vec<Carried>, String>;
 type Then = Box<dyn FnOnce(Shell, Answer)>;
 
 /// A call's answer, and what is done with it.
-pub(super) struct Answering {
+/// The sessions extensions host, as the workspace keeps them.
+#[derive(Default)]
+pub(super) struct Hosting {
+    /// The sessions extensions host that the workspace keeps.
+    hosted: RefCell<HashMap<SessionId, Hosted>>,
+    /// The answers awaited from hosting extensions.
+    answering: RefCell<Vec<Answering>>,
+    /// The sessions extensions host that are being resumed for the
+    /// workspace.
+    resuming: RefCell<HashSet<SessionId>>,
+    /// The sessions extensions host that would not resume: not tried again
+    /// until a pane of one is made.
+    unreachable: RefCell<HashSet<SessionId>>,
+    /// How many times each hosting extension's instance has been let go
+    /// of, by its name (`Shell::forget_hosted_of`): an answer to a resume
+    /// asked before is not taken in.
+    let_go: RefCell<HashMap<String, u64>>,
+}
+
+struct Answering {
     answered: tokio::sync::oneshot::Receiver<Result<Vec<Carried>, String>>,
     then: Then,
 }
 
 /// A session the workspace keeps of an extension's.
-pub(super) struct Hosted {
+struct Hosted {
     extension: &'static str,
     /// The number the extension's `session` is held under.
     held: u32,
@@ -167,6 +178,16 @@ fn lent(held: u32) -> Carried {
 }
 
 impl Shell {
+    /// The extension that hosts sessions of `kind`: the one of the kind's
+    /// name.
+    pub(super) fn host_of(&self, kind: SessionKind) -> Option<&'static str> {
+        let SessionKind::Hosted(name) = kind else {
+            return None;
+        };
+        let extension = self.extension(name).filter(|extension| hosts(extension))?;
+        Some(extension.name)
+    }
+
     /// Calls `function` of `extension`'s hosted sessions with `args`; `then`
     /// is given the answer once it has come.
     fn call_hosting(
@@ -194,7 +215,7 @@ impl Shell {
         then: impl FnOnce(Shell, Result<Vec<Carried>, String>) + 'static,
     ) {
         match self.call_hosting(extension, function, args) {
-            Ok(answered) => self.kept().hosting.borrow_mut().push(Answering {
+            Ok(answered) => self.kept().hosting.answering.borrow_mut().push(Answering {
                 answered,
                 then: Box::new(then),
             }),
@@ -207,9 +228,8 @@ impl Shell {
     /// not come of it is said on stderr.
     pub fn keep_hosted(&self, extension: &'static str, session: SessionId) {
         let id = Carried::String(session.as_uuid().to_string());
-        self.kept().resuming.borrow_mut().insert(session);
-        let let_go =
-            |shell: Shell| (shell.kept().providers_let_go.borrow().get(extension)).copied();
+        self.kept().hosting.resuming.borrow_mut().insert(session);
+        let let_go = |shell: Shell| (shell.kept().hosting.let_go.borrow().get(extension)).copied();
         let asked_of = let_go(*self);
         self.after_hosting(extension, "resume", vec![id], move |shell, answer| {
             // (Asked of an instance let go of since: it is resumed in the
@@ -217,7 +237,7 @@ impl Shell {
             if let_go(shell) != asked_of {
                 return;
             }
-            shell.kept().resuming.borrow_mut().remove(&session);
+            shell.kept().hosting.resuming.borrow_mut().remove(&session);
             let held = match held_of(answer) {
                 Ok(held) => held,
                 // Out of reach, as the session list says, until a pane of
@@ -227,7 +247,12 @@ impl Shell {
                         "horizon: the session {} of `{extension}`: {error}",
                         session.as_uuid()
                     );
-                    shell.kept().unreachable.borrow_mut().insert(session);
+                    shell
+                        .kept()
+                        .hosting
+                        .unreachable
+                        .borrow_mut()
+                        .insert(session);
                     let now_ms = (std::time::SystemTime::now())
                         .duration_since(std::time::UNIX_EPOCH)
                         .map_or(0, |since| since.as_millis() as u64);
@@ -239,7 +264,7 @@ impl Shell {
                 }
             };
             let kept = shell.kept();
-            let replaced = kept.hosted.borrow_mut().insert(
+            let replaced = kept.hosting.hosted.borrow_mut().insert(
                 session,
                 Hosted {
                     extension,
@@ -299,7 +324,7 @@ impl Shell {
                             return shell.start_refused(was, &error);
                         }
                     };
-                    shell.kept().hosted.borrow_mut().insert(
+                    shell.kept().hosting.hosted.borrow_mut().insert(
                         is,
                         Hosted {
                             extension,
@@ -331,7 +356,7 @@ impl Shell {
     /// session is kept.
     fn follow_summary(&self, session: SessionId) {
         let kept = self.kept();
-        let mut hosted = kept.hosted.borrow_mut();
+        let mut hosted = kept.hosting.hosted.borrow_mut();
         let Some(hosted) = hosted.get_mut(&session) else {
             return;
         };
@@ -402,7 +427,7 @@ impl Shell {
 
     /// Ends `session`, which an extension hosts, and lets go of it.
     pub fn terminate_hosted(&self, session: SessionId) {
-        let Some(hosted) = self.kept().hosted.borrow_mut().remove(&session) else {
+        let Some(hosted) = self.kept().hosting.hosted.borrow_mut().remove(&session) else {
             return;
         };
         let (extension, held) = (hosted.extension, hosted.held);
@@ -417,7 +442,7 @@ impl Shell {
 
     /// Lets go of `session`, which an extension hosts; the session goes on.
     pub fn let_go_of_hosted(&self, session: SessionId) {
-        if let Some(hosted) = self.kept().hosted.borrow_mut().remove(&session) {
+        if let Some(hosted) = self.kept().hosting.hosted.borrow_mut().remove(&session) {
             self.release_held(hosted.extension, hosted.held);
         }
     }
@@ -429,24 +454,25 @@ impl Shell {
     pub(super) fn forget_hosted_of(&self, extension: &str) {
         let kept = self.kept();
         *(kept
-            .providers_let_go
+            .hosting
+            .let_go
             .borrow_mut()
             .entry(extension.to_string()))
         .or_default() += 1;
-        (kept.hosted.borrow_mut()).retain(|_, hosted| hosted.extension != extension);
+        (kept.hosting.hosted.borrow_mut()).retain(|_, hosted| hosted.extension != extension);
         let of_it: HashSet<SessionId> = self.model.with_untracked(|model| {
             (model.session_summaries().into_iter())
-                .filter(|summary| host_of(summary.kind) == Some(extension))
+                .filter(|summary| self.host_of(summary.kind) == Some(extension))
                 .map(|summary| summary.id)
                 .collect()
         });
-        (kept.resuming.borrow_mut()).retain(|session| !of_it.contains(session));
-        (kept.unreachable.borrow_mut()).retain(|session| !of_it.contains(session));
+        (kept.hosting.resuming.borrow_mut()).retain(|session| !of_it.contains(session));
+        (kept.hosting.unreachable.borrow_mut()).retain(|session| !of_it.contains(session));
     }
 
     /// Whether the workspace keeps `session` of an extension's.
     pub fn keeps_hosted(&self, session: SessionId) -> bool {
-        self.kept().hosted.borrow().contains_key(&session)
+        self.kept().hosting.hosted.borrow().contains_key(&session)
     }
 
     /// Takes in the answers that have come to calls of hosting
@@ -454,9 +480,8 @@ impl Shell {
     pub(super) fn take_hosting_answers(&self) {
         let kept = self.kept();
         let mut came = Vec::new();
-        kept.hosting
-            .borrow_mut()
-            .retain_mut(|answering| match answering.answered.try_recv() {
+        kept.hosting.answering.borrow_mut().retain_mut(|answering| {
+            match answering.answered.try_recv() {
                 Ok(answer) => {
                     came.push((answering.then_taken(), answer));
                     false
@@ -466,9 +491,10 @@ impl Shell {
                     came.push((answering.then_taken(), Err("no answer came".to_string())));
                     false
                 }
-            });
+            }
+        });
         let mut summaries = Vec::new();
-        for (session, hosted) in kept.hosted.borrow_mut().iter_mut() {
+        for (session, hosted) in kept.hosting.hosted.borrow_mut().iter_mut() {
             let Some(followed) = &mut hosted.summary else {
                 continue;
             };
@@ -499,7 +525,7 @@ impl Shell {
         begins: Option<Start>,
     ) -> Option<(El, plugins::Shown)> {
         let kept = self.kept();
-        let host = host_of(kind)?;
+        let host = self.host_of(kind)?;
         if let Some(start) = begins {
             // It works where the session it was made from is.
             let directory = start.directory.or_else(|| {
@@ -526,8 +552,8 @@ impl Shell {
             return None;
         }
         // (One out of reach is tried again: a pane of it was asked for.)
-        kept.unreachable.borrow_mut().remove(&session);
-        if !self.keeps_hosted(session) && !kept.resuming.borrow().contains(&session) {
+        kept.hosting.unreachable.borrow_mut().remove(&session);
+        if !self.keeps_hosted(session) && !kept.hosting.resuming.borrow().contains(&session) {
             self.keep_hosted(host, session);
         }
         let shown = PluginPane {
@@ -542,7 +568,7 @@ impl Shell {
     /// has.
     pub(super) fn keep_hosted_sessions(&self, sessions: &HashSet<SessionId>) {
         let kept = self.kept();
-        let gone: Vec<SessionId> = (kept.hosted.borrow().keys())
+        let gone: Vec<SessionId> = (kept.hosting.hosted.borrow().keys())
             .filter(|session| !sessions.contains(session))
             .copied()
             .collect();
@@ -554,14 +580,14 @@ impl Shell {
         }
         let hosted: Vec<(&'static str, SessionId)> = self.model.with_untracked(|model| {
             (model.session_summaries().into_iter())
-                .filter_map(|summary| Some((host_of(summary.kind)?, summary.id)))
+                .filter_map(|summary| Some((self.host_of(summary.kind)?, summary.id)))
                 .collect()
         });
         for (host, session) in hosted {
             let waiting = kept.unnamed.borrow().contains_key(&session)
                 || kept.starting.borrow().contains_key(&session)
-                || kept.resuming.borrow().contains(&session)
-                || kept.unreachable.borrow().contains(&session);
+                || kept.hosting.resuming.borrow().contains(&session)
+                || kept.hosting.unreachable.borrow().contains(&session);
             if !waiting && !self.keeps_hosted(session) {
                 self.keep_hosted(host, session);
             }

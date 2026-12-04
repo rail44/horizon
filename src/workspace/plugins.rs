@@ -33,52 +33,6 @@ use crate::terminal::plugin::TerminalPlugin;
 use horizon_theme::seed::{ResolvedFallback, Seed};
 use horizon_theme_css::Theme;
 
-thread_local! {
-    /// The extensions this shell loaded: its own, and `config.toml`'s
-    /// `extensions`.
-    static EXTENSIONS: std::cell::RefCell<Vec<Arc<Extension>>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// Takes in the extensions a pane can show.
-pub(super) fn take_in(extensions: Vec<Arc<Extension>>) {
-    EXTENSIONS.with(|kept| *kept.borrow_mut() = extensions);
-}
-
-/// The extensions loaded.
-pub(super) fn extensions() -> Vec<Arc<Extension>> {
-    EXTENSIONS.with(|kept| kept.borrow().clone())
-}
-
-/// Takes `extension` in, in place of the one of its name.
-pub(super) fn put(extension: Arc<Extension>) {
-    EXTENSIONS.with(|kept| {
-        let mut kept = kept.borrow_mut();
-        match kept.iter_mut().find(|loaded| loaded.name == extension.name) {
-            Some(loaded) => *loaded = extension,
-            None => kept.push(extension),
-        }
-    });
-}
-
-/// The extension, and its view of a pane, that the plugin name `name`
-/// names (`crate::extension::view_named`), if one was loaded.
-pub(super) fn view(name: &str) -> Option<(Arc<Extension>, &'static str)> {
-    let (named, view) = crate::extension::view_named(name);
-    let extension = extension(named)?;
-    let view = extension.view(view)?.name;
-    Some((extension, view))
-}
-
-/// The extension named `name`, if one was loaded.
-pub(super) fn extension(name: &str) -> Option<Arc<Extension>> {
-    EXTENSIONS.with(|kept| {
-        kept.borrow()
-            .iter()
-            .find(|extension| extension.name == name)
-            .cloned()
-    })
-}
-
 /// A pane of `P` on `state`, as the model keeps it.
 pub(super) fn pane<P: Plugin>(state: P::State) -> PluginPane {
     PluginPane {
@@ -194,7 +148,7 @@ impl Shell {
                 Some((root, plugin))
             }
             name => {
-                let (extension, view) = view(name)?;
+                let (extension, view) = self.extension_view(name)?;
                 Some(self.mount_extension(pane, extension, view, shown))
             }
         }

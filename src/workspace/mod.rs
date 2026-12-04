@@ -483,18 +483,8 @@ struct Kept {
     /// The agent sessions this shell started that the agent has not named
     /// yet, with the control plane's answers waiting for the name.
     unnamed: RefCell<HashMap<SessionId, Vec<naming::Awaiting>>>,
-    /// The components of the extensions that come with the shell.
-    own_extensions: Vec<PathBuf>,
-    /// What reads the extensions.
-    read_extensions: ReadExtensions,
-    /// The extensions in use for now from files `horizon extension use`
-    /// named, by their names: each in place of the one of its name until
-    /// it is reset.
-    tried_extensions: RefCell<Vec<(&'static str, PathBuf)>>,
-    /// The extensions have been read, since the shell was started.
-    extensions_read: Cell<bool>,
-    /// The extensions whose components are watched.
-    watched: RefCell<Vec<extensions::Watched>>,
+    /// The extensions loaded, and what reads them (`extensions`).
+    extensions: extensions::Extensions,
     /// What plugins are told the workspace -- its sessions, the focus and
     /// the cursor -- is.
     workspace_feed: Arc<crate::plugin_host::WorkspaceFeed>,
@@ -514,25 +504,13 @@ struct Kept {
     /// name none, once each.
     said_unknown: RefCell<HashSet<String>>,
     /// Each extension's instance, by its name (`instances`).
-    instances: RefCell<HashMap<&'static str, Rc<instances::Instance>>>,
-    /// The instances made for extensions' calls, until each is done.
-    /// The instances of the extensions that provide interfaces to others,
-    /// while something keeps each (`crate::provided`).
-    providing: RefCell<Vec<extension_calls::Providing>>,
-    /// The sessions extensions host that are being resumed for the
-    /// workspace.
-    resuming: RefCell<HashSet<SessionId>>,
-    /// The sessions extensions host that would not resume: not tried again
-    /// until a pane of one is made.
-    unreachable: RefCell<HashSet<SessionId>>,
-    /// How many times each hosting extension's instance has been let go
-    /// of, by its name (`Shell::forget_hosted_of`): an answer to a resume
-    /// asked before is not taken in.
-    providers_let_go: RefCell<HashMap<String, u64>>,
-    /// The sessions extensions host that the workspace keeps.
-    hosted: RefCell<HashMap<SessionId, hosted::Hosted>>,
-    /// The answers awaited from hosting extensions.
-    hosting: RefCell<Vec<hosted::Answering>>,
+    instances: instances::Instances,
+    /// The instances of the extensions that provide interfaces to others
+    /// (`extension_calls`).
+    providers: extension_calls::Providers,
+    /// The sessions extensions host, as the workspace keeps them
+    /// (`hosted`).
+    hosting: hosted::Hosting,
     /// The configuration in use: what a theme's seed is read from, and
     /// what one being edited replaces the theme of.
     config: RefCell<RawConfig>,
@@ -990,7 +968,7 @@ impl Shell {
     /// A new pane at `placement`: of the view chosen, when there is more
     /// than terminals to choose from.
     fn place(&self, placement: Placement) {
-        if !plugins::extensions().is_empty() {
+        if !self.extensions().is_empty() {
             self.open(Modal::Chooser(placement));
         } else {
             self.create(SessionKind::Terminal, placement);
@@ -1011,13 +989,6 @@ impl Shell {
             (arrived.lock().unwrap()).push(Box::new(move |shell| then(shell, came)));
             wake.wake();
         });
-    }
-
-    /// Whether the extensions have been read since the shell was
-    /// started: they are read once it is drawn, and a pane of one is
-    /// there to make from then.
-    pub fn extensions_read(&self) -> bool {
-        self.kept().extensions_read.get()
     }
 
     /// The name of the plugin a pane shows.
@@ -1192,7 +1163,6 @@ impl Shell {
 pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
     // (The extensions are read once the shell is drawn, off the UI
     // thread: reading one is compiling it.)
-    plugins::take_in(Vec::new());
     let configured = opening.config.extensions.clone();
     let (model, set_model) = signal(opening.model);
     let theme = Theme::from_config(&opening.config);
@@ -1248,12 +1218,10 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
             reload_terminals: opening.reload_terminals,
             reloading: Cell::new(None),
             unnamed: RefCell::default(),
-            own_extensions: opening.extensions,
-            read_extensions: (opening.read_extensions)
-                .unwrap_or_else(|| Arc::new(crate::extension::load_all)),
-            tried_extensions: RefCell::default(),
-            extensions_read: Cell::new(false),
-            watched: RefCell::default(),
+            extensions: extensions::Extensions::new(
+                opening.extensions,
+                (opening.read_extensions).unwrap_or_else(|| Arc::new(crate::extension::load_all)),
+            ),
             workspace_feed: Arc::default(),
             theme_feed: Arc::default(),
             status_place: Cell::new(None),
@@ -1261,14 +1229,10 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
             over: RefCell::default(),
             over_asked: Cell::new(0),
             choices: Cell::new(None),
-            instances: RefCell::default(),
+            instances: instances::Instances::default(),
             said_unknown: RefCell::default(),
-            providing: RefCell::default(),
-            resuming: RefCell::default(),
-            unreachable: RefCell::default(),
-            providers_let_go: RefCell::default(),
-            hosted: RefCell::default(),
-            hosting: RefCell::default(),
+            providers: extension_calls::Providers::default(),
+            hosting: hosted::Hosting::default(),
             config: RefCell::new(opening.config.clone()),
             startup_layout_applied: Cell::new(false),
             save_theme: opening.save_theme,
