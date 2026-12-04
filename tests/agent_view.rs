@@ -1288,11 +1288,26 @@ fn the_bar_says_what_enter_and_escape_do_while_an_approval_waits() {
 #[ignore = "writes pictures for a person: set HORIZON_AGENT_OUT"]
 fn paint_the_conversation() {
     let out = PathBuf::from(std::env::var("HORIZON_AGENT_OUT").expect("HORIZON_AGENT_OUT"));
-    let config = if std::env::var_os("HORIZON_AGENT_BUILT_IN").is_some() {
+    let opened = a_conversation(painted_config("HORIZON_AGENT_BUILT_IN"));
+    std::fs::create_dir_all(&out).unwrap();
+    horizon_ui::testing::paint(&opened.app).write_ppm(out.join("alone.ppm"));
+    opened.a_terminal_beside();
+    horizon_ui::testing::paint(&opened.app).write_ppm(out.join("beside.ppm"));
+}
+
+/// The config a picture is painted in: this machine's, or the built-in one
+/// when the variable `built_in` is set.
+fn painted_config(built_in: &str) -> horizon_config::RawConfig {
+    if std::env::var_os(built_in).is_some() {
         horizon_config::RawConfig::default()
     } else {
         horizon_config::load().clone()
-    };
+    }
+}
+
+/// An agent session in front, shown in `config`'s theme, with a
+/// conversation: two of the owner's messages answered, and a turn's calls.
+fn a_conversation(config: horizon_config::RawConfig) -> Opened {
     let opened = open_in(0, config);
     opened.send(
         "Why does the terminal pane redraw everything when only the cursor moves? \
@@ -1313,18 +1328,67 @@ fn paint_the_conversation() {
         opened.text().contains("answer to: Then")
     });
     opened.settle();
-    std::fs::create_dir_all(&out).unwrap();
-    horizon_ui::testing::paint(&opened.app).write_ppm(out.join("alone.ppm"));
-    let pane = opened.model(|model| model.cursor_pane_id());
     opened
-        .shell
-        .execute(horizon_workspace::commands::CommandId::SplitRight);
-    opened.settle();
-    // The view chooser over the new pane: a terminal, its first.
-    opened.press(NamedKey::Enter, Code::Enter, false);
-    opened.until("the pane beside", || {
-        opened.model(|model| model.cursor_pane_id()) != pane && opened.all("choices").is_empty()
-    });
-    opened.settle();
-    horizon_ui::testing::paint(&opened.app).write_ppm(out.join("beside.ppm"));
+}
+
+impl Opened {
+    /// A terminal split off beside the cursor's pane, which takes the
+    /// focus.
+    fn a_terminal_beside(&self) {
+        let pane = self.model(|model| model.cursor_pane_id());
+        self.shell
+            .execute(horizon_workspace::commands::CommandId::SplitRight);
+        self.settle();
+        // The view chooser over the new pane: a terminal, its first.
+        self.press(NamedKey::Enter, Code::Enter, false);
+        self.until("the pane beside", || {
+            self.model(|model| model.cursor_pane_id()) != pane && self.all("choices").is_empty()
+        });
+        self.settle();
+    }
+}
+
+/// Paints a split of an agent's conversation and a terminal, the focus on
+/// the terminal and then on the agent's pane, in this machine's theme, at
+/// each of the display's scales 1, 1.5 and 2, to the files
+/// `<terminal|agent>@<scale>.ppm` in the directory `HORIZON_FOCUS_OUT`
+/// names; with `HORIZON_FOCUS_BUILT_IN` set, in the built-in theme.
+/// Pictures for a person to look at; run by hand.
+#[test]
+#[ignore = "writes pictures for a person: set HORIZON_FOCUS_OUT"]
+fn paint_the_focus() {
+    use horizon_ui::blitz_traits::shell::{ColorScheme, Viewport};
+    let out = PathBuf::from(std::env::var("HORIZON_FOCUS_OUT").expect("HORIZON_FOCUS_OUT"));
+    let opened = a_conversation(painted_config("HORIZON_FOCUS_BUILT_IN"));
+    let agent = opened.model(|model| model.cursor_pane_id());
+    opened.a_terminal_beside();
+    let document = opened.app.document();
+    let at_scale = |scale: f64| {
+        (document.borrow_mut()).set_viewport(Viewport::new(
+            (900. * scale) as u32,
+            (700. * scale) as u32,
+            scale as f32,
+            ColorScheme::Light,
+        ));
+        opened.app.resolve();
+        opened.settle();
+    };
+    std::fs::create_dir_all(&out).unwrap();
+    for focused in ["terminal", "agent"] {
+        if focused == "agent" {
+            at_scale(1.);
+            let pane = (agent.and_then(|pane| opened.shell.pane_element(pane)))
+                .expect("the agent's pane, drawn");
+            opened.click(pane);
+            // (Off the panes, where it shows nothing of its own.)
+            move_to(&opened.app, 450., 695.);
+            opened.settle();
+            assert_eq!(opened.model(|model| model.cursor_pane_id()), agent);
+        }
+        for scale in [1., 1.5, 2.] {
+            at_scale(scale);
+            horizon_ui::testing::paint(&opened.app)
+                .write_ppm(out.join(format!("{focused}@{scale}.ppm")));
+        }
+    }
 }
