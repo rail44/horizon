@@ -9,6 +9,7 @@ use agent_client_protocol_schema::v2;
 use oi_kit_provider_types::thinking::ThinkingEffort;
 
 use super::rpc::RpcError;
+use crate::approval::{ASK, AUTO, Mode, READ_ONLY};
 use crate::provider::{Choice, EFFORTS, Group, Models, effort_of_word, effort_word};
 use crate::record::{Entry, Folded};
 
@@ -20,37 +21,6 @@ pub(crate) const EFFORT: &str = "effort";
 pub(crate) const MODE: &str = "mode";
 /// The option of the continuation check.
 pub(crate) const CONTINUATION: &str = "continuation";
-/// The mode that changes nothing beyond the session's temporary directory.
-const READ_ONLY: &str = "read-only";
-/// The mode a person is asked in whenever the containment tiers ask.
-const ASK: &str = "ask";
-/// The mode the judge decides in first.
-const AUTO: &str = "auto";
-
-/// How a session's calls are let run (docs/agent-oikit-runtime-design.md,
-/// "judge と承認の方針").
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Mode {
-    /// A call that changes files or the repository, or runs outside the
-    /// sandbox, is refused; the rest as in [`Mode::Ask`].
-    ReadOnly,
-    /// What the containment tiers ask about is put to a person.
-    Ask,
-    /// What the containment tiers ask about is put to the judge first.
-    Auto,
-}
-
-impl Mode {
-    /// The mode's value in the option.
-    pub(crate) fn id(self) -> &'static str {
-        match self {
-            Self::ReadOnly => READ_ONLY,
-            Self::Ask => ASK,
-            Self::Auto => AUTO,
-        }
-    }
-}
-
 /// How a session's calls are let run, and whether its turns are checked:
 /// what holds whether or not there is a model to run on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

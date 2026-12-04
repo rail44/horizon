@@ -104,10 +104,10 @@ async fn a_turn_answers_the_recorded_conversation_with_the_recorded_prompt_and_r
 
     let run = Run {
         model,
-        judge: None,
-        continuation: None,
+        decisions: None,
+        mode: crate::approval::Mode::Ask,
+        continuation: false,
         tasks: None,
-        read_only: false,
         context: horizon_config::RawContextConfig::default(),
         tell: Arc::new(|_| {}),
     };
