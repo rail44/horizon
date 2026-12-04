@@ -10,8 +10,14 @@ use std::time::Duration;
 use oi_kit_provider_types::conversation::message::Message;
 use serde::{Deserialize, Serialize};
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
+
+use rmcp::model::Role;
+
+use crate::parts::{Part, Show, Shown};
 use crate::provider::Model;
-use crate::record::{Folded, Record, State};
+use crate::record::{Folded, Record, State, fold};
 
 /// The name a title is kept under in the record.
 const PART: &str = "title";
@@ -104,6 +110,81 @@ fn cleaned(answer: &str) -> Option<String> {
     }
     let title: String = line.chars().take(MAX_TITLE).collect();
     (!title.is_empty()).then_some(title)
+}
+
+/// What makes a session's title: the model, when one is to make it, for
+/// the session as its record is folded.
+pub(crate) type Maker = Box<dyn Fn(&Folded) -> Option<Model> + Send + Sync>;
+
+/// A session's title as a part of it: made once, from the first thing a
+/// person asks, alongside the turn; shown again when the session resumes.
+pub(crate) struct Titling {
+    record: Record,
+    maker: Maker,
+    /// Whether a title was asked for here: a second request can come
+    /// before the first is in the record.
+    asked: AtomicBool,
+    show: Mutex<Option<Show>>,
+}
+
+impl Titling {
+    pub(crate) fn new(record: Record, maker: Maker) -> Self {
+        Self {
+            record,
+            maker,
+            asked: AtomicBool::new(false),
+            show: Mutex::default(),
+        }
+    }
+
+    fn folded(&self) -> Option<Folded> {
+        Some(fold(&self.record.lines().ok()?))
+    }
+}
+
+impl Part for Titling {
+    fn show_to(&self, show: Show) {
+        *self.show.lock().unwrap_or_else(PoisonError::into_inner) = Some(show);
+    }
+
+    fn resumed(&self) -> Vec<Shown> {
+        (self.folded().as_ref().and_then(of).into_iter())
+            .map(Shown::Title)
+            .collect()
+    }
+
+    /// Makes the title when `text` is the first thing a person asks and
+    /// the session has none yet.
+    fn prompted(&self, text: &str) {
+        let Some(folded) = self.folded() else {
+            return;
+        };
+        let asked = (folded.conversation.iter()).any(|message| {
+            message.role == Role::User && message.is_user_visible() && !message.is_tool_response()
+        });
+        if asked || of(&folded).is_some() || self.asked.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let Some(model) = (self.maker)(&folded) else {
+            return;
+        };
+        let (record, text) = (self.record.clone(), text.to_string());
+        let show = (self.show.lock().unwrap_or_else(PoisonError::into_inner)).clone();
+        tokio::spawn(async move {
+            let Some(title) = title(&model, &text).await else {
+                return;
+            };
+            let given = Given {
+                title: title.clone(),
+                by: By::Model,
+            };
+            if record.keep(given.state()).is_ok()
+                && let Some(show) = show
+            {
+                show(Shown::Title(title));
+            }
+        });
+    }
 }
 
 #[cfg(test)]

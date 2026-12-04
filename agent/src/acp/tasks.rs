@@ -15,7 +15,6 @@
 
 use std::sync::Arc;
 
-use agent_client_protocol_schema::v2;
 use async_trait::async_trait;
 use oi_kit_agent::machine::MachineSession;
 use oi_kit_agent::operation::Emitter;
@@ -28,8 +27,9 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::options::{self, CONTINUATION, MODE};
-use super::updates::Stop;
+use super::updates::{self, Stop};
 use super::{Agent, Session};
+use crate::parts::Shown;
 use crate::provider::effort_word;
 use crate::record::{Entry, Record, Section, Task};
 use crate::titles;
@@ -170,7 +170,7 @@ impl ToolProvider<Loaded> for Tasks {
         let child = match jobs.adopt_task(&id, &input.description) {
             Ok(child) => child,
             Err(why) => {
-                agent.tell_task(&parent, &id, None, "idle");
+                agent.update_json(&parent, updates::shown(&child_shown(&id, None, false)));
                 return Ok(output::error(why).into_result());
             }
         };
@@ -255,7 +255,8 @@ impl Agent {
         });
         record.append(entries).map_err(|error| error.to_string())?;
         // The client is told of the child before anything of it.
-        self.tell_task(parent.id(), id, Some(&input.description), "running");
+        let shown = child_shown(id, Some(input.description.clone()), true);
+        self.update_json(parent.id(), updates::shown(&shown));
         Ok(())
     }
 
@@ -278,7 +279,7 @@ impl Agent {
             .and_then(|_| self.held(parent))
             .and_then(|session| session.store.client_tools.clone());
         let session = self.hold_task(child, record, &header.cwd, handed);
-        self.tell_task(parent, child, None, "running");
+        self.update_json(parent, updates::shown(&child_shown(child, None, true)));
         let stop = self.settle(child, &session, None, &cancel).await;
         let ending = match stop {
             _ if cancel.is_cancelled() => None,
@@ -286,39 +287,19 @@ impl Agent {
             Stop::Cancelled => Some(TaskEnding::Failed("it was cancelled".to_string())),
             Stop::Failed(why) => Some(TaskEnding::Failed(why)),
         };
-        self.tell_task(parent, child, None, "idle");
+        self.update_json(parent, updates::shown(&child_shown(child, None, false)));
         self.release(child);
         ending
     }
+}
 
-    /// Tells `parent`'s client of its child `child`: its description when
-    /// it is first told, and its state; a running child can be stopped.
-    pub(super) fn tell_task(
-        &self,
-        parent: &str,
-        child: &str,
-        description: Option<&str>,
-        state: &str,
-    ) {
-        let running = state == "running";
-        let state = match running {
-            true => serde_json::to_value(v2::StateUpdate::Running(v2::RunningStateUpdate::new())),
-            false => serde_json::to_value(v2::StateUpdate::Idle(v2::IdleStateUpdate::new())),
-        }
-        .unwrap_or(Value::Null);
-        let mut update = json!({
-            "sessionUpdate": "subagent_update",
-            "sessionId": child,
-            "state": state,
-            "capabilities": running.then(|| json!({ "cancel": {} })),
-        });
-        if let Some(description) = description {
-            update["title"] = Value::from(description);
-        }
-        (self.out).notify(
-            v2::CLIENT_METHOD_NAMES.session_update,
-            json!({ "sessionId": parent, "update": update }),
-        );
+/// What a parent's client is shown of its child `id`: its title when it is
+/// first shown, and whether it runs.
+fn child_shown(id: &str, title: Option<String>, running: bool) -> Shown {
+    Shown::Subagent {
+        id: id.to_string(),
+        title,
+        running,
     }
 }
 

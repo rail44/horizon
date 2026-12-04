@@ -64,7 +64,7 @@ impl Agent {
                 }
                 Work::Settle => self.settle(&id, &session, None, &cancel).await,
                 // The reports were told in a turn that ran meanwhile.
-                Work::Reports if !session.store.jobs().wakes() => continue,
+                Work::Reports if !session.wakes() => continue,
                 // The turn's messages are those after the last one there is.
                 Work::Reports => {
                     let last = (session.store.load().ok()).and_then(|loaded| {
@@ -81,7 +81,7 @@ impl Agent {
             // A job that ended while the model was asked last is told in a
             // turn of its own; after a turn that was cancelled or failed, at
             // the next turn.
-            if matches!(stop, Stop::EndTurn) && session.store.jobs().wakes() {
+            if matches!(stop, Stop::EndTurn) && session.wakes() {
                 session.turns().waiting.push_back(Work::Reports);
             }
         }
@@ -145,9 +145,9 @@ impl Agent {
                 continuation: selection.continuation,
                 tasks: Some(Arc::new(Tasks::new(self.clone()))),
                 context: self.context,
-                tell: {
+                show: {
                     let (agent, id) = (self.clone(), id.to_string());
-                    Arc::new(move |unread| agent.update(&id, updates::skill_unread(unread)))
+                    Arc::new(move |shown| agent.show(&id, shown))
                 },
             };
             if !pending.is_empty() {

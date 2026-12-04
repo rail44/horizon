@@ -7,7 +7,7 @@ use oi_kit_provider_types::conversation::message::{Message, MessageContent};
 use oi_kit_provider_types::conversation::{Conversation, EffectiveRole, effective_role};
 use serde_json::{Value, json};
 
-use crate::tools::jobs;
+use crate::parts::{Item, Severity, Shown, Terminal};
 
 /// How a turn ended.
 #[derive(Clone, Debug, PartialEq)]
@@ -150,31 +150,10 @@ pub(crate) fn server_not_started(why: &str) -> v2::SessionUpdate {
     )
 }
 
-/// That a skill file did not read, and so is not offered.
-pub(crate) fn skill_unread(unread: &crate::skills::Unread) -> v2::SessionUpdate {
-    v2::SessionUpdate::Notice(
-        v2::Notice::new(v2::NoticeSeverity::Warning, "A skill is not available")
-            .description(format!("{}: {}", unread.path.display(), unread.why)),
-    )
-}
-
 /// That the session's information changed: the client reads where it
 /// works again.
 pub(crate) fn moved() -> v2::SessionUpdate {
     v2::SessionUpdate::SessionInfoUpdate(v2::SessionInfoUpdate::new())
-}
-
-/// The session's title.
-pub(crate) fn titled(title: &str) -> v2::SessionUpdate {
-    v2::SessionUpdate::SessionInfoUpdate(v2::SessionInfoUpdate::new().title(title.to_string()))
-}
-
-/// What the person is told of a worktree kept when its session ended.
-pub(crate) fn worktree_kept(why: &str) -> v2::SessionUpdate {
-    v2::SessionUpdate::Notice(
-        v2::Notice::new(v2::NoticeSeverity::Info, "The session's worktree is kept")
-            .description(why.to_string()),
-    )
 }
 
 /// The session's config options, whole.
@@ -197,26 +176,77 @@ fn is_assistant(message: &Message) -> bool {
     effective_role(message) == EffectiveRole::Assistant
 }
 
-/// What tells the client of a background job that started: a terminal it
-/// can stop (ACP v2's display-only terminals, which the runtime's ACP types
-/// do not have).
-pub(crate) fn terminal_started(listing: &jobs::Listing) -> Value {
-    json!({
-        "sessionUpdate": "terminal_update",
-        "terminalId": listing.id,
-        "command": listing.command,
-        "cwd": listing.cwd,
-        "capabilities": { "cancel": {} },
-    })
+/// What the client is told of what a part shows: ACP v2's own update for
+/// each, given as JSON where the runtime's ACP types do not have it (a
+/// display-only terminal, a child session).
+pub(crate) fn shown(shown: &Shown) -> Value {
+    match shown {
+        Shown::Terminal(Terminal::Started { id, command, cwd }) => json!({
+            "sessionUpdate": "terminal_update",
+            "terminalId": id,
+            "command": command,
+            "cwd": cwd,
+            "capabilities": { "cancel": {} },
+        }),
+        Shown::Terminal(Terminal::Ended {
+            id,
+            exit_code,
+            signal,
+        }) => json!({
+            "sessionUpdate": "terminal_update",
+            "terminalId": id,
+            "exitStatus": { "exitCode": exit_code, "signal": signal },
+            "capabilities": null,
+        }),
+        Shown::Subagent { id, title, running } => {
+            let state = match running {
+                true => {
+                    serde_json::to_value(v2::StateUpdate::Running(v2::RunningStateUpdate::new()))
+                }
+                false => serde_json::to_value(v2::StateUpdate::Idle(v2::IdleStateUpdate::new())),
+            }
+            .unwrap_or(Value::Null);
+            let mut update = json!({
+                "sessionUpdate": "subagent_update",
+                "sessionId": id,
+                "state": state,
+                "capabilities": running.then(|| json!({ "cancel": {} })),
+            });
+            if let Some(title) = title {
+                update["title"] = Value::from(title.as_str());
+            }
+            update
+        }
+        Shown::Title(title) => typed(v2::SessionUpdate::SessionInfoUpdate(
+            v2::SessionInfoUpdate::new().title(title.clone()),
+        )),
+        Shown::Moved => typed(moved()),
+        Shown::Notice {
+            severity,
+            title,
+            description,
+        } => {
+            let severity = match severity {
+                Severity::Info => v2::NoticeSeverity::Info,
+                Severity::Warning => v2::NoticeSeverity::Warning,
+            };
+            typed(v2::SessionUpdate::Notice(
+                v2::Notice::new(severity, title.clone()).description(description.clone()),
+            ))
+        }
+        // The list is told with the state it belongs to.
+        Shown::Background => Value::Null,
+    }
 }
 
-/// What tells the client of a background job that ended.
-pub(crate) fn terminal_ended(id: &str, ending: &jobs::Ending) -> Value {
-    let (exit_code, signal) = ending.status();
-    json!({
-        "sessionUpdate": "terminal_update",
-        "terminalId": id,
-        "exitStatus": { "exitCode": exit_code, "signal": signal },
-        "capabilities": null,
-    })
+/// One entry of a state's background list.
+pub(crate) fn item(item: &Item) -> Value {
+    match item {
+        Item::Terminal(id) => json!({ "type": "terminal", "terminalId": id }),
+        Item::Subagent(id) => json!({ "type": "subagent", "sessionId": id }),
+    }
+}
+
+fn typed(update: v2::SessionUpdate) -> Value {
+    serde_json::to_value(update).unwrap_or(Value::Null)
 }

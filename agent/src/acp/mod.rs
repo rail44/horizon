@@ -25,14 +25,14 @@ use tokio_util::sync::CancellationToken;
 
 use crate::client_tools::Servers;
 use crate::decision::Decisions;
+use crate::parts::{Item, Part, Show, Shown};
 use crate::provider::Models;
 use crate::record::{self, Entry, Record, Section};
-use crate::titles;
-use crate::tools::jobs;
+use crate::titles::{self, Titling};
+use crate::tools::jobs::JobsPart;
 use crate::tools::place::Places;
-use crate::tools::worktree;
+use crate::tools::worktree::WorktreePart;
 use crate::turn::{Store, first_sections};
-use rmcp::model::Role;
 use rpc::{Incoming, Out, RpcError};
 
 /// Serves the client that writes `input` and reads `output` until it closes
@@ -106,6 +106,8 @@ struct Agent {
 /// A session this client has started or resumed.
 struct Session {
     store: Arc<Store>,
+    /// What the session's parts show its client, and when.
+    parts: Vec<Arc<dyn Part>>,
     turns: Mutex<Turns>,
     /// The state the client was told last, without its background list:
     /// told again when the list changes.
@@ -121,9 +123,6 @@ struct Turns {
     waiting: VecDeque<Work>,
     /// What stops the turn that is running.
     cancel: Option<CancellationToken>,
-    /// Whether a title was asked for here: a second request can come
-    /// before the first is in the record.
-    titling: bool,
 }
 
 /// What a session's turns do next.
@@ -171,15 +170,21 @@ impl Agent {
     fn notified(&self, method: &str, params: Value) {
         if method == METHODS.session_cancel
             && let Ok(cancel) = read::<v2::CancelSessionNotification>(params)
-            && let Some(session) = self.held(&cancel.session_id.0)
         {
-            // A child is stopped as its parent's background work.
-            match (session.store.task.as_ref()).and_then(|task| self.held(&task.parent)) {
-                Some(parent) => {
-                    let (jobs, child) = (parent.store.jobs().clone(), cancel.session_id.0);
-                    tokio::spawn(async move { jobs.stop_task(&child).await });
-                }
-                None => session.cancel(),
+            // A session another one runs in its background is stopped by
+            // the part that runs it.
+            let child = Item::Subagent(cancel.session_id.0.to_string());
+            let sessions: Vec<Arc<Session>> =
+                (self.sessions.lock().unwrap_or_else(PoisonError::into_inner))
+                    .values()
+                    .cloned()
+                    .collect();
+            if (sessions.iter()).any(|session| session.parts.iter().any(|part| part.cancel(&child)))
+            {
+                return;
+            }
+            if let Some(session) = self.held(&cancel.session_id.0) {
+                session.cancel();
             }
         }
     }
@@ -264,15 +269,11 @@ impl Agent {
         for update in updates::replay(&loaded.folded.conversation, &root) {
             self.update(&id, update);
         }
-        // Its running jobs and children, before a state lists them.
-        for listing in session.store.jobs().running() {
-            self.update_json(&id, updates::terminal_started(&listing));
-        }
-        for (child, description) in session.store.jobs().tasks_running() {
-            self.tell_task(&id, &child, Some(&description), "running");
-        }
-        if let Some(title) = titles::of(&loaded.folded) {
-            self.update(&id, updates::titled(&title));
+        // What its parts show, before a state lists what runs.
+        for part in &session.parts {
+            for shown in part.resumed() {
+                self.show(&id, shown);
+            }
         }
         // Calls that waited for a person when the session stopped are put to
         // the client again.
@@ -283,11 +284,6 @@ impl Agent {
             (message.content.iter())
                 .any(|content| matches!(content, MessageContent::ActionRequired(_)))
         });
-        // A session that works in a worktree has the client read its
-        // directory again.
-        if (session.store.entered().ok().flatten()).is_some() {
-            self.update(&id, updates::moved());
-        }
         if waits && self.start(&id, &session, Work::Settle) {
             return Ok(v2::ResumeSessionResponse::new().config_options(options.clone()));
         }
@@ -309,46 +305,15 @@ impl Agent {
             })
             .collect();
         let message_id = format!("msg_{}", uuid::Uuid::new_v4().simple());
-        let titling = self.titling(&session);
+        for part in &session.parts {
+            part.prompted(&text);
+        }
         let work = Work::Input {
             message_id: message_id.clone(),
             text: text.clone(),
         };
         self.start(&id, &session, work);
-        if let Some(model) = titling {
-            let (agent, record) = (self.clone(), session.store.record.clone());
-            tokio::spawn(async move {
-                let Some(title) = titles::title(&model, &text).await else {
-                    return;
-                };
-                let given = titles::Given {
-                    title: title.clone(),
-                    by: titles::By::Model,
-                };
-                if record.keep(given.state()).is_ok() {
-                    agent.update(&id, updates::titled(&title));
-                }
-            });
-        }
         Ok(v2::PromptResponse::new(v2::MessageId::new(message_id)))
-    }
-
-    /// What a title is made with for `session`, when what it is about to be
-    /// asked is the first thing a person asks it and it has no title yet.
-    fn titling(&self, session: &Session) -> Option<crate::provider::Model> {
-        let models = self.models.as_ref().ok()?;
-        let loaded = session.store.load().ok()?;
-        let asked = (loaded.folded.conversation.iter()).any(|message| {
-            message.role == Role::User && message.is_user_visible() && !message.is_tool_response()
-        });
-        if asked || titles::of(&loaded.folded).is_some() || session.store.task.is_some() {
-            return None;
-        }
-        if std::mem::replace(&mut session.turns().titling, true) {
-            return None;
-        }
-        let selection = options::selection(models, &loaded.folded, self.decisions.is_some());
-        models.titling(&selection.choice).ok()
     }
 
     fn close(&self, request: v2::CloseSessionRequest) -> v2::CloseSessionResponse {
@@ -356,16 +321,13 @@ impl Agent {
             .remove(request.session_id.0.as_ref());
         if let Some(session) = removed {
             session.cancel();
-            session.store.jobs().close();
             let (servers, id) = (self.servers.clone(), request.session_id.0.to_string());
-            tokio::spawn(async move { servers.release(&id).await });
-            // The worktree the session entered goes with it, unless it holds
-            // work; then it stays, and the client is told where.
-            if let Ok(Some(entered)) = session.store.entered()
-                && let Err(why) = worktree::remove_if_unused(&entered)
-            {
-                self.update(&request.session_id.0, updates::worktree_kept(&why));
+            for part in &session.parts {
+                for shown in part.closed() {
+                    self.update_json(&id, updates::shown(&shown));
+                }
             }
+            tokio::spawn(async move { servers.release(&id).await });
         }
         v2::CloseSessionResponse::new()
     }
@@ -472,18 +434,23 @@ impl Agent {
                 }
             });
         }
-        let store = Store::new(id, record, self.places.clone(), cwd, client_tools);
+        let store = Store::new(id, record.clone(), self.places.clone(), cwd, client_tools);
         if let Ok(loaded) = store.load() {
             restore_versions(&store.place(), &loaded.folded.conversation);
         }
+        let parts = self.parts(&store, record);
         let (agent, session_id) = (Arc::downgrade(self), id.to_string());
-        store.jobs().watch(Arc::new(move |event| {
+        let show: Show = Arc::new(move |shown| {
             if let Some(agent) = agent.upgrade() {
-                agent.job_event(&session_id, event);
+                agent.show(&session_id, shown);
             }
-        }));
+        });
+        for part in &parts {
+            part.show_to(show.clone());
+        }
         let session = Arc::new(Session {
             store: Arc::new(store),
+            parts,
             turns: Mutex::default(),
             state: Mutex::default(),
         });
@@ -504,12 +471,29 @@ impl Agent {
         let store = Store::new(id, record, self.places.clone(), cwd, handed);
         let session = Arc::new(Session {
             store: Arc::new(store),
+            parts: Vec::new(),
             turns: Mutex::default(),
             state: Mutex::default(),
         });
         (self.sessions.lock().unwrap_or_else(PoisonError::into_inner))
             .insert(id.to_string(), session.clone());
         session
+    }
+
+    /// The parts of a session a person started, of `store` and its
+    /// `record`: its jobs and children, its title and its worktree.
+    fn parts(&self, store: &Store, record: Record) -> Vec<Arc<dyn Part>> {
+        let (models, judging) = (self.models.clone(), self.decisions.is_some());
+        let maker: titles::Maker = Box::new(move |folded| {
+            let models = models.as_ref().ok()?;
+            let selection = options::selection(models, folded, judging);
+            models.titling(&selection.choice).ok()
+        });
+        vec![
+            Arc::new(JobsPart(store.jobs().clone())),
+            Arc::new(Titling::new(record.clone(), maker)),
+            Arc::new(WorktreePart::new(record)),
+        ]
     }
 
     /// Lets session `id` go.
@@ -563,33 +547,24 @@ impl Agent {
         self.update_json(id, with_background(state, &session));
     }
 
-    /// What session `id`'s client is told of a job that started or ended;
-    /// a job that ended on its own starts a turn that tells the model.
-    fn job_event(self: &Arc<Self>, id: &str, event: jobs::Event) {
-        match &event {
-            jobs::Event::Started(listing) => {
-                self.update_json(id, updates::terminal_started(listing));
-            }
-            jobs::Event::Ended { .. } | jobs::Event::TaskEnded => {
-                if let jobs::Event::Ended { id: job, ending } = &event {
-                    self.update_json(id, updates::terminal_ended(job, ending));
-                }
-                // The list without it, before a turn the report starts
-                // says it runs.
-                self.repeat_state(id);
-                if let Some(session) = self.held(id)
-                    && session.store.jobs().wakes()
-                    && !self.ending.load(Ordering::SeqCst)
-                {
-                    self.start(id, &session, Work::Reports);
-                }
-                return;
-            }
+    /// Shows session `id`'s client what one of its parts shows; when what
+    /// runs in its background changed, the list again, and a turn when
+    /// what a part has for the model starts one.
+    fn show(self: &Arc<Self>, id: &str, shown: Shown) {
+        if shown != Shown::Background {
+            self.update_json(id, updates::shown(&shown));
+            return;
         }
         self.repeat_state(id);
+        if let Some(session) = self.held(id)
+            && session.wakes()
+            && !self.ending.load(Ordering::SeqCst)
+        {
+            self.start(id, &session, Work::Reports);
+        }
     }
 
-    /// Stops the background job a `terminal/cancel` request names.
+    /// Stops the background terminal a `terminal/cancel` request names.
     fn cancel_terminal(&self, params: &Value) -> Result<Value, RpcError> {
         let (Some(session_id), Some(terminal)) =
             (params["sessionId"].as_str(), params["terminalId"].as_str())
@@ -600,14 +575,12 @@ impl Agent {
         };
         let session = (self.held(session_id))
             .ok_or_else(|| RpcError::invalid_params(format!("no session {session_id} here")))?;
-        let jobs = session.store.jobs().clone();
-        if !(jobs.running().iter()).any(|listing| listing.id == terminal) {
+        let item = Item::Terminal(terminal.to_string());
+        if !(session.parts.iter()).any(|part| part.cancel(&item)) {
             return Err(RpcError::invalid_params(format!(
                 "no running terminal {terminal}"
             )));
         }
-        let terminal = terminal.to_string();
-        tokio::spawn(async move { jobs.stop(&terminal).await });
         Ok(serde_json::json!({}))
     }
 
@@ -616,7 +589,9 @@ impl Agent {
         self.ending.store(true, Ordering::SeqCst);
         for session in (self.sessions.lock().unwrap_or_else(PoisonError::into_inner)).values() {
             session.cancel();
-            session.store.jobs().end_all_now();
+            for part in &session.parts {
+                part.ended();
+            }
         }
     }
 }
@@ -628,6 +603,11 @@ impl Session {
 
     fn busy(&self) -> bool {
         self.turns().running
+    }
+
+    /// Whether what one of its parts has for the model starts a turn.
+    fn wakes(&self) -> bool {
+        self.parts.iter().any(|part| part.wakes())
     }
 
     /// Stops the turn that runs, and drops the inputs that wait.
@@ -670,15 +650,11 @@ fn restore_versions(
 /// terminals"), which the runtime's ACP types do not have.
 const TERMINAL_CANCEL: &str = "terminal/cancel";
 
-/// `state`, a state update, with `session`'s running jobs as its background
-/// list.
+/// `state`, a state update, with what `session`'s parts run as its
+/// background list.
 fn with_background(mut state: Value, session: &Session) -> Value {
-    let jobs = session.store.jobs();
-    let terminals = (jobs.running().into_iter())
-        .map(|listing| serde_json::json!({ "type": "terminal", "terminalId": listing.id }));
-    let children = (jobs.tasks_running().into_iter())
-        .map(|(child, _)| serde_json::json!({ "type": "subagent", "sessionId": child }));
-    state["background"] = Value::Array(terminals.chain(children).collect());
+    let items = (session.parts.iter()).flat_map(|part| part.background());
+    state["background"] = Value::Array(items.map(|item| updates::item(&item)).collect());
     state
 }
 

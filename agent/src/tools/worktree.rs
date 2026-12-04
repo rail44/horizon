@@ -17,6 +17,8 @@ use oi_kit_provider_types::conversation::message::MessageContent;
 use serde::{Deserialize, Serialize};
 
 use super::bash::GIT_ROUTING;
+use crate::parts::{Part, Severity, Shown};
+use crate::record::{Record, fold};
 
 /// The name of the tool.
 pub(crate) const TOOL: &str = "worktree_enter";
@@ -309,6 +311,43 @@ fn git_status(dir: &Path, args: &[&str]) -> Result<bool, String> {
     (command(dir, args).output())
         .map(|output| output.status.success())
         .map_err(|error| format!("git {}: {error}", args.join(" ")))
+}
+
+/// The worktree a session entered, as a part of it: the client reads where
+/// the session works when it resumes there, and the worktree goes with the
+/// session unless it holds work.
+pub(crate) struct WorktreePart {
+    record: Record,
+}
+
+impl WorktreePart {
+    pub(crate) fn new(record: Record) -> Self {
+        Self { record }
+    }
+
+    fn entered(&self) -> Option<Entered> {
+        entered(&fold(&self.record.lines().ok()?).conversation)
+    }
+}
+
+impl Part for WorktreePart {
+    fn resumed(&self) -> Vec<Shown> {
+        (self.entered().map(|_| Shown::Moved).into_iter()).collect()
+    }
+
+    fn closed(&self) -> Vec<Shown> {
+        let Some(entered) = self.entered() else {
+            return Vec::new();
+        };
+        match remove_if_unused(&entered) {
+            Ok(()) => Vec::new(),
+            Err(why) => vec![Shown::Notice {
+                severity: Severity::Info,
+                title: "The session's worktree is kept".to_string(),
+                description: why,
+            }],
+        }
+    }
 }
 
 #[cfg(test)]

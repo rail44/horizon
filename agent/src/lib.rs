@@ -10,6 +10,7 @@ mod continuation;
 mod decision;
 mod instructions;
 mod judge;
+mod parts;
 mod places;
 mod prompting;
 mod provider;

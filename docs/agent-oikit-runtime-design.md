@@ -39,6 +39,16 @@ Status: 「最初の形」と、移植の「ファイルのツール・bash・�
 
 goose 本体(`goose` crate)にある hooks(Open Plugins の形式のコマンド)・plugin の読み込み・承認のモード(Approve・SmartApprove)・LLM による権限の判定・検査器(`security/`)は oi-kit の外にあり、oi-kit を使っても付いてこない。
 
+## 部品とクライアント
+
+部品がクライアントに見せるものは、ACP 自身の単位で出す(`agent/src/parts.rs` の `Shown`): バックグラウンドの terminal(始まりと終わり)、子のセッション(始まり、動いているか)、セッションのタイトル、作業場所が変わったこと、人への通知、バックグラウンドの一覧が変わったこと。ACP の側(`agent/src/acp/updates.rs` の `shown`)は、それぞれを ACP v2 の更新に写すだけで、どの部品のものかは知らない。一覧が変わったときは、状態を一覧つきで送り直し、モデルに渡すものを持つ部品があればターンを始める。goose と Codex も、部品は決まった型の出来事を出し、サーバーが写す形をとる。ACP v2 はバックグラウンドの作業と子を、この既存の単位で表す。
+
+ACP の側は、セッションの時機ごとに部品を呼ぶ(`Part`): 見せ先を渡す、再開のときに今の姿を見せ直す(`resumed`)、バックグラウンドで動いているものを並べる(`background`)、止める(`cancel`。`terminal/cancel` と、子のセッションへの `session/cancel` を、その terminal や子を持つ部品に回す)、人の依頼が届く(`prompted`)、モデルに渡すものがあるか(`wakes`)、閉じる(`closed`)、エージェントが終わる(`ended`)。oi-kit の operation にはこの時機がないので、ランタイムが持つ。形は Codex の `ThreadLifecycleContributor`(`on_thread_start`・`resume`・`stop`)、pi の `session_start`・`session_shutdown` と同じ。
+
+人が始めたセッションの部品は、ジョブと子(`tools::jobs::JobsPart`)、タイトル(`titles::Titling`)、worktree(`tools::worktree::WorktreePart`)で、組むのは `agent/src/acp/mod.rs` の `parts` の一か所。`task` の子のセッションは部品を持たない。skill のファイルが読めなかったことは、ターンの組み立てが同じ見せ先に通知として出す。
+
+子を動かす `task` の実装(`agent/src/acp/tasks.rs`)は、ターンを回す ACP の側の仕組みで子を動かすので、ACP の側にある。`session/list` のタイトルと子の除外、セッションを持つときのファイルの版の復元も、ACP の側にある。
+
 ## 記録
 
 セッションの記録は、セッションごとの JSONL のファイル一つで、追記だけで書き換えない。形は pi のセッションのファイル(`github.com/earendil-works/pi` の `packages/coding-agent/docs/session-format.md`、v3)にそろえる。
