@@ -20,7 +20,7 @@ use rmcp::model::Role;
 
 use crate::judge::{self, Judge};
 use crate::record::{Record, State};
-use crate::tools::{BuiltIn, HasPlace, Reach};
+use crate::tools::{Group, HasPlace, Reach};
 
 /// The mode that changes nothing beyond the session's temporary directory.
 pub(crate) const READ_ONLY: &str = "read-only";
@@ -55,19 +55,23 @@ impl Mode {
 
 /// The tiers as oi-kit's tool approval, with the judge when the session
 /// runs in the `auto` mode, its verdicts kept in `record`; what a built-in
-/// call reaches is what `built_in` says.
+/// call reaches is what the group of its tool, of `groups`, says.
 pub(crate) struct Tiers {
     judge: Option<Arc<Judge>>,
     record: Record,
-    built_in: Arc<BuiltIn>,
+    groups: Vec<Arc<dyn Group>>,
 }
 
 impl Tiers {
-    pub(crate) fn new(judge: Option<Arc<Judge>>, record: Record, built_in: Arc<BuiltIn>) -> Self {
+    pub(crate) fn new(
+        judge: Option<Arc<Judge>>,
+        record: Record,
+        groups: Vec<Arc<dyn Group>>,
+    ) -> Self {
         Self {
             judge,
             record,
-            built_in,
+            groups,
         }
     }
 
@@ -86,7 +90,7 @@ impl Tiers {
         };
         let description = match &reach.handed {
             Some(handed) => handed.description.clone(),
-            None => crate::tools::description(&call.name),
+            None => (self.groups.iter()).find_map(|group| group.description(&call.name)),
         };
         let call = judge::Call {
             user_messages: user_messages(conversation),
@@ -175,7 +179,7 @@ impl<S: HasPlace + Send + Sync + 'static> ToolApproval<S> for Tiers {
             return Ok(());
         };
         let working = session.working();
-        if call.name == "web_fetch" || call.name == "web_search" {
+        if reach.keeps_hosts {
             for host in &reach.hosts {
                 working.allowed().allow_host(host);
             }
@@ -199,8 +203,11 @@ impl Tiers {
         arguments: &Option<serde_json::Map<String, Value>>,
     ) -> Option<Reach> {
         let arguments = Value::Object(arguments.clone().unwrap_or_default());
-        if let Some(reach) = self.built_in.reach(&session.working(), tool, arguments) {
-            return Some(reach);
+        let working = session.working();
+        let built_in =
+            (self.groups.iter()).find_map(|group| group.reach(&working, tool, &arguments));
+        if built_in.is_some() {
+            return built_in;
         }
         let handed = session.client_tools()?.handed(tool).await?;
         Some(Reach {
@@ -255,11 +262,10 @@ impl Allowed {
 /// mode; `None` for one that changes nothing beyond the session's temporary
 /// directory. A tool the client handed it is left to the tiers.
 pub(crate) fn refused_read_only(tool: &str, reach: &Reach) -> Option<String> {
-    let what = match tool {
-        "fs_write" | "fs_edit" => "changes files",
-        "worktree_enter" => "changes the repository",
-        "bash" if reach.runs_on_host => "runs outside the sandbox",
-        _ => return None,
+    let what = match reach.changes {
+        Some(changes) => changes,
+        None if reach.runs_on_host => "runs outside the sandbox",
+        None => return None,
     };
     Some(format!(
         "The session is in the read-only mode, and `{tool}` {what}: it was not run. A person \
@@ -301,33 +307,26 @@ pub(crate) fn verdict(tool: &str, reach: &Reach) -> ApprovalDecision {
         ));
     }
     if reach.runs_on_host {
-        return ask(
-            "`bash` requested to run this call once outside the sandbox, with the host \
+        return ask(format!(
+            "`{tool}` requested to run this call once outside the sandbox, with the host \
              process's ordinary authority. Later calls run sandboxed again."
-                .to_string(),
-        );
+        ));
     }
     if !reach.hosts.is_empty() {
         let hosts: Vec<String> = reach.hosts.iter().map(|host| format!("`{host}`")).collect();
-        if tool == "web_search" {
-            return ask(format!(
-                "`web_search` asks to send its query to {}, Exa's public search, used when no \
-                 EXA_API_KEY is set. Allowing opens it for the rest of the session (for bash in \
-                 the sandbox too).",
+        let note = (reach.hosts_note.as_ref()).map_or_else(String::new, |note| format!(": {note}"));
+        return ask(match reach.keeps_hosts {
+            true => format!(
+                "`{tool}` asks to reach {}{note}. Allowing opens it for the rest of the \
+                 session (for bash in the sandbox too).",
                 hosts.join(", ")
-            ));
-        }
-        if tool == "web_fetch" {
-            return ask(format!(
-                "`web_fetch` asks to reach {}. Allowing opens it for the rest of the session \
-                 (for bash in the sandbox too).",
+            ),
+            false => format!(
+                "`{tool}` asks to reach {}{note} for this one call, from inside the sandbox. \
+                 Allow it?",
                 hosts.join(", ")
-            ));
-        }
-        return ask(format!(
-            "`bash` asks to reach {} for this one call, from inside the sandbox. Allow it?",
-            hosts.join(", ")
-        ));
+            ),
+        });
     }
     ApprovalDecision::Allow
 }
@@ -350,10 +349,13 @@ mod tests {
             runs_on_host: true,
             ..Reach::default()
         };
+        let changes = |what| Reach {
+            changes: Some(what),
+            ..Reach::default()
+        };
         for (tool, reach) in [
-            ("fs_write", Reach::default()),
-            ("fs_edit", Reach::default()),
-            ("worktree_enter", Reach::default()),
+            ("fs_write", changes("changes files")),
+            ("worktree_enter", changes("changes the repository")),
             ("bash", outside),
         ] {
             let why = refused_read_only(tool, &reach).unwrap_or_else(|| panic!("{tool}"));
@@ -420,11 +422,14 @@ mod tests {
         );
         let public = Reach {
             hosts: vec!["mcp.exa.ai".into()],
+            keeps_hosts: true,
+            hosts_note: Some("the query goes to Exa's public search".into()),
             ..Reach::default()
         };
         let asked = asks(verdict("web_search", &public)).unwrap();
         assert!(
-            asked.contains("`mcp.exa.ai`") && asked.contains("EXA_API_KEY"),
+            asked.contains("`mcp.exa.ai`: the query goes to Exa's public search")
+                && asked.contains("rest of the session"),
             "{asked}"
         );
     }

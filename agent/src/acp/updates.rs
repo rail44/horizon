@@ -7,7 +7,7 @@ use oi_kit_provider_types::conversation::message::{Message, MessageContent};
 use oi_kit_provider_types::conversation::{Conversation, EffectiveRole, effective_role};
 use serde_json::{Value, json};
 
-use crate::parts::{Item, Severity, Shown, Terminal};
+use crate::parts::{Calls, Item, Severity, Shown, Terminal};
 
 /// How a turn ended.
 #[derive(Clone, Debug, PartialEq)]
@@ -20,9 +20,11 @@ pub(crate) enum Stop {
 
 /// What a streamed piece of `message` adds: its text and its reasoning,
 /// the calls it asks for, and the answers to calls it carries.
-pub(crate) fn pieces(message: &Message, root: &Path) -> Vec<v2::SessionUpdate> {
+pub(crate) fn pieces(message: &Message, root: &Path, shown: &Calls) -> Vec<v2::SessionUpdate> {
     let calls = (message.content.iter()).filter_map(|content| match content {
-        MessageContent::ToolRequest(request) => Some(super::tool_calls::requested(request, root)),
+        MessageContent::ToolRequest(request) => {
+            Some(super::tool_calls::requested(request, root, shown))
+        }
         MessageContent::ToolResponse(response) => Some(super::tool_calls::answered(response)),
         _ => None,
     });
@@ -72,7 +74,11 @@ pub(crate) fn whole(message: &Message) -> Option<v2::SessionUpdate> {
 /// message whole, the calls it asked for and answered, and where it was
 /// compacted. A message only the model is sent (a cleared result's
 /// placeholder) says nothing of its calls.
-pub(crate) fn replay(conversation: &Conversation, root: &Path) -> Vec<v2::SessionUpdate> {
+pub(crate) fn replay(
+    conversation: &Conversation,
+    root: &Path,
+    calls: &Calls,
+) -> Vec<v2::SessionUpdate> {
     (conversation.iter())
         .flat_map(|message| {
             if message.is_compaction_summary() {
@@ -83,7 +89,7 @@ pub(crate) fn replay(conversation: &Conversation, root: &Path) -> Vec<v2::Sessio
                 .filter(|_| shown)
                 .filter_map(|content| match content {
                     MessageContent::ToolRequest(request) => {
-                        Some(super::tool_calls::requested(request, root))
+                        Some(super::tool_calls::requested(request, root, calls))
                     }
                     MessageContent::ToolResponse(response) => {
                         Some(super::tool_calls::answered(response))

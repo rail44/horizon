@@ -12,8 +12,16 @@ mod write;
 
 use std::path::Path;
 
+use async_trait::async_trait;
+use rmcp::model::Tool;
+use serde_json::Value;
+use tokio_util::sync::CancellationToken;
+
+use super::input::{EditFilesArgs, Glob, Grep, Input, ReadFile, WriteFile};
 use super::output::{Response, error};
 use super::place::Place;
+use super::{Group, Reach, Working, parsed, schema};
+use crate::parts::{Call, Kind, ShowsCalls};
 
 pub(super) use edit::execute as edit;
 pub(super) use glob::execute as glob;
@@ -90,4 +98,183 @@ pub(crate) fn restore_versions<'a>(
             }
         }
     }
+}
+
+/// The file tools as a group: reading, finding and searching files, and
+/// writing and editing them.
+pub(crate) struct Files;
+
+/// What a call that writes or edits files changes, as a person is told it.
+const CHANGES: &str = "changes files";
+
+/// The file tools a session that writes nowhere is offered.
+const READING: &[&str] = &["fs_read", "fs_glob", "fs_grep"];
+
+#[async_trait]
+impl Group for Files {
+    fn definitions(&self) -> Vec<Tool> {
+        let tool =
+            |name: &'static str, description: String, schema| Tool::new(name, description, schema);
+        vec![
+        tool(
+            "fs_read",
+            format!(
+                "Read a known text file or a relevant line window, with line numbers; use it \
+                 rather than cat or sed in bash. The path is absolute or relative to the \
+                 workspace root. Use fs_grep to locate specific content before reading a large \
+                 file, and fs_glob when the file path is unknown. Pass offset/limit to continue \
+                 through a file; the result stops at {} content characters and returns \
+                 next_offset. Each line is truncated at {} characters.",
+                read::MAX_CONTENT_CHARS,
+                read::MAX_LINE_LEN
+            ),
+            schema::<ReadFile>(),
+        ),
+        tool(
+            "fs_glob",
+            "Find files under a directory matching a glob pattern (e.g. `**/*.rs`).".to_string(),
+            schema::<Glob>(),
+        ),
+        tool(
+            "fs_grep",
+            format!(
+                "Find where text occurs. Search one file or all files under a directory with \
+                 a regular expression, optionally restricted by glob. Each match comes with \
+                 its line (cut at {} characters); read around it with fs_read, passing offset \
+                 and limit near the reported line.",
+                grep::MAX_LINE_CHARS
+            ),
+            schema::<Grep>(),
+        ),
+        tool(
+            "fs_write",
+            "Create or overwrite a file with the given content, creating parent directories as \
+             needed. Overwriting an existing file requires it to have been read in this \
+             session with no changes on disk since."
+                .to_string(),
+            schema::<WriteFile>(),
+        ),
+        tool(
+            "fs_edit",
+            "Apply one or more string replacements in a single call. Batch related edits -- \
+             several files, or several hunks of one file -- into one list instead of one call \
+             each. Every edit is matched against the file as it was before the call, so no \
+             edit sees another's result, and two edits of one file must not overlap. Each \
+             `old_string` must match exactly once unless `replace_all: true` is set for that \
+             edit, and every file must have been read in this session with no changes on \
+             disk since. Text that differs only in trailing whitespace, typographic quotes or \
+             dashes is still found. If any edit fails, no file is written and every failing \
+             edit is named, so fix them and resend the whole list."
+                .to_string(),
+            schema::<EditFilesArgs>(),
+        ),
+        ]
+    }
+
+    fn offered_writing_nowhere(&self, name: &str) -> bool {
+        READING.contains(&name)
+    }
+
+    async fn run(
+        &self,
+        working: &Working,
+        name: &str,
+        arguments: Value,
+        _cancel: &CancellationToken,
+    ) -> Response {
+        let input = match parsed(name, arguments) {
+            Ok(input) => input,
+            Err(response) => return response,
+        };
+        let working = working.clone();
+        let run = move || match input {
+            Input::ReadFile(input) => read(&working, &input, true),
+            Input::Glob(input) => glob(&working, &input, true),
+            Input::Grep(input) => grep(&working, &input, true),
+            Input::WriteFile(input) => write(&working, &input),
+            Input::EditFiles(input) => edit(&working, &input),
+            _ => error("not a file tool"),
+        };
+        tokio::task::spawn_blocking(run)
+            .await
+            .unwrap_or_else(|cause| error(format!("the tool failed: {cause}")))
+    }
+
+    fn reach(&self, working: &Working, name: &str, arguments: &Value) -> Option<Reach> {
+        let mut reach = Reach::default();
+        match parsed(name, arguments.clone()).ok()? {
+            Input::ReadFile(ReadFile { path, .. })
+            | Input::Glob(Glob {
+                base_path: path, ..
+            })
+            | Input::Grep(Grep {
+                base_path: path, ..
+            }) => {
+                reach.reads_outside = safety::escapes_root(working, &path).then_some(path);
+            }
+            Input::WriteFile(WriteFile { path, .. }) => {
+                reach.changes = Some(CHANGES);
+                reach.writes_git_metadata =
+                    safety::is_in_git_metadata(working, &path).then(|| path.clone());
+                reach.writes_primary_checkout = working.primary_read_only().then_some(path);
+            }
+            Input::EditFiles(edits) => {
+                reach.changes = Some(CHANGES);
+                reach.writes_git_metadata = (edits.edits.iter())
+                    .find(|edit| safety::is_in_git_metadata(working, &edit.path))
+                    .map(|edit| edit.path.clone());
+                reach.writes_primary_checkout = (working.primary_read_only())
+                    .then(|| edits.edits.first().map(|edit| edit.path.clone()))
+                    .flatten();
+            }
+            _ => return None,
+        }
+        Some(reach)
+    }
+}
+
+impl ShowsCalls for Files {
+    fn call(&self, name: &str, input: &Value) -> Option<Call> {
+        let field = |key: &str| input.get(key).and_then(Value::as_str).unwrap_or_default();
+        let path = field("path").to_string();
+        Some(match name {
+            "fs_read" => Call {
+                title: format!("Read {path}"),
+                kind: Kind::Read,
+                paths: vec![path],
+            },
+            "fs_write" => Call {
+                title: format!("Write {path}"),
+                kind: Kind::Edit,
+                paths: vec![path],
+            },
+            "fs_edit" => {
+                let paths = edit_paths(input);
+                Call {
+                    title: format!("Edit {}", paths.join(", ")),
+                    kind: Kind::Edit,
+                    paths,
+                }
+            }
+            "fs_grep" | "fs_glob" => Call::of(format!("Search {}", field("pattern")), Kind::Search),
+            _ => return None,
+        })
+    }
+}
+
+/// The files an `fs_edit` call names, each once, in order.
+fn edit_paths(input: &Value) -> Vec<String> {
+    let fallback = input.get("path").and_then(Value::as_str);
+    let mut paths: Vec<String> = Vec::new();
+    for edit in (input.get("edits").and_then(Value::as_array))
+        .into_iter()
+        .flatten()
+    {
+        if let Some(path) = edit.get("path").and_then(Value::as_str).or(fallback)
+            && !paths.iter().any(|known| known == path)
+        {
+            paths.push(path.to_string());
+        }
+    }
+    paths
 }

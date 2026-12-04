@@ -12,8 +12,7 @@ fn place() -> (tempfile::TempDir, Working) {
 }
 
 async fn call(place: &Working, name: &str, arguments: Value) -> output::Response {
-    let input = Input::parse(name, arguments).unwrap();
-    run(place, None, &input, &CancellationToken::new()).await
+    run(place, None, name, arguments, &CancellationToken::new()).await
 }
 
 #[tokio::test]
@@ -227,18 +226,16 @@ async fn bash_runs_in_the_workspace_and_tells_how_it_ended() {
 async fn a_cancelled_bash_call_ends_its_process_group() {
     let (dir, place) = place();
     let marker = dir.path().join("still-running");
-    let input = Input::parse(
-        "bash",
-        json!({"command": format!("(sleep 2; touch {}) & wait", marker.display())}),
-    )
-    .unwrap();
+    let arguments = json!({"command": format!("(sleep 2; touch {}) & wait", marker.display())});
     let cancel = CancellationToken::new();
     let stop = cancel.clone();
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(200)).await;
         stop.cancel();
     });
-    let ended = run(&place, None, &input, &cancel).await.to_json();
+    let ended = run(&place, None, "bash", arguments, &cancel)
+        .await
+        .to_json();
     assert_eq!(ended["termination"], json!("terminated"), "{ended}");
     tokio::time::sleep(Duration::from_millis(2500)).await;
     assert!(!marker.exists(), "a child of the cancelled command went on");
@@ -515,4 +512,40 @@ fn a_search_without_a_key_reaches_exas_public_server_once_a_person_lets_it() {
             .hosts
             .is_empty()
     );
+}
+
+#[test]
+fn a_call_is_shown_by_its_group_as_what_it_does_and_to_what() {
+    use crate::parts::{Calls, Kind, ShowsCalls};
+    let groups: Vec<Arc<dyn ShowsCalls>> = (groups(None).into_iter())
+        .map(|group| -> Arc<dyn ShowsCalls> { group })
+        .collect();
+    let calls = Calls::new(groups);
+    let read = calls.shown("fs_read", &json!({"path": "src/a.rs"}));
+    assert_eq!(read.title, "Read src/a.rs");
+    assert_eq!(read.kind, Kind::Read);
+    assert_eq!(read.paths, ["src/a.rs"]);
+    let run = calls.shown("bash", &json!({"command": "cargo test\necho done"}));
+    assert_eq!(
+        (run.title.as_str(), run.kind),
+        ("Run cargo test", Kind::Execute)
+    );
+    assert_eq!(
+        calls.shown("fs_grep", &json!({"pattern": "todo"})).title,
+        "Search todo"
+    );
+    // An edit names each file once, in order.
+    let edit = calls.shown(
+        "fs_edit",
+        &json!({"edits": [
+            {"path": "a.rs", "old_string": "x", "new_string": "y"},
+            {"path": "/abs/b.rs", "old_string": "x", "new_string": "y"},
+            {"path": "a.rs", "old_string": "z", "new_string": "w"},
+        ]}),
+    );
+    assert_eq!(edit.title, "Edit a.rs, /abs/b.rs");
+    assert_eq!(edit.paths, ["a.rs", "/abs/b.rs"]);
+    // A tool no group has is shown by its name.
+    let other = calls.shown("task", &json!({}));
+    assert_eq!((other.title.as_str(), other.kind), ("task", Kind::Other));
 }

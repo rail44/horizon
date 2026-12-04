@@ -176,11 +176,12 @@ impl Agent {
             let (events, mut heard) = mpsc::unbounded_channel();
             let (out, session_id) = (self.out.clone(), id.to_string());
             let root = session.store.place().root().to_path_buf();
+            let calls = self.calls.clone();
             let forward = tokio::spawn(async move {
                 while let Some(event) = heard.recv().await {
                     match event {
                         AgentEvent::Message(message) => {
-                            for update in updates::pieces(&message, &root) {
+                            for update in updates::pieces(&message, &root, &calls) {
                                 send_update(&out, &session_id, update);
                             }
                         }
@@ -227,7 +228,7 @@ impl Agent {
         let input = Value::Object(confirmation.arguments.clone());
         let call = v2::ToolCallUpdate::new(confirmation.id.clone())
             .name(confirmation.tool.clone())
-            .title(tool_calls::title(&confirmation.tool, &input))
+            .title(self.calls.shown(&confirmation.tool, &input).title)
             .raw_input(input);
         let mut request = v2::RequestPermissionRequest::new(
             v2::SessionId::new(id),

@@ -67,6 +67,63 @@ pub(crate) enum Item {
     Subagent(String),
 }
 
+/// How the client is shown a tool call: its title, its kind and the files
+/// it touches, as ACP has them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Call {
+    pub(crate) title: String,
+    pub(crate) kind: Kind,
+    /// The files it reads or writes, as the call names them.
+    pub(crate) paths: Vec<String>,
+}
+
+impl Call {
+    /// A call of `title` and `kind` that touches no file.
+    pub(crate) fn of(title: String, kind: Kind) -> Self {
+        Self {
+            title,
+            kind,
+            paths: Vec::new(),
+        }
+    }
+}
+
+/// What a tool call does, as ACP's tool kinds have it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Read,
+    Edit,
+    Execute,
+    Search,
+    Fetch,
+    Other,
+}
+
+/// What says how a call of its tools is shown.
+pub(crate) trait ShowsCalls: Send + Sync {
+    /// How a call of tool `name` with `input` is shown; `None` when the
+    /// tool is not one of its own.
+    fn call(&self, name: &str, input: &serde_json::Value) -> Option<Call>;
+}
+
+/// The parts that show a session's tool calls, each asked in turn.
+#[derive(Clone, Default)]
+pub(crate) struct Calls(Vec<Arc<dyn ShowsCalls>>);
+
+impl Calls {
+    pub(crate) fn new(parts: Vec<Arc<dyn ShowsCalls>>) -> Self {
+        Self(parts)
+    }
+
+    /// How a call of tool `name` with `input` is shown: as the part whose
+    /// tool it is says, or by its name.
+    pub(crate) fn shown(&self, name: &str, input: &serde_json::Value) -> Call {
+        (self.0.iter())
+            .find_map(|part| part.call(name, input))
+            .unwrap_or_else(|| Call::of(name.to_string(), Kind::Other))
+    }
+}
+
 /// What shows the client what a part shows.
 pub(crate) type Show = Arc<dyn Fn(Shown) + Send + Sync>;
 
