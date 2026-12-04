@@ -199,3 +199,12 @@ impl<S: Send + Sync> ExtensionSource<S, ExtensionConfig> for ClientTools {
         Ok(Vec::new())
     }
 }
+
+/// Its step for `turn`: when the session was given MCP servers.
+pub(crate) fn step<'a>(turn: &crate::assembly::Turn<'a>) -> Option<crate::assembly::TurnStep<'a>> {
+    let source: Arc<dyn ExtensionSource<crate::turn::Loaded, ExtensionConfig>> =
+        turn.store.client_tools.clone()?;
+    Some(oi_kit_agent::machine::Step::Operation(Arc::new(
+        oi_kit_agent::mcp::ExtensionOperation::new(source),
+    )))
+}

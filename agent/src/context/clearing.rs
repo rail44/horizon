@@ -199,3 +199,15 @@ fn key_argument(arguments: &Value) -> Option<String> {
             Some(format!("{key}=\"{cut}{more}\""))
         })
 }
+
+impl Clearing {
+    /// Its step for `turn`: when the window is known and clearing is on.
+    pub(crate) fn step<'a>(
+        turn: &crate::assembly::Turn<'a>,
+    ) -> Option<crate::assembly::TurnStep<'a>> {
+        let window = turn.window.filter(|_| turn.run.context.clearing)?;
+        Some(oi_kit_agent::machine::Step::Operation(std::sync::Arc::new(
+            Self::new(window),
+        )))
+    }
+}

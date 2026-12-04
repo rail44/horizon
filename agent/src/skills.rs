@@ -349,6 +349,29 @@ impl<S: HasPlace + Send + Sync> SkillSource<S> for Found {
     }
 }
 
+/// Its step for `turn`: when skills were found where the session works.
+/// A skill file that did not read is shown to the session's client, once
+/// a session.
+pub(crate) fn step<'a>(turn: &crate::assembly::Turn<'a>) -> Option<crate::assembly::TurnStep<'a>> {
+    let prompting = &turn.run.services.prompting;
+    let scan = scan(prompting, turn.store.place().root());
+    let told = turn.store.data.get_or_default::<Told>();
+    for unread in told.first(scan.unread) {
+        eprintln!(
+            "horizon-agent: skill {} left out: {}",
+            unread.path.display(),
+            unread.why
+        );
+        (turn.run.show)(crate::parts::Shown::Notice {
+            severity: crate::parts::Severity::Warning,
+            title: "A skill is not available".to_string(),
+            description: format!("{}: {}", unread.path.display(), unread.why),
+        });
+    }
+    let skills = Skills::new(&scan.skills, prompting.clone(), turn.window)?;
+    Some(oi_kit_agent::machine::Step::Operation(Arc::new(skills)))
+}
+
 #[cfg(test)]
 mod tests;
 

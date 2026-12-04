@@ -239,3 +239,21 @@ fn waits_for_results(messages: &[Message]) -> bool {
         .filter_map(|content| content.as_tool_request())
         .any(|request| !answered.contains(&request.id.as_str()))
 }
+
+impl Compaction {
+    /// Its step for `turn`: when the window is known and compaction is on,
+    /// summarizing with the session's own model.
+    pub(crate) fn step<'a>(
+        turn: &crate::assembly::Turn<'a>,
+    ) -> Option<crate::assembly::TurnStep<'a>> {
+        let window = turn.window.filter(|_| turn.run.context.compaction)?;
+        let model = &turn.run.model;
+        let summarizer = Arc::new(oi_kit_context_management::ProviderModel::new(
+            model.provider.clone(),
+            model.config.clone(),
+        ));
+        Some(oi_kit_agent::machine::Step::Operation(Arc::new(Self::new(
+            summarizer, window,
+        ))))
+    }
+}

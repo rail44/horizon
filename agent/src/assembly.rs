@@ -1,19 +1,104 @@
-//! Where the agent's parts are put together, beside a turn's steps
-//! (`turn::steps`): the groups of built-in tools, what shows a session's
-//! tool calls, the settings the parts give a session, and the parts of a
-//! session a person started.
+//! Where the agent's parts are put together: a turn's steps, the groups of
+//! built-in tools, what shows a session's tool calls, the settings the
+//! parts give a session, and the parts of a session a person started.
 
 use std::sync::Arc;
 
+use oi_kit_agent::exit_on_error::ExitOnErrorOperation;
+use oi_kit_agent::machine::Step;
+use oi_kit_agent::tool::ToolOperation;
+use oi_kit_agent::unhandled_tool_calls::UnhandledToolCallsOperation;
+
+use crate::context::{Clearing, Compaction};
 use crate::parts::{Calls, Part, Settings, ShowsCalls};
 use crate::provider::{self, Models};
+use crate::record::Folded;
 use crate::record::Record;
+use crate::reports::JobReports;
 use crate::titles::{self, Titling};
 use crate::tools::jobs::JobsPart;
 use crate::tools::worktree::WorktreePart;
-use crate::tools::{Group, bash, fs, web, worktree};
-use crate::turn::Store;
-use crate::{Services, approval, continuation, skills};
+use crate::tools::{Group, Provider, bash, fs, web, worktree};
+use crate::turn::{self, Effect, Loaded, Run, Store};
+use crate::{Services, approval, client_tools, continuation, instructions, skills, task};
+
+/// What a turn's mechanisms read to tell whether they run on it, gathered
+/// once at its start.
+pub(crate) struct Turn<'a> {
+    pub(crate) store: &'a Store,
+    pub(crate) run: &'a Run,
+    /// The session's record as the turn starts.
+    pub(crate) folded: Folded,
+    /// The model's window in tokens, when it is known.
+    pub(crate) window: Option<usize>,
+}
+
+/// One step of a turn.
+pub(crate) type TurnStep<'a> = Step<'a, Loaded, Effect>;
+
+impl Turn<'_> {
+    /// Whether there is a decision model.
+    pub(crate) fn judging(&self) -> bool {
+        self.run.decisions.is_some()
+    }
+
+    /// Whether the session is a task's child.
+    pub(crate) fn is_child(&self) -> bool {
+        self.store.task().is_some()
+    }
+}
+
+/// The steps of `turn`, in the order they run; each mechanism that runs
+/// only on some turns gives its step or `None` from what `turn` holds.
+///
+/// Clearing before compaction, which then reads what is left. Compaction
+/// before the exit on an error, as it recovers from a request too long for
+/// the window. The approval before the tools, so no call it would ask about
+/// runs unasked; the unclaimed calls answered before the model is asked
+/// again; the instructions of the directories the calls reached, and the
+/// reports of jobs and children that ended, once the calls are answered;
+/// the continuation check before the model is asked, on a reply that
+/// ended the turn.
+pub(crate) fn steps<'a>(turn: &Turn<'a>) -> Vec<TurnStep<'a>> {
+    let run = turn.run;
+    let (prompting, root) = (
+        &run.services.prompting,
+        turn.store.place().root().to_path_buf(),
+    );
+    let groups = tool_groups(&run.services);
+    let mut tools = ToolOperation::new();
+    for group in groups.iter().cloned() {
+        tools = tools.with_provider(Arc::new(Provider(group)));
+    }
+    if let Some(tasks) = task::tools(turn) {
+        tools = tools.with_provider(tasks);
+    }
+    let steps = [
+        Clearing::step(turn),
+        Compaction::step(turn),
+        Some(Step::Operation(Arc::new(ExitOnErrorOperation))),
+        Some(approval::step(turn, groups)),
+        Some(Step::Operation(Arc::new(tools))),
+        client_tools::step(turn),
+        Some(Step::Operation(Arc::new(instructions::Repository::read(
+            prompting,
+            &root,
+            turn.window,
+        )))),
+        skills::step(turn),
+        Some(Step::Operation(
+            Arc::new(UnhandledToolCallsOperation::new()),
+        )),
+        Some(Step::Operation(Arc::new(instructions::Nested::new(
+            prompting.clone(),
+            turn.window,
+        )))),
+        Some(Step::Operation(Arc::new(JobReports))),
+        continuation::step(turn),
+        Some(turn::inference(turn)),
+    ];
+    steps.into_iter().flatten().collect()
+}
 
 /// The groups of built-in tools a session is given: the file tools, `bash`,
 /// the web tools with the agent's search service, and the worktree.

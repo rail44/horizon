@@ -404,6 +404,24 @@ pub(crate) fn verdict(tool: &str, reach: &Reach) -> ApprovalDecision {
     ApprovalDecision::Allow
 }
 
+/// Its step for `turn`, over the calls of `groups`: the session's mode
+/// read from its record and kept for its tools, the judge asked first in
+/// `auto`.
+pub(crate) fn step<'a>(
+    turn: &crate::assembly::Turn<'a>,
+    groups: Vec<Arc<dyn Group>>,
+) -> crate::assembly::TurnStep<'a> {
+    let mode = mode(&turn.folded, turn.judging());
+    turn.store.data.insert(mode);
+    let judge = (turn.run.decisions.clone())
+        .filter(|_| mode == Mode::Auto)
+        .map(|decisions| Arc::new(Judge::new(decisions)));
+    let tiers = Tiers::new(judge, turn.store.record.clone(), groups);
+    oi_kit_agent::machine::Step::Operation(Arc::new(
+        oi_kit_agent::tool_approval::ToolApprovalOperation::new(Arc::new(tiers)),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

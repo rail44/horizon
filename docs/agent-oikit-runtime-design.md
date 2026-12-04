@@ -33,7 +33,7 @@ Status: 「最初の形」と、移植の「ファイルのツール・bash・�
 
 実行時に足せるのは MCP サーバーだけで、ほかはコードで組む。
 
-ランタイムが step を並べるのは一か所(`agent/src/turn.rs` の `steps`)で、goose の `state_machine_builder.rs` と同じく、ターンの材料(モデル、判定のモデル、承認の mode、継続の判断の可否、`task` を動かすもの)を受けて、どの部品を載せるかもそこで決める。部品は operation・`ToolProvider`・`ToolApproval` として並び、system prompt の節は `prompt_parts` で、記録は効果か名前付きの状態(下の「部品の記録」)で出す。
+ランタイムが step を並べるのは一か所(`agent/src/assembly.rs` の `steps`)で、goose の `state_machine_builder.rs` と同じく、並べる順はそこに書いた一つのリストにある。ターンの始めに、材料を一つの値(`assembly::Turn`)に集める: セッションの記録を畳んだもの(承認の mode、継続の判断の on/off)、セッションの置き場(子かどうか)、エージェントの設定(clearing と compaction、判定のモデル、`task` を動かすもの)、モデルの窓、作業場所。一部のターンにだけ載る機構は、それぞれがこの値から自分の step か `None` を返し(`Clearing::step`・`Compaction::step`・`approval::step`・`task::tools`・`client_tools::step`・`skills::step`・`continuation::step`)、載せるかの判断は機構の側にある。部品は operation・`ToolProvider`・`ToolApproval` として並び、system prompt の節は `prompt_parts` で、記録は効果か名前付きの状態(下の「部品の記録」)で出す。
 
 サンドボックスは oi-kit にも goose にも無い(goose の shell は Flatpak の中からホストで動かす扱いだけ)。Fence による `bash` の封じ込め(`docs/sandbox-runtime-design.md`)は、ランタイムのツールと承認の実装として持つ。
 
@@ -45,7 +45,7 @@ goose 本体(`goose` crate)にある hooks(Open Plugins の形式のコマンド
 
 ACP の側は、セッションの時機ごとに部品を呼ぶ(`Part`): 見せ先を渡す、再開のときに今の姿を見せ直す(`resumed`)、バックグラウンドで動いているものを並べる(`background`)、止める(`cancel`。`terminal/cancel` と、子のセッションへの `session/cancel` を、その terminal や子を持つ部品に回す)、人の依頼が届く(`prompted`)、モデルに渡すものがあるか(`wakes`)、閉じる(`closed`)、エージェントが終わる(`ended`)、組み立てられてセッションを持った(`held`)。oi-kit の operation にはこの時機がないので、ランタイムが持つ。形は Codex の `ThreadLifecycleContributor`(`on_thread_start`・`resume`・`stop`)、pi の `session_start`・`session_shutdown` と同じ。
 
-人が始めたセッションの部品は、読んだファイルの版(`tools::fs::Versions`。持ったときに、記録の呼び出しの結果から作業場所に戻す)、ジョブと子(`tools::jobs::JobsPart`)、タイトル(`titles::Titling`)、worktree(`tools::worktree::WorktreePart`)。部品を組むのは `agent/src/assembly.rs` の一か所で、ここで組み込みのツールの組(`tool_groups`)、呼び出しを見せる部品(`calls`)、部品がセッションに出す設定(`settings`)も組む。ターンの step を並べる `turn.rs` の `steps` は、ここのツールの組を使う。`task` の子のセッションは部品を持たない。skill のファイルが読めなかったことは、ターンの組み立てが同じ見せ先に通知として出す。
+人が始めたセッションの部品は、読んだファイルの版(`tools::fs::Versions`。持ったときに、記録の呼び出しの結果から作業場所に戻す)、ジョブと子(`tools::jobs::JobsPart`)、タイトル(`titles::Titling`)、worktree(`tools::worktree::WorktreePart`)。部品を組むのは `agent/src/assembly.rs` の一か所で、ここで組み込みのツールの組(`tool_groups`)、呼び出しを見せる部品(`calls`)、部品がセッションに出す設定(`settings`)も組む。`task` の子のセッションは部品を持たない。skill のファイルが読めなかったことは、skill の step(`skills::step`)が同じ見せ先に通知として出す。
 
 セッションを持つ間に部品が保つものは、型ごとに一つの値を置くセッションの置き場(`parts::Data`。Codex の `ExtensionData` と同じ形)に置く: バックグラウンドのジョブと子(`Jobs`)、人が許したこと(届く host と主チェックアウトへの書き込み、`approval::Allowed`)、ターンの始めの承認の mode、子であること(`task::Task`)、ツールが触れたファイル(`tools::Reached`)、読めなかったと伝えた skill のファイル(`skills::Told`)。置き場はセッションの作業場所より長く生き、worktree に入って作業場所が変わっても残る。作業場所(`tools::place::Place`)が持つのは、作業場所そのもの、grants、sandbox、一時ディレクトリ、読んだファイルの版だけ。組み込みのツールは作業場所と置き場を合わせたもの(`tools::Working`)で動く。検索のサービスと指示文の読み方はエージェント全体のもの(`Services`)で、ターンの組み立てが使う部品に渡す。
 

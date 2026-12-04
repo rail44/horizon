@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::Result;
 use async_trait::async_trait;
-use oi_kit_agent::exit_on_error::ExitOnErrorOperation;
 use oi_kit_agent::inference::{
     InferenceEffect, InferenceRequestPreparer, InferenceRunner, PreparedInferenceRequest,
 };
@@ -18,32 +17,21 @@ use oi_kit_provider_types::conversation::message::{Message, MessageContent};
 use oi_kit_provider_types::conversation::token_usage::ProviderUsage;
 use tokio_util::sync::CancellationToken;
 
-use oi_kit_agent::tool::ToolOperation;
-use oi_kit_agent::tool_approval::ToolApprovalOperation;
-use oi_kit_agent::unhandled_tool_calls::UnhandledToolCallsOperation;
-
 use oi_kit_agent::events::AgentEvent;
-use oi_kit_context_management::ProviderModel;
 
-use oi_kit_agent::extension::ExtensionConfig;
-use oi_kit_agent::mcp::{ExtensionOperation, ExtensionSource};
-
-use crate::approval::{self, Mode, Tiers};
+use crate::Services;
+use crate::assembly::{self, Turn};
 use crate::client_tools::ClientTools;
-use crate::context::{CHARS_PER_TOKEN, Cleared, Clearing, Compaction};
-use crate::continuation::{self, Continuation};
+use crate::context::{CHARS_PER_TOKEN, Cleared};
 use crate::decision::Decisions;
-use crate::judge::Judge;
-use crate::parts::{Data, Severity, Show, Shown};
+use crate::parts::{Data, Show};
 use crate::provider::Model;
 use crate::record::{Entry, Folded, MessageEdit, Record, Section, State, apply_sections, fold};
-use crate::reports::JobReports;
 use crate::task::{self, Task};
+use crate::tools::HasPlace;
 use crate::tools::jobs::{self, Jobs};
 use crate::tools::place::{Place, Places};
 use crate::tools::worktree;
-use crate::tools::{HasPlace, Provider};
-use crate::{Services, assembly, instructions, skills};
 use oi_kit_agent::tool::ToolProvider;
 
 /// What a pass of the machine does, as the record keeps it.
@@ -384,7 +372,7 @@ pub(crate) fn first_sections(cwd: &Path) -> Vec<Section> {
 /// Sends the system prompt the record holds, after recording the sections
 /// the parts give where they are not what it holds: the sections the
 /// session started with stay, and any other no part gives now is removed.
-struct RecordedPrompt {
+pub(crate) struct RecordedPrompt {
     record: Record,
 }
 
@@ -443,7 +431,7 @@ fn changes(folded: &Folded, given: &[(String, String)]) -> Vec<Section> {
 
 /// What a turn is put together from: the model the session chose, asking
 /// for the effort it chose, and what decides which parts the turn runs
-/// with ([`steps`]).
+/// with (`assembly::steps`).
 pub(crate) struct Run {
     pub(crate) model: Model,
     /// The decision model, when there is one.
@@ -468,114 +456,26 @@ pub(crate) async fn run(
     emit: &Emitter,
 ) -> Result<Loaded> {
     let window = run.model.window.tokens().await;
-    let steps = steps(store, run, window)?;
+    let turn = assembly::Turn {
+        store,
+        run,
+        folded: fold(&store.record.lines()?),
+        window,
+    };
+    let steps = assembly::steps(&turn);
     StateMachine::new(steps, cancel)
         .run(store, &store.id, emit)
         .await
 }
 
-/// The steps a turn of `store` runs, for a window of `window` tokens: the
-/// one place that puts the session's parts together.
-///
-/// Clearing before compaction, which then reads what is left. Compaction
-/// before the exit on an error, as it recovers from a request too long for
-/// the window. The approval before the tools, so no call it would ask about
-/// runs unasked; the unclaimed calls answered before the model is asked
-/// again; the continuation check before the model is asked, on a reply that
-/// ended the turn.
-fn steps<'a>(
-    store: &'a Store,
-    run: &'a Run,
-    window: Option<usize>,
-) -> Result<Vec<Step<'a, Loaded, Effect>>> {
-    let model = &run.model;
-    let folded = fold(&store.record.lines()?);
-    let judging = run.decisions.is_some();
-    let mode = approval::mode(&folded, judging);
-    // A child does not go on past a reply of its own.
-    let continuing = continuation::on(&folded, judging) && store.task().is_none();
-    store.data.insert(mode);
-    let place = store.place();
-    let prompting = &run.services.prompting;
-    let scan = skills::scan(prompting, place.root());
-    let told = store.data.get_or_default::<skills::Told>();
-    for unread in told.first(scan.unread) {
-        eprintln!(
-            "horizon-agent: skill {} left out: {}",
-            unread.path.display(),
-            unread.why
-        );
-        (run.show)(Shown::Notice {
-            severity: Severity::Warning,
-            title: "A skill is not available".to_string(),
-            description: format!("{}: {}", unread.path.display(), unread.why),
-        });
-    }
-    let mut steps: Vec<Step<'_, Loaded, Effect>> = Vec::new();
-    if let Some(window) = window {
-        let summarizer = Arc::new(ProviderModel::new(
-            model.provider.clone(),
-            model.config.clone(),
-        ));
-        if run.context.clearing {
-            steps.push(Step::Operation(Arc::new(Clearing::new(window))));
-        }
-        if run.context.compaction {
-            steps.push(Step::Operation(Arc::new(Compaction::new(
-                summarizer, window,
-            ))));
-        }
-    }
-    let judge = (run.decisions.clone())
-        .filter(|_| mode == Mode::Auto)
-        .map(|decisions| Arc::new(Judge::new(decisions)));
-    let groups = assembly::tool_groups(&run.services);
-    let tiers = Tiers::new(judge, store.record.clone(), groups.clone());
-    steps.extend([
-        Step::Operation(Arc::new(ExitOnErrorOperation)),
-        Step::Operation(Arc::new(ToolApprovalOperation::new(Arc::new(tiers)))),
-    ]);
-    let mut tools = ToolOperation::new();
-    for group in groups {
-        tools = tools.with_provider(Arc::new(Provider(group)));
-    }
-    // A child starts no child of its own.
-    if let Some(tasks) = run.tasks.clone().filter(|_| store.task().is_none()) {
-        tools = tools.with_provider(tasks);
-    }
-    steps.push(Step::Operation(Arc::new(tools)));
-    if let Some(client_tools) = &store.client_tools {
-        let source: Arc<dyn ExtensionSource<Loaded, ExtensionConfig>> = client_tools.clone();
-        steps.push(Step::Operation(Arc::new(ExtensionOperation::new(source))));
-    }
-    steps.push(Step::Operation(Arc::new(instructions::Repository::read(
-        prompting,
-        place.root(),
-        window,
-    ))));
-    if let Some(skills) = skills::Skills::new(&scan.skills, prompting.clone(), window) {
-        steps.push(Step::Operation(Arc::new(skills)));
-    }
-    steps.push(Step::Operation(
-        Arc::new(UnhandledToolCallsOperation::new()),
-    ));
-    // The instructions of the directories the calls reached, and the
-    // reports of jobs and children that ended, once the calls are answered
-    // and before the model is asked again.
-    steps.push(Step::Operation(Arc::new(instructions::Nested::new(
-        prompting.clone(),
-        window,
-    ))));
-    steps.push(Step::Operation(Arc::new(JobReports)));
-    if let Some(decisions) = run.decisions.clone().filter(|_| continuing) {
-        steps.push(Step::Operation(Arc::new(Continuation::new(decisions))));
-    }
+/// The step that asks the model of `turn`, on the prompt its record keeps.
+pub(crate) fn inference<'a>(turn: &Turn<'a>) -> assembly::TurnStep<'a> {
+    let model = &turn.run.model;
     let inference = InferenceRunner::new(model.provider.clone(), model.config.clone())
         .with_request_preparer(Arc::new(RecordedPrompt {
-            record: store.record.clone(),
+            record: turn.store.record.clone(),
         }));
-    steps.push(Step::Inference(Arc::new(inference)));
-    Ok(steps)
+    Step::Inference(Arc::new(inference))
 }
 
 #[cfg(test)]

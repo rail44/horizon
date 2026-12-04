@@ -43,3 +43,11 @@ pub(crate) fn of(record: &Record) -> Option<Task> {
     (record.states_within(PART, REACH).into_iter())
         .find_map(|value| serde_json::from_value(value).ok())
 }
+
+/// What runs the `task` tools on `turn`, when it is given one and the
+/// session is not a child: a child starts no child of its own.
+pub(crate) fn tools(
+    turn: &crate::assembly::Turn<'_>,
+) -> Option<std::sync::Arc<dyn oi_kit_agent::tool::ToolProvider<crate::turn::Loaded>>> {
+    turn.run.tasks.clone().filter(|_| !turn.is_child())
+}

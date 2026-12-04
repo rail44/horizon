@@ -276,3 +276,16 @@ fn question(model: &str, request: &str, reply: &str, calls: usize, so_far: usize
         )]),
     }
 }
+
+/// Its step for `turn`: when there is a decision model, the check is on,
+/// and the session is not a task's child, which does not go on past a
+/// reply of its own.
+pub(crate) fn step<'a>(turn: &crate::assembly::Turn<'a>) -> Option<crate::assembly::TurnStep<'a>> {
+    let decisions = turn.run.decisions.clone()?;
+    if !on(&turn.folded, true) || turn.is_child() {
+        return None;
+    }
+    Some(oi_kit_agent::machine::Step::Operation(Arc::new(
+        Continuation::new(decisions),
+    )))
+}
