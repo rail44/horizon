@@ -103,6 +103,11 @@ fn thread() -> Vec<Item> {
 /// A shell `width` wide with the board, the one extension these use, over a project
 /// (a repository) whose board holds `items`.
 fn open(name: &str, items: Vec<Item>, width: u32) -> Opened {
+    open_in(name, items, width, horizon_config::RawConfig::default())
+}
+
+/// [`open`], the shell read from `config`.
+fn open_in(name: &str, items: Vec<Item>, width: u32, config: horizon_config::RawConfig) -> Opened {
     let scratch =
         Scratch(std::env::temp_dir().join(format!("hzb-board-{name}-{}", std::process::id())));
     let project = scratch.0.join("project");
@@ -144,6 +149,7 @@ fn open(name: &str, items: Vec<Item>, width: u32) -> Opened {
                 Path::new(env!("CARGO_MANIFEST_DIR"))
                     .join("target/wasm32-wasip2/debug/horizon_board_plugin.wasm"),
             ],
+            config,
             ..Opening::default()
         },
     );
@@ -763,4 +769,19 @@ fn a_tab_with_a_tasks_thread_open_is_left_and_come_back_to() {
     opened.named(NamedKey::Tab);
     assert_eq!(opened.model(Workspace::active_tab_index), tab);
     assert_eq!(opened.all("actions").len(), 1);
+}
+
+/// Paints a task's thread -- the owner's post, an agent's, the system's --
+/// in this machine's theme, to the file `HORIZON_BOARD_OUT` names (a PPM).
+/// A picture for a person to look at; run by hand.
+#[test]
+#[ignore = "writes a picture for a person: set HORIZON_BOARD_OUT"]
+fn paint_a_thread() {
+    let out = std::env::var("HORIZON_BOARD_OUT").expect("HORIZON_BOARD_OUT");
+    let opened = open_in("paint", thread(), 700, horizon_config::load().clone());
+    let answer = opened.new_pane(&["board.thread", "7"]);
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.until("the posts", || opened.all("post").len() == 3);
+    opened.settle();
+    horizon_ui::testing::paint(&opened.app).write_ppm(out);
 }

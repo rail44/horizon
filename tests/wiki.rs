@@ -56,6 +56,16 @@ fn open_at(name: &str, width: u32) -> Opened {
 /// `sandbox`: 900 has room for a margin beside the text, 500 has not.
 /// With `agent`, the agent extension's sessions are that program's.
 fn open_with(name: &str, width: u32, agent: Option<PathBuf>) -> Opened {
+    open_in(name, width, agent, horizon_config::RawConfig::default())
+}
+
+/// [`open_with`], the shell read from `config`.
+fn open_in(
+    name: &str,
+    width: u32,
+    agent: Option<PathBuf>,
+    config: horizon_config::RawConfig,
+) -> Opened {
     let scratch =
         Scratch(std::env::temp_dir().join(format!("hzb-wiki-{name}-{}", std::process::id())));
     let project = scratch.0.join("project");
@@ -102,6 +112,7 @@ fn open_with(name: &str, width: u32, agent: Option<PathBuf>) -> Opened {
             agent_program: agent.map(|program| {
                 std::sync::Arc::new(horizon::agent_program::AgentProgram::own(program))
             }),
+            config,
             ..Opening::default()
         },
     );
@@ -686,4 +697,32 @@ fn a_thread_gone_to_by_its_key_has_its_passage_brought_into_view() {
     opened.until("the passage scrolled away", || !shown(&opened));
     opened.key(Key::Character("n".into()));
     opened.until("the passage in view", || shown(&opened));
+}
+
+/// Paints a thread beside its passage, open, with the owner's comment, an
+/// agent session's answer and the owner's reply, in this machine's theme,
+/// to the file `HORIZON_WIKI_OUT` names (a PPM). A picture for a person to
+/// look at; run by hand.
+#[test]
+#[ignore = "writes a picture for a person: set HORIZON_WIKI_OUT"]
+fn paint_a_thread() {
+    use horizon_wiki::annotation::{Agent, Annotation, markdown_body};
+    let out = std::env::var("HORIZON_WIKI_OUT").expect("HORIZON_WIKI_OUT");
+    let opened = open_in("paint", 900, None, horizon_config::load().clone());
+    opened.a_thread_on_helper();
+    let page = horizon_wiki::page::page_id(&opened.store.read_page("sandbox").unwrap()).unwrap();
+    let root = opened.threads()[0].root.id.clone();
+    let answer = Annotation::reply(
+        &root,
+        Agent::session(uuid::Uuid::new_v4()),
+        markdown_body("The one in `src/helper.rs`, which reads the store."),
+    );
+    opened.store.append_annotation(page, &answer).unwrap();
+    opened.thread_opened_again();
+    opened.until("the answer", || opened.all("post").len() == 2);
+    opened.commit("Then it should be named for what it reads.");
+    opened.key(Key::Named(NamedKey::Enter));
+    opened.until("the reply", || opened.all("post").len() == 3);
+    opened.settle();
+    horizon_ui::testing::paint(&opened.app).write_ppm(out);
 }

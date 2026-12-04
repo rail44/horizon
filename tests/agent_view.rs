@@ -49,10 +49,16 @@ fn scripted() -> std::path::PathBuf {
 /// with `history` turns before it is asked anything, and an agent session
 /// in front.
 fn open(history: usize) -> Opened {
+    open_in(history, horizon_config::RawConfig::default())
+}
+
+/// [`open`], the shell read from `config`.
+fn open_in(history: usize, config: horizon_config::RawConfig) -> Opened {
     // The agent reads the script from the environment it inherits; this
     // test is the only one in its process.
     unsafe { std::env::set_var("HORIZON_SCRIPTED_HISTORY", history.to_string()) };
-    let mut opened = open_shell(scripted(), Workspace::mvp());
+    let agents = horizon::agent_program::AgentProgram::own(scripted());
+    let mut opened = open_shell_in(agents, Workspace::mvp(), config);
     let answer = opened.answered(
         "new",
         serde_json::json!({ "plugin": "agent", "directory": "/tmp", "activate": true }),
@@ -89,6 +95,15 @@ fn open_shell(program: std::path::PathBuf, model: Workspace) -> Opened {
 /// the keys. A test reads only the extensions it uses, as each one read
 /// takes a while.
 fn open_shell_with(agents: horizon::agent_program::AgentProgram, model: Workspace) -> Opened {
+    open_shell_in(agents, model, horizon_config::RawConfig::default())
+}
+
+/// [`open_shell_with`], the shell read from `config`.
+fn open_shell_in(
+    agents: horizon::agent_program::AgentProgram,
+    model: Workspace,
+    config: horizon_config::RawConfig,
+) -> Opened {
     let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/wasm32-wasip2/debug");
     let extensions = vec![
         built.join("horizon_agent_plugin.wasm"),
@@ -101,6 +116,7 @@ fn open_shell_with(agents: horizon::agent_program::AgentProgram, model: Workspac
             model,
             extensions,
             agent_program: Some(Arc::new(agents)),
+            config,
             ..Opening::default()
         },
     );
@@ -1261,4 +1277,54 @@ fn the_bar_says_what_enter_and_escape_do_while_an_approval_waits() {
         let text = opened.text();
         text.contains("entersend") && text.contains("escleave") && !text.contains("enterapprove")
     });
+}
+
+/// Paints an agent session's conversation -- the owner's messages, the
+/// turns, the calls of one -- in this machine's theme, to `alone.ppm`, its
+/// pane alone, and `beside.ppm`, beside a pane that has the focus, in the
+/// directory `HORIZON_AGENT_OUT` names; with `HORIZON_AGENT_BUILT_IN` set,
+/// in the built-in theme. Pictures for a person to look at; run by hand.
+#[test]
+#[ignore = "writes pictures for a person: set HORIZON_AGENT_OUT"]
+fn paint_the_conversation() {
+    let out = PathBuf::from(std::env::var("HORIZON_AGENT_OUT").expect("HORIZON_AGENT_OUT"));
+    let config = if std::env::var_os("HORIZON_AGENT_BUILT_IN").is_some() {
+        horizon_config::RawConfig::default()
+    } else {
+        horizon_config::load().clone()
+    };
+    let opened = open_in(0, config);
+    opened.send(
+        "Why does the terminal pane redraw everything when only the cursor moves? \
+         I would like to know where the frames are built and what decides how much of \
+         the grid is painted again.",
+    );
+    opened.until("the first answer", || {
+        opened.text().contains("answer to: Why")
+    });
+    opened.send("tools 3");
+    opened.until("the calls", || opened.text().contains("read 3 files"));
+    opened.send(
+        "Then keep the rows that did not change, and paint again only those the cursor \
+         left and entered. A frame of a full screen of text should cost a few rows, \
+         not the whole grid, and the scrollback should stay where it is.",
+    );
+    opened.until("the last answer", || {
+        opened.text().contains("answer to: Then")
+    });
+    opened.settle();
+    std::fs::create_dir_all(&out).unwrap();
+    horizon_ui::testing::paint(&opened.app).write_ppm(out.join("alone.ppm"));
+    let pane = opened.model(|model| model.cursor_pane_id());
+    opened
+        .shell
+        .execute(horizon_workspace::commands::CommandId::SplitRight);
+    opened.settle();
+    // The view chooser over the new pane: a terminal, its first.
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the pane beside", || {
+        opened.model(|model| model.cursor_pane_id()) != pane && opened.all("choices").is_empty()
+    });
+    opened.settle();
+    horizon_ui::testing::paint(&opened.app).write_ppm(out.join("beside.ppm"));
 }
