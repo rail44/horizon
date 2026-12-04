@@ -1190,6 +1190,21 @@ shell with `support::open_shell`; none had a test past 60 lines. Each
 file with a guest in it now reads only what it uses but `extension.rs`'
 tests of the shell's own eight.
 
+Then the tests of 60 lines or fewer that held more than one fact
+(2026-12-05): of the 39 with two or more paragraphs, those whose
+paragraphs are facts of their own were split, the steps before a fact
+that needs them shared as a function; those whose paragraphs are one
+fact's order stayed whole (a job that holds its extension until it is
+done, a tab with a thread left and come back to, a package read again
+and then built again, a view taken into a tab shown on the way, and the
+terminal daemon's two). A split made a step a later paragraph had
+relied on visible three times, each now in the test that needs it: a
+session a provider hosts is ended once the provider has taken it in,
+and a search, a drag and a click find their row without a step before
+them. A paragraph that held what another test holds went with the
+split: a drag inside the terminal's view, which
+`a_drag_selects_cells_and_copying_takes_them` holds.
+
 ## 5. Open
 
 cargo-mutants is run by hand, not in the gate (owner decision
