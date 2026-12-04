@@ -968,19 +968,29 @@ fn the_chosen_session_is_gone_to_and_a_terminal_opened_where_it_works() {
     assert_eq!(opened.titles().len(), 6);
 }
 
-#[test]
-fn what_the_keys_do_the_pointer_does_on_the_rows_and_their_menus() {
-    let opened = open();
-    let places = Places::made("pointer");
-    let made = make(&opened, &places);
-    opened.list();
-    opened.until("the rows", || opened.titles().len() == 5);
-    let has = |session: SessionId| opened.model(|model| model.session_kind(session).is_some());
-    let asked = || opened.asked().unwrap_or_default();
+impl Opened {
+    /// `tests`, derived from `build`, ended from its row's `⋯` menu and
+    /// the dialog's button: the five rows are four.
+    fn end_tests_by_its_menu(&self, made: &Made) {
+        let triggers = self.nodes("trigger");
+        let (x, y) = self.middle(triggers[1]);
+        horizon_ui::testing::click_at(&self.app, x, y);
+        self.settle();
+        assert_eq!(self.texts("item").len(), 3);
+        self.press("item", "Terminate", false);
+        self.until("the question", || self.asked().is_some());
+        self.answer("Terminate");
+        self.until("the session ended", || !self.has(made.derived));
+        self.until("the rows", || self.titles().len() == 4);
+    }
+}
 
-    // A right-click on a row chooses it and opens its menu: what can be
-    // done to it, each with its key. "With derived" is offered where some
-    // are derived from it.
+/// A right-click on a row chooses it and opens its menu: what can be done
+/// to it, each with its key. "With derived" is offered where some are
+/// derived from it.
+#[test]
+fn a_right_click_on_a_row_chooses_it_and_opens_its_menu() {
+    let (opened, _places, _) = listing("menu");
     opened.press("title", "tests", true);
     assert_eq!(opened.chosen().as_deref(), Some("tests"));
     assert_eq!(
@@ -990,44 +1000,55 @@ fn what_the_keys_do_the_pointer_does_on_the_rows_and_their_menus() {
     opened.press("title", "build", true);
     assert_eq!(opened.chosen().as_deref(), Some("build"));
     assert_eq!(opened.texts("item").len(), 4);
+}
 
-    // An item does what its key does: asked, and kept with the dialog's
-    // button.
+/// An item does what its key does: asked, and kept with the dialog's
+/// button.
+#[test]
+fn a_menus_item_does_what_its_key_does() {
+    let (opened, _places, made) = listing("item");
+    opened.press("title", "build", true);
     opened.press("item", "Terminate with derived", false);
     assert!(opened.texts("item").is_empty());
     opened.until("the question", || opened.asked().is_some());
+    let asked = opened.asked().unwrap_or_default();
     assert!(
-        asked().starts_with("Terminate “build” and the 1 derived from it?"),
-        "{}",
-        asked()
+        asked.starts_with("Terminate “build” and the 1 derived from it?"),
+        "{asked}"
     );
     opened.answer("Keep");
     opened.until("the question gone", || opened.asked().is_none());
-    assert!(has(made.waiting) && has(made.derived));
+    assert!(opened.has(made.waiting) && opened.has(made.derived));
+}
 
-    // A row's `⋯` opens the same menu; ended with the dialog's button.
+/// A row's `⋯` opens the same menu, and a session is ended with the
+/// dialog's button.
+#[test]
+fn a_rows_menu_button_opens_its_menu_and_ends_its_session() {
+    let (opened, _places, made) = listing("trigger");
     opened.press("title", "tests", true);
     opened.key(Key::Named(NamedKey::Escape));
     assert!(opened.texts("item").is_empty());
-    let triggers = opened.nodes("trigger");
-    let (x, y) = opened.middle(triggers[1]);
-    horizon_ui::testing::click_at(&opened.app, x, y);
-    opened.app.run_effects();
-    opened.app.resolve();
-    assert_eq!(opened.texts("item").len(), 3);
-    opened.press("item", "Terminate", false);
-    opened.until("the question", || opened.asked().is_some());
-    opened.answer("Terminate");
-    opened.until("the session ended", || !has(made.derived));
-    opened.until("the rows", || opened.titles().len() == 4);
+    opened.end_tests_by_its_menu(&made);
+}
 
-    // The next that waits, round the list from what took the ended
-    // one's place.
+/// The cursor on what took an ended session's place, and the next that
+/// waits round the list from there.
+#[test]
+fn an_ended_sessions_place_has_the_cursor() {
+    let (opened, _places, made) = listing("ended-place");
+    opened.press("title", "tests", true);
+    opened.key(Key::Named(NamedKey::Escape));
+    opened.end_tests_by_its_menu(&made);
     assert_eq!(opened.chosen().as_deref(), Some("measure"));
     opened.character("n");
     assert_eq!(opened.chosen().as_deref(), Some("build"));
+}
 
-    // A click on a row goes to its session.
+/// A click on a row goes to its session.
+#[test]
+fn a_click_on_a_row_goes_to_its_session() {
+    let (opened, _places, made) = listing("click");
     assert!(!opened.model(|model| model.pane_location_for_session(made.finished).is_some()));
     opened.press("title", "measure", false);
     opened.until("the session's pane", || {
