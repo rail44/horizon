@@ -22,7 +22,6 @@ use oi_kit_agent::tool::ToolProvider;
 use rmcp::model::{CallToolRequestParams, CallToolResult, ErrorData, JsonObject, Tool};
 use serde_json::Value;
 
-use input::Input;
 use jobs::Jobs;
 use place::Place;
 #[cfg(test)]
@@ -229,8 +228,17 @@ impl<S: HasPlace + Send + Sync + 'static> ToolProvider<S> for Provider {
 
 /// `arguments` as the input of tool `name`, or the response that says why
 /// they are not.
-pub(crate) fn parsed(name: &str, arguments: Value) -> Result<Input, output::Response> {
-    Input::parse(name, arguments).map_err(output::error)
+pub(crate) fn decoded<T: serde::de::DeserializeOwned>(
+    name: &str,
+    arguments: Value,
+) -> Result<T, output::Response> {
+    serde_json::from_value(arguments)
+        .map_err(|error| output::error(format!("invalid {name} input: {error}")))
+}
+
+/// The response to a call of tool `name` that a group does not have.
+pub(crate) fn not_a_tool(name: &str) -> output::Response {
+    output::error(format!("no tool `{name}`"))
 }
 
 /// The built-in groups, as the tests call them: the file tools, `bash`,

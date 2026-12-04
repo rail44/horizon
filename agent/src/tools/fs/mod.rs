@@ -17,10 +17,10 @@ use rmcp::model::Tool;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-use super::input::{EditFilesArgs, Glob, Grep, Input, ReadFile, WriteFile};
+use super::input::{EditFiles, EditFilesArgs, Glob, Grep, ReadFile, WriteFile};
 use super::output::{Response, error};
 use super::place::Place;
-use super::{Group, Reach, Working, parsed, schema};
+use super::{Group, Reach, Working, decoded, not_a_tool, schema};
 use crate::parts::{Call, Kind, ShowsCalls};
 
 pub(super) use edit::execute as edit;
@@ -104,6 +104,30 @@ pub(crate) fn restore_versions<'a>(
 /// writing and editing them.
 pub(crate) struct Files;
 
+/// A call of a file tool, decoded.
+enum FileCall {
+    ReadFile(ReadFile),
+    Glob(Glob),
+    Grep(Grep),
+    WriteFile(WriteFile),
+    EditFiles(EditFiles),
+}
+
+impl FileCall {
+    /// `arguments` as the input of file tool `name`, or the response that
+    /// says why they are not.
+    fn parse(name: &str, arguments: Value) -> Result<Self, Response> {
+        Ok(match name {
+            "fs_read" => Self::ReadFile(decoded(name, arguments)?),
+            "fs_glob" => Self::Glob(decoded(name, arguments)?),
+            "fs_grep" => Self::Grep(decoded(name, arguments)?),
+            "fs_write" => Self::WriteFile(decoded(name, arguments)?),
+            "fs_edit" => Self::EditFiles(decoded(name, arguments)?),
+            other => return Err(not_a_tool(other)),
+        })
+    }
+}
+
 /// What a call that writes or edits files changes, as a person is told it.
 const CHANGES: &str = "changes files";
 
@@ -182,18 +206,17 @@ impl Group for Files {
         arguments: Value,
         _cancel: &CancellationToken,
     ) -> Response {
-        let input = match parsed(name, arguments) {
+        let input = match FileCall::parse(name, arguments) {
             Ok(input) => input,
             Err(response) => return response,
         };
         let working = working.clone();
         let run = move || match input {
-            Input::ReadFile(input) => read(&working, &input, true),
-            Input::Glob(input) => glob(&working, &input, true),
-            Input::Grep(input) => grep(&working, &input, true),
-            Input::WriteFile(input) => write(&working, &input),
-            Input::EditFiles(input) => edit(&working, &input),
-            _ => error("not a file tool"),
+            FileCall::ReadFile(input) => read(&working, &input, true),
+            FileCall::Glob(input) => glob(&working, &input, true),
+            FileCall::Grep(input) => grep(&working, &input, true),
+            FileCall::WriteFile(input) => write(&working, &input),
+            FileCall::EditFiles(input) => edit(&working, &input),
         };
         tokio::task::spawn_blocking(run)
             .await
@@ -202,23 +225,23 @@ impl Group for Files {
 
     fn reach(&self, working: &Working, name: &str, arguments: &Value) -> Option<Reach> {
         let mut reach = Reach::default();
-        match parsed(name, arguments.clone()).ok()? {
-            Input::ReadFile(ReadFile { path, .. })
-            | Input::Glob(Glob {
+        match FileCall::parse(name, arguments.clone()).ok()? {
+            FileCall::ReadFile(ReadFile { path, .. })
+            | FileCall::Glob(Glob {
                 base_path: path, ..
             })
-            | Input::Grep(Grep {
+            | FileCall::Grep(Grep {
                 base_path: path, ..
             }) => {
                 reach.reads_outside = safety::escapes_root(working, &path).then_some(path);
             }
-            Input::WriteFile(WriteFile { path, .. }) => {
+            FileCall::WriteFile(WriteFile { path, .. }) => {
                 reach.changes = Some(CHANGES);
                 reach.writes_git_metadata =
                     safety::is_in_git_metadata(working, &path).then(|| path.clone());
                 reach.writes_primary_checkout = working.primary_read_only().then_some(path);
             }
-            Input::EditFiles(edits) => {
+            FileCall::EditFiles(edits) => {
                 reach.changes = Some(CHANGES);
                 reach.writes_git_metadata = (edits.edits.iter())
                     .find(|edit| safety::is_in_git_metadata(working, &edit.path))
@@ -227,7 +250,6 @@ impl Group for Files {
                     .then(|| edits.edits.first().map(|edit| edit.path.clone()))
                     .flatten();
             }
-            _ => return None,
         }
         Some(reach)
     }

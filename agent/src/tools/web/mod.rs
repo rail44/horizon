@@ -17,9 +17,9 @@ use rmcp::model::Tool;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-use super::input::{self, Input};
+use super::input;
 use super::output::{Response, error};
-use super::{Group, Reach, Working, parsed, schema};
+use super::{Group, Reach, Working, decoded, not_a_tool, schema};
 use crate::parts::{Call, Kind, ShowsCalls};
 
 pub(crate) use fetch::fetch;
@@ -56,6 +56,24 @@ async fn read_capped(
         body.extend_from_slice(&chunk);
     }
     Ok(body)
+}
+
+/// A call of `web_search` or `web_fetch`, decoded.
+enum WebCall {
+    WebSearch(input::WebSearch),
+    WebFetch(input::WebFetch),
+}
+
+impl WebCall {
+    /// `arguments` as the input of `name`, or the response that says why
+    /// they are not.
+    fn parse(name: &str, arguments: Value) -> Result<Self, Response> {
+        Ok(match name {
+            "web_search" => Self::WebSearch(decoded(name, arguments)?),
+            "web_fetch" => Self::WebFetch(decoded(name, arguments)?),
+            other => return Err(not_a_tool(other)),
+        })
+    }
 }
 
 /// `web_search` and `web_fetch` as a group, with the search service
@@ -115,16 +133,15 @@ impl Group for Web {
         arguments: Value,
         _cancel: &CancellationToken,
     ) -> Response {
-        match parsed(name, arguments) {
-            Ok(Input::WebSearch(input)) => match &self.search {
+        match WebCall::parse(name, arguments) {
+            Ok(WebCall::WebSearch(input)) => match &self.search {
                 Some(service) => search(service.as_ref(), &input).await,
                 None => error(format!(
                     "web_search is not configured; set {} in Horizon's environment",
                     search::EXA_KEY
                 )),
             },
-            Ok(Input::WebFetch(input)) => fetch(working, &input).await,
-            Ok(_) => error("not a web tool"),
+            Ok(WebCall::WebFetch(input)) => fetch(working, &input).await,
             Err(response) => response,
         }
     }
@@ -135,10 +152,10 @@ impl Group for Web {
             keeps_hosts: true,
             ..Reach::default()
         };
-        match parsed(name, arguments.clone()).ok()? {
+        match WebCall::parse(name, arguments.clone()).ok()? {
             // It asks the search service alone, which a person lets it
             // reach first when no key of theirs names it.
-            Input::WebSearch(_) => {
+            WebCall::WebSearch(_) => {
                 let host = (self.search.as_ref()).and_then(|service| service.asks_to_reach());
                 if let Some(host) = host.filter(|host| !working.reaches(host)) {
                     reach.hosts = vec![host.to_string()];
@@ -148,7 +165,7 @@ impl Group for Web {
                     ));
                 }
             }
-            Input::WebFetch(input) => {
+            WebCall::WebFetch(input) => {
                 // A URL it does not take reaches nowhere: it is answered
                 // with an error.
                 let host = host_of(&input.url).ok()?;
@@ -156,7 +173,6 @@ impl Group for Web {
                     reach.hosts = vec![host];
                 }
             }
-            _ => return None,
         }
         Some(reach)
     }
