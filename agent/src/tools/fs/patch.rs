@@ -155,6 +155,23 @@ fn file_patch(path: &Path, old: &[&str], changes: &[LineChange], created: bool) 
     if changes.is_empty() {
         return None;
     }
+    let mut out = file_header(path, created);
+    // How many lines the changes before a hunk added, less those they took.
+    let mut shift: isize = 0;
+    let mut at = 0;
+    while at < changes.len() {
+        let until = hunk_group_end(changes, at);
+        let group = &changes[at..until];
+        append_hunk(&mut out, old, group, shift);
+        shift += (group.iter())
+            .map(|change| change.new.len() as isize - change.old_count as isize)
+            .sum::<isize>();
+        at = until;
+    }
+    Some(out)
+}
+
+fn file_header(path: &Path, created: bool) -> String {
     let path = path.display();
     let mut out = format!("diff --git {path} {path}\n");
     match created {
@@ -163,60 +180,62 @@ fn file_patch(path: &Path, old: &[&str], changes: &[LineChange], created: bool) 
         )),
         false => out.push_str(&format!("--- {path}\n+++ {path}\n")),
     }
-    // How many lines the changes before a hunk added, less those they took.
-    let mut shift: isize = 0;
-    let mut at = 0;
-    while at < changes.len() {
-        // The changes whose context runs together form one hunk.
-        let mut until = at + 1;
-        while until < changes.len() {
-            let end = changes[until - 1].old_start + changes[until - 1].old_count;
-            if changes[until].old_start > end + 2 * CONTEXT {
-                break;
-            }
-            until += 1;
+    out
+}
+
+fn hunk_group_end(changes: &[LineChange], at: usize) -> usize {
+    // The changes whose context runs together form one hunk.
+    let mut until = at + 1;
+    while until < changes.len() {
+        let end = changes[until - 1].old_start + changes[until - 1].old_count;
+        if changes[until].old_start > end + 2 * CONTEXT {
+            break;
         }
-        let group = &changes[at..until];
-        let first = &group[0];
-        let last = &group[group.len() - 1];
-        let start = first.old_start.saturating_sub(CONTEXT);
-        let end = (last.old_start + last.old_count + CONTEXT).min(old.len());
-        let mut body = String::new();
-        let (mut old_count, mut new_count) = (0, 0);
-        let mut line = start;
-        for change in group {
-            for context in &old[line..change.old_start] {
-                body.push_str(&format!(" {context}\n"));
-            }
-            old_count += change.old_start - line;
-            new_count += change.old_start - line;
-            for removed in &old[change.old_start..change.old_start + change.old_count] {
-                body.push_str(&format!("-{removed}\n"));
-            }
-            for added in &change.new {
-                body.push_str(&format!("+{added}\n"));
-            }
-            old_count += change.old_count;
-            new_count += change.new.len();
-            line = change.old_start + change.old_count;
-        }
-        for context in &old[line..end] {
+        until += 1;
+    }
+    until
+}
+
+fn append_hunk(out: &mut String, old: &[&str], group: &[LineChange], shift: isize) {
+    let first = &group[0];
+    let last = &group[group.len() - 1];
+    let start = first.old_start.saturating_sub(CONTEXT);
+    let end = (last.old_start + last.old_count + CONTEXT).min(old.len());
+    let (body, old_count, new_count) = hunk_body(old, group, start..end);
+    let new_start = (start as isize + shift).max(0) as usize;
+    out.push_str(&format!(
+        "@@ -{} +{} @@\n{body}",
+        range(start, old_count),
+        range(new_start, new_count)
+    ));
+}
+
+fn hunk_body(old: &[&str], group: &[LineChange], bounds: Range<usize>) -> (String, usize, usize) {
+    let mut body = String::new();
+    let (mut old_count, mut new_count) = (0, 0);
+    let mut line = bounds.start;
+    for change in group {
+        for context in &old[line..change.old_start] {
             body.push_str(&format!(" {context}\n"));
         }
-        old_count += end - line;
-        new_count += end - line;
-        let new_start = (start as isize + shift).max(0) as usize;
-        out.push_str(&format!(
-            "@@ -{} +{} @@\n{body}",
-            range(start, old_count),
-            range(new_start, new_count)
-        ));
-        shift += (group.iter())
-            .map(|change| change.new.len() as isize - change.old_count as isize)
-            .sum::<isize>();
-        at = until;
+        old_count += change.old_start - line;
+        new_count += change.old_start - line;
+        for removed in &old[change.old_start..change.old_start + change.old_count] {
+            body.push_str(&format!("-{removed}\n"));
+        }
+        for added in &change.new {
+            body.push_str(&format!("+{added}\n"));
+        }
+        old_count += change.old_count;
+        new_count += change.new.len();
+        line = change.old_start + change.old_count;
     }
-    Some(out)
+    for context in &old[line..bounds.end] {
+        body.push_str(&format!(" {context}\n"));
+    }
+    old_count += bounds.end - line;
+    new_count += bounds.end - line;
+    (body, old_count, new_count)
 }
 
 #[cfg(test)]
