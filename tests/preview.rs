@@ -214,15 +214,21 @@ fn an_extension_follows_how_far_a_box_is_scrolled_and_keeps_it_at_its_end() {
     });
 }
 
-#[test]
-fn a_view_in_an_extension_is_drawn_in_this_document_and_takes_its_keys() {
+/// The fixture's rows, shown.
+fn the_rows() -> Opened {
     let opened = open("rows");
     opened.until("the rows", || opened.titles().len() == 3);
+    opened
+}
+
+/// A view in an extension is drawn in this document, with the extension's
+/// style sheet: a row is one line, its tail at the far end of it from its
+/// title.
+#[test]
+fn a_view_in_an_extension_is_drawn_in_this_document_with_its_sheet() {
+    let opened = the_rows();
     assert_eq!(opened.titles(), ["first", "second", "third"]);
     assert_eq!(opened.selected(), Some(0));
-
-    // The extension's style sheet came with it: a row is one line, its
-    // tail at the far end of it from its title.
     let row = opened.all("row")[0];
     let (title, tail) = (opened.all("title")[0], opened.all("tail")[0]);
     let (row, title, tail) = (
@@ -233,39 +239,56 @@ fn a_view_in_an_extension_is_drawn_in_this_document_and_takes_its_keys() {
     assert!(tail.0 >= title.0 + title.2, "{title:?} {tail:?}");
     assert!(tail.1 < row.1 + row.3 && title.1 < row.1 + row.3);
     assert!(tail.0 + tail.2 > row.0 + row.2 - 40., "{row:?} {tail:?}");
+}
 
-    // Keys reach the extension's handlers, and its effects change the
-    // page.
+/// Keys reach the extension's handlers, and its effects change the page.
+#[test]
+fn a_view_in_an_extension_takes_its_keys() {
+    let opened = the_rows();
     opened.character("j");
     assert_eq!(opened.selected(), Some(1));
     opened.character("j");
     assert_eq!(opened.selected(), Some(2));
     opened.character("k");
     assert_eq!(opened.selected(), Some(1));
-    // A click selects.
-    let (x, y) = opened.middle(opened.all("row")[0]);
-    click_at(&opened.app, x, y);
-    opened.settle();
-    assert_eq!(opened.selected(), Some(0));
 }
 
+/// A click on a view in an extension reaches it: it selects.
 #[test]
-fn an_extension_hears_all_of_an_event_in_its_data() {
-    use horizon_ui::blitz_traits::events::BlitzWheelDelta;
+fn a_click_on_a_view_in_an_extension_reaches_it() {
+    let opened = the_rows();
+    let (x, y) = opened.middle(opened.all("row")[1]);
+    click_at(&opened.app, x, y);
+    opened.settle();
+    assert_eq!(opened.selected(), Some(1));
+}
+
+/// The fixture's `heard` box, and a point in it, 30 across and 20 down.
+fn the_heard_box() -> (Opened, NodeId, (f32, f32)) {
     let opened = open("heard");
     opened.until("the box", || opened.all("heard").len() == 1);
     let heard = opened.all("heard")[0];
     let (left, top, _, _) = opened.bounds(heard);
-    let (x, y) = (left + 30., top + 20.);
+    (opened, heard, (left + 30., top + 20.))
+}
 
-    // A wheel, at what the pointer is over: what was turned crosses,
-    // which crossed as nothing before.
+/// A wheel, at what the pointer is over: what was turned crosses, which
+/// crossed as nothing before.
+#[test]
+fn an_extension_hears_how_far_the_wheel_turned() {
+    use horizon_ui::blitz_traits::events::BlitzWheelDelta;
+    let (opened, heard, (x, y)) = the_heard_box();
     horizon_ui::testing::wheel(&opened.app, x, y, BlitzWheelDelta::Pixels(0., 48.));
     opened.until("the wheel heard", || {
         opened.text_of(heard).trim() == "wheel 0 48"
     });
+}
 
-    // A press: where in the box it was, without asking the page.
+/// A press: where in the box it was, without asking the page.
+#[test]
+fn an_extension_hears_where_in_its_box_a_press_was() {
+    let (opened, heard, (x, y)) = the_heard_box();
+    pointer(&opened.app, x, y, Pointer::Move);
     pointer(&opened.app, x, y, Pointer::Down);
     opened.until("the press heard", || {
         opened.text_of(heard).trim() == "pressed 30 20"
@@ -322,17 +345,21 @@ fn a_drag_in_an_extension_s_view_asks_this_page_where_it_is() {
     assert!(opened.all("under").is_empty());
 }
 
+/// A view the extension refuses to make a pane on is said, in its own
+/// words.
 #[test]
-fn what_cannot_be_shown_is_said_in_the_pane() {
-    // A view the extension refuses to make a pane on, in its own words.
+fn a_view_the_extension_refuses_is_said_in_the_pane() {
     let opened = open("no-such-view");
     opened.settle();
     let said = opened.all("failed");
     assert_eq!(said.len(), 1);
     assert!(opened.text_of(said[0]).contains("no-such-view"));
+}
 
-    // What of the host's its manifest does not say it uses, whoever shows
-    // it.
+/// What of the host's its manifest does not say it uses is refused,
+/// whoever shows it, and said.
+#[test]
+fn what_an_extension_does_not_say_it_uses_is_refused_and_said() {
     let opened = open("control");
     opened.until("what it was refused", || !opened.all("failed").is_empty());
     let said = opened.text_of(opened.all("failed")[0]);
@@ -340,8 +367,11 @@ fn what_cannot_be_shown_is_said_in_the_pane() {
         said.contains("session-control.show is not in this plugin's uses"),
         "{said}"
     );
+}
 
-    // A file that is not an extension.
+/// A file that is not an extension is said, and nothing is shown.
+#[test]
+fn a_file_that_is_not_an_extension_is_said_in_the_pane() {
     let broken = std::env::temp_dir().join(format!("hzb-broken-{}.wasm", std::process::id()));
     std::fs::write(&broken, b"not a component").unwrap();
     let opened = open_at(&broken, &["rows"]);
@@ -351,19 +381,24 @@ fn what_cannot_be_shown_is_said_in_the_pane() {
     let _ = std::fs::remove_file(&broken);
 }
 
-#[test]
-fn an_extension_s_file_replaced_is_read_and_shown_again() {
-    // A copy, to replace without touching the build's.
+/// A preview of a copy of the fixture, to replace without touching the
+/// build's, its rows shown: the preview, the copy's directory and file.
+fn a_preview_of_a_copy() -> (Opened, PathBuf, PathBuf) {
     let copy = std::env::temp_dir().join(format!("hzb-preview-{}", std::process::id()));
     std::fs::create_dir_all(&copy).unwrap();
     let file = copy.join("extension.wasm");
     std::fs::copy(fixture(), &file).unwrap();
     let opened = open_at(&file, &["rows"]);
     opened.until("the rows", || !opened.titles().is_empty());
-    let first = opened.all("shown")[0];
+    (opened, copy, file)
+}
 
-    // A build writes the file anew: what was shown stays until the new
-    // one is read.
+/// A build writes the file anew: what was shown stays until the new one is
+/// read, and then the new one is shown.
+#[test]
+fn an_extension_s_file_replaced_is_read_and_shown_again() {
+    let (opened, copy, file) = a_preview_of_a_copy();
+    let first = opened.all("shown")[0];
     std::fs::copy(fixture(), copy.join("next.wasm")).unwrap();
     std::fs::rename(copy.join("next.wasm"), &file).unwrap();
     opened.until("the file read again", || {
@@ -374,15 +409,17 @@ fn an_extension_s_file_replaced_is_read_and_shown_again() {
     });
     opened.until("the rows again", || !opened.titles().is_empty());
     assert_eq!(opened.all("shown").len(), 1);
+    let _ = std::fs::remove_dir_all(&copy);
+}
 
-    // And when asked to.
-    let second = opened.all("shown")[0];
+/// Asked to, a preview reads its file again.
+#[test]
+fn a_preview_asked_to_reads_its_file_again() {
+    let (opened, copy, _) = a_preview_of_a_copy();
+    let shown = opened.all("shown")[0];
     opened.preview.reload();
     opened.until("a reload", || {
-        opened
-            .all("shown")
-            .first()
-            .is_some_and(|shown| *shown != second)
+        opened.all("shown").first().is_some_and(|now| *now != shown)
     });
     let _ = std::fs::remove_dir_all(&copy);
 }
