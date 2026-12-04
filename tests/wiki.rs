@@ -534,22 +534,40 @@ fn a_narrow_pane_has_its_threads_in_the_text() {
     assert!((card.0 - block.0).abs() < 1., "{block:?} {card:?}");
 }
 
+impl Opened {
+    /// The header's button pressed: the other layout of the comments.
+    fn other_layout(&self, now: &str) {
+        self.click(self.all("layout")[0]);
+        self.until("the other layout", || {
+            self.text_of(self.all("layout")[0]) == now
+        });
+    }
+}
+
+/// The wiki with its comments in a dialog.
+fn in_the_dialog_layout(name: &str) -> Opened {
+    let opened = open(name);
+    opened.other_layout("Comments in the margin");
+    opened
+}
+
+/// The header's button goes to the other layout, and says the way back.
 #[test]
-fn the_dialog_keeps_a_new_thread_open_and_closes() {
-    let opened = open("dialog");
-    // The header's button goes to the other layout, and says the way back.
+fn the_headers_button_goes_to_the_other_layout_and_says_the_way_back() {
+    let opened = open("layout");
     assert_eq!(
         opened.text_of(opened.all("layout")[0]),
         "Comments in a dialog"
     );
-    opened.click(opened.all("layout")[0]);
-    opened.until("the other layout", || {
-        opened.text_of(opened.all("layout")[0]) == "Comments in the margin"
-    });
+    opened.other_layout("Comments in the margin");
+}
 
-    // A new comment is written in the dialog, which stays open on the
-    // thread it starts; in the page the thread is its head line alone, in
-    // the text and not beside it.
+/// A new comment is written in the dialog, which stays open on the thread
+/// it starts; in the page the thread is its head line alone, in the text
+/// and not beside it.
+#[test]
+fn the_dialog_keeps_a_new_thread_open() {
+    let opened = in_the_dialog_layout("dialog");
     opened.comment_on("helper", "Which helper?");
     opened.until("the dialog", || opened.all("dialog").len() == 1);
     let dialog = opened.all("dialog");
@@ -559,14 +577,33 @@ fn the_dialog_keeps_a_new_thread_open_and_closes() {
     assert!(!opened.text_of(thread).contains("Which helper?"));
     let (block, card) = (opened.bounds(opened.all("block")[0]), opened.bounds(thread));
     assert!(card.1 >= block.1 + block.3, "{block:?} {card:?}");
+}
 
-    // A reply goes to the thread, and shows in the dialog.
-    opened.commit("And why?");
-    opened.key(Key::Named(NamedKey::Enter));
-    opened.until("the reply", || opened.all("post").len() == 2);
+impl Opened {
+    /// A thread on "helper" started in the dialog, and replied to there.
+    fn replied_in_the_dialog(&self) {
+        self.comment_on("helper", "Which helper?");
+        self.until("the dialog", || self.all("dialog").len() == 1);
+        self.commit("And why?");
+        self.key(Key::Named(NamedKey::Enter));
+        self.until("the reply", || self.all("post").len() == 2);
+    }
+}
+
+/// A reply goes to the thread, and shows in the dialog.
+#[test]
+fn a_reply_in_the_dialog_goes_to_the_thread() {
+    let opened = in_the_dialog_layout("dialog-reply");
+    opened.replied_in_the_dialog();
     assert_eq!(opened.threads()[0].replies[0].body.value, "And why?");
+}
 
-    // `Close` leaves nothing open, and the thread's head opens it again.
+/// `Close` leaves nothing open, and the thread's head opens it again.
+#[test]
+fn close_leaves_nothing_open_and_a_threads_head_opens_the_dialog_again() {
+    let opened = in_the_dialog_layout("dialog-close");
+    opened.comment_on("helper", "Which helper?");
+    opened.until("the dialog", || opened.all("dialog").len() == 1);
     opened.click(opened.close_of_the_dialog());
     opened.until("the dialog closed", || opened.all("dialog").is_empty());
     opened.click(opened.all("head")[0]);
@@ -575,13 +612,17 @@ fn the_dialog_keeps_a_new_thread_open_and_closes() {
     opened.until("the dialog closed again", || {
         opened.all("dialog").is_empty()
     });
+}
 
-    // Back in the margin, the thread is open there as it was left, and
-    // its head shuts it and opens it on its field.
-    opened.click(opened.all("layout")[0]);
-    opened.until("the first layout", || {
-        opened.text_of(opened.all("layout")[0]) == "Comments in a dialog"
-    });
+/// Back in the margin, a thread is open there as it was left, and its
+/// head shuts it and opens it on its field.
+#[test]
+fn back_in_the_margin_a_thread_is_open_as_it_was_left() {
+    let opened = in_the_dialog_layout("dialog-back");
+    opened.replied_in_the_dialog();
+    opened.click(opened.close_of_the_dialog());
+    opened.until("the dialog closed", || opened.all("dialog").is_empty());
+    opened.other_layout("Comments in a dialog");
     opened.until("the thread open in the margin", || {
         opened.all("aside").len() == 1 && opened.all("post").len() == 2
     });
