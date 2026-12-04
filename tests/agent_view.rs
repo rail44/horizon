@@ -442,23 +442,30 @@ fn the_composer_sends_on_enter_and_grows_with_its_lines() {
     assert_eq!(opened.text().matches("answer to:").count(), answers);
 }
 
-#[test]
-fn an_approval_is_answered_from_the_view_by_key_or_click() {
+/// A session asked to write a file, its approval shown.
+fn an_approval_asked() -> Opened {
     let opened = open(1);
     opened.send("ask");
-    opened.until("the approval", || !opened.all("approval").is_empty());
+    opened.until("the approval", || !opened.all("deny").is_empty());
     let text = opened.text();
     assert!(text.contains("Write a file"), "{text}");
+    opened
+}
 
-    // Enter with nothing typed approves, from the field.
+/// Enter with nothing typed approves, from the field.
+#[test]
+fn enter_with_nothing_typed_approves() {
+    let opened = an_approval_asked();
     opened.click(opened.field());
     opened.press(NamedKey::Enter, Code::Enter, false);
     opened.until("the agent told", || opened.text().contains("approved"));
     opened.until("the approval gone", || opened.all("approval").is_empty());
+}
 
-    // A click on its deny denies.
-    opened.send("ask");
-    opened.until("the approval", || !opened.all("deny").is_empty());
+/// A click on an approval's deny denies.
+#[test]
+fn a_click_on_deny_denies() {
+    let opened = an_approval_asked();
     opened.click(opened.all("deny")[0]);
     opened.until("the agent told", || opened.text().contains("denied"));
 }
@@ -493,20 +500,27 @@ fn a_child_in_the_background_has_a_line_whose_stop_stops_it() {
     assert!(!opened.text().contains("Background · look around"));
 }
 
+/// A session with its model, `alpha-1`, shown.
+fn a_session_with_its_model() -> Opened {
+    let opened = open(1);
+    opened.until("the model", || opened.text().contains("alpha-1"));
+    opened
+}
+
+/// The model picker is over the workspace: the session's groups, under the
+/// effort; a group, then its models. Typing narrows the rows; Enter takes
+/// the one chosen, and the agent says the session has changed, which the
+/// pane shows.
 #[test]
 fn the_model_picker_is_over_the_workspace_and_sets_what_is_picked() {
     use horizon::workspace::Modal;
-    let opened = open(1);
-    opened.until("the model", || opened.text().contains("alpha-1"));
-
-    // The session's groups, under the effort; a group, then its models.
+    let opened = a_session_with_its_model();
     assert!(opened.shell.execute_plugin("switch-model"));
     opened.until("the picker", || {
         matches!(opened.shell.modal(), Some(Modal::Extension(_))) && opened.text().contains("Beta")
     });
     opened.settle();
     assert!(opened.text().contains("Alpha"), "{}", opened.text());
-    // Typing narrows the rows; Enter takes the one chosen.
     opened.commit("alp");
     opened.until("the rows narrowed", || !opened.text().contains("Beta"));
     opened.press(NamedKey::Enter, Code::Enter, false);
@@ -514,19 +528,21 @@ fn the_model_picker_is_over_the_workspace_and_sets_what_is_picked() {
     opened.press(NamedKey::ArrowDown, Code::ArrowDown, false);
     opened.press(NamedKey::Enter, Code::Enter, false);
     opened.until("the picker left", || opened.shell.modal().is_none());
-    // The agent says the session has changed, and the pane shows it.
     opened.until("the model set", || {
         opened.text().contains("alpha-2") && !opened.text().contains("alpha-1")
     });
+}
 
-    // The effort's own step: Escape steps back to the groups, and from
-    // there leaves.
+/// The effort's own step: Escape steps back to the groups, and from there
+/// leaves; the keys' hints say what Escape does at each step.
+#[test]
+fn escape_steps_back_from_the_effort_to_the_groups_and_then_leaves() {
+    let opened = a_session_with_its_model();
     assert!(opened.shell.execute_plugin("switch-effort"));
     opened.until("the effort step", || {
         opened.shell.modal().is_some() && opened.text().contains("low")
     });
     opened.settle();
-    // The keys' hints say what Escape does at each step.
     assert!(opened.text().ends_with("escback"), "{}", opened.text());
     opened.press(NamedKey::Escape, Code::Escape, false);
     opened.until("the groups", || {
