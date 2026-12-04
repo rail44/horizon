@@ -273,22 +273,38 @@ impl Opened {
     }
 }
 
+/// The tasks are the tree in rank order, the first row selected, in a view
+/// of the extension's whose name says which.
 #[test]
-fn the_tasks_are_the_tree_in_rank_order_with_the_finished_behind_one_row() {
+fn the_tasks_are_the_tree_in_rank_order() {
     let opened = list("tree", tasks());
     assert_eq!(
         opened.titles(),
         ["first", "child one", "child two", "second"]
     );
-    // The first row is the selected one.
     assert_eq!(opened.selected().as_deref(), Some("first"));
-    // The post nobody has read marks its row.
+    assert_eq!(opened.kept(opened.cursor()).0, "board.list");
+}
+
+/// The post nobody has read marks its row.
+#[test]
+fn a_post_nobody_has_read_marks_its_row() {
+    let opened = list("unread", tasks());
     assert_eq!(opened.all("unread"), vec![opened.all("row")[0]]);
     assert_eq!(opened.all("unread-dot").len(), 1);
-    // A status is a chip, and a task without one a dot.
-    assert_eq!(opened.texts("chip"), ["doing", "review"]);
+}
 
-    // The finished task is behind the band, which `o` opens and shuts.
+/// A status is a chip, and a task without one a dot.
+#[test]
+fn a_tasks_status_is_a_chip() {
+    let opened = list("status", tasks());
+    assert_eq!(opened.texts("chip"), ["doing", "review"]);
+}
+
+/// The finished task is behind the band, which `o` opens and shuts.
+#[test]
+fn the_finished_tasks_are_behind_one_row_that_o_opens_and_shuts() {
+    let opened = list("finished", tasks());
     let band = opened.texts("band");
     assert_eq!(band.len(), 1);
     assert!(band[0].contains('1'), "{band:?}");
@@ -296,40 +312,45 @@ fn the_tasks_are_the_tree_in_rank_order_with_the_finished_behind_one_row() {
     assert_eq!(opened.titles().last().map(String::as_str), Some("finished"));
     opened.character("o");
     assert_eq!(opened.titles().len(), 4);
-
-    // A view of the extension's: its name says which.
-    assert_eq!(opened.kept(opened.cursor()).0, "board.list");
 }
 
 #[test]
-fn the_keys_move_the_selection_and_fold_a_parent_and_a_click_selects() {
+fn the_keys_move_the_lists_selection() {
     let opened = list("keys", tasks());
-    let selected = || opened.selected();
     opened.character("j");
-    assert_eq!(selected().as_deref(), Some("child one"));
+    assert_eq!(opened.selected().as_deref(), Some("child one"));
     opened.key(Key::Named(NamedKey::ArrowDown));
-    assert_eq!(selected().as_deref(), Some("child two"));
+    assert_eq!(opened.selected().as_deref(), Some("child two"));
     opened.character("k");
-    assert_eq!(selected().as_deref(), Some("child one"));
+    assert_eq!(opened.selected().as_deref(), Some("child one"));
+}
 
-    // `h` on a leaf selects its parent; again, it folds the parent, and
-    // the children's rows go.
+/// `h` on a leaf selects its parent; again, it folds the parent, and the
+/// children's rows go. `l` unfolds it.
+#[test]
+fn h_selects_a_leafs_parent_and_folds_it_and_l_unfolds_it() {
+    let opened = list("fold", tasks());
+    opened.character("j");
     opened.character("h");
-    assert_eq!(selected().as_deref(), Some("first"));
+    assert_eq!(opened.selected().as_deref(), Some("first"));
     opened.character("h");
     assert_eq!(opened.titles(), ["first", "second"]);
     opened.character("j");
-    assert_eq!(selected().as_deref(), Some("second"));
+    assert_eq!(opened.selected().as_deref(), Some("second"));
     opened.character("k");
     opened.character("l");
     assert_eq!(opened.titles().len(), 4);
+}
 
-    // A click selects, and the fold's own triangle folds.
+/// A click selects a row, and the fold's own triangle folds.
+#[test]
+fn a_click_selects_a_row_and_the_triangle_folds() {
+    let opened = list("click", tasks());
     opened.click(opened.all("row")[3]);
-    assert_eq!(selected().as_deref(), Some("second"));
+    assert_eq!(opened.selected().as_deref(), Some("second"));
     opened.click(opened.all("disclosure")[0]);
     assert_eq!(opened.titles(), ["first", "second"]);
-    assert_eq!(selected().as_deref(), Some("second"));
+    assert_eq!(opened.selected().as_deref(), Some("second"));
 }
 
 #[test]
@@ -368,12 +389,11 @@ fn a_dragged_row_shows_where_it_would_land_and_is_written_there() {
     );
 }
 
+/// A title typed into the list's field and Enter: the task is in the
+/// store, and so in the list.
 #[test]
-fn a_task_added_in_the_list_is_written_and_one_written_elsewhere_arrives() {
+fn a_task_added_in_the_list_is_written() {
     let opened = list("written", vec![item(1, "first task", "m", None, "")]);
-
-    // A title typed into the field and Enter: the task is in the store,
-    // and so in the list.
     opened.click(opened.all("add")[0]);
     opened.commit("second task");
     opened.key(Key::Named(NamedKey::Enter));
@@ -381,23 +401,36 @@ fn a_task_added_in_the_list_is_written_and_one_written_elsewhere_arrives() {
         opened.titles() == ["first task", "second task"]
     });
     assert_eq!(opened.stored(), ["first task", "second task"]);
+}
 
-    // A task written by another writer reaches the list by the file.
-    let added = opened.store.add("third task", "", None, Position::Bottom);
+/// A task written by another writer reaches the list by the file.
+#[test]
+fn a_task_written_elsewhere_reaches_the_list() {
+    let opened = list("elsewhere", vec![item(1, "first task", "m", None, "")]);
+    let added = opened.store.add("second task", "", None, Position::Bottom);
     futures::executor::block_on(added).unwrap();
     opened.until("the task written elsewhere", || {
-        opened.titles() == ["first task", "second task", "third task"]
+        opened.titles() == ["first task", "second task"]
     });
+}
 
-    // Moved up among its siblings by the list's command, it is written
-    // where it went.
-    opened.key(Key::Named(NamedKey::Escape));
+/// Moved up among its siblings by the list's command, a task is written
+/// where it went.
+#[test]
+fn a_task_moved_up_by_the_lists_command_is_written_where_it_went() {
+    let opened = list(
+        "moved",
+        vec![
+            item(1, "first task", "m", None, ""),
+            item(2, "second task", "n", None, ""),
+        ],
+    );
     opened.character("j");
     opened.run("move-board-task-up");
     opened.until("the task moved", || {
-        opened.titles() == ["second task", "first task", "third task"]
+        opened.titles() == ["second task", "first task"]
     });
-    assert_eq!(opened.stored(), ["second task", "first task", "third task"]);
+    assert_eq!(opened.stored(), ["second task", "first task"]);
 }
 
 /// A bound session the workspace has said nothing of is being found.
@@ -415,42 +448,61 @@ fn a_task_bound_to_a_session_nothing_reports_on_says_it_is_being_found() {
     );
 }
 
-#[test]
-fn a_tasks_thread_opens_beside_the_list_and_the_list_is_come_back_to_as_it_was() {
-    let opened = list("beside", tasks());
+/// The list, and the second task's thread opened from it by Enter: the
+/// shell, the list's pane, the thread's, and the list's state as text
+/// without its closing brace.
+fn a_thread_beside_the_list(name: &str) -> (Opened, PaneId, PaneId, String) {
+    let opened = list(name, tasks());
     let list_pane = opened.cursor();
     let project = opened.kept(list_pane).1;
-
-    // Enter on a task: its thread, beside the list, with the keys.
+    let in_list = project.as_str().unwrap().trim_end_matches('}').to_string();
     opened.character("j");
     opened.key(Key::Named(NamedKey::Enter));
     opened.until("the thread", || opened.cursor() != list_pane);
     let thread_pane = opened.cursor();
+    opened.until("the task", || opened.all("actions").len() == 1);
+    (opened, list_pane, thread_pane, in_list)
+}
+
+/// Enter on a task: its thread, beside the list, with the keys.
+#[test]
+fn a_tasks_thread_opens_beside_the_list() {
+    let (opened, list_pane, thread_pane, in_list) = a_thread_beside_the_list("beside");
     let (name, state) = opened.kept(thread_pane);
     assert_eq!(name, "board.thread");
-    let in_list = project.as_str().unwrap().trim_end_matches('}');
     assert_eq!(
         state.as_str(),
         Some(format!("{in_list}, task: 2}}").as_str())
     );
     assert_eq!(opened.model(|model| model.tab_panes(list_pane).len()), 2);
-    opened.until("the task", || opened.all("actions").len() == 1);
+}
 
-    // The palette lists the commands of the view the cursor's pane shows,
-    // and not another view's.
+/// The palette lists the commands of the view the cursor's pane shows, and
+/// not another view's.
+#[test]
+fn the_palette_lists_the_commands_of_the_view_the_cursor_is_on() {
+    let (opened, ..) = a_thread_beside_the_list("palette");
     opened.chord();
     opened.character(":");
     opened.commit("add board task");
     assert_eq!(opened.all("item").len(), 0);
-    opened.named(NamedKey::Escape);
-    opened.named(NamedKey::Escape);
+}
 
-    // Back to the list from it: the list as it was, its selection kept.
+/// Back to the list from a thread: the list as it was, its selection
+/// kept.
+#[test]
+fn the_list_is_come_back_to_from_a_thread_as_it_was() {
+    let (opened, list_pane, ..) = a_thread_beside_the_list("back");
     opened.run("back-board-list");
     assert_eq!(opened.cursor(), list_pane);
     assert_eq!(opened.selected().as_deref(), Some("child one"));
+}
 
-    // The next task's thread takes the same pane.
+/// The next task's thread takes the same pane.
+#[test]
+fn the_next_tasks_thread_takes_the_same_pane() {
+    let (opened, list_pane, thread_pane, in_list) = a_thread_beside_the_list("next");
+    opened.run("back-board-list");
     opened.character("j");
     opened.key(Key::Named(NamedKey::Enter));
     opened.until("the next thread", || opened.cursor() == thread_pane);
@@ -465,8 +517,10 @@ fn a_tasks_thread_opens_beside_the_list_and_the_list_is_come_back_to_as_it_was()
     });
 }
 
+/// A task's thread is its band (its title, its actions, its status as a
+/// chip), its body and its posts with their authors.
 #[test]
-fn a_task_is_its_band_its_body_and_its_posts_and_what_is_shown_is_read() {
+fn a_task_is_its_band_its_body_and_its_posts() {
     let opened = thread_of("thread", 7, 700);
     assert_eq!(opened.texts("title"), ["the task"]);
     assert_eq!(opened.texts("author"), ["Owner", "Agent", "System"]);
@@ -476,11 +530,14 @@ fn a_task_is_its_band_its_body_and_its_posts_and_what_is_shown_is_read() {
             .text_of(opened.all("column")[0])
             .contains("what it is about")
     );
-    // The status is a chip in the band.
     assert!(opened.texts("chip").contains(&"review".to_string()));
+}
 
-    // Posts come up unread; one that has been in view is read, and a long
-    // one that is read folds to its opening lines.
+/// Posts come up unread; one that has been in view is read, and a long one
+/// that is read folds to its opening lines.
+#[test]
+fn what_is_shown_of_a_thread_is_read_and_a_long_post_read_folds() {
+    let opened = thread_of("read", 7, 700);
     opened.until("the first post read", || {
         (opened.texts("chip").iter())
             .filter(|chip| *chip == "Unread")
@@ -493,39 +550,63 @@ fn a_task_is_its_band_its_body_and_its_posts_and_what_is_shown_is_read() {
         folded.contains("line 1") && !folded.contains("line 60"),
         "{folded}"
     );
+}
 
-    // The session's button asks for the bound session, which the
-    // workspace has not: it says so.
+/// The session's button asks for the bound session, which the workspace
+/// has not: it says so.
+#[test]
+fn a_tasks_session_the_workspace_has_not_is_said_so() {
+    let opened = thread_of("session", 7, 700);
     opened.click(opened.all("button")[2]);
     opened.until("what went wrong", || !opened.all("notice").is_empty());
     assert!(opened.texts("notice")[0].contains("no such session"));
 }
 
-#[test]
-fn the_keys_move_the_post_cursor_fold_a_post_and_reach_the_fields() {
-    let opened = thread_of("cursor", 7, 700);
+/// Task 7's thread, its long post folded once read.
+fn the_thread_of_task_7(name: &str) -> Opened {
+    let opened = thread_of(name, 7, 700);
     opened.until("the long post folded", || !opened.all("more").is_empty());
-    let current = || {
-        let posts = opened.all("post");
-        let current = opened.all("current");
+    opened
+}
+
+impl Opened {
+    /// Which post the thread's cursor is on.
+    fn current(&self) -> Option<usize> {
+        let posts = self.all("post");
+        let current = self.all("current");
         current
             .first()
             .and_then(|current| posts.iter().position(|post| post == current))
-    };
-    assert_eq!(current(), Some(0));
+    }
+}
+
+#[test]
+fn j_and_k_move_the_post_cursor() {
+    let opened = the_thread_of_task_7("cursor");
+    assert_eq!(opened.current(), Some(0));
     opened.character("j");
-    assert_eq!(current(), Some(1));
-    // `e` opens the folded post under the cursor, and shuts it again.
+    assert_eq!(opened.current(), Some(1));
+    opened.character("k");
+    assert_eq!(opened.current(), Some(0));
+}
+
+/// `e` opens the folded post under the cursor, and shuts it again.
+#[test]
+fn e_opens_the_folded_post_under_the_cursor_and_shuts_it() {
+    let opened = the_thread_of_task_7("fold");
+    opened.character("j");
     opened.character("e");
     opened.until("the post in full", || opened.all("more").is_empty());
     assert!(opened.text_of(opened.all("post")[1]).contains("line 60"));
     opened.character("e");
     opened.until("the post folded", || !opened.all("more").is_empty());
-    opened.character("k");
-    assert_eq!(current(), Some(0));
+}
 
-    // Enter goes to the reply field; what is sent from it is the owner's
-    // post. Escape goes back to the posts.
+/// Enter goes to the reply field; what is sent from it is the owner's
+/// post. Escape goes back to the posts.
+#[test]
+fn enter_goes_to_the_reply_field_and_what_is_sent_is_the_owners_post() {
+    let opened = the_thread_of_task_7("reply");
     opened.key(Key::Named(NamedKey::Enter));
     opened.commit("an answer");
     opened.key(Key::Named(NamedKey::Enter));
@@ -538,30 +619,39 @@ fn the_keys_move_the_post_cursor_fold_a_post_and_reach_the_fields() {
     );
     opened.key(Key::Named(NamedKey::Escape));
     opened.character("j");
-    assert_eq!(current(), Some(1));
+    assert_eq!(opened.current(), Some(1));
+}
 
-    // A press in the reply field takes the keys there too, and Escape
-    // takes them back to the posts; the band's Reply puts them in the
-    // field again.
+/// A press in the reply field takes the keys there too, and Escape takes
+/// them back to the posts; the band's Reply puts them in the field again.
+#[test]
+fn a_press_in_the_reply_field_or_on_reply_takes_the_keys_there() {
+    let opened = the_thread_of_task_7("field");
     let field = horizon_ui::testing::find(&opened.app, opened.all("composer")[0], "input")[0];
     opened.click(field);
     opened.key(Key::Named(NamedKey::Escape));
-    opened.character("k");
-    assert_eq!(current(), Some(0));
+    opened.character("j");
+    assert_eq!(opened.current(), Some(1));
     let reply = opened.all("actions")[0];
     let reply = horizon_ui::testing::find(&opened.app, reply, "button")[0];
     opened.click(reply);
     opened.commit("x");
     opened.character("j");
-    assert_eq!(current(), Some(0), "typed, not moved");
-    // A press on the band takes the keys back to the thread, and Enter
-    // puts them in the field again.
+    assert_eq!(opened.current(), Some(1), "typed, not moved");
+}
+
+/// A press on the band takes the keys back to the thread, and Enter puts
+/// them in the field again.
+#[test]
+fn a_press_on_the_band_takes_the_keys_back_to_the_thread() {
+    let opened = the_thread_of_task_7("band");
+    opened.key(Key::Named(NamedKey::Enter));
     opened.click(opened.all("title")[0]);
     opened.character("j");
-    assert_eq!(current(), Some(1));
+    assert_eq!(opened.current(), Some(1));
     opened.key(Key::Named(NamedKey::Enter));
     opened.character("k");
-    assert_eq!(current(), Some(1), "typed, not moved");
+    assert_eq!(opened.current(), Some(1), "typed, not moved");
 }
 
 #[test]
