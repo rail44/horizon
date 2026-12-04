@@ -26,7 +26,7 @@ use agent_client_protocol_schema::v2::{self, AGENT_METHOD_NAMES, CLIENT_METHOD_N
 use horizon_session_model::agent_model::{
     AgentEvent, AgentModel, Permission, PermissionDecision, SessionStatus, ToolCallIdentity,
 };
-use horizon_ui::guest::bindings::horizon::ui::agent_program;
+use horizon_ui::guest::bindings::horizon::ui::{agent_program, process};
 use serde_json::{Value, json};
 
 use crate::rpc::{Connection, Incoming};
@@ -124,13 +124,13 @@ fn newest(name: &str) -> Option<Rc<Generation>> {
 /// newest, or a new one when there is none, it has ended, or the program
 /// has changed since.
 async fn current(name: &str) -> Result<Rc<Generation>, String> {
-    if let Some(newest) =
-        newest(name).filter(|newest| !newest.connection.ended() && !newest.connection.superseded())
+    if let Some(newest) = newest(name).filter(|newest| !newest.connection.ended())
+        && !newest.connection.superseded().await
     {
         newest.wait_ready().await?;
         return Ok(newest);
     }
-    let process = agent_program::start(name)?;
+    let process = process::start(name.to_string()).await?;
     let connection = Connection::new(process);
     let generation = Rc::new(Generation {
         agent: name.to_string(),

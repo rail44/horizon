@@ -155,20 +155,6 @@ impl super::horizon::ui::agent_program::Host for State {
             .collect())
     }
 
-    fn start(
-        &mut self,
-        name: String,
-    ) -> wasmtime::Result<Result<Resource<crate::agent_program::AgentProcess>, String>> {
-        self.may("agent-program", "start")?;
-        let Some(program) = self.agent_program.clone() else {
-            return Ok(Err("the agent's program is not given here".to_string()));
-        };
-        match program.start(&name) {
-            Ok(process) => Ok(Ok(self.table.push(process)?)),
-            Err(error) => Ok(Err(error)),
-        }
-    }
-
     fn mcp_servers(
         &mut self,
     ) -> wasmtime::Result<Vec<super::horizon::ui::agent_program::McpServer>> {
@@ -184,23 +170,28 @@ impl super::horizon::ui::agent_program::Host for State {
     }
 }
 
-impl super::horizon::ui::agent_program::HostProcess for State {
-    fn send(
-        &mut self,
-        process: Resource<crate::agent_program::AgentProcess>,
-        message: String,
-    ) -> wasmtime::Result<()> {
-        self.table.get_mut(&process)?.send(&message);
-        Ok(())
-    }
+impl super::horizon::ui::process::Host for State {}
 
-    fn superseded(
-        &mut self,
-        process: Resource<crate::agent_program::AgentProcess>,
-    ) -> wasmtime::Result<bool> {
-        Ok(self.table.get(&process)?.superseded())
+impl<T: Send> super::horizon::ui::process::HostWithStore<T> for HasSelf<State> {
+    async fn start(
+        accessor: &Accessor<T, Self>,
+        name: String,
+    ) -> wasmtime::Result<Result<Resource<crate::agent_program::AgentProcess>, String>> {
+        accessor.with(|mut access| {
+            let state = access.get();
+            state.may("process", "start")?;
+            let Some(program) = state.agent_program.clone() else {
+                return Ok(Err("no program is given to this plugin".to_string()));
+            };
+            match program.start(&name) {
+                Ok(process) => Ok(Ok(state.table.push(process)?)),
+                Err(error) => Ok(Err(error)),
+            }
+        })
     }
+}
 
+impl super::horizon::ui::process::HostProcess for State {
     fn close(
         &mut self,
         process: Resource<crate::agent_program::AgentProcess>,
@@ -218,15 +209,29 @@ impl super::horizon::ui::agent_program::HostProcess for State {
     }
 }
 
-impl<T: Send> super::horizon::ui::agent_program::HostProcessWithStore<T> for HasSelf<State> {
-    async fn receive(
+impl<T: Send> super::horizon::ui::process::HostProcessWithStore<T> for HasSelf<State> {
+    fn read(
+        mut host: wasmtime::component::Access<'_, T, Self>,
+        process: Resource<crate::agent_program::AgentProcess>,
+    ) -> wasmtime::Result<StreamReader<u8>> {
+        let output = host.get().table.get(&process)?.output();
+        StreamReader::new(host, process_streams::OutputBytes(output))
+    }
+
+    fn write(
+        mut host: wasmtime::component::Access<'_, T, Self>,
+        process: Resource<crate::agent_program::AgentProcess>,
+        data: StreamReader<u8>,
+    ) -> wasmtime::Result<()> {
+        let input = host.get().table.get(&process)?.input();
+        data.pipe(host, process_streams::InputBytes(input))
+    }
+
+    async fn superseded(
         accessor: &Accessor<T, Self>,
         process: Resource<crate::agent_program::AgentProcess>,
-    ) -> wasmtime::Result<Option<String>> {
-        let lines = accessor.with(|mut access| -> wasmtime::Result<_> {
-            Ok(access.get().table.get(&process)?.lines())
-        })?;
-        Ok(lines.next().await)
+    ) -> wasmtime::Result<bool> {
+        accessor.with(|mut access| Ok(access.get().table.get(&process)?.superseded()))
     }
 }
 

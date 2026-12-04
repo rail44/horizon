@@ -69,7 +69,10 @@ wasmtime::component::bindgen!({
         "horizon:ui/document.selection": store | trappable,
         "horizon:ui/keys.focused": store | trappable,
         "horizon:ui/modal.[method]modal.shown": store | trappable,
-        "horizon:ui/agent-program.[method]process.receive": async | store | trappable,
+        "horizon:ui/process.start": async | store | trappable,
+        "horizon:ui/process.[method]process.read": store | trappable,
+        "horizon:ui/process.[method]process.write": store | trappable,
+        "horizon:ui/process.[method]process.superseded": async | store | trappable,
         default: trappable,
     },
     // Every call is made through the accessor, beside the plugin's tasks.
@@ -82,7 +85,7 @@ wasmtime::component::bindgen!({
         "horizon:ui/files.working-directory": WorkingDirectory,
         "horizon:ui/modal.modal": ModalShown,
         "horizon:ui/jobs.job": JobHeld,
-        "horizon:ui/agent-program.process": crate::agent_program::AgentProcess,
+        "horizon:ui/process.process": crate::agent_program::AgentProcess,
     },
 });
 
@@ -125,6 +128,7 @@ mod document;
 mod driving;
 mod hosts;
 mod link;
+mod process_streams;
 #[cfg(test)]
 mod tests;
 
@@ -177,7 +181,8 @@ const USED: &[(&str, &[&str])] = &[
     ("modal", &["modal"]),
     ("workspace", &["workspace", "set-cursor"]),
     ("keys", &["focused"]),
-    ("agent-program", &["start", "mcp-servers", "process"]),
+    ("agent-program", &["agents", "mcp-servers"]),
+    ("process", &["start", "process"]),
 ];
 
 impl Uses {

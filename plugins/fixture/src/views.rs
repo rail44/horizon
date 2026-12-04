@@ -357,22 +357,34 @@ fn provided(name: &str) -> El {
     el("div").text(move || said.get())
 }
 
-/// The default agent's program, started: a line sent to it, and what it
-/// wrote back, as the test's program (`cat`) writes back what it is sent.
+/// The default agent's program, started as a process: a line written to
+/// it, and what it wrote back, as the test's program (`cat`) writes back
+/// what it is sent.
 fn program() -> El {
-    use horizon_ui::guest::bindings::horizon::ui::agent_program;
+    use horizon_ui::guest::bindings::horizon::ui::{agent_program, process};
     let (said, set_said) = signal("starting".to_string());
     let default = (agent_program::agents().into_iter().next()).map(|agent| agent.name);
-    match agent_program::start(&default.unwrap_or_default()) {
-        Ok(process) => {
-            process.send("{\"jsonrpc\":\"2.0\",\"method\":\"hello\"}");
-            horizon_ui::guest::spawn(async move {
-                let heard = process.receive().await;
-                set_said.set(format!("heard {}", heard.unwrap_or_default()));
-            });
+    horizon_ui::guest::spawn(async move {
+        let process = match process::start(default.unwrap_or_default()).await {
+            Ok(process) => process,
+            Err(error) => return set_said.set(error),
+        };
+        let (mut input, written) = horizon_ui::guest::bindings::wit_stream::new::<u8>();
+        process.write(written);
+        let mut output = process.read();
+        let line = b"{\"jsonrpc\":\"2.0\",\"method\":\"hello\"}\n".to_vec();
+        input.write_all(line).await;
+        let mut heard = Vec::new();
+        while !heard.ends_with(b"\n") {
+            let (_, bytes) = output.read(Vec::with_capacity(1024)).await;
+            if bytes.is_empty() {
+                return set_said.set("ended".to_string());
+            }
+            heard.extend(bytes);
         }
-        Err(error) => set_said.set(error),
-    }
+        let heard = String::from_utf8_lossy(&heard);
+        set_said.set(format!("heard {}", heard.trim_end()));
+    });
     el("div").text(move || said.get())
 }
 

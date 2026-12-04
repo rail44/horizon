@@ -1,15 +1,15 @@
 //! The agents' programs as the shell gives them to an extension
-//! (`horizon:ui/agent-program`, `docs/agent-as-extension-design.md`):
-//! each started by its agent's name with its standard input and output
-//! piped, each line a JSON-RPC message the extension sends or is given.
-//! What the messages say -- ACP -- and which sessions go to which process
-//! are the extension's; the shell says only whether a program's file has
-//! changed since a process started.
+//! (`horizon:ui/agent-program`, `docs/agent-as-extension-design.md`): each
+//! started by its agent's name as the shell's child (`horizon:ui/process`),
+//! its standard input and output piped and handed to the extension as
+//! bytes. What crosses them -- ACP's JSON-RPC, a message to a line -- and
+//! which sessions go to which process are the extension's; the shell says
+//! only whether a program's file has changed since a process started.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{ChildStdin, Stdio};
-use std::sync::Arc;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
 
 pub use horizon_config::ConfiguredAgent as Agent;
 
@@ -131,22 +131,45 @@ impl AgentProgram {
             .map_err(|error| format!("could not start {}: {error}", agent.program.display()))?;
         let stdin = child.stdin.take();
         let stdout = child.stdout.take();
-        let (sent, lines) = tokio::sync::mpsc::unbounded_channel();
+        let (read, output) = tokio::sync::mpsc::unbounded_channel();
         std::thread::spawn(move || {
-            if let Some(stdout) = stdout {
-                for line in BufReader::new(stdout).lines() {
-                    let Ok(line) = line else { break };
-                    if !line.trim().is_empty() && sent.send(line).is_err() {
-                        break;
+            if let Some(mut stdout) = stdout {
+                let mut buf = vec![0; 64 * 1024];
+                loop {
+                    match stdout.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(len) => {
+                            if read.send(buf[..len].to_vec()).is_err() {
+                                break;
+                            }
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                        Err(_) => break,
                     }
                 }
             }
             // (Its output is over: it is reaped once it has ended.)
             let _ = child.wait();
         });
+        let (input, mut writing) = tokio::sync::mpsc::unbounded_channel::<Option<Vec<u8>>>();
+        std::thread::spawn(move || {
+            let Some(mut stdin) = stdin else {
+                return;
+            };
+            // (Ends -- closing the input -- once closed, or let go of.)
+            while let Some(Some(bytes)) = writing.blocking_recv() {
+                if stdin
+                    .write_all(&bytes)
+                    .and_then(|()| stdin.flush())
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        });
         Ok(AgentProcess {
-            stdin,
-            lines: Lines(Arc::new(tokio::sync::Mutex::new(lines))),
+            input: Some(input),
+            output: Arc::new(Mutex::new(Some(output))),
             program,
             stamp,
         })
@@ -156,45 +179,38 @@ impl AgentProgram {
 /// A process of the program, held by an extension. Dropped, its input is
 /// closed, and it ends.
 pub struct AgentProcess {
-    stdin: Option<ChildStdin>,
-    lines: Lines,
+    /// What writes to its standard input: none once it is closed.
+    input: Option<Input>,
+    /// Its standard output, until it is read.
+    output: Arc<Mutex<Option<Output>>>,
     program: PathBuf,
     stamp: Option<Stamp>,
 }
 
-/// The lines the process writes, each once.
-#[derive(Clone)]
-pub struct Lines(Arc<tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<String>>>);
+/// What writes to a process's standard input: bytes, then none to close
+/// it.
+pub type Input = tokio::sync::mpsc::UnboundedSender<Option<Vec<u8>>>;
 
-impl Lines {
-    /// The next line; none once the process has ended.
-    pub async fn next(&self) -> Option<String> {
-        self.0.lock().await.recv().await
-    }
-}
+/// A process's standard output, as it is read: none once it has ended.
+pub type Output = tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>;
 
 impl AgentProcess {
-    /// Writes `message` as one line; a process whose input has closed is
-    /// told nothing.
-    pub fn send(&mut self, message: &str) {
-        let written = (self.stdin.as_mut()).map(|stdin| {
-            stdin
-                .write_all(message.trim_end().as_bytes())
-                .and_then(|()| stdin.write_all(b"\n"))
-                .and_then(|()| stdin.flush())
-        });
-        if let Some(Err(_)) = written {
-            self.stdin = None;
+    /// What writes to its standard input, while it is open.
+    pub fn input(&self) -> Option<Input> {
+        self.input.clone()
+    }
+
+    /// Closes its input, once what was written before is: the process
+    /// ends.
+    pub fn close(&mut self) {
+        if let Some(input) = self.input.take() {
+            let _ = input.send(None);
         }
     }
 
-    /// Closes its input: the process ends.
-    pub fn close(&mut self) {
-        self.stdin = None;
-    }
-
-    pub fn lines(&self) -> Lines {
-        self.lines.clone()
+    /// Its standard output, read once: none for a read after it.
+    pub fn output(&self) -> Option<Output> {
+        self.output.lock().unwrap().take()
     }
 
     /// Whether the program's file has changed since this started.
@@ -208,26 +224,38 @@ impl AgentProcess {
 mod tests {
     use super::*;
 
-    fn block_on<F: std::future::Future>(future: F) -> F::Output {
-        tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap()
-            .block_on(future)
+    /// Everything `output` gives until the process's output ends.
+    fn all_of(mut output: Output) -> String {
+        let mut text = Vec::new();
+        while let Some(bytes) = output.blocking_recv() {
+            text.extend(bytes);
+        }
+        String::from_utf8(text).unwrap()
     }
 
-    /// A process's lines are what it writes, and it ends once let go of.
+    /// What a process writes is read, and it ends once its input is
+    /// closed; its output is read once.
     #[test]
-    fn a_process_is_written_to_and_heard_and_ends_when_dropped() {
+    fn a_process_is_written_to_and_read_and_ends_when_closed() {
         let program = AgentProgram::own(PathBuf::from("cat"));
         let mut process = program.start("horizon").unwrap();
-        process.send("{\"jsonrpc\":\"2.0\"}");
-        let lines = process.lines();
-        assert_eq!(
-            block_on(lines.next()).as_deref(),
-            Some("{\"jsonrpc\":\"2.0\"}")
-        );
+        let input = process.input().unwrap();
+        input.send(Some(b"{\"jsonrpc\":".to_vec())).unwrap();
+        input.send(Some(b"\"2.0\"}\n".to_vec())).unwrap();
+        let output = process.output().unwrap();
+        assert!(process.output().is_none());
+        process.close();
+        assert_eq!(all_of(output), "{\"jsonrpc\":\"2.0\"}\n");
+    }
+
+    /// Let go of, a process's input is closed, and it ends.
+    #[test]
+    fn a_process_ends_when_dropped() {
+        let program = AgentProgram::own(PathBuf::from("cat"));
+        let process = program.start("horizon").unwrap();
+        let output = process.output().unwrap();
         drop(process);
-        assert_eq!(block_on(lines.next()), None, "its output ends with it");
+        assert_eq!(all_of(output), "", "its output ends with it");
     }
 
     /// A process is superseded once the program's file is replaced.
@@ -265,8 +293,7 @@ mod tests {
         });
         program.log = Some(dir.join("agent.log"));
         let process = program.start("other").unwrap();
-        assert_eq!(block_on(process.lines().next()).as_deref(), Some("said"));
-        assert_eq!(block_on(process.lines().next()), None);
+        assert_eq!(all_of(process.output().unwrap()), "said\n");
         let told = std::fs::read_to_string(dir.join("agent-other.log")).unwrap();
         assert_eq!(told, "told\n");
         assert!(!dir.join("agent.log").exists());

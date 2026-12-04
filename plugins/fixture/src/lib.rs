@@ -14,6 +14,7 @@ mod views;
         "modal",
         "workspace",
         "agent-program",
+        "process",
         "horizon-ext:fixture-provider/counter",
         "horizon-ext:agent/sessions"
     ]

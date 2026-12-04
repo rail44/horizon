@@ -932,6 +932,7 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
                     "horizon:ui/keys": ::horizon_ui::guest::bindings::horizon::ui::keys,
                     "horizon:ui/jobs": ::horizon_ui::guest::bindings::horizon::ui::jobs,
                     "horizon:ui/agent-program": ::horizon_ui::guest::bindings::horizon::ui::agent_program,
+                    "horizon:ui/process": ::horizon_ui::guest::bindings::horizon::ui::process,
                     #(#generated: generate,)*
                 },
                 additional_derives: [#(#derives),*],

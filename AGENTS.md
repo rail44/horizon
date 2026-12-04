@@ -427,9 +427,11 @@ their wiring:
 - `terminald.rs` — the terminal runtime as the shell holds it: a handle
   that a reload replaces. The client itself is `crates/horizon-shell-runtime`,
   with no UI framework in it (`docs/terminald-split-design.md`).
-- `agent_program.rs` — the agent's program, started for the agent extension
-  (`plugins/agent`), which is the agent's ACP client, its sessions' host and
-  their view (`docs/agent-as-extension-design.md`).
+- `agent_program.rs` — the agents' programs, each started by its name as
+  the shell's child for the agent extension (`plugins/agent`), its
+  standard input and output carried as bytes (`horizon:ui/process`); the
+  extension is the agent's ACP client, its sessions' host and their view
+  (`docs/agent-as-extension-design.md`).
 - `terminal/` — the terminal view: the session's frames painted by a
   widget of its own (grid, box and block characters as shapes, the cursor,
   the selection), key/mouse/IME handling, local scrollback. PTY ownership

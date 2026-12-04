@@ -1,6 +1,7 @@
 //! The agent's client and its view (`docs/agent-as-extension-design.md`,
-//! board #114): speaks ACP to the agent's program the shell starts
-//! (`horizon:ui/agent-program`), hosts the workspace's agent sessions
+//! board #114): speaks ACP to the agents' programs the shell starts
+//! (`horizon:ui/agent-program`, `horizon:ui/process`), hosts the
+//! workspace's agent sessions
 //! (`horizon:ui/hosted-sessions`), and provides them to other extensions
 //! and to its own view (`horizon-ext:agent/sessions`).
 #![cfg(target_family = "wasm")]
@@ -17,7 +18,7 @@ mod wait;
 #[horizon_ui::plugin(
     name = "agent",
     title = "Agent",
-    uses = ["agent-program", "modal"],
+    uses = ["agent-program", "process", "modal"],
     provides = ["sessions", "horizon:ui/hosted-sessions"]
 )]
 mod agent {

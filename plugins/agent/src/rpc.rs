@@ -1,18 +1,19 @@
-//! JSON-RPC over a process of the agent's program (`horizon:ui/agent-program`):
-//! each message a line. A request is answered by the response of its id;
+//! JSON-RPC over a process of the agent's program (`horizon:ui/process`):
+//! each message a line of its standard input or output, as ACP's stdio
+//! transport has it. A request is answered by the response of its id;
 //! what the agent asks of this client, and what it tells it, are handed
 //! to whoever reads.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
-use horizon_ui::guest::bindings::horizon::ui::agent_program::Process;
+use horizon_ui::guest::bindings::horizon::ui::process::Process;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::wait::Slot;
+use crate::wait::{Changes, Slot};
 
 /// Comes back the second time it is polled, the task woken in between.
 async fn yield_once() {
@@ -46,16 +47,51 @@ pub struct Connection {
     next: Cell<u64>,
     waiting: RefCell<HashMap<u64, Slot<Result<Value, String>>>>,
     ended: Cell<bool>,
+    /// What is to be written to its input, in order.
+    unwritten: RefCell<VecDeque<Vec<u8>>>,
+    written: Changes,
 }
 
 impl Connection {
     pub fn new(process: Process) -> Rc<Self> {
-        Rc::new(Self {
+        let connection = Rc::new(Self {
             process,
             next: Cell::new(1),
             waiting: RefCell::default(),
             ended: Cell::new(false),
-        })
+            unwritten: RefCell::default(),
+            written: Changes::default(),
+        });
+        let (mut writer, reader) = horizon_ui::guest::bindings::wit_stream::new::<u8>();
+        connection.process.write(reader);
+        // (Writes what is sent, in order, until the connection is let go
+        // of.)
+        let writing = Rc::downgrade(&connection);
+        horizon_ui::guest::spawn(async move {
+            loop {
+                let Some(connection) = writing.upgrade() else {
+                    return;
+                };
+                let next = connection.unwritten.borrow_mut().pop_front();
+                let seen = connection.written.now();
+                drop(connection);
+                match next {
+                    Some(bytes) => {
+                        if !writer.write_all(bytes).await.is_empty() {
+                            return;
+                        }
+                    }
+                    None => {
+                        let Some(connection) = writing.upgrade() else {
+                            return;
+                        };
+                        let changes = &connection.written;
+                        changes.past(seen).await;
+                    }
+                }
+            }
+        });
+        connection
     }
 
     /// Whether the process has ended, or its program's file has changed.
@@ -63,8 +99,8 @@ impl Connection {
         self.ended.get()
     }
 
-    pub fn superseded(&self) -> bool {
-        self.process.superseded()
+    pub async fn superseded(&self) -> bool {
+        self.process.superseded().await
     }
 
     /// Closes the process's input: it ends, and [`Self::read`] with it.
@@ -73,7 +109,10 @@ impl Connection {
     }
 
     fn send(&self, message: &Value) {
-        self.process.send(&message.to_string());
+        let mut line = message.to_string().into_bytes();
+        line.push(b'\n');
+        self.unwritten.borrow_mut().push_back(line);
+        self.written.moved();
     }
 
     /// Asks `method` with `params`, and gives its result.
@@ -121,8 +160,21 @@ impl Connection {
     /// request, the rest to `heard`. What waited for an answer is told
     /// there is none once it has ended.
     pub async fn read(self: Rc<Self>, heard: impl Fn(Incoming)) {
-        while let Some(line) = self.process.receive().await {
-            let Ok(message) = serde_json::from_str::<Value>(&line) else {
+        let mut output = self.process.read();
+        let mut lines = Lines::default();
+        loop {
+            let line = match lines.next() {
+                Some(line) => line,
+                None => {
+                    let (_, bytes) = output.read(Vec::with_capacity(64 * 1024)).await;
+                    if bytes.is_empty() {
+                        break;
+                    }
+                    lines.extend(bytes);
+                    continue;
+                }
+            };
+            let Ok(message) = serde_json::from_slice::<Value>(&line) else {
                 continue;
             };
             let method = message
@@ -163,5 +215,23 @@ impl Connection {
         for (_, answered) in self.waiting.take() {
             answered.fill(Err("the agent's process has ended".to_string()));
         }
+    }
+}
+
+/// What has been read of the output, cut into lines.
+#[derive(Default)]
+struct Lines(VecDeque<u8>);
+
+impl Lines {
+    fn extend(&mut self, bytes: Vec<u8>) {
+        self.0.extend(bytes);
+    }
+
+    /// The next whole line, without its line end.
+    fn next(&mut self) -> Option<Vec<u8>> {
+        let end = self.0.iter().position(|byte| *byte == b'\n')?;
+        let mut line: Vec<u8> = self.0.drain(..=end).collect();
+        line.pop();
+        Some(line)
     }
 }

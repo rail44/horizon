@@ -623,9 +623,9 @@ interface status-bar {
     mount: func() -> u64;
 }
 
-/// The agents' programs, which the shell starts: Horizon's own, and those
-/// the configuration names (`[agents.<name>]`,
-/// `docs/agent-as-extension-design.md`). What one speaks over its
+/// The agents' programs, as the configuration names them: Horizon's own,
+/// and those of `[agents.<name>]` (`docs/agent-as-extension-design.md`).
+/// A process of one is started with `process`; what it speaks over its
 /// standard input and output is the extension's: JSON-RPC, ACP.
 interface agent-program {
     /// An agent a session can be of.
@@ -647,27 +647,35 @@ interface agent-program {
         trusted-descriptions: bool,
     }
 
-    /// A process of the program, its standard input and output a stream
-    /// of JSON-RPC messages, one to a line. Dropped, its input is closed,
-    /// and it ends.
+    /// The agents, Horizon's own (the default) first.
+    agents: func() -> list<agent>;
+    mcp-servers: func() -> list<mcp-server>;
+}
+
+/// The processes an extension starts, each of a program the configuration
+/// gives it by name, as the shell's children: a process's standard input,
+/// written to, and its standard output, read, as streams of bytes in the
+/// forms of WASI 0.3's (`wasi:cli`'s `write-via-stream`,
+/// `wasi:filesystem`'s `read-via-stream`).
+interface process {
+    /// A process. Dropped, its standard input is closed, and it ends.
     resource process {
-        /// Writes one message.
-        send: func(message: string);
-        /// The next message; none once the process has ended.
-        receive: async func() -> option<string>;
+        /// Its standard output, from where it is now; it ends once the
+        /// program has ended and all of it is read. Read once: a read
+        /// after it gives an empty stream.
+        read: func() -> stream<u8>;
+        /// Writes `data` to its standard input.
+        write: func(data: stream<u8>);
         /// Whether the program's file has changed since this started: a
-        /// new build of the agent is there.
-        superseded: func() -> bool;
-        /// Closes its input: it ends, and `receive` gives none once it
+        /// new build is there.
+        superseded: async func() -> bool;
+        /// Closes its standard input: it ends, and its output ends once it
         /// has.
         close: func();
     }
 
-    /// The agents, Horizon's own (the default) first.
-    agents: func() -> list<agent>;
-    /// Starts a process of the agent `name`'s program as its file is now.
-    start: func(name: string) -> result<process, string>;
-    mcp-servers: func() -> list<mcp-server>;
+    /// Starts a process of the program the configuration names `name`.
+    start: async func(name: string) -> result<process, string>;
 }
 
 /// Sessions an extension hosts, as the workspace keeps them
@@ -756,6 +764,7 @@ world imports {
     import keys;
     import jobs;
     import agent-program;
+    import process;
 }
 
 /// The shared exports with the imports: what the SDK's bindings are made

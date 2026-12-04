@@ -98,12 +98,15 @@ and the shell's public surface, concerns and code shrink.
 3. **The agent extension**: the ACP client over the shell's pipe to the
    agent's program, serving `agent`; the wiki moves to it. Done (#114,
    the owner's choices of 2026-11-28):
-   - `horizon:ui/agent-program`: the shell starts the program the
-     configuration names, else Horizon's own (since #120, any of the
-     configured agents by its name, "Agents of other makers" below),
-     and carries JSON-RPC lines;
-     it says whether the program's file has changed since a process
-     started, and names the MCP servers. Which sessions go to which
+   - `horizon:ui/agent-program`: the configuration's agents and the MCP
+     servers each session is named; `horizon:ui/process`: the shell
+     starts the program the configuration names, else Horizon's own
+     (since #120, any of the configured agents by its name, "Agents of
+     other makers" below), as its child, and carries its standard input
+     and output as streams of bytes (`read`, `write`, in the forms of
+     WASI 0.3's `read-via-stream`/`write-via-stream`; board #121) --
+     cutting them into JSON-RPC lines is the extension's; it says whether
+     the program's file has changed since a process started. Which sessions go to which
      process is the extension's: a new one once the file has changed, an
      older one let go of once nothing holds a session on it.
    - `horizon:ui/hosted-sessions`: the shell's own interface, which an
@@ -200,7 +203,8 @@ Decided (the owner, #120):
 How it is carried:
 
 - `horizon:ui/agent-program` lists the agents (`agents`, the default
-  first) and starts one by its name (`start(name)`); each agent's
+  first), and `horizon:ui/process` starts one by its name
+  (`start(name)`); each agent's
   standard error goes to `agent-<name>.log` beside the default's
   `agent.log`. A program named without a directory is looked for on
   `PATH` for the file whose change says a new build is there.
