@@ -23,7 +23,6 @@ use serde_json::Value;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
-use crate::Services;
 use crate::client_tools::Servers;
 use crate::decision::Decisions;
 use crate::parts::{Item, Part, Show, Shown};
@@ -35,21 +34,26 @@ use crate::tools::jobs::JobsPart;
 use crate::tools::place::Places;
 use crate::tools::worktree::WorktreePart;
 use crate::turn::{Store, first_sections};
+use crate::{DecisionModel, ModelChoice, Services, Start};
 use rpc::{Incoming, Out, RpcError};
 
 /// Serves the client that writes `input` and reads `output` until it closes
-/// `input`. Sessions are recorded in `sessions`; their turns run on one of
-/// `models`, or end at once with why there is none.
+/// `input`, with what the process was `start`ed with. Sessions are recorded
+/// in its sessions directory; their turns run on one of its models, or end
+/// at once with why there is none.
 pub async fn serve(
     input: impl AsyncBufRead + Unpin,
     mut output: impl AsyncWrite + Unpin + Send + 'static,
-    sessions: PathBuf,
-    models: Result<Models, String>,
-    decisions: Option<Decisions>,
-    places: Places,
-    services: Services,
-    context: horizon_config::RawContextConfig,
+    start: Start,
 ) -> anyhow::Result<()> {
+    let decisions = match start.decisions {
+        Some(Ok(DecisionModel(decisions))) => Some(decisions),
+        Some(Err(why)) => {
+            eprintln!("horizon-agent: no decision model: {why}");
+            None
+        }
+        None => None,
+    };
     let (out, mut outgoing) = Out::new();
     let writer = tokio::spawn(async move {
         while let Some(message) = outgoing.recv().await {
@@ -61,12 +65,12 @@ pub async fn serve(
         anyhow::Ok(())
     });
     let agent = Arc::new(Agent {
-        dir: sessions,
-        models: models.map(Arc::new),
+        dir: start.sessions,
+        models: start.model.map(|ModelChoice(models)| Arc::new(models)),
         decisions: decisions.map(Arc::new),
-        places,
-        services,
-        context,
+        places: start.places,
+        services: start.services,
+        context: start.context,
         servers: Arc::default(),
         out,
         sessions: Mutex::default(),

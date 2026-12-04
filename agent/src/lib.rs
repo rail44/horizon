@@ -103,19 +103,7 @@ pub async fn serve_stdio(start: Start) -> anyhow::Result<()> {
     acp::serve(
         tokio::io::BufReader::new(tokio::io::stdin()),
         tokio::io::stdout(),
-        start.sessions,
-        start.model.map(|ModelChoice(model)| model),
-        match start.decisions {
-            Some(Ok(DecisionModel(decisions))) => Some(decisions),
-            Some(Err(why)) => {
-                eprintln!("horizon-agent: no decision model: {why}");
-                None
-            }
-            None => None,
-        },
-        start.places,
-        start.services,
-        start.context,
+        start,
     )
     .await
 }
