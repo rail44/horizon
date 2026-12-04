@@ -76,6 +76,15 @@ pub(in crate::tools) fn execute(place: &Working, input: &EditFiles) -> Response 
     let locks = FileLocks::acquire(lock_paths);
     let _guards = locks.hold();
 
+    let (targets, mut outcomes) = place_edits(place, edits);
+    mark_overlaps(&targets, &mut outcomes);
+    if let Some((failed_index, message)) = placement_failure(&outcomes) {
+        return refused(edits, outcomes, failed_index, message);
+    }
+    write_targets(place, edits, &targets, outcomes)
+}
+
+fn place_edits(place: &Place, edits: &[Edit]) -> (Vec<Target>, Vec<Option<EditOutcome>>) {
     let mut outcomes: Vec<Option<EditOutcome>> = vec![None; edits.len()];
     let mut targets: Vec<Target> = Vec::new();
     let mut by_path: HashMap<PathBuf, usize> = HashMap::new();
@@ -99,7 +108,11 @@ pub(in crate::tools) fn execute(place: &Working, input: &EditFiles) -> Response 
             Err(message) => outcomes[index] = Some(EditOutcome::Failed { message }),
         }
     }
-    for target in &targets {
+    (targets, outcomes)
+}
+
+fn mark_overlaps(targets: &[Target], outcomes: &mut [Option<EditOutcome>]) {
+    for target in targets {
         if let Some((first, second)) = overlapping(&target.placed) {
             outcomes[second] = Some(EditOutcome::Failed {
                 message: format!(
@@ -110,31 +123,35 @@ pub(in crate::tools) fn execute(place: &Working, input: &EditFiles) -> Response 
             });
         }
     }
+}
 
-    let failed: Vec<usize> = (outcomes.iter().enumerate())
-        .filter(|(_, outcome)| matches!(outcome, Some(EditOutcome::Failed { .. })))
-        .map(|(index, _)| index)
+fn placement_failure(outcomes: &[Option<EditOutcome>]) -> Option<(usize, String)> {
+    let mut failures = outcomes.iter().enumerate().filter_map(|(index, outcome)| {
+        if let Some(EditOutcome::Failed { message }) = outcome {
+            Some((index, format!("edit at index {index} failed: {message}")))
+        } else {
+            None
+        }
+    });
+    let (first, reason) = failures.next()?;
+    let reasons: Vec<_> = std::iter::once(reason)
+        .chain(failures.map(|(_, reason)| reason))
         .collect();
-    if !failed.is_empty() {
-        let reasons: Vec<String> = failed
-            .iter()
-            .filter_map(|&index| match &outcomes[index] {
-                Some(EditOutcome::Failed { message }) => {
-                    Some(format!("edit at index {index} failed: {message}"))
-                }
-                _ => None,
-            })
-            .collect();
-        let message = format!(
-            "{}. No file was written — fix the failed edit(s) and resend the whole list.",
-            reasons.join("; ")
-        );
-        return refused(edits, outcomes, failed[0], message);
-    }
+    let message = format!(
+        "{}. No file was written — fix the failed edit(s) and resend the whole list.",
+        reasons.join("; ")
+    );
+    Some((first, message))
+}
 
-    let mut file_count = 0;
+fn write_targets(
+    place: &Working,
+    edits: &[Edit],
+    targets: &[Target],
+    mut outcomes: Vec<Option<EditOutcome>>,
+) -> Response {
     let mut versions: Vec<Option<String>> = vec![None; edits.len()];
-    for target in &targets {
+    for (file_count, target) in targets.iter().enumerate() {
         let version = match write(place, target) {
             Ok(version) => version,
             Err(message) => {
@@ -155,8 +172,16 @@ pub(in crate::tools) fn execute(place: &Working, input: &EditFiles) -> Response 
         for (index, _) in &target.placed {
             versions[*index] = version.clone();
         }
-        file_count += 1;
     }
+    applied(edits, targets, outcomes, versions)
+}
+
+fn applied(
+    edits: &[Edit],
+    targets: &[Target],
+    outcomes: Vec<Option<EditOutcome>>,
+    versions: Vec<Option<String>>,
+) -> Response {
     let mut receipts = receipts(edits, outcomes);
     for (receipt, version) in receipts.iter_mut().zip(versions) {
         receipt.content_version = version;
@@ -174,7 +199,7 @@ pub(in crate::tools) fn execute(place: &Working, input: &EditFiles) -> Response 
     Response::succeeded(FileEdits {
         applied_count: receipts.len(),
         edits: receipts,
-        file_count,
+        file_count: targets.len(),
         failed_index: None,
         message: None,
     })
