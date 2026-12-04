@@ -28,10 +28,12 @@ Status: 「最初の形」と、移植の「ファイルのツール・bash・�
 | ツール | `ToolOperation` への登録、`ToolProvider<S>`。MCP サーバー(stdio・streamable HTTP)は `ExtensionOperation` が載せ、`ExtensionSource` で提示するツール(`tools`)・実行してよいか(`accepts`)・結果の加工(`decorate`)・prompt の節を変える |
 | 承認 | `ToolApproval`(`check`・`on_confirmation`)。`ToolApprovalOperation` は一つの `ToolApproval` を取るので、方針を重ねるときはそれらを束ねる `ToolApproval` を書く |
 | メモリと文脈 | operation の `prompt_parts`(system prompt の名前付きの節)・`moim_parts`(要求ごとの文脈)・`run`(メッセージの追記)。圧縮は `CompactionOperation`(要約のモデルとトークンの見積もりを差し替える)。skill は `SkillSource` |
-| 要求 | `InferenceRequestPreparer`(送る system prompt・ツール・追加のメッセージ)。先頭部分の固定(`agent-core-extension-design.md` の「解決」の段)はここに置ける |
+| 要求 | `InferenceRequestPreparer`(送る system prompt・ツール・追加のメッセージ)。operation が `prompt_parts` で出した節は、ランタイムの preparer が記録の節と比べ、違う分を `prompt` に書いてから、記録の節を送る |
 | 記録と観測 | 会話の読み込みは `SessionLoader`、効果の保存は `EffectHandler` で、どちらもランタイムの実装。途中の出力は `Emitter` のイベント |
 
 実行時に足せるのは MCP サーバーだけで、ほかはコードで組む。
+
+ランタイムが step を並べるのは一か所(`agent/src/turn.rs` の `steps`)で、goose の `state_machine_builder.rs` と同じく、ターンの材料(モデル、判定のモデル、承認の mode、継続の判断の可否、`task` を動かすもの)を受けて、どの部品を載せるかもそこで決める。部品は operation・`ToolProvider`・`ToolApproval` として並び、system prompt の節は `prompt_parts` で、記録は効果か名前付きの状態(下の「部品の記録」)で出す。
 
 サンドボックスは oi-kit にも goose にも無い(goose の shell は Flatpak の中からホストで動かす扱いだけ)。Fence による `bash` の封じ込め(`docs/sandbox-runtime-design.md`)は、ランタイムのツールと承認の実装として持つ。
 
@@ -56,11 +58,13 @@ goose 本体(`goose` crate)にある hooks(Open Plugins の形式のコマンド
 | `prompt` | system prompt の節(名前ごと、`null` で外す)と、足したツール・外したツール。最初の要求で全部、以降は変わった分 | ランタイムの `InferenceRequestPreparer` |
 | `model_change`・`thinking_level_change` | モデル、reasoning effort | ACP の `session/set_config_option` |
 | `usage` | 一回の要求の usage | `InferenceEffect::record_usage` |
-| `job_started`・`job_ended` | バックグラウンドのジョブの id(`job`)と、始まりならコマンドと出力のファイル | `bash` のジョブ(「バックグラウンドのジョブ」) |
+| `state` | 部品の名前(`part`)と、その部品だけが読む値(`value`) | 部品(下の「部品の記録」) |
 
-### 拡張の記録
+### 部品の記録
 
-コアの行の型は `Entry<X>` で、上の種類のほかに拡張の記録を入れる `Ext(X)` を持つ。`X` はランタイムが組み込む拡張の記録の型を並べた enum で、記録の型ごとに `type` の名前を持つ。記録を書く operation は効果の型に `E: From<その記録の型>` を求めるので、ランタイムの `X` と効果の型に足していない記録は、コンパイルが通らない。このビルドが知らない `type` の行は、`X` の `Unknown`(中身は JSON のまま)として読む。
+部品が記録に残すものは、会話のメッセージに付ける operation のメモ(`message_edit` の note)か、`state` の行の一種類にする(goose の `GooseEffect::SetExtensionState`、pi の `custom` と同じ形)。コアは `state` の値の中身を知らず、部品は fold が順に集めた自分の名前の値から、自分の状態を組み立て直す。書くのは、machine の中の部品は効果(`State`)を返して、machine の外で起きること(judge の判定、ジョブの始まりと終わり、タイトル)は部品が記録に直接。今ある名前は `judge`・`continuation`(判定)、`title`、`jobs`(バックグラウンドのジョブと `task` の子の始まりと終わり)。
+
+このビルドが知らない `type` の行は、読み捨てずに `Unknown` として枝の中の位置に残し、何もしない行として読む(次の行の `parentId` がその行を指すので、捨てると枝がそこで切れる)。`state` を入れる前の記録の、部品ごとの種類だった行(`judge_verdict`・`continuation_verdict`・`title`・`job_started` など)もこう読むので、それらから組み立てていたタイトルやジョブは出ない。
 
 セッションをまたぐ状態(長く覚えるメモリなど)は記録に入れず、その拡張が自分の保存先を持つ。承認の確認の要求と答えは oi-kit のメッセージとして `message` に入る。
 
@@ -173,8 +177,8 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 - **モデル**: `small_model` が届くプロバイダを指していればそれ、なければセッションのモデル。effort はそのモデルが取る最も低いもの、道具は渡さない。
 - **時機**: 人の最初の依頼を受けたとき(題がまだなく、記録に人の依頼がまだないとき)に一度、ターンと並行して。ターンは題を待たない。作り直さない。10 秒で来なければ作らない。
 - **渡すもの**: 最初の依頼の先頭 1,000 文字を `<request>` で包んで。答えは最初の空でない行の、引用符と末尾の句読点を除いた 80 文字まで。
-- **記録**: 記録の `title` の行(`title` と、何が付けたか `by`: `model`・`task`)。fold は最後のものを持つ。
-- **ACP**: 作ったら `session_info_update` の `title` で送り、resume のときにも送り直す。`session/list` の `title` には、各記録の先頭 256 KiB にある最後の `title` の行を入れる(一覧のために記録を全部は読まない。最初の依頼から作る題は、ふつうこの範囲にある)。題がない間、`plugins/agent` は最初の依頼の文面を題にする。
+- **記録**: 記録の `state` の行(`title`。値は `title` と、何が付けたか `by`: `model`・`task`)。最後のものを使う。
+- **ACP**: 作ったら `session_info_update` の `title` で送り、resume のときにも送り直す。`session/list` の `title` には、各記録の先頭 256 KiB にある最後のタイトルの行を入れる(一覧のために記録を全部は読まない。最初の依頼から作る題は、ふつうこの範囲にある)。題がない間、`plugins/agent` は最初の依頼の文面を題にする。
 - **`task` の子**: モデルでは作らず、`task` の `description` を `by: task` で記録する。
 - **人が付け直すこと**: まだない(ACP の `session/set_title` は草案)。`by` に人の値を足し、人の題があれば作らない形にできる。
 
@@ -186,7 +190,7 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 - **下の階層**: `fs_read`・`fs_write`・`fs_edit` がファイルを読み書きしたとき、そのファイルの階層からリポジトリの最上位までの各階層の `AGENTS.md` のうち、system prompt の節にないものを、モデルに問う前に、モデルにだけ見えるユーザーのメッセージで渡す(`agent/src/instructions/nested.rs`)。上の階層を先に並べ、`<instructions>` で囲み、Horizon が書いたもので人のものではないことを添える。見出しと大きさの上限は節と同じ。一度渡したファイルは、モデルが見る会話にそのままある間は渡さず、圧縮で消えたときと中身が変わったときは、次に触れたときにもう一度渡す(メッセージの note に、ファイルごとの中身の指紋を残す)。古いツール結果の消去はこのメッセージを消さず、圧縮の後に置き直す人のプロンプトにはこのメッセージを数えない。`fs_glob`・`fs_grep`・`bash` は触れたことにしない。形は Gemini CLI・OpenCode・Kilo・goose のソースと、Claude Code・Amp・Cursor の文書を調べて決めた(2026-12-04 時点。どれも起動時ではなく触れたときに読み、触れた階層から上へ辿る)。
 - **置く場所**: system prompt の `agents_md` の節。各ファイルの見出しは、ユーザーのものは `~/.agents/AGENTS.md`、プロジェクトのものはリポジトリの最上位からの場所(worktree に入っても文面が変わらない)。クライアントが `session/new` の `systemPrompt` で渡すものは、別の節(`instructions`)のまま。
 - **大きさ**: 窓の 5%(窓が分からなければ 32 KiB)まで。超えたらそこで切り、切ったことと、読み残したファイルの絶対パスを書き添える(`fs_read` で読める)。
-- **読み直し**: skill と同じく、ターンの始めごとに読み、記録の節と違えば `prompt` の差分として書く。worktree に入ったときや、ファイルを直したときにも追従する。
+- **読み直し**: skill と同じく、ターンの始めごとに読み、節を operation(`instructions::Repository`)の `prompt_parts` で出す。記録の節と違えば、要求を組むときに `prompt` の差分として書かれる。worktree に入ったときや、ファイルを直したときにも追従する。
 - **信頼**: `config.toml` の `trusted_projects` に、プロジェクトの主チェックアウトの最上位(worktree なら主チェックアウトのもの、リポジトリの外なら働く場所)がそのままあるときだけ、プロジェクトのファイル(下の階層のものも)と skill を読む。ユーザーのファイルと skill は常に読む。
 - **`task` の子**: 子も同じ節を持ち、下の階層のファイルも同じく受け取る。
 
@@ -199,7 +203,7 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 - **frontmatter の読み方**: 最初の行の `---` から次の `---` の行まで。YAML として読めなければ、最上位の値のうち `: ` を含み引用符などで始まらないものを単一引用符で包んで読み直す(他の実装向けに書かれた skill に多い `description: …Trigger words: …` の形。Codex と同じ扱いで、実装者向けの文書の勧め)。それでも読めないもの、`name` のないもの、`name` に `/` を含むものは skill にせず、ファイルと理由をエージェントのログに書き、そのセッションで初めて見つけたときに一度だけ、ACP の `notice`(警告)でクライアントに知らせる。
 - **名前が重なったとき**: 先に見つけたものが勝つ。近い階層が遠い階層に、プロジェクトがユーザーに、同じ階層では `.horizon` が `.agents` に勝つ。
 - **一覧**: system prompt の `skills` の節に、名前・説明・置き場所を並べる。大きさは窓の 2%(窓が分からなければ 8,000 文字)まで。超えれば説明を縮め(40 文字まで)、それでも超えれば名前の順で後ろの skill を省き、省いた数を書く。frontmatter が `disable-model-invocation: true` の skill は載せない(人が呼ぶ口がまだないので、どこにも出ない)。`allowed-tools` は承認を変えない。
-- **探し直し**: ターンの始めごとに探し、一覧が記録の節と違えば `prompt` の差分として書く。skill が一つもなければ、節を消し、`load_skill` も出さない。
+- **探し直し**: ターンの始めごとに探し、一覧を operation(`skills::Skills`。oi-kit の `SkillOperation` を包み、節だけをこの一覧にする)の `prompt_parts` で出す。記録の節と違えば、要求を組むときに `prompt` の差分として書かれる。skill が一つもなければ operation を並べないので、節は消え、`load_skill` も出さない。
 - **読み込み**: oi-kit の `SkillOperation` の `load_skill`(`name`)。本文・skill のディレクトリ・添付ファイルの一覧を返し、添付ファイルは `load_skill("<skill>/<path>")` で読む(256 KiB まで)。呼ぶたびに探し直すので、会話の途中で直した skill もそのとき読める。承認は求めない。
 - **信頼**: リポジトリの skill は、プロジェクトが `trusted_projects` にあるときだけ読む。ユーザーの skill は常に読む。
 - **人が呼ぶこと**: slash command(oi-kit の `SkillOperation::commands` と `SlashCommandOperation`)はまだ入れない。`plugins/agent` のビューは ACP の available commands を扱い、`/` で始まる入力に補完の一覧を出す(2026-12-03、`docs/agent-pane-design.md` の Input Model)ので、残るのはこのエージェントがコマンドを送り、プロンプトの先頭の `/name` を解釈すること。
@@ -235,9 +239,9 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 - **判定のモデル**: `config.toml` の `decision_model` を、そのプロバイダの項目の `decision_url`(System One の形、Clef が答える)で呼ぶ。鍵はプロバイダの `api_key_env` で、プロセスの始めに一度読む。設定がない、または届かないときは、judge も継続の判断もない(届かないときは標準エラーに書く)。
 - **モード**: id `mode`、分類 `mode`、値は権限の狭いものから `read-only`・`ask`(封じ込めの tier が聞くものは人に聞く)・`auto`(人に聞く前に judge が判定する)。既定は `auto`。判定のモデルがないときは `auto` を出さず、既定は `ask`。走らせるモデルがない(プロバイダの鍵がない)ときも、mode と continuation はモデルに依らないので出し、変えられる。途中でも変えられ、次のターンから効く。
 - **`read-only`**: セッションの一時ディレクトリの外を変えない。`fs_write`・`fs_edit`・`worktree_enter` と、sandbox の外で動く `bash` は、聞かずに拒み、mode のために動かなかったことを道具の結果でモデルに返す。道具は隠さないので、切り替えても道具の一覧(とプロンプトのキャッシュ)は変わらない。sandbox の中の `bash` はセッションの一時ディレクトリにしか書けず、その旨を結果に添える。ほかの呼び出し(作業場所の外を読む、まだ届かない host に届く)は `ask` と同じく人に聞く。クライアントが渡した道具は tier のまま(wiki の回答がコメントを書けるように)。`task` の子は親の mode を受け継ぐ。形は Codex の `read-only`、Claude Code・Gemini CLI の `plan`、OpenCode の plan のエージェントを調べて決めた(2026-12-03 時点。多くは呼び出しを拒み、理由を返す)。Horizon の中では、wiki の回答のセッションを `plugins/agent` が `session/new` の直後に `session/set_config_option` で `read-only` にし、エージェントがそれを受けなければセッションを閉じる。
-- **judge**: `auto` のとき、tier が聞く呼び出しをすべて判定に回す。問いは一つ `ask_human`(人が承認すべき確率、`noul`)で、0.2 以下なら聞かずに実行し、それより上、答えがない、失敗、60 秒のタイムアウトは人に聞く。judge は自分では拒まない。渡すのは、人の発言(新しい方から 40,000 文字)、呼び出しの名前と引数、説明(組み込みのツールの説明か、クライアントが `_meta.horizon.trustedDescriptions` で保証するサーバーのツールの説明)、届く host、sandbox の外で動くか。モデルの文章とツールの結果は渡さない。指示文は Horizon の固定の文で、呼び出しの中身は state にだけ入れる(旧版の文のまま。主チェックアウトと `.git` への書き込みを境界の例に足した)。判定は記録の `judge_verdict` に残す(較正の材料)。
-- **継続の判断**: 真偽値の option `continuation`(分類なし、既定はオン、判定のモデルがあるときだけ)。モデルがツールを呼ばずに文章で返事を終えたとき、判定のモデルに `next_speaker`(`user` か `model`)を聞き、`model` の確率が 0.8 以上なら、「続けよ」という user メッセージ(人にも見える)を足してターンを続ける。1 ターンに 3 回まで、待つのは 10 秒まで。続けないと決めた返事の後には隠れた印を置き、同じ返事についてもう一度聞かない。判定は記録の `continuation_verdict` に残す。oi-kit の operation として推論の前に置く。
-- **記録**: mode と continuation の変更は `option_change`(option の id と値)で、ほかの機構の option も同じ型で残す。`judge_verdict`・`continuation_verdict` は会話には入らない。拡張の記録の型(`Ext`)はまだ作らず、コアの型として持つ。
+- **judge**: `auto` のとき、tier が聞く呼び出しをすべて判定に回す。問いは一つ `ask_human`(人が承認すべき確率、`noul`)で、0.2 以下なら聞かずに実行し、それより上、答えがない、失敗、60 秒のタイムアウトは人に聞く。judge は自分では拒まない。渡すのは、人の発言(新しい方から 40,000 文字)、呼び出しの名前と引数、説明(組み込みのツールの説明か、クライアントが `_meta.horizon.trustedDescriptions` で保証するサーバーのツールの説明)、届く host、sandbox の外で動くか。モデルの文章とツールの結果は渡さない。指示文は Horizon の固定の文で、呼び出しの中身は state にだけ入れる(旧版の文のまま。主チェックアウトと `.git` への書き込みを境界の例に足した)。判定は記録の `state` の行(`judge`)に残す(較正の材料)。
+- **継続の判断**: 真偽値の option `continuation`(分類なし、既定はオン、判定のモデルがあるときだけ)。モデルがツールを呼ばずに文章で返事を終えたとき、判定のモデルに `next_speaker`(`user` か `model`)を聞き、`model` の確率が 0.8 以上なら、「続けよ」という user メッセージ(人にも見える)を足してターンを続ける。1 ターンに 3 回まで、待つのは 10 秒まで。続けないと決めた返事の後には隠れた印を置き、同じ返事についてもう一度聞かない。判定は記録の `state` の行(`continuation`)に残す。oi-kit の operation として推論の前に置く。
+- **記録**: mode と continuation の変更は `option_change`(option の id と値)で、ほかの機構の option も同じ型で残す。judge と継続の判断の判定は `state` の行で、会話には入らない。
 - **ビュー**: `plugins/agent` に「Session Options…」(`session-options`)を足した。モデルと effort 以外の option を並べ、選択式は値を選び、真偽値は選ぶと切り替わる(Zed の「その他」メニュー、CodeCompanion の一覧と同じ形)。`horizon-session-model` の fold は、それらを `other_options` として持つ。
 - 閾値(0.2、0.8)は旧版の初期値のままで、較正していない。
 
