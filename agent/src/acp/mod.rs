@@ -28,11 +28,10 @@ use crate::decision::Decisions;
 use crate::parts::{Calls, Item, Part, Settings, Show, Shown};
 use crate::provider::Models;
 use crate::record::{self, Entry, Record, Section};
-use crate::titles;
 use crate::tools::place::Places;
 use crate::turn::{Store, first_sections};
 use crate::{DecisionModel, ModelChoice, Services, Start};
-use crate::{assembly, provider, task};
+use crate::{assembly, provider};
 use rpc::{Incoming, Out, RpcError};
 
 /// Serves the client that writes `input` and reads `output` until it closes
@@ -242,16 +241,13 @@ impl Agent {
     /// The sessions recorded here, each in the directory it works in: one
     /// held here that entered a worktree, in the worktree.
     fn list(&self) -> v2::ListSessionsResponse {
-        // A task's session is shown through the session that started it.
         let sessions = (record::sessions(&self.dir).into_iter())
-            .map(|header| (Record::at(&self.dir, &header.id), header))
-            .filter(|(record, _)| task::of(record).is_none())
-            .map(|(record, header)| {
+            .filter_map(|header| {
+                let listed = assembly::listed(&Record::at(&self.dir, &header.id))?;
                 let cwd = (self.held(&header.id)).map_or(header.cwd, |session| {
                     session.store.place().root().to_path_buf()
                 });
-                let title = titles::listed(&record);
-                v2::SessionInfo::new(v2::SessionId::new(header.id), cwd).title(title)
+                Some(v2::SessionInfo::new(v2::SessionId::new(header.id), cwd).title(listed.title))
             })
             .collect();
         v2::ListSessionsResponse::new(sessions)

@@ -12,8 +12,7 @@ use oi_kit_agent::unhandled_tool_calls::UnhandledToolCallsOperation;
 use crate::context::{Clearing, Compaction};
 use crate::parts::{Calls, Part, Settings, ShowsCalls};
 use crate::provider::{self, Models};
-use crate::record::Folded;
-use crate::record::Record;
+use crate::record::{Folded, Record};
 use crate::reports::JobReports;
 use crate::titles::{self, Titling};
 use crate::tools::jobs::JobsPart;
@@ -151,3 +150,24 @@ pub(crate) fn session_parts(
         Arc::new(WorktreePart::new(record)),
     ]
 }
+
+/// What a session's line in the list of sessions says, read from `record`
+/// alone, without holding the session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Listed {
+    pub(crate) title: Option<String>,
+}
+
+/// The line of the session of `record` in the list of sessions: its title;
+/// `None` for a task's child, shown through the session that started it.
+pub(crate) fn listed(record: &Record) -> Option<Listed> {
+    if task::of(record).is_some() {
+        return None;
+    }
+    Some(Listed {
+        title: titles::listed(record),
+    })
+}
+
+#[cfg(test)]
+mod tests;

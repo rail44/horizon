@@ -85,6 +85,23 @@ impl Decisions {
         Some(Self::reach(config, key, timeout))
     }
 
+    /// One that reaches nothing, for tests that only need there to be one.
+    #[cfg(test)]
+    pub(crate) fn for_test() -> Self {
+        let client = ApiClient::with_timeout_and_tls(
+            "http://127.0.0.1:9".to_string(),
+            AuthMethod::BearerToken("key".to_string()),
+            Duration::from_secs(1),
+            None,
+        )
+        .expect("a client");
+        Self {
+            client,
+            path: "decide".to_string(),
+            model: "decider".to_string(),
+        }
+    }
+
     fn reach(
         config: &RawConfig,
         key: impl Fn(&str) -> Option<String>,

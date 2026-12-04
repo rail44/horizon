@@ -49,7 +49,7 @@ ACP の側は、セッションの時機ごとに部品を呼ぶ(`Part`): 見せ
 
 セッションを持つ間に部品が保つものは、型ごとに一つの値を置くセッションの置き場(`parts::Data`。Codex の `ExtensionData` と同じ形)に置く: バックグラウンドのジョブと子(`Jobs`)、人が許したこと(届く host と主チェックアウトへの書き込み、`approval::Allowed`)、ターンの始めの承認の mode、子であること(`task::Task`)、ツールが触れたファイル(`tools::Reached`)、読めなかったと伝えた skill のファイル(`skills::Told`)。置き場はセッションの作業場所より長く生き、worktree に入って作業場所が変わっても残る。作業場所(`tools::place::Place`)が持つのは、作業場所そのもの、grants、sandbox、一時ディレクトリ、読んだファイルの版だけ。組み込みのツールは作業場所と置き場を合わせたもの(`tools::Working`)で動く。検索のサービスと指示文の読み方はエージェント全体のもの(`Services`)で、ターンの組み立てが使う部品に渡す。
 
-子を動かす `task` の実装(`agent/src/acp/tasks.rs`)は、ターンを回す ACP の側の仕組みで子を動かすので、ACP の側にある。`session/list` のタイトルと子の除外も、ACP の側にある。
+子を動かす `task` の実装(`agent/src/acp/tasks.rs`)は、ターンを回す ACP の側の仕組みで子を動かすので、ACP の側にある。`session/list` の一行(タイトルと、子を出さないこと)は、セッションを持たずに記録だけから `assembly.rs` の `listed` が作り、ACP の側はそれを写す。
 
 部品はセッションに設定を出せる(`parts::Settings`): 承認の mode(`approval::Modes`)と、判定のモデルがあるときの継続の判断(`continuation::Toggle`)。設定の値は記録の `option_change` に残り、部品が自分の値を記録から読む(`approval::mode`・`continuation::on`)。ACP の側は、設定を ACP の config option に写し(`acp/options.rs` の `of_settings`)、`session/set_config_option` を設定を持つ部品に回すだけで、設定の名前を知らない。モデルと effort の選び方はコア(`provider::selection`)で、その config option は ACP の側が出す。`task` の子は親の設定を写して始まり、継続の判断は子では動かない(ターンの組み立てが決める)。
 

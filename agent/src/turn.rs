@@ -479,4 +479,4 @@ pub(crate) fn inference<'a>(turn: &Turn<'a>) -> assembly::TurnStep<'a> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -39,9 +39,9 @@ fn the_pieces_of_one_message_are_one_entry_and_the_effects_keep_their_order() {
 
 /// A provider that answers every request with `answer` and keeps the
 /// system prompt it was sent.
-struct Answering {
-    answer: &'static str,
-    systems: Mutex<Vec<String>>,
+pub(crate) struct Answering {
+    pub(crate) answer: &'static str,
+    pub(crate) systems: Mutex<Vec<String>>,
 }
 
 #[async_trait]
