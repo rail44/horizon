@@ -782,38 +782,52 @@ fn listed(answer: &EnvelopeBody) -> Vec<(String, String, PathBuf)> {
         .collect()
 }
 
-#[test]
-fn an_extension_is_used_from_its_file_for_now_in_place_of_the_one_of_its_name() {
-    let directory = directory("use");
-    // A build of the Markdown view that is not the shell's own: its title
-    // tells them apart.
-    let tried = directory.join("tried.wasm");
+/// The shell, with a configuration that, read again, names the fixture
+/// (which says when it has been read), and a build of the Markdown view
+/// that is not the shell's own, titled apart from it: the shell and that
+/// build's file.
+fn with_a_markdown_of_another_build() -> (Opened, PathBuf) {
+    let tried = directory("use").join("tried.wasm");
     std::fs::write(&tried, retitled(&component())).unwrap();
-    // (The configuration read again names another extension, which says
-    // when it has been read.)
     let named = fixture().to_string_lossy().into_owned();
-    let reload = Box::new(move || {
-        Ok(horizon_config::RawConfig {
-            extensions: vec![named.clone()],
-            ..horizon_config::RawConfig::default()
-        })
-    });
     let opened = open_with(Opening {
-        reload: Some(reload),
+        reload: Some(Box::new(move || {
+            Ok(horizon_config::RawConfig {
+                extensions: vec![named.clone()],
+                ..horizon_config::RawConfig::default()
+            })
+        })),
         ..Opening::default()
     });
-    let of = |name: &str| {
-        (opened.extensions().into_iter())
+    (opened, tried)
+}
+
+impl Opened {
+    /// Where the extension `name` loaded is from, and its file.
+    fn source_of(&self, name: &str) -> Option<(String, PathBuf)> {
+        (self.extensions().into_iter())
             .find(|(named, ..)| named == name)
             .map(|(_, source, file)| (source, file))
-    };
-    let titled = |title: &str| opened.in_chooser(title);
-    assert_eq!(of("markdown"), Some(("own".to_string(), component())));
-    assert!(titled("Markdown") && !titled("Notebook"));
+    }
 
-    // Used: the file's in place of the shell's own, and said so.
-    let args = serde_json::json!({ "file": tried.to_string_lossy() });
-    let answer = opened.answered("extension-use", args.clone());
+    /// `horizon extension use <file>`.
+    fn use_file(&self, file: &Path) -> EnvelopeBody {
+        self.answered(
+            "extension-use",
+            serde_json::json!({ "file": file.to_string_lossy() }),
+        )
+    }
+}
+
+/// An extension used from a file, for now, is in place of the one of its
+/// name, and said so.
+#[test]
+fn an_extension_used_from_a_file_is_in_place_of_the_one_of_its_name() {
+    let (opened, tried) = with_a_markdown_of_another_build();
+    let own = Some(("own".to_string(), component()));
+    assert_eq!(opened.source_of("markdown"), own);
+    assert!(opened.in_chooser("Markdown") && !opened.in_chooser("Notebook"));
+    let answer = opened.use_file(&tried);
     assert!(
         listed(&answer).contains(&(
             "markdown".to_string(),
@@ -823,39 +837,54 @@ fn an_extension_is_used_from_its_file_for_now_in_place_of_the_one_of_its_name() 
         "{answer:?}"
     );
     assert_eq!(
-        of("markdown"),
-        Some(("temporary".to_string(), tried.clone()))
+        opened.source_of("markdown"),
+        Some(("temporary".to_string(), tried))
     );
-    assert!(titled("Notebook") && !titled("Markdown"));
+    assert!(opened.in_chooser("Notebook") && !opened.in_chooser("Markdown"));
     assert_eq!(opened.extensions().len(), 8);
+}
 
-    // A file that is no extension is refused, and nothing changes.
-    let none = directory.join("none.wasm");
+/// A file that is no extension is refused, and nothing changes.
+#[test]
+fn a_file_that_is_no_extension_is_refused_for_use() {
+    let (opened, tried) = with_a_markdown_of_another_build();
+    let none = tried.with_file_name("none.wasm");
     std::fs::write(&none, b"not a component").unwrap();
-    let refused = opened.answered(
-        "extension-use",
-        serde_json::json!({ "file": none.to_string_lossy() }),
-    );
-    std::assert_matches!(refused, EnvelopeBody::Error { .. });
+    std::assert_matches!(opened.use_file(&none), EnvelopeBody::Error { .. });
     assert_eq!(
-        of("markdown"),
-        Some(("temporary".to_string(), tried.clone()))
+        opened.source_of("markdown"),
+        Some(("own".to_string(), component()))
     );
+}
 
-    // The configuration read again leaves it in.
+/// The configuration read again leaves an extension used from a file in.
+#[test]
+fn the_configuration_read_again_leaves_what_is_used_from_a_file() {
+    let (opened, tried) = with_a_markdown_of_another_build();
+    opened.use_file(&tried);
     opened.shell.execute(CommandId::ReloadConfig);
-    opened.until("the configuration's extension", || of("fixture").is_some());
+    opened.until("the configuration's extension", || {
+        opened.source_of("fixture").is_some()
+    });
     assert_eq!(
-        of("fixture").map(|(source, _)| source).as_deref(),
+        opened
+            .source_of("fixture")
+            .map(|(source, _)| source)
+            .as_deref(),
         Some("configured")
     );
     assert_eq!(
-        of("markdown"),
-        Some(("temporary".to_string(), tried.clone()))
+        opened.source_of("markdown"),
+        Some(("temporary".to_string(), tried))
     );
+}
 
-    // Reset by its name: the shell's own again. One that is not in use
-    // for now is refused.
+/// Reset by its name, an extension used from a file is the shell's own
+/// again; one that is not in use for now is refused.
+#[test]
+fn an_extension_reset_by_its_name_is_the_shells_own_again() {
+    let (opened, tried) = with_a_markdown_of_another_build();
+    opened.use_file(&tried);
     let refused = opened.answered("extension-reset", serde_json::json!({ "name": "wiki" }));
     std::assert_matches!(refused, EnvelopeBody::Error { .. });
     let answer = opened.answered("extension-reset", serde_json::json!({ "name": "markdown" }));
@@ -863,47 +892,97 @@ fn an_extension_is_used_from_its_file_for_now_in_place_of_the_one_of_its_name() 
         listed(&answer).contains(&("markdown".to_string(), "own".to_string(), component())),
         "{answer:?}"
     );
-    assert!(titled("Markdown") && !titled("Notebook"));
+    assert!(opened.in_chooser("Markdown") && !opened.in_chooser("Notebook"));
+}
 
-    // Used again, and let go of by the shell's own command.
-    opened.answered("extension-use", args);
+/// The shell's own command lets go of what is used from files.
+#[test]
+fn the_shells_reset_command_lets_go_of_what_is_used_from_files() {
+    let (opened, tried) = with_a_markdown_of_another_build();
+    opened.use_file(&tried);
     assert_eq!(
-        of("markdown"),
-        Some(("temporary".to_string(), tried.clone()))
+        opened.source_of("markdown"),
+        Some(("temporary".to_string(), tried))
     );
     opened.shell.execute(CommandId::ResetExtensions);
     opened.until("the shell's own", || {
-        of("markdown") == Some(("own".to_string(), component()))
+        opened.source_of("markdown") == Some(("own".to_string(), component()))
     });
-    let _ = std::fs::remove_dir_all(&directory);
 }
 
-#[test]
-fn an_extension_puts_a_view_over_the_workspace_and_hears_it_taken_away() {
-    use horizon::workspace::Modal;
-
+/// The fixture's `over` view in a pane, which puts a view over the
+/// workspace by its command, `show-over`: the shell, once that view is
+/// there and laid out, with the keys.
+fn with_a_view_over_the_workspace() -> Opened {
     let opened = open_with(Opening {
         extensions: vec![fixture()],
         ..Opening::default()
     });
     opened.new_fixture("over");
     opened.until("the pane's view", || opened.text().contains("nothing over"));
-    let over = || matches!(opened.shell.modal(), Some(Modal::Extension(_)));
-    let show = || {
-        assert!(opened.shell.execute_plugin("show-over"));
-        opened.until("the view over the workspace", || {
-            over() && opened.text().contains("over the workspace")
-        });
-        // (Laid out, it has the keys.)
-        opened.settle();
-    };
+    assert!(opened.shell.execute_plugin("show-over"));
+    opened.until("the view over the workspace", || {
+        opened.over() && opened.text().contains("over the workspace")
+    });
+    // (Laid out, it has the keys.)
+    opened.settle();
+    opened
+}
 
-    // The pane's command puts a view over the workspace. Escape, which
-    // the view has no use for, leaves it: the view is gone from the
-    // page, and the extension hears and lets go of it.
-    show();
+impl Opened {
+    /// Whether an extension's view is over the workspace.
+    fn over(&self) -> bool {
+        matches!(
+            self.shell.modal(),
+            Some(horizon::workspace::Modal::Extension(_))
+        )
+    }
+
+    /// The view over the workspace gone from the page, and the extension
+    /// told so, for the `count`th time.
+    fn taken_away(&self, count: usize) {
+        self.until("the view left", || !self.over());
+        self.until("the extension told", || {
+            self.text().contains(&format!("taken away {count}"))
+        });
+        assert!(
+            !self.text().contains("over the workspace"),
+            "{}",
+            self.text()
+        );
+    }
+}
+
+/// Escape, which the view over the workspace has no use for, leaves it:
+/// the view is gone from the page, and the extension hears and lets go of
+/// it.
+#[test]
+fn escape_leaves_an_extensions_view_over_the_workspace_and_the_extension_hears() {
+    let opened = with_a_view_over_the_workspace();
     opened.key(Key::Named(NamedKey::Escape));
-    opened.until("the view left", || !over());
+    opened.taken_away(1);
+}
+
+/// The view over the workspace has the keys, and takes itself away on one
+/// of its own.
+#[test]
+fn an_extensions_view_over_the_workspace_takes_itself_away_on_a_key_of_its_own() {
+    let opened = with_a_view_over_the_workspace();
+    opened.key(Key::Character("c".into()));
+    opened.taken_away(1);
+}
+
+/// Something else put over the workspace takes the place of an
+/// extension's view.
+#[test]
+fn something_else_over_the_workspace_takes_the_place_of_an_extensions_view() {
+    let opened = with_a_view_over_the_workspace();
+    opened.shell.execute(CommandId::NewTab);
+    opened.settle();
+    std::assert_matches!(
+        opened.shell.modal(),
+        Some(horizon::workspace::Modal::Chooser(_))
+    );
     opened.until("the extension told", || {
         opened.text().contains("taken away 1")
     });
@@ -912,41 +991,17 @@ fn an_extension_puts_a_view_over_the_workspace_and_hears_it_taken_away() {
         "{}",
         opened.text()
     );
-
-    // The view has the keys, and takes itself away on one of its own.
-    show();
-    opened.key(Key::Character("c".into()));
-    opened.until("the view left", || !over());
-    opened.until("the extension told", || {
-        opened.text().contains("taken away 2")
-    });
-    assert!(
-        !opened.text().contains("over the workspace"),
-        "{}",
-        opened.text()
-    );
-
-    // Something else put over the workspace takes its place.
-    show();
-    opened.shell.execute(CommandId::NewTab);
-    opened.settle();
-    std::assert_matches!(opened.shell.modal(), Some(Modal::Chooser(_)));
-    opened.until("the extension told", || {
-        opened.text().contains("taken away 3")
-    });
-    assert!(
-        !opened.text().contains("over the workspace"),
-        "{}",
-        opened.text()
-    );
     opened.key(Key::Named(NamedKey::Escape));
     assert_eq!(opened.shell.modal(), None);
+}
 
-    // The pane gone while its view is over the workspace, the view goes
-    // with it.
-    show();
+/// The pane gone while its view is over the workspace, the view goes with
+/// it.
+#[test]
+fn an_extensions_view_over_the_workspace_goes_with_its_pane() {
+    let opened = with_a_view_over_the_workspace();
     opened.shell.execute(CommandId::CloseActiveTab);
-    opened.until("the view left", || !over());
+    opened.until("the view left", || !opened.over());
     assert!(
         !opened.text().contains("over the workspace"),
         "{}",
@@ -984,8 +1039,6 @@ fn an_extensions_job_runs_apart_from_its_view_until_it_is_done() {
 
 #[test]
 fn an_extensions_own_command_is_carried_out_with_no_pane_of_it() {
-    use horizon::workspace::Modal;
-
     let opened = open_with(Opening {
         extensions: vec![fixture()],
         ..Opening::default()
@@ -994,7 +1047,7 @@ fn an_extensions_own_command_is_carried_out_with_no_pane_of_it() {
         let answer = opened.ask("plugin-command", serde_json::json!({ "name": name }));
         std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
     };
-    let over = || matches!(opened.shell.modal(), Some(Modal::Extension(_)));
+    let over = || opened.over();
     let there = || opened.text().contains("over the workspace");
     // (No pane of the fixture: the only pane is the shell's terminal.)
     assert_eq!(opened.model(|model| model.all_pane_ids().len()), 1);

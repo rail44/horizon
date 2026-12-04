@@ -1119,6 +1119,24 @@ says:
   what a program says of its state (64, 15) five over one `Reporting`;
   of those, the mark of news looked at keeps the steps that make the
   news, as the fact is that order.
+- `extension.rs`, again: an extension used from a file (93 lines, 16
+  checks) is five tests over `with_a_markdown_of_another_build`, and a
+  view over the workspace (73, 15) four over
+  `with_a_view_over_the_workspace`.
+
+A test with a wasm guest in it reads its components and starts a
+runtime of its own, and those tests run four at a time (the
+`wasm-guests` group, `.config/nextest.toml`): each test split from one
+of them lengthens the run, and the 18 split so far by about 5 s on a
+machine at rest (one such test takes about 1 s alone). So a test with a
+wasm guest or the real agent in it is not split further, its facts its
+paragraphs, and the others are (owner decision 2026-12-04). What is
+left past 60 lines is of those, or holds one fact over many steps (a
+flood, a scale's pixels, a page with nothing to draw). Whether a guest
+can be made lighter to start -- only the extensions a test uses read,
+the scripted agent (`horizon-scripted-agent`) in place of the real one
+where the fact is the extension's, one engine for the components -- is
+to be measured, on a machine at rest, before anything is chosen.
 
 ## 5. Open
 
