@@ -7,19 +7,21 @@ use agent_client_protocol_schema::v2;
 use oi_kit_provider_types::conversation::message::{ToolRequest, ToolResponse};
 use serde_json::Value;
 
+use crate::parts::{Calls, Kind};
 use crate::tools::output::PATCH_META;
 
-/// A call the model asked for, waiting to run.
-pub(crate) fn requested(request: &ToolRequest, root: &Path) -> v2::SessionUpdate {
+/// A call the model asked for, waiting to run, shown as `calls` say.
+pub(crate) fn requested(request: &ToolRequest, root: &Path, calls: &Calls) -> v2::SessionUpdate {
     let mut update =
         v2::ToolCallUpdate::new(request.id.clone()).status(v2::ToolCallStatus::Pending);
     if let Ok(call) = &request.tool_call {
         let input = Value::Object(call.arguments.clone().unwrap_or_default());
+        let shown = calls.shown(&call.name, &input);
         update = update
             .name(call.name.to_string())
-            .title(title(&call.name, &input))
-            .kind(kind(&call.name))
-            .locations(locations(root, &call.name, &input))
+            .title(shown.title)
+            .kind(kind(shown.kind))
+            .locations(locations(root, &shown.paths))
             .raw_input(input);
     }
     v2::SessionUpdate::ToolCallUpdate(update)
@@ -66,66 +68,20 @@ fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
 
-fn edit_paths(input: &Value) -> Vec<&str> {
-    let mut paths: Vec<&str> = Vec::new();
-    let fallback = str_field(input, "path");
-    for edit in (input.get("edits").and_then(Value::as_array))
-        .into_iter()
-        .flatten()
-    {
-        if let Some(path) = str_field(edit, "path").or(fallback)
-            && !paths.contains(&path)
-        {
-            paths.push(path);
-        }
-    }
-    paths
-}
-
-pub(crate) fn title(name: &str, input: &Value) -> String {
-    let path = str_field(input, "path").unwrap_or_default();
-    match name {
-        "fs_read" => format!("Read {path}"),
-        "fs_write" => format!("Write {path}"),
-        "fs_edit" => format!("Edit {}", edit_paths(input).join(", ")),
-        "bash" => {
-            let command = str_field(input, "command").unwrap_or_default();
-            format!("Run {}", command.lines().next().unwrap_or_default())
-        }
-        "fs_grep" | "fs_glob" => {
-            format!("Search {}", str_field(input, "pattern").unwrap_or_default())
-        }
-        "web_search" => format!(
-            "Search the web for {}",
-            str_field(input, "query").unwrap_or_default()
-        ),
-        "web_fetch" => format!("Fetch {}", str_field(input, "url").unwrap_or_default()),
-        "load_skill" => format!(
-            "Load skill {}",
-            str_field(input, "name").unwrap_or_default()
-        ),
-        other => other.to_string(),
+fn kind(kind: Kind) -> v2::ToolKind {
+    match kind {
+        Kind::Read => v2::ToolKind::Read,
+        Kind::Edit => v2::ToolKind::Edit,
+        Kind::Execute => v2::ToolKind::Execute,
+        Kind::Search => v2::ToolKind::Search,
+        Kind::Fetch => v2::ToolKind::Fetch,
+        Kind::Other => v2::ToolKind::Other,
     }
 }
 
-fn kind(name: &str) -> v2::ToolKind {
-    match name {
-        "fs_read" | "load_skill" => v2::ToolKind::Read,
-        "fs_write" | "fs_edit" => v2::ToolKind::Edit,
-        "bash" => v2::ToolKind::Execute,
-        "fs_grep" | "fs_glob" | "web_search" => v2::ToolKind::Search,
-        "web_fetch" => v2::ToolKind::Fetch,
-        _ => v2::ToolKind::Other,
-    }
-}
-
-fn locations(root: &Path, name: &str, input: &Value) -> Vec<v2::ToolCallLocation> {
-    let paths: Vec<&str> = match name {
-        "fs_read" | "fs_write" => str_field(input, "path").into_iter().collect(),
-        "fs_edit" => edit_paths(input),
-        _ => Vec::new(),
-    };
-    (paths.into_iter())
+/// `paths`, absolute under `root` when they are relative.
+fn locations(root: &Path, paths: &[String]) -> Vec<v2::ToolCallLocation> {
+    (paths.iter())
         .map(|path| match Path::new(path).is_absolute() {
             true => PathBuf::from(path),
             false => root.join(path),
@@ -175,36 +131,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_title_says_what_the_call_does_and_to_what() {
-        assert_eq!(
-            title("fs_read", &json!({"path": "src/a.rs"})),
-            "Read src/a.rs"
-        );
-        assert_eq!(
-            title("bash", &json!({"command": "cargo test\necho done"})),
-            "Run cargo test"
-        );
-        assert_eq!(title("fs_grep", &json!({"pattern": "todo"})), "Search todo");
-        assert_eq!(
-            title(
-                "fs_edit",
-                &json!({"path": "a.rs", "edits": [{"old_string": "x", "new_string": "y"}]})
-            ),
-            "Edit a.rs"
-        );
-    }
-
-    #[test]
-    fn locations_are_absolute_under_the_root_and_named_once() {
-        let located = locations(
-            Path::new("/w"),
-            "fs_edit",
-            &json!({"edits": [
-                {"path": "a.rs", "old_string": "x", "new_string": "y"},
-                {"path": "/abs/b.rs", "old_string": "x", "new_string": "y"},
-                {"path": "a.rs", "old_string": "z", "new_string": "w"},
-            ]}),
-        );
+    fn locations_are_absolute_under_the_root() {
+        let located = locations(Path::new("/w"), &["a.rs".into(), "/abs/b.rs".into()]);
         let paths: Vec<PathBuf> = located
             .iter()
             .map(|location| location.path.0.clone())

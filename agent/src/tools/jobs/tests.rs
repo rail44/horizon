@@ -4,7 +4,6 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use super::super::input::Input;
 use super::super::place::Place;
 use super::super::{Working, run};
 use super::{Ending, Jobs, Listing, MAX_RUNNING, TaskEnding};
@@ -16,8 +15,7 @@ fn place() -> (tempfile::TempDir, Working) {
 }
 
 async fn call(place: &Working, name: &str, arguments: Value) -> Value {
-    let input = Input::parse(name, arguments).unwrap();
-    run(place, None, &input, &CancellationToken::new())
+    run(place, None, name, arguments, &CancellationToken::new())
         .await
         .to_json()
 }

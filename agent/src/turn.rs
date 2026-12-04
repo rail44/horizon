@@ -34,6 +34,7 @@ use crate::context::{CHARS_PER_TOKEN, Cleared, Clearing, Compaction};
 use crate::continuation::Continuation;
 use crate::decision::Decisions;
 use crate::judge::Judge;
+use crate::parts::{Calls, ShowsCalls};
 use crate::parts::{Data, Severity, Show, Shown};
 use crate::provider::Model;
 use crate::record::{Entry, Folded, MessageEdit, Record, Section, State, apply_sections, fold};
@@ -42,7 +43,7 @@ use crate::task::{self, Task};
 use crate::tools::jobs::{self, Jobs};
 use crate::tools::place::{Place, Places};
 use crate::tools::worktree;
-use crate::tools::{BuiltIn, HasPlace};
+use crate::tools::{Group, HasPlace, Provider, bash, fs, web};
 use crate::{Services, instructions, skills};
 use oi_kit_agent::tool::ToolProvider;
 
@@ -528,13 +529,16 @@ fn steps<'a>(
     let judge = (run.decisions.clone())
         .filter(|_| run.mode == Mode::Auto)
         .map(|decisions| Arc::new(Judge::new(decisions)));
-    let built_in = Arc::new(BuiltIn::new(run.services.search.clone()));
-    let tiers = Tiers::new(judge, store.record.clone(), built_in.clone());
+    let groups = tool_groups(&run.services);
+    let tiers = Tiers::new(judge, store.record.clone(), groups.clone());
     steps.extend([
         Step::Operation(Arc::new(ExitOnErrorOperation)),
         Step::Operation(Arc::new(ToolApprovalOperation::new(Arc::new(tiers)))),
     ]);
-    let mut tools = ToolOperation::new().with_provider(built_in);
+    let mut tools = ToolOperation::new();
+    for group in groups {
+        tools = tools.with_provider(Arc::new(Provider(group)));
+    }
     // A child starts no child of its own.
     if let Some(tasks) = run.tasks.clone().filter(|_| store.task().is_none()) {
         tools = tools.with_provider(tasks);
@@ -572,6 +576,28 @@ fn steps<'a>(
         }));
     steps.push(Step::Inference(Arc::new(inference)));
     Ok(steps)
+}
+
+/// The groups of built-in tools a session is given: the file tools, `bash`,
+/// the web tools with the agent's search service, and the worktree.
+pub(crate) fn tool_groups(services: &Services) -> Vec<Arc<dyn Group>> {
+    vec![
+        Arc::new(fs::Files),
+        Arc::new(bash::Shell),
+        Arc::new(web::Web::new(services.search.clone())),
+        Arc::new(worktree::Worktree),
+    ]
+}
+
+/// What shows a session's tool calls to its client: the built-in groups
+/// and the skills' loading.
+pub(crate) fn calls(services: &Services) -> Calls {
+    let groups = tool_groups(services).into_iter().map(|group| {
+        let shows: Arc<dyn ShowsCalls> = group;
+        shows
+    });
+    let skills: Arc<dyn ShowsCalls> = Arc::new(skills::Loading);
+    Calls::new(groups.chain([skills]).collect())
 }
 
 #[cfg(test)]

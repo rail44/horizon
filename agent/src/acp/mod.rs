@@ -25,7 +25,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::client_tools::Servers;
 use crate::decision::Decisions;
-use crate::parts::{Item, Part, Show, Shown};
+use crate::parts::{Calls, Item, Part, Show, Shown};
 use crate::provider::Models;
 use crate::record::{self, Entry, Record, Section};
 use crate::task;
@@ -69,6 +69,7 @@ pub async fn serve(
         models: start.model.map(|ModelChoice(models)| Arc::new(models)),
         decisions: decisions.map(Arc::new),
         places: start.places,
+        calls: crate::turn::calls(&start.services),
         services: start.services,
         context: start.context,
         servers: Arc::default(),
@@ -102,6 +103,8 @@ struct Agent {
     places: Places,
     /// What every session's turns are given beyond where they work.
     services: Services,
+    /// What shows the sessions' tool calls.
+    calls: Calls,
     /// Whether clearing and compaction run.
     context: horizon_config::RawContextConfig,
     /// The MCP servers the client hands its sessions.
@@ -277,7 +280,7 @@ impl Agent {
         self.update(&id, updates::options(options.clone()));
         self.list_models_for(&id);
         let root = session.store.place().root().to_path_buf();
-        for update in updates::replay(&loaded.folded.conversation, &root) {
+        for update in updates::replay(&loaded.folded.conversation, &root, &self.calls) {
             self.update(&id, update);
         }
         // What its parts show, before a state lists what runs.

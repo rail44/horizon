@@ -135,6 +135,7 @@ impl Agent {
                 self.out.clone(),
                 id.to_string(),
                 session.store.place().root().to_path_buf(),
+                self.calls.clone(),
             );
             let emit = Emitter::new(events, cancel.clone());
             let before = session.store.place().root().to_path_buf();
@@ -225,7 +226,7 @@ impl Agent {
         let input = Value::Object(confirmation.arguments.clone());
         let call = v2::ToolCallUpdate::new(confirmation.id.clone())
             .name(confirmation.tool.clone())
-            .title(tool_calls::title(&confirmation.tool, &input))
+            .title(self.calls.shown(&confirmation.tool, &input).title)
             .raw_input(input);
         let mut request = v2::RequestPermissionRequest::new(
             v2::SessionId::new(id),

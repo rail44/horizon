@@ -433,3 +433,18 @@ impl Told {
             .collect()
     }
 }
+
+/// How a call of `load_skill` is shown.
+pub(crate) struct Loading;
+
+impl crate::parts::ShowsCalls for Loading {
+    fn call(&self, name: &str, input: &serde_json::Value) -> Option<crate::parts::Call> {
+        let skill = input.get("name").and_then(serde_json::Value::as_str);
+        (name == "load_skill").then(|| {
+            crate::parts::Call::of(
+                format!("Load skill {}", skill.unwrap_or_default()),
+                crate::parts::Kind::Read,
+            )
+        })
+    }
+}

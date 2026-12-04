@@ -16,8 +16,16 @@ use oi_kit_provider_types::conversation::Conversation;
 use oi_kit_provider_types::conversation::message::MessageContent;
 use serde::{Deserialize, Serialize};
 
+use async_trait::async_trait;
+use rmcp::model::Tool;
+use serde_json::Value;
+use tokio_util::sync::CancellationToken;
+
 use super::bash::GIT_ROUTING;
-use crate::parts::{Part, Severity, Shown};
+use super::input::{self, Input};
+use super::output::{self as response, Response};
+use super::{Group, Reach, Working, parsed, schema};
+use crate::parts::{Part, Severity, Shown, ShowsCalls};
 use crate::record::{Record, fold};
 
 /// The name of the tool.
@@ -347,6 +355,72 @@ impl Part for WorktreePart {
                 description: why,
             }],
         }
+    }
+}
+
+/// `worktree_enter` as a group.
+pub(crate) struct Worktree;
+
+#[async_trait]
+impl Group for Worktree {
+    fn definitions(&self) -> Vec<Tool> {
+        let tool =
+            |name: &'static str, description: String, schema| Tool::new(name, description, schema);
+        vec![tool(
+            TOOL,
+            "Move this session into a new git worktree of its repository, on a new branch \
+             `horizon/<name>` at the current HEAD, made under `.horizon/worktrees/` at the \
+             repository's top level. Use it when the person or the project's instructions \
+             (AGENTS.md) ask you to work in a worktree, or before writing a \
+             repository's primary checkout, which the sandbox does not write until a person \
+             allows it. From the next call on, every tool works there and relative paths \
+             resolve there. Uncommitted changes are not carried over; files the repository \
+             ignores are copied only when `.worktreeinclude` names them. The worktree is \
+             removed when the session is terminated, unless it holds changes or commits of \
+             its own. Takes no arguments."
+                .to_string(),
+            schema::<input::NoArguments>(),
+        )]
+    }
+
+    fn offered_writing_nowhere(&self, _name: &str) -> bool {
+        false
+    }
+
+    async fn run(
+        &self,
+        working: &Working,
+        name: &str,
+        arguments: Value,
+        _cancel: &CancellationToken,
+    ) -> Response {
+        if let Err(response) = parsed(name, arguments) {
+            return response;
+        }
+        let root = working.root().to_path_buf();
+        let entered = tokio::task::spawn_blocking(move || enter(&root)).await;
+        match entered {
+            Ok(Ok(entered)) => Response::succeeded(entered),
+            Ok(Err(message)) => response::error(message),
+            Err(cause) => response::error(format!("the tool failed: {cause}")),
+        }
+    }
+
+    /// It makes a worktree beside the checkout, and changes nothing in it.
+    fn reach(&self, _working: &Working, name: &str, arguments: &Value) -> Option<Reach> {
+        match parsed(name, arguments.clone()).ok()? {
+            Input::WorktreeEnter => Some(Reach {
+                changes: Some("changes the repository"),
+                ..Reach::default()
+            }),
+            _ => None,
+        }
+    }
+}
+
+impl ShowsCalls for Worktree {
+    fn call(&self, _name: &str, _input: &Value) -> Option<crate::parts::Call> {
+        None
     }
 }
 

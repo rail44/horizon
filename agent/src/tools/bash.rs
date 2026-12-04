@@ -11,12 +11,17 @@ use horizon_sandbox::runtime::Containment;
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
-use super::Working;
-use super::input::Bash;
+use async_trait::async_trait;
+use rmcp::model::Tool;
+use serde_json::Value;
+
+use super::input::{Bash, BashStop, Input};
 use super::jobs::{GivenBack, Listing};
 use super::output::{BashOutput, BashTermination, Response};
 use super::process::{Collected, Process};
 use super::worktree::{self, GitDirs};
+use super::{Group, Reach, Working, parsed, schema};
+use crate::parts::{Call, Kind, ShowsCalls};
 
 /// The most characters of output a call shows.
 const OUTPUT_CAP_CHARS: usize = 30_000;
@@ -553,4 +558,106 @@ fn signal_suffix(status: ExitStatus) -> String {
 #[cfg(not(unix))]
 fn signal_suffix(_status: ExitStatus) -> String {
     String::new()
+}
+
+/// `bash` and `bash_stop` as a group.
+pub(crate) struct Shell;
+
+#[async_trait]
+impl Group for Shell {
+    fn definitions(&self) -> Vec<Tool> {
+        let tool =
+            |name: &'static str, description: String, schema| Tool::new(name, description, schema);
+        vec![
+            tool(
+                "bash",
+                "Run a shell command via `bash -c` in a fresh subprocess -- not a persistent \
+             shell. Every call runs in the session's workspace root; a `cd` lasts for that \
+             call only. To read or search files, prefer fs_read, fs_grep and fs_glob to cat, \
+             sed, grep or find. A command still running after `timeout_secs` goes on as a \
+             background job; to start one there at once (a server, a watcher, a long build), \
+             pass `run_in_background: true`. A background job's output goes to a file, you \
+             are told when it ends (do not poll it), and `bash_stop` stops it. Runs in a \
+             sandbox: it writes only the workspace (not its \
+             `.git/hooks` or `.git/config`) and its $TMPDIR, kept for the session, and \
+             reaches only the session's allowed hosts. A blocked write fails with \"Read-only \
+             file system\"; a blocked host fails through the proxy (403) and is listed in \
+             `refused_hosts`. For a host the call needs, pass it in `domains` (approved for \
+             that call only). Only when the sandbox itself is the obstacle, rerun with \
+             `outside_sandbox: true`, which needs approval. A non-zero exit code is a normal \
+             result, not an error. When you need a different slice of a command's output, \
+             read or grep the spilled file instead of re-running the command."
+                    .to_string(),
+                schema::<Bash>(),
+            ),
+            tool(
+                "bash_stop",
+                "Stop a background job `bash` started, by its id: its processes are asked to end, \
+             then ended. You are not told of it again."
+                    .to_string(),
+                schema::<BashStop>(),
+            ),
+        ]
+    }
+
+    /// A session that writes nowhere runs `bash` in its sandbox, writing
+    /// only its temporary directory, and starts no background job.
+    fn offered_writing_nowhere(&self, name: &str) -> bool {
+        name == "bash"
+    }
+
+    async fn run(
+        &self,
+        working: &Working,
+        name: &str,
+        arguments: Value,
+        cancel: &CancellationToken,
+    ) -> Response {
+        match parsed(name, arguments) {
+            Ok(Input::Bash(input)) => run(working, &input, cancel).await,
+            Ok(Input::BashStop(BashStop { job_id })) => match working.jobs().stop(&job_id).await {
+                true => Response::succeeded(serde_json::json!({
+                    "stopped": job_id,
+                    "message": format!("{job_id} was stopped; you will not be told of it again"),
+                })),
+                false => super::output::error(format!("no background job {job_id} is running")),
+            },
+            Ok(_) => super::output::error("not a shell tool"),
+            Err(response) => response,
+        }
+    }
+
+    fn reach(&self, working: &Working, name: &str, arguments: &Value) -> Option<Reach> {
+        let mut reach = Reach::default();
+        match parsed(name, arguments.clone()).ok()? {
+            Input::Bash(input) => {
+                reach.runs_on_host = !contained(working, &input);
+                if !reach.runs_on_host {
+                    reach.hosts = (input.domains.iter())
+                        .filter(|domain| !working.reaches(domain))
+                        .cloned()
+                        .collect();
+                }
+            }
+            // It stops what the session itself started.
+            Input::BashStop(_) => {}
+            _ => return None,
+        }
+        Some(reach)
+    }
+}
+
+impl ShowsCalls for Shell {
+    fn call(&self, name: &str, input: &Value) -> Option<Call> {
+        let command = input
+            .get("command")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        (name == "bash").then(|| {
+            Call::of(
+                format!("Run {}", command.lines().next().unwrap_or_default()),
+                Kind::Execute,
+            )
+        })
+    }
 }
