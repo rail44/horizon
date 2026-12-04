@@ -29,7 +29,7 @@ use oi_kit_context_management::ProviderModel;
 use oi_kit_agent::extension::ExtensionConfig;
 use oi_kit_agent::mcp::{ExtensionOperation, ExtensionSource};
 
-use crate::approval::Tiers;
+use crate::approval::{Mode, Tiers};
 use crate::client_tools::ClientTools;
 use crate::context::{CHARS_PER_TOKEN, Cleared, Clearing, Compaction};
 use crate::continuation::{self, Continuation, Decided};
@@ -446,18 +446,19 @@ impl InferenceRequestPreparer<Loaded> for RecordedPrompt {
     }
 }
 
-/// What a turn runs on: the model the session chose, asking for the effort
-/// it chose, and, when it has a decision model, the approval judge (in the
-/// `auto` mode) and the continuation check (when it is on).
+/// What a turn is put together from: the model the session chose, asking
+/// for the effort it chose, and what decides which parts the turn runs
+/// with ([`steps`]).
 pub(crate) struct Run {
     pub(crate) model: Model,
-    pub(crate) judge: Option<Arc<Judge>>,
-    pub(crate) continuation: Option<Arc<Decisions>>,
-    /// The `task` tool and what runs its children, for a session a person
-    /// started.
-    pub(crate) tasks: Option<Tasking>,
-    /// Whether the session is in the read-only mode.
-    pub(crate) read_only: bool,
+    /// The decision model, when there is one.
+    pub(crate) decisions: Option<Arc<Decisions>>,
+    /// The session's approval mode.
+    pub(crate) mode: Mode,
+    /// Whether the continuation check is on.
+    pub(crate) continuation: bool,
+    /// What runs the `task` and `task_stop` tools, when there is one.
+    pub(crate) tasks: Option<Arc<dyn ToolProvider<Loaded>>>,
     /// Whether clearing and compaction run.
     pub(crate) context: horizon_config::RawContextConfig,
     /// What tells the person of a skill file that did not read.
@@ -467,11 +468,6 @@ pub(crate) struct Run {
 /// What tells the person of a skill file that did not read, once a session.
 pub(crate) type Tell = Arc<dyn Fn(&skills::Unread) + Send + Sync>;
 
-/// The `task` and `task_stop` tools.
-pub(crate) struct Tasking {
-    pub(crate) tool: Arc<dyn ToolProvider<Loaded>>,
-}
-
 /// Runs the machine over `store` until it yields or `cancel` stops it; the
 /// session as it was left.
 pub(crate) async fn run(
@@ -480,17 +476,29 @@ pub(crate) async fn run(
     cancel: CancellationToken,
     emit: &Emitter,
 ) -> Result<Loaded> {
+    let window = run.model.window.tokens().await;
+    let steps = steps(store, run, window)?;
+    StateMachine::new(steps, cancel)
+        .run(store, &store.id, emit)
+        .await
+}
+
+/// The steps a turn of `store` runs, for a window of `window` tokens: the
+/// one place that puts the session's parts together.
+///
+/// Clearing before compaction, which then reads what is left. Compaction
+/// before the exit on an error, as it recovers from a request too long for
+/// the window. The approval before the tools, so no call it would ask about
+/// runs unasked; the unclaimed calls answered before the model is asked
+/// again; the continuation check before the model is asked, on a reply that
+/// ended the turn.
+fn steps<'a>(
+    store: &'a Store,
+    run: &'a Run,
+    window: Option<usize>,
+) -> Result<Vec<Step<'a, Loaded, Effect>>> {
     let model = &run.model;
-    let inference = InferenceRunner::new(model.provider.clone(), model.config.clone())
-        .with_request_preparer(Arc::new(RecordedPrompt));
-    // Clearing before compaction, which then reads what is left. Compaction
-    // before the exit on an error, as it recovers from a request too long
-    // for the window. The approval before the tools, so no call it
-    // would ask about runs unasked; the unclaimed calls answered before the
-    // model is asked again; the continuation check before the model is
-    // asked, on a reply that ended the turn.
-    store.place().set_read_only(run.read_only);
-    let window = model.window.tokens().await;
+    store.place().set_read_only(run.mode == Mode::ReadOnly);
     let has_skills = read_files(store, window, &run.tell)?;
     let mut steps: Vec<Step<'_, Loaded, Effect>> = Vec::new();
     if let Some(window) = window {
@@ -507,14 +515,18 @@ pub(crate) async fn run(
             ))));
         }
     }
-    let tiers = Tiers::new(run.judge.clone(), store.record.clone());
+    let judge = (run.decisions.clone())
+        .filter(|_| run.mode == Mode::Auto)
+        .map(|decisions| Arc::new(Judge::new(decisions)));
+    let tiers = Tiers::new(judge, store.record.clone());
     steps.extend([
         Step::Operation(Arc::new(ExitOnErrorOperation)),
         Step::Operation(Arc::new(ToolApprovalOperation::new(Arc::new(tiers)))),
     ]);
     let mut tools = ToolOperation::new().with_provider(Arc::new(BuiltIn));
-    if let Some(tasks) = &run.tasks {
-        tools = tools.with_provider(tasks.tool.clone());
+    // A child starts no child of its own.
+    if let Some(tasks) = run.tasks.clone().filter(|_| store.task.is_none()) {
+        tools = tools.with_provider(tasks);
     }
     steps.push(Step::Operation(Arc::new(tools)));
     if let Some(client_tools) = &store.client_tools {
@@ -534,15 +546,13 @@ pub(crate) async fn run(
     // and before the model is asked again.
     steps.push(Step::Operation(Arc::new(instructions::Nested::new(window))));
     steps.push(Step::Operation(Arc::new(JobReports)));
-    if let Some(decisions) = &run.continuation {
-        steps.push(Step::Operation(Arc::new(Continuation::new(
-            decisions.clone(),
-        ))));
+    if let Some(decisions) = run.decisions.clone().filter(|_| run.continuation) {
+        steps.push(Step::Operation(Arc::new(Continuation::new(decisions))));
     }
+    let inference = InferenceRunner::new(model.provider.clone(), model.config.clone())
+        .with_request_preparer(Arc::new(RecordedPrompt));
     steps.push(Step::Inference(Arc::new(inference)));
-    StateMachine::new(steps, cancel)
-        .run(store, &store.id, emit)
-        .await
+    Ok(steps)
 }
 
 /// Records the sections the session's files give now, its instructions

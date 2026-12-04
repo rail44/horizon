@@ -20,6 +20,37 @@ use crate::judge::{self, Judge};
 use crate::record::{Entry, Record};
 use crate::tools::{self, HasPlace, Reach};
 
+/// The mode that changes nothing beyond the session's temporary directory.
+pub(crate) const READ_ONLY: &str = "read-only";
+/// The mode a person is asked in whenever the containment tiers ask.
+pub(crate) const ASK: &str = "ask";
+/// The mode the judge decides in first.
+pub(crate) const AUTO: &str = "auto";
+
+/// How a session's calls are let run (docs/agent-oikit-runtime-design.md,
+/// "judge と承認の方針").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// A call that changes files or the repository, or runs outside the
+    /// sandbox, is refused; the rest as in [`Mode::Ask`].
+    ReadOnly,
+    /// What the containment tiers ask about is put to a person.
+    Ask,
+    /// What the containment tiers ask about is put to the judge first.
+    Auto,
+}
+
+impl Mode {
+    /// The mode's value in the option.
+    pub(crate) fn id(self) -> &'static str {
+        match self {
+            Self::ReadOnly => READ_ONLY,
+            Self::Ask => ASK,
+            Self::Auto => AUTO,
+        }
+    }
+}
+
 /// The tiers as oi-kit's tool approval, with the judge when the session
 /// runs in the `auto` mode, its verdicts kept in `record`.
 pub(crate) struct Tiers {
