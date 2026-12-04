@@ -9,10 +9,9 @@
 use horizon_ui::testing::Driven;
 use std::path::{Path, PathBuf};
 
-use horizon::workspace::{Opening, Shell, Spawn, css, view};
+use horizon::workspace::{Opening, Shell};
 use horizon_control::contract::{EnvelopeBody, Invoke};
 use horizon_control::host::executor::ControlRequest;
-use horizon_terminal_core::TerminalSize;
 use horizon_ui::blitz_dom::{LocalName, NodeId};
 use horizon_ui::blitz_traits::events::{BlitzImeEvent, UiEvent};
 use horizon_ui::testing::{click_at, select};
@@ -52,7 +51,7 @@ fn open_at(name: &str, width: u32) -> Opened {
     open_with(name, width, None)
 }
 
-/// A shell `width` wide with the extensions it comes with, over a project
+/// A shell `width` wide with the wiki and the agent's extension, over a project
 /// (a repository) with a wiki of two pages, and a wiki pane on the page
 /// `sandbox`: 900 has room for a margin beside the text, 500 has not.
 /// With `agent`, the agent extension's sessions are that program's.
@@ -87,31 +86,31 @@ fn open_with(name: &str, width: u32, agent: Option<PathBuf>) -> Opened {
         .write_page("index", "---\ntitle: Overview\n---\nWhat the project is.\n")
         .unwrap();
 
-    let extensions =
-        horizon::extension::own_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug"));
-    let mut shell = None;
-    let app = App::new(width, 700, "Test", css(), || {
-        let spawn: Spawn = Box::new(|_| support::shell("sh", TerminalSize::new(80, 24)));
-        let (root, built) = view(
-            spawn,
-            Opening {
-                extensions,
-                agent_program: agent.map(|program| {
-                    std::sync::Arc::new(horizon::agent_program::AgentProgram::own(program))
-                }),
-                ..Opening::default()
-            },
-        );
-        shell = Some(built);
-        root
-    });
-    app.resolve();
+    // Only the extensions these use, as each one read takes a while: the
+    // wiki, and the agent's, which provides the wiki its sessions
+    // (`horizon-ext:agent/sessions`).
+    let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/wasm32-wasip2/debug");
+    let extensions = vec![
+        built.join("horizon_wiki_plugin.wasm"),
+        built.join("horizon_agent_plugin.wasm"),
+    ];
+    let (app, shell, _) = support::open_shell(
+        width,
+        700,
+        Opening {
+            extensions,
+            agent_program: agent.map(|program| {
+                std::sync::Arc::new(horizon::agent_program::AgentProgram::own(program))
+            }),
+            ..Opening::default()
+        },
+    );
     let opened = Opened {
         _scratch: scratch,
         project,
         store,
         app,
-        shell: shell.unwrap(),
+        shell,
     };
     // (The extensions are read once the shell is drawn.)
     opened.until("the extensions", || opened.shell.extensions_read());
@@ -299,37 +298,69 @@ fn a_page_is_its_header_and_its_blocks() {
     });
 }
 
-#[test]
-fn a_selected_passage_is_commented_on_and_its_thread_replied_in() {
-    let opened = open("thread");
-    // "helper", selected in the first block's text: the offer to comment
-    // is set after the block, and `c` takes it.
-    let root = opened.text_root(0);
-    select(&opened.app, (root, 4), (root, 10));
-    opened.until("the offer", || opened.all("offer").len() == 1);
-    opened.key(Key::Character("c".into()));
-    opened.until("the field", || opened.all("new").len() == 1);
-    assert!(opened.text_of(opened.all("new")[0]).contains("“helper”"));
+impl Opened {
+    /// "helper", selected in the first block's text, and `c`: the field to
+    /// comment on it in.
+    fn commenting(&self) {
+        let root = self.text_root(0);
+        select(&self.app, (root, 4), (root, 10));
+        self.until("the offer", || self.all("offer").len() == 1);
+        self.key(Key::Character("c".into()));
+        self.until("the field", || self.all("new").len() == 1);
+    }
 
-    // What is typed and sent starts a thread on the passage: written to
-    // the page's log, marked in the page, and open beside its block.
-    opened.commit("Which helper?");
-    opened.key(Key::Named(NamedKey::Enter));
-    opened.until("the thread", || !opened.all("thread").is_empty());
+    /// A thread started on "helper" by a comment sent.
+    fn a_thread_on_helper(&self) {
+        self.commenting();
+        self.commit("Which helper?");
+        self.key(Key::Named(NamedKey::Enter));
+        self.until("the thread", || !self.all("thread").is_empty());
+    }
+
+    /// The first thread's head pressed twice, shut and open again, with
+    /// its field.
+    fn thread_opened_again(&self) {
+        self.click(self.all("head")[0]);
+        self.until("the thread shut", || self.all("post").is_empty());
+        self.click(self.all("head")[0]);
+        self.until("the thread open", || self.all("composer").len() == 1);
+    }
+}
+
+/// A passage selected in a block's text: the offer to comment is set
+/// after the block, and `c` takes it, with the passage quoted.
+#[test]
+fn a_selected_passage_is_offered_a_comment() {
+    let opened = open("offer");
+    opened.commenting();
+    assert!(opened.text_of(opened.all("new")[0]).contains("“helper”"));
+}
+
+/// What is typed and sent starts a thread on the passage: written to the
+/// page's log, marked in the page, and open beside its block; the page
+/// still reads as it did around the mark.
+#[test]
+fn a_comment_sent_starts_a_thread_on_the_passage() {
+    let opened = open("thread");
+    opened.a_thread_on_helper();
     assert!(opened.all("new").is_empty());
     assert_eq!(opened.threads().len(), 1);
     assert_eq!(opened.text_of(opened.all("mark")[0]), "helper");
     let thread = opened.all("thread")[0];
     assert!(opened.text_of(thread).contains("1 comment"));
     assert!(opened.text_of(thread).contains("Which helper?"));
-    // The page still reads as it did around the mark.
     assert_eq!(
         opened.text_of(opened.all("block")[0]),
         "The helper runs nono first."
     );
+}
 
-    // The pane has room for a margin: the thread is beside the text, level
-    // with the block its passage is in.
+/// The pane has room for a margin: the thread is beside the text, level
+/// with the block its passage is in.
+#[test]
+fn a_thread_is_beside_its_block_where_the_pane_has_a_margin() {
+    let opened = open("beside");
+    opened.a_thread_on_helper();
     opened.until("the thread beside its block", || {
         let (block, card) = (
             opened.bounds(opened.all("block")[0]),
@@ -337,13 +368,15 @@ fn a_selected_passage_is_commented_on_and_its_thread_replied_in() {
         );
         card.0 >= block.0 + block.2 && (card.1 - block.1).abs() < 1.
     });
+}
 
-    // The head shuts the thread and opens it; opened, it has the field,
-    // and what is sent from it is a reply.
-    opened.click(opened.all("head")[0]);
-    opened.until("the thread shut", || opened.all("post").is_empty());
-    opened.click(opened.all("head")[0]);
-    opened.until("the thread open", || opened.all("composer").len() == 1);
+/// The head shuts the thread and opens it; opened, it has the field, and
+/// what is sent from it is a reply.
+#[test]
+fn a_threads_head_shuts_and_opens_it_and_what_is_sent_from_it_is_a_reply() {
+    let opened = open("reply");
+    opened.a_thread_on_helper();
+    opened.thread_opened_again();
     opened.commit("The supervised one.");
     opened.key(Key::Named(NamedKey::Enter));
     opened.until("the reply", || opened.all("post").len() == 2);
@@ -354,15 +387,27 @@ fn a_selected_passage_is_commented_on_and_its_thread_replied_in() {
     );
     let threads = opened.threads();
     assert_eq!(threads[0].replies[0].body.value, "The supervised one.");
+}
 
-    // The answering side lists the comment it is answering beside the
-    // log, which the view sees by the file.
-    let id = threads[0].root.id.clone();
+/// The answering side lists the comment it is answering beside the log,
+/// which the view sees by the file.
+#[test]
+fn a_comment_being_answered_is_shown_so() {
+    let opened = open("replying");
+    opened.a_thread_on_helper();
+    let id = opened.threads()[0].root.id.clone();
     opened.store.write_replying(&[id].into()).unwrap();
     opened.until("the answer on its way", || {
         !opened.all("replying").is_empty()
     });
-    // Escape leaves the field.
+}
+
+/// Escape leaves a thread's field.
+#[test]
+fn escape_leaves_a_threads_field() {
+    let opened = open("escape");
+    opened.a_thread_on_helper();
+    opened.thread_opened_again();
     opened.key(Key::Named(NamedKey::Escape));
     opened.until("the field left", || opened.all("composer").is_empty());
 }

@@ -1152,6 +1152,32 @@ time they used, which the load sways less, was 52 to 70 s before and
 20 to 45 s after, three runs each, alternated. The other files with a
 guest in them are to read only what they use too, as they are split.
 
+Then split as the rest were, and reading only what they use:
+
+- `extension.rs`: the agent session (79 lines, 11 checks) is five tests
+  over `an_agent_session`, the theme settings (66, 14) five over
+  `theme_settings`, an extension's several views (66, 15) five over
+  `the_rows_view`.
+- `preview.rs`: the control plane's preview (69, 11) is four over
+  `InTheShell`.
+- `sessions.rs` reads the list's extension, with the bar where a test
+  reads the bar: the session manager (109, 30) is nine tests over
+  `managing`, the listing (95, 22) eight over `listing`, the two
+  cursors' (63, 11 and 87, 10) two and three, the pointer's (64, 19)
+  five, the list left of the group (67, 10) two. A search that found
+  one row once another was ended finds a row only one session has, as
+  nothing is ended first now.
+- `agent_view.rs` reads the agent's extension and the bar: the slash
+  commands (83, 23) are six over `slash`, and a session after the agent
+  extension is read again (81, 8) one for each way it is read again,
+  over `ReadAgain`.
+- `wiki.rs` reads the wiki and the agent's extension, which provides it
+  the sessions: the comment and its thread (65, 18) are six.
+
+What stays past 60 lines holds one fact over many steps: a page with
+nothing to draw (two), a flood, a scale's pixels, and the chosen
+session's tab shown in another group.
+
 ## 5. Open
 
 cargo-mutants is run by hand, not in the gate (owner decision
