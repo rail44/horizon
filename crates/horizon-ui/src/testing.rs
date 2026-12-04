@@ -369,6 +369,15 @@ pub trait Driven {
         middle(self.app(), node)
     }
 
+    /// Text as an input method commits it into the field with the focus,
+    /// and the page settled.
+    fn commit(&self, text: &str) {
+        (self.app()).dispatch(UiEvent::Ime(blitz_traits::events::BlitzImeEvent::Commit(
+            text.to_string(),
+        )));
+        self.settle();
+    }
+
     /// Settles the page ([`settle`]) until `met`, failing with `what` and
     /// what is shown if that does not come in time.
     fn until(&self, what: &str, met: impl FnMut() -> bool) {

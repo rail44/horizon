@@ -26,6 +26,7 @@ use horizon_workspace::{PaneId, PluginPane, SessionId, SessionKind, Workspace};
 use keyboard_types::{Key, Modifiers, NamedKey};
 
 mod support;
+use support::OnTheShell;
 
 /// The component of the extension built from `plugins/<name>`, where
 /// cargo builds it.
@@ -130,11 +131,13 @@ impl horizon_ui::testing::Driven for Opened {
         &self.app
     }
 }
-impl Opened {
-    fn model<R>(&self, read: impl FnOnce(&Workspace) -> R) -> R {
-        self.shell.model.with_untracked(read)
-    }
 
+impl support::OnTheShell for Opened {
+    fn shell(&self) -> &Shell {
+        &self.shell
+    }
+}
+impl Opened {
     /// The elements of a class in the cursor's pane, the extension's, in
     /// document order.
     fn all(&self, class: &str) -> Vec<NodeId> {
@@ -208,26 +211,6 @@ impl Opened {
         self.model(|model| {
             (model.session_summaries().into_iter()).find(|summary| summary.id == session)
         })
-    }
-
-    /// Asks the shell as the command line does for what is answered once
-    /// work off the UI thread is done, and waits for the answer.
-    fn answered(&self, command: &str, args: serde_json::Value) -> EnvelopeBody {
-        let (answer, answers) = std::sync::mpsc::channel();
-        let request = ControlRequest::Invoke(Invoke {
-            command: command.to_string(),
-            args,
-        });
-        (self.shell).control_answering(&request, move |body| _ = answer.send(body));
-        let body = std::cell::RefCell::new(None);
-        self.until(command, || {
-            let mut body = body.borrow_mut();
-            if body.is_none() {
-                *body = answers.try_recv().ok();
-            }
-            body.is_some()
-        });
-        body.into_inner().expect("an answer")
     }
 
     /// The extensions loaded, as `horizon extension list` is told them:

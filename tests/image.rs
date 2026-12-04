@@ -16,8 +16,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use horizon::workspace::{Opening, Shell, Spawn, css, view};
-use horizon_terminal_core::TerminalSize;
+use horizon::workspace::{Opening, Shell};
 use horizon_ui::App;
 use horizon_ui::blitz_dom::{NodeId, local_name};
 use horizon_ui::blitz_traits::events::{
@@ -44,38 +43,30 @@ struct Opened {
     root: NodeId,
 }
 
-/// A shell with the extensions it comes with, and its terminal.
+/// A shell with the image viewer, the one extension these use, and its
+/// terminal.
 fn open() -> Opened {
-    let extensions =
-        horizon::extension::own_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug"));
-    assert!(
-        (extensions.iter()).any(|file| file.ends_with("horizon_image_plugin.wasm")),
-        "{extensions:?}"
-    );
     let to_the_desktop = Rc::new(RefCell::new(Vec::new()));
     let handed = to_the_desktop.clone();
-    let (mut shell, mut top) = (None, None);
-    let app = App::new(1200, 800, "Test", css(), || {
-        let spawn: Spawn = Box::new(|_| support::shell("sh", TerminalSize::new(80, 24)));
-        let (root, built) = view(
-            spawn,
-            Opening {
-                extensions,
-                open_url: Some(Rc::new(move |url: &str| {
-                    handed.borrow_mut().push(url.to_string())
-                })),
-                ..Opening::default()
-            },
-        );
-        (shell, top) = (Some(built), Some(root.0));
-        root
-    });
-    app.resolve();
+    let (app, shell, root) = support::open_shell(
+        1200,
+        800,
+        Opening {
+            extensions: vec![
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("target/wasm32-wasip2/debug/horizon_image_plugin.wasm"),
+            ],
+            open_url: Some(Rc::new(move |url: &str| {
+                handed.borrow_mut().push(url.to_string())
+            })),
+            ..Opening::default()
+        },
+    );
     let opened = Opened {
         app,
-        shell: shell.unwrap(),
+        shell,
         to_the_desktop,
-        root: top.unwrap(),
+        root,
     };
     opened.until("the extensions", || opened.shell.extensions_read());
     opened
@@ -95,19 +86,6 @@ impl Opened {
         horizon_ui::testing::find(&self.app, self.root, class)
     }
 
-    /// The box of `node` on the page: x, y, width, height.
-    fn bounds(&self, node: NodeId) -> (f32, f32, f32, f32) {
-        let document = self.app.document();
-        let document = document.borrow();
-        let bounds = document.get_client_bounding_rect(node).expect("a box");
-        (
-            bounds.x as f32,
-            bounds.y as f32,
-            bounds.width as f32,
-            bounds.height as f32,
-        )
-    }
-
     /// The text of the terminal the cursor's pane shows.
     fn screen(&self) -> String {
         let pane = (self.shell.model).with_untracked(|model| model.cursor_pane_id());
@@ -118,8 +96,7 @@ impl Opened {
     /// Follows `uri` as a terminal pane does a link clicked in it.
     fn follow(&self, uri: &str) {
         self.shell.follow_link(uri);
-        self.app.run_effects();
-        self.app.resolve();
+        self.settle();
     }
 
     /// The images over the workspace.

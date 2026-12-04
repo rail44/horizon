@@ -10,14 +10,13 @@ use horizon_control::contract::{EnvelopeBody, Invoke, Query};
 use horizon_control::host::executor::ControlRequest;
 use horizon_ui::App;
 use horizon_ui::blitz_dom::NodeId;
-use horizon_ui::blitz_traits::events::{
-    BlitzImeEvent, BlitzKeyEvent, BlitzPointerId, KeyState, UiEvent,
-};
+use horizon_ui::blitz_traits::events::{BlitzKeyEvent, BlitzPointerId, KeyState, UiEvent};
 use horizon_ui::testing::{Picture, Pointer, click_at, pointer};
 use horizon_workspace::{Cursor, PaneId, Workspace};
 use keyboard_types::{Key, Modifiers, NamedKey};
 
 mod support;
+use support::OnTheShell;
 
 struct Opened {
     app: App,
@@ -40,11 +39,13 @@ impl horizon_ui::testing::Driven for Opened {
         &self.app
     }
 }
-impl Opened {
-    fn model<R>(&self, read: impl FnOnce(&Workspace) -> R) -> R {
-        self.shell.model.with_untracked(read)
-    }
 
+impl support::OnTheShell for Opened {
+    fn shell(&self) -> &Shell {
+        &self.shell
+    }
+}
+impl Opened {
     /// The active tab's panes, in the order of their places.
     fn panes(&self) -> Vec<PaneId> {
         self.model(|model| model.visible_panes().iter().map(|pane| pane.id).collect())
@@ -100,18 +101,6 @@ impl Opened {
 
     fn named(&self, key: NamedKey) {
         self.key_with(Key::Named(key), Modifiers::default());
-    }
-
-    /// The chord that turns workspace mode on and off.
-    fn chord(&self) {
-        self.key_with(Key::Character("'".into()), Modifiers::CONTROL);
-    }
-
-    /// Text as an input method commits it into the focused field.
-    fn commit(&self, text: &str) {
-        self.app
-            .dispatch(UiEvent::Ime(BlitzImeEvent::Commit(text.to_string())));
-        self.settle();
     }
 
     /// Types a command into whatever has the focus, and Enter.

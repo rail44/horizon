@@ -145,11 +145,17 @@ things keep a change of them in one place:
   page's words) and has `until`, `key`, `key_with`, `character`,
   `type_text` and `text_of`; what opening a view takes stays each
   file's own `Opened` and `open`;
-- an element's box and its middle, the wheel turned at a point, and
-  `Driven::settle` are `horizon_ui::testing`'s too, and the shell opened
-  on a page of a size, its terminals on PTYs, is the root package's
-  tests' `support::open_shell` (2026-12-04: written out in ten files
-  before, the box in seven, the wheel in three);
+- an element's box and its middle, the wheel turned at a point, text an
+  input method commits, and `Driven::settle` are `horizon_ui::testing`'s
+  too; the shell opened on a page of a size, its terminals on PTYs, is
+  the root package's tests' `support::open_shell`, and what a test of
+  the whole shell reads of it and asks of it (its model, a command
+  line's request answered once an extension has answered, the chord of
+  workspace mode) is `support::OnTheShell`, which a file's `Opened`
+  implements by its shell (2026-12-04: the shell opened was written out
+  in ten files before, the box in seven, the commit in five, the model
+  in five, the answered request in four, the wheel and the chord in
+  three each);
 - a page painted into pixels is `horizon_ui::testing::paint` (on the
   CPU; `paint_with` takes a renderer, one on the GPU where a test is
   about what the window paints there, and `paint_on` one kept across
@@ -1177,6 +1183,12 @@ Then split as the rest were, and reading only what they use:
 What stays past 60 lines holds one fact over many steps: a page with
 nothing to draw (two), a flood, a scale's pixels, and the chosen
 session's tab shown in another group.
+
+The last three files with a guest in them, `board.rs`, `status_bar.rs`
+and `image.rs`, read only the one extension each uses and open the
+shell with `support::open_shell`; none had a test past 60 lines. Each
+file with a guest in it now reads only what it uses but `extension.rs`'
+tests of the shell's own eight.
 
 ## 5. Open
 

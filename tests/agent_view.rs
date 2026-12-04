@@ -19,14 +19,14 @@ use horizon_control::host::executor::ControlRequest;
 use horizon_ui::App;
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{
-    BlitzImeEvent, BlitzKeyEvent, BlitzWheelDelta, BlitzWheelEvent, KeyState, PointerCoords,
-    UiEvent,
+    BlitzKeyEvent, BlitzWheelDelta, BlitzWheelEvent, KeyState, PointerCoords, UiEvent,
 };
 use horizon_ui::testing::{click_at, move_to};
 use horizon_workspace::Workspace;
 use keyboard_types::{Code, Key, Modifiers, NamedKey};
 
 mod support;
+use support::OnTheShell;
 
 struct Opened {
     app: App,
@@ -118,6 +118,12 @@ impl horizon_ui::testing::Driven for Opened {
         &self.app
     }
 }
+
+impl support::OnTheShell for Opened {
+    fn shell(&self) -> &Shell {
+        &self.shell
+    }
+}
 impl Opened {
     /// Lets what came take effect, for a while.
     fn settle(&self) {
@@ -138,24 +144,6 @@ impl Opened {
             .and_then(|pane| self.shell.pane_element(pane))
             .expect("the cursor's pane, drawn");
         horizon_ui::testing::find(&self.app, pane, class)
-    }
-
-    fn answered(&self, command: &str, args: serde_json::Value) -> EnvelopeBody {
-        let (answer, answers) = std::sync::mpsc::channel();
-        let request = ControlRequest::Invoke(Invoke {
-            command: command.to_string(),
-            args,
-        });
-        (self.shell).control_answering(&request, move |body| _ = answer.send(body));
-        let body = std::cell::RefCell::new(None);
-        self.until(command, || {
-            let mut body = body.borrow_mut();
-            if body.is_none() {
-                *body = answers.try_recv().ok();
-            }
-            body.is_some()
-        });
-        body.into_inner().expect("an answer")
     }
 
     /// What the CLI's `send` does: the agent extension's command.
@@ -227,13 +215,6 @@ impl Opened {
             state: KeyState::Pressed,
             text: None,
         }));
-        self.app.resolve();
-    }
-
-    /// Text as an input method commits it into the focused field.
-    fn commit(&self, text: &str) {
-        self.app
-            .dispatch(UiEvent::Ime(BlitzImeEvent::Commit(text.to_string())));
         self.app.resolve();
     }
 

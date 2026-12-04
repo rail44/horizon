@@ -37,6 +37,53 @@ pub fn open_shell(
     (app, built.unwrap(), top.unwrap())
 }
 
+/// A test that drives the whole shell: what it reads of the shell, and
+/// asks of it, as the command line and a person do.
+#[allow(dead_code, reason = "each test file uses what it needs of it")]
+pub trait OnTheShell: horizon_ui::testing::Driven {
+    fn shell(&self) -> &horizon::workspace::Shell;
+
+    /// What the workspace's model says.
+    fn model<R>(&self, read: impl FnOnce(&horizon_workspace::Workspace) -> R) -> R {
+        self.shell().model.with_untracked(read)
+    }
+
+    /// Asks the shell as the command line does for what is answered once
+    /// work off the UI thread, or an extension, has answered, and waits
+    /// for the answer.
+    fn answered(
+        &self,
+        command: &str,
+        args: serde_json::Value,
+    ) -> horizon_control::contract::EnvelopeBody {
+        use horizon_control::contract::Invoke;
+        use horizon_control::host::executor::ControlRequest;
+        let (answer, answers) = std::sync::mpsc::channel();
+        let request = ControlRequest::Invoke(Invoke {
+            command: command.to_string(),
+            args,
+        });
+        (self.shell()).control_answering(&request, move |body| _ = answer.send(body));
+        let body = std::cell::RefCell::new(None);
+        self.until(command, || {
+            let mut body = body.borrow_mut();
+            if body.is_none() {
+                *body = answers.try_recv().ok();
+            }
+            body.is_some()
+        });
+        body.into_inner().expect("an answer")
+    }
+
+    /// The chord that turns workspace mode on and off.
+    fn chord(&self) {
+        self.key_with(
+            keyboard_types::Key::Character("'".into()),
+            keyboard_types::Modifiers::CONTROL,
+        );
+    }
+}
+
 /// Runs `program` on a PTY of `size`, for as long as the test's process
 /// lives.
 pub fn shell(program: &str, size: TerminalSize) -> Session {

@@ -13,7 +13,6 @@ use horizon::workspace::{Opening, Shell};
 use horizon_control::contract::{EnvelopeBody, Invoke};
 use horizon_control::host::executor::ControlRequest;
 use horizon_ui::blitz_dom::{LocalName, NodeId};
-use horizon_ui::blitz_traits::events::{BlitzImeEvent, UiEvent};
 use horizon_ui::testing::{click_at, select};
 use horizon_ui::{App, El};
 use horizon_wiki::Store;
@@ -21,6 +20,7 @@ use horizon_workspace::Workspace;
 use keyboard_types::{Key, NamedKey};
 
 mod support;
+use support::OnTheShell;
 
 struct Scratch(PathBuf);
 
@@ -125,6 +125,12 @@ impl horizon_ui::testing::Driven for Opened {
         &self.app
     }
 }
+
+impl support::OnTheShell for Opened {
+    fn shell(&self) -> &Shell {
+        &self.shell
+    }
+}
 impl Opened {
     /// `horizon new wiki <arguments>`, from the project.
     fn new_wiki(&self, arguments: &[&str]) -> EnvelopeBody {
@@ -140,10 +146,6 @@ impl Opened {
         self.app.run_effects();
         self.app.resolve();
         answer
-    }
-
-    fn model<R>(&self, read: impl FnOnce(&Workspace) -> R) -> R {
-        self.shell.model.with_untracked(read)
     }
 
     /// What the cursor's pane keeps: its title and its state.
@@ -208,14 +210,6 @@ impl Opened {
     fn click(&self, node: NodeId) {
         let (x, y, width, height) = self.bounds(node);
         click_at(&self.app, (x + width / 2.) as f32, (y + height / 2.) as f32);
-        self.app.run_effects();
-        self.app.resolve();
-    }
-
-    /// Text as an input method commits it into the focused field.
-    fn commit(&self, text: &str) {
-        self.app
-            .dispatch(UiEvent::Ime(BlitzImeEvent::Commit(text.to_string())));
         self.app.run_effects();
         self.app.resolve();
     }

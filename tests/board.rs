@@ -9,19 +9,18 @@
 use horizon_ui::testing::Driven;
 use std::path::{Path, PathBuf};
 
-use horizon::workspace::{Opening, Shell, Spawn, css, view};
+use horizon::workspace::{Opening, Shell};
 use horizon_board::{BoardEvent, Comment, Item, Position, Store, sample_envelopes};
 use horizon_control::contract::{EnvelopeBody, Invoke};
 use horizon_control::host::executor::ControlRequest;
-use horizon_terminal_core::TerminalSize;
 use horizon_ui::App;
 use horizon_ui::blitz_dom::NodeId;
-use horizon_ui::blitz_traits::events::{BlitzImeEvent, UiEvent};
 use horizon_ui::testing::{Pointer, click_at, pointer};
 use horizon_workspace::{PaneId, Workspace};
 use keyboard_types::{Key, NamedKey};
 
 mod support;
+use support::OnTheShell;
 
 struct Scratch(PathBuf);
 
@@ -101,7 +100,7 @@ fn thread() -> Vec<Item> {
     ]
 }
 
-/// A shell `width` wide with the extensions it comes with, over a project
+/// A shell `width` wide with the board, the one extension these use, over a project
 /// (a repository) whose board holds `items`.
 fn open(name: &str, items: Vec<Item>, width: u32) -> Opened {
     let scratch =
@@ -137,28 +136,23 @@ fn open(name: &str, items: Vec<Item>, width: u32) -> Opened {
     .collect();
     std::fs::write(&events, written).unwrap();
 
-    let extensions =
-        horizon::extension::own_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug"));
-    let mut shell = None;
-    let app = App::new(width, 600, "Test", css(), || {
-        let spawn: Spawn = Box::new(|_| support::shell("sh", TerminalSize::new(80, 24)));
-        let (root, built) = view(
-            spawn,
-            Opening {
-                extensions,
-                ..Opening::default()
-            },
-        );
-        shell = Some(built);
-        root
-    });
-    app.resolve();
+    let (app, shell, _) = support::open_shell(
+        width,
+        600,
+        Opening {
+            extensions: vec![
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("target/wasm32-wasip2/debug/horizon_board_plugin.wasm"),
+            ],
+            ..Opening::default()
+        },
+    );
     let opened = Opened {
         _scratch: scratch,
         project,
         store: Store::own(events),
         app,
-        shell: shell.unwrap(),
+        shell,
     };
     // (The extensions are read once the shell is drawn.)
     opened.until("the extensions", || opened.shell.extensions_read());
@@ -191,6 +185,12 @@ impl horizon_ui::testing::Driven for Opened {
     }
 }
 
+impl support::OnTheShell for Opened {
+    fn shell(&self) -> &Shell {
+        &self.shell
+    }
+}
+
 impl Opened {
     /// `horizon new <plugin> <arguments>`, from the project.
     fn new_pane(&self, given: &[&str]) -> EnvelopeBody {
@@ -203,33 +203,8 @@ impl Opened {
                 "activate": true,
             }),
         }));
-        self.app.run_effects();
-        self.app.resolve();
+        self.settle();
         answer
-    }
-
-    /// Asks the shell as the command line does for what is answered once
-    /// an extension has answered, and waits for the answer.
-    fn answered(&self, command: &str, args: serde_json::Value) -> EnvelopeBody {
-        let (answer, answers) = std::sync::mpsc::channel();
-        let request = ControlRequest::Invoke(Invoke {
-            command: command.to_string(),
-            args,
-        });
-        (self.shell).control_answering(&request, move |body| _ = answer.send(body));
-        let body = std::cell::RefCell::new(None);
-        self.until(command, || {
-            let mut body = body.borrow_mut();
-            if body.is_none() {
-                *body = answers.try_recv().ok();
-            }
-            body.is_some()
-        });
-        body.into_inner().expect("an answer")
-    }
-
-    fn model<R>(&self, read: impl FnOnce(&Workspace) -> R) -> R {
-        self.shell.model.with_untracked(read)
     }
 
     fn cursor(&self) -> PaneId {
@@ -272,47 +247,21 @@ impl Opened {
         Some(self.text_of(*title.first()?))
     }
 
-    fn middle(&self, node: NodeId) -> (f32, f32) {
-        let document = self.app.document();
-        let document = document.borrow();
-        let bounds = document.get_client_bounding_rect(node).expect("a box");
-        (
-            (bounds.x + bounds.width / 2.) as f32,
-            (bounds.y + bounds.height / 2.) as f32,
-        )
-    }
-
     fn click(&self, node: NodeId) {
         let (x, y) = self.middle(node);
         click_at(&self.app, x, y);
-        self.app.resolve();
+        self.settle();
     }
 
     fn named(&self, key: NamedKey) {
         self.key_with(Key::Named(key), keyboard_types::Modifiers::default());
     }
 
-    /// The chord that turns workspace mode on and off.
-    fn chord(&self) {
-        self.key_with(
-            Key::Character("'".into()),
-            keyboard_types::Modifiers::CONTROL,
-        );
-    }
-
-    /// Text as an input method commits it into the focused field.
-    fn commit(&self, text: &str) {
-        self.app
-            .dispatch(UiEvent::Ime(BlitzImeEvent::Commit(text.to_string())));
-        self.app.resolve();
-    }
-
     /// Runs the command `name` the cursor's pane's view declares, once it
     /// is read from its document.
     fn run(&self, name: &str) {
         self.until(name, || self.shell.execute_plugin(name));
-        self.app.run_effects();
-        self.app.resolve();
+        self.settle();
     }
 
     /// The board's tasks in the order the store keeps them.
@@ -394,14 +343,14 @@ fn a_dragged_row_shows_where_it_would_land_and_is_written_there() {
     pointer(&opened.app, from_x, from_y, Pointer::Down);
     pointer(&opened.app, from_x, from_y - 10., Pointer::Drag);
     pointer(&opened.app, to_x, to_y - 8., Pointer::Drag);
-    opened.app.resolve();
+    opened.settle();
     assert_eq!(opened.all("carried"), vec![rows[3]]);
     assert_eq!(opened.all("ghost").len(), 1);
     assert_eq!(opened.all("above").len(), 1);
     // Over a row that is not its sibling there is nowhere to land.
     let (x, y) = opened.middle(rows[1]);
     pointer(&opened.app, x, y, Pointer::Drag);
-    opened.app.resolve();
+    opened.settle();
     assert!(opened.all("line").is_empty());
 
     // Dropped where it can land, the move is written, and the list read
@@ -634,7 +583,7 @@ fn the_actions_are_beside_the_title_or_in_a_narrow_band_under_it() {
     // Wide enough for both: the actions at the title's right, level with
     // it, and the field for a status at the end of the line under them.
     let opened = thread_of("wide", 7, 700);
-    opened.app.resolve();
+    opened.settle();
     let (title, actions) = (bounds(&opened, "title"), bounds(&opened, "actions"));
     assert!(actions.0 >= title.0 + title.2, "{title:?} {actions:?}");
     assert!((actions.1 - title.1).abs() < 2., "{title:?} {actions:?}");
@@ -651,7 +600,7 @@ fn the_actions_are_beside_the_title_or_in_a_narrow_band_under_it() {
         let (title, actions) = (bounds(&opened, "title"), bounds(&opened, "actions"));
         actions.1 >= title.1 + title.3
     });
-    opened.app.resolve();
+    opened.settle();
     let (title, actions) = (bounds(&opened, "title"), bounds(&opened, "actions"));
     assert!(actions.1 >= title.1 + title.3, "{title:?} {actions:?}");
     let status = bounds(&opened, "status");
@@ -718,7 +667,7 @@ fn a_tab_with_a_tasks_thread_open_is_left_and_come_back_to() {
     opened.chord();
     opened.named(NamedKey::Tab);
     assert_ne!(opened.model(Workspace::active_tab_index), tab);
-    opened.app.resolve();
+    opened.settle();
 
     // And back: the thread is shown as it was.
     opened.named(NamedKey::Tab);

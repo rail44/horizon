@@ -14,12 +14,13 @@ use horizon_control::contract::{EnvelopeBody, Invoke};
 use horizon_control::host::executor::ControlRequest;
 use horizon_ui::App;
 use horizon_ui::blitz_dom::NodeId;
-use horizon_ui::blitz_traits::events::{BlitzImeEvent, BlitzKeyEvent, KeyState, UiEvent};
+use horizon_ui::blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
 use horizon_workspace::types::{Doing, ProgramState, ProgramStatus};
 use horizon_workspace::{SessionId, SessionKind, Workspace};
 use keyboard_types::{Key, Modifiers, NamedKey};
 
 mod support;
+use support::OnTheShell;
 
 struct Opened {
     app: App,
@@ -71,11 +72,13 @@ impl horizon_ui::testing::Driven for Opened {
         &self.app
     }
 }
-impl Opened {
-    fn model<R>(&self, read: impl FnOnce(&Workspace) -> R) -> R {
-        self.shell.model.with_untracked(read)
-    }
 
+impl support::OnTheShell for Opened {
+    fn shell(&self) -> &Shell {
+        &self.shell
+    }
+}
+impl Opened {
     /// The text of each element of a class within the list, in document
     /// order.
     fn texts(&self, class: &str) -> Vec<String> {
@@ -85,14 +88,6 @@ impl Opened {
         (found.into_iter())
             .map(|node| document.get_node(node).unwrap().text_content())
             .collect()
-    }
-
-    /// Text as an input method commits it into the focused field.
-    fn commit(&self, text: &str) {
-        self.app
-            .dispatch(UiEvent::Ime(BlitzImeEvent::Commit(text.to_string())));
-        self.app.run_effects();
-        self.app.resolve();
     }
 
     /// A pane of the list, with the keys.
