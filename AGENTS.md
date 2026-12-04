@@ -67,9 +67,18 @@ by the running Horizon, with no reload.
 There is no CI. The local quality gate below is mandatory before finishing
 any work that changes something the gate reads — run it yourself and make
 sure every step is clean (`scripts/gate.sh` runs them in order and stops
-at the first that fails). A change that touches only `AGENTS.md`,
-`CLAUDE.md`, `README.md`, or files under `docs/` is exempt: no step reads
-those.
+at the first that fails). The script runs the steps the change reaches,
+read from the working tree's diff against its merge-base with `main`,
+untracked files included:
+
+- a change that touches only `AGENTS.md`, `CLAUDE.md`, `README.md`, or
+  files under `docs/` is exempt: no step reads those;
+- one only under `agent/` (and those files) runs the agent's steps alone
+  (its fmt, clippy, build and tests). The root reaches the agent only as
+  a program over ACP, whose agent side `agent/tests/acp.rs` checks; the
+  root's tests that spawn `horizon-agent` run when the root changes;
+- any other change runs every step, as does a tree with no diff from
+  `main` or `scripts/gate.sh --all`.
 
 ```sh
 cargo fmt
@@ -143,7 +152,7 @@ points:
 - where a branch lands on `main`, by whoever integrates it: with the
   default profile, outside any sandbox, on the commits as they will be on
   `main` (after a rebase, on the rebased branch). `main` is not moved until
-  every step is clean.
+  every step the change reaches is clean.
 
 The second is what the `sandboxed` profile's skipped tests rely on: nothing
 else runs them.
