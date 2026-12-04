@@ -1679,6 +1679,40 @@ fn runs(pixels: &[[u8; 3]]) -> Vec<([u8; 3], usize)> {
     runs
 }
 
+/// How far `pixel` is from `ground`, channel by channel.
+fn distance(pixel: [u8; 3], ground: [u8; 3]) -> u32 {
+    (pixel.iter().zip(ground))
+        .map(|(a, b)| u32::from(a.abs_diff(b)))
+        .sum()
+}
+
+/// A focused pane's side as the focus draws it, `across` read as
+/// [`across_sides`] reads the `side`: from the pane's ground inside it, its
+/// line one display pixel wide, and beyond the line the glow round the
+/// pane, each pixel nearer the ground than the one before it -- so no
+/// other line beside the pane's own. The line's color, or the runs read
+/// instead.
+fn focus_line(side: &str, across: &[[u8; 3]]) -> Result<[u8; 3], String> {
+    let mut pixels = across.to_vec();
+    // (Read outward: across the left and the top sides runs inward.)
+    if matches!(side, "left" | "top") {
+        pixels.reverse();
+    }
+    let runs = runs(&pixels);
+    let [(ground, _), (line, 1), beyond @ ..] = runs.as_slice() else {
+        return Err(format!("{runs:?}"));
+    };
+    let mut nearest = distance(*line, *ground);
+    for (pixel, _) in beyond {
+        let far = distance(*pixel, *ground);
+        if pixel == line || far > nearest {
+            return Err(format!("{runs:?}"));
+        }
+        nearest = far;
+    }
+    Ok(*line)
+}
+
 #[test]
 fn the_panes_of_a_split_in_a_tab_have_one_line_between_them_the_focused_ones() {
     for scale in [1.0f32, 1.5] {
@@ -1692,19 +1726,20 @@ fn the_panes_of_a_split_in_a_tab_have_one_line_between_them_the_focused_ones() {
         let (x, y, wide, tall) = opened.bounds(opened.all("divider")[0]);
         let row = ((y + tall / 2.) * scale) as i64;
         let (from, to) = ((x * scale) as i64 - 2, ((x + wide) * scale) as i64 + 2);
-        let background = at(from, row);
-        let line: Vec<_> = (from..to)
-            .map(|column| at(column, row))
-            .filter(|pixel| *pixel != background)
-            .collect();
+        // Across the boundary from the left pane into the focused one: the
+        // focused pane's left side, its line the one line there.
+        let across: Vec<_> = (from..to).map(|column| at(column, row)).collect();
+        let line = focus_line("left", &across)
+            .unwrap_or_else(|runs| panic!("the boundary at {scale}: {runs}"));
         // The focused pane's right side, over the card's.
         let (x, _, wide, _) = opened.bounds(opened.all("shown-tab")[0]);
         let right = ((x + wide) * scale).round() as i64;
-        let accent = (right - 3..right + 1)
+        let across: Vec<_> = (right - 4..right + 4)
             .map(|column| at(column, row))
-            .find(|pixel| *pixel != background)
-            .expect("the card's right side");
-        assert_eq!(line, vec![accent], "the boundary at {scale}");
+            .collect();
+        let side = focus_line("right", &across)
+            .unwrap_or_else(|runs| panic!("the card's right side at {scale}: {runs}"));
+        assert_eq!(line, side, "the boundary at {scale}");
     }
 }
 
@@ -1752,15 +1787,13 @@ fn a_focused_panes_line_lies_on_the_line_beside_it_wherever_the_boundaries_are()
             assert!(opened.all("focused").contains(&element));
             // Across each side, a third of the way along it (clear of a
             // boundary meeting it from the other side): the pane's ground,
-            // its line one display pixel wide, and what is beyond -- with no
-            // other line beside its own.
+            // its line one display pixel wide, and the glow beyond -- with
+            // no other line beside its own.
             let picture = opened.paint();
             for (side, across) in across_sides(&opened, &picture, element, 1. / 3., 4) {
-                let runs = runs(&across);
-                assert!(
-                    runs.len() == 3 && runs[1].1 == 1,
-                    "pane {index}'s {side} side at {scale}: {runs:?}"
-                );
+                if let Err(runs) = focus_line(side, &across) {
+                    panic!("pane {index}'s {side} side at {scale}: {runs}");
+                }
             }
         }
     }
@@ -2276,14 +2309,12 @@ fn a_focused_panes_line_stays_one_display_pixel_while_the_pointer_is_over_a_pane
         let picture = opened.paint();
         let mut lines = Vec::new();
         for (side, across) in across_sides(&opened, &picture, focused, 1. / 3., 4) {
-            let runs = runs(&across);
-            // The ground, the line one display pixel wide, the ground.
-            assert!(
-                runs.len() == 3 && runs[0].0 == runs[2].0 && runs[1].1 == 1,
-                "the {side} side at {scale}: {runs:?}"
-            );
-            lines.push(runs[1].0);
+            // The ground, the line one display pixel wide, the glow.
+            let line = focus_line(side, &across)
+                .unwrap_or_else(|runs| panic!("the {side} side at {scale}: {runs}"));
+            lines.push(line);
         }
+        // (Not blurred on one side into another color.)
         assert!(
             lines.iter().all(|line| *line == lines[0]),
             "the sides at {scale}: {lines:?}"
