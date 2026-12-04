@@ -76,6 +76,9 @@ pub(crate) struct Call {
     pub(crate) host_execution: bool,
 }
 
+/// The name the judge's verdicts are kept under in the record.
+pub(crate) const PART: &str = "judge";
+
 /// What the judge decided of a call, as the record keeps it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

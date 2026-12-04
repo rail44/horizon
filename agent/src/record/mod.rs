@@ -59,9 +59,6 @@ pub(crate) struct Line {
     pub(crate) entry: Entry,
 }
 
-/// How far into a record [`Record::title`] reads, in bytes.
-const TITLE_REACH: u64 = 256 * 1024;
-
 /// What an entry is: the types the core gives a meaning.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(
@@ -97,37 +94,43 @@ pub(crate) enum Entry {
         config_id: String,
         value: serde_json::Value,
     },
-    /// What the approval judge decided of a call.
-    JudgeVerdict { verdict: crate::judge::Verdict },
-    /// What the turn-continuation check decided at the end of a reply.
-    ContinuationVerdict {
-        verdict: crate::continuation::Verdict,
+    /// What a part keeps of itself, under the part's name: only the part
+    /// reads what it is.
+    State {
+        part: String,
+        value: serde_json::Value,
     },
-    /// The session's title, and what gave it.
-    Title { title: String, by: TitleBy },
-    /// A background job started: its id, its command, and the file its
-    /// output goes to.
-    JobStarted {
-        job: String,
-        command: String,
-        log: String,
-    },
-    /// A background job ended.
-    JobEnded { job: String },
-    /// A child `task` started runs: its session's id, and what it is for.
-    TaskStarted { task: String, description: String },
-    /// A child `task` started ended.
-    TaskEnded { task: String },
+    /// A line of a type this agent does not know: kept in its place on
+    /// the branch, and read as nothing.
+    #[serde(other)]
+    Unknown,
 }
 
-/// What gave a session its title.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum TitleBy {
-    /// A model, from the first request.
-    Model,
-    /// The `task` call that started the session: its description.
-    Task,
+/// What a part keeps of itself, as a pass of the machine gives it or a
+/// part writes it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct State {
+    pub(crate) part: &'static str,
+    pub(crate) value: serde_json::Value,
+}
+
+impl State {
+    /// `value` kept by `part`.
+    pub(crate) fn of(part: &'static str, value: &impl Serialize) -> Self {
+        Self {
+            part,
+            value: serde_json::to_value(value).unwrap_or(serde_json::Value::Null),
+        }
+    }
+}
+
+impl From<State> for Entry {
+    fn from(state: State) -> Self {
+        Self::State {
+            part: state.part.to_string(),
+            value: state.value,
+        }
+    }
 }
 
 /// One named part of the system prompt in a `prompt` entry.
@@ -245,8 +248,7 @@ impl Record {
     }
 
     /// The entries after the header, in the file's order. A line that does
-    /// not read (a type this agent does not know, a last line a crash cut
-    /// short) is left out.
+    /// not read (a last line a crash cut short) is left out.
     pub(crate) fn lines(&self) -> Result<Vec<Line>> {
         let file =
             File::open(&self.path).with_context(|| format!("open {}", self.path.display()))?;
@@ -265,26 +267,29 @@ impl Record {
         Ok(lines)
     }
 
-    /// The title given last within the record's first [`TITLE_REACH`]
-    /// bytes, where the one made from the first request is; a cheap read
-    /// for a listing of every session.
-    pub(crate) fn title(&self) -> Option<String> {
-        let file = File::open(&self.path).ok()?;
-        let reach = std::io::Read::take(file, TITLE_REACH);
-        let mut title = None;
-        for text in BufReader::new(reach).lines().skip(1).map_while(Result::ok) {
-            if !text.contains("\"type\":\"title\"") {
-                continue;
-            }
-            if let Ok(Line {
-                entry: Entry::Title { title: given, .. },
-                ..
-            }) = serde_json::from_str(&text)
-            {
-                title = Some(given);
-            }
-        }
-        title
+    /// What `part` kept within the record's first `reach` bytes, in order:
+    /// a cheap read for a listing of every session.
+    pub(crate) fn states_within(&self, part: &str, reach: u64) -> Vec<serde_json::Value> {
+        let Ok(file) = File::open(&self.path) else {
+            return Vec::new();
+        };
+        let marker = format!("\"part\":{}", serde_json::Value::from(part));
+        let reach = std::io::Read::take(file, reach);
+        (BufReader::new(reach).lines().skip(1).map_while(Result::ok))
+            .filter(|text| text.contains(&marker))
+            .filter_map(|text| match serde_json::from_str(&text) {
+                Ok(Line {
+                    entry: Entry::State { part: of, value },
+                    ..
+                }) if of == part => Some(value),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Appends what `state` keeps after the leaf.
+    pub(crate) fn keep(&self, state: State) -> Result<Option<String>> {
+        self.append([Entry::from(state)])
     }
 
     /// Appends `entries` after the leaf, each after the one before, in one

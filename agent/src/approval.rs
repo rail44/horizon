@@ -17,7 +17,7 @@ use std::sync::Arc;
 use rmcp::model::Role;
 
 use crate::judge::{self, Judge};
-use crate::record::{Entry, Record};
+use crate::record::{Record, State};
 use crate::tools::{self, HasPlace, Reach};
 
 /// The mode that changes nothing beyond the session's temporary directory.
@@ -91,7 +91,7 @@ impl Tiers {
         let verdict = judge.review(&request.id, &call).await;
         let allowed = verdict.allowed;
         // A verdict that is not kept still decides the call.
-        let _ = self.record.append([Entry::JudgeVerdict { verdict }]);
+        let _ = self.record.keep(State::of(judge::PART, &verdict));
         if allowed {
             ApprovalDecision::Allow
         } else {

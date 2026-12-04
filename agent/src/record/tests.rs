@@ -124,7 +124,7 @@ fn prompt_entries_set_and_remove_sections_by_name_in_order() {
 }
 
 #[test]
-fn a_line_that_does_not_read_is_left_out() {
+fn a_line_that_does_not_read_is_left_out_and_one_of_a_type_not_known_is_kept() {
     let dir = tempfile::tempdir().unwrap();
     let record = Record::create(dir.path(), "s", Path::new("/")).unwrap();
     record.append([message("a", "one")]).unwrap();
@@ -139,7 +139,9 @@ fn a_line_that_does_not_read_is_left_out() {
     .unwrap();
     write!(file, r#"{{"type":"message","id":"torn"#).unwrap();
     drop(file);
-    assert_eq!(record.lines().unwrap().len(), 1);
+    let lines = record.lines().unwrap();
+    assert_eq!(lines.len(), 2);
+    assert!(matches!(lines[1].entry, Entry::Unknown));
 }
 
 #[test]
@@ -167,4 +169,43 @@ fn a_record_of_another_version_is_not_read() {
     .unwrap();
     let error = Record::at(dir.path(), "s").header().unwrap_err();
     assert!(error.to_string().contains("version 99"), "{error}");
+}
+
+#[test]
+fn a_line_of_a_type_this_agent_does_not_know_keeps_its_place_on_the_branch() {
+    let dir = tempfile::tempdir().unwrap();
+    let record = Record::create(dir.path(), "s", Path::new("/")).unwrap();
+    record.append([message("a", "one")]).unwrap();
+    let first = record.lines().unwrap()[0].id.clone();
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(dir.path().join("s.jsonl"))
+        .unwrap();
+    writeln!(
+        file,
+        r#"{{"id":"x","parentId":"{first}","timestamp":1,"type":"not_known","what":1}}"#
+    )
+    .unwrap();
+    drop(file);
+    Record::at(dir.path(), "s")
+        .append([message("b", "two")])
+        .unwrap();
+    let folded = fold(&record.lines().unwrap());
+    assert_eq!(texts(&folded), ["one", "two"]);
+}
+
+#[test]
+fn what_a_part_keeps_is_read_back_under_its_name_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let record = Record::create(dir.path(), "s", Path::new("/")).unwrap();
+    record.keep(State::of("a", &1)).unwrap();
+    record.keep(State::of("b", &"other")).unwrap();
+    record.keep(State::of("a", &2)).unwrap();
+    let folded = fold(&record.lines().unwrap());
+    let kept: Vec<_> = folded.states("a").cloned().collect();
+    assert_eq!(kept, [serde_json::json!(1), serde_json::json!(2)]);
+    assert_eq!(
+        record.states_within("b", 1024),
+        [serde_json::json!("other")]
+    );
 }
