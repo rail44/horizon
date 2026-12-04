@@ -9,7 +9,7 @@
 //! `cargo build --workspace`.
 
 use horizon_ui::testing::Driven;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -1112,19 +1112,50 @@ fn a_rebuilt_agent_takes_the_new_sessions_and_the_older_one_ends() {
 /// it, and answers there. (The scripted agent lists only the session of
 /// its own process: a view in another instance than the one that started
 /// the session would not find it.)
-#[test]
-fn a_session_started_after_the_agent_extension_is_read_again_is_shown_and_answers() {
-    let opened = open(0);
-    let program = scripted();
-    opened.send("first");
-    opened.until("the first answer", || {
-        opened.text().contains("answer to: first")
-    });
-    let agents = || agents_of(&program);
-    opened.until("one agent", || agents().len() == 1);
+struct ReadAgain {
+    opened: Opened,
+    program: PathBuf,
+    dir: PathBuf,
+    tried: PathBuf,
+}
 
-    // A new session, sent `text`, answers it in its pane.
-    let answers = |text: &str| {
+impl ReadAgain {
+    /// A session that answered, over the scripted agent, one process of it.
+    fn start() -> Self {
+        let opened = open(0);
+        let program = scripted();
+        opened.send("first");
+        opened.until("the first answer", || {
+            opened.text().contains("answer to: first")
+        });
+        opened.until("one agent", || agents_of(&program).len() == 1);
+        let dir = std::env::temp_dir().join(format!("hz-agent-use-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tried = dir.join("agent.wasm");
+        Self {
+            opened,
+            program,
+            dir,
+            tried,
+        }
+    }
+
+    fn agents(&self) -> Vec<u32> {
+        agents_of(&self.program)
+    }
+
+    /// The agent's processes there were `before` end, as the instance that
+    /// started them is let go of.
+    fn ended(&self, label: &str, before: Vec<u32>) {
+        assert!(!before.is_empty());
+        (self.opened).until(label, || {
+            before.iter().all(|agent| !self.agents().contains(agent))
+        });
+    }
+
+    /// A new session, sent `text`, answers it in its pane.
+    fn answers(&self, text: &str) {
+        let opened = &self.opened;
         let answer = opened.answered(
             "new",
             serde_json::json!({ "plugin": "agent", "directory": "/tmp", "activate": true }),
@@ -1153,47 +1184,65 @@ fn a_session_started_after_the_agent_extension_is_read_again_is_shown_and_answer
             shown.contains(&answered) && !shown.contains("no agent has the session"),
             "{shown}"
         );
-    };
-    // The agent's processes there were `before` end, as the instance
-    // that started them is let go of.
-    let ended = |label: &str, before: Vec<u32>| {
-        assert!(!before.is_empty());
-        opened.until(label, || {
-            before.iter().all(|agent| !agents().contains(agent))
-        });
-    };
+    }
 
-    // Used from a file.
-    let dir = std::env::temp_dir().join(format!("hz-agent-use-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let built = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("target/wasm32-wasip2/debug/horizon_agent_plugin.wasm");
-    let tried = dir.join("agent.wasm");
-    std::fs::copy(&built, &tried).unwrap();
-    let before = agents();
-    let answer = opened.answered(
-        "extension-use",
-        serde_json::json!({ "file": tried.to_string_lossy() }),
-    );
+    /// The agent's extension used from a file, a copy of its build.
+    fn use_from_a_file(&self) {
+        std::fs::copy(agent_built(), &self.tried).unwrap();
+        let answer = self.opened.answered(
+            "extension-use",
+            serde_json::json!({ "file": self.tried.to_string_lossy() }),
+        );
+        std::assert_matches!(answer, EnvelopeBody::Extensions(_), "{answer:?}");
+    }
+}
+
+impl Drop for ReadAgain {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn agent_built() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/wasm32-wasip2/debug/horizon_agent_plugin.wasm")
+}
+
+#[test]
+fn a_session_started_after_the_agent_extension_is_used_from_a_file_answers() {
+    let read_again = ReadAgain::start();
+    let before = read_again.agents();
+    read_again.use_from_a_file();
+    read_again.ended("the agent before the use to end", before);
+    read_again.answers("second");
+}
+
+/// That file built again: read again by itself.
+#[test]
+fn a_session_started_after_the_agent_extensions_file_is_built_again_answers() {
+    let read_again = ReadAgain::start();
+    read_again.use_from_a_file();
+    read_again.answers("second");
+    let before = read_again.agents();
+    let fresh = read_again.dir.join("agent.wasm.new");
+    std::fs::copy(agent_built(), &fresh).unwrap();
+    std::fs::rename(&fresh, &read_again.tried).unwrap();
+    read_again.ended("the agent before the build to end", before);
+    read_again.answers("third");
+}
+
+/// The shell's own again.
+#[test]
+fn a_session_started_after_the_agent_extension_is_reset_answers() {
+    let read_again = ReadAgain::start();
+    read_again.use_from_a_file();
+    read_again.answers("second");
+    let before = read_again.agents();
+    let answer =
+        (read_again.opened).answered("extension-reset", serde_json::json!({ "name": "agent" }));
     std::assert_matches!(answer, EnvelopeBody::Extensions(_), "{answer:?}");
-    ended("the agent before the use to end", before);
-    answers("second");
-
-    // That file built again: read again by itself.
-    let before = agents();
-    let fresh = dir.join("agent.wasm.new");
-    std::fs::copy(&built, &fresh).unwrap();
-    std::fs::rename(&fresh, &tried).unwrap();
-    ended("the agent before the build to end", before);
-    answers("third");
-
-    // The shell's own again.
-    let before = agents();
-    let answer = opened.answered("extension-reset", serde_json::json!({ "name": "agent" }));
-    std::assert_matches!(answer, EnvelopeBody::Extensions(_), "{answer:?}");
-    ended("the agent before the reset to end", before);
-    answers("fourth");
-    let _ = std::fs::remove_dir_all(&dir);
+    read_again.ended("the agent before the reset to end", before);
+    read_again.answers("fourth");
 }
 
 /// While an approval waits with nothing typed, the bar says that Enter
