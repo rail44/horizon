@@ -100,11 +100,6 @@ fn message(files: &[File], budget: usize) -> Message {
     message.with_generated_id_if_missing()
 }
 
-/// Whether `message` is one the operation gave.
-pub(crate) fn gives_instructions(message: &Message) -> bool {
-    message.metadata.operation_note(NAME, NOTE).is_some()
-}
-
 /// The files of the levels the files `reached` are at, up to each one's
 /// repository's top level, that a session working in `root` does not hold
 /// in its system prompt: those above first.

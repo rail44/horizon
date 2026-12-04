@@ -13,7 +13,7 @@ use crate::prompting::Prompting;
 
 mod nested;
 
-pub(crate) use nested::{Nested, gives_instructions};
+pub(crate) use nested::Nested;
 
 /// The name of the system prompt's section holding the instructions.
 pub(crate) const SECTION: &str = "agents_md";

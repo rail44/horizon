@@ -306,6 +306,31 @@ async fn the_prompt_sent_again_is_the_persons_not_instructions_a_tool_reached() 
 }
 
 #[tokio::test]
+async fn the_prompt_sent_again_is_the_persons_not_a_jobs_report() {
+    let compaction = Compaction::with(Arc::new(Summarizing), 100_000, 20_000, 250);
+    let mut messages = conversation(&[("a", 4_000), ("b", 4_000)]);
+    let mut report = Message::user()
+        .with_text("job 1 ended")
+        .with_visibility(false, true)
+        .with_id("report");
+    (report.metadata).set_operation_note("job_reports", "job", serde_json::json!(1));
+    messages.insert(3, report);
+    let compacted = compact(&compaction, 81_000, messages).await.unwrap();
+    assert_eq!(sent(&compacted)[1..], ["go", "ask-b", "got-b"]);
+}
+
+#[tokio::test]
+async fn the_prompt_sent_again_is_the_persons_not_the_turn_continued() {
+    let compaction = Compaction::with(Arc::new(Summarizing), 100_000, 20_000, 250);
+    let mut messages = conversation(&[("a", 4_000), ("b", 4_000)]);
+    let mut continued = Message::user().with_text("Continue.").with_id("continued");
+    (continued.metadata).set_operation_note("continuation", "continue", serde_json::json!(true));
+    messages.insert(3, continued);
+    let compacted = compact(&compaction, 81_000, messages).await.unwrap();
+    assert_eq!(sent(&compacted)[1..], ["go", "ask-b", "got-b"]);
+}
+
+#[tokio::test]
 async fn a_request_refused_as_too_long_is_compacted_and_the_refusal_is_not_kept() {
     let compaction = Compaction::with(Arc::new(Summarizing), 100_000, 20_000, 250);
     let mut messages = conversation(&[("a", 4_000), ("b", 4_000)]);

@@ -73,7 +73,7 @@ fn a_file_is_given_again_when_the_model_no_longer_sees_it_as_it_is() {
         "{text}"
     );
     assert!(!given.is_user_visible() && given.is_agent_visible());
-    assert!(gives_instructions(&given));
+    assert!(given.metadata.operation_note(NAME, NOTE).is_some());
 
     let mut conversation = Conversation::new_unvalidated(vec![given.clone()]);
     assert!(unseen(&conversation, found()).is_empty());

@@ -196,14 +196,19 @@ fn compacted(messages: Vec<Message>, cut: usize, summary: Message) -> Conversati
     Conversation::new_unvalidated(compacted)
 }
 
-/// A person's prompt the model is sent.
+/// A person's prompt the model is sent: a user message that is no tool's
+/// result, no summary and no turn context, and that no operation put
+/// there. Every message an operation adds (instructions a tool reached, a
+/// job's report, the turn continued) carries that operation's note; the
+/// prompt sent again after a summary is the person's own words and
+/// carries none.
 fn is_prompt(message: &Message) -> bool {
     message.role == Role::User
         && message.is_agent_visible()
         && !message.is_tool_response()
         && !message.is_compaction_summary()
         && !message.is_turn_context()
-        && !crate::instructions::gives_instructions(message)
+        && (message.metadata.operations.as_ref()).is_none_or(|notes| notes.is_empty())
 }
 
 /// Whether the model answered after the last summary: compacting again
