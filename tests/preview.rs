@@ -403,27 +403,40 @@ fn a_call_into_an_extension_that_does_not_come_back_is_ended() {
     assert!(started.elapsed() >= limits.call);
 }
 
-#[test]
-fn the_control_plane_shows_a_preview_in_a_pane_of_the_shell() {
-    use horizon::workspace::Opening;
-    use horizon_control::contract::{EnvelopeBody, Invoke};
-    use horizon_control::host::executor::ControlRequest;
-    use horizon_workspace::Workspace;
+/// The shell, whose panes the previews are in, asked as the command line
+/// asks.
+struct InTheShell {
+    opened: Opened,
+    shell: horizon::workspace::Shell,
+}
 
-    let (app, shell, top) = support::open_shell(1200, 800, Opening::default());
-    let opened = Opened {
-        app,
-        // (Not this test's: the panes' own are asked of the shell.)
-        preview: Preview::new(signal(None).0, Background::default(), Wake::default()),
-        // (The shell's: the previews are in its panes.)
-        root: top,
-    };
-    // (`horizon new preview <extension.wasm> [<argument>...] [--active]`,
-    // as it reaches the shell.)
-    let ask = |path: &Path, arguments: &[&str], activate: bool| {
+impl InTheShell {
+    fn open() -> Self {
+        let (app, shell, top) =
+            support::open_shell(1200, 800, horizon::workspace::Opening::default());
+        let opened = Opened {
+            app,
+            // (Not these tests': the panes' own are asked of the shell.)
+            preview: Preview::new(signal(None).0, Background::default(), Wake::default()),
+            // (The shell's: the previews are in its panes.)
+            root: top,
+        };
+        Self { opened, shell }
+    }
+
+    /// `horizon new preview <extension.wasm> [<argument>...] [--active]`,
+    /// as it reaches the shell.
+    fn preview(
+        &self,
+        path: &Path,
+        arguments: &[&str],
+        activate: bool,
+    ) -> horizon_control::contract::EnvelopeBody {
+        use horizon_control::contract::Invoke;
+        use horizon_control::host::executor::ControlRequest;
         let mut given = vec![path.to_string_lossy().into_owned()];
         given.extend(arguments.iter().map(|argument| argument.to_string()));
-        let answer = shell.control(&ControlRequest::Invoke(Invoke {
+        let answer = self.shell.control(&ControlRequest::Invoke(Invoke {
             command: "new".to_string(),
             args: serde_json::json!({
                 "plugin": "preview",
@@ -431,46 +444,75 @@ fn the_control_plane_shows_a_preview_in_a_pane_of_the_shell() {
                 "activate": activate,
             }),
         }));
-        opened.settle();
+        self.opened.settle();
         answer
-    };
-    let previews = || {
-        shell.model.with_untracked(|model: &Workspace| {
+    }
+
+    /// How many panes are preview panes.
+    fn previews(&self) -> usize {
+        self.shell.model.with_untracked(|model| {
             (model.all_pane_ids().into_iter())
                 .filter(|pane| {
-                    model
-                        .pane_plugin(*pane)
-                        .is_some_and(|plugin| plugin.name == "preview")
+                    (model.pane_plugin(*pane)).is_some_and(|plugin| plugin.name == "preview")
                 })
-                .collect::<Vec<_>>()
+                .count()
         })
-    };
+    }
 
-    let answer = ask(&fixture(), &["rows"], true);
-    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
-    assert_eq!(previews().len(), 1);
-    opened.until("the rows", || opened.titles().len() == 3);
-    // The pane has the keys: the rows' own move their selection.
-    opened.character("j");
-    assert_eq!(opened.selected(), Some(1));
+    /// A preview pane of the fixture's rows, with the keys.
+    fn of_the_rows() -> Self {
+        let in_the_shell = Self::open();
+        let answer = in_the_shell.preview(&fixture(), &["rows"], true);
+        std::assert_matches!(answer, horizon_control::contract::EnvelopeBody::Ok { .. });
+        let opened = &in_the_shell.opened;
+        opened.until("the rows", || opened.titles().len() == 3);
+        in_the_shell
+    }
+}
 
-    // The same file again is the same pane's, made on what was asked for.
-    let answer = ask(&fixture(), &["selection"], false);
-    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
-    assert_eq!(previews().len(), 1);
+/// The control plane shows an extension in a preview pane of the shell,
+/// which has the keys: the rows' own move their selection.
+#[test]
+fn the_control_plane_shows_a_preview_in_a_pane_of_the_shell() {
+    let in_the_shell = InTheShell::of_the_rows();
+    assert_eq!(in_the_shell.previews(), 1);
+    in_the_shell.opened.character("j");
+    assert_eq!(in_the_shell.opened.selected(), Some(1));
+}
+
+/// The same file again is the same pane's, made on what was asked for.
+#[test]
+fn a_preview_of_the_same_file_is_the_same_panes_made_on_what_was_asked() {
+    let in_the_shell = InTheShell::of_the_rows();
+    let answer = in_the_shell.preview(&fixture(), &["selection"], false);
+    std::assert_matches!(answer, horizon_control::contract::EnvelopeBody::Ok { .. });
+    assert_eq!(in_the_shell.previews(), 1);
+    let opened = &in_the_shell.opened;
     opened.until("the other view", || {
         opened.all("words").len() == 1 && opened.titles().is_empty()
     });
+}
 
-    // The command reads the file again.
+/// The preview pane's command reads the file again.
+#[test]
+fn a_preview_panes_command_reads_its_file_again() {
+    let in_the_shell = InTheShell::of_the_rows();
+    let opened = &in_the_shell.opened;
     let shown = opened.all("shown")[0];
-    assert!(shell.execute_plugin("reload-preview"));
+    assert!(in_the_shell.shell.execute_plugin("reload-preview"));
     opened.until("a reload", || {
         opened.all("shown").first().is_some_and(|now| *now != shown)
     });
+}
 
-    // What is not a file is refused, and opens nothing.
-    let answer = ask(Path::new("/no/such/extension.wasm"), &[], false);
-    std::assert_matches!(answer, EnvelopeBody::Error { .. }, "{answer:?}");
-    assert_eq!(previews().len(), 1);
+/// What is not a file is refused, and opens nothing.
+#[test]
+fn a_preview_of_what_is_not_a_file_is_refused() {
+    let in_the_shell = InTheShell::open();
+    let answer = in_the_shell.preview(Path::new("/no/such/extension.wasm"), &[], false);
+    std::assert_matches!(
+        answer,
+        horizon_control::contract::EnvelopeBody::Error { .. }
+    );
+    assert_eq!(in_the_shell.previews(), 0);
 }
