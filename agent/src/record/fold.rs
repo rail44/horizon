@@ -19,6 +19,9 @@ pub(crate) struct Folded {
     pub(crate) conversation: Conversation,
     /// The system prompt's sections, in order.
     pub(crate) sections: Vec<(String, String)>,
+    /// The names of the sections the session started with: those of its
+    /// first `prompt` entry.
+    pub(crate) started_with: std::collections::BTreeSet<String>,
     /// What the last request used; `None` once the conversation was
     /// replaced after it.
     pub(crate) usage: Option<ProviderUsage>,
@@ -53,6 +56,7 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
     let branch = branch(lines);
     let mut messages: Vec<Message> = Vec::new();
     let mut sections: Vec<(String, String)> = Vec::new();
+    let mut started_with = None;
     let mut usage = None;
     let mut cleared_chars = 0;
     let mut model = None;
@@ -89,7 +93,12 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
                 usage = None;
                 cleared_chars = 0;
             }
-            Entry::Prompt { sections: patch } => apply_sections(&mut sections, patch),
+            Entry::Prompt { sections: patch } => {
+                started_with.get_or_insert_with(|| {
+                    (patch.iter().map(|section| section.name.clone())).collect()
+                });
+                apply_sections(&mut sections, patch);
+            }
             Entry::ModelChange {
                 provider,
                 model: id,
@@ -109,6 +118,7 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
     Folded {
         conversation: Conversation::new_unvalidated(messages),
         sections,
+        started_with: started_with.unwrap_or_default(),
         usage,
         cleared_chars,
         model,
@@ -180,7 +190,7 @@ fn merge(target: &mut serde_json::Value, patch: &serde_json::Value) {
     }
 }
 
-fn apply_sections(sections: &mut Vec<(String, String)>, patch: &[Section]) {
+pub(crate) fn apply_sections(sections: &mut Vec<(String, String)>, patch: &[Section]) {
     for section in patch {
         let at = sections.iter().position(|(name, _)| *name == section.name);
         match (&section.text, at) {

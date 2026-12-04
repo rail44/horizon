@@ -18,7 +18,7 @@ use oi_kit_provider_types::conversation::message::Message;
 use oi_kit_provider_types::conversation::token_usage::ProviderUsage;
 use serde::{Deserialize, Serialize};
 
-pub(crate) use fold::{Folded, fold};
+pub(crate) use fold::{Folded, apply_sections, fold};
 
 /// The version of this record's shape.
 pub(crate) const VERSION: u32 = 1;

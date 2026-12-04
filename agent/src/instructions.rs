@@ -128,3 +128,40 @@ fn put_together(mut text: String, files: &[File], budget: usize) -> String {
 
 #[cfg(test)]
 mod tests;
+
+/// The instructions of the levels where a session works, as a step: the
+/// section of the system prompt [`section`] makes, read when the step is.
+pub(crate) struct Repository {
+    section: Option<String>,
+}
+
+impl Repository {
+    /// The step of a session working in `root`, for a window of `window`
+    /// tokens.
+    pub(crate) fn read(prompting: &Prompting, root: &Path, window: Option<usize>) -> Self {
+        Self {
+            section: section(prompting, root, window),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl<S, E> oi_kit_agent::operation::Operation<S, E> for Repository
+where
+    S: Send + Sync + 'static,
+    E: Send + 'static,
+{
+    fn name(&self) -> &'static str {
+        "repository_instructions"
+    }
+
+    async fn prompt_parts(
+        &self,
+        _session: &S,
+        _conversation: &oi_kit_provider_types::conversation::Conversation,
+    ) -> anyhow::Result<Vec<(String, String)>> {
+        Ok((self.section.clone().into_iter())
+            .map(|text| (SECTION.to_string(), text))
+            .collect())
+    }
+}

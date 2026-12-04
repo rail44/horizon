@@ -36,14 +36,15 @@ use crate::continuation::Continuation;
 use crate::decision::Decisions;
 use crate::judge::Judge;
 use crate::provider::Model;
-use crate::record::{Entry, Folded, MessageEdit, Record, Section, State, Task, fold};
+use crate::record::{
+    Entry, Folded, MessageEdit, Record, Section, State, Task, apply_sections, fold,
+};
 use crate::reports::JobReports;
 use crate::tools::jobs::{self, Jobs};
 use crate::tools::place::{Place, Places};
 use crate::tools::worktree::{self, Entered};
 use crate::tools::{BuiltIn, HasPlace};
 use crate::{instructions, skills};
-use oi_kit_agent::skills::SkillOperation;
 use oi_kit_agent::tool::ToolProvider;
 
 /// What a pass of the machine does, as the record keeps it.
@@ -420,9 +421,12 @@ pub(crate) fn first_sections(cwd: &Path) -> Vec<Section> {
     .collect()
 }
 
-/// Sends the system prompt the record holds, whatever the operations
-/// contribute: the prefix stays what the session started with.
-struct RecordedPrompt;
+/// Sends the system prompt the record holds, after recording the sections
+/// the parts give where they are not what it holds: the sections the
+/// session started with stay, and any other no part gives now is removed.
+struct RecordedPrompt {
+    record: Record,
+}
 
 #[async_trait]
 impl InferenceRequestPreparer<Loaded> for RecordedPrompt {
@@ -432,7 +436,15 @@ impl InferenceRequestPreparer<Loaded> for RecordedPrompt {
         _conversation: &Conversation,
         input: InferenceInput,
     ) -> Result<PreparedInferenceRequest> {
-        let system_prompt = (session.folded.sections.iter())
+        let changed = changes(&session.folded, &input.prompt_parts);
+        let mut sections = session.folded.sections.clone();
+        if !changed.is_empty() {
+            self.record.append([Entry::Prompt {
+                sections: changed.clone(),
+            }])?;
+            apply_sections(&mut sections, &changed);
+        }
+        let system_prompt = (sections.iter())
             .map(|(_, text)| text.as_str())
             .collect::<Vec<_>>()
             .join("\n\n");
@@ -442,6 +454,31 @@ impl InferenceRequestPreparer<Loaded> for RecordedPrompt {
             additional_messages: Vec::new(),
         })
     }
+}
+
+/// How the sections `given` change those `folded` holds: each given one
+/// that differs set, and each held one neither given nor one the session
+/// started with removed.
+fn changes(folded: &Folded, given: &[(String, String)]) -> Vec<Section> {
+    let held = |name: &str| {
+        (folded.sections.iter())
+            .find(|(held, _)| held == name)
+            .map(|(_, text)| text)
+    };
+    let set = (given.iter())
+        .filter(|(name, text)| held(name) != Some(text))
+        .map(|(name, text)| Section {
+            name: name.clone(),
+            text: Some(text.clone()),
+        });
+    let removed = (folded.sections.iter())
+        .filter(|(name, _)| !folded.started_with.contains(name))
+        .filter(|(name, _)| !given.iter().any(|(given, _)| given == name))
+        .map(|(name, _)| Section {
+            name: name.clone(),
+            text: None,
+        });
+    set.chain(removed).collect()
 }
 
 /// What a turn is put together from: the model the session chose, asking
@@ -497,7 +534,16 @@ fn steps<'a>(
 ) -> Result<Vec<Step<'a, Loaded, Effect>>> {
     let model = &run.model;
     store.place().set_read_only(run.mode == Mode::ReadOnly);
-    let has_skills = read_files(store, window, &run.tell)?;
+    let place = store.place();
+    let scan = skills::scan(place.prompting(), place.root());
+    for unread in store.first_told(scan.unread) {
+        eprintln!(
+            "horizon-agent: skill {} left out: {}",
+            unread.path.display(),
+            unread.why
+        );
+        (run.tell)(&unread);
+    }
     let mut steps: Vec<Step<'_, Loaded, Effect>> = Vec::new();
     if let Some(window) = window {
         let summarizer = Arc::new(ProviderModel::new(
@@ -531,10 +577,13 @@ fn steps<'a>(
         let source: Arc<dyn ExtensionSource<Loaded, ExtensionConfig>> = client_tools.clone();
         steps.push(Step::Operation(Arc::new(ExtensionOperation::new(source))));
     }
-    if has_skills {
-        steps.push(Step::Operation(Arc::new(SkillOperation::new(Arc::new(
-            skills::Found,
-        )))));
+    steps.push(Step::Operation(Arc::new(instructions::Repository::read(
+        place.prompting(),
+        place.root(),
+        window,
+    ))));
+    if let Some(skills) = skills::Skills::new(&scan.skills, window) {
+        steps.push(Step::Operation(Arc::new(skills)));
     }
     steps.push(Step::Operation(
         Arc::new(UnhandledToolCallsOperation::new()),
@@ -548,50 +597,11 @@ fn steps<'a>(
         steps.push(Step::Operation(Arc::new(Continuation::new(decisions))));
     }
     let inference = InferenceRunner::new(model.provider.clone(), model.config.clone())
-        .with_request_preparer(Arc::new(RecordedPrompt));
+        .with_request_preparer(Arc::new(RecordedPrompt {
+            record: store.record.clone(),
+        }));
     steps.push(Step::Inference(Arc::new(inference)));
     Ok(steps)
-}
-
-/// Records the sections the session's files give now, its instructions
-/// and the skills it has, where they are not what the record holds: the
-/// files are read again at each turn. Whether it has skills.
-fn read_files(store: &Store, window: Option<usize>, tell: &Tell) -> Result<bool> {
-    let loaded = store.load()?;
-    let place = loaded.place();
-    let prompting = place.prompting();
-    let scan = skills::scan(prompting, place.root());
-    for unread in store.first_told(scan.unread) {
-        eprintln!(
-            "horizon-agent: skill {} left out: {}",
-            unread.path.display(),
-            unread.why
-        );
-        tell(&unread);
-    }
-    let skills = skills::section(&scan.skills, window);
-    let has_skills = skills.is_some();
-    let now = [
-        (
-            instructions::SECTION,
-            instructions::section(prompting, place.root(), window),
-        ),
-        (skills::SECTION, skills),
-    ];
-    let changed: Vec<Section> = (now.into_iter())
-        .filter(|(name, text)| {
-            let held = (loaded.folded.sections.iter()).find(|(held, _)| held == name);
-            held.map(|(_, held)| held) != text.as_ref()
-        })
-        .map(|(name, text)| Section {
-            name: name.to_string(),
-            text,
-        })
-        .collect();
-    if !changed.is_empty() {
-        store.record.append([Entry::Prompt { sections: changed }])?;
-    }
-    Ok(has_skills)
 }
 
 #[cfg(test)]

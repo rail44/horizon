@@ -144,3 +144,49 @@ async fn a_turn_answers_the_recorded_conversation_with_the_recorded_prompt_and_r
     }
     assert_eq!(streamed, ["hi there"]);
 }
+
+#[test]
+fn the_sections_the_parts_give_are_set_and_one_no_part_gives_is_removed_unless_the_session_started_with_it()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let record = Record::create(dir.path(), "s", Path::new("/")).unwrap();
+    let set = |name: &str, text: &str| Section {
+        name: name.to_string(),
+        text: Some(text.to_string()),
+    };
+    record
+        .append([
+            Entry::Prompt {
+                sections: vec![set("identity", "who")],
+            },
+            Entry::Prompt {
+                sections: vec![set("skills", "old"), set("agents_md", "same")],
+            },
+        ])
+        .unwrap();
+    let folded = fold(&record.lines().unwrap());
+    let given = [
+        ("agents_md".to_string(), "same".to_string()),
+        ("new".to_string(), "added".to_string()),
+    ];
+    assert_eq!(
+        changes(&folded, &given),
+        [
+            set("new", "added"),
+            Section {
+                name: "skills".to_string(),
+                text: None,
+            },
+        ]
+    );
+    assert!(
+        changes(
+            &folded,
+            &[
+                ("skills".to_string(), "old".to_string()),
+                ("agents_md".to_string(), "same".to_string()),
+            ]
+        )
+        .is_empty()
+    );
+}

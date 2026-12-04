@@ -20,9 +20,14 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use goose_acp_types::custom_requests::{SourceEntry, SourceType};
-use oi_kit_agent::skills::SkillSource;
+use oi_kit_agent::command::Command;
+use oi_kit_agent::operation::{ConversationEffect, Emitter, Operation, OperationResult};
+use oi_kit_agent::skills::{SkillOperation, SkillSource};
+use oi_kit_provider_types::conversation::Conversation;
+use rmcp::model::Tool;
 use serde::Deserialize;
 use serde_json::Value;
+use std::sync::Arc;
 
 use crate::prompting::Prompting;
 use crate::tools::HasPlace;
@@ -345,3 +350,67 @@ impl<S: HasPlace + Send + Sync> SkillSource<S> for Found {
 
 #[cfg(test)]
 mod tests;
+
+/// The skills a session has, as a step: oi-kit's `load_skill` over the
+/// skills found where the session works, and the listing [`section`] makes
+/// of them as the step's section of the system prompt.
+pub(crate) struct Skills<S: 'static> {
+    loading: SkillOperation<'static, S>,
+    section: String,
+}
+
+impl<S: HasPlace + Send + Sync + 'static> Skills<S> {
+    /// The step for `skills`, listed within a window of `window` tokens;
+    /// `None` when there are none.
+    pub(crate) fn new(skills: &[SourceEntry], window: Option<usize>) -> Option<Self> {
+        Some(Self {
+            loading: SkillOperation::new(Arc::new(Found)),
+            section: section(skills, window)?,
+        })
+    }
+}
+
+#[async_trait]
+impl<S, E> Operation<S, E> for Skills<S>
+where
+    S: HasPlace + Send + Sync + 'static,
+    E: From<ConversationEffect> + Send + 'static,
+{
+    fn name(&self) -> &'static str {
+        Operation::<S, E>::name(&self.loading)
+    }
+
+    async fn commands(&self, session: &S) -> Result<Vec<Command<'_, S, E>>> {
+        Operation::<S, E>::commands(&self.loading, session).await
+    }
+
+    async fn inference_tools(&self, session: &S) -> Result<Vec<Tool>> {
+        Operation::<S, E>::inference_tools(&self.loading, session).await
+    }
+
+    async fn prompt_parts(
+        &self,
+        _session: &S,
+        _conversation: &Conversation,
+    ) -> Result<Vec<(String, String)>> {
+        Ok(vec![(SECTION.to_string(), self.section.clone())])
+    }
+
+    async fn finalize_cancellation(
+        &self,
+        session: &S,
+        conversation: &Conversation,
+        emit: &Emitter,
+    ) -> Vec<E> {
+        Operation::<S, E>::finalize_cancellation(&self.loading, session, conversation, emit).await
+    }
+
+    async fn run(
+        &self,
+        session: &S,
+        conversation: &Conversation,
+        emit: &Emitter,
+    ) -> Result<OperationResult<E>> {
+        Operation::<S, E>::run(&self.loading, session, conversation, emit).await
+    }
+}
