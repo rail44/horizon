@@ -265,10 +265,25 @@ ground, a ground for the whole column, rounder corners, a band, a shadow
 -- and chose a ground with a shadow, on the owner's messages too, with
 `--card-sent` set toward the accent so the two are told apart at a
 glance; then 8 px inside a card and between a pane's edge and the cards
-(the agent view's column) among 16, 12, 8 and 4. `--shadow-card` is the
-one shadow whose strength follows the scheme: on a dark ground the light
-one is not seen. A thread's card that holds the keys has the accent as a
-ring round it.
+(the agent view's column) among 16, 12, 8 and 4. The shadow chosen then
+was the middle of three strengths; after using it the owner lowered it to
+the faintest of them (2026-12-05). `--shadow-card` is the one shadow
+whose strength follows the scheme: on a dark ground the light one is not
+seen. A thread's card that holds the keys has the accent as a ring round
+it.
+
+The pane that has the keys has its line in the accent and `--focus-glow`
+out from it: the accent at 60 %, blurred 8 px, with no spread. The line
+alone was hard to find, on a high-resolution display above all (owner,
+2026-12-05): in the owner's light theme the accent stands 2.16:1 off the
+ground, less than the grey line of the other panes (2.78:1), it is the
+only thing that differs between them, and it is one display pixel wide at
+a fractional scale. Among painted candidates -- a thicker line, a deeper
+accent, a band inside the edge, quieter lines round the other panes, the
+other panes faded, a mark on the tab's label, glows inside and out -- the
+owner chose a glow out from the edge, then its blur among 2 to 24 px,
+with the pane's corners as they are: rounded corners, which the glow
+follows, looked out of place where a pane meets another.
 
 The theme's own sheet (`horizon_theme_css::CSS`) draws what is written
 plainly under a themed root as the components have it: a bare `button`

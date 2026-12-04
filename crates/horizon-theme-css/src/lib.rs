@@ -239,10 +239,14 @@ impl Theme {
         // A card's shadow is deeper on a dark ground, where the light one
         // is not seen.
         out += if scheme.is_dark() {
-            "--shadow-card: 0 1px 3px rgba(0, 0, 0, 0.45), 0 4px 12px rgba(0, 0, 0, 0.35); "
+            "--shadow-card: 0 1px 2px rgba(0, 0, 0, 0.30), 0 1px 4px rgba(0, 0, 0, 0.20); "
         } else {
-            "--shadow-card: 0 1px 3px rgba(0, 0, 0, 0.12), 0 4px 12px rgba(0, 0, 0, 0.08); "
+            "--shadow-card: 0 1px 2px rgba(0, 0, 0, 0.06), 0 1px 4px rgba(0, 0, 0, 0.05); "
         };
+        // The glow round the pane that has the keys: the accent, blurred
+        // out from its edge.
+        let [red, green, blue] = [16, 8, 0].map(|shift| (scheme.accent >> shift) & 0xff);
+        out += &format!("--focus-glow: 0 0 8px rgba({red}, {green}, {blue}, 0.6); ");
         out += "--z-raised: 10; --z-modal: 50; --z-popup: 60; ";
         // The font stack, each family named as CSS wants it.
         let families: Vec<String> = (self.font_family.split(','))

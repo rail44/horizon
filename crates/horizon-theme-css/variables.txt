@@ -80,6 +80,7 @@
 --shadow-popup
 --shadow-modal
 --shadow-card  a card's, lifting it a little off the ground it is on
+--focus-glow  the glow round the pane that has the keys, out from its edge
 --z-raised
 --z-modal
 --z-popup

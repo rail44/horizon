@@ -133,14 +133,14 @@ pub(crate) mod styles {
             bottom: calc(var(--u2) * -1); }
 
         /* A pane: a card of its own in no group, and so is a tab that is one
-           pane. The focus is its line in the accent; in workspace mode every
-           pane is veiled, the cursor's in the accent. What it shows is kept
-           in from its rounded corners. */
+           pane. The focus is its line in the accent with a glow out from
+           it; in workspace mode every pane is veiled, the cursor's in the
+           accent. What it shows is kept in from its rounded corners. */
         .pane { position: relative; flex: 1; min-width: 0; min-height: 0;
                 box-sizing: border-box; display: flex; flex-direction: column;
                 overflow: hidden; padding: var(--u4); border: var(--line) solid var(--border);
                 border-radius: var(--radius-large); background: var(--background); }
-        .pane.focused { border-color: var(--accent); }
+        .pane.focused { border-color: var(--accent); box-shadow: var(--focus-glow); }
         .shown-tab.alone { padding: 0; border: none; border-radius: 0; background: transparent; }
         /* The panes of a split in a tab are parts of its card, with no line
            of their own: the card's and the boundaries' are theirs. The
