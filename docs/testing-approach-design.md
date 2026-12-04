@@ -158,6 +158,14 @@ things keep a change of them in one place:
   feature, which the tests' dependencies turn on, so nothing that ships
   takes the renderer (owner decision 2026-12-02).
 
+A test holds one fact, with the steps that fact needs and no others
+(owner decision 2026-12-04): a long scenario is split into a test for
+each fact it holds, the steps that make a fact's start shared as a
+function. A fact that is about an order of steps keeps that order, in
+its own test. Splitting keeps every check, so it needs no cargo-mutants
+run; where two of the tests a split makes are the same steps and the
+same checks, one is kept, as two such tests detect the same.
+
 Before (2026-12-02), 14 files had their own wait, 10 their own key, in
 11 and 8 ways: 10 s or 20 s, the effects run or not, the condition read
 before or after settling, a character key with its character or
@@ -1088,14 +1096,22 @@ build` and `scripts/agent.sh build` come first. A test that ended by
 settling the page and asserting nothing now asserts what it says it
 goes on saying.
 
-Two facts are held twice, by tests whose other facts are their own:
-the Markdown view's `back` carried out by name (in
-`an_extension_is_shown_in_a_pane...` and in
-`the_shell_s_own_markdown_view_is_the_extension`), and a file changed
-on disk read again (in those two and in
-`an_extension_with_nothing_happening_has_nothing_to_draw`). They are
-left as they are until it is decided whether to measure what deleting
-one of each would lose.
+One fact was held twice, the Markdown view's `back` carried out by
+name; split (§15), it is one test.
+
+## 15. Long scenarios split (2026-12-04)
+
+Of the root package's 191 tests, 25 ran past 60 lines. Split as §2.3
+says:
+
+- `extension.rs`: `an_extension_is_shown_in_a_pane...` (147 lines, 28
+  checks) and `the_shell_s_own_markdown_view_is_the_extension` (73, 24)
+  are thirteen tests over two pages (`pages`) and a pane on the first
+  (`on_the_index`). The two had held a link followed, `back` by name and
+  a missing file refused each; those are one test each now. Of what §14
+  had taken for a second fact held twice, a file read again, the three
+  places are three facts: a file overwritten, one gone and written
+  again, and the page still once it is read.
 
 ## 5. Open
 

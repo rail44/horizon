@@ -271,14 +271,54 @@ impl Opened {
     }
 }
 
-#[test]
-fn an_extension_is_shown_in_a_pane_that_keeps_its_state_and_carries_out_its_command() {
-    let directory = directory("shown");
-    let (first, second) = (directory.join("first.md"), directory.join("second.md"));
-    std::fs::write(&first, "# One\n\n[to the second](second.md)\n").unwrap();
-    std::fs::write(&second, "# Two\n").unwrap();
-    let package = package(&directory);
+/// Two pages in a directory of the test's own: `index.md`, with a link to
+/// the other and one to a file that is not Markdown, and `a.md`.
+fn pages() -> PathBuf {
+    let directory = directory("pages");
+    std::fs::write(
+        directory.join("index.md"),
+        "---\ntitle: Index\nwritten: 2026-11-08\n---\n\nSee [a](a.md), [code](src/lib.rs).\n",
+    )
+    .unwrap();
+    std::fs::write(directory.join("a.md"), "---\ntitle: Page A\n---\nbody\n").unwrap();
+    directory
+}
 
+/// The shell with a pane of the Markdown view on [`pages`]' `index.md`,
+/// asked for from the command line, with the keys: the shell, the pane
+/// and the pages' directory.
+fn on_the_index() -> (Opened, PaneId, PathBuf) {
+    let directory = pages();
+    let opened = open();
+    let answer = opened.new_markdown(&directory, "index.md");
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.until("the index", || opened.text().contains("written 2026-11-08"));
+    opened.until("the title", || opened.kept().0 == "index.md");
+    let pane = opened.model(Workspace::cursor_pane_id).expect("the pane");
+    (opened, pane, directory)
+}
+
+impl Opened {
+    /// A press on the link at `index` of the cursor's pane, once the page
+    /// has its links laid out.
+    fn follow(&self, index: usize) {
+        self.until("the links", || {
+            self.all("link")
+                .get(index)
+                .is_some_and(|link| self.middle(*link) != (0., 0.))
+        });
+        let (x, y) = self.middle(self.all("link")[index]);
+        click_at(&self.app, x, y);
+    }
+}
+
+/// An extension the configuration names is shown in a pane made on what
+/// the pane kept, the extension's own type as text, and titles the pane
+/// for its file.
+#[test]
+fn an_extension_the_configuration_names_is_shown_in_a_pane_titled_for_its_file() {
+    let directory = pages();
+    let package = package(&directory);
     let opened = open_alone(Opening {
         config: horizon_config::RawConfig {
             extensions: vec![package.to_string_lossy().into_owned()],
@@ -286,62 +326,143 @@ fn an_extension_is_shown_in_a_pane_that_keeps_its_state_and_carries_out_its_comm
         },
         ..Opening::default()
     });
+    opened.markdown_pane(&directory.join("index.md"));
+    opened.until("the file", || opened.text().contains("written 2026-11-08"));
+    opened.until("the title", || opened.kept().0 == "index.md");
+}
 
-    // A pane of the extension on a file: the state is the extension's
-    // own type, as text.
-    opened.markdown_pane(&first);
-    opened.until("the file", || opened.text().contains("One"));
-    let pane = opened
-        .model(|model| model.cursor_pane_id())
-        .expect("the new pane");
-    let kept = |opened: &Opened| opened.kept_of(pane);
-    // The extension titled the pane for its file.
-    opened.until("the title", || kept(&opened).0 == "first.md");
+/// A link to a Markdown file opens it in place, and the pane keeps the
+/// extension's state as it follows: its file, and its title.
+#[test]
+fn a_link_followed_moves_the_state_the_pane_keeps() {
+    let (opened, _, _) = on_the_index();
+    opened.follow(0);
+    opened.until("the page", || opened.text().contains("Page A"));
+    opened.until("the state", || opened.kept().1.contains("a.md"));
+    assert_eq!(opened.kept().0, "a.md");
+}
 
-    // A link followed: the state the pane keeps follows the extension's.
-    let (x, y) = opened.middle(opened.all("link")[0]);
-    click_at(&opened.app, x, y);
-    opened.until("the second file", || opened.text().contains("Two"));
-    opened.until("the state kept", || kept(&opened).1.contains("second.md"));
-    assert_eq!(kept(&opened).0, "second.md");
-
-    // The extension's command, by the name its manifest gives.
-    assert!(opened.shell.execute_plugin("back"));
-    opened.until("the first file again", || opened.text().contains("One"));
-    opened.until("the state kept again", || {
-        kept(&opened).1.contains("first.md")
+/// A link that is not to a Markdown file stays put, with a notice of the
+/// file, which is gone once a link is followed.
+#[test]
+fn a_link_to_a_file_that_is_not_markdown_stays_with_a_notice() {
+    let (opened, _, _) = on_the_index();
+    opened.follow(1);
+    opened.until("the notice", || {
+        opened.text().contains("Not a Markdown file: src/lib.rs")
     });
+    assert!(opened.kept().1.contains("index.md"));
+    opened.follow(0);
+    opened.until("the page", || opened.text().contains("Page A"));
+    assert!(!opened.text().contains("Not a Markdown file"));
+}
 
-    // The file changed on disk: the host's watch wakes the extension's
-    // task, and the pane reads it again.
-    std::fs::write(&first, "# Uno\n").unwrap();
+#[test]
+fn the_back_key_goes_back_to_the_file_before() {
+    let (opened, _, _) = on_the_index();
+    opened.follow(0);
+    opened.until("the page", || opened.kept().1.contains("a.md"));
+    opened.key(Key::Named(NamedKey::Backspace));
+    opened.until("the index again", || {
+        opened.text().contains("written 2026-11-08")
+    });
+    opened.until("the state again", || opened.kept().1.contains("index.md"));
+}
+
+/// The extension's command, by the name its manifest gives, carried out
+/// on the cursor's pane: `back` goes back as the key does.
+#[test]
+fn the_extensions_command_by_its_name_goes_back_as_the_key_does() {
+    let (opened, _, _) = on_the_index();
+    opened.follow(0);
+    opened.until("the page", || opened.kept().1.contains("a.md"));
+    assert!(opened.shell.execute_plugin("back"));
+    opened.until("back by the command", || {
+        opened.kept().1.contains("index.md")
+    });
+    // (The title is read from the page after a layout.)
+    opened.until("the title back", || opened.kept().0 == "index.md");
+}
+
+/// The file changed on disk: the host's watch wakes the extension's task,
+/// and the pane reads it again.
+#[test]
+fn a_file_changed_on_disk_is_read_again() {
+    let (opened, _, directory) = on_the_index();
+    std::fs::write(directory.join("index.md"), "# Uno\n").unwrap();
     opened.until("the file read again", || opened.text().contains("Uno"));
+}
 
-    // A new pane of the extension: chosen among the views, then the file
-    // it is made on found by typing among the files under the directory
-    // the shell works in.
+/// A file that went away is said in the pane, and one written in its
+/// place is shown, in the same pane.
+#[test]
+fn a_file_gone_is_said_and_one_written_in_its_place_is_shown() {
+    let (opened, _, directory) = on_the_index();
+    let tabs = opened.model(Workspace::tab_count);
+    std::fs::remove_file(directory.join("index.md")).unwrap();
+    opened.until("the file gone", || opened.text().contains("index.md: "));
+    std::fs::write(directory.join("index.md"), "---\ntitle: Now\n---\n").unwrap();
+    opened.until("the file back", || opened.text().contains("Now"));
+    assert_eq!(opened.model(Workspace::tab_count), tabs);
+}
+
+/// A new pane of the extension: chosen among the views, then the file it
+/// is made on found by typing among the files under the directory the
+/// shell works in.
+#[test]
+fn a_pane_is_made_on_a_file_found_by_typing_once_the_view_is_chosen() {
+    let directory = pages();
+    let opened = open();
     std::env::set_current_dir(&directory).unwrap();
     opened.shell.execute(CommandId::NewTab);
     opened.settle();
     opened.type_text("markdown");
     opened.key(Key::Named(NamedKey::Enter));
     opened.until("the files listed", || opened.text().contains("2/2"));
-    opened.type_text("sec");
+    opened.type_text("a.m");
     opened.until("the file found", || opened.text().contains("1/2"));
     opened.key(Key::Named(NamedKey::Enter));
-    opened.until("the pane on the file", || opened.text().contains("Two"));
-    let made = opened
-        .model(|model| model.cursor_pane_id())
-        .expect("the pane made");
-    assert_ne!(made, pane);
-    let (_, state) = opened.kept_of(made);
-    assert!(state.contains("second.md"), "{state}");
+    opened.until("the pane on the file", || opened.text().contains("Page A"));
+    let (_, state) = opened.kept();
+    assert!(state.contains("a.md"), "{state}");
+}
 
-    // The same from the command line: a pane of the extension made on a
-    // file named from where the caller is, and the extension's command
-    // by its name.
-    let ask = |command: &str, args: serde_json::Value| opened.ask(command, args);
-    std::fs::write(directory.join("third.md"), "# Three\n\n[on](second.md)\n").unwrap();
+/// The command line makes a pane of the extension on a file named from
+/// where the caller is, in a new tab, and carries out the extension's
+/// command on it by its name.
+#[test]
+fn the_command_line_makes_a_pane_on_a_file_and_carries_out_its_command() {
+    let directory = pages();
+    let opened = open();
+    let tabs = opened.model(Workspace::tab_count);
+    let answer = opened.new_markdown(&directory, "index.md");
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.until("the index", || opened.text().contains("written 2026-11-08"));
+    assert_eq!(opened.model(Workspace::tab_count), tabs + 1);
+    opened.follow(0);
+    opened.until("the page", || opened.kept().1.contains("a.md"));
+    let answer = opened.ask("plugin-command", serde_json::json!({ "name": "back" }));
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.until("back on the index", || opened.kept().1.contains("index.md"));
+}
+
+/// Asked for a file a pane shows already, that pane is the one.
+#[test]
+fn a_file_a_pane_shows_already_is_that_panes() {
+    let (opened, pane, directory) = on_the_index();
+    let tabs = opened.model(Workspace::tab_count);
+    let answer = opened.new_markdown(&directory, "index.md");
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    assert_eq!(opened.model(Workspace::tab_count), tabs);
+    assert_eq!(opened.model(Workspace::cursor_pane_id), Some(pane));
+}
+
+/// What the command line names and is not there is refused: a file, the
+/// file itself, a command, a plugin.
+#[test]
+fn what_the_command_line_names_that_is_not_there_is_refused() {
+    let directory = pages();
+    let opened = open();
     let new = |arguments: serde_json::Value| {
         serde_json::json!({
             "plugin": "markdown",
@@ -350,40 +471,39 @@ fn an_extension_is_shown_in_a_pane_that_keeps_its_state_and_carries_out_its_comm
             "activate": true,
         })
     };
-    let answer = ask("new", new(serde_json::json!(["third.md"])));
+    let refused = [
+        opened.ask("new", new(serde_json::json!(["missing.md"]))),
+        opened.ask("new", new(serde_json::json!([]))),
+        opened.ask("plugin-command", serde_json::json!({ "name": "no-such" })),
+        opened.ask(
+            "new",
+            serde_json::json!({ "plugin": "no-such", "directory": "/", "activate": false }),
+        ),
+    ];
+    for answer in refused {
+        std::assert_matches!(answer, EnvelopeBody::Error { .. }, "{answer:?}");
+    }
+}
+
+/// An extension being written, shown in a preview pane from its package's
+/// directory: the pane's alone, made on what the pane was given, and read
+/// again when its component is built again.
+#[test]
+fn an_extension_s_package_is_previewed_and_read_again_when_built() {
+    let (opened, markdown, directory) = on_the_index();
+    let package = package(&directory);
+    let answer = opened.ask(
+        "new",
+        serde_json::json!({
+            "plugin": "preview",
+            "arguments": [package.to_string_lossy(), "index.md"],
+            "directory": directory.to_string_lossy(),
+            "activate": true,
+        }),
+    );
     std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
-    opened.until("the pane on the third file", || {
-        opened.text().contains("Three")
-    });
-    let third = opened
-        .model(|model| model.cursor_pane_id())
-        .expect("the pane made");
-    assert_ne!(third, made);
-    let (x, y) = opened.middle(*opened.all("link").last().expect("the link"));
-    click_at(&opened.app, x, y);
-    opened.until("the link followed", || {
-        opened.kept_of(third).1.contains("second.md")
-    });
-    let answer = ask("plugin-command", serde_json::json!({ "name": "back" }));
-    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
-    opened.until("back on the third file", || {
-        opened.kept_of(third).1.contains("third.md")
-    });
-    // An extension being written, shown in a preview pane from its
-    // package's directory: the pane's alone, made on what the pane was
-    // given, and read again when its component is built again.
-    let preview = serde_json::json!({
-        "plugin": "preview",
-        "arguments": [package.to_string_lossy(), "third.md"],
-        "directory": directory.to_string_lossy(),
-        "activate": true,
-    });
-    let answer = ask("new", preview);
-    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
-    let previewing = opened
-        .model(|model| model.cursor_pane_id())
-        .expect("the preview pane");
-    assert_ne!(previewing, third);
+    // A pane of its own, beside the extension's own view of the file.
+    assert_ne!(opened.model(Workspace::cursor_pane_id), Some(markdown));
     // (What the preview pane itself says, whatever the other panes do.)
     let shows = |text: &str| {
         let panes = opened.all("preview");
@@ -393,32 +513,20 @@ fn an_extension_is_shown_in_a_pane_that_keeps_its_state_and_carries_out_its_comm
             .filter_map(|pane| document.get_node(*pane))
             .any(|pane| pane.text_content().contains(text))
     };
-    opened.until("the package shown", || shows("Three"));
-    let (x, y) = opened.middle(*opened.all("link").last().expect("the link"));
-    click_at(&opened.app, x, y);
-    opened.until("the link followed in the preview", || shows("Two"));
+    opened.until("the package shown", || shows("written 2026-11-08"));
+    opened.follow(0);
+    opened.until("the link followed in the preview", || shows("Page A"));
     std::fs::copy(component(), &package).unwrap();
-    opened.until("the package read again", || shows("Three"));
+    opened.until("the package read again", || shows("written 2026-11-08"));
+}
 
-    // What is not there is said.
-    let refused = [
-        ask("new", new(serde_json::json!(["missing.md"]))),
-        ask("new", new(serde_json::json!([]))),
-        ask("plugin-command", serde_json::json!({ "name": "no-such" })),
-        ask(
-            "new",
-            serde_json::json!({ "plugin": "no-such", "directory": "/", "activate": false }),
-        ),
-    ];
-    for answer in refused {
-        std::assert_matches!(answer, EnvelopeBody::Error { .. }, "{answer:?}");
-    }
-
-    // What is saved of the pane: the extension's name and its state.
+/// What is saved of a pane of the extension: its name and its state.
+#[test]
+fn what_is_saved_of_a_pane_is_the_extensions_name_and_its_state() {
+    let (opened, _, _) = on_the_index();
     let saved = opened.model(|model| model.to_persisted_json().unwrap());
     assert!(saved.contains("markdown"), "{saved}");
-    assert!(saved.contains("first.md"), "{saved}");
-    let _ = std::fs::remove_dir_all(&directory);
+    assert!(saved.contains("index.md"), "{saved}");
 }
 
 #[test]
@@ -536,85 +644,6 @@ fn an_extension_with_nothing_happening_has_nothing_to_draw() {
         std::thread::sleep(Duration::from_millis(5));
     }
     still(&mut live, "never still again");
-    let _ = std::fs::remove_dir_all(&directory);
-}
-
-/// The Markdown view the shell comes with is this extension: what the
-/// view does with links, the way back and a file that changes, through a
-/// pane.
-#[test]
-fn the_shell_s_own_markdown_view_is_the_extension() {
-    let directory = directory("own");
-    std::fs::write(
-        directory.join("index.md"),
-        "---\ntitle: Index\nwritten: 2026-11-08\n---\n\nSee [a](a.md), [code](src/lib.rs).\n",
-    )
-    .unwrap();
-    std::fs::write(directory.join("a.md"), "---\ntitle: Page A\n---\nbody\n").unwrap();
-    let opened = open();
-    let tabs = |opened: &Opened| opened.model(Workspace::tab_count);
-
-    // A file there is not is refused; one there is, shown in a new tab
-    // named for it.
-    let missing = opened.new_markdown(&directory, "later.md");
-    std::assert_matches!(missing, EnvelopeBody::Error(_), "{missing:?}");
-    let answer = opened.new_markdown(&directory, "index.md");
-    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
-    opened.until("the file", || opened.text().contains("written 2026-11-08"));
-    opened.until("the title", || opened.kept().0 == "index.md");
-    assert_eq!(tabs(&opened), 2);
-
-    // A link that is not to a Markdown file stays put, with a notice.
-    let (x, y) = opened.middle(opened.all("link")[1]);
-    click_at(&opened.app, x, y);
-    opened.until("the notice", || {
-        opened.text().contains("Not a Markdown file: src/lib.rs")
-    });
-    assert!(opened.kept().1.contains("index.md"));
-
-    // A link to one opens in place: the pane's file moves with it, and
-    // the back key returns.
-    let (x, y) = opened.middle(opened.all("link")[0]);
-    click_at(&opened.app, x, y);
-    opened.until("the page", || opened.text().contains("Page A"));
-    opened.until("the state", || opened.kept().1.contains("a.md"));
-    assert_eq!(opened.kept().0, "a.md");
-    // (The notice was of the file before.)
-    assert!(!opened.text().contains("Not a Markdown file"));
-    opened.key(Key::Named(NamedKey::Backspace));
-    opened.until("the index again", || {
-        opened.text().contains("written 2026-11-08")
-    });
-    opened.until("the state again", || opened.kept().1.contains("index.md"));
-
-    // The pane's `back` goes back as the key does.
-    opened.until("the title again", || opened.kept().0 == "index.md");
-    // (The page's links, laid out again.)
-    opened.until("the links", || {
-        opened.middle(opened.all("link")[0]) != (0., 0.)
-    });
-    let (x, y) = opened.middle(opened.all("link")[0]);
-    click_at(&opened.app, x, y);
-    opened.until("the page once more", || opened.kept().1.contains("a.md"));
-    assert!(opened.shell.execute_plugin("back"));
-    opened.until("back by the command", || {
-        opened.kept().1.contains("index.md")
-    });
-    // (The title is read from the page after a layout.)
-    opened.until("the title back", || opened.kept().0 == "index.md");
-
-    // Asked for a file a pane shows already, that pane is the one.
-    let answer = opened.new_markdown(&directory, "index.md");
-    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
-    assert_eq!(tabs(&opened), 2);
-
-    // A file that went away is said in the pane, and one written in its
-    // place is shown.
-    std::fs::remove_file(directory.join("index.md")).unwrap();
-    opened.until("the file gone", || opened.text().contains("index.md: "));
-    std::fs::write(directory.join("index.md"), "---\ntitle: Now\n---\n").unwrap();
-    opened.until("the file back", || opened.text().contains("Now"));
-    assert_eq!(tabs(&opened), 2);
     let _ = std::fs::remove_dir_all(&directory);
 }
 
