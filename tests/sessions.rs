@@ -9,10 +9,9 @@
 use horizon_ui::testing::Driven;
 use std::path::{Path, PathBuf};
 
-use horizon::workspace::{Opening, Shell, Spawn, css, view};
+use horizon::workspace::{Opening, Shell};
 use horizon_control::contract::{EnvelopeBody, Invoke};
 use horizon_control::host::executor::ControlRequest;
-use horizon_terminal_core::TerminalSize;
 use horizon_ui::App;
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{BlitzImeEvent, BlitzKeyEvent, KeyState, UiEvent};
@@ -29,38 +28,40 @@ struct Opened {
     root: NodeId,
 }
 
-/// A shell with the extensions it comes with.
+/// A shell with the list of sessions, the one extension these use: a
+/// test reads only the extensions it uses, as each one read takes a
+/// while. (Not the agent's: the agent sessions here are the list's data,
+/// with no agent to host them, which would say each is out of reach.)
 fn open() -> Opened {
     open_with(Opening::default())
 }
 
+/// The same, with the bar at the bottom of the window, which says the
+/// keys of what has the focus (`plugins/status-bar`).
+fn open_with_the_bar() -> Opened {
+    open_with(Opening {
+        extensions: vec![
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/wasm32-wasip2/debug/horizon_status_bar_plugin.wasm"),
+        ],
+        ..Opening::default()
+    })
+}
+
 fn open_with(opening: Opening) -> Opened {
-    // (Not the agent's: the agent sessions here are the list's data, with
-    // no agent to host them, which would say each is out of reach.)
-    let extensions: Vec<_> =
-        horizon::extension::own_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug"))
-            .into_iter()
-            .filter(|file| !file.ends_with("horizon_agent_plugin.wasm"))
-            .collect();
-    let (mut shell, mut top) = (None, None);
-    let app = App::new(1200, 800, "Test", css(), || {
-        let spawn: Spawn = Box::new(|_| support::shell("sh", TerminalSize::new(80, 24)));
-        let (root, built) = view(
-            spawn,
-            Opening {
-                extensions,
-                ..opening
-            },
-        );
-        (shell, top) = (Some(built), Some(root.0));
-        root
-    });
-    app.resolve();
-    let opened = Opened {
-        app,
-        shell: shell.unwrap(),
-        root: top.unwrap(),
-    };
+    let sessions = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/wasm32-wasip2/debug/horizon_sessions_plugin.wasm");
+    let mut extensions = vec![sessions];
+    extensions.extend(opening.extensions.iter().cloned());
+    let (app, shell, root) = support::open_shell(
+        1200,
+        800,
+        Opening {
+            extensions,
+            ..opening
+        },
+    );
+    let opened = Opened { app, shell, root };
     opened.until("the extensions", || opened.shell.extensions_read());
     opened
 }
@@ -822,7 +823,7 @@ fn the_sessions_are_listed_by_project_with_what_waits_first() {
 
 #[test]
 fn the_chosen_session_is_ended_once_the_list_is_told_so() {
-    let opened = open();
+    let opened = open_with_the_bar();
     let places = Places::made("ended");
     let made = make(&opened, &places);
     opened.list();
@@ -1015,7 +1016,7 @@ fn a_session_is_ended_with_the_pointer_as_a_window_has_it() {
 
 #[test]
 fn the_session_manager_is_the_list_over_the_workspace() {
-    let opened = open();
+    let opened = open_with_the_bar();
     let places = Places::made("managed");
     let made = make(&opened, &places);
     let manage = || {
@@ -1424,7 +1425,7 @@ fn paint_the_sidebar() {
 
 #[test]
 fn in_the_search_field_the_bar_says_its_keys_and_a_typed_key_is_searched_for() {
-    let opened = open();
+    let opened = open_with_the_bar();
     let places = Places::made("searched");
     make(&opened, &places);
     opened.list();
