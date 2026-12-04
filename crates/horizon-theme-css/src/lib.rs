@@ -8,7 +8,8 @@
 
 use horizon_config::{RawConfig, RawThemeAnsiConfig, RawThemeConfig};
 use horizon_theme::spec::{
-    self, BAND_TINT, CHIP_TINT, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, SELECTION_TINT,
+    self, BAND_TINT, CARD_SENT_TINT, CARD_TINT, CHIP_TINT, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE,
+    SELECTION_TINT,
 };
 use horizon_theme::written::{Written, WrittenAnsi};
 use horizon_theme::{palette, scheme};
@@ -176,6 +177,9 @@ impl Theme {
         // A band (a message sent in), and text selected.
         color("band", tint(scheme.foreground, BAND_TINT));
         color("selection", tint(scheme.accent, SELECTION_TINT));
+        // A card, and a card the owner sent.
+        color("card", tint(scheme.foreground, CARD_TINT));
+        color("card-sent", tint(scheme.accent, CARD_SENT_TINT));
         // A chip in each tone: its tint, and the tone made readable on it
         // (a chip).
         for (name, tone) in [
@@ -232,6 +236,13 @@ impl Theme {
         out += "--line: 1px; --line-strong: 2px; ";
         out += "--shadow-popup: 0 4px 16px rgba(0, 0, 0, 0.15); ";
         out += "--shadow-modal: 0 12px 32px rgba(0, 0, 0, 0.18), 0 2px 8px rgba(0, 0, 0, 0.1); ";
+        // A card's shadow is deeper on a dark ground, where the light one
+        // is not seen.
+        out += if scheme.is_dark() {
+            "--shadow-card: 0 1px 3px rgba(0, 0, 0, 0.45), 0 4px 12px rgba(0, 0, 0, 0.35); "
+        } else {
+            "--shadow-card: 0 1px 3px rgba(0, 0, 0, 0.12), 0 4px 12px rgba(0, 0, 0, 0.08); "
+        };
         out += "--z-raised: 10; --z-modal: 50; --z-popup: 60; ";
         // The font stack, each family named as CSS wants it.
         let families: Vec<String> = (self.font_family.split(','))

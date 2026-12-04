@@ -55,12 +55,12 @@ pub(super) fn composer(state: State) -> El {
 
 pub(super) fn post(annotation: &Annotation) -> El {
     let person = match annotation.creator.kind {
-        AgentType::Person => Some(styles::PERSON),
+        AgentType::Person => Some((styles::PERSON, horizon_components::CARD_SENT)),
         AgentType::Software => None,
     };
     let when = annotation.created.replace('T', " ").replace('Z', "");
     el("div")
-        .class((styles::POST, person))
+        .class((styles::POST, horizon_components::CARD, person))
         .child(horizon_components::markdown::render(
             &annotation.body.value,
             horizon_components::markdown::Headings::AsText,
@@ -192,7 +192,11 @@ pub(super) fn thread(state: State, placed: &PlacedThread, replying: bool) -> El 
         });
     }
     let card = el("div")
-        .class((styles::THREAD, focused.then_some(styles::FOCUSED)))
+        .class((
+            styles::THREAD,
+            horizon_components::CARD,
+            focused.then_some(styles::FOCUSED),
+        ))
         .child(head);
     if open {
         card.children(posts.iter().map(|annotation| post(annotation)));

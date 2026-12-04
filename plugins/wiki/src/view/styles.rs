@@ -36,10 +36,9 @@ horizon_ui::css_module! {"
             gap: var(--u8); }
     .margin { flex: none; position: relative; }
     .aside { position: absolute; left: 0; right: 0; }
-    .thread, .new { display: flex; flex-direction: column; gap: var(--u4);
-                    padding: var(--u4); border: var(--line) solid var(--border);
-                    border-radius: var(--radius); }
-    .thread.focused, .new { border-color: var(--accent); }
+    .thread, .new { display: flex; flex-direction: column; gap: var(--u4); }
+    .thread.focused, .new {
+        box-shadow: 0 0 0 var(--line) var(--accent), var(--shadow-card); }
     .head, .quoted { display: flex; align-items: center; gap: var(--u2);
                      font-size: var(--meta-size); line-height: var(--meta-line);
                      color: var(--text-muted); }
@@ -47,11 +46,8 @@ horizon_ui::css_module! {"
     .quote { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap;
              text-overflow: ellipsis; }
     .count { flex: none; }
-    .post { display: flex; flex-direction: column; gap: var(--u2);
-            padding: var(--u4) var(--u16); border: var(--line) solid var(--border);
-            border-radius: var(--radius); }
-    .post.person { margin-left: var(--u24); border: none; border-radius: 0;
-                   border-left: var(--line-strong) solid var(--text-muted); }
+    .post { display: flex; flex-direction: column; gap: var(--u2); }
+    .post.person { margin-left: var(--u24); }
     .when, .hint { font-size: var(--micro-size); line-height: var(--micro-line);
                    color: var(--text-muted); }
     .replying { position: relative; padding: var(--u4) var(--u16);

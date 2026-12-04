@@ -253,6 +253,23 @@ A surface over what it is in is drawn by what holds it, on the ground
 
 What is put in one draws no frame or ground of its own.
 
+A card -- an agent's turn, a message sent to it, a post on the board or
+in a wiki thread -- has the classes `horizon_components::CARD` and, when
+the owner sent it, `CARD_SENT`: no line round it, a ground of its own
+(`--card`, a step toward the text; `--card-sent`, a step toward the
+accent), `--radius` corners, `--shadow-card` and `--u8` of room inside.
+It is not lined because a line round it, inside a pane's own line, read
+as a second frame beside the pane's (owner, 2026-12-04). The owner
+compared painted candidates -- a lighter line, a lighter or darker
+ground, a ground for the whole column, rounder corners, a band, a shadow
+-- and chose a ground with a shadow, on the owner's messages too, with
+`--card-sent` set toward the accent so the two are told apart at a
+glance; then 8 px inside a card and between a pane's edge and the cards
+(the agent view's column) among 16, 12, 8 and 4. `--shadow-card` is the
+one shadow whose strength follows the scheme: on a dark ground the light
+one is not seen. A thread's card that holds the keys has the accent as a
+ring round it.
+
 The theme's own sheet (`horizon_theme_css::CSS`) draws what is written
 plainly under a themed root as the components have it: a bare `button`
 is a quiet button (`--hover` under the pointer), an `input` or a

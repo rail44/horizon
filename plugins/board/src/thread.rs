@@ -68,10 +68,8 @@ mod styles {
         .column { flex: 1; min-height: 0; overflow-y: scroll; display: flex;
                   flex-direction: column; gap: var(--u8);
                   padding: var(--u24) var(--u24) var(--u32) var(--u24); }
-        .post { position: relative; flex: none; padding: var(--u8) var(--u16);
-                border: var(--line) solid var(--border); border-radius: var(--radius); }
-        .post.owner { margin-left: var(--u24); border-color: transparent;
-                      background: var(--band); }
+        .post { position: relative; flex: none; }
+        .post.owner { margin-left: var(--u24); }
         .post .bar { position: absolute; left: 0; top: 0; bottom: 0; width: var(--line-strong); }
         .post.current .bar { background: var(--accent); }
         .post .head { display: flex; align-items: baseline; gap: var(--u4); }
@@ -545,8 +543,10 @@ fn post(
     );
     let index = move || post.with(|post| post.index);
     let kept = current.clone();
+    let sent = (voice == Some(styles::OWNER)).then_some(horizon_components::CARD_SENT);
     let element = el("div")
         .class((styles::POST, voice))
+        .class((horizon_components::CARD, sent))
         .class(move || current.is(&Some(index())).then_some(styles::CURRENT))
         .child(el("div").class(styles::BAR))
         .child(head)

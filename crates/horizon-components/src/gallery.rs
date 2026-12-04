@@ -5,8 +5,8 @@
 use horizon_ui::{Callback, Component, El, el};
 
 use super::{
-    AlertDialog, Button, ButtonKind, ButtonSize, Chip, Field, Icon, LINK, LIST_ROW, MenuButton,
-    MenuItem, MenuLabel, Notice, NoticeTone, Prompt, ROW_SELECTED, Tone,
+    AlertDialog, Button, ButtonKind, ButtonSize, CARD, CARD_SENT, Chip, Field, Icon, LINK,
+    LIST_ROW, MenuButton, MenuItem, MenuLabel, Notice, NoticeTone, Prompt, ROW_SELECTED, Tone,
 };
 
 mod styles {
@@ -22,6 +22,7 @@ mod styles {
         .said { font-size: var(--meta-size); line-height: var(--meta-line);
                 color: var(--text-muted); }
         .sample-row { padding: var(--u4) var(--u8); cursor: pointer; }
+        .sample-card { width: calc(var(--u32) * 10); }
         .holds-open { width: calc(var(--u32) * 7); height: calc(var(--u32) * 4);
                       display: flex; justify-content: flex-end; }
     "}
@@ -313,6 +314,27 @@ pub fn gallery() -> El {
             )],
         ))
         .child(buttons())
+        .child(entry(
+            "card",
+            vec![
+                (
+                    "a turn, a post",
+                    vec![
+                        el("div")
+                            .class((CARD, styles::SAMPLE_CARD))
+                            .text("The frames are built in the session loop."),
+                    ],
+                ),
+                (
+                    "one the owner sent",
+                    vec![
+                        el("div")
+                            .class((CARD, CARD_SENT, styles::SAMPLE_CARD))
+                            .text("Paint again only the rows that changed."),
+                    ],
+                ),
+            ],
+        ))
         .child(menus())
         .child(alerts())
         .child(fields())

@@ -354,7 +354,7 @@ fn build(given: Wiki) -> El {
             Line::New(chars) => {
                 let quote = one_line(&page.quote_of(chars.clone()));
                 el("div")
-                    .class(styles::NEW)
+                    .class((styles::NEW, horizon_components::CARD))
                     .child(
                         el("div").class(styles::QUOTED).child(
                             el("span")

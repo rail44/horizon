@@ -57,6 +57,14 @@ pub const MICRO: Step = Step {
 /// The tint a header band and an owner reply sit on.
 pub const BAND_TINT: f32 = 0.03;
 
+/// The tint a card sits on: an agent's turn, a post (owner, 2026-12-04,
+/// among painted candidates).
+pub const CARD_TINT: f32 = 0.04;
+
+/// The tint, toward the accent, a card the owner sent sits on: a message
+/// to an agent, a post of theirs (owner, 2026-12-04).
+pub const CARD_SENT_TINT: f32 = 0.08;
+
 /// A selected row's full-bleed tint.
 pub const SELECTION_TINT: f32 = 0.07;
 

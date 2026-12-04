@@ -22,6 +22,8 @@
 --selection  text selected, and a passage marked
 --band  a strip set apart: a message sent in, a header
 --code  the ground of code
+--card  the ground of a card: an agent's turn, a post
+--card-sent  the ground of a card the owner sent: a message to an agent, a post of theirs
 --border  a line round a surface, or between parts
 --border-subtle  a fainter line between parts
 --focus  the edge of what has the keys
@@ -77,6 +79,7 @@
 # What lifts a surface: a popup's shadow, a sheet's or a dialog's.
 --shadow-popup
 --shadow-modal
+--shadow-card  a card's, lifting it a little off the ground it is on
 --z-raised
 --z-modal
 --z-popup

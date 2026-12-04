@@ -1,13 +1,13 @@
-//! What views are made of: a chip, an icon, a button and a menu button, an
-//! alert dialog, a field's box, and the controls a view places (a slider, a select, a color
-//! picker). A control is built over a signal of
+//! What views are made of: a chip, an icon, a button and a menu button, a
+//! card, an alert dialog, a field's box, and the controls a view places (a
+//! slider, a select, a color picker). A control is built over a signal of
 //! the value it edits, and tells whoever placed it when a person changed
 //! it.
 //!
 //! How a view is drawn to match: it reaches for a component here first
 //! (a button, a field, a picker, a menu button, a select, an alert, a
-//! dialog) and for the classes kept here ([`LIST_ROW`], [`ROW_SELECTED`],
-//! [`LINK`], [`FLOATING`]); a bare `button`, field or code is drawn as
+//! dialog) and for the classes kept here ([`CARD`], [`LIST_ROW`],
+//! [`ROW_SELECTED`], [`LINK`], [`FLOATING`]); a bare `button`, field or code is drawn as
 //! these have it by the theme's own sheet. A view's own sheet says where
 //! things sit and how large, and takes its colors by their role
 //! (`crates/horizon-theme-css/variables.txt` says what each is for). What
@@ -27,6 +27,7 @@ use horizon_ui::{El, capture_pointer};
 
 mod alert;
 mod button;
+mod card;
 mod chip;
 mod color;
 mod dialog;
@@ -45,6 +46,7 @@ mod slider;
 
 pub use alert::AlertDialog;
 pub use button::{Button, ButtonKind, ButtonSize, Press};
+pub use card::{CARD, CARD_SENT};
 pub use chip::{Chip, Tone};
 pub use color::{ColorPicker, hex, parse_hex};
 pub use dialog::Dialog;

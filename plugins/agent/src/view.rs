@@ -41,17 +41,14 @@ pub(crate) mod styles {
              font-family: var(--font-family); font-size: var(--body-size);
              line-height: var(--body-line);
         .column { flex: 1; min-height: 0; overflow-y: scroll;
-                  padding: var(--u24) var(--u16) var(--u32) var(--u16); }
+                  padding: var(--u24) var(--u8) var(--u32) var(--u8); }
         .unit { padding-bottom: var(--u8); }
         .user { margin-left: auto; width: fit-content; max-width: 80%;
-                padding: var(--u8) var(--u16); border-radius: var(--radius);
-                background: var(--band); white-space: pre-wrap; }
+                white-space: pre-wrap; }
         .user.muted { color: var(--text-muted); }
-        .turn { display: flex; flex-direction: column;
-                gap: var(--u4); padding: var(--u8) var(--u16);
-                border: var(--line) solid var(--border); border-radius: var(--radius); }
-        .notice { padding: 0 var(--u16); }
-        .task { padding: 0 var(--u16); font-size: var(--meta-size);
+        .turn { display: flex; flex-direction: column; gap: var(--u4); }
+        .notice { padding: 0 var(--u8); }
+        .task { padding: 0 var(--u8); font-size: var(--meta-size);
                 line-height: var(--meta-line); color: var(--text-muted); }
         .footer { display: flex; flex-direction: column; gap: var(--u8); }
         .line { display: flex; align-items: center; gap: var(--u8); }
@@ -100,8 +97,8 @@ pub(crate) mod styles {
         .thinking .d { animation: thinking 1.2s linear infinite; }
         .thinking .d1 { animation-delay: -0.8s; }
         .thinking .d2 { animation-delay: -0.4s; }
-        .composer { flex: none; position: relative; padding: 0 var(--u16) var(--u12) var(--u16); }
-        .slash-commands { position: absolute; z-index: 60; left: var(--u16); right: var(--u16);
+        .composer { flex: none; position: relative; padding: 0 var(--u8) var(--u12) var(--u8); }
+        .slash-commands { position: absolute; z-index: 60; left: var(--u8); right: var(--u8);
                           bottom: 100%; margin-bottom: var(--u4); display: flex;
                           flex-direction: column; max-height: calc(var(--u32) * 8); }
         .box { display: flex; flex-direction: column; gap: var(--u4);
@@ -390,7 +387,9 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
         el("div").class(styles::UNIT).children(built(
             move || Some(shape()),
             move |shape| match shape {
-                Shape::User(text) => el("div").class(styles::USER).text(text),
+                Shape::User(text) => el("div")
+                    .class((styles::USER, components::CARD, components::CARD_SENT))
+                    .text(text),
                 Shape::Notice(notice) => notice_line(&notice),
                 Shape::Turn => {
                     let turn = memo(turn);
@@ -715,7 +714,7 @@ fn turn_card(turn: Accessor<Turn>, state: Agent) -> El {
         })
     };
     el("div")
-        .class(styles::TURN)
+        .class((styles::TURN, components::CARD))
         .children(Accessor::from(parts).map_keyed(move |part| {
             let part = move || part.with(|Part(_, part)| part.clone());
             match part() {
