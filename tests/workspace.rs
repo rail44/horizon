@@ -155,38 +155,57 @@ fn a_split_puts_a_second_terminal_beside_the_first_and_the_keys_go_to_it() {
     assert!(!opened.text(first).contains("second"));
 }
 
-#[test]
-fn the_modes_cursor_moves_between_panes_and_x_closes_the_one_it_is_on() {
+/// Two panes side by side, the second with the focus, in workspace mode:
+/// the shell and the panes.
+fn in_the_mode_over_a_split() -> (Opened, Vec<PaneId>) {
     let opened = open();
     opened.chord();
     opened.character("s");
     let panes = opened.panes();
-
-    // The cursor starts on the pane with the focus, and moves alone.
     opened.chord();
+    (opened, panes)
+}
+
+/// The mode's cursor starts on the pane with the focus, and moves alone,
+/// over panes it veils.
+#[test]
+fn the_modes_cursor_starts_on_the_pane_with_the_focus_and_moves_alone() {
+    let (opened, panes) = in_the_mode_over_a_split();
     let elements = opened.all("pane");
     assert_eq!(opened.all("cursor"), vec![elements[1]]);
     opened.character("h");
     assert_eq!(opened.all("cursor"), vec![elements[0]]);
     assert_eq!(opened.all("veil").len(), 2);
     assert!(opened.model(|model| model.is_active_pane(panes[1])));
+}
 
+/// `x` closes the pane the cursor is on, which detaches the session shown
+/// there: it goes on. The pane that stays has the keys.
+#[test]
+fn x_closes_the_pane_the_modes_cursor_is_on_and_detaches_its_session() {
+    let (opened, panes) = in_the_mode_over_a_split();
+    let elements = opened.all("pane");
+    opened.character("h");
     opened.character("x");
     assert!(!opened.mode());
     assert_eq!(opened.panes(), vec![panes[1]]);
     assert_eq!(opened.all("pane"), vec![elements[1]]);
-    // Closing detached the session shown there: it goes on.
     assert_eq!(opened.sessions(), 2);
     assert_eq!(opened.model(Workspace::detached_session_count), 1);
-
-    // The pane that stays has the keys.
     opened.prompt(panes[1]);
     opened.run("echo stayed");
     opened.wait(panes[1], "the output", |text| {
         text.lines().any(|line| line == "stayed")
     });
+}
 
-    // Ending the detached session is a command of its own.
+/// Ending a detached session is a command of its own.
+#[test]
+fn a_detached_session_is_ended_by_a_command_of_its_own() {
+    let (opened, panes) = in_the_mode_over_a_split();
+    opened.character("x");
+    assert_eq!(opened.panes(), vec![panes[0]]);
+    assert_eq!(opened.sessions(), 2);
     opened.chord();
     opened.character(":");
     opened.commit("terminate all");
@@ -194,17 +213,12 @@ fn the_modes_cursor_moves_between_panes_and_x_closes_the_one_it_is_on() {
     assert_eq!(opened.sessions(), 1);
 }
 
+/// In the mode, Shift and a direction swap what the cursor is on with what
+/// it would move to; the cursor goes with it, and the mode stays. At the
+/// edge, nothing.
 #[test]
-fn shift_and_a_direction_swap_panes_and_m_moves_a_pane_to_another_tab() {
-    let opened = open();
-    opened.chord();
-    opened.character("s");
-    let panes = opened.panes();
-    assert_eq!(panes.len(), 2);
-
-    // In the mode, Shift and a direction swap what the cursor is on with
-    // what it would move to; the cursor goes with it, and the mode stays.
-    opened.chord();
+fn shift_and_a_direction_swap_the_pane_the_modes_cursor_is_on() {
+    let (opened, panes) = in_the_mode_over_a_split();
     opened.key_with(Key::Character("H".into()), Modifiers::SHIFT);
     assert!(opened.mode());
     assert_eq!(opened.panes(), vec![panes[1], panes[0]]);
@@ -216,29 +230,50 @@ fn shift_and_a_direction_swap_panes_and_m_moves_a_pane_to_another_tab() {
     );
     opened.key_with(Key::Named(NamedKey::ArrowRight), Modifiers::SHIFT);
     assert_eq!(opened.panes(), panes);
-    // At the edge, nothing.
     opened.key_with(Key::Character("L".into()), Modifiers::SHIFT);
     assert_eq!(opened.panes(), panes);
-    opened.named(NamedKey::Escape);
+}
 
-    // Move to Tab, `m`: a new tab of the group first, the pane with the
-    // focus a tab of its own there, shown, with the keys. The mode stays.
+impl Opened {
+    /// Move to Tab, `m`, in the mode, to its first choice, a new tab.
+    fn move_to_a_new_tab(&self) {
+        self.character("m");
+        assert_eq!(self.shell.modal(), Some(Modal::MoveTo));
+        self.named(NamedKey::Enter);
+        assert_eq!(self.shell.modal(), None);
+    }
+}
+
+/// Move to Tab, `m`: a new tab of the group first, the pane with the focus
+/// a tab of its own there, shown, with the keys. The mode stays.
+#[test]
+fn m_moves_the_pane_with_the_focus_to_a_new_tab() {
+    let (opened, panes) = in_the_mode_over_a_split();
     let tabs = opened.model(Workspace::tab_count);
-    opened.chord();
-    opened.character("m");
-    assert_eq!(opened.shell.modal(), Some(Modal::MoveTo));
-    opened.named(NamedKey::Enter);
-    assert_eq!(opened.shell.modal(), None);
+    opened.move_to_a_new_tab();
     assert_eq!(opened.model(Workspace::tab_count), tabs + 1);
     assert_eq!(opened.panes(), vec![panes[1]]);
     assert!(opened.model(|model| model.is_active_pane(panes[1])));
     assert!(opened.mode());
-    // Alone in its tab, a new tab leaves it where it is.
-    opened.character("m");
-    opened.named(NamedKey::Enter);
-    assert_eq!(opened.model(Workspace::tab_count), tabs + 1);
-    // The other tab, not shown, after it: the pane goes beside that tab's
-    // active pane, and its own tab, empty, goes.
+}
+
+/// Alone in its tab, a new tab leaves a pane where it is.
+#[test]
+fn a_pane_alone_in_its_tab_moved_to_a_new_tab_stays_where_it_is() {
+    let (opened, _) = in_the_mode_over_a_split();
+    opened.move_to_a_new_tab();
+    let tabs = opened.model(Workspace::tab_count);
+    opened.move_to_a_new_tab();
+    assert_eq!(opened.model(Workspace::tab_count), tabs);
+}
+
+/// To another tab, not shown, after it: the pane goes beside that tab's
+/// active pane, and its own tab, empty, goes.
+#[test]
+fn m_moves_a_pane_beside_the_active_pane_of_another_tab() {
+    let (opened, panes) = in_the_mode_over_a_split();
+    let tabs = opened.model(Workspace::tab_count);
+    opened.move_to_a_new_tab();
     opened.character("m");
     assert_eq!(opened.all("item").len(), 2);
     opened.named(NamedKey::ArrowDown);
@@ -352,10 +387,10 @@ fn a_view_dragged_by_its_tag_onto_the_strip_is_a_new_tab_there() {
     assert_eq!(opened.panes(), vec![panes[0]]);
 }
 
-#[test]
-fn a_tab_dragged_by_its_label_moves_between_the_labels_with_its_views() {
+/// A first tab of two panes, and a second of one, shown: the shell, the
+/// first's panes and the second's.
+fn two_tabs_the_first_split() -> (Opened, Vec<PaneId>, Vec<PaneId>) {
     let opened = open();
-    // A first tab of two panes, and a second of one, shown.
     opened.chord();
     opened.character("s");
     let split = opened.panes();
@@ -363,15 +398,26 @@ fn a_tab_dragged_by_its_label_moves_between_the_labels_with_its_views() {
     opened.chord();
     opened.character("t");
     let second = opened.panes();
-    let on = |label, share: f32| {
-        let (x, y, width, height) = opened.bounds(label);
-        (x + width * share, y + height / 2.)
-    };
+    (opened, split, second)
+}
 
-    // The first tab by its label onto the second half of the second's: a
-    // line after that label, and the tabs on the way stay as they are.
+impl Opened {
+    /// The point `share` of the way across `label`, at its middle height.
+    fn on(&self, label: NodeId, share: f32) -> (f32, f32) {
+        let (x, y, width, height) = self.bounds(label);
+        (x + width * share, y + height / 2.)
+    }
+}
+
+/// The first tab by its label onto the second half of the second's: a
+/// line after that label, the tabs on the way as they are, and the tab's
+/// title along. Dropped there, the tab is last, shown, with both its
+/// views.
+#[test]
+fn a_tab_dragged_by_its_label_moves_between_the_labels_with_its_views() {
+    let (opened, split, second) = two_tabs_the_first_split();
     let labels = opened.all("tab-label");
-    let (from, to) = (opened.middle(labels[0]), on(labels[1], 0.75));
+    let (from, to) = (opened.middle(labels[0]), opened.on(labels[1], 0.75));
     pointer(&opened.app, from.0, from.1, Pointer::Move);
     pointer(&opened.app, from.0, from.1, Pointer::Down);
     pointer(&opened.app, to.0, to.1, Pointer::Drag);
@@ -380,21 +426,24 @@ fn a_tab_dragged_by_its_label_moves_between_the_labels_with_its_views() {
     assert_eq!(opened.panes(), second);
     assert_eq!(opened.all("to-right").len(), 1);
     assert_eq!(opened.all("hidden").len(), 0, "the tab's title goes along");
-    // Dropped there, the tab is last, shown, with both its views.
     pointer(&opened.app, to.0, to.1, Pointer::Up);
     opened.settle();
     assert_eq!(opened.model(Workspace::tab_count), 2);
     assert_eq!(opened.model(Workspace::active_tab_index), 1);
     assert_eq!(opened.panes(), split);
+}
 
-    // Beside its own place it would stay, and over a view it goes
-    // nowhere: no line, and nothing moves.
+/// Beside its own place a tab would stay, and over a view it goes
+/// nowhere: no line, and nothing moves.
+#[test]
+fn a_tab_dragged_beside_its_own_place_or_over_a_view_goes_nowhere() {
+    let (opened, _, second) = two_tabs_the_first_split();
     let labels = opened.all("tab-label");
     let from = opened.middle(labels[1]);
     let view = opened.middle(opened.all("pane")[0]);
     pointer(&opened.app, from.0, from.1, Pointer::Move);
     pointer(&opened.app, from.0, from.1, Pointer::Down);
-    let own = on(labels[0], 0.75);
+    let own = opened.on(labels[0], 0.75);
     pointer(&opened.app, own.0, own.1, Pointer::Drag);
     opened.settle();
     assert!(opened.all("landing").is_empty());
@@ -404,7 +453,7 @@ fn a_tab_dragged_by_its_label_moves_between_the_labels_with_its_views() {
     pointer(&opened.app, view.0, view.1, Pointer::Up);
     opened.settle();
     assert_eq!(opened.model(Workspace::tab_count), 2);
-    assert_eq!(opened.panes(), split);
+    assert_eq!(opened.panes(), second);
 }
 
 #[test]
@@ -781,49 +830,69 @@ fn a_shell_that_exits_takes_its_pane_and_the_last_leaves_an_empty_workspace() {
     });
 }
 
-#[test]
-fn a_workspace_with_no_tab_shows_the_views_a_tab_can_show_to_pick_from() {
+/// The workspace with no tab, its one pane closed.
+fn an_empty_workspace() -> Opened {
     let opened = open();
     opened.closing(opened.panes()[0]);
     opened.until("an empty workspace", || {
         opened.model(Workspace::tab_count) == 0
     });
-    let names = || -> Vec<String> {
-        let choices = opened.all("choices");
+    opened
+}
+
+impl Opened {
+    /// The names of the views the empty workspace offers.
+    fn views_offered(&self) -> Vec<String> {
+        let choices = self.all("choices");
         assert_eq!(choices.len(), 1);
-        let names = horizon_ui::testing::find(&opened.app, choices[0], "name");
-        let document = opened.app.document();
-        let document = document.borrow();
-        (names.into_iter())
-            .map(|name| document.get_node(name).unwrap().text_content())
+        (horizon_ui::testing::find(&self.app, choices[0], "name").into_iter())
+            .map(|name| self.text_of(name))
             .collect()
-    };
-    let every = names();
+    }
+}
+
+/// A workspace with no tab shows the views a tab can show, to pick from,
+/// as wide as a list over the workspace is.
+#[test]
+fn a_workspace_with_no_tab_shows_the_views_a_tab_can_show_to_pick_from() {
+    let opened = an_empty_workspace();
+    let every = opened.views_offered();
     assert!(every.iter().any(|name| name == "Terminal"), "{every:?}");
-    // As wide as the list is over the workspace.
     let picker = horizon_ui::testing::find_one(&opened.app, opened.all("choices")[0], "picker");
     assert_eq!(opened.bounds(picker).2, 560.);
+}
 
-    // `:` is still the commands', and what is typed into them is theirs.
+/// Over the views of an empty workspace, `:` is still the commands', and
+/// what is typed into them is theirs.
+#[test]
+fn over_an_empty_workspace_the_palette_has_what_is_typed() {
+    let opened = an_empty_workspace();
+    let every = opened.views_offered();
     opened.character(":");
     assert!(opened.shell.modal() == Some(Modal::Palette));
     opened.commit("split");
-    assert_eq!(names(), every);
+    assert_eq!(opened.views_offered(), every);
     opened.named(NamedKey::Escape);
     assert_eq!(opened.shell.modal(), None);
+}
 
-    // What is typed searches the views, not the mode's keys (`t`).
+/// What is typed searches the views, not the mode's keys (`t`), and Enter
+/// opens the one chosen, in a tab.
+#[test]
+fn what_is_typed_searches_the_views_of_an_empty_workspace_and_enter_opens_one() {
+    let opened = an_empty_workspace();
     opened.type_text("ter");
-    assert_eq!(names(), ["Terminal"]);
+    assert_eq!(opened.views_offered(), ["Terminal"]);
     assert_eq!(opened.model(Workspace::tab_count), 0);
-    // Enter opens the one chosen, in a tab.
     opened.named(NamedKey::Enter);
     opened.until("a tab", || opened.model(Workspace::tab_count) == 1);
     assert!(opened.all("choices").is_empty());
 }
 
-#[test]
-fn the_configurations_chords_run_commands_and_replace_the_modes() {
+/// The shell with the configuration's chords: Ctrl+Shift+D to split
+/// down, Ctrl+Shift+P for the palette, Alt+M for the mode. Its terminal
+/// at its prompt.
+fn with_the_configurations_chords() -> Opened {
     let opened = open();
     let config = horizon_config::parse(
         r#"
@@ -835,11 +904,15 @@ fn the_configurations_chords_run_commands_and_replace_the_modes() {
     )
     .unwrap();
     opened.shell.apply_config(&config);
+    opened.prompt(opened.panes()[0]);
+    opened
+}
 
-    // A bound chord runs its command with no mode on, and is not typed
-    // into the terminal.
-    let pane = opened.panes()[0];
-    opened.prompt(pane);
+/// A bound chord runs its command with no mode on, and is not typed into
+/// the terminal.
+#[test]
+fn the_configurations_chords_run_their_commands() {
+    let opened = with_the_configurations_chords();
     opened.key_with(
         Key::Character("D".into()),
         Modifiers::CONTROL | Modifiers::SHIFT,
@@ -849,23 +922,27 @@ fn the_configurations_chords_run_commands_and_replace_the_modes() {
         .collect();
     assert_eq!(boxes.len(), 2);
     assert!(boxes[0].1 + boxes[0].3 <= boxes[1].1, "{boxes:?}");
-
     opened.key_with(
         Key::Character("P".into()),
         Modifiers::CONTROL | Modifiers::SHIFT,
     );
     assert_eq!(opened.shell.modal(), Some(Modal::Palette));
-    opened.named(NamedKey::Escape);
+}
 
-    // The mode's chord is the configured one, and no longer the built-in.
+/// The mode's chord is the configured one, and no longer the built-in.
+#[test]
+fn the_configurations_chord_for_the_mode_replaces_the_built_in() {
+    let opened = with_the_configurations_chords();
     opened.chord();
     assert!(!opened.mode());
     opened.key_with(Key::Character("m".into()), Modifiers::ALT);
     assert!(opened.mode());
 }
 
-#[test]
-fn the_font_size_moves_and_a_reload_takes_the_configuration_in() {
+/// The shell, whose configuration read again sets the font size to 16
+/// and the mode's chord to Alt+M, its terminal at its prompt: the shell
+/// and the terminal's pane.
+fn with_a_configuration_to_read_again() -> (Opened, PaneId) {
     let reload = || {
         horizon_config::parse(
             r#"
@@ -882,40 +959,70 @@ fn the_font_size_moves_and_a_reload_takes_the_configuration_in() {
     });
     let pane = opened.panes()[0];
     opened.prompt(pane);
-    let font_size = || opened.shell.theme.with_untracked(|theme| theme.font_size);
-    let columns = || opened.shell.terminal(pane).unwrap().size().0;
-    let at_thirteen = columns();
+    (opened, pane)
+}
 
-    // A step up: larger cells, so fewer of them across the same pane.
+impl Opened {
+    fn font_size(&self) -> f32 {
+        self.shell.theme.with_untracked(|theme| theme.font_size)
+    }
+
+    fn columns(&self, pane: PaneId) -> usize {
+        self.shell.terminal(pane).unwrap().size().0
+    }
+
+    /// Reload Config, from the palette.
+    fn reload_config(&self) {
+        self.chord();
+        self.character(":");
+        self.commit("reload config");
+        self.named(NamedKey::Enter);
+    }
+}
+
+/// The font size steps up and down, and back, and the terminal's cells
+/// with it: larger cells, fewer of them across the same pane.
+#[test]
+fn the_font_size_steps_and_the_terminals_cells_follow() {
+    let (opened, pane) = with_a_configuration_to_read_again();
+    let at_thirteen = opened.columns(pane);
     opened.key_with(Key::Character("=".into()), Modifiers::CONTROL);
-    assert_eq!(font_size(), 14.);
-    opened.until("fewer columns", || columns() < at_thirteen);
+    assert_eq!(opened.font_size(), 14.);
+    opened.until("fewer columns", || opened.columns(pane) < at_thirteen);
     opened.key_with(Key::Character("-".into()), Modifiers::CONTROL);
     opened.key_with(Key::Character("-".into()), Modifiers::CONTROL);
-    assert_eq!(font_size(), 12.);
-    opened.until("more columns", || columns() > at_thirteen);
+    assert_eq!(opened.font_size(), 12.);
+    opened.until("more columns", || opened.columns(pane) > at_thirteen);
     opened.key_with(Key::Character("0".into()), Modifiers::CONTROL);
-    assert_eq!(font_size(), 13.);
-    opened.until("the columns it had", || columns() == at_thirteen);
+    assert_eq!(opened.font_size(), 13.);
+    opened.until("the columns it had", || opened.columns(pane) == at_thirteen);
+}
 
-    // Reload Config: the file's font size and chords, in place of those
-    // in use.
-    opened.chord();
-    opened.character(":");
-    opened.commit("reload config");
-    opened.named(NamedKey::Enter);
+/// Reload Config: the file's font size and chords, in place of those in
+/// use.
+#[test]
+fn reload_config_takes_the_files_font_size_and_chords_in() {
+    let (opened, pane) = with_a_configuration_to_read_again();
+    let at_thirteen = opened.columns(pane);
+    opened.reload_config();
     assert!(!opened.mode());
-    assert_eq!(font_size(), 16.);
-    opened.until("fewer columns", || columns() < at_thirteen);
+    assert_eq!(opened.font_size(), 16.);
+    opened.until("fewer columns", || opened.columns(pane) < at_thirteen);
     opened.chord();
     assert!(!opened.mode());
     opened.key_with(Key::Character("m".into()), Modifiers::ALT);
     assert!(opened.mode());
-    opened.named(NamedKey::Escape);
-    // What Reset goes back to is the file's size now.
+}
+
+/// What Reset goes back to, once the configuration is read again, is the
+/// file's size.
+#[test]
+fn the_font_size_reset_is_the_configurations_once_it_is_read_again() {
+    let (opened, _) = with_a_configuration_to_read_again();
+    opened.reload_config();
     opened.key_with(Key::Character("=".into()), Modifiers::CONTROL);
     opened.key_with(Key::Character("0".into()), Modifiers::CONTROL);
-    assert_eq!(font_size(), 16.);
+    assert_eq!(opened.font_size(), 16.);
 }
 
 #[test]
@@ -943,15 +1050,12 @@ fn a_tabs_close_button_closes_it_and_keeps_its_session() {
     });
 }
 
+/// A tag's close button pressed and dragged away takes no view to move
+/// it.
 #[test]
-fn a_tags_close_button_closes_its_pane_then_its_tab() {
+fn a_tags_close_button_dragged_away_moves_no_view() {
     let opened = open();
-    opened.chord();
-    opened.character("s");
-    let panes = opened.panes();
-    assert_eq!(panes.len(), 2);
-
-    // Pressed and dragged away, the button takes no view to move it.
+    let panes = opened.split_with_tags();
     let (x, y) = opened.middle(opened.all("tag-close")[0]);
     let to = opened.middle(opened.all("pane")[1]);
     pointer(&opened.app, x, y, Pointer::Move);
@@ -962,23 +1066,33 @@ fn a_tags_close_button_closes_its_pane_then_its_tab() {
     pointer(&opened.app, to.0, to.1, Pointer::Up);
     opened.settle();
     assert_eq!(opened.panes(), panes);
+}
 
-    // The first pane's, while the focus is on the second: the first goes,
-    // its session detached, and the tab stays.
+/// The first pane's, while the focus is on the second: the first goes,
+/// its session detached, and the tab stays.
+#[test]
+fn a_tags_close_button_closes_its_pane_and_detaches_its_session() {
+    let opened = open();
+    let panes = opened.split_with_tags();
+    let (x, y) = opened.middle(opened.all("tag-close")[0]);
     click_at(&opened.app, x, y);
     opened.settle();
     assert_eq!(opened.panes(), vec![panes[1]]);
     assert_eq!(opened.model(Workspace::tab_count), 1);
     assert_eq!(opened.sessions(), 2);
     assert_eq!(opened.model(Workspace::detached_session_count), 1);
+}
 
-    // The tab's last pane's closes the tab.
+/// The tab's last pane's close button closes the tab.
+#[test]
+fn the_close_button_of_a_tabs_last_pane_closes_the_tab() {
+    let opened = open();
     let (x, y) = opened.middle(opened.all("tag-close")[0]);
     click_at(&opened.app, x, y);
     opened.settle();
     assert_eq!(opened.model(Workspace::tab_count), 0);
-    assert_eq!(opened.sessions(), 2);
-    assert_eq!(opened.model(Workspace::detached_session_count), 2);
+    assert_eq!(opened.sessions(), 1);
+    assert_eq!(opened.model(Workspace::detached_session_count), 1);
 }
 
 /// The control plane as the socket's listener reaches it: asked from
@@ -1165,15 +1279,19 @@ fn go_file(what: &str) -> std::path::PathBuf {
     go
 }
 
-#[test]
-fn a_notification_a_program_asks_for_is_posted_unless_its_pane_is_looked_at() {
-    use std::cell::RefCell;
-    use std::rc::Rc;
+/// The notifications posted to the desktop: each with its session, title
+/// and body.
+type Posted =
+    std::rc::Rc<std::cell::RefCell<Vec<(horizon_workspace::SessionId, Option<String>, String)>>>;
 
-    let posted = Rc::new(RefCell::new(Vec::new()));
+/// The shell, telling the test what it posts to the desktop, its first
+/// terminal at its prompt: the shell, what it posted, and the first pane
+/// and its session.
+fn posting() -> (Opened, Posted, PaneId, horizon_workspace::SessionId) {
+    let posted = Posted::default();
     let log = posted.clone();
     let opened = open_with(Opening {
-        notify: Some(Rc::new(move |session, notification| {
+        notify: Some(std::rc::Rc::new(move |session, notification| {
             (log.borrow_mut()).push((session, notification.title, notification.body));
         })),
         ..Opening::default()
@@ -1181,15 +1299,24 @@ fn a_notification_a_program_asks_for_is_posted_unless_its_pane_is_looked_at() {
     let first = opened.panes()[0];
     let session = opened.model(|model| model.terminal_session_id(first).unwrap());
     opened.prompt(first);
+    (opened, posted, first, session)
+}
 
-    // From the pane that has the keys, in a window that has the focus:
-    // the owner is looking at it, and nothing is posted.
+/// From the pane that has the keys, in a window that has the focus: the
+/// owner is looking at it, and nothing is posted.
+#[test]
+fn a_notification_from_the_pane_looked_at_is_not_posted() {
+    let (opened, posted, first, _) = posting();
     opened.run(r"printf '\033]9;seen\007'; echo told-$((1+1))");
     opened.wait(first, "the command", |text| text.contains("told-2"));
     assert!(posted.borrow().is_empty(), "{:?}", posted.borrow());
+}
 
-    // From a pane that no longer has them: posted, for its session. (The
-    // program says it once the keys have gone, when told to.)
+/// From a pane that no longer has the keys: posted, for its session. (The
+/// program says it once the keys have gone, when told to.)
+#[test]
+fn a_notification_from_a_pane_without_the_keys_is_posted_for_its_session() {
+    let (opened, posted, _, session) = posting();
     let go = go_file("notify");
     opened.run(&format!(
         r"until [ -e {go} ]; do sleep 0.02; done; printf '\033]777;notify;Build;done\007'",
@@ -1206,21 +1333,27 @@ fn a_notification_a_program_asks_for_is_posted_unless_its_pane_is_looked_at() {
         *posted.borrow(),
         [(session, Some("Build".to_string()), "done".to_string())]
     );
+}
 
-    // With the window away, also from the pane that has the keys.
-    opened.prompt(second);
+/// With the window away, a notification is posted from the pane that has
+/// the keys too.
+#[test]
+fn with_the_window_away_a_notification_from_the_pane_with_the_keys_is_posted() {
+    let (opened, posted, _, session) = posting();
     horizon::window::set_active(false);
     opened.run(r"printf '\033]9;away\007'");
-    opened.until("the second notification", || posted.borrow().len() == 2);
-    let (from, title, body) = posted.borrow()[1].clone();
-    assert_eq!(
-        opened.model(|model| model.terminal_session_id(second)),
-        Some(from)
-    );
-    assert_eq!((title, body.as_str()), (None, "away"));
+    opened.until("the notification", || posted.borrow().len() == 1);
     horizon::window::set_active(true);
+    assert_eq!(posted.borrow()[0], (session, None, "away".to_string()));
+}
 
-    // A click on a banner brings its session's pane to the front.
+/// A click on a banner brings its session's pane to the front.
+#[test]
+fn a_click_on_a_notifications_banner_brings_its_pane_to_the_front() {
+    let (opened, _, first, session) = posting();
+    opened.chord();
+    opened.character("s");
+    assert!(!opened.model(|model| model.is_active_pane(first)));
     opened.shell.reveal_session(session);
     opened.settle();
     assert!(opened.model(|model| model.is_active_pane(first)));
@@ -1927,15 +2060,15 @@ fn left_of_the_group(opened: &Opened) -> PaneId {
     left
 }
 
+/// A pane on the left of the tab group, under no group, runs the full
+/// height: there is one strip, above the group only, and the pane starts
+/// at the top of the window with the strip right of it.
 #[test]
-fn a_pane_beside_the_tab_group_runs_the_full_height_and_stays_across_tabs() {
+fn a_pane_beside_the_tab_group_runs_the_full_height() {
     let opened = open();
     let first = opened.panes()[0];
     let left = left_of_the_group(&opened);
     assert_ne!(left, first);
-
-    // Under no group, and the one strip, above the group only: the pane on
-    // its left starts at the top of the window and the strip right of it.
     assert_eq!(opened.model(|model| model.tab_groups().len()), 1);
     let strips = opened.all("tabs");
     assert_eq!(strips.len(), 1);
@@ -1948,16 +2081,22 @@ fn a_pane_beside_the_tab_group_runs_the_full_height_and_stays_across_tabs() {
         strip_x >= left_x + left_wide - 1.,
         "{strip_x} {left_x} {left_wide}"
     );
+}
 
-    // A tab opened from the group's pane goes in the group; the pane on the
-    // left stays, whichever tab is shown.
+/// A tab opened from the group's pane goes in the group; the pane on the
+/// left stays, whichever tab is shown, as Tab in the mode goes round the
+/// group's tabs only.
+#[test]
+fn a_pane_beside_the_tab_group_stays_across_its_tabs() {
+    let opened = open();
+    let first = opened.panes()[0];
+    let left = left_of_the_group(&opened);
     opened.click_pane(first);
     opened.chord();
     opened.character("t");
     assert_eq!(opened.model(Workspace::tab_count), 2);
     assert_eq!(opened.all("tab-label").len(), 2);
     assert!(opened.panes().contains(&left), "{:?}", opened.panes());
-    // Tab in the mode goes round the group's tabs only.
     opened.chord();
     opened.named(NamedKey::Tab);
     opened.named(NamedKey::Escape);
@@ -1997,32 +2136,51 @@ fn paint_the_layout() {
     opened.paint().write_ppm(out);
 }
 
-#[test]
-fn the_modes_keys_make_views_from_a_pane_with_no_group_left() {
+/// The pane left of the group, the group's one tab closed: all there is.
+/// The shell and that pane.
+fn a_pane_with_no_group_left() -> (Opened, PaneId) {
     let opened = open();
     let first = opened.panes()[0];
     let left = left_of_the_group(&opened);
-    // The group's one tab closed: the pane on the left is all there is,
-    // under no group, and no tab is counted.
     opened.closing(first);
+    (opened, left)
+}
+
+/// The group's one tab closed, the pane on the left is all there is, under
+/// no group; no tab is counted, and the workspace is not empty.
+#[test]
+fn a_pane_with_no_group_left_is_all_there_is_and_no_tab() {
+    let (opened, left) = a_pane_with_no_group_left();
     assert_eq!(opened.panes(), [left]);
     assert!(opened.model(|model| model.tab_groups().is_empty()));
     assert_eq!(opened.model(Workspace::tab_count), 0);
     assert!(!opened.model(Workspace::is_empty));
     assert!(opened.all("choices").is_empty());
+}
 
-    // The workspace is not empty, so `s` is the mode's: a pane beside it.
+/// The workspace is not empty, so `s` is the mode's: a pane beside the one
+/// with no group, under none.
+#[test]
+fn s_makes_a_pane_beside_a_pane_with_no_group() {
+    let (opened, left) = a_pane_with_no_group_left();
     opened.chord();
     opened.character("s");
     assert!(!opened.mode());
     let panes = opened.panes();
     assert_eq!(panes.len(), 2);
     assert_eq!(panes[0], left);
-    let right = panes[1];
-    assert_eq!(opened.model(|model| model.cursor_pane_id()), Some(right));
+    assert_eq!(opened.model(|model| model.cursor_pane_id()), Some(panes[1]));
     assert!(opened.model(|model| model.tab_groups().is_empty()));
+}
 
-    // And `t` a tab, in a group made in that pane's place.
+/// And `t` a tab, in a group made in the place of the pane it is made
+/// from.
+#[test]
+fn t_makes_a_tab_in_a_group_made_in_the_place_of_a_pane_with_no_group() {
+    let (opened, left) = a_pane_with_no_group_left();
+    opened.chord();
+    opened.character("s");
+    let right = opened.panes()[1];
     opened.chord();
     opened.character("t");
     assert!(!opened.mode());
