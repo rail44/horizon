@@ -13,10 +13,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use horizon::workspace::{Opening, Shell, Spawn, css, view};
+use horizon::workspace::{Opening, Shell};
 use horizon_control::contract::{EnvelopeBody, Invoke};
 use horizon_control::host::executor::ControlRequest;
-use horizon_terminal_core::TerminalSize;
 use horizon_ui::App;
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{
@@ -85,29 +84,29 @@ fn open_shell(program: std::path::PathBuf, model: Workspace) -> Opened {
     open_shell_with(horizon::agent_program::AgentProgram::own(program), model)
 }
 
-/// A shell over `model`, its agents `agents`, once its extensions are read.
+/// A shell over `model`, its agents `agents`, once its extensions are
+/// read: the agent's, and the bar at the bottom of the window, which says
+/// the keys. A test reads only the extensions it uses, as each one read
+/// takes a while.
 fn open_shell_with(agents: horizon::agent_program::AgentProgram, model: Workspace) -> Opened {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let extensions = horizon::extension::own_in(&root.join("target/debug"));
-    let mut shell = None;
-    let app = App::new(900, 700, "Test", css(), || {
-        let spawn: Spawn = Box::new(|_| support::shell("sh", TerminalSize::new(80, 24)));
-        let (root, built) = view(
-            spawn,
-            Opening {
-                model,
-                extensions,
-                agent_program: Some(Arc::new(agents)),
-                ..Opening::default()
-            },
-        );
-        shell = Some(built);
-        root
-    });
-    app.resolve();
+    let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/wasm32-wasip2/debug");
+    let extensions = vec![
+        built.join("horizon_agent_plugin.wasm"),
+        built.join("horizon_status_bar_plugin.wasm"),
+    ];
+    let (app, shell, _) = support::open_shell(
+        900,
+        700,
+        Opening {
+            model,
+            extensions,
+            agent_program: Some(Arc::new(agents)),
+            ..Opening::default()
+        },
+    );
     let opened = Opened {
         app,
-        shell: shell.unwrap(),
+        shell,
         session: String::new(),
     };
     opened.until("the extensions", || opened.shell.extensions_read());
@@ -585,16 +584,22 @@ fn commands_offered(opened: &Opened) -> Vec<(String, bool)> {
         .collect()
 }
 
-/// A prompt that begins with `/` offers the commands the agent says it
-/// has, over the composer: what follows the `/` narrows them, the arrows
-/// choose one, Enter, Tab or a click puts it in the field with what it
-/// takes typed after it, and Escape puts them away.
-#[test]
-fn a_leading_slash_offers_the_agents_commands_to_complete() {
+/// A session in front, its composer with the keys and `/` typed in it:
+/// the agent's commands offered, all three.
+fn slash() -> Opened {
     let opened = open(0);
     opened.click(opened.field());
     opened.commit("/");
     opened.until("the commands", || commands_offered(&opened).len() == 3);
+    opened
+}
+
+/// A leading `/` offers the commands the session's agent has, over the
+/// composer, each with what it does, the first chosen; the bar says what
+/// Enter does then.
+#[test]
+fn a_leading_slash_offers_the_agents_commands() {
+    let opened = slash();
     let offered = commands_offered(&opened);
     assert!(offered[0].0.starts_with("/review"), "{offered:?}");
     assert!(offered[0].0.contains("Review the changes"), "{offered:?}");
@@ -602,8 +607,13 @@ fn a_leading_slash_offers_the_agents_commands_to_complete() {
     opened.until("the bar says what Enter does", || {
         opened.text().contains("complete")
     });
+}
 
-    // Names that begin with what is typed first, then those that hold it.
+/// What follows the `/` narrows them: names that begin with it first,
+/// then those that hold it.
+#[test]
+fn what_follows_the_slash_narrows_the_commands_offered() {
+    let opened = slash();
     opened.commit("pl");
     opened.until("the commands narrowed", || {
         commands_offered(&opened).len() == 2
@@ -611,23 +621,27 @@ fn a_leading_slash_offers_the_agents_commands_to_complete() {
     let offered = commands_offered(&opened);
     assert!(offered[0].0.starts_with("/plan"), "{offered:?}");
     assert!(offered[1].0.starts_with("/explain"), "{offered:?}");
-    opened.press(NamedKey::ArrowDown, Code::ArrowDown, false);
-    opened.until("the second chosen", || {
-        commands_offered(&opened)
-            .iter()
-            .map(|row| row.1)
-            .eq([false, true])
-    });
-    opened.press(NamedKey::ArrowUp, Code::ArrowUp, false);
-    opened.until("the first chosen", || {
-        commands_offered(&opened)
-            .iter()
-            .map(|row| row.1)
-            .eq([true, false])
-    });
+}
 
-    // Tab puts it in the field: what is typed next follows it, and
-    // nothing more is offered.
+#[test]
+fn the_arrows_choose_among_the_commands_offered() {
+    let opened = slash();
+    let chosen = |wanted: [bool; 3]| commands_offered(&opened).iter().map(|row| row.1).eq(wanted);
+    opened.press(NamedKey::ArrowDown, Code::ArrowDown, false);
+    opened.until("the second chosen", || chosen([false, true, false]));
+    opened.press(NamedKey::ArrowUp, Code::ArrowUp, false);
+    opened.until("the first chosen", || chosen([true, false, false]));
+}
+
+/// Tab puts the command chosen in the field: what is typed next follows
+/// it, and nothing more is offered.
+#[test]
+fn tab_puts_the_command_chosen_in_the_field() {
+    let opened = slash();
+    opened.commit("pl");
+    opened.until("the commands narrowed", || {
+        commands_offered(&opened).len() == 2
+    });
     opened.press(NamedKey::Tab, Code::Tab, false);
     opened.until("the commands put away", || {
         commands_offered(&opened).is_empty()
@@ -638,10 +652,13 @@ fn a_leading_slash_offers_the_agents_commands_to_complete() {
     opened.until("the answer", || {
         opened.text().contains("answer to: /plan the work")
     });
+}
 
-    // A click on one does the same, and leaves the keys in the field.
-    opened.commit("/");
-    opened.until("the commands", || commands_offered(&opened).len() == 3);
+/// A click on a command offered does what Tab does, and leaves the keys
+/// in the field.
+#[test]
+fn a_click_on_a_command_offered_puts_it_in_the_field() {
+    let opened = slash();
     let review = horizon_ui::testing::find(&opened.app, opened.all("slash-commands")[0], "item")[0];
     opened.click(review);
     opened.until("the commands put away", || {
@@ -653,10 +670,14 @@ fn a_leading_slash_offers_the_agents_commands_to_complete() {
     opened.until("the answer", || {
         opened.text().contains("answer to: /review this")
     });
+}
 
-    // Escape puts them away and leaves what is typed, for Enter to send;
-    // typing offers them again.
-    opened.commit("/ex");
+/// Escape puts the commands away and leaves what is typed, for Enter to
+/// send; typing offers them again.
+#[test]
+fn escape_puts_the_commands_away_and_leaves_what_is_typed() {
+    let opened = slash();
+    opened.commit("ex");
     opened.until("the commands", || commands_offered(&opened).len() == 1);
     opened.press(NamedKey::Escape, Code::Escape, false);
     opened.until("the commands put away", || {
