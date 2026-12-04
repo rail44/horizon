@@ -723,17 +723,23 @@ fn over_the_workspace_in_the_mode_the_lists_cursor_is_the_one_shown() {
     assert!(cursor());
 }
 
-#[test]
-fn the_sessions_are_listed_by_project_with_what_waits_first() {
+/// The list in a pane over the sessions [`make`] makes, its five rows
+/// drawn, with the keys: the shell, the places and the sessions.
+fn listing(name: &str) -> (Opened, Places, Made) {
     let opened = open();
-    let places = Places::made("listed");
+    let places = Places::made(name);
     let made = make(&opened, &places);
     opened.list();
     opened.until("the rows", || opened.titles().len() == 5);
+    (opened, places, made)
+}
 
-    // A project's sessions under its name: what waits on its owner, with
-    // what was derived from it under it, then what finished unseen, then
-    // what rests. Another project's after them.
+/// A project's sessions under its name: what waits on its owner, with what
+/// was derived from it under it, then what finished unseen, then what
+/// rests. Another project's after them.
+#[test]
+fn the_sessions_are_listed_by_project_with_what_waits_first() {
+    let (opened, _places, _) = listing("listed");
     assert_eq!(
         opened.titles(),
         ["build", "tests", "measure", "shell", "wiki"]
@@ -744,8 +750,13 @@ fn the_sessions_are_listed_by_project_with_what_waits_first() {
         "{bands:?}"
     );
     assert!(bands[1].ends_with("notes1"), "{bands:?}");
-    // Each row says what its session is and does, and its state: its
-    // title and since when, and under it its kind, state and words.
+}
+
+/// Each row says what its session is and does, and its state: its title
+/// and since when, and under it its kind, state and words.
+#[test]
+fn each_row_says_what_its_session_is_and_does() {
+    let (opened, _places, _) = listing("rows");
     let rows = opened.texts("label");
     assert!(
         rows[0].starts_with("build") && rows[0].ends_with("horizon · approval · Run bash"),
@@ -762,26 +773,28 @@ fn the_sessions_are_listed_by_project_with_what_waits_first() {
     );
     // (A terminal whose program says nothing has no state to be in since.)
     assert_eq!(rows[3], "shellterminal");
-    // A row is as tall whatever its session is doing or says.
-    let heights = |opened: &Opened| -> Vec<i64> {
-        let document = opened.app.document();
-        let document = document.borrow();
-        (opened.nodes("row").into_iter())
-            .map(|row| {
-                document
-                    .get_client_bounding_rect(row)
-                    .expect("a box")
-                    .height
-                    .round() as i64
-            })
-            .collect()
-    };
-    let tall = heights(&opened);
-    assert!(tall.iter().all(|height| *height == tall[0]), "{tall:?}");
+}
 
-    // The list's cursor starts on the session the focus was on.
+#[test]
+fn a_row_is_as_tall_whatever_its_session_is_doing_or_says() {
+    let (opened, _places, _) = listing("heights");
+    let tall: Vec<i64> = (opened.nodes("row").into_iter())
+        .map(|row| opened.bounds(row).3.round() as i64)
+        .collect();
+    assert!(tall.iter().all(|height| *height == tall[0]), "{tall:?}");
+}
+
+#[test]
+fn the_lists_cursor_starts_on_the_session_the_focus_was_on() {
+    let (opened, _places, _) = listing("cursor");
     assert_eq!(opened.chosen().as_deref(), Some("shell"));
-    // The keys: a step, and the next that waits, round the list.
+}
+
+/// The keys: a step, and the next that waits, round the list; up at the
+/// top stays.
+#[test]
+fn the_keys_step_and_go_to_the_next_that_waits_round_the_list() {
+    let (opened, _places, _) = listing("keys");
     opened.choose("build");
     opened.character("j");
     assert_eq!(opened.chosen().as_deref(), Some("tests"));
@@ -791,34 +804,44 @@ fn the_sessions_are_listed_by_project_with_what_waits_first() {
     assert_eq!(opened.chosen().as_deref(), Some("build"));
     opened.key(Key::Named(NamedKey::ArrowUp));
     assert_eq!(opened.chosen().as_deref(), Some("build"));
+}
 
-    // A search is typed after `/`, and finds by what a row says; a session
-    // found stays under what it was derived from. Escape takes it back.
+/// A search is typed after `/`, and finds by what a row says. Escape
+/// takes it back.
+#[test]
+fn a_search_finds_by_what_a_row_says_and_escape_takes_it_back() {
+    let (opened, _places, _) = listing("search");
     opened.character("/");
     opened.until("the field", || !opened.texts("search").is_empty());
     opened.commit("codex");
     opened.until("the one found", || opened.titles() == ["measure"]);
     opened.key(Key::Named(NamedKey::Escape));
     opened.until("all of them", || opened.titles().len() == 5);
+}
+
+/// A session found stays under what it was derived from, and Enter keeps
+/// what was found.
+#[test]
+fn a_session_found_stays_under_what_it_was_derived_from() {
+    let (opened, _places, _) = listing("derived");
     opened.character("/");
+    opened.until("the field", || !opened.texts("search").is_empty());
     opened.commit("claude working");
     opened.until("the one found", || opened.titles() == ["build", "tests"]);
     opened.key(Key::Named(NamedKey::Enter));
     assert_eq!(opened.titles(), ["build", "tests"]);
-    opened.key(Key::Named(NamedKey::Escape));
-    opened.until("all of them", || opened.titles().len() == 5);
+}
 
-    // The model changes: the list follows it. Looked at, what finished
-    // is at rest, and goes below what still works.
-    opened
-        .shell
-        .set_model
-        .update(|model| _ = model.mark_session_seen(made.finished));
+/// The model changes: the list follows it. Looked at, what finished is at
+/// rest, and goes below what still works.
+#[test]
+fn the_list_follows_the_model_as_it_changes() {
+    let (opened, _places, made) = listing("follows");
+    (opened.shell.set_model).update(|model| _ = model.mark_session_seen(made.finished));
     opened.until("the order", || {
         opened.titles() == ["build", "tests", "measure", "shell", "wiki"]
             && !opened.texts("label")[2].contains("unseen")
     });
-    let _ = made.first;
 }
 
 #[test]
