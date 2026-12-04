@@ -1060,47 +1060,80 @@ fn an_extensions_job_runs_apart_from_its_view_until_it_is_done() {
     opened.until("let go of", || !opened.shell.running("fixture"));
 }
 
-#[test]
-fn an_extensions_own_command_is_carried_out_with_no_pane_of_it() {
+/// The fixture, with no pane of it: the only pane is the shell's
+/// terminal.
+fn the_fixture_with_no_pane() -> Opened {
     let opened = open_with(Opening {
         extensions: vec![fixture()],
         ..Opening::default()
     });
-    let run = |name: &str| {
-        let answer = opened.ask("plugin-command", serde_json::json!({ "name": name }));
-        std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
-    };
-    let over = || opened.over();
-    let there = || opened.text().contains("over the workspace");
-    // (No pane of the fixture: the only pane is the shell's terminal.)
     assert_eq!(opened.model(|model| model.all_pane_ids().len()), 1);
+    opened
+}
 
-    // A command that leaves nothing over the workspace: what was made to
-    // carry it out is let go of.
-    run("do-nothing");
+impl Opened {
+    /// The fixture's own command `name`, from the command line.
+    fn run_fixtures(&self, name: &str) {
+        let answer = self.ask("plugin-command", serde_json::json!({ "name": name }));
+        std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    }
+
+    /// Once the fixture's view alone is over the workspace, laid out with
+    /// the keys.
+    fn alone_over(&self) {
+        self.until("the view over the workspace", || {
+            self.over() && self.text().contains("over the workspace")
+        });
+        self.settle();
+    }
+
+    fn alone_left(&self) {
+        self.until("the view left", || {
+            !self.over() && !self.text().contains("over the workspace")
+        });
+    }
+}
+
+/// An extension's own command, with no pane of it, that leaves nothing
+/// over the workspace: what was made to carry it out is let go of.
+#[test]
+fn an_extensions_own_command_that_leaves_nothing_lets_go_of_what_carried_it_out() {
+    let opened = the_fixture_with_no_pane();
+    opened.run_fixtures("do-nothing");
     opened.until("let go of", || !opened.shell.running("fixture"));
-    assert!(!over());
+    assert!(!opened.over());
+}
 
-    // One that puts a view there: what carries it out stays for as long
-    // as the view does, and is let go of once the view is left.
-    run("show-over-alone");
-    opened.until("the view over the workspace", || over() && there());
+/// One that puts a view over the workspace: what carries it out stays for
+/// as long as the view does, and is let go of once the view is left.
+#[test]
+fn an_extensions_own_command_that_puts_a_view_over_is_kept_while_the_view_is() {
+    let opened = the_fixture_with_no_pane();
+    opened.run_fixtures("show-over-alone");
+    opened.alone_over();
     assert!(opened.shell.running("fixture"));
-    opened.settle();
     opened.key(Key::Named(NamedKey::Escape));
-    opened.until("the view left", || !over() && !there());
+    opened.alone_left();
     opened.until("let go of", || !opened.shell.running("fixture"));
+}
 
-    // The view takes itself away on a key of its own.
-    run("show-over-alone");
-    opened.until("the view over the workspace", || over() && there());
-    opened.settle();
+/// The view an extension's own command put over the workspace takes
+/// itself away on a key of its own, and what carried it out is let go of.
+#[test]
+fn a_view_an_extensions_own_command_put_over_takes_itself_away() {
+    let opened = the_fixture_with_no_pane();
+    opened.run_fixtures("show-over-alone");
+    opened.alone_over();
     opened.key(Key::Character("c".into()));
-    opened.until("the view left", || !over() && !there());
+    opened.alone_left();
     opened.until("let go of", || !opened.shell.running("fixture"));
+}
 
-    // A chord the configuration binds to it carries it out, whatever the
-    // cursor's pane shows.
+/// A chord the configuration binds to an extension's own command carries
+/// it out, whatever the cursor's pane shows.
+#[test]
+fn a_chord_bound_to_an_extensions_own_command_carries_it_out() {
+    let opened = the_fixture_with_no_pane();
     let config = horizon_config::parse(
         r#"
         [keybindings]
@@ -1113,56 +1146,87 @@ fn an_extensions_own_command_is_carried_out_with_no_pane_of_it() {
         Key::Character("O".into()),
         Modifiers::CONTROL | Modifiers::SHIFT,
     );
-    opened.until("the view over the workspace", || over() && there());
-    opened.settle();
+    opened.alone_over();
     opened.key(Key::Named(NamedKey::Escape));
-    opened.until("the view left", || !over() && !there());
+    opened.alone_left();
 }
 
-/// An interface one extension provides to another
+/// The fixture and the extension that provides it an interface
 /// (`docs/agent-as-extension-design.md`): the provider's instance is made
 /// for a call into it, and kept while a call into it has not returned or
 /// a resource it handed out is held; what the consumer lets go of, the
-/// provider hears of.
-#[test]
-fn an_interface_one_extension_provides_is_used_by_another_while_it_keeps_it() {
+/// provider hears of. Nothing has asked for it yet.
+fn the_fixture_and_its_provider() -> Opened {
     let opened = open_with(Opening {
         extensions: vec![fixture(), fixture_provider()],
         ..Opening::default()
     });
-    let new = |view: &str| opened.new_fixture(view);
     assert_eq!(opened.shell.providing(), 0, "nothing has asked for it");
+    opened
+}
 
-    // A call that waits keeps the provider while it waits.
-    new("added");
-    opened.until("the call made", || opened.text().contains("waiting"));
-    opened.until("the provider", || opened.shell.providing() == 1);
+impl Opened {
+    /// A view that calls into the provider and waits, once the call is
+    /// made: the provider is kept for it.
+    fn a_call_that_waits(&self) {
+        self.new_fixture("added");
+        self.until("the call made", || self.text().contains("waiting"));
+        self.until("the provider", || self.shell.providing() == 1);
+    }
 
-    // A tally handed out keeps it too; adding to it answers the call
-    // that waits, in the provider's one instance.
-    new("tally");
-    opened.until("the tally", || opened.text().contains("tally 2"));
-    opened.settle();
+    /// A view that holds a tally the provider handed out, and adds to it.
+    fn a_tally(&self) {
+        self.new_fixture("tally");
+        self.until("the tally", || self.text().contains("tally 2"));
+        self.settle();
+    }
+}
+
+#[test]
+fn a_call_that_waits_keeps_the_provider_while_it_waits() {
+    let opened = the_fixture_and_its_provider();
+    opened.a_call_that_waits();
+}
+
+/// A tally handed out keeps the provider too; adding to it answers the
+/// call that waits, in the provider's one instance.
+#[test]
+fn a_tally_handed_out_keeps_the_provider_and_answers_the_call_that_waits() {
+    let opened = the_fixture_and_its_provider();
+    opened.a_call_that_waits();
+    opened.a_tally();
     assert_eq!(opened.shell.providing(), 1, "the tally is held");
+}
 
-    // The pane that holds the tally goes, and the tally with it: nothing
-    // keeps the provider. The pane before it, in front again, has had
-    // its answer.
+/// The pane that holds the tally goes, and the tally with it: nothing
+/// keeps the provider. The pane before it, in front again, has had its
+/// answer.
+#[test]
+fn with_the_tally_and_the_call_gone_nothing_keeps_the_provider() {
+    let opened = the_fixture_and_its_provider();
+    opened.a_call_that_waits();
+    opened.a_tally();
     opened.shell.execute(CommandId::CloseActiveTab);
     opened.until("the call answered", || opened.text().contains("added 2"));
     opened.until("the provider let go of", || opened.shell.providing() == 0);
+}
 
-    // A tally its holder drops is dropped in the provider: none is held.
-    new("tally-dropped");
+/// A tally its holder drops is dropped in the provider: none is held.
+#[test]
+fn a_tally_its_holder_drops_is_dropped_in_the_provider() {
+    let opened = the_fixture_and_its_provider();
+    opened.new_fixture("tally-dropped");
     opened.until("the drop heard", || {
         opened.text().contains("held 0 after the drop")
     });
     opened.until("the provider let go of", || opened.shell.providing() == 0);
+}
 
-    // A call that waits, whose caller goes, no longer keeps it.
-    new("added");
-    opened.until("the call made", || opened.text().contains("waiting"));
-    opened.until("the provider", || opened.shell.providing() == 1);
+/// A call that waits, whose caller goes, no longer keeps the provider.
+#[test]
+fn a_call_that_waits_whose_caller_goes_no_longer_keeps_the_provider() {
+    let opened = the_fixture_and_its_provider();
+    opened.a_call_that_waits();
     opened.shell.execute(CommandId::CloseActiveTab);
     opened.until("the provider let go of", || opened.shell.providing() == 0);
 }
@@ -1186,23 +1250,28 @@ fn an_extension_starts_the_agents_program_and_speaks_with_it() {
     });
 }
 
-/// A session an extension hosts, as the workspace keeps it
-/// (`horizon:ui/hosted-sessions`): what the session list shows of it is
-/// the extension's, and follows it; terminated, the extension hears so;
-/// what the workspace keeps keeps the extension's instance.
-#[test]
-fn the_workspace_keeps_a_session_an_extension_hosts() {
-    let opened = open_with(Opening {
-        extensions: vec![fixture(), fixture_provider()],
-        ..Opening::default()
-    });
-    let new = |view: &str| opened.new_fixture(view);
-    let summary = |session: SessionId| opened.summary(session);
+/// A session the provider hosts (`horizon:ui/hosted-sessions`), kept by
+/// the workspace, once the provider has taken it in and says what it is:
+/// the shell and the session.
+fn a_hosted_session() -> (Opened, SessionId) {
+    let opened = the_fixture_and_its_provider();
     let session = SessionId::new();
     opened.hosted("fixture-provider", session);
+    opened.until("the session's summary", || {
+        (opened.summary(session)).is_some_and(|summary| summary.activity.is_some())
+    });
+    (opened, session)
+}
+
+/// What the session list shows of a session an extension hosts is the
+/// extension's, and what the workspace keeps keeps the extension's
+/// instance.
+#[test]
+fn the_workspace_keeps_a_session_an_extension_hosts() {
+    let (opened, session) = a_hosted_session();
     let short = &session.as_uuid().to_string()[..8];
     opened.until("the session's summary", || {
-        summary(session).is_some_and(|summary| {
+        opened.summary(session).is_some_and(|summary| {
             summary.title == format!("hosted {short}")
                 && summary
                     .activity
@@ -1210,55 +1279,66 @@ fn the_workspace_keeps_a_session_an_extension_hosts() {
         })
     });
     assert_eq!(opened.shell.providing(), 1, "what the workspace keeps");
+}
 
-    // What it says changes, and the session list follows.
-    new("tally");
+/// What the extension says of the session changes, and the session list
+/// follows.
+#[test]
+fn the_session_list_follows_what_an_extension_says_of_its_session() {
+    let (opened, session) = a_hosted_session();
+    opened.new_fixture("tally");
     opened.until("the summary changed", || {
-        summary(session)
+        (opened.summary(session))
             .and_then(|summary| summary.activity)
             .is_some_and(|activity| {
                 activity.state() == "waiting-for-input"
                     && activity.detail.as_deref() == Some("added 2")
             })
     });
+}
 
-    // Terminated, the extension hears so, and the workspace lets go of it.
+/// Terminated, the extension hears so, and the workspace lets go of it.
+#[test]
+fn a_hosted_session_terminated_is_let_go_of_and_its_extension_hears() {
+    let (opened, session) = a_hosted_session();
     opened.shell.terminate_hosted(session);
     assert!(!opened.shell.keeps_hosted(session));
-    new("terminated");
+    opened.new_fixture("terminated");
     opened.until("the extension told", || {
         opened
             .text()
             .contains(&format!("terminated {}", session.as_uuid()))
     });
+}
 
-    // Another kept and let go of: nothing keeps the extension then.
-    let other = SessionId::new();
-    opened.hosted("fixture-provider", other);
-    opened.until("kept", || opened.shell.keeps_hosted(other));
-    opened.shell.let_go_of_hosted(other);
-    opened.shell.execute(CommandId::CloseActiveTab);
-    opened.shell.execute(CommandId::CloseActiveTab);
+/// Kept and let go of: nothing keeps the extension then.
+#[test]
+fn a_hosted_session_let_go_of_keeps_the_extension_no_more() {
+    let (opened, session) = a_hosted_session();
+    opened.until("kept", || opened.shell.keeps_hosted(session));
+    opened.shell.let_go_of_hosted(session);
     opened.until("the provider let go of", || opened.shell.providing() == 0);
 }
 
-/// An extension's own command that takes arguments, asked for by name
-/// with them, and answered with what it answers.
-#[test]
-fn an_extensions_command_is_given_its_arguments_and_answers() {
-    let opened = open_with(Opening {
-        extensions: vec![fixture()],
-        ..Opening::default()
-    });
-    let run = |name: &str, arguments: serde_json::Value| {
-        opened.answered(
+impl Opened {
+    /// The fixture's own command `name`, given `arguments`, from the
+    /// command line: what it answers.
+    fn run_with(&self, name: &str, arguments: serde_json::Value) -> EnvelopeBody {
+        self.answered(
             "plugin-command",
             serde_json::json!({
                 "extension": "fixture", "name": name, "arguments": arguments,
             }),
         )
-    };
-    let answer = run("show-words-over", serde_json::json!([r#""ab""#, "2"]));
+    }
+}
+
+/// An extension's own command that takes arguments, asked for by name
+/// with them, carries them out.
+#[test]
+fn an_extensions_command_is_given_its_arguments() {
+    let opened = the_fixture_with_no_pane();
+    let answer = opened.run_with("show-words-over", serde_json::json!([r#""ab""#, "2"]));
     assert_eq!(
         answer,
         EnvelopeBody::Answered {
@@ -1268,20 +1348,29 @@ fn an_extensions_command_is_given_its_arguments_and_answers() {
     opened.until("the words over the workspace", || {
         opened.text().contains("abab")
     });
+}
 
-    // Arguments that are not its parameters' are refused.
-    let answer = run("show-words-over", serde_json::json!([r#""ab""#]));
+/// Arguments that are not an extension's command's parameters are
+/// refused.
+#[test]
+fn arguments_that_are_not_an_extensions_commands_parameters_are_refused() {
+    let opened = the_fixture_with_no_pane();
+    let answer = opened.run_with("show-words-over", serde_json::json!([r#""ab""#]));
     std::assert_matches!(answer, EnvelopeBody::Error { .. }, "{answer:?}");
+}
 
-    // What it answers, or refuses, is the answer.
-    let answer = run("count-words", serde_json::json!([r#""one two three""#]));
+/// What an extension's command answers, or refuses, is the answer.
+#[test]
+fn what_an_extensions_command_answers_or_refuses_is_the_answer() {
+    let opened = the_fixture_with_no_pane();
+    let answer = opened.run_with("count-words", serde_json::json!([r#""one two three""#]));
     assert_eq!(
         answer,
         EnvelopeBody::Answered {
             text: "3".to_string()
         }
     );
-    let answer = run("count-words", serde_json::json!([r#""""#]));
+    let answer = opened.run_with("count-words", serde_json::json!([r#""""#]));
     let EnvelopeBody::Error(refused) = answer else {
         panic!("{answer:?}");
     };
