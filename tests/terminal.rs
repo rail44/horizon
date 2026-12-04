@@ -198,20 +198,24 @@ impl Opened {
     }
 }
 
+/// What is typed runs, shifted characters and all: the shell does the
+/// sum.
 #[test]
-fn what_is_typed_runs_and_a_chord_interrupts() {
+fn what_is_typed_runs() {
     let opened = open();
-    // Shifted characters and all: the shell does the sum.
     opened.run("echo Sum-$((6*7))");
     opened.wait("the sum", |text| text.contains("Sum-42"));
+}
 
-    // `cat` gives back each line; Ctrl+C ends it, and the shell is there
-    // again.
+/// `cat` gives back each line, and an arrow reaches the PTY as its escape
+/// sequence, which the PTY, reading a line for `cat`, echoes as it came;
+/// Ctrl+C ends it, and the shell is there again.
+#[test]
+fn an_arrow_reaches_the_pty_as_its_sequence_and_a_chord_interrupts() {
+    let opened = open();
     opened.run("cat");
     opened.run("again");
     opened.wait("cat's copy", |text| text.matches("again").count() == 2);
-    // An arrow reaches the PTY as its escape sequence, which the PTY,
-    // reading a line for `cat`, echoes as it came.
     opened.key_with(
         keyboard_types::Key::Named(keyboard_types::NamedKey::ArrowLeft),
         Default::default(),
@@ -225,8 +229,12 @@ fn what_is_typed_runs_and_a_chord_interrupts() {
     opened.wait("the prompt", |text| text.trim_end().ends_with('$'));
     opened.run("echo after-$((1+1))");
     opened.done("the shell again", |text| text.contains("after-2"));
+}
 
-    // Backspace takes out what is before the cursor.
+/// Backspace takes out what is before the cursor.
+#[test]
+fn backspace_takes_out_what_is_before_the_cursor() {
+    let opened = open();
     opened.type_text("echo abX");
     opened.key_with(
         keyboard_types::Key::Named(keyboard_types::NamedKey::Backspace),
@@ -898,52 +906,69 @@ fn the_colors_a_program_sets_are_the_ones_it_is_drawn_in() {
     });
 }
 
-#[test]
-fn a_drag_goes_on_outside_the_view_and_ends_where_the_button_comes_up() {
-    // The view in a part of the page, with page to its right and below.
+/// The view in a part of the page, with page to its right and below, a
+/// line on it to select: the view and the line's row.
+fn a_view_with_page_around_it() -> (Opened, usize) {
     let opened = open_at("width: 450px; height: 270px;");
     opened.run("echo select-me-please");
     opened.wait("the line", |text| {
         text.lines().any(|line| line == "select-me-please")
     });
     let row = opened.row_of("select-me-please");
+    (opened, row)
+}
+
+impl Opened {
+    /// Once the selection's ends are `wanted`.
+    fn selected_from_to(&self, wanted: Option<((usize, usize), (usize, usize))>) {
+        self.until("the selection", || self.selection() == wanted);
+    }
+
+    /// A drag along `row` begun at the cell at `from` and carried out of
+    /// the view, to the right of it and below it.
+    fn drag_out_from(&self, row: usize, from: usize) {
+        let (x, y) = self.cell(row, from);
+        pointer(&self.app, x, y, Pointer::Move);
+        pointer(&self.app, x, y, Pointer::Down);
+        pointer(&self.app, 700., 400., Pointer::Drag);
+    }
+}
+
+/// Out of the box, to the right of it and below it: the selection goes to
+/// the screen's last cell, the nearest to the pointer.
+#[test]
+fn a_drag_goes_on_outside_the_view() {
+    let (opened, row) = a_view_with_page_around_it();
     let (columns, rows) = opened.terminal.size();
-    let cell = |column: usize| opened.cell(row, column);
-    let selection = |wanted| {
-        opened.until("the selection", || opened.selection() == wanted);
-    };
+    opened.drag_out_from(row, 2);
+    opened.selected_from_to(Some(((row, 2), (rows - 1, columns - 1))));
+}
 
-    let (x, y) = cell(2);
-    pointer(&opened.app, x, y, Pointer::Move);
-    pointer(&opened.app, x, y, Pointer::Down);
-    let (x, y) = cell(5);
-    pointer(&opened.app, x, y, Pointer::Drag);
-    selection(Some(((row, 2), (row, 5))));
-
-    // Out of the box, to the right of it and below it: the selection
-    // goes to the screen's last cell, the nearest to the pointer.
-    pointer(&opened.app, 700., 400., Pointer::Drag);
+/// The button comes up out there: a move back in, with no button held,
+/// selects nothing more.
+#[test]
+fn a_drag_ends_where_the_button_comes_up_outside_the_view() {
+    let (opened, row) = a_view_with_page_around_it();
+    let (columns, rows) = opened.terminal.size();
+    opened.drag_out_from(row, 2);
     let outside = Some(((row, 2), (rows - 1, columns - 1)));
-    selection(outside);
-
-    // The button comes up out there: a move back in, with no button
-    // held, selects nothing more.
+    opened.selected_from_to(outside);
     pointer(&opened.app, 700., 400., Pointer::Up);
-    let (x, y) = cell(9);
+    let (x, y) = opened.cell(row, 9);
     pointer(&opened.app, x, y, Pointer::Move);
     for _ in 0..20 {
         opened.settle();
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(opened.selection(), outside);
+}
 
-    // A drag back from where it began takes in both its ends.
-    let (x, y) = cell(8);
-    pointer(&opened.app, x, y, Pointer::Down);
-    let (x, y) = cell(4);
-    pointer(&opened.app, x, y, Pointer::Drag);
-    pointer(&opened.app, x, y, Pointer::Up);
-    selection(Some(((row, 4), (row, 8))));
+/// A drag back from where it began takes in both its ends.
+#[test]
+fn a_drag_backwards_takes_in_both_its_ends() {
+    let (opened, row) = a_view_with_page_around_it();
+    opened.select(row, 8, 4);
+    opened.selected_from_to(Some(((row, 4), (row, 8))));
 }
 
 #[test]
