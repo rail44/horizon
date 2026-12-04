@@ -1124,19 +1124,33 @@ says:
   view over the workspace (73, 15) four over
   `with_a_view_over_the_workspace`.
 
-A test with a wasm guest in it reads its components and starts a
-runtime of its own, and those tests run four at a time (the
-`wasm-guests` group, `.config/nextest.toml`): each test split from one
-of them lengthens the run, and the 18 split so far by about 5 s on a
-machine at rest (one such test takes about 1 s alone). So a test with a
-wasm guest or the real agent in it is not split further, its facts its
-paragraphs, and the others are (owner decision 2026-12-04). What is
-left past 60 lines is of those, or holds one fact over many steps (a
-flood, a scale's pixels, a page with nothing to draw). Whether a guest
-can be made lighter to start -- only the extensions a test uses read,
-the scripted agent (`horizon-scripted-agent`) in place of the real one
-where the fact is the extension's, one engine for the components -- is
-to be measured, on a machine at rest, before anything is chosen.
+Measured on a machine at rest (2026-12-04, 24 cores, three to five
+runs each, one test at a time): a test with a wasm guest in it is no
+slower alone than one without (0.17 to 0.32 s against a terminal
+test's 0.17 to 0.22 s; the shell's eight extensions read take 0.1 to
+0.2 s more than one), and one with an agent session takes 0.34 to
+0.41 s whether the agent is the real one or the scripted one. A guest
+takes the process from 6 threads to 34, however many components. The
+whole run, 1,225 tests, took 23.6 to 24.2 s with four such tests at once
+(the `wasm-guests` group, `.config/nextest.toml`), 17 s of which the
+group's 120 took; with 8, 12 or 24 at once the group alone was faster
+(8 to 19 s) and the whole run slower and uneven (24 to 41 s). Four stays,
+and each test with a guest adds about 17 s / 120, 0.14 s, to a run. So
+those tests are split too (owner decision 2026-12-04, in place of not
+splitting them, which rested on an older 1 s a test). Of what could make
+a guest lighter to start, only reading the extensions a test uses, and
+not the shell's eight, showed a gain to try; the scripted agent in place
+of the real one showed none.
+
+Tried in `extension.rs` (2026-12-04): its tests read only the extensions
+each uses (`open` the Markdown view alone, `open_with` what its
+`Opening` names), the shell's eight left to the tests about them. The
+machine was not at rest then (other builds ran, a load average of 12
+to 50), so the time was uneven: the file's 38 tests took 8.8 to 12.7 s
+before and 4.5 to 10.0 s after, four runs each, alternated. The CPU
+time they used, which the load sways less, was 52 to 70 s before and
+20 to 45 s after, three runs each, alternated. The other files with a
+guest in them are to read only what they use too, as they are split.
 
 ## 5. Open
 

@@ -64,22 +64,20 @@ fn directory(name: &str) -> PathBuf {
     directory
 }
 
-/// A shell with the extensions it comes with.
+/// A shell with the Markdown view, the one extension of its own most of
+/// these use: a test reads only the extensions it uses, as each one read
+/// takes a while.
 fn open() -> Opened {
-    open_with(Opening::default())
+    open_with(Opening {
+        extensions: vec![component()],
+        ..Opening::default()
+    })
 }
 
-/// The same, over what else `opening` says, once the extensions are read.
+/// A shell over `opening`, with the extensions it names and no other,
+/// once they are read.
 fn open_with(opening: Opening) -> Opened {
-    let mut extensions = own();
-    assert_eq!(extensions.first(), Some(&component()));
-    assert_eq!(extensions.len(), 8, "{extensions:?}");
-    // (And those `opening` adds to them.)
-    extensions.extend(opening.extensions.iter().cloned());
-    let opened = open_alone(Opening {
-        extensions,
-        ..opening
-    });
+    let opened = open_alone(opening);
     // (They are read once the shell is drawn.)
     opened.until("the extensions", || opened.shell.extensions_read());
     opened
@@ -658,6 +656,7 @@ fn the_theme_settings_apply_a_seed_as_it_changes_and_save_it_when_asked() {
     let saved = Rc::new(RefCell::new(Vec::new()));
     let log = saved.clone();
     let opened = open_with(Opening {
+        extensions: vec![built("theme_settings")],
         save_theme: Some(Rc::new(move |seed: &horizon_theme::seed::Seed| {
             log.borrow_mut().push(seed.accent_config_value());
             Ok(PathBuf::from("/somewhere/config.toml"))
@@ -735,7 +734,7 @@ fn a_pane_of_an_extension_waits_for_the_extensions_to_be_read() {
         horizon::extension::load_all(files, own)
     });
     let opened = open_alone(Opening {
-        extensions: own(),
+        extensions: vec![component()],
         read_extensions: Some(read_extensions),
         ..Opening::default()
     });
@@ -790,7 +789,11 @@ fn with_a_markdown_of_another_build() -> (Opened, PathBuf) {
     let tried = directory("use").join("tried.wasm");
     std::fs::write(&tried, retitled(&component())).unwrap();
     let named = fixture().to_string_lossy().into_owned();
+    let extensions = own();
+    assert_eq!(extensions.first(), Some(&component()));
+    assert_eq!(extensions.len(), 8, "{extensions:?}");
     let opened = open_with(Opening {
+        extensions,
         reload: Some(Box::new(move || {
             Ok(horizon_config::RawConfig {
                 extensions: vec![named.clone()],
@@ -1314,6 +1317,7 @@ fn a_new_agent_session_is_the_agent_extensions() {
     configured.name = "offline-acp".to_string();
     program_config.agents.push(configured);
     let opened = open_with(Opening {
+        extensions: vec![built("agent"), built("sessions")],
         agent_program: Some(program),
         ..Opening::default()
     });
@@ -1396,6 +1400,7 @@ fn a_new_agent_session_is_the_agent_extensions() {
 fn an_agent_session_goes_on_when_its_extension_is_used_from_a_file() {
     let (dir, program) = offline_agent();
     let opened = open_with(Opening {
+        extensions: vec![built("agent")],
         agent_program: Some(program),
         ..Opening::default()
     });
@@ -1456,7 +1461,7 @@ fn an_agent_session_goes_on_when_its_extension_is_used_from_a_file() {
 fn the_agent_extension_starts_a_session_another_extension_prompts() {
     let (dir, program) = offline_agent();
     let opened = open_with(Opening {
-        extensions: vec![fixture()],
+        extensions: vec![fixture(), built("agent")],
         agent_program: Some(program),
         ..Opening::default()
     });
