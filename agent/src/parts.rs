@@ -4,8 +4,10 @@
 //! the session's title, a notice, the background list), and the ACP side
 //! sends each as ACP has it without knowing which part it came from.
 
+use std::any::{Any, TypeId};
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// What a part shows its session's client.
 #[derive(Clone, Debug, PartialEq)]
@@ -103,4 +105,69 @@ pub(crate) trait Part: Send + Sync {
 
     /// The agent ends: what runs of the part ends now.
     fn ended(&self) {}
+}
+
+/// What a session's parts keep while it is held, one value of each type:
+/// what a part keeps for the tools and the other parts to read (the jobs
+/// the session runs, what a person let it do, its mode, the task it runs
+/// as). It outlives where the session works: a session that enters a
+/// worktree keeps it.
+#[derive(Default)]
+pub(crate) struct Data(Mutex<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>);
+
+impl Data {
+    /// The value of type `T`, when one is kept.
+    pub(crate) fn get<T: Any + Send + Sync>(&self) -> Option<Arc<T>> {
+        let held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        (held.get(&TypeId::of::<T>()).cloned()).and_then(|value| value.downcast().ok())
+    }
+
+    /// The value of type `T`, kept as its default when none was.
+    pub(crate) fn get_or_default<T: Any + Send + Sync + Default>(&self) -> Arc<T> {
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let value = held
+            .entry(TypeId::of::<T>())
+            .or_insert_with(|| Arc::new(T::default()))
+            .clone();
+        value.downcast().unwrap_or_else(|_| Arc::new(T::default()))
+    }
+
+    /// Keeps `value`, in place of the one of its type kept before; it, kept.
+    pub(crate) fn insert<T: Any + Send + Sync>(&self, value: T) -> Arc<T> {
+        let value = Arc::new(value);
+        let kept: Arc<dyn Any + Send + Sync> = value.clone();
+        (self.0.lock().unwrap_or_else(PoisonError::into_inner)).insert(TypeId::of::<T>(), kept);
+        value
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::Data;
+
+    #[derive(Default)]
+    struct Count(AtomicUsize);
+
+    #[test]
+    fn a_value_is_kept_once_for_its_type_and_replaced_by_the_next() {
+        let data = Data::default();
+        assert!(data.get::<Count>().is_none());
+        data.get_or_default::<Count>()
+            .0
+            .fetch_add(1, Ordering::SeqCst);
+        data.get_or_default::<Count>()
+            .0
+            .fetch_add(1, Ordering::SeqCst);
+        assert_eq!(data.get::<Count>().unwrap().0.load(Ordering::SeqCst), 2);
+        data.insert(Count::default());
+        assert_eq!(data.get::<Count>().unwrap().0.load(Ordering::SeqCst), 0);
+        // A value of another type is kept beside it.
+        data.insert(String::from("kept"));
+        assert_eq!(
+            data.get::<String>().as_deref().map(String::as_str),
+            Some("kept")
+        );
+    }
 }

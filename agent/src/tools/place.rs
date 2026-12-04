@@ -2,16 +2,12 @@
 //! its project is granted, the sandbox runtime and the session's own
 //! temporary directory, and the version of each file the session has read.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use horizon_sandbox::runtime::SandboxRuntime;
-
-use super::web::Search;
-use crate::prompting::Prompting;
 
 /// What the configuration grants a project's sessions
 /// (`[[grants.project]]`).
@@ -30,9 +26,6 @@ pub struct Places {
     grants: Vec<horizon_config::ProjectGrant>,
     sandbox: Arc<dyn SandboxRuntime>,
     temp_root: PathBuf,
-    /// The search service `web_search` asks, when there is one.
-    search: Option<Arc<dyn Search>>,
-    prompting: Arc<Prompting>,
 }
 
 impl Places {
@@ -45,21 +38,7 @@ impl Places {
             grants,
             sandbox,
             temp_root,
-            search: None,
-            prompting: Arc::default(),
         }
-    }
-
-    /// The places, with where their sessions' prompts read files from.
-    pub fn with_prompting(mut self, prompting: Prompting) -> Self {
-        self.prompting = Arc::new(prompting);
-        self
-    }
-
-    /// The places, with `search` for `web_search`.
-    pub(crate) fn searching(mut self, search: Option<Arc<dyn Search>>) -> Self {
-        self.search = search;
-        self
     }
 
     /// Session `id`'s place, working in `root`; its grants are those of
@@ -70,10 +49,7 @@ impl Places {
             trees: horizon_config::grants::trees_for_project(&self.grants, &project),
             domains: horizon_config::grants::domains_for_project(&self.grants, &project),
         };
-        let mut place = Place::new(root, grants, self.sandbox.clone(), self.temp_root.join(id));
-        place.search = self.search.clone();
-        place.prompting = self.prompting.clone();
-        place
+        Place::new(root, grants, self.sandbox.clone(), self.temp_root.join(id))
     }
 }
 
@@ -85,23 +61,8 @@ pub(crate) struct Place {
     /// The modification time of each file as the session last read or wrote
     /// it.
     read: Mutex<HashMap<PathBuf, SystemTime>>,
-    /// The files a tool read, wrote or edited since they were last taken.
-    reached: Mutex<Vec<PathBuf>>,
     /// Whether `root` is in a repository's primary checkout.
     primary: bool,
-    /// Whether the session writes nowhere (an `explore` task).
-    writes_nowhere: bool,
-    /// Whether the session is in the read-only mode, as its turn started.
-    read_only: AtomicBool,
-    /// The hosts a person let the session reach, beyond its grants: shared
-    /// by every place of one session.
-    hosts: Arc<Mutex<BTreeSet<String>>>,
-    /// The session's background jobs: shared by every place of one session.
-    jobs: Arc<super::jobs::Jobs>,
-    search: Option<Arc<dyn Search>>,
-    prompting: Arc<Prompting>,
-    /// Whether a person let the session write its primary checkout.
-    primary_allowed: AtomicBool,
 }
 
 impl Place {
@@ -115,13 +76,6 @@ impl Place {
         let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
         Self {
             primary: super::worktree::checkout(&root) == super::worktree::Checkout::Primary,
-            primary_allowed: AtomicBool::new(false),
-            writes_nowhere: false,
-            read_only: AtomicBool::new(false),
-            hosts: Arc::default(),
-            jobs: Arc::default(),
-            search: None,
-            prompting: Arc::default(),
             root,
             grants: Grants {
                 trees: (grants.trees.into_iter())
@@ -132,7 +86,6 @@ impl Place {
             sandbox,
             temp_dir,
             read: Mutex::default(),
-            reached: Mutex::default(),
         }
     }
 
@@ -144,100 +97,22 @@ impl Place {
         &self.grants
     }
 
-    /// Whether the session works in a repository's primary checkout that
-    /// no person has let it write yet: its sandbox does not write the
-    /// checkout, and its file tools ask before they do.
-    /// The place, writing nowhere: its file-writing tools are not offered
-    /// and its sandbox writes only its temporary directory.
-    pub(crate) fn writing_nowhere(mut self) -> Self {
-        self.writes_nowhere = true;
-        self
-    }
-
-    pub(crate) fn writes_nowhere(&self) -> bool {
-        self.writes_nowhere
-    }
-
-    /// Puts the session in the read-only mode, or takes it out.
-    pub(crate) fn set_read_only(&self, read_only: bool) {
-        self.read_only.store(read_only, Ordering::SeqCst);
-    }
-
-    /// Whether the session is in the read-only mode: its calls that change
-    /// files or run outside the sandbox are refused.
-    pub(crate) fn read_only(&self) -> bool {
-        self.read_only.load(Ordering::SeqCst)
-    }
-
-    /// Whether its sandbox writes only its temporary directory: it writes
-    /// nowhere, or is in the read-only mode.
-    pub(crate) fn writes_only_temp(&self) -> bool {
-        self.writes_nowhere || self.read_only()
-    }
-
-    /// The place, sharing `hosts` with the session's other places.
-    pub(crate) fn sharing_hosts(mut self, hosts: Arc<Mutex<BTreeSet<String>>>) -> Self {
-        self.hosts = hosts;
-        self
-    }
-
-    /// The place, sharing `jobs` with the session's other places.
-    pub(crate) fn sharing_jobs(mut self, jobs: Arc<super::jobs::Jobs>) -> Self {
-        self.jobs = jobs;
-        self
-    }
-
-    /// The session's background jobs.
-    pub(crate) fn jobs(&self) -> &Arc<super::jobs::Jobs> {
-        &self.jobs
-    }
-
-    /// Whether the session may reach `host`: its project grants it (by
-    /// name, or `*.` and a domain above it), or a person let it.
-    pub(crate) fn reaches(&self, host: &str) -> bool {
+    /// Whether its project grants the session `host`: by name, or `*.` and
+    /// a domain above it.
+    pub(crate) fn grants_host(&self, host: &str) -> bool {
         let host = host.to_ascii_lowercase();
-        let granted = (self.grants.domains.iter()).any(|domain| {
+        (self.grants.domains.iter()).any(|domain| {
             let domain = domain.to_ascii_lowercase();
             match domain.strip_prefix("*.") {
                 Some(above) => host.ends_with(&format!(".{above}")),
                 None => domain == host,
             }
-        });
-        granted || (self.hosts.lock().unwrap_or_else(PoisonError::into_inner)).contains(&host)
+        })
     }
 
-    /// A person let the session reach `host` from now on.
-    pub(crate) fn allow_host(&self, host: &str) {
-        (self.hosts.lock().unwrap_or_else(PoisonError::into_inner))
-            .insert(host.to_ascii_lowercase());
-    }
-
-    /// The hosts a person let the session reach.
-    pub(crate) fn allowed_hosts(&self) -> Vec<String> {
-        (self.hosts.lock().unwrap_or_else(PoisonError::into_inner))
-            .iter()
-            .cloned()
-            .collect()
-    }
-
-    /// The search service `web_search` asks, when there is one.
-    pub(crate) fn search(&self) -> Option<&Arc<dyn Search>> {
-        self.search.as_ref()
-    }
-
-    /// Where the session's prompt reads files from.
-    pub(crate) fn prompting(&self) -> &Prompting {
-        &self.prompting
-    }
-
-    pub(crate) fn primary_read_only(&self) -> bool {
-        self.primary && !self.primary_allowed.load(Ordering::SeqCst)
-    }
-
-    /// A person let the session write its primary checkout, for as long as
-    /// the session is held here.
-    pub(crate) fn allow_primary(&self) {
-        self.primary_allowed.store(true, Ordering::SeqCst);
+    /// Whether the session works in a repository's primary checkout.
+    pub(crate) fn primary(&self) -> bool {
+        self.primary
     }
 
     pub(crate) fn sandbox(&self) -> &Arc<dyn SandboxRuntime> {
@@ -258,16 +133,6 @@ impl Place {
 
     pub(crate) fn record_mtime(&self, path: PathBuf, mtime: SystemTime) {
         (self.read.lock().unwrap_or_else(PoisonError::into_inner)).insert(path, mtime);
-    }
-
-    /// Notes that a tool read, wrote or edited `path`.
-    pub(crate) fn reached(&self, path: &Path) {
-        (self.reached.lock().unwrap_or_else(PoisonError::into_inner)).push(path.to_path_buf());
-    }
-
-    /// The files a tool reached since this was last asked.
-    pub(crate) fn take_reached(&self) -> Vec<PathBuf> {
-        std::mem::take(&mut *self.reached.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     pub(crate) fn recorded_mtime(&self, path: &Path) -> Option<SystemTime> {

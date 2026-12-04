@@ -6,24 +6,24 @@ use tokio_util::sync::CancellationToken;
 
 use super::super::input::Input;
 use super::super::place::Place;
-use super::super::run;
+use super::super::{Working, run};
 use super::{Ending, Jobs, Listing, MAX_RUNNING, TaskEnding};
 
-fn place() -> (tempfile::TempDir, Arc<Place>) {
+fn place() -> (tempfile::TempDir, Working) {
     let dir = tempfile::tempdir().unwrap();
-    let place = Arc::new(Place::for_test(dir.path()));
+    let place = Working::of(Place::for_test(dir.path()));
     (dir, place)
 }
 
-async fn call(place: &Arc<Place>, name: &str, arguments: Value) -> Value {
+async fn call(place: &Working, name: &str, arguments: Value) -> Value {
     let input = Input::parse(name, arguments).unwrap();
-    run(place, &input, &CancellationToken::new())
+    run(place, None, &input, &CancellationToken::new())
         .await
         .to_json()
 }
 
 /// Waits until `place`'s jobs have a report, at most `limit`.
-async fn reported(place: &Place, limit: Duration) -> Vec<super::Report> {
+async fn reported(place: &Working, limit: Duration) -> Vec<super::Report> {
     let deadline = tokio::time::Instant::now() + limit;
     loop {
         if place.jobs().wakes() {
@@ -171,10 +171,10 @@ async fn no_more_than_the_most_jobs_run_at_once() {
 async fn a_session_that_runs_no_jobs_does_not_run_the_command() {
     let dir = tempfile::tempdir().unwrap();
     let marker = dir.path().join("ran");
-    let place = Arc::new(Place::for_test(dir.path()).sharing_jobs(Arc::new(Jobs::new(
-        None,
-        Some("a task's session runs none"),
-    ))));
+    let place = Working::of(Place::for_test(dir.path()));
+    place
+        .data
+        .insert(Jobs::new(None, Some("a task's session runs none")));
     let refused = call(
         &place,
         "bash",
@@ -210,10 +210,10 @@ fn a_job_lost_with_an_earlier_process_is_reported_without_starting_a_turn() {
 #[tokio::test]
 async fn a_command_that_cannot_go_on_in_the_background_is_ended_at_its_timeout() {
     let dir = tempfile::tempdir().unwrap();
-    let place = Arc::new(Place::for_test(dir.path()).sharing_jobs(Arc::new(Jobs::new(
-        None,
-        Some("a task's session runs none"),
-    ))));
+    let place = Working::of(Place::for_test(dir.path()));
+    place
+        .data
+        .insert(Jobs::new(None, Some("a task's session runs none")));
     let ended = call(
         &place,
         "bash",
@@ -240,10 +240,10 @@ fn host_runs(marker: &str) -> bool {
 }
 
 /// A place whose `bash` runs inside Fence.
-fn fenced() -> (tempfile::TempDir, Arc<Place>) {
+fn fenced() -> (tempfile::TempDir, Working) {
     let dir = tempfile::tempdir().unwrap();
     let fence = horizon_sandbox::runtime::FenceRuntime::new("fence");
-    let place = Arc::new(Place::new(
+    let place = Working::of(Place::new(
         dir.path(),
         crate::tools::place::Grants::default(),
         Arc::new(fence),

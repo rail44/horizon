@@ -34,7 +34,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::super::input::{Edit, EditFiles};
 use super::super::output::{EditOutcome, EditReceipt, FileEdits, Response};
-use super::super::place::Place;
+use super::super::{Working, place::Place};
 use super::check_staleness;
 use super::locks::FileLocks;
 use super::safety::resolve_path;
@@ -63,7 +63,7 @@ struct Placement {
     normalized: bool,
 }
 
-pub(in crate::tools) fn execute(place: &Place, input: &EditFiles) -> Response {
+pub(in crate::tools) fn execute(place: &Working, input: &EditFiles) -> Response {
     let edits = &input.edits;
 
     // Every resolvable target is locked for the whole call, in the lexical
@@ -356,7 +356,7 @@ fn overlapping(placed: &[(usize, Vec<Replacement>)]) -> Option<(usize, usize)> {
 
 /// Writes `target` with its edits, from the last span back so earlier
 /// offsets stay valid, in its own line endings and byte-order mark.
-fn write(place: &Place, target: &Target) -> Result<Option<String>, String> {
+fn write(place: &Working, target: &Target) -> Result<Option<String>, String> {
     let mut replacements: Vec<&Replacement> = target
         .placed
         .iter()

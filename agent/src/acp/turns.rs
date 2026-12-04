@@ -145,6 +145,7 @@ impl Agent {
                 continuation: selection.continuation,
                 tasks: Some(Arc::new(Tasks::new(self.clone()))),
                 context: self.context,
+                services: self.services.clone(),
                 show: {
                     let (agent, id) = (self.clone(), id.to_string());
                     Arc::new(move |shown| agent.show(&id, shown))

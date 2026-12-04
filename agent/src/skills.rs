@@ -327,13 +327,14 @@ pub(crate) fn section(skills: &[SourceEntry], window: Option<usize>) -> Option<S
 /// The skills of the place a session works in, for `load_skill`: found
 /// again at each call, so a skill edited during the session is loaded as
 /// it is now.
-pub(crate) struct Found;
+pub(crate) struct Found {
+    prompting: Arc<Prompting>,
+}
 
 #[async_trait]
 impl<S: HasPlace + Send + Sync> SkillSource<S> for Found {
     async fn skills(&self, session: &S) -> Result<Vec<SourceEntry>> {
-        let place = session.place();
-        Ok(find(place.prompting(), place.root()))
+        Ok(find(&self.prompting, session.place().root()))
     }
 
     async fn read_supporting_file(&self, skill: &SourceEntry, relative: &Path) -> Result<String> {
@@ -360,11 +361,15 @@ pub(crate) struct Skills<S: 'static> {
 }
 
 impl<S: HasPlace + Send + Sync + 'static> Skills<S> {
-    /// The step for `skills`, listed within a window of `window` tokens;
-    /// `None` when there are none.
-    pub(crate) fn new(skills: &[SourceEntry], window: Option<usize>) -> Option<Self> {
+    /// The step for `skills`, listed within a window of `window` tokens,
+    /// loaded again as `prompting` finds them; `None` when there are none.
+    pub(crate) fn new(
+        skills: &[SourceEntry],
+        prompting: Arc<Prompting>,
+        window: Option<usize>,
+    ) -> Option<Self> {
         Some(Self {
-            loading: SkillOperation::new(Arc::new(Found)),
+            loading: SkillOperation::new(Arc::new(Found { prompting })),
             section: section(skills, window)?,
         })
     }
@@ -412,5 +417,19 @@ where
         emit: &Emitter,
     ) -> Result<OperationResult<E>> {
         Operation::<S, E>::run(&self.loading, session, conversation, emit).await
+    }
+}
+
+/// The skill files that did not read the session's client was told of.
+#[derive(Default)]
+pub(crate) struct Told(std::sync::Mutex<std::collections::BTreeSet<PathBuf>>);
+
+impl Told {
+    /// Of `unread`, those the client was not told of yet, now told.
+    pub(crate) fn first(&self, unread: Vec<Unread>) -> Vec<Unread> {
+        let mut told = (self.0.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+        (unread.into_iter())
+            .filter(|unread| told.insert(unread.path.clone()))
+            .collect()
     }
 }

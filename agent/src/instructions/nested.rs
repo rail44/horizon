@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -20,7 +21,7 @@ use serde_json::{Map, Value};
 use super::{File, budget, project_file, put_together};
 use crate::prompting::Prompting;
 use crate::reports::calls_unanswered;
-use crate::tools::HasPlace;
+use crate::tools::{HasPlace, Reached};
 
 /// The operation's name, under which each message is noted.
 const NAME: &str = "nested_instructions";
@@ -30,14 +31,16 @@ const NOTE: &str = "files";
 /// The tag the message is wrapped in.
 pub(crate) const TAG: &str = "instructions";
 
-/// The operation, for a window of `window` tokens.
+/// The operation, reading files as `prompting` says, for a window of
+/// `window` tokens.
 pub(crate) struct Nested {
+    prompting: Arc<Prompting>,
     window: Option<usize>,
 }
 
 impl Nested {
-    pub(crate) fn new(window: Option<usize>) -> Self {
-        Self { window }
+    pub(crate) fn new(prompting: Arc<Prompting>, window: Option<usize>) -> Self {
+        Self { prompting, window }
     }
 }
 
@@ -60,14 +63,13 @@ where
         if calls_unanswered(conversation) {
             return not_applicable();
         }
-        let place = session.place();
-        let reached = place.take_reached();
+        let reached = session.data().get_or_default::<Reached>().take();
         if reached.is_empty() {
             return not_applicable();
         }
         let files = unseen(
             conversation,
-            files(place.prompting(), place.root(), &reached),
+            files(&self.prompting, session.place().root(), &reached),
         );
         if files.is_empty() {
             return not_applicable();

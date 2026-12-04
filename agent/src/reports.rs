@@ -50,7 +50,7 @@ where
         if calls_unanswered(conversation) {
             return not_applicable();
         }
-        let reports = session.place().jobs().take_reports();
+        let reports = session.working().jobs().take_reports();
         if reports.is_empty() {
             return not_applicable();
         }

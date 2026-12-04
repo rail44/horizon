@@ -5,15 +5,15 @@ use tokio_util::sync::CancellationToken;
 
 use super::*;
 
-fn place() -> (tempfile::TempDir, Arc<Place>) {
+fn place() -> (tempfile::TempDir, Working) {
     let dir = tempfile::tempdir().unwrap();
-    let place = Arc::new(Place::for_test(dir.path()));
+    let place = Working::of(Place::for_test(dir.path()));
     (dir, place)
 }
 
-async fn call(place: &Arc<Place>, name: &str, arguments: Value) -> output::Response {
+async fn call(place: &Working, name: &str, arguments: Value) -> output::Response {
     let input = Input::parse(name, arguments).unwrap();
-    run(place, &input, &CancellationToken::new()).await
+    run(place, None, &input, &CancellationToken::new()).await
 }
 
 #[tokio::test]
@@ -175,21 +175,22 @@ async fn files_are_found_by_glob_and_lines_by_pattern() {
 fn what_a_call_reaches_is_told_from_its_arguments() {
     let (dir, place) = place();
     std::fs::create_dir_all(dir.path().join(".git")).unwrap();
-    let outside = reach(&place, "fs_read", json!({"path": "/etc/hostname"})).unwrap();
+    let outside = reach(&place, None, "fs_read", json!({"path": "/etc/hostname"})).unwrap();
     assert_eq!(outside.reads_outside.as_deref(), Some("/etc/hostname"));
-    let inside = reach(&place, "fs_read", json!({"path": "a.txt"})).unwrap();
+    let inside = reach(&place, None, "fs_read", json!({"path": "a.txt"})).unwrap();
     assert_eq!(inside, Reach::default());
     let git = reach(
         &place,
+        None,
         "fs_write",
         json!({"path": ".git/config", "content": ""}),
     )
     .unwrap();
     assert_eq!(git.writes_git_metadata.as_deref(), Some(".git/config"));
     // No sandbox here: a `bash` call runs on the host.
-    let bash = reach(&place, "bash", json!({"command": "true"})).unwrap();
+    let bash = reach(&place, None, "bash", json!({"command": "true"})).unwrap();
     assert!(bash.runs_on_host);
-    assert_eq!(reach(&place, "fs_read", json!({"no": "path"})), None);
+    assert_eq!(reach(&place, None, "fs_read", json!({"no": "path"})), None);
 }
 
 #[tokio::test]
@@ -237,7 +238,7 @@ async fn a_cancelled_bash_call_ends_its_process_group() {
         tokio::time::sleep(Duration::from_millis(200)).await;
         stop.cancel();
     });
-    let ended = run(&place, &input, &cancel).await.to_json();
+    let ended = run(&place, None, &input, &cancel).await.to_json();
     assert_eq!(ended["termination"], json!("terminated"), "{ended}");
     tokio::time::sleep(Duration::from_millis(2500)).await;
     assert!(!marker.exists(), "a child of the cancelled command went on");
@@ -250,7 +251,7 @@ async fn versions_restored_from_what_calls_answered_let_an_edit_go_without_a_rea
     let read = call(&place, "fs_read", json!({"path": "a.txt"}))
         .await
         .to_json();
-    let fresh = Arc::new(Place::for_test(dir.path()));
+    let fresh = Working::of(Place::for_test(dir.path()));
     fs::restore_versions(&fresh, [("fs_read", &read)]);
     let edited = call(
         &fresh,
@@ -269,30 +270,50 @@ fn a_session_reaches_its_granted_hosts_and_those_a_person_let_it() {
         trees: Vec::new(),
         domains: vec!["crates.io".into(), "*.github.com".into()],
     };
-    let place = Place::new(
+    let place = Working::of(Place::new(
         dir.path(),
         grants,
         Arc::new(place::NoSandbox),
         dir.path().join(".tmp"),
-    );
+    ));
     assert!(place.reaches("crates.io"));
     assert!(place.reaches("api.github.com"));
     assert!(!place.reaches("github.com"));
     assert!(!place.reaches("docs.rs"));
     // A fetch of a host not reached yet says so; a search reaches nowhere.
-    let fetch = reach(&place, "web_fetch", json!({ "url": "https://docs.rs/x" })).unwrap();
+    let fetch = reach(
+        &place,
+        None,
+        "web_fetch",
+        json!({ "url": "https://docs.rs/x" }),
+    )
+    .unwrap();
     assert_eq!(fetch.hosts, ["docs.rs"]);
     assert!(
-        reach(&place, "web_search", json!({ "query": "x" }))
+        reach(&place, None, "web_search", json!({ "query": "x" }))
             .unwrap()
             .hosts
             .is_empty()
     );
     // A private address is not a URL web_fetch takes.
-    assert!(reach(&place, "web_fetch", json!({ "url": "http://127.0.0.1/" })).is_none());
-    place.allow_host("Docs.rs");
+    assert!(
+        reach(
+            &place,
+            None,
+            "web_fetch",
+            json!({ "url": "http://127.0.0.1/" })
+        )
+        .is_none()
+    );
+    place.allowed().allow_host("Docs.rs");
     assert!(place.reaches("docs.rs"));
-    let fetch = reach(&place, "web_fetch", json!({ "url": "https://docs.rs/x" })).unwrap();
+    let fetch = reach(
+        &place,
+        None,
+        "web_fetch",
+        json!({ "url": "https://docs.rs/x" }),
+    )
+    .unwrap();
     assert!(fetch.hosts.is_empty());
     // bash's sandbox reaches it too.
     assert!(
@@ -350,7 +371,7 @@ fn repository(dir: &std::path::Path) -> std::path::PathBuf {
 fn a_primary_checkout_is_written_only_once_a_person_allowed_it() {
     let dir = tempfile::tempdir().unwrap();
     let repo = repository(dir.path());
-    let place = Place::for_test(&repo);
+    let place = Working::of(Place::for_test(&repo));
     assert!(place.primary_read_only());
 
     // The sandbox does not write the checkout, its metadata included.
@@ -362,19 +383,20 @@ fn a_primary_checkout_is_written_only_once_a_person_allowed_it() {
     // The file tools say they write it.
     let write = reach(
         &place,
+        None,
         "fs_write",
         json!({ "path": "b.txt", "content": "b" }),
     )
     .unwrap();
     assert_eq!(write.writes_primary_checkout.as_deref(), Some("b.txt"));
     assert!(
-        reach(&place, "fs_read", json!({ "path": "a.txt" }))
+        reach(&place, None, "fs_read", json!({ "path": "a.txt" }))
             .unwrap()
             .writes_primary_checkout
             .is_none()
     );
 
-    place.allow_primary();
+    place.allowed().allow_primary();
     assert!(!place.primary_read_only());
     let contained = bash::containment(&place, &bash_input("touch b.txt"));
     assert!(contained.writable.contains(&repo), "{contained:?}");
@@ -384,6 +406,7 @@ fn a_primary_checkout_is_written_only_once_a_person_allowed_it() {
     );
     let write = reach(
         &place,
+        None,
         "fs_write",
         json!({ "path": "b.txt", "content": "b" }),
     )
@@ -396,7 +419,7 @@ fn a_worktrees_sandbox_writes_the_repositorys_common_git_directory_but_not_its_h
     let dir = tempfile::tempdir().unwrap();
     let repo = repository(dir.path());
     let entered = worktree::enter(&repo).unwrap();
-    let place = Place::for_test(&entered.root);
+    let place = Working::of(Place::for_test(&entered.root));
     assert!(!place.primary_read_only());
     let contained = bash::containment(&place, &bash_input("git commit"));
     assert!(contained.writable.contains(&entered.root), "{contained:?}");
@@ -419,7 +442,7 @@ fn in_the_read_only_mode_the_sandbox_writes_only_the_temporary_directory() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let tree = tempfile::tempdir().unwrap();
-    let place = Place::new(
+    let place = Working::of(Place::new(
         &root,
         place::Grants {
             trees: vec![tree.path().to_path_buf()],
@@ -427,16 +450,16 @@ fn in_the_read_only_mode_the_sandbox_writes_only_the_temporary_directory() {
         },
         Arc::new(place::NoSandbox),
         root.join(".tmp"),
-    );
+    ));
     let contained = bash::containment(&place, &bash_input("true"));
     assert!(contained.writable.contains(&root), "{contained:?}");
     assert_eq!(contained.writable.len(), 2, "{contained:?}");
 
-    place.set_read_only(true);
+    place.data.insert(crate::approval::Mode::ReadOnly);
     let contained = bash::containment(&place, &bash_input("true"));
     assert!(contained.writable.is_empty(), "{contained:?}");
     assert_eq!(contained.temp_dir, Some(root.join(".tmp")));
-    place.set_read_only(false);
+    place.data.insert(crate::approval::Mode::Ask);
     assert!(
         !bash::containment(&place, &bash_input("true"))
             .writable
@@ -473,25 +496,22 @@ async fn a_foreground_call_returns_when_its_shell_exits_and_ends_what_it_left_ru
 fn a_search_without_a_key_reaches_exas_public_server_once_a_person_lets_it() {
     use web::search::{Exa, ExaPublic};
     let dir = tempfile::tempdir().unwrap();
-    let searching = |search: Arc<dyn web::Search>| {
-        place::Places::for_test(dir.path())
-            .searching(Some(search))
-            .place("s", dir.path(), dir.path())
-    };
+    let place = Working::of(Place::for_test(dir.path()));
     let search = json!({ "query": "x" });
-    let keyless = searching(Arc::new(ExaPublic::new().unwrap()));
-    let asked = reach(&keyless, "web_search", search.clone()).unwrap();
+    let keyless: Arc<dyn web::Search> = Arc::new(ExaPublic::new().unwrap());
+    let asked = reach(&place, Some(&keyless), "web_search", search.clone()).unwrap();
     assert_eq!(asked.hosts, ["mcp.exa.ai"]);
-    keyless.allow_host("mcp.exa.ai");
+    place.allowed().allow_host("mcp.exa.ai");
     assert!(
-        (reach(&keyless, "web_search", search.clone()).unwrap())
+        (reach(&place, Some(&keyless), "web_search", search.clone()).unwrap())
             .hosts
             .is_empty()
     );
     // A key of the person's names the service: it is not asked about.
-    let keyed = searching(Arc::new(Exa::with_key(Some("key".into())).unwrap()));
+    let place = Working::of(Place::for_test(dir.path()));
+    let keyed: Arc<dyn web::Search> = Arc::new(Exa::with_key(Some("key".into())).unwrap());
     assert!(
-        (reach(&keyed, "web_search", search).unwrap())
+        (reach(&place, Some(&keyed), "web_search", search).unwrap())
             .hosts
             .is_empty()
     );
