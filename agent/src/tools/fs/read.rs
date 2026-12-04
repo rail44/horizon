@@ -2,9 +2,9 @@
 
 use std::fs;
 
+use super::super::Working;
 use super::super::input::{READ_LINE_CAP, READ_LINE_MAX, ReadFile, bounded};
 use super::super::output::{FileRead, Response, error};
-use super::super::place::Place;
 use super::safety::resolve_read_path;
 
 /// The longest line shown whole.
@@ -13,7 +13,7 @@ pub(crate) const MAX_LINE_LEN: usize = 2000;
 pub(crate) const MAX_CONTENT_CHARS: usize = 50_000;
 
 pub(in crate::tools) fn execute(
-    place: &Place,
+    place: &Working,
     input: &ReadFile,
     allow_out_of_root: bool,
 ) -> Response {

@@ -12,9 +12,9 @@ use reqwest::{Client, StatusCode, Url, redirect};
 
 use super::ssrf::{SafeResolver, remote_addr_is_safe, validate_url};
 use super::{cut, read_capped};
+use crate::tools::Working;
 use crate::tools::input::WebFetch as Input;
 use crate::tools::output::{Response, WebFetch, error};
-use crate::tools::place::Place;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -32,7 +32,7 @@ fn framing(url: &str) -> String {
 }
 
 /// Fetches `input`'s page for a session in `place`.
-pub(crate) async fn fetch(place: &Place, input: &Input) -> Response {
+pub(crate) async fn fetch(place: &Working, input: &Input) -> Response {
     let url = match Url::parse(&input.url) {
         Ok(url) => url,
         Err(why) => return error(format!("invalid web_fetch URL: {why}")),
@@ -47,7 +47,7 @@ pub(crate) async fn fetch(place: &Place, input: &Input) -> Response {
     }
 }
 
-async fn get(place: &Place, first: Url, max_characters: usize) -> Result<Response, String> {
+async fn get(place: &Working, first: Url, max_characters: usize) -> Result<Response, String> {
     // GitHub's API refuses a request without a User-Agent.
     let client = Client::builder()
         .dns_resolver(SafeResolver)

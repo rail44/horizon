@@ -23,11 +23,13 @@ use serde_json::Value;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
+use crate::Services;
 use crate::client_tools::Servers;
 use crate::decision::Decisions;
 use crate::parts::{Item, Part, Show, Shown};
 use crate::provider::Models;
 use crate::record::{self, Entry, Record, Section};
+use crate::task;
 use crate::titles::{self, Titling};
 use crate::tools::jobs::JobsPart;
 use crate::tools::place::Places;
@@ -45,6 +47,7 @@ pub async fn serve(
     models: Result<Models, String>,
     decisions: Option<Decisions>,
     places: Places,
+    services: Services,
     context: horizon_config::RawContextConfig,
 ) -> anyhow::Result<()> {
     let (out, mut outgoing) = Out::new();
@@ -62,6 +65,7 @@ pub async fn serve(
         models: models.map(Arc::new),
         decisions: decisions.map(Arc::new),
         places,
+        services,
         context,
         servers: Arc::default(),
         out,
@@ -92,6 +96,8 @@ struct Agent {
     /// The decision model the judge and the continuation check ask.
     decisions: Option<Arc<Decisions>>,
     places: Places,
+    /// What every session's turns are given beyond where they work.
+    services: Services,
     /// Whether clearing and compaction run.
     context: horizon_config::RawContextConfig,
     /// The MCP servers the client hands its sessions.
@@ -230,12 +236,13 @@ impl Agent {
     fn list(&self) -> v2::ListSessionsResponse {
         // A task's session is shown through the session that started it.
         let sessions = (record::sessions(&self.dir).into_iter())
-            .filter(|header| header.task.is_none())
-            .map(|header| {
+            .map(|header| (Record::at(&self.dir, &header.id), header))
+            .filter(|(record, _)| task::of(record).is_none())
+            .map(|(record, header)| {
                 let cwd = (self.held(&header.id)).map_or(header.cwd, |session| {
                     session.store.place().root().to_path_buf()
                 });
-                let title = titles::listed(&Record::at(&self.dir, &header.id));
+                let title = titles::listed(&record);
                 v2::SessionInfo::new(v2::SessionId::new(header.id), cwd).title(title)
             })
             .collect();

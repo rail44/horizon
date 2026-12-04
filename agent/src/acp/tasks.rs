@@ -31,11 +31,12 @@ use super::updates::{self, Stop};
 use super::{Agent, Session};
 use crate::parts::Shown;
 use crate::provider::effort_word;
-use crate::record::{Entry, Record, Section, Task};
+use crate::record::{Entry, Record, Section};
+use crate::task::{self, EXPLORE, GENERAL, Task};
 use crate::titles;
 use crate::tools::jobs::{TASK_TAG, TaskEnding};
 use crate::tools::{HasPlace, output};
-use crate::turn::{EXPLORE, GENERAL, Loaded};
+use crate::turn::Loaded;
 
 /// The name of the tool.
 pub(crate) const TOOL: &str = "task";
@@ -136,7 +137,7 @@ impl ToolProvider<Loaded> for Tasks {
                 }
             };
             let id = input.task_id;
-            let stopped = session.place().jobs().stop_task(&id).await;
+            let stopped = session.working().jobs().stop_task(&id).await;
             let answer = match stopped {
                 true => output::Response::succeeded(json!({
                     "stopped": id,
@@ -160,7 +161,7 @@ impl ToolProvider<Loaded> for Tasks {
             let message = format!("no role `{role}`: `explore` or `general`");
             return Ok(output::error(message).into_result());
         }
-        let jobs = session.place().jobs().clone();
+        let jobs = session.working().jobs().clone();
         let id = uuid::Uuid::new_v4().to_string();
         if let Err(why) = self.agent.start_task(session, &id, &input, &role) {
             return Ok(output::error(why).into_result());
@@ -214,14 +215,14 @@ impl Agent {
             parent: parent.id().to_string(),
             role: role.to_string(),
         };
-        let record = Record::create_with(&self.dir, id, &cwd, Some(task))
-            .map_err(|error| error.to_string())?;
+        let record = Record::create(&self.dir, id, &cwd).map_err(|error| error.to_string())?;
         let mut sections = crate::turn::first_sections(&cwd);
         sections.push(Section {
             name: "role".to_string(),
             text: Some(role_text(role)),
         });
         let mut entries = vec![
+            Entry::from(task.state()),
             Entry::Prompt { sections },
             Entry::from(
                 titles::Given {
@@ -274,7 +275,7 @@ impl Agent {
             Err(error) => return Some(TaskEnding::Failed(error.to_string())),
         };
         // A `general` child works with its parent's client tools.
-        let handed = (header.task.as_ref())
+        let handed = (task::of(&record))
             .filter(|task| task.role == GENERAL)
             .and_then(|_| self.held(parent))
             .and_then(|session| session.store.client_tools.clone());

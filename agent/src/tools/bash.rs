@@ -11,10 +11,10 @@ use horizon_sandbox::runtime::Containment;
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
+use super::Working;
 use super::input::Bash;
 use super::jobs::{GivenBack, Listing};
 use super::output::{BashOutput, BashTermination, Response};
-use super::place::Place;
 use super::process::{Collected, Process};
 use super::worktree::{self, GitDirs};
 
@@ -56,7 +56,7 @@ pub(super) const GIT_ROUTING: &[&str] = &[
 ];
 
 /// Whether a call with `input` runs in the sandbox.
-pub(crate) fn contained(place: &Place, input: &Bash) -> bool {
+pub(crate) fn contained(place: &Working, input: &Bash) -> bool {
     // A session that writes nowhere does not leave the sandbox.
     (!input.outside_sandbox || place.writes_nowhere()) && place.sandbox().probe().is_ok()
 }
@@ -65,7 +65,7 @@ pub(crate) fn contained(place: &Place, input: &Bash) -> bool {
 /// file, hooks and config excepted) and the project's granted trees, reach
 /// the granted hosts and the call's own, and keep files in the session's
 /// temporary directory.
-pub(crate) fn containment(place: &Place, input: &Bash) -> Containment {
+pub(crate) fn containment(place: &Working, input: &Bash) -> Containment {
     let root = place.root();
     // A session that writes only its temporary directory writes nothing
     // else. A primary checkout no person let the session write is not
@@ -110,7 +110,7 @@ pub(crate) fn containment(place: &Place, input: &Bash) -> Containment {
             .extend(place.grants().trees.iter().cloned());
     }
     containment.domains = place.grants().domains.clone();
-    containment.domains.extend(place.allowed_hosts());
+    containment.domains.extend(place.allowed().hosts());
     for domain in &input.domains {
         if !containment.domains.contains(domain) {
             containment.domains.push(domain.clone());
@@ -132,7 +132,7 @@ const READ_ONLY_MODE: &str = "The session is in the read-only mode: the sandbox 
     the session's temporary directory, and writes elsewhere fail. A person can change the mode.";
 
 /// Runs `input` in `place`, contained unless it asks not to be.
-pub(crate) async fn run(place: &Place, input: &Bash, cancel: &CancellationToken) -> Response {
+pub(crate) async fn run(place: &Working, input: &Bash, cancel: &CancellationToken) -> Response {
     let contained = contained(place, input);
     let mode = contained && place.read_only();
     let checkout = contained && !mode && place.primary_read_only();
@@ -149,7 +149,7 @@ pub(crate) async fn run(place: &Place, input: &Bash, cancel: &CancellationToken)
     })
 }
 
-async fn execute(place: &Place, input: &Bash, cancel: &CancellationToken) -> Response {
+async fn execute(place: &Working, input: &Bash, cancel: &CancellationToken) -> Response {
     if input.run_in_background
         && let Some(why) = place.jobs().refusal()
     {
@@ -190,7 +190,7 @@ async fn execute(place: &Place, input: &Bash, cancel: &CancellationToken) -> Res
 
 /// Starts `input`'s command in `place`: contained unless it asks not to
 /// be, in a process group of its own, its output read.
-fn start(place: &Place, input: &Bash) -> Result<Process, Response> {
+fn start(place: &Working, input: &Bash) -> Result<Process, Response> {
     let script = format!("{{ {}\n}} 2>&1\n", input.command);
     let sandboxed = contained(place, input);
     let (mut command, keep_alive) = if sandboxed {
@@ -252,7 +252,7 @@ fn start(place: &Place, input: &Bash) -> Result<Process, Response> {
 /// the session; what the call is answered, or why not, with the process
 /// given back.
 fn background(
-    place: &Place,
+    place: &Working,
     input: &Bash,
     process: Process,
     waited: Duration,
@@ -299,7 +299,7 @@ fn background(
 
 /// Ends what is left of `process`, which ended as `ended` (`waited` its
 /// timeout), and answers the call with its output.
-async fn finish(mut process: Process, ended: Ended, place: &Place, waited: Duration) -> Response {
+async fn finish(mut process: Process, ended: Ended, place: &Working, waited: Duration) -> Response {
     let mut left_running = false;
     if matches!(ended, Ended::Status(_)) {
         // The shell is gone; what it started in the background may still
@@ -429,7 +429,7 @@ fn fold_lines(runtime_lines: &str, shown: &mut String) {
 
 /// `full` capped at [`OUTPUT_CAP_CHARS`], its head and tail kept; written
 /// whole to the session's temporary directory when it was capped.
-fn capped(full: &str, place: &Place) -> (String, bool, Option<String>) {
+fn capped(full: &str, place: &Working) -> (String, bool, Option<String>) {
     let chars: Vec<char> = full.chars().collect();
     if chars.len() <= OUTPUT_CAP_CHARS {
         return (full.to_string(), false, None);
@@ -456,7 +456,7 @@ fn capped(full: &str, place: &Place) -> (String, bool, Option<String>) {
     )
 }
 
-fn exited(status: ExitStatus, shown: &str, place: &Place, sandboxed: bool) -> Response {
+fn exited(status: ExitStatus, shown: &str, place: &Working, sandboxed: bool) -> Response {
     match status.code() {
         Some(exit_code) => {
             let (output, truncated, output_file) = capped(shown, place);
@@ -484,7 +484,7 @@ fn ended_by(
     termination: BashTermination,
     message: &str,
     shown: &str,
-    place: &Place,
+    place: &Working,
     sandboxed: bool,
 ) -> Response {
     let (output, truncated, output_file) = capped(shown, place);
@@ -499,7 +499,7 @@ fn ended_by(
     })
 }
 
-fn failed(message: &str, partial: Option<(&str, &Place)>, sandboxed: bool) -> Response {
+fn failed(message: &str, partial: Option<(&str, &Working)>, sandboxed: bool) -> Response {
     let (output, truncated, output_file) = match partial {
         Some((shown, place)) => capped(shown, place),
         None => (String::new(), false, None),

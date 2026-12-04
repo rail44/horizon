@@ -1780,9 +1780,12 @@ fn a_task_runs_in_the_background_and_its_reply_wakes_the_parent() {
     let record =
         std::fs::read_to_string(dir.path().join("sessions").join(format!("{child}.jsonl")))
             .unwrap();
-    let header: Value = serde_json::from_str(record.lines().next().unwrap()).unwrap();
-    assert_eq!(header["task"]["parent"], json!(session));
-    assert_eq!(header["task"]["role"], json!("explore"));
+    // What the child is, the first line after the header.
+    let task: Value = serde_json::from_str(record.lines().nth(1).unwrap()).unwrap();
+    assert_eq!(task["type"], json!("state"));
+    assert_eq!(task["part"], json!("task"));
+    assert_eq!(task["value"]["parent"], json!(session));
+    assert_eq!(task["value"]["role"], json!("explore"));
     assert!(agent.end().success());
 }
 

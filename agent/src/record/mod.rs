@@ -34,18 +34,6 @@ pub(crate) struct Header {
     pub(crate) timestamp: u64,
     pub(crate) cwd: PathBuf,
     pub(crate) oi_kit: String,
-    /// The session that started this one with `task`, and its role; none
-    /// for a session a person started.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) task: Option<Task>,
-}
-
-/// What a session another one started with `task` is.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Task {
-    pub(crate) parent: String,
-    pub(crate) role: String,
 }
 
 /// One entry after the header.
@@ -193,17 +181,6 @@ impl Record {
 
     /// Starts session `id`'s file in `dir`, with its header.
     pub(crate) fn create(dir: &Path, id: &str, cwd: &Path) -> Result<Self> {
-        Self::create_with(dir, id, cwd, None)
-    }
-
-    /// Starts session `id`'s file in `dir`, with its header; `task` says
-    /// which session started it, when one did.
-    pub(crate) fn create_with(
-        dir: &Path,
-        id: &str,
-        cwd: &Path,
-        task: Option<Task>,
-    ) -> Result<Self> {
         std::fs::create_dir_all(dir)
             .with_context(|| format!("create the sessions directory {}", dir.display()))?;
         let record = Self::at(dir, id);
@@ -213,7 +190,6 @@ impl Record {
             timestamp: now_ms(),
             cwd: cwd.to_path_buf(),
             oi_kit: OI_KIT.to_string(),
-            task,
         };
         let mut file = OpenOptions::new()
             .write(true)

@@ -17,6 +17,7 @@ mod provider;
 mod record;
 mod reports;
 mod skills;
+mod task;
 mod titles;
 mod tools;
 mod turn;
@@ -36,8 +37,18 @@ pub struct Start {
     /// The decision model, when one is configured; why it is not reached.
     pub decisions: Option<Result<DecisionModel, String>>,
     pub places: Places,
+    pub services: Services,
     /// Whether clearing and compaction run.
     pub context: horizon_config::RawContextConfig,
+}
+
+/// What every session's turns are given beyond where they work: the search
+/// service `web_search` asks, when there is one, and where a prompt reads
+/// files from.
+#[derive(Clone, Default)]
+pub struct Services {
+    pub(crate) search: Option<Arc<dyn tools::web::Search>>,
+    pub(crate) prompting: Arc<Prompting>,
 }
 
 /// The decision model the judge and the continuation check ask.
@@ -59,18 +70,18 @@ impl Start {
                 horizon_config::project_grants(config),
                 Arc::new(FenceRuntime::new(fence)),
                 std::env::temp_dir().join("horizon-agent"),
-            )
-            .searching(
-                match tools::web::search::Exa::with_key(var(tools::web::search::EXA_KEY)) {
+            ),
+            services: Services {
+                search: match tools::web::search::Exa::with_key(var(tools::web::search::EXA_KEY)) {
                     Some(exa) => Some(Arc::new(exa) as Arc<dyn tools::web::Search>),
                     None => (tools::web::search::ExaPublic::new())
                         .map(|exa| Arc::new(exa) as Arc<dyn tools::web::Search>),
                 },
-            )
-            .with_prompting(Prompting::new(
-                var("HOME").map(PathBuf::from),
-                horizon_config::trusted_projects(config),
-            )),
+                prompting: Arc::new(Prompting::new(
+                    var("HOME").map(PathBuf::from),
+                    horizon_config::trusted_projects(config),
+                )),
+            },
             context: config.context,
         }
     }
@@ -103,6 +114,7 @@ pub async fn serve_stdio(start: Start) -> anyhow::Result<()> {
             None => None,
         },
         start.places,
+        start.services,
         start.context,
     )
     .await

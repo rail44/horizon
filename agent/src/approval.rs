@@ -12,13 +12,15 @@ use oi_kit_provider_types::conversation::message::ToolRequest;
 use oi_kit_provider_types::permission::Permission;
 use serde_json::Value;
 
-use std::sync::Arc;
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use rmcp::model::Role;
 
 use crate::judge::{self, Judge};
 use crate::record::{Record, State};
-use crate::tools::{self, HasPlace, Reach};
+use crate::tools::{BuiltIn, HasPlace, Reach};
 
 /// The mode that changes nothing beyond the session's temporary directory.
 pub(crate) const READ_ONLY: &str = "read-only";
@@ -52,15 +54,21 @@ impl Mode {
 }
 
 /// The tiers as oi-kit's tool approval, with the judge when the session
-/// runs in the `auto` mode, its verdicts kept in `record`.
+/// runs in the `auto` mode, its verdicts kept in `record`; what a built-in
+/// call reaches is what `built_in` says.
 pub(crate) struct Tiers {
     judge: Option<Arc<Judge>>,
     record: Record,
+    built_in: Arc<BuiltIn>,
 }
 
 impl Tiers {
-    pub(crate) fn new(judge: Option<Arc<Judge>>, record: Record) -> Self {
-        Self { judge, record }
+    pub(crate) fn new(judge: Option<Arc<Judge>>, record: Record, built_in: Arc<BuiltIn>) -> Self {
+        Self {
+            judge,
+            record,
+            built_in,
+        }
     }
 
     /// What `judge` decides of a call the tiers would ask about: the call
@@ -78,7 +86,7 @@ impl Tiers {
         };
         let description = match &reach.handed {
             Some(handed) => handed.description.clone(),
-            None => tools::description(&call.name),
+            None => crate::tools::description(&call.name),
         };
         let call = judge::Call {
             user_messages: user_messages(conversation),
@@ -122,9 +130,9 @@ impl<S: HasPlace + Send + Sync + 'static> ToolApproval<S> for Tiers {
         let mut decisions = Vec::with_capacity(requests.len());
         for request in requests {
             let decision = match &request.tool_call {
-                Ok(call) => match reach(session, &call.name, &call.arguments).await {
+                Ok(call) => match self.reach(session, &call.name, &call.arguments).await {
                     Some(reach) => {
-                        let refused = (session.place().read_only())
+                        let refused = (session.working().read_only())
                             .then(|| refused_read_only(&call.name, &reach))
                             .flatten();
                         match (refused, verdict(&call.name, &reach), &self.judge) {
@@ -163,39 +171,84 @@ impl<S: HasPlace + Send + Sync + 'static> ToolApproval<S> for Tiers {
         if !allowed {
             return Ok(());
         }
-        let Some(reach) = reach(session, &call.name, &call.arguments).await else {
+        let Some(reach) = self.reach(session, &call.name, &call.arguments).await else {
             return Ok(());
         };
+        let working = session.working();
         if call.name == "web_fetch" || call.name == "web_search" {
             for host in &reach.hosts {
-                session.place().allow_host(host);
+                working.allowed().allow_host(host);
             }
         }
-        if session.place().primary_read_only()
+        if working.primary_read_only()
             && (reach.writes_primary_checkout.is_some() || reach.runs_on_host)
         {
-            session.place().allow_primary();
+            working.allowed().allow_primary();
         }
         Ok(())
     }
 }
 
-/// What a call of `tool` reaches: a built-in tool's reach, or the facts a
-/// tool the client handed says of itself.
-async fn reach<S: HasPlace>(
-    session: &S,
-    tool: &str,
-    arguments: &Option<serde_json::Map<String, Value>>,
-) -> Option<Reach> {
-    let arguments = Value::Object(arguments.clone().unwrap_or_default());
-    if let Some(reach) = tools::reach(session.place(), tool, arguments) {
-        return Some(reach);
+impl Tiers {
+    /// What a call of `tool` reaches: a built-in tool's reach, or the facts
+    /// a tool the client handed says of itself.
+    async fn reach<S: HasPlace>(
+        &self,
+        session: &S,
+        tool: &str,
+        arguments: &Option<serde_json::Map<String, Value>>,
+    ) -> Option<Reach> {
+        let arguments = Value::Object(arguments.clone().unwrap_or_default());
+        if let Some(reach) = self.built_in.reach(&session.working(), tool, arguments) {
+            return Some(reach);
+        }
+        let handed = session.client_tools()?.handed(tool).await?;
+        Some(Reach {
+            handed: Some(handed),
+            ..Reach::default()
+        })
     }
-    let handed = session.client_tools()?.handed(tool).await?;
-    Some(Reach {
-        handed: Some(handed),
-        ..Reach::default()
-    })
+}
+
+/// What a person let a session do beyond what its project grants: the
+/// hosts it may reach, and whether it may write its primary checkout. It
+/// holds for as long as the session is held here.
+#[derive(Default)]
+pub(crate) struct Allowed {
+    hosts: Mutex<BTreeSet<String>>,
+    primary: AtomicBool,
+}
+
+impl Allowed {
+    /// Whether a person let the session reach `host`.
+    pub(crate) fn reaches(&self, host: &str) -> bool {
+        (self.hosts.lock().unwrap_or_else(PoisonError::into_inner))
+            .contains(&host.to_ascii_lowercase())
+    }
+
+    /// A person let the session reach `host` from now on.
+    pub(crate) fn allow_host(&self, host: &str) {
+        (self.hosts.lock().unwrap_or_else(PoisonError::into_inner))
+            .insert(host.to_ascii_lowercase());
+    }
+
+    /// The hosts a person let the session reach.
+    pub(crate) fn hosts(&self) -> Vec<String> {
+        (self.hosts.lock().unwrap_or_else(PoisonError::into_inner))
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    /// Whether a person let the session write its primary checkout.
+    pub(crate) fn primary(&self) -> bool {
+        self.primary.load(Ordering::SeqCst)
+    }
+
+    /// A person let the session write its primary checkout.
+    pub(crate) fn allow_primary(&self) {
+        self.primary.store(true, Ordering::SeqCst);
+    }
 }
 
 /// Why a call of `tool` that reaches `reach` is refused in the read-only

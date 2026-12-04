@@ -2,7 +2,6 @@
 //! loads the session from the record before each pass and the effects of a
 //! pass are written to it, so the record is all the turn's state.
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -35,17 +34,16 @@ use crate::context::{CHARS_PER_TOKEN, Cleared, Clearing, Compaction};
 use crate::continuation::Continuation;
 use crate::decision::Decisions;
 use crate::judge::Judge;
-use crate::parts::{Severity, Show, Shown};
+use crate::parts::{Data, Severity, Show, Shown};
 use crate::provider::Model;
-use crate::record::{
-    Entry, Folded, MessageEdit, Record, Section, State, Task, apply_sections, fold,
-};
+use crate::record::{Entry, Folded, MessageEdit, Record, Section, State, apply_sections, fold};
 use crate::reports::JobReports;
+use crate::task::{self, Task};
 use crate::tools::jobs::{self, Jobs};
 use crate::tools::place::{Place, Places};
 use crate::tools::worktree;
 use crate::tools::{BuiltIn, HasPlace};
-use crate::{instructions, skills};
+use crate::{Services, instructions, skills};
 use oi_kit_agent::tool::ToolProvider;
 
 /// What a pass of the machine does, as the record keeps it.
@@ -100,12 +98,17 @@ pub(crate) struct Loaded {
     id: String,
     pub(crate) folded: Folded,
     place: Arc<Place>,
+    data: Arc<Data>,
     client_tools: Option<Arc<ClientTools>>,
 }
 
 impl HasPlace for Loaded {
     fn place(&self) -> &Arc<Place> {
         &self.place
+    }
+
+    fn data(&self) -> &Arc<Data> {
+        &self.data
     }
 
     fn client_tools(&self) -> Option<&Arc<ClientTools>> {
@@ -131,21 +134,6 @@ impl MachineSession for Loaded {
     }
 }
 
-/// Session `id`'s place in `root`: one that writes nowhere for an
-/// `explore` task.
-fn placed(places: &Places, id: &str, root: &Path, project: &Path, task: Option<&Task>) -> Place {
-    let place = places.place(id, root, project);
-    match task {
-        Some(task) if task.role == EXPLORE => place.writing_nowhere(),
-        _ => place,
-    }
-}
-
-/// The role of a task that reads and writes nowhere.
-pub(crate) const EXPLORE: &str = "explore";
-/// The role of a task with the tools of the session that started it.
-pub(crate) const GENERAL: &str = "general";
-
 /// The record a turn loads its session from and writes its effects to.
 pub(crate) struct Store {
     pub(crate) id: String,
@@ -156,16 +144,10 @@ pub(crate) struct Store {
     /// Where the session works: where it was started, or the worktree its
     /// record says it entered last.
     place: Mutex<Arc<Place>>,
+    /// What the session's parts keep, across its places.
+    pub(crate) data: Arc<Data>,
     /// The tools the session's client handed it, when it did.
     pub(crate) client_tools: Option<Arc<ClientTools>>,
-    /// What started the session, when another session did with `task`.
-    pub(crate) task: Option<Task>,
-    /// The hosts a person let the session reach, kept across its places.
-    hosts: Arc<Mutex<BTreeSet<String>>>,
-    /// The session's background jobs, kept across its places.
-    jobs: Arc<Jobs>,
-    /// The skill files that did not read the session was told of.
-    told: Mutex<BTreeSet<std::path::PathBuf>>,
 }
 
 impl Store {
@@ -177,13 +159,16 @@ impl Store {
         started_in: &Path,
         client_tools: Option<Arc<ClientTools>>,
     ) -> Self {
-        let task = record.header().ok().and_then(|header| header.task);
-        let hosts = Arc::default();
-        let jobs = Arc::new(Jobs::new(
+        let data = Arc::new(Data::default());
+        let task = task::of(&record);
+        let jobs = data.insert(Jobs::new(
             Some(record.clone()),
             task.is_some()
                 .then_some("a task's session runs no background jobs"),
         ));
+        if let Some(task) = task {
+            data.insert(task);
+        }
         // Jobs the record says were running ran in an agent process that
         // is gone.
         if let Ok(lines) = record.lines() {
@@ -199,37 +184,26 @@ impl Store {
                 .collect();
             jobs.lost(started);
         }
-        let place = placed(&places, id, started_in, started_in, task.as_ref());
-        let place = Arc::new(
-            place
-                .sharing_hosts(Arc::clone(&hosts))
-                .sharing_jobs(Arc::clone(&jobs)),
-        );
+        let place = Arc::new(places.place(id, started_in, started_in));
         Self {
             id: id.to_string(),
             record,
             started_in: started_in.to_path_buf(),
             places,
             place: Mutex::new(place),
+            data,
             client_tools,
-            task,
-            hosts,
-            jobs,
-            told: Mutex::default(),
         }
     }
 
     /// The session's background jobs.
-    pub(crate) fn jobs(&self) -> &Arc<Jobs> {
-        &self.jobs
+    pub(crate) fn jobs(&self) -> Arc<Jobs> {
+        self.data.get_or_default()
     }
 
-    /// Of `unread`, those the session was not told of yet, now told.
-    fn first_told(&self, unread: Vec<skills::Unread>) -> Vec<skills::Unread> {
-        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
-        (unread.into_iter())
-            .filter(|unread| told.insert(unread.path.clone()))
-            .collect()
+    /// What started the session, when another session did with `task`.
+    pub(crate) fn task(&self) -> Option<Arc<Task>> {
+        self.data.get()
     }
 
     /// Where the session works now.
@@ -248,18 +222,7 @@ impl Store {
             let mut place = self.place.lock().unwrap_or_else(PoisonError::into_inner);
             let canonical = root.canonicalize().unwrap_or_else(|_| root.clone());
             if place.root() != canonical {
-                let moved = placed(
-                    &self.places,
-                    &self.id,
-                    &root,
-                    &self.started_in,
-                    self.task.as_ref(),
-                );
-                *place = Arc::new(
-                    moved
-                        .sharing_hosts(self.hosts.clone())
-                        .sharing_jobs(self.jobs.clone()),
-                );
+                *place = Arc::new(self.places.place(&self.id, &root, &self.started_in));
             }
             place.clone()
         };
@@ -267,6 +230,7 @@ impl Store {
             id: self.id.clone(),
             folded,
             place,
+            data: self.data.clone(),
             client_tools: self.client_tools.clone(),
         })
     }
@@ -492,6 +456,8 @@ pub(crate) struct Run {
     pub(crate) tasks: Option<Arc<dyn ToolProvider<Loaded>>>,
     /// Whether clearing and compaction run.
     pub(crate) context: horizon_config::RawContextConfig,
+    /// The search service and where a prompt reads files from.
+    pub(crate) services: Services,
     /// What shows the session's client what the turn's parts show: a skill
     /// file that did not read, once a session.
     pub(crate) show: Show,
@@ -527,10 +493,12 @@ fn steps<'a>(
     window: Option<usize>,
 ) -> Result<Vec<Step<'a, Loaded, Effect>>> {
     let model = &run.model;
-    store.place().set_read_only(run.mode == Mode::ReadOnly);
+    store.data.insert(run.mode);
     let place = store.place();
-    let scan = skills::scan(place.prompting(), place.root());
-    for unread in store.first_told(scan.unread) {
+    let prompting = &run.services.prompting;
+    let scan = skills::scan(prompting, place.root());
+    let told = store.data.get_or_default::<skills::Told>();
+    for unread in told.first(scan.unread) {
         eprintln!(
             "horizon-agent: skill {} left out: {}",
             unread.path.display(),
@@ -560,14 +528,15 @@ fn steps<'a>(
     let judge = (run.decisions.clone())
         .filter(|_| run.mode == Mode::Auto)
         .map(|decisions| Arc::new(Judge::new(decisions)));
-    let tiers = Tiers::new(judge, store.record.clone());
+    let built_in = Arc::new(BuiltIn::new(run.services.search.clone()));
+    let tiers = Tiers::new(judge, store.record.clone(), built_in.clone());
     steps.extend([
         Step::Operation(Arc::new(ExitOnErrorOperation)),
         Step::Operation(Arc::new(ToolApprovalOperation::new(Arc::new(tiers)))),
     ]);
-    let mut tools = ToolOperation::new().with_provider(Arc::new(BuiltIn));
+    let mut tools = ToolOperation::new().with_provider(built_in);
     // A child starts no child of its own.
-    if let Some(tasks) = run.tasks.clone().filter(|_| store.task.is_none()) {
+    if let Some(tasks) = run.tasks.clone().filter(|_| store.task().is_none()) {
         tools = tools.with_provider(tasks);
     }
     steps.push(Step::Operation(Arc::new(tools)));
@@ -576,11 +545,11 @@ fn steps<'a>(
         steps.push(Step::Operation(Arc::new(ExtensionOperation::new(source))));
     }
     steps.push(Step::Operation(Arc::new(instructions::Repository::read(
-        place.prompting(),
+        prompting,
         place.root(),
         window,
     ))));
-    if let Some(skills) = skills::Skills::new(&scan.skills, window) {
+    if let Some(skills) = skills::Skills::new(&scan.skills, prompting.clone(), window) {
         steps.push(Step::Operation(Arc::new(skills)));
     }
     steps.push(Step::Operation(
@@ -589,7 +558,10 @@ fn steps<'a>(
     // The instructions of the directories the calls reached, and the
     // reports of jobs and children that ended, once the calls are answered
     // and before the model is asked again.
-    steps.push(Step::Operation(Arc::new(instructions::Nested::new(window))));
+    steps.push(Step::Operation(Arc::new(instructions::Nested::new(
+        prompting.clone(),
+        window,
+    ))));
     steps.push(Step::Operation(Arc::new(JobReports)));
     if let Some(decisions) = run.decisions.clone().filter(|_| run.continuation) {
         steps.push(Step::Operation(Arc::new(Continuation::new(decisions))));

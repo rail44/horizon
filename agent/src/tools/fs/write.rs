@@ -3,13 +3,13 @@
 
 use std::fs;
 
+use super::super::Working;
 use super::super::input::WriteFile;
 use super::super::output::{FileWritten, Response, error};
-use super::super::place::Place;
 use super::locks::FileLocks;
 use super::safety::resolve_path;
 
-pub(in crate::tools) fn execute(place: &Place, input: &WriteFile) -> Response {
+pub(in crate::tools) fn execute(place: &Working, input: &WriteFile) -> Response {
     let path_arg = input.path.as_str();
     let content = input.content.as_str();
     let resolved = match resolve_path(place, path_arg) {

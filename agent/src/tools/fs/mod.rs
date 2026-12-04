@@ -41,7 +41,7 @@ fn check_staleness(place: &Place, resolved: &Path, display_path: &str) -> Result
 }
 
 /// Records `resolved`'s version as the session now knows it; the version.
-fn record(place: &Place, resolved: &Path) -> Option<String> {
+fn record(place: &super::Working, resolved: &Path) -> Option<String> {
     place.reached(resolved);
     let metadata = std::fs::metadata(resolved).ok()?;
     if let Ok(mtime) = metadata.modified() {
