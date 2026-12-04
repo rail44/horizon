@@ -65,7 +65,7 @@ and the shell's public surface, concerns and code shrink.
      `uses = ["horizon-ext:<name>/counter"]` imports it, its WIT read
      from `../<name>/wit`.
    - `src/provided.rs`: the values carried between stores, the provider's
-     resources held under numbers, and the rule. `src/plugin_host.rs`
+     resources held under numbers, and the rule. `src/plugin_host/link.rs`
      links a consumer's imports: an `async` function is answered as the
      provider's instance is driven, beside the consumer's other work; one
      that is not is answered while the consumer waits, the provider

@@ -1,0 +1,330 @@
+//! What a plugin asks of whatever shows it -- the shell's asks a plugin
+//! is given -- and what it asked during a call, done once the call is
+//! over ([`Loaded::take_left`]).
+
+use super::*;
+
+/// What the host does with the calls a plugin makes into interfaces other
+/// extensions provide.
+#[derive(Clone)]
+pub struct ProvidedAsks {
+    /// Carries a call to the instance of the extension that provides it.
+    pub call: Rc<dyn Fn(ProvidedCall)>,
+    /// The resource of an interface's provider held under a number is let
+    /// go of.
+    pub release: Rc<dyn Fn(String, u32)>,
+    /// The same, answered while the plugin waits.
+    pub now: crate::provided::ProvidedNow,
+}
+
+/// What the host does as a plugin's jobs begin and end, each by a number
+/// of its own: whoever runs the plugin keeps it while any runs.
+#[derive(Clone)]
+pub struct JobAsks {
+    pub began: Rc<dyn Fn(u64)>,
+    pub ended: Rc<dyn Fn(u64)>,
+}
+
+pub use super::horizon::ui::sessions::{
+    Activity as SessionActivity, Attention as SessionAttention, Project as SessionProject, Session,
+};
+
+/// What a plugin asks the host to do to a session, named as the host
+/// named it to the plugin.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SessionAsk {
+    Show(String),
+    Terminate(String),
+    TerminateWithDerived(String),
+    OpenTerminal(String),
+}
+
+/// What the host does to the workspace's sessions for a plugin.
+#[derive(Clone)]
+pub struct SessionAsks {
+    /// Does to a session what a plugin asked.
+    pub act: Rc<dyn Fn(SessionAsk)>,
+}
+
+/// A view a plugin has over the workspace, for as long as the plugin
+/// holds this.
+/// A job of a plugin's, held while it runs.
+pub struct JobHeld {
+    pub(super) id: u64,
+}
+
+pub struct ModalShown {
+    pub(super) node: NodeId,
+    /// Whether the view is there, as whoever put it there says: gone with
+    /// them, it is not.
+    pub(super) there: std::sync::Weak<ModalThere>,
+}
+
+/// Whether a view is over the workspace: whoever put it there says so
+/// (`false`) once it is not, and holds this for as long as it is.
+pub type ModalThere = crate::host_state::Feed<bool>;
+
+/// What the host does to put a plugin's view over the workspace.
+#[derive(Clone)]
+pub struct ModalAsks {
+    /// Puts a view there; what it is given is told (`false`) once the
+    /// view is there no longer.
+    pub open: Rc<dyn Fn(NodeId, Arc<ModalThere>)>,
+    /// Takes a view away, if it is the one there.
+    pub close: Rc<dyn Fn(NodeId)>,
+}
+
+pub use super::horizon::ui::workspace::{CursorTarget, State as WorkspaceState};
+
+/// The workspace -- its sessions, the focus and the cursor -- as plugins
+/// are given it, a state: the shell says what it is whenever it changes.
+pub type WorkspaceFeed = crate::host_state::Feed<WorkspaceState>;
+
+impl Default for WorkspaceFeed {
+    fn default() -> Self {
+        Self::new(WorkspaceState {
+            sessions: Vec::new(),
+            focus: None,
+            cursor: None,
+        })
+    }
+}
+
+/// What the host does with the workspace for a plugin.
+#[derive(Clone)]
+pub struct WorkspaceAsks {
+    /// What the workspace is.
+    pub feed: Arc<WorkspaceFeed>,
+    /// Moves the cursor from a view of the plugin's to a session, or takes
+    /// it back.
+    pub set_cursor: Rc<dyn Fn(NodeId, Option<String>)>,
+}
+
+/// What the host does for a plugin beyond the document, as whoever shows
+/// the plugin does it.
+#[derive(Clone, Default)]
+pub struct Asks {
+    /// Hands a URL to the desktop.
+    pub open_url: Option<OpenUrl>,
+    /// Told the state of the pane a view (its root) is in, as WAVE text.
+    pub set_state: Option<Rc<dyn Fn(u64, String)>>,
+    /// Shows a view of the plugin's (`pane.show`).
+    pub show: Option<Rc<dyn Fn(Show)>>,
+    /// The shell's theme.
+    pub theme: Option<ThemeAsks>,
+    /// The workspace's sessions.
+    pub sessions: Option<SessionAsks>,
+    /// A view of the plugin's over the workspace.
+    pub modal: Option<ModalAsks>,
+    /// The workspace's focus and cursor.
+    pub workspace: Option<WorkspaceAsks>,
+    /// Its own functions, run apart from the view.
+    pub jobs: Option<JobAsks>,
+    /// The interfaces other extensions provide.
+    pub provided: Option<ProvidedAsks>,
+    /// The agent's program.
+    pub agent_program: Option<Arc<crate::agent_program::AgentProgram>>,
+}
+
+/// What the host does with the shell's theme for a plugin.
+#[derive(Clone)]
+pub struct ThemeAsks {
+    /// The seed of the configuration's theme, as plugins are given it.
+    pub feed: Arc<ThemeFeed>,
+    /// The file a seed is saved to.
+    pub path: Option<PathBuf>,
+    /// Draws everything in the theme a seed makes.
+    pub apply: Rc<dyn Fn(&Seed)>,
+    /// Writes a seed to the configuration, and says where.
+    pub save: SaveSeed,
+}
+
+/// The seed of the configuration's theme as plugins are given it, a
+/// state: the shell says what it is whenever the theme changes.
+pub type ThemeFeed = crate::host_state::Feed<super::horizon::ui::theme::Seed>;
+
+impl Default for ThemeFeed {
+    fn default() -> Self {
+        Self::new(super::horizon::ui::theme::Seed {
+            surface_base: 0,
+            hues: Vec::new(),
+            accent: super::horizon::ui::theme::Accent::Hue(0),
+            text_contrast: 0.,
+        })
+    }
+}
+
+impl ThemeFeed {
+    /// Says what the seed is.
+    pub fn set_seed(&self, seed: &Seed) {
+        self.set(carried(seed));
+    }
+}
+
+/// Writes a seed to the configuration, and says where.
+pub type SaveSeed = Rc<dyn Fn(&Seed) -> Result<PathBuf, String>>;
+
+/// Hands a URL to the desktop.
+pub type OpenUrl = Rc<dyn Fn(&str)>;
+
+/// What a plugin asks of the host beyond the document.
+pub(super) enum Asked {
+    OpenUrl(String),
+    /// The state of the pane a view (its root) is in, as WAVE text.
+    SetState(u64, String),
+    Show(Show),
+    ApplyTheme(Seed),
+    /// The answer goes back to the plugin's task that waits for it.
+    SaveTheme(Seed, tokio::sync::oneshot::Sender<Result<String, String>>),
+    Session(SessionAsk),
+    OpenModal(NodeId, Arc<ModalThere>),
+    CloseModal(NodeId),
+    SetCursor(NodeId, Option<String>),
+    /// One of its jobs began, or ended.
+    JobBegan(u64),
+    JobEnded(u64),
+    Provided(ProvidedCall),
+    /// A resource of an interface's provider, by the number it is held
+    /// under, is let go of.
+    Released(String, u32),
+}
+
+/// Where a view a plugin shows is shown (`pane.show`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// Beside the asking view: in the pane its tab has of the view shown,
+    /// made again on the state, else in a split of its pane.
+    Beside,
+    /// In the asking view's place.
+    Here,
+    NewTab,
+}
+
+/// A view of a pane a plugin asks to show.
+#[derive(Clone, Debug)]
+pub struct Show {
+    /// The root of the view that asks, if a view does.
+    pub asking: Option<u64>,
+    /// The view's name among the plugin's.
+    pub view: String,
+    /// Its state, as WAVE text.
+    pub state: String,
+    pub place: Place,
+}
+
+impl Loaded {
+    /// Does what the plugin left for this shell to do.
+    pub(super) fn take_left(self: &Rc<Self>) {
+        let Left {
+            asked,
+            listens,
+            effects_wait,
+            layout_work,
+            done,
+        } = std::mem::take(&mut *self.left.lock().unwrap());
+        if done {
+            self.done.set(true);
+        }
+        // Its effects are run when the page's are: the page is woken for
+        // them.
+        if effects_wait && !self.effects_wait.replace(true) {
+            self.woken.page.wake();
+        }
+        if let Some(any) = layout_work {
+            self.layout_work.set(any);
+        }
+        for asked in asked {
+            match asked {
+                Asked::OpenUrl(url) => {
+                    if let Some(open_url) = &self.asks.open_url {
+                        open_url(&url);
+                    }
+                }
+                Asked::SetState(view, state) => {
+                    if let Some(set_state) = &self.asks.set_state {
+                        set_state(view, state);
+                    }
+                }
+                Asked::Show(shown) => {
+                    if let Some(show) = &self.asks.show {
+                        show(shown);
+                    }
+                }
+                Asked::ApplyTheme(seed) => {
+                    if let Some(theme) = &self.asks.theme {
+                        (theme.apply)(&seed);
+                    }
+                }
+                // (With no theme given, the answer is dropped, which the
+                // plugin's task hears.)
+                Asked::SaveTheme(seed, answer) => {
+                    if let Some(theme) = &self.asks.theme {
+                        let saved = (theme.save)(&seed);
+                        let _ = answer.send(saved.map(|path| path.to_string_lossy().into_owned()));
+                    }
+                }
+                Asked::Session(ask) => {
+                    if let Some(sessions) = &self.asks.sessions {
+                        (sessions.act)(ask);
+                    }
+                }
+                Asked::OpenModal(node, closed) => {
+                    if let Some(modal) = &self.asks.modal {
+                        self.over.borrow_mut().push(node);
+                        (modal.open)(node, closed);
+                    }
+                }
+                Asked::CloseModal(node) => {
+                    if let Some(modal) = &self.asks.modal {
+                        (modal.close)(node);
+                    }
+                }
+                Asked::JobBegan(id) => {
+                    if let Some(jobs) = &self.asks.jobs {
+                        (jobs.began)(id);
+                    }
+                }
+                Asked::JobEnded(id) => {
+                    if let Some(jobs) = &self.asks.jobs {
+                        (jobs.ended)(id);
+                    }
+                }
+                // (With no provided interfaces given, the answer is
+                // dropped, which the plugin's task hears.)
+                Asked::Provided(call) => {
+                    if let Some(provided) = &self.asks.provided {
+                        (provided.call)(call);
+                    }
+                }
+                Asked::Released(interface, id) => {
+                    if let Some(provided) = &self.asks.provided {
+                        (provided.release)(interface, id);
+                    }
+                }
+                Asked::SetCursor(node, session) => {
+                    if let Some(workspace) = &self.asks.workspace {
+                        match session.is_some() {
+                            true => self.cursored.borrow_mut().insert(node),
+                            false => self.cursored.borrow_mut().remove(&node),
+                        };
+                        (workspace.set_cursor)(node, session);
+                    }
+                }
+            }
+        }
+        // A handler holds the plugin loosely: the nodes may outlast it.
+        for (node, event, capture) in listens {
+            let loaded = Rc::downgrade(self);
+            let handler = move |happened: &DomEvent| {
+                if let Some(loaded) = loaded.upgrade() {
+                    loaded.handle(node, event, capture, happened);
+                }
+            };
+            if capture {
+                El(node).on_capture(event, handler);
+            } else {
+                El(node).on(event, handler);
+            }
+        }
+    }
+}

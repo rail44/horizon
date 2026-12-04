@@ -236,7 +236,7 @@ thread.
   before (86 ns with a number, 137 ns with two short strings, 241 ns
   with a list of eight coming back).
 
-`src/plugin_host.rs` is that shape. Two things it adds:
+`src/plugin_host/` is that shape. Two things it adds:
 
 - The thread that is polling a plugin polls it again before it leaves,
   so a wake that comes meanwhile does not wake the page; from another
@@ -430,7 +430,7 @@ The decisions and who made them are on board #76. What they come to:
   function, and a guest's tasks are run from the UI thread's loop ("Who
   drives"): a plugin is one future that goes on for as long as it does,
   which makes this shell's calls into it and lets its tasks go on; a
-  wake wakes the page, whose effects poll it (`src/plugin_host.rs`). The
+  wake wakes the page, whose effects poll it (`src/plugin_host/driving.rs`). The
   guest's tasks
   are started by `events.tasks`, which the SDK implements; a view starts
   one with `horizon_ui::guest::spawn`.
@@ -525,7 +525,7 @@ The decisions and who made them are on board #76. What they come to:
   "session-control.show", "modal"])]`. The host refuses a name it has not
   when it loads the extension, and a call to what is not named traps
   with `<interface>.<item> is not in this plugin's uses`, whoever shows
-  the extension (`Uses` in `src/plugin_host.rs`). Held to it are the
+  the extension (`Uses` in `src/plugin_host/mod.rs`). Held to it are the
   theme, the sessions, what is done to a session, and a view over the
   workspace; the document, its events, the pane, the desktop and the
   files it is lent every extension has. One function at a time lets an

@@ -26,7 +26,7 @@ does to it is a call out of the component
 crosses between it and the host is `docs/extension-boundary-design.md`'s.
 
 The extension has the view's signals, effects and handlers. The document
-is the shell's: the host (`src/plugin_host.rs`) does what the extension's
+is the shell's: the host (`src/plugin_host/`) does what the extension's
 calls ask in the shell's own document, on nodes the extension made and no
 others. So a previewed view is styled by the shell's theme, laid out and
 drawn by the shell's renderer with the shell's fonts, beside the other

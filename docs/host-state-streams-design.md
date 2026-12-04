@@ -7,7 +7,7 @@ forms, by what it is. The host's state -- what has a value now and
 changes -- reaches a plugin as that value and a stream of it, which the
 SDK makes one signal of. So the SDK has one thing to do for every state
 the host has, and a change to what a guest reaches is made in the WIT
-and the host (`crates/horizon-ui/wit/plugin.wit`, `src/plugin_host.rs`),
+and the host (`crates/horizon-ui/wit/plugin.wit`, `src/plugin_host/`),
 not by more of the SDK making up for the host's shape.
 
 ## Five forms

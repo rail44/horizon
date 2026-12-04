@@ -199,7 +199,7 @@ horizon-board = { path = "crates/horizon-board" }
 # An image larger than the window, written for the image viewer's test.
 png = "0.18"
 # A component written as text, for what the host says of one it cannot
-# take (`src/plugin_host.rs`).
+# take (`src/plugin_host/`).
 wat = "1"
 
 # Scenarios that time the views a frame at a time, with no window

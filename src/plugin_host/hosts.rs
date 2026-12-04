@@ -1,0 +1,441 @@
+//! The host's interfaces a plugin imports, other than the document's:
+//! the desktop, its pane, the theme, the agent's program, its jobs, the
+//! sessions, the keys, the workspace, a modal and its files.
+
+use super::*;
+
+impl super::horizon::ui::desktop::Host for State {
+    fn open_url(&mut self, url: String) -> wasmtime::Result<()> {
+        (self.left.lock().unwrap().asked).push(Asked::OpenUrl(url));
+        Ok(())
+    }
+}
+
+impl super::horizon::ui::pane::Host for State {
+    fn set_state(&mut self, view: u64, state: String) -> wasmtime::Result<()> {
+        (self.left.lock().unwrap().asked).push(Asked::SetState(view, state));
+        Ok(())
+    }
+
+    fn show(
+        &mut self,
+        asking: Option<u64>,
+        view: String,
+        state: String,
+        place: super::horizon::ui::pane::Place,
+    ) -> wasmtime::Result<()> {
+        use super::horizon::ui::pane::Place as Said;
+        let place = match place {
+            Said::Beside => Place::Beside,
+            Said::Here => Place::Here,
+            Said::NewTab => Place::NewTab,
+        };
+        let shown = Show {
+            asking,
+            view,
+            state,
+            place,
+        };
+        (self.left.lock().unwrap().asked).push(Asked::Show(shown));
+        Ok(())
+    }
+}
+
+/// A seed as the boundary carries it.
+pub(super) fn carried(seed: &Seed) -> super::horizon::ui::theme::Seed {
+    use super::horizon::ui::theme::Accent;
+    super::horizon::ui::theme::Seed {
+        surface_base: seed.surface_base,
+        hues: seed.hues.to_vec(),
+        accent: match seed.accent {
+            AccentValue::Slot(slot) => {
+                let place = HueSlot::ALL.iter().position(|other| *other == slot);
+                Accent::Hue(place.unwrap_or(0) as u8)
+            }
+            AccentValue::Hex(color) => Accent::Color(color),
+        },
+        text_contrast: seed.text_contrast,
+    }
+}
+
+/// The seed a plugin handed over; what is not one is the plugin's fault.
+fn seed_of(carried: super::horizon::ui::theme::Seed) -> wasmtime::Result<Seed> {
+    use super::horizon::ui::theme::Accent;
+    let none = |what: &str| wasmtime::Error::msg(format!("a seed with {what}"));
+    let hues: [u32; 6] = (carried.hues.try_into()).map_err(|_| none("other than six hues"))?;
+    let accent = match carried.accent {
+        Accent::Hue(place) => AccentValue::Slot(
+            *(HueSlot::ALL.get(place as usize)).ok_or_else(|| none("an accent that is no hue"))?,
+        ),
+        Accent::Color(color) => AccentValue::Hex(color),
+    };
+    Ok(Seed {
+        surface_base: carried.surface_base,
+        hues,
+        accent,
+        text_contrast: Seed::clamp_contrast(carried.text_contrast),
+    })
+}
+
+impl super::horizon::ui::theme::Host for State {
+    fn path(&mut self) -> wasmtime::Result<Option<String>> {
+        self.may("theme", "path")?;
+        let path = (self.theme.as_ref()).and_then(|(_, path)| path.as_ref());
+        Ok(path.map(|path| path.to_string_lossy().into_owned()))
+    }
+
+    fn apply(&mut self, seed: super::horizon::ui::theme::Seed) -> wasmtime::Result<()> {
+        self.may("theme", "apply")?;
+        let seed = seed_of(seed)?;
+        (self.left.lock().unwrap().asked).push(Asked::ApplyTheme(seed));
+        Ok(())
+    }
+}
+
+impl<T: Send> super::horizon::ui::theme::HostWithStore<T> for HasSelf<State> {
+    fn theme(
+        mut host: wasmtime::component::Access<'_, T, Self>,
+    ) -> wasmtime::Result<(
+        super::horizon::ui::theme::Seed,
+        StreamReader<super::horizon::ui::theme::Seed>,
+    )> {
+        let state = host.get();
+        state.may("theme", "theme")?;
+        let (feed, _) = (state.theme.as_ref())
+            .ok_or_else(|| wasmtime::Error::msg("the theme is not given to this plugin"))?;
+        let feed = feed.clone();
+        feed.given(&mut host)
+    }
+
+    async fn save(
+        accessor: &Accessor<T, Self>,
+        seed: super::horizon::ui::theme::Seed,
+    ) -> wasmtime::Result<Result<String, String>> {
+        let seed = seed_of(seed)?;
+        let (answer, answered) = tokio::sync::oneshot::channel();
+        accessor.with(|mut access| -> wasmtime::Result<()> {
+            let state = access.get();
+            state.may("theme", "save")?;
+            (state.left.lock().unwrap().asked).push(Asked::SaveTheme(seed, answer));
+            Ok(())
+        })?;
+        // (Whoever shows the plugin answers once the poll this was asked
+        // in is over.)
+        Ok(answered
+            .await
+            .unwrap_or_else(|_| Err("the theme is not given to this plugin".to_string())))
+    }
+}
+
+impl State {
+    pub(super) fn agent_program(
+        &self,
+        item: &str,
+    ) -> wasmtime::Result<&Arc<crate::agent_program::AgentProgram>> {
+        self.may("agent-program", item)?;
+        (self.agent_program.as_ref())
+            .ok_or_else(|| wasmtime::Error::msg("the agent's program is not given to this plugin"))
+    }
+}
+
+impl super::horizon::ui::agent_program::Host for State {
+    fn agents(&mut self) -> wasmtime::Result<Vec<super::horizon::ui::agent_program::Agent>> {
+        self.may("agent-program", "agents")?;
+        // (None where no program is given: `start` says so.)
+        let Some(program) = self.agent_program.as_ref() else {
+            return Ok(Vec::new());
+        };
+        Ok((program.agents.iter())
+            .map(|agent| super::horizon::ui::agent_program::Agent {
+                name: agent.name.clone(),
+                command: std::iter::once(agent.program.to_string_lossy().into_owned())
+                    .chain(agent.args.iter().cloned())
+                    .collect(),
+            })
+            .collect())
+    }
+
+    fn start(
+        &mut self,
+        name: String,
+    ) -> wasmtime::Result<Result<Resource<crate::agent_program::AgentProcess>, String>> {
+        self.may("agent-program", "start")?;
+        let Some(program) = self.agent_program.clone() else {
+            return Ok(Err("the agent's program is not given here".to_string()));
+        };
+        match program.start(&name) {
+            Ok(process) => Ok(Ok(self.table.push(process)?)),
+            Err(error) => Ok(Err(error)),
+        }
+    }
+
+    fn mcp_servers(
+        &mut self,
+    ) -> wasmtime::Result<Vec<super::horizon::ui::agent_program::McpServer>> {
+        let program = self.agent_program("mcp-servers")?;
+        Ok((program.mcp_servers.iter())
+            .map(|server| super::horizon::ui::agent_program::McpServer {
+                name: server.name.clone(),
+                program: server.program.to_string_lossy().into_owned(),
+                args: server.args.clone(),
+                trusted_descriptions: server.trusted_descriptions,
+            })
+            .collect())
+    }
+}
+
+impl super::horizon::ui::agent_program::HostProcess for State {
+    fn send(
+        &mut self,
+        process: Resource<crate::agent_program::AgentProcess>,
+        message: String,
+    ) -> wasmtime::Result<()> {
+        self.table.get_mut(&process)?.send(&message);
+        Ok(())
+    }
+
+    fn superseded(
+        &mut self,
+        process: Resource<crate::agent_program::AgentProcess>,
+    ) -> wasmtime::Result<bool> {
+        Ok(self.table.get(&process)?.superseded())
+    }
+
+    fn close(
+        &mut self,
+        process: Resource<crate::agent_program::AgentProcess>,
+    ) -> wasmtime::Result<()> {
+        self.table.get_mut(&process)?.close();
+        Ok(())
+    }
+
+    fn drop(
+        &mut self,
+        process: Resource<crate::agent_program::AgentProcess>,
+    ) -> wasmtime::Result<()> {
+        self.table.delete(process)?;
+        Ok(())
+    }
+}
+
+impl<T: Send> super::horizon::ui::agent_program::HostProcessWithStore<T> for HasSelf<State> {
+    async fn receive(
+        accessor: &Accessor<T, Self>,
+        process: Resource<crate::agent_program::AgentProcess>,
+    ) -> wasmtime::Result<Option<String>> {
+        let lines = accessor.with(|mut access| -> wasmtime::Result<_> {
+            Ok(access.get().table.get(&process)?.lines())
+        })?;
+        Ok(lines.next().await)
+    }
+}
+
+impl super::horizon::ui::jobs::Host for State {}
+
+impl super::horizon::ui::jobs::HostJob for State {
+    fn new(&mut self) -> wasmtime::Result<Resource<JobHeld>> {
+        self.jobs += 1;
+        let id = self.jobs;
+        (self.left.lock().unwrap().asked).push(Asked::JobBegan(id));
+        Ok(self.table.push(JobHeld { id })?)
+    }
+
+    fn drop(&mut self, job: Resource<JobHeld>) -> wasmtime::Result<()> {
+        let held = self.table.delete(job)?;
+        (self.left.lock().unwrap().asked).push(Asked::JobEnded(held.id));
+        Ok(())
+    }
+}
+
+impl State {
+    fn ask_of_session(&mut self, item: &str, ask: SessionAsk) -> wasmtime::Result<()> {
+        self.may("session-control", item)?;
+        if !self.sessions {
+            return Err(wasmtime::Error::msg(
+                "the sessions are not given to this plugin",
+            ));
+        }
+        (self.left.lock().unwrap().asked).push(Asked::Session(ask));
+        Ok(())
+    }
+}
+
+impl super::horizon::ui::sessions::Host for State {}
+
+impl super::horizon::ui::session_control::Host for State {
+    fn show(&mut self, id: String) -> wasmtime::Result<()> {
+        self.ask_of_session("show", SessionAsk::Show(id))
+    }
+
+    fn terminate(&mut self, id: String) -> wasmtime::Result<()> {
+        self.ask_of_session("terminate", SessionAsk::Terminate(id))
+    }
+
+    fn terminate_with_derived(&mut self, id: String) -> wasmtime::Result<()> {
+        self.ask_of_session(
+            "terminate-with-derived",
+            SessionAsk::TerminateWithDerived(id),
+        )
+    }
+
+    fn open_terminal(&mut self, id: String) -> wasmtime::Result<()> {
+        self.ask_of_session("open-terminal", SessionAsk::OpenTerminal(id))
+    }
+}
+
+impl State {
+    pub(super) fn workspace(&self) -> wasmtime::Result<&Arc<WorkspaceFeed>> {
+        (self.workspace.as_ref())
+            .ok_or_else(|| wasmtime::Error::msg("the workspace is not given to this plugin"))
+    }
+}
+
+impl super::horizon::ui::keys::Host for State {}
+
+impl<T: Send> super::horizon::ui::keys::HostWithStore<T> for HasSelf<State> {
+    fn focused(
+        mut host: wasmtime::component::Access<'_, T, Self>,
+    ) -> wasmtime::Result<(Focus, StreamReader<Focus>)> {
+        host.get().may("keys", "focused")?;
+        let focus = |page: &horizon_ui::Page| Focus {
+            kept: (page.focused_kept().into_iter())
+                .map(|(keys, alone)| super::horizon::ui::keys::Kept { keys, alone })
+                .collect(),
+            typing: page.typing(),
+        };
+        let none = Focus {
+            kept: Vec::new(),
+            typing: false,
+        };
+        follow_laid_out(host, none, focus)
+    }
+}
+
+impl super::horizon::ui::workspace::Host for State {
+    fn set_cursor(&mut self, view: u64, session: Option<String>) -> wasmtime::Result<()> {
+        self.may("workspace", "set-cursor")?;
+        self.workspace()?;
+        let node = self.own(view)?;
+        match session.is_some() {
+            true => self.cursored.insert(node),
+            false => self.cursored.remove(&node),
+        };
+        (self.left.lock().unwrap().asked).push(Asked::SetCursor(node, session));
+        Ok(())
+    }
+}
+
+impl<T: Send> super::horizon::ui::workspace::HostWithStore<T> for HasSelf<State> {
+    fn workspace(
+        mut host: wasmtime::component::Access<'_, T, Self>,
+    ) -> wasmtime::Result<(WorkspaceState, StreamReader<WorkspaceState>)> {
+        let state = host.get();
+        state.may("workspace", "workspace")?;
+        let feed = state.workspace()?.clone();
+        feed.given(&mut host)
+    }
+}
+
+impl super::horizon::ui::modal::Host for State {}
+
+impl super::horizon::ui::modal::HostModal for State {
+    fn new(&mut self, node: u64) -> wasmtime::Result<Resource<ModalShown>> {
+        self.may("modal", "modal")?;
+        if !self.modal {
+            return Err(wasmtime::Error::msg(
+                "a view over the workspace is not given to this plugin",
+            ));
+        }
+        let node = self.own(node)?;
+        let there = Arc::new(ModalThere::new(true));
+        let shown = ModalShown {
+            node,
+            there: Arc::downgrade(&there),
+        };
+        (self.left.lock().unwrap().asked).push(Asked::OpenModal(node, there));
+        Ok(self.table.push(shown)?)
+    }
+
+    fn drop(&mut self, modal: Resource<ModalShown>) -> wasmtime::Result<()> {
+        let shown = self.table.delete(modal)?;
+        (self.left.lock().unwrap().asked).push(Asked::CloseModal(shown.node));
+        Ok(())
+    }
+}
+
+impl<T: Send> super::horizon::ui::modal::HostModalWithStore<T> for HasSelf<State> {
+    fn shown(
+        mut host: wasmtime::component::Access<'_, T, Self>,
+        modal: Resource<ModalShown>,
+    ) -> wasmtime::Result<(bool, StreamReader<bool>)> {
+        let there = host.get().table.get(&modal)?.there.upgrade();
+        // (Whoever would say so having gone, it is not there, and its
+        // stream ends.)
+        let there = there.unwrap_or_else(|| Arc::new(ModalThere::new(false)));
+        there.given(&mut host)
+    }
+}
+
+impl super::horizon::ui::files::Host for State {}
+
+/// How many times a watched file has changed and sat still, or why it
+/// cannot be watched: a state of the host's (`files.changes`).
+type Changes = Result<u64, String>;
+
+impl<T: Send> super::horizon::ui::files::HostWithStore<T> for HasSelf<State> {
+    fn changes(
+        mut host: wasmtime::component::Access<'_, T, Self>,
+        path: String,
+    ) -> wasmtime::Result<(Changes, StreamReader<Changes>)> {
+        // (The watch is the stream's, and ends as it is let go of.)
+        let feed = Arc::new(crate::host_state::Feed::new(Ok(0)));
+        let (told, settled) = (feed.clone(), std::sync::atomic::AtomicU64::new(0));
+        let watched = crate::watch::settles(PathBuf::from(path), move || {
+            told.set(Ok(settled.fetch_add(1, Ordering::Relaxed) + 1));
+        });
+        match watched {
+            Some(watched) => feed.given_holding(&mut host, watched),
+            None => {
+                feed.set(Err("the file cannot be watched".to_string()));
+                feed.given(&mut host)
+            }
+        }
+    }
+}
+
+impl super::horizon::ui::files::HostFile for State {
+    fn path(&mut self, file: Resource<File>) -> wasmtime::Result<String> {
+        Ok(self.table.get(&file)?.0.to_string_lossy().into_owned())
+    }
+
+    fn drop(&mut self, file: Resource<File>) -> wasmtime::Result<()> {
+        self.table.delete(file)?;
+        Ok(())
+    }
+}
+
+impl super::horizon::ui::files::HostWorkingDirectory for State {
+    fn path(&mut self, directory: Resource<WorkingDirectory>) -> wasmtime::Result<String> {
+        Ok(self.table.get(&directory)?.0.to_string_lossy().into_owned())
+    }
+
+    fn drop(&mut self, directory: Resource<WorkingDirectory>) -> wasmtime::Result<()> {
+        self.table.delete(directory)?;
+        Ok(())
+    }
+}
+
+impl State {
+    /// `path`, as a file the plugin may be given.
+    pub fn file(&mut self, path: PathBuf) -> wasmtime::Result<Resource<File>> {
+        Ok(self.table.push(File(path))?)
+    }
+
+    /// `path`, as where a pane was asked for.
+    pub fn working_directory(
+        &mut self,
+        path: PathBuf,
+    ) -> wasmtime::Result<Resource<WorkingDirectory>> {
+        Ok(self.table.push(WorkingDirectory(path))?)
+    }
+}
