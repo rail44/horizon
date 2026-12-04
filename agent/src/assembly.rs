@@ -2,6 +2,7 @@
 //! built-in tools, what shows a session's tool calls, the settings the
 //! parts give a session, and the parts of a session a person started.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use oi_kit_agent::exit_on_error::ExitOnErrorOperation;
@@ -10,12 +11,13 @@ use oi_kit_agent::tool::ToolOperation;
 use oi_kit_agent::unhandled_tool_calls::UnhandledToolCallsOperation;
 
 use crate::context::{Clearing, Compaction};
+use crate::parts::Data;
 use crate::parts::{Calls, Part, Settings, ShowsCalls};
 use crate::provider::{self, Models};
-use crate::record::{Folded, Record};
+use crate::record::{Folded, Record, fold};
 use crate::reports::JobReports;
 use crate::titles::{self, Titling};
-use crate::tools::jobs::JobsPart;
+use crate::tools::jobs::{self, Jobs, JobsPart};
 use crate::tools::worktree::WorktreePart;
 use crate::tools::{Group, Provider, bash, fs, web, worktree};
 use crate::turn::{self, Effect, Loaded, Run, Store};
@@ -43,7 +45,7 @@ impl Turn<'_> {
 
     /// Whether the session is a task's child.
     pub(crate) fn is_child(&self) -> bool {
-        self.store.task().is_some()
+        self.store.data.get::<task::Task>().is_some()
     }
 }
 
@@ -145,7 +147,7 @@ pub(crate) fn session_parts(
     });
     vec![
         Arc::new(fs::Versions::new(store.place(), record.clone())),
-        Arc::new(JobsPart(store.jobs().clone())),
+        Arc::new(JobsPart(store.data.get_or_default::<Jobs>())),
         Arc::new(Titling::new(record.clone(), maker)),
         Arc::new(WorktreePart::new(record)),
     ]
@@ -167,6 +169,43 @@ pub(crate) fn listed(record: &Record) -> Option<Listed> {
     Some(Listed {
         title: titles::listed(record),
     })
+}
+
+/// What the parts of the session of `record`, started in `started_in`,
+/// keep as it is opened: its jobs, none of which runs any more, as they
+/// ran in an agent process that is gone; and, for a task's child, the task
+/// that started it, with no jobs of its own.
+pub(crate) fn data(record: &Record, started_in: &Path) -> Data {
+    let data = Data::default();
+    let task = task::of(record);
+    let jobs = data.insert(Jobs::new(
+        Some(record.clone()),
+        task.is_some()
+            .then_some("a task's session runs no background jobs"),
+    ));
+    if let Some(task) = task {
+        data.insert(task);
+    }
+    if let Ok(lines) = record.lines() {
+        let (started, tasks) = jobs::recorded(&fold(&lines));
+        jobs.lost_tasks(tasks.into_iter().collect());
+        let started = (started.into_iter())
+            .map(|(id, (command, log))| jobs::Listing {
+                id,
+                command,
+                cwd: started_in.to_path_buf(),
+                log: PathBuf::from(log),
+            })
+            .collect();
+        jobs.lost(started);
+    }
+    data
+}
+
+/// Where the session of `folded` works when not where it was started: the
+/// worktree it entered last.
+pub(crate) fn root(folded: &Folded) -> Option<PathBuf> {
+    worktree::entered(&folded.conversation).map(|entered| entered.root)
 }
 
 #[cfg(test)]

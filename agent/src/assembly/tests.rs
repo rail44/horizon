@@ -34,11 +34,13 @@ fn record(dir: &Path, child: bool, options: &[(&str, Value)]) -> Record {
 }
 
 fn store(dir: &Path, record: Record) -> Store {
+    let data = data(&record, dir);
     Store::new(
         "s",
         record,
         crate::tools::place::Places::for_test(dir),
         dir,
+        data,
         None,
     )
 }

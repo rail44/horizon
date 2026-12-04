@@ -27,11 +27,8 @@ use crate::decision::Decisions;
 use crate::parts::{Data, Show};
 use crate::provider::Model;
 use crate::record::{Entry, Folded, MessageEdit, Record, Section, State, apply_sections, fold};
-use crate::task::{self, Task};
 use crate::tools::HasPlace;
-use crate::tools::jobs::{self, Jobs};
 use crate::tools::place::{Place, Places};
-use crate::tools::worktree;
 use oi_kit_agent::tool::ToolProvider;
 
 /// What a pass of the machine does, as the record keeps it.
@@ -139,39 +136,16 @@ pub(crate) struct Store {
 }
 
 impl Store {
-    /// Session `id`'s store, of `record`, started in `started_in`.
+    /// Session `id`'s store, of `record`, started in `started_in`, its
+    /// parts keeping `data`.
     pub(crate) fn new(
         id: &str,
         record: Record,
         places: Places,
         started_in: &Path,
+        data: Data,
         client_tools: Option<Arc<ClientTools>>,
     ) -> Self {
-        let data = Arc::new(Data::default());
-        let task = task::of(&record);
-        let jobs = data.insert(Jobs::new(
-            Some(record.clone()),
-            task.is_some()
-                .then_some("a task's session runs no background jobs"),
-        ));
-        if let Some(task) = task {
-            data.insert(task);
-        }
-        // Jobs the record says were running ran in an agent process that
-        // is gone.
-        if let Ok(lines) = record.lines() {
-            let (started, tasks) = jobs::recorded(&fold(&lines));
-            jobs.lost_tasks(tasks.into_iter().collect());
-            let started = (started.into_iter())
-                .map(|(id, (command, log))| jobs::Listing {
-                    id,
-                    command,
-                    cwd: started_in.to_path_buf(),
-                    log: PathBuf::from(log),
-                })
-                .collect();
-            jobs.lost(started);
-        }
         let place = Arc::new(places.place(id, started_in, started_in));
         Self {
             id: id.to_string(),
@@ -179,19 +153,9 @@ impl Store {
             started_in: started_in.to_path_buf(),
             places,
             place: Mutex::new(place),
-            data,
+            data: Arc::new(data),
             client_tools,
         }
-    }
-
-    /// The session's background jobs.
-    pub(crate) fn jobs(&self) -> Arc<Jobs> {
-        self.data.get_or_default()
-    }
-
-    /// What started the session, when another session did with `task`.
-    pub(crate) fn task(&self) -> Option<Arc<Task>> {
-        self.data.get()
     }
 
     /// Where the session works now.
@@ -204,8 +168,7 @@ impl Store {
 
     pub(crate) fn load(&self) -> Result<Loaded> {
         let folded = fold(&self.record.lines()?);
-        let root = (worktree::entered(&folded.conversation))
-            .map_or_else(|| self.started_in.clone(), |entered| entered.root);
+        let root = assembly::root(&folded).unwrap_or_else(|| self.started_in.clone());
         let place = {
             let mut place = self.place.lock().unwrap_or_else(PoisonError::into_inner);
             let canonical = root.canonicalize().unwrap_or_else(|_| root.clone());

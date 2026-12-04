@@ -96,6 +96,7 @@ async fn a_turn_answers_the_recorded_conversation_with_the_recorded_prompt_and_r
         record.clone(),
         crate::tools::place::Places::for_test(dir.path()),
         dir.path(),
+        assembly::data(&record, dir.path()),
         None,
     );
     let (events, mut heard) = tokio::sync::mpsc::unbounded_channel();

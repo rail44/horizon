@@ -47,7 +47,7 @@ ACP の側は、セッションの時機ごとに部品を呼ぶ(`Part`): 見せ
 
 人が始めたセッションの部品は、読んだファイルの版(`tools::fs::Versions`。持ったときに、記録の呼び出しの結果から作業場所に戻す)、ジョブと子(`tools::jobs::JobsPart`)、タイトル(`titles::Titling`)、worktree(`tools::worktree::WorktreePart`)。部品を組むのは `agent/src/assembly.rs` の一か所で、ここで組み込みのツールの組(`tool_groups`)、呼び出しを見せる部品(`calls`)、部品がセッションに出す設定(`settings`)も組む。`task` の子のセッションは部品を持たない。skill のファイルが読めなかったことは、skill の step(`skills::step`)が同じ見せ先に通知として出す。
 
-セッションを持つ間に部品が保つものは、型ごとに一つの値を置くセッションの置き場(`parts::Data`。Codex の `ExtensionData` と同じ形)に置く: バックグラウンドのジョブと子(`Jobs`)、人が許したこと(届く host と主チェックアウトへの書き込み、`approval::Allowed`)、ターンの始めの承認の mode、子であること(`task::Task`)、ツールが触れたファイル(`tools::Reached`)、読めなかったと伝えた skill のファイル(`skills::Told`)。置き場はセッションの作業場所より長く生き、worktree に入って作業場所が変わっても残る。作業場所(`tools::place::Place`)が持つのは、作業場所そのもの、grants、sandbox、一時ディレクトリ、読んだファイルの版だけ。組み込みのツールは作業場所と置き場を合わせたもの(`tools::Working`)で動く。検索のサービスと指示文の読み方はエージェント全体のもの(`Services`)で、ターンの組み立てが使う部品に渡す。
+セッションを持つ間に部品が保つものは、型ごとに一つの値を置くセッションの置き場(`parts::Data`。Codex の `ExtensionData` と同じ形)に置く: バックグラウンドのジョブと子(`Jobs`)、人が許したこと(届く host と主チェックアウトへの書き込み、`approval::Allowed`)、ターンの始めの承認の mode、子であること(`task::Task`)、ツールが触れたファイル(`tools::Reached`)、読めなかったと伝えた skill のファイル(`skills::Told`)。置き場はセッションの作業場所より長く生き、worktree に入って作業場所が変わっても残る。開いたときの置き場の中身(ジョブと、前のプロセスで動いていて失われたジョブと子、子であること)は `assembly.rs` の `data` が記録から組み、セッションがどこで作業するか(最後に入った worktree)は同じく `root` が記録から答える。ターンの記録を持つ `turn.rs` の `Store` は、部品の名前を知らない。作業場所(`tools::place::Place`)が持つのは、作業場所そのもの、grants、sandbox、一時ディレクトリ、読んだファイルの版だけ。組み込みのツールは作業場所と置き場を合わせたもの(`tools::Working`)で動く。検索のサービスと指示文の読み方はエージェント全体のもの(`Services`)で、ターンの組み立てが使う部品に渡す。
 
 子を動かす `task` の実装(`agent/src/acp/tasks.rs`)は、ターンを回す ACP の側の仕組みで子を動かすので、ACP の側にある。`session/list` の一行(タイトルと、子を出さないこと)は、セッションを持たずに記録だけから `assembly.rs` の `listed` が作り、ACP の側はそれを写す。
 

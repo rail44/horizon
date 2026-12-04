@@ -452,7 +452,15 @@ impl Agent {
                 }
             });
         }
-        let store = Store::new(id, record.clone(), self.places.clone(), cwd, client_tools);
+        let data = assembly::data(&record, cwd);
+        let store = Store::new(
+            id,
+            record.clone(),
+            self.places.clone(),
+            cwd,
+            data,
+            client_tools,
+        );
         let parts = assembly::session_parts(&store, record, self.models.clone());
         let (agent, session_id) = (Arc::downgrade(self), id.to_string());
         let show: Show = Arc::new(move |shown| {
@@ -484,7 +492,8 @@ impl Agent {
         cwd: &std::path::Path,
         handed: Option<Arc<crate::client_tools::ClientTools>>,
     ) -> Arc<Session> {
-        let store = Store::new(id, record, self.places.clone(), cwd, handed);
+        let data = assembly::data(&record, cwd);
+        let store = Store::new(id, record, self.places.clone(), cwd, data, handed);
         let session = Arc::new(Session {
             store: Arc::new(store),
             parts: Vec::new(),
