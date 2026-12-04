@@ -223,56 +223,6 @@ impl WebFetch {
     }
 }
 
-/// A call's input, decoded by the tool it names.
-#[derive(Clone, Debug)]
-pub(crate) enum Input {
-    ReadFile(ReadFile),
-    Glob(Glob),
-    Grep(Grep),
-    WriteFile(WriteFile),
-    EditFiles(EditFiles),
-    Bash(Bash),
-    BashStop(BashStop),
-    WorktreeEnter,
-    WebSearch(WebSearch),
-    WebFetch(WebFetch),
-}
-
-impl Input {
-    /// `arguments` as the input of tool `name`; why not, when they are not.
-    pub(crate) fn parse(name: &str, arguments: serde_json::Value) -> Result<Self, String> {
-        fn decode<T: serde::de::DeserializeOwned>(
-            name: &str,
-            arguments: serde_json::Value,
-        ) -> Result<T, String> {
-            serde_json::from_value(arguments)
-                .map_err(|error| format!("invalid {name} input: {error}"))
-        }
-        Ok(match name {
-            "fs_read" => Self::ReadFile(decode(name, arguments)?),
-            "fs_glob" => Self::Glob(decode(name, arguments)?),
-            "fs_grep" => Self::Grep(decode(name, arguments)?),
-            "fs_write" => Self::WriteFile(decode(name, arguments)?),
-            "fs_edit" => Self::EditFiles(decode(name, arguments)?),
-            "bash" => {
-                let bash: Bash = decode(name, arguments)?;
-                if bash.command.trim().is_empty() {
-                    return Err("invalid bash input: `command` is empty".into());
-                }
-                Self::Bash(bash)
-            }
-            "bash_stop" => Self::BashStop(decode(name, arguments)?),
-            "web_search" => Self::WebSearch(decode(name, arguments)?),
-            "web_fetch" => Self::WebFetch(decode(name, arguments)?),
-            "worktree_enter" => {
-                let _: NoArguments = decode(name, arguments)?;
-                Self::WorktreeEnter
-            }
-            other => return Err(format!("no tool `{other}`")),
-        })
-    }
-}
-
 /// The input of a tool that takes none.
 #[derive(Clone, Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]

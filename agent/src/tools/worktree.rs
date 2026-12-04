@@ -22,9 +22,9 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use super::bash::GIT_ROUTING;
-use super::input::{self, Input};
+use super::input::{self, NoArguments};
 use super::output::{self as response, Response};
-use super::{Group, Reach, Working, parsed, schema};
+use super::{Group, Reach, Working, decoded, not_a_tool, schema};
 use crate::parts::{Part, Severity, Shown, ShowsCalls};
 use crate::record::{Record, fold};
 
@@ -361,6 +361,17 @@ impl Part for WorktreePart {
 /// `worktree_enter` as a group.
 pub(crate) struct Worktree;
 
+impl Worktree {
+    /// Whether `arguments` are the input of `name`, `worktree_enter`: it
+    /// takes none.
+    fn parse(name: &str, arguments: Value) -> Result<(), Response> {
+        match name {
+            TOOL => decoded::<NoArguments>(name, arguments).map(|_| ()),
+            other => Err(not_a_tool(other)),
+        }
+    }
+}
+
 #[async_trait]
 impl Group for Worktree {
     fn definitions(&self) -> Vec<Tool> {
@@ -394,7 +405,7 @@ impl Group for Worktree {
         arguments: Value,
         _cancel: &CancellationToken,
     ) -> Response {
-        if let Err(response) = parsed(name, arguments) {
+        if let Err(response) = Self::parse(name, arguments) {
             return response;
         }
         let root = working.root().to_path_buf();
@@ -408,13 +419,11 @@ impl Group for Worktree {
 
     /// It makes a worktree beside the checkout, and changes nothing in it.
     fn reach(&self, _working: &Working, name: &str, arguments: &Value) -> Option<Reach> {
-        match parsed(name, arguments.clone()).ok()? {
-            Input::WorktreeEnter => Some(Reach {
-                changes: Some("changes the repository"),
-                ..Reach::default()
-            }),
-            _ => None,
-        }
+        Self::parse(name, arguments.clone()).ok()?;
+        Some(Reach {
+            changes: Some("changes the repository"),
+            ..Reach::default()
+        })
     }
 }
 

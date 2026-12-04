@@ -15,12 +15,12 @@ use async_trait::async_trait;
 use rmcp::model::Tool;
 use serde_json::Value;
 
-use super::input::{Bash, BashStop, Input};
+use super::input::{Bash, BashStop};
 use super::jobs::{GivenBack, Listing};
 use super::output::{BashOutput, BashTermination, Response};
 use super::process::{Collected, Process};
 use super::worktree::{self, GitDirs};
-use super::{Group, Reach, Working, parsed, schema};
+use super::{Group, Reach, Working, decoded, not_a_tool, schema};
 use crate::parts::{Call, Kind, ShowsCalls};
 
 /// The most characters of output a call shows.
@@ -560,6 +560,32 @@ fn signal_suffix(_status: ExitStatus) -> String {
     String::new()
 }
 
+/// A call of `bash` or `bash_stop`, decoded.
+enum ShellCall {
+    Bash(Bash),
+    BashStop(BashStop),
+}
+
+impl ShellCall {
+    /// `arguments` as the input of `name`, or the response that says why
+    /// they are not.
+    fn parse(name: &str, arguments: Value) -> Result<Self, Response> {
+        Ok(match name {
+            "bash" => {
+                let bash: Bash = decoded(name, arguments)?;
+                if bash.command.trim().is_empty() {
+                    return Err(super::output::error(
+                        "invalid bash input: `command` is empty",
+                    ));
+                }
+                Self::Bash(bash)
+            }
+            "bash_stop" => Self::BashStop(decoded(name, arguments)?),
+            other => return Err(not_a_tool(other)),
+        })
+    }
+}
+
 /// `bash` and `bash_stop` as a group.
 pub(crate) struct Shell;
 
@@ -613,24 +639,25 @@ impl Group for Shell {
         arguments: Value,
         cancel: &CancellationToken,
     ) -> Response {
-        match parsed(name, arguments) {
-            Ok(Input::Bash(input)) => run(working, &input, cancel).await,
-            Ok(Input::BashStop(BashStop { job_id })) => match working.jobs().stop(&job_id).await {
-                true => Response::succeeded(serde_json::json!({
-                    "stopped": job_id,
-                    "message": format!("{job_id} was stopped; you will not be told of it again"),
-                })),
-                false => super::output::error(format!("no background job {job_id} is running")),
-            },
-            Ok(_) => super::output::error("not a shell tool"),
+        match ShellCall::parse(name, arguments) {
+            Ok(ShellCall::Bash(input)) => run(working, &input, cancel).await,
+            Ok(ShellCall::BashStop(BashStop { job_id })) => {
+                match working.jobs().stop(&job_id).await {
+                    true => Response::succeeded(serde_json::json!({
+                        "stopped": job_id,
+                        "message": format!("{job_id} was stopped; you will not be told of it again"),
+                    })),
+                    false => super::output::error(format!("no background job {job_id} is running")),
+                }
+            }
             Err(response) => response,
         }
     }
 
     fn reach(&self, working: &Working, name: &str, arguments: &Value) -> Option<Reach> {
         let mut reach = Reach::default();
-        match parsed(name, arguments.clone()).ok()? {
-            Input::Bash(input) => {
+        match ShellCall::parse(name, arguments.clone()).ok()? {
+            ShellCall::Bash(input) => {
                 reach.runs_on_host = !contained(working, &input);
                 if !reach.runs_on_host {
                     reach.hosts = (input.domains.iter())
@@ -640,8 +667,7 @@ impl Group for Shell {
                 }
             }
             // It stops what the session itself started.
-            Input::BashStop(_) => {}
-            _ => return None,
+            ShellCall::BashStop(_) => {}
         }
         Some(reach)
     }

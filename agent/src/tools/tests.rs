@@ -322,10 +322,7 @@ fn a_session_reaches_its_granted_hosts_and_those_a_person_let_it() {
 
 /// `bash`'s input for `command`.
 fn bash_input(command: &str) -> input::Bash {
-    match Input::parse("bash", json!({ "command": command })).unwrap() {
-        Input::Bash(bash) => bash,
-        _ => unreachable!(),
-    }
+    serde_json::from_value(json!({ "command": command })).unwrap()
 }
 
 /// Runs git in `dir`, sent to `dir`'s repository whatever the test's
