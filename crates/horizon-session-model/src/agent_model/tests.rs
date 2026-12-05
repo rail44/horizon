@@ -552,3 +552,59 @@ fn the_commands_offered_are_the_last_list_the_agent_gave() {
     apply(&mut model, commands(&[]));
     assert!(model.commands.is_empty());
 }
+
+#[test]
+fn a_block_that_is_not_text_is_said_in_a_line_of_what_it_is() {
+    let mut model = AgentModel::default();
+    apply(
+        &mut model,
+        wire(json!({
+            "sessionUpdate": "agent_message", "messageId": "m",
+            "content": [
+                { "type": "text", "text": "The chart:" },
+                { "type": "image", "data": "", "mimeType": "image/png" },
+                { "type": "resource_link", "name": "plan.md", "uri": "file:///w/plan.md" },
+            ],
+        })),
+    );
+    let AgentFrameItem::Message(message) = &model.frame.items[0] else {
+        panic!("a message");
+    };
+    assert_eq!(
+        message.text,
+        "The chart:\n[image: image/png]\n\n[link: plan.md (file:///w/plan.md)]\n"
+    );
+
+    // In a tool call's content, it is an item of its own.
+    apply(
+        &mut model,
+        wire(json!({
+            "sessionUpdate": "tool_call_content_chunk", "toolCallId": "call",
+            "content": {
+                "type": "content",
+                "content": { "type": "audio", "data": "", "mimeType": "audio/wav" },
+            },
+        })),
+    );
+    let AgentFrameItem::ToolCall(call) = &model.frame.items[1] else {
+        panic!("a tool call");
+    };
+    assert_eq!(
+        call.content,
+        [ToolContent::Text("[audio: audio/wav]".to_string())]
+    );
+}
+
+#[test]
+fn a_terminal_is_known_from_its_first_output() {
+    let mut model = AgentModel::default();
+    apply(
+        &mut model,
+        wire(json!({
+            "sessionUpdate": "terminal_output_chunk", "terminalId": "job_1", "data": "aGk=",
+        })),
+    );
+    let terminal = &model.terminals[0];
+    assert_eq!(terminal.terminal_id, "job_1");
+    assert_eq!(terminal.command, None);
+}

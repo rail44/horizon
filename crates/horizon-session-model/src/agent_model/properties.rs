@@ -150,10 +150,23 @@ pub(crate) enum Step {
         content: ListPatch<Part>,
         output: Patch,
     },
+    /// One item added to what a tool call has produced.
+    ToolChunk {
+        #[ephyra(gen = gens::int(0u8..=2))]
+        id: u8,
+        part: Part,
+    },
     Compaction {
         #[ephyra(gen = gens::int(0u8..=2))]
         id: u8,
         summary: Patch,
+    },
+    /// Text added to a compaction's summary.
+    SummaryChunk {
+        #[ephyra(gen = gens::int(0u8..=2))]
+        id: u8,
+        #[ephyra(gen = word(0))]
+        text: String,
     },
     Running,
     RequiresAction,
@@ -237,12 +250,12 @@ impl Part {
     }
 
     /// What the client draws of it: text, or the files a change names
-    /// (where it leaves them) and whether each was added; nothing of a
-    /// block that is not text.
+    /// (where it leaves them) and whether each was added; of a block that
+    /// is not text, a line that says what it is.
     fn drawn(&self) -> Option<ToolContent> {
         match self {
             Self::Text { text } => Some(ToolContent::Text(text.clone())),
-            Self::Image => None,
+            Self::Image => Some(ToolContent::Text("[image: image/png]".to_string())),
             Self::Diff { changes, patch } => Some(ToolContent::Diff {
                 changes: (changes.iter())
                     .map(|(change, _, to)| (to.path(), *change == Change::Add))
@@ -332,8 +345,14 @@ impl Step {
                 };
                 update(v2::SessionUpdate::ToolCallUpdate(call))
             }
+            Self::ToolChunk { id, part } => update(v2::SessionUpdate::ToolCallContentChunk(
+                v2::ToolCallContentChunk::new(occurrence(*id), part.sent()),
+            )),
             Self::Compaction { id, summary } => update(v2::SessionUpdate::CompactionUpdate(
                 v2::CompactionUpdate::new(format!("c-{id}")).summary(blocks(summary)),
+            )),
+            Self::SummaryChunk { id, text } => update(v2::SessionUpdate::CompactionSummaryChunk(
+                v2::CompactionSummaryChunk::new(format!("c-{id}"), text.as_str().into()),
             )),
             Self::Running => state(v2::StateUpdate::Running(v2::RunningStateUpdate::new())),
             Self::RequiresAction => state(v2::StateUpdate::RequiresAction(
@@ -552,6 +571,29 @@ impl Expected {
         &mut self.lines[index]
     }
 
+    /// The tool call `id` names. A tool call is pending, and of no kind,
+    /// until its updates say otherwise.
+    fn tool(&mut self, id: &str) -> &mut Line {
+        let new = Line::Tool {
+            id: id.to_string(),
+            status: ToolCallStatus::Pending,
+            kind: ToolKind::Other,
+            locations: Vec::new(),
+            content: Vec::new(),
+            output: None,
+        };
+        self.item("tool", id, new)
+    }
+
+    /// The compaction `id` names, with no summary until one is given.
+    fn compaction(&mut self, id: &str) -> &mut Line {
+        let new = Line::Compaction {
+            id: id.to_string(),
+            summary: String::new(),
+        };
+        self.item("compaction", id, new)
+    }
+
     fn step(&mut self, step: &Step) {
         match step {
             Step::Chunk { said, id, text } => {
@@ -589,16 +631,6 @@ impl Expected {
                 output,
             } => {
                 let id = occurrence(*id);
-                // A tool call is pending, and of no kind, until its updates
-                // say otherwise.
-                let new = Line::Tool {
-                    id: id.clone(),
-                    status: ToolCallStatus::Pending,
-                    kind: ToolKind::Other,
-                    locations: Vec::new(),
-                    content: Vec::new(),
-                    output: None,
-                };
                 let Line::Tool {
                     status: had_status,
                     kind: had_kind,
@@ -606,7 +638,7 @@ impl Expected {
                     content: had_content,
                     output: had,
                     ..
-                } = self.item("tool", &id, new)
+                } = self.tool(&id)
                 else {
                     unreachable!("a tool call");
                 };
@@ -641,17 +673,26 @@ impl Expected {
                     Patch::Set { text } => *had = Some(text.as_str().into()),
                 }
             }
-            Step::Compaction { id, summary } => {
-                let id = format!("c-{id}");
-                let new = Line::Compaction {
-                    id: id.clone(),
-                    summary: String::new(),
+            Step::ToolChunk { id, part } => {
+                // A chunk appends; one for a call not seen makes it.
+                let Line::Tool { content, .. } = self.tool(&occurrence(*id)) else {
+                    unreachable!("a tool call");
                 };
-                let Line::Compaction { summary: had, .. } = self.item("compaction", &id, new)
+                content.extend(part.drawn());
+            }
+            Step::Compaction { id, summary } => {
+                let Line::Compaction { summary: had, .. } = self.compaction(&format!("c-{id}"))
                 else {
                     unreachable!("a compaction");
                 };
                 patched(had, summary);
+            }
+            Step::SummaryChunk { id, text } => {
+                // A chunk appends; one for a compaction not seen makes it.
+                let Line::Compaction { summary, .. } = self.compaction(&format!("c-{id}")) else {
+                    unreachable!("a compaction");
+                };
+                summary.push_str(text);
             }
             Step::Running | Step::RequiresAction => {
                 self.phase = Some(match step {

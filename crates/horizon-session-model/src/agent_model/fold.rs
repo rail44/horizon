@@ -167,6 +167,20 @@ impl AgentModel {
                 apply_subagent(&mut self.subagents, update)
             }
             v2::SessionUpdate::ToolCallUpdate(update) => self.apply_tool_call(update),
+            // A chunk adds one item to what the call has produced.
+            v2::SessionUpdate::ToolCallContentChunk(chunk) => {
+                let call = self.tool_call_mut(chunk.tool_call_id.to_string());
+                call.content.extend(tool_content(chunk.content));
+            }
+            v2::SessionUpdate::CompactionSummaryChunk(chunk) => {
+                let compaction = self.compaction_mut(chunk.compaction_id.0.to_string());
+                compaction.summary.push_str(&block_text(&chunk.content));
+            }
+            // The terminal is known from its first chunk; its output is not
+            // kept, as nothing shows it.
+            v2::SessionUpdate::TerminalOutputChunk(chunk) => {
+                terminal_mut(&mut self.terminals, chunk.terminal_id.to_string());
+            }
             v2::SessionUpdate::SessionInfoUpdate(update) => match update.title {
                 MaybeUndefined::Value(title) => self.title = Some(title),
                 MaybeUndefined::Null => self.title = None,
@@ -361,13 +375,9 @@ impl AgentModel {
         }
     }
 
-    fn apply_tool_call(&mut self, update: v2::ToolCallUpdate) {
-        let occurrence_id = update.tool_call_id.to_string();
-        let named = match (&update.name, &update.title) {
-            (MaybeUndefined::Value(name), _) => Some(name.clone()),
-            (_, MaybeUndefined::Value(title)) => Some(title.clone()),
-            _ => None,
-        };
+    /// The tool call `occurrence_id` names: found where it is, or added
+    /// at the end, pending and of no kind.
+    fn tool_call_mut(&mut self, occurrence_id: String) -> &mut ToolCall {
         let index = self.frame.items.iter().position(
             |item| matches!(item, AgentFrameItem::ToolCall(call) if call.occurrence_id == occurrence_id),
         );
@@ -380,7 +390,7 @@ impl AgentModel {
                 self.frame
                     .items
                     .push(AgentFrameItem::ToolCall(Box::new(ToolCall {
-                        occurrence_id: occurrence_id.clone(),
+                        occurrence_id,
                         tool_id: String::new(),
                         title: String::new(),
                         kind: ToolKind::Other,
@@ -396,6 +406,16 @@ impl AgentModel {
         let AgentFrameItem::ToolCall(call) = &mut self.frame.items[index] else {
             unreachable!("index points at a tool call");
         };
+        call
+    }
+
+    fn apply_tool_call(&mut self, update: v2::ToolCallUpdate) {
+        let named = match (&update.name, &update.title) {
+            (MaybeUndefined::Value(name), _) => Some(name.clone()),
+            (_, MaybeUndefined::Value(title)) => Some(title.clone()),
+            _ => None,
+        };
+        let call = self.tool_call_mut(update.tool_call_id.to_string());
         if let Some(named) = named {
             call.tool_id = named;
         }
@@ -469,10 +489,9 @@ impl AgentModel {
         self.frame.items.push(item);
     }
 
-    /// A compaction keeps the place its first update gave it; a later one
-    /// patches its summary.
-    fn apply_compaction(&mut self, update: v2::CompactionUpdate) {
-        let id = update.compaction_id.0.to_string();
+    /// The compaction `id` names: found where it is, or added at the end
+    /// with no summary yet. It keeps the place its first update gave it.
+    fn compaction_mut(&mut self, id: String) -> &mut Compaction {
         let index = self.frame.items.iter().position(
             |item| matches!(item, AgentFrameItem::Compaction(compaction) if compaction.id == id),
         );
@@ -494,6 +513,12 @@ impl AgentModel {
         let AgentFrameItem::Compaction(compaction) = &mut self.frame.items[index] else {
             unreachable!("index points at a compaction");
         };
+        compaction
+    }
+
+    /// A later update of a compaction patches its summary.
+    fn apply_compaction(&mut self, update: v2::CompactionUpdate) {
+        let compaction = self.compaction_mut(update.compaction_id.0.to_string());
         match update.summary {
             MaybeUndefined::Undefined => {}
             MaybeUndefined::Null => compaction.summary.clear(),
@@ -512,10 +537,41 @@ fn turn_end_reason(reason: &v2::StopReason) -> TurnEndReason {
     }
 }
 
+/// A block as text: a text block's own, and of any other, a line that
+/// says what it is.
 fn block_text(block: &v2::ContentBlock) -> String {
     match block {
         v2::ContentBlock::Text(text) => text.text.clone(),
-        _ => String::new(),
+        other => format!("\n{}\n", placeholder(other)),
+    }
+}
+
+/// What stands for a block this client does not draw: its kind, with
+/// what identifies it (a URI, a name, a media type), so that it is not
+/// lost without a word (ACP's content, "SHOULD show a placeholder").
+fn placeholder(block: &v2::ContentBlock) -> String {
+    match block {
+        v2::ContentBlock::Text(text) => text.text.clone(),
+        v2::ContentBlock::Image(image) => match &image.uri {
+            Some(uri) => format!("[image: {uri}]"),
+            None => format!("[image: {}]", image.mime_type.0),
+        },
+        v2::ContentBlock::Audio(audio) => format!("[audio: {}]", audio.mime_type.0),
+        v2::ContentBlock::ResourceLink(link) => {
+            let name = link.title.as_deref().unwrap_or(&link.name);
+            format!("[link: {name} ({})]", link.uri)
+        }
+        v2::ContentBlock::Resource(resource) => match &resource.resource {
+            v2::EmbeddedResourceResource::TextResourceContents(contents) => {
+                format!("[resource: {}]", contents.uri)
+            }
+            v2::EmbeddedResourceResource::BlobResourceContents(contents) => {
+                format!("[resource: {}]", contents.uri)
+            }
+            _ => "[resource]".to_string(),
+        },
+        v2::ContentBlock::Other(other) => format!("[{}]", other.type_),
+        _ => "[content]".to_string(),
     }
 }
 
@@ -537,13 +593,13 @@ fn tool_kind(kind: &v2::ToolKind) -> ToolKind {
     }
 }
 
-/// One item of a tool call's `content` this client draws: text, or a
-/// change of files.
+/// One item of a tool call's `content` this client draws: text (a block
+/// that is not text, as what stands for it), or a change of files.
 fn tool_content(content: v2::ToolCallContent) -> Option<ToolContent> {
     match content {
         v2::ToolCallContent::Content(content) => match content.content {
             v2::ContentBlock::Text(text) => Some(ToolContent::Text(text.text)),
-            _ => None,
+            other => Some(ToolContent::Text(placeholder(&other))),
         },
         v2::ToolCallContent::Diff(diff) => Some(ToolContent::Diff {
             changes: (diff.changes.into_iter())
@@ -767,8 +823,8 @@ pub fn apply_subagent(subagents: &mut Vec<Subagent>, update: v2::SubagentUpdate)
 
 /// A terminal is kept from its first update; what an update says patches
 /// it, and one that exited can no longer be stopped.
-pub fn apply_terminal(terminals: &mut Vec<BackgroundTerminal>, update: v2::TerminalUpdate) {
-    let id = update.terminal_id.to_string();
+/// The terminal `id` names: found, or added with nothing known of it.
+fn terminal_mut(terminals: &mut Vec<BackgroundTerminal>, id: String) -> &mut BackgroundTerminal {
     let index = match (terminals.iter()).position(|terminal| terminal.terminal_id == id) {
         Some(index) => index,
         None => {
@@ -781,7 +837,11 @@ pub fn apply_terminal(terminals: &mut Vec<BackgroundTerminal>, update: v2::Termi
             terminals.len() - 1
         }
     };
-    let terminal = &mut terminals[index];
+    &mut terminals[index]
+}
+
+pub fn apply_terminal(terminals: &mut Vec<BackgroundTerminal>, update: v2::TerminalUpdate) {
+    let terminal = terminal_mut(terminals, update.terminal_id.to_string());
     match update.command {
         MaybeUndefined::Undefined => {}
         MaybeUndefined::Null => terminal.command = None,
