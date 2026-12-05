@@ -71,6 +71,7 @@ pub(crate) mod styles {
         .dot.failed { background: var(--danger); }
         .dot.running { background: var(--accent); }
         .dot.denied { background: var(--warning); }
+        .dot.unfinished { background: none; border: var(--line) solid var(--text-muted); }
         .target { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
                   white-space: nowrap; }
         .mono { font-size: var(--meta-size); line-height: var(--meta-line);
@@ -758,6 +759,8 @@ fn live_line(turn: Accessor<Turn>, state: Agent) -> El {
             tone: components::Tone::Accent.into(),
             text: (move || match live() {
                 Some(Live::Approving(_)) => chrome::APPROVAL_NEEDED.to_string(),
+                Some(Live::Unknown) => chrome::UNKNOWN.to_string(),
+                Some(Live::Busy) => chrome::BUSY.to_string(),
                 _ => chrome::RUNNING.to_string(),
             })
             .into(),
@@ -769,7 +772,7 @@ fn live_line(turn: Accessor<Turn>, state: Agent) -> El {
                     Live::Thinking => thinking(),
                     Live::Calling(title) => el("span").class(styles::TARGET).text(title),
                     Live::Approving(approval) => approval_answer(&approval, state),
-                    Live::Working => el("span"),
+                    Live::Working | Live::Unknown | Live::Busy => el("span"),
                 })),
         )
         .child(stop_button(state))
@@ -780,7 +783,7 @@ fn live_line(turn: Accessor<Turn>, state: Agent) -> El {
 type Ended = (Option<TurnState>, Option<String>);
 
 fn turn_end(turn: &Turn) -> Option<Ended> {
-    let label = matches!(turn.state, TurnState::Stopped | TurnState::Failed).then_some(turn.state);
+    let label = (!matches!(turn.state, TurnState::Done | TurnState::Running)).then_some(turn.state);
     let elapsed = (turn.elapsed.clone()).filter(|_| turn.state == TurnState::Done);
     (label.is_some() || elapsed.is_some()).then_some((label, elapsed))
 }
@@ -789,6 +792,9 @@ fn turn_end_line((label, elapsed): Ended) -> El {
     let end = el("div").class(styles::END);
     let label = label.map(|state| match state {
         TurnState::Failed => (components::Tone::Danger, chrome::FAILED),
+        TurnState::TokenLimit => (components::Tone::Warning, chrome::TOKEN_LIMIT),
+        TurnState::RequestLimit => (components::Tone::Warning, chrome::REQUEST_LIMIT),
+        TurnState::Refused => (components::Tone::Muted, chrome::REFUSED),
         _ => (components::Tone::Muted, chrome::STOPPED),
     });
     if let Some((tone, label)) = label {
@@ -849,9 +855,16 @@ fn call_row(receipt: usize, index: usize, call: &Call, state: Agent) -> El {
                 CallStatus::Failed => Some(styles::FAILED),
                 CallStatus::Running => Some(styles::RUNNING),
                 CallStatus::Denied => Some(styles::DENIED),
+                CallStatus::Paused | CallStatus::Unfinished => Some(styles::UNFINISHED),
             },
         ))))
         .child(el("span").class(styles::TARGET).text(&call.title));
+    if call.status == CallStatus::Paused {
+        row.child(Chip {
+            tone: components::Tone::Muted.into(),
+            text: chrome::PAUSED.into(),
+        });
+    }
     let block = el("div").class(styles::CALL).child(row);
     if let Some(body) = call.body.clone() {
         row.on("click", move |_| {

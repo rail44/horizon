@@ -223,7 +223,7 @@ pub struct ActivityEntry {
     /// session's program, the Program Status Protocol's (OSC 7501):
     /// `idle`, `working`, `done`, `blocked` or `error`. For an agent
     /// session: `starting`, `running`, `running-a-tool`,
-    /// `waiting-for-input`, `waiting-for-approval`, `cancelled`,
+    /// `waiting-for-input`, `waiting-for-approval`, `unknown`, `cancelled`,
     /// `completed`, `failed`, `paused`, `terminated`, `loading` or
     /// `unavailable`.
     pub state: String,

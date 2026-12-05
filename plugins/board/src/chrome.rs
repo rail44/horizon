@@ -38,6 +38,7 @@ pub const AGENT: &str = "Agent";
 // ---------------------------------------------------------------------------
 
 pub const LOADING: &str = "Loading";
+pub const UNKNOWN: &str = "Unknown";
 pub const UNREACHABLE: &str = "Unreachable";
 pub const STARTING: &str = "Starting";
 pub const RUNNING: &str = "Running";

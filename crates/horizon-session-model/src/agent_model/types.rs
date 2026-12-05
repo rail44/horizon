@@ -73,6 +73,8 @@ pub struct Thought {
 pub enum ToolCallStatus {
     Pending,
     InProgress,
+    /// Started, not running now, and waiting for something to resume it.
+    Paused,
     Completed,
     Failed,
     Cancelled,
@@ -146,7 +148,7 @@ impl ToolCall {
     /// tell (`transcript::build_tool_call_views`).
     pub fn outcome(&self) -> Option<ToolOutcome> {
         match self.status {
-            ToolCallStatus::Pending | ToolCallStatus::InProgress => None,
+            ToolCallStatus::Pending | ToolCallStatus::InProgress | ToolCallStatus::Paused => None,
             ToolCallStatus::Completed => Some(ToolOutcome::Succeeded),
             ToolCallStatus::Failed => Some(ToolOutcome::Failed),
             ToolCallStatus::Cancelled => Some(ToolOutcome::Cancelled),
@@ -219,7 +221,39 @@ pub enum TurnEndReason {
     Completed,
     Cancelled,
     Failed,
+    /// `max_turn_requests`: the model was asked as many times as the work
+    /// may.
     HaltedByIterationCap,
+    /// `max_tokens`: the model's output reached its limit.
+    MaxTokens,
+    /// `refusal`: the agent refused to go on.
+    Refusal,
+    /// No stop reason, or one this client does not know: the work ended,
+    /// and how is not known.
+    Unrecognized,
+}
+
+/// The work a state reported as going on in the background
+/// (`background`), when it reported it: what a turn that ended left
+/// running.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Background {
+    /// The terminals listed, by id.
+    pub terminals: Vec<String>,
+    /// The tool calls listed, by id.
+    pub tool_calls: Vec<String>,
+}
+
+impl Background {
+    /// Whether `call` goes on in the background: it is listed, or it
+    /// shows a terminal that is.
+    pub fn runs(&self, call: &ToolCall) -> bool {
+        self.tool_calls.contains(&call.occurrence_id)
+            || call.content.iter().any(|content| {
+                matches!(content, ToolContent::Reference { target: Reference::Terminal(id), .. }
+                    if self.terminals.contains(id))
+            })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -233,11 +267,13 @@ pub enum AgentFrameItem {
     Notice(Notice),
     Error(String),
     Exited(String),
-    /// Folded from an idle `state_update` carrying a stop reason, plus the
-    /// wall-clock time since the turn opened on this attachment.
+    /// Folded from an idle `state_update` that followed work on this
+    /// attachment, with the wall-clock time since the turn opened, and the
+    /// background work the state reported, if it reported it.
     TurnEnded {
         reason: TurnEndReason,
         elapsed: Duration,
+        background: Option<Background>,
     },
 }
 
@@ -248,6 +284,10 @@ pub enum SessionPhase {
     Running,
     RequiresAction,
     Idle,
+    /// `unknown`: the agent cannot tell what the session does now.
+    Unknown,
+    /// A state this client does not know: busy, until a known one comes.
+    Busy,
     Terminated,
 }
 
@@ -259,6 +299,8 @@ pub enum SessionState {
     ToolRunning,
     WaitingForApproval,
     Idle,
+    Unknown,
+    Busy,
     Terminated,
 }
 
@@ -271,6 +313,8 @@ pub enum SessionStatus {
     ToolRunning,
     WaitingForInput,
     WaitingForApproval,
+    /// What the session does is not known.
+    Unknown,
     Cancelled,
     Paused,
     Completed,

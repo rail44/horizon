@@ -70,6 +70,7 @@ pub fn event_of(message: &str, own: &v2::SessionId) -> Option<AgentEvent> {
             })
         }
         "horizon/ended" => Some(AgentEvent::Ended),
+        "horizon/cancel-sent" => Some(AgentEvent::CancelSent),
         _ => None,
     }
 }

@@ -26,7 +26,7 @@ use crate::agent_display::{
 };
 use crate::agent_model::{
     AgentFrameItem, AgentModel, BackgroundTerminal, MessageRole, SessionMessage, SessionState,
-    Subagent, ToolCallIdentity, ToolOutcome, TurnEndReason, TurnSpan,
+    Subagent, ToolCallIdentity, ToolCallStatus, ToolOutcome, TurnEnd, TurnEndReason, TurnSpan,
     actionable_pending_approval_identities_in, state_indicates_turn_in_flight,
 };
 
@@ -84,10 +84,9 @@ pub fn adapt(
     for identity in &pending {
         approvals.insert(approval_id(identity), identity.clone());
     }
-    let in_flight = state_indicates_turn_in_flight(state);
     let units = units(
         &frame.items,
-        in_flight,
+        state,
         &pending,
         settled,
         frame.settled_revision,
@@ -98,7 +97,12 @@ pub fn adapt(
         },
         None if matches!(
             state,
-            Some(SessionState::Running | SessionState::ToolRunning)
+            Some(
+                SessionState::Running
+                    | SessionState::ToolRunning
+                    | SessionState::Unknown
+                    | SessionState::Busy
+            )
         ) =>
         {
             ComposerMode::Running
@@ -135,7 +139,7 @@ fn status(state: Option<SessionState>, unreachable: bool) -> Status {
         return Status::Unreachable;
     }
     match state {
-        Some(SessionState::Running) => Status::Running,
+        Some(SessionState::Running | SessionState::Unknown | SessionState::Busy) => Status::Running,
         Some(SessionState::ToolRunning) => Status::ToolRunning,
         Some(SessionState::WaitingForApproval) => Status::WaitingForApproval,
         Some(SessionState::Terminated) => Status::Terminated,
@@ -256,7 +260,7 @@ fn task_line(subagent: &Subagent, now_ms: u64) -> Task {
 /// worded before under the same `revision`, and kept there once worded.
 fn units(
     items: &[AgentFrameItem],
-    in_flight: bool,
+    state: Option<SessionState>,
     pending: &[ToolCallIdentity],
     settled: &mut SettledUnits,
     revision: u64,
@@ -269,7 +273,7 @@ fn units(
     for (position, span) in group_into_turns(items).into_iter().enumerate() {
         if span.ended.is_none() {
             units.extend(
-                span_units(items, &span, in_flight, pending)
+                span_units(items, &span, state, pending)
                     .into_iter()
                     .map(Rc::new),
             );
@@ -285,7 +289,7 @@ fn units(
             continue;
         }
         settled.spans.truncate(position);
-        let worded: Vec<Rc<Unit>> = span_units(items, &span, false, pending)
+        let worded: Vec<Rc<Unit>> = span_units(items, &span, None, pending)
             .into_iter()
             .map(Rc::new)
             .collect();
@@ -323,19 +327,19 @@ fn approvals_on(
 /// output precedes its card and one that arrives after follows it. A
 /// message sent into the session after the first output closes the card
 /// so far (done, without elapsed time) and starts the next one; the span's
-/// end state and elapsed time go to the last card. `in_flight` is the
-/// session's state, which only the open span reads.
+/// end state and elapsed time go to the last card. `state` is the
+/// session's, which only the open span reads.
 fn span_units(
     items: &[AgentFrameItem],
     span: &TurnSpan,
-    in_flight: bool,
+    state: Option<SessionState>,
     pending: &[ToolCallIdentity],
 ) -> Vec<Unit> {
     let mut units = Vec::new();
     let turn_items = &items[span.start..span.end];
     let bursts = segment_bursts(turn_items);
-    let running = span.ended.is_none() && in_flight;
-    let ended = span.ended.is_some();
+    let running = span.ended.is_none() && state_indicates_turn_in_flight(state);
+    let ended = span.ended.as_ref();
     let mut before = Vec::new();
     let mut after = Vec::new();
     let mut parts = Vec::new();
@@ -401,7 +405,13 @@ fn span_units(
     }
     let thinking = matches!(turn_items.last(), Some(AgentFrameItem::Thought(_)))
         || !parts.iter().any(|part| matches!(part, TurnPart::Text(_)));
-    let live = running.then(|| live(&parts, thinking));
+    let live = running.then(|| match (live(&parts, thinking), state) {
+        // An approval asked is still to be answered.
+        (live @ Live::Approving(_), _) => live,
+        (_, Some(SessionState::Unknown)) => Live::Unknown,
+        (_, Some(SessionState::Busy)) => Live::Busy,
+        (live, _) => live,
+    });
     let state = match &span.ended {
         Some(end) => turn_state(end.reason),
         None if running => TurnState::Running,
@@ -450,9 +460,13 @@ fn live(parts: &[TurnPart], thinking: bool) -> Live {
 
 fn turn_state(reason: TurnEndReason) -> TurnState {
     match reason {
-        TurnEndReason::Completed => TurnState::Done,
+        // An end of no known reason says only how long it took.
+        TurnEndReason::Completed | TurnEndReason::Unrecognized => TurnState::Done,
         TurnEndReason::Cancelled => TurnState::Stopped,
-        TurnEndReason::Failed | TurnEndReason::HaltedByIterationCap => TurnState::Failed,
+        TurnEndReason::Failed => TurnState::Failed,
+        TurnEndReason::HaltedByIterationCap => TurnState::RequestLimit,
+        TurnEndReason::MaxTokens => TurnState::TokenLimit,
+        TurnEndReason::Refusal => TurnState::Refused,
     }
 }
 
@@ -497,7 +511,7 @@ fn notice(item: &AgentFrameItem) -> Option<Notice> {
 fn receipt(
     key: usize,
     items: &[AgentFrameItem],
-    turn_ended: bool,
+    ended: Option<&TurnEnd>,
     pending: &[ToolCallIdentity],
 ) -> Option<(Receipt, Vec<ToolCallView>)> {
     let views: Vec<ToolCallView> = build_tool_call_views(items);
@@ -506,7 +520,7 @@ fn receipt(
     }
     let calls: Vec<Call> = views
         .iter()
-        .map(|view| call(items, view, turn_ended, pending))
+        .map(|view| call(items, view, ended, pending))
         .collect();
     let receipt = Receipt {
         key,
@@ -523,14 +537,29 @@ fn merge_receipt(receipt: &mut Receipt, next: Receipt, views: &[ToolCallView]) {
     receipt.summary = receipt_summary(views);
 }
 
+/// A call as its receipt shows it. One its turn left without a final
+/// status is cancelled only when the turn's idle state reported the work
+/// going on in the background, and it was not part of it (ACP: nothing is
+/// abandoned when `background` is not reported).
 fn call(
     items: &[AgentFrameItem],
     view: &ToolCallView,
-    turn_ended: bool,
+    ended: Option<&TurnEnd>,
     pending: &[ToolCallIdentity],
 ) -> Call {
+    let item = match items.get(view.request_index) {
+        Some(AgentFrameItem::ToolCall(call)) => Some(call),
+        _ => None,
+    };
+    let paused = item.is_some_and(|call| call.status == ToolCallStatus::Paused);
+    let abandoned = match (ended.and_then(|end| end.background.as_ref()), item) {
+        (Some(background), Some(call)) => !background.runs(call),
+        _ => false,
+    };
     let status = match &view.outcome {
-        None if turn_ended => CallStatus::Cancelled,
+        None if abandoned => CallStatus::Cancelled,
+        None if paused => CallStatus::Paused,
+        None if ended.is_some() => CallStatus::Unfinished,
         None => CallStatus::Running,
         Some(ToolOutcome::Succeeded) => CallStatus::Done,
         Some(ToolOutcome::Failed) => CallStatus::Failed,
@@ -628,6 +657,7 @@ mod tests {
         AgentFrameItem::TurnEnded {
             reason,
             elapsed: Duration::from_secs(48),
+            background: Some(Default::default()),
         }
     }
 
@@ -1029,7 +1059,11 @@ mod tests {
             (TurnEndReason::Completed, TurnState::Done),
             (TurnEndReason::Cancelled, TurnState::Stopped),
             (TurnEndReason::Failed, TurnState::Failed),
-            (TurnEndReason::HaltedByIterationCap, TurnState::Failed),
+            (TurnEndReason::HaltedByIterationCap, TurnState::RequestLimit),
+            (TurnEndReason::MaxTokens, TurnState::TokenLimit),
+            (TurnEndReason::Refusal, TurnState::Refused),
+            // How it ended is not known: it reads as done, with its time.
+            (TurnEndReason::Unrecognized, TurnState::Done),
         ] {
             let adapted = adapt(
                 &model(

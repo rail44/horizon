@@ -55,6 +55,13 @@ pub enum TurnState {
     Done,
     Stopped,
     Failed,
+    /// It reached the model's output limit (`max_tokens`).
+    TokenLimit,
+    /// It reached the number of requests the work may make
+    /// (`max_turn_requests`).
+    RequestLimit,
+    /// The agent refused to go on (`refusal`).
+    Refused,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -75,6 +82,10 @@ pub enum Live {
     Approving(Approval),
     /// Saying what it has to say, or between one thing and the next.
     Working,
+    /// The agent cannot tell what the session does now (`unknown`).
+    Unknown,
+    /// In a state this client does not know.
+    Busy,
 }
 
 /// A run of tool calls between two pieces of text, summarized on one line.
@@ -98,6 +109,11 @@ pub struct Call {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CallStatus {
     Running,
+    /// Started, and waiting for something to resume it.
+    Paused,
+    /// Its turn ended without a final status for it, and it was not
+    /// shown abandoned: it may still go on.
+    Unfinished,
     Done,
     Failed,
     Denied,

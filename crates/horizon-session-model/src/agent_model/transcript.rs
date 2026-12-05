@@ -29,6 +29,8 @@ pub struct TurnSpan {
 pub struct TurnEnd {
     pub reason: TurnEndReason,
     pub elapsed: Duration,
+    /// The background work reported when it ended, if it was.
+    pub background: Option<Background>,
 }
 
 /// Groups `items` into turn spans: a span opens at any item while none is
@@ -42,7 +44,12 @@ pub fn group_into_turns(items: &[AgentFrameItem]) -> Vec<TurnSpan> {
         if current_start.is_none() {
             current_start = Some(index);
         }
-        if let AgentFrameItem::TurnEnded { reason, elapsed } = item {
+        if let AgentFrameItem::TurnEnded {
+            reason,
+            elapsed,
+            background,
+        } = item
+        {
             let start = current_start.take().unwrap_or(index);
             spans.push(TurnSpan {
                 start,
@@ -50,6 +57,7 @@ pub fn group_into_turns(items: &[AgentFrameItem]) -> Vec<TurnSpan> {
                 ended: Some(TurnEnd {
                     reason: *reason,
                     elapsed: *elapsed,
+                    background: background.clone(),
                 }),
             });
         }

@@ -660,6 +660,9 @@ impl Session {
     pub fn cancel(&self) {
         let notification = v2::CancelSessionNotification::new(self.own.clone());
         (self.generation.connection).notify(AGENT_METHOD_NAMES.session_cancel, &notification);
+        // Its calls are shown cancelled from now (ACP's "preemptively mark").
+        let message = json!({ "method": "horizon/cancel-sent", "params": {} });
+        self.event(AgentEvent::CancelSent, message);
         for held in self.held.take() {
             self.generation.connection.respond(held.id, &cancelled());
             self.resolved(&held.identity, PermissionDecision::Cancelled);
@@ -744,6 +747,7 @@ impl Session {
             (false, Some(SessionStatus::ToolRunning)) => "running-a-tool",
             (false, Some(SessionStatus::WaitingForInput)) => "waiting-for-input",
             (false, Some(SessionStatus::WaitingForApproval)) => "waiting-for-approval",
+            (false, Some(SessionStatus::Unknown)) => "unknown",
             (false, Some(SessionStatus::Cancelled)) => "cancelled",
             (false, Some(SessionStatus::Completed)) => "completed",
             (false, Some(SessionStatus::Failed)) => "failed",

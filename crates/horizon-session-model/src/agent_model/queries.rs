@@ -19,6 +19,8 @@ impl AgentFrame {
             }
             SessionPhase::RequiresAction => SessionState::WaitingForApproval,
             SessionPhase::Idle => SessionState::Idle,
+            SessionPhase::Unknown => SessionState::Unknown,
+            SessionPhase::Busy => SessionState::Busy,
             SessionPhase::Terminated => SessionState::Terminated,
         })
     }
@@ -29,15 +31,24 @@ impl AgentFrame {
     /// session has a message.
     pub fn status(&self) -> Option<SessionStatus> {
         Some(match self.state()? {
-            SessionState::Running => SessionStatus::Running,
+            // A state not known is shown as busy.
+            SessionState::Running | SessionState::Busy => SessionStatus::Running,
             SessionState::ToolRunning => SessionStatus::ToolRunning,
+            SessionState::Unknown => SessionStatus::Unknown,
             SessionState::WaitingForApproval => SessionStatus::WaitingForApproval,
             SessionState::Terminated => SessionStatus::Terminated,
             SessionState::Idle => match self.turn_end_reason {
                 Some(TurnEndReason::Failed) => SessionStatus::Failed,
                 Some(TurnEndReason::Cancelled) => SessionStatus::Cancelled,
-                Some(TurnEndReason::HaltedByIterationCap) => SessionStatus::Paused,
+                Some(TurnEndReason::HaltedByIterationCap | TurnEndReason::MaxTokens) => {
+                    SessionStatus::Paused
+                }
                 Some(TurnEndReason::Completed) => SessionStatus::Completed,
+                // A refusal is not a failure, and an end of no known reason
+                // says nothing of how the work went.
+                Some(TurnEndReason::Refusal | TurnEndReason::Unrecognized) => {
+                    SessionStatus::WaitingForInput
+                }
                 None if !self
                     .items
                     .iter()
@@ -101,17 +112,27 @@ impl AgentFrame {
                 }
                 _ => None,
             }),
-            SessionStatus::Starting | SessionStatus::Running | SessionStatus::Terminated => None,
+            SessionStatus::Starting
+            | SessionStatus::Running
+            | SessionStatus::Unknown
+            | SessionStatus::Terminated => None,
         }
     }
 }
 
 /// Whether a turn is in flight and therefore cancellable: running, running
-/// a tool, or waiting on an approval.
+/// a tool, or waiting on an approval; or in a state not known, which ends
+/// no turn.
 pub fn state_indicates_turn_in_flight(state: Option<SessionState>) -> bool {
     matches!(
         state,
-        Some(SessionState::Running | SessionState::ToolRunning | SessionState::WaitingForApproval)
+        Some(
+            SessionState::Running
+                | SessionState::ToolRunning
+                | SessionState::WaitingForApproval
+                | SessionState::Unknown
+                | SessionState::Busy
+        )
     )
 }
 

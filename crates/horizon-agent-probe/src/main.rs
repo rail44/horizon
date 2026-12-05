@@ -293,7 +293,9 @@ fn describe(item: &AgentFrameItem) -> Option<Value> {
         AgentFrameItem::ToolCall(call) => tool_call(call),
         AgentFrameItem::Error(error) => json!({ "error": error }),
         AgentFrameItem::Exited(why) => json!({ "exited": why }),
-        AgentFrameItem::TurnEnded { reason, elapsed } => json!({
+        AgentFrameItem::TurnEnded {
+            reason, elapsed, ..
+        } => json!({
             "turn_ended": format!("{reason:?}"),
             "seconds": elapsed.as_secs_f64(),
         }),

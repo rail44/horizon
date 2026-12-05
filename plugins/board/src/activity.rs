@@ -21,6 +21,8 @@ pub enum BoardSessionActivity {
     /// request an owner decision.
     WaitingForInput,
     WaitingForApproval,
+    /// Its agent cannot tell what it does now.
+    Unknown,
     Cancelled,
     Completed,
     Failed,
@@ -48,6 +50,7 @@ impl BoardSessionActivity {
             "running-a-tool" => Self::ToolRunning,
             "waiting-for-input" => Self::WaitingForInput,
             "waiting-for-approval" => Self::WaitingForApproval,
+            "unknown" => Self::Unknown,
             "cancelled" => Self::Cancelled,
             "completed" => Self::Completed,
             "failed" => Self::Failed,
@@ -68,7 +71,7 @@ impl BoardSessionActivity {
             Self::WaitingForInput => 60,
             Self::Unavailable => 50,
             Self::Cancelled => 40,
-            Self::Loading | Self::Starting => 30,
+            Self::Loading | Self::Starting | Self::Unknown => 30,
             Self::Completed | Self::Terminated => 20,
         }
     }
@@ -83,6 +86,7 @@ impl BoardSessionActivity {
             Self::ToolRunning => chrome::TOOL_RUNNING,
             Self::WaitingForInput => chrome::WAITING_FOR_INPUT,
             Self::WaitingForApproval => chrome::WAITING_FOR_APPROVAL,
+            Self::Unknown => chrome::UNKNOWN,
             Self::Cancelled => chrome::CANCELLED,
             Self::Completed => chrome::COMPLETED,
             Self::Failed => chrome::FAILED,

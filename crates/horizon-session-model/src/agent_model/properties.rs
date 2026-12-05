@@ -38,7 +38,12 @@ pub(crate) enum Stop {
     EndTurn,
     Cancelled,
     MaxTurns,
+    MaxTokens,
+    Refusal,
     Error,
+    /// A reason of an agent's own (`_custom`): one this client does not
+    /// know.
+    Custom,
 }
 
 /// A tool call's status as the agent reports it.
@@ -46,9 +51,14 @@ pub(crate) enum Stop {
 pub(crate) enum Status {
     Pending,
     InProgress,
+    Paused,
     Completed,
     Failed,
     Cancelled,
+    /// `"status": null`.
+    Cleared,
+    /// A status this client does not know.
+    Strange,
 }
 
 /// A tool call's kind as the agent reports it.
@@ -185,6 +195,10 @@ pub(crate) enum Step {
     },
     Running,
     RequiresAction,
+    /// `unknown`.
+    Unknown,
+    /// A state this client does not know.
+    Strange,
     Idle {
         stop: Option<Stop>,
         #[ephyra(gen = word(0))]
@@ -211,6 +225,8 @@ pub(crate) enum Step {
         approved: bool,
     },
     Ended,
+    /// The client sent `session/cancel`.
+    Cancel,
     Restart,
 }
 
@@ -345,13 +361,19 @@ impl Step {
                 call.locations = listed(locations, |file| v2::ToolCallLocation::new(file.path()));
                 call.content = listed(content, Part::sent);
                 if let Some(status) = status {
-                    call.status = MaybeUndefined::Value(match status {
-                        Status::Pending => v2::ToolCallStatus::Pending,
-                        Status::InProgress => v2::ToolCallStatus::InProgress,
-                        Status::Completed => v2::ToolCallStatus::Completed,
-                        Status::Failed => v2::ToolCallStatus::Failed,
-                        Status::Cancelled => v2::ToolCallStatus::Cancelled,
-                    });
+                    call.status = match status {
+                        Status::Pending => MaybeUndefined::Value(v2::ToolCallStatus::Pending),
+                        Status::InProgress => MaybeUndefined::Value(v2::ToolCallStatus::InProgress),
+                        Status::Paused => MaybeUndefined::Value(v2::ToolCallStatus::Paused),
+                        Status::Completed => MaybeUndefined::Value(v2::ToolCallStatus::Completed),
+                        Status::Failed => MaybeUndefined::Value(v2::ToolCallStatus::Failed),
+                        Status::Cancelled => MaybeUndefined::Value(v2::ToolCallStatus::Cancelled),
+                        Status::Cleared => MaybeUndefined::Null,
+                        Status::Strange => MaybeUndefined::Value(
+                            serde_json::from_value(serde_json::json!("_waiting"))
+                                .expect("any status reads"),
+                        ),
+                    };
                 }
                 call.raw_output = match output {
                     Patch::Keep => MaybeUndefined::Undefined,
@@ -383,6 +405,13 @@ impl Step {
                 v2::CompactionSummaryChunk::new(format!("c-{id}"), text.as_str().into()),
             )),
             Self::Running => state(v2::StateUpdate::Running(v2::RunningStateUpdate::new())),
+            Self::Unknown => state(v2::StateUpdate::Unknown(v2::UnknownStateUpdate::new())),
+            Self::Strange => update(
+                serde_json::from_value(serde_json::json!({
+                    "sessionUpdate": "state_update", "state": "_dreaming",
+                }))
+                .expect("any state reads"),
+            ),
             Self::RequiresAction => state(v2::StateUpdate::RequiresAction(
                 v2::RequiresActionStateUpdate::new(),
             )),
@@ -392,9 +421,15 @@ impl Step {
                     Stop::EndTurn => v2::StopReason::EndTurn,
                     Stop::Cancelled => v2::StopReason::Cancelled,
                     Stop::MaxTurns => v2::StopReason::MaxTurnRequests,
+                    Stop::MaxTokens => v2::StopReason::MaxTokens,
+                    Stop::Refusal => v2::StopReason::Refusal,
                     Stop::Error => v2::StopReason::Error(
                         v2::ErrorStopReason::new().error(v2::Error::new(-32603, error.as_str())),
                     ),
+                    Stop::Custom => serde_json::from_value(serde_json::json!({
+                        "stopReason": "_custom",
+                    }))
+                    .expect("any stop reason reads"),
                 });
                 state(v2::StateUpdate::Idle(idle))
             }
@@ -445,6 +480,7 @@ impl Step {
                 },
             },
             Self::Ended => AgentEvent::Ended,
+            Self::Cancel => AgentEvent::CancelSent,
             Self::Restart => {
                 model.restart();
                 return;
@@ -548,7 +584,7 @@ impl Line {
     /// share an id and stay two items.
     fn key(&self) -> Option<(&'static str, &str)> {
         match self {
-            Self::Message { id, .. } => Some(("message", id)),
+            Self::Message { id, role, .. } => Some((message_kind(*role), id)),
             Self::Thought { id, .. } => Some(("thought", id)),
             Self::Tool { id, .. } => Some(("tool", id)),
             Self::Compaction { id, .. } => Some(("compaction", id)),
@@ -662,15 +698,7 @@ impl Expected {
                 let id = format!("m-{id}");
                 let (kind, new) = made(*said, &id);
                 match self.item(kind, &id, new) {
-                    Line::Message { role, text, .. } => {
-                        // A snapshot says whose message it is.
-                        *role = match said {
-                            Said::User => MessageRole::User,
-                            _ => MessageRole::Assistant,
-                        };
-                        patched(text, patch);
-                    }
-                    Line::Thought { text, .. } => patched(text, patch),
+                    Line::Message { text, .. } | Line::Thought { text, .. } => patched(text, patch),
                     _ => unreachable!("a message or a thought"),
                 }
             }
@@ -696,8 +724,11 @@ impl Expected {
                 };
                 if let Some(status) = status {
                     *had_status = match status {
-                        Status::Pending => ToolCallStatus::Pending,
-                        Status::InProgress => ToolCallStatus::InProgress,
+                        // A status cleared is the default one.
+                        Status::Pending | Status::Cleared => ToolCallStatus::Pending,
+                        // One not known is still in progress.
+                        Status::InProgress | Status::Strange => ToolCallStatus::InProgress,
+                        Status::Paused => ToolCallStatus::Paused,
                         Status::Completed => ToolCallStatus::Completed,
                         Status::Failed => ToolCallStatus::Failed,
                         Status::Cancelled => ToolCallStatus::Cancelled,
@@ -772,34 +803,46 @@ impl Expected {
                 };
                 summary.push_str(text);
             }
-            Step::Running | Step::RequiresAction => {
+            Step::Running | Step::RequiresAction | Step::Unknown | Step::Strange => {
                 self.phase = Some(match step {
                     Step::Running => SessionPhase::Running,
-                    _ => SessionPhase::RequiresAction,
+                    Step::RequiresAction => SessionPhase::RequiresAction,
+                    Step::Unknown => SessionPhase::Unknown,
+                    _ => SessionPhase::Busy,
                 });
                 self.reason = None;
             }
             Step::Idle { stop, error } => {
-                let was_idle = self.phase == Some(SessionPhase::Idle);
+                // Idle ends the work only after a state of work.
+                let worked = matches!(
+                    self.phase,
+                    Some(
+                        SessionPhase::Running
+                            | SessionPhase::RequiresAction
+                            | SessionPhase::Unknown
+                            | SessionPhase::Busy
+                    )
+                );
                 self.phase = Some(SessionPhase::Idle);
-                let Some(stop) = stop else {
-                    return;
-                };
-                let reason = match stop {
+                let reason = stop.map(|stop| match stop {
                     Stop::EndTurn => TurnEndReason::Completed,
                     Stop::Cancelled => TurnEndReason::Cancelled,
                     Stop::MaxTurns => TurnEndReason::HaltedByIterationCap,
+                    Stop::MaxTokens => TurnEndReason::MaxTokens,
+                    Stop::Refusal => TurnEndReason::Refusal,
                     Stop::Error => TurnEndReason::Failed,
-                };
-                // The same end said again ends no second turn.
-                let again = was_idle
-                    && self.reason == Some(reason)
-                    && matches!(self.lines.last(), Some(Line::TurnEnded(_)));
-                self.reason = Some(reason);
-                if again {
+                    Stop::Custom => TurnEndReason::Unrecognized,
+                });
+                // Idle again, or first, only says how the last work ended.
+                if !worked {
+                    if reason.is_some() {
+                        self.reason = reason;
+                    }
                     return;
                 }
-                if *stop == Stop::Error && !error.is_empty() {
+                let reason = reason.unwrap_or(TurnEndReason::Unrecognized);
+                self.reason = Some(reason);
+                if *stop == Some(Stop::Error) && !error.is_empty() {
                     self.lines.push(Line::Error(error.clone()));
                 }
                 self.lines.push(Line::TurnEnded(reason));
@@ -867,6 +910,25 @@ impl Expected {
                 });
             }
             Step::Ended => self.phase = Some(SessionPhase::Terminated),
+            Step::Cancel => {
+                // The open turn's calls that have not finished read as
+                // cancelled: none is reported in the background.
+                let open = (self.lines.iter())
+                    .rposition(|line| matches!(line, Line::TurnEnded(_)))
+                    .map_or(0, |end| end + 1);
+                for line in &mut self.lines[open..] {
+                    if let Line::Tool { status, .. } = line
+                        && matches!(
+                            status,
+                            ToolCallStatus::Pending
+                                | ToolCallStatus::InProgress
+                                | ToolCallStatus::Paused
+                        )
+                    {
+                        *status = ToolCallStatus::Cancelled;
+                    }
+                }
+            }
             Step::Restart => {
                 *self = Self {
                     revision: self.revision + 1,
@@ -888,17 +950,29 @@ fn made(said: Said, id: &str) -> (&'static str, Line) {
                 text: String::new(),
             },
         ),
-        Said::User | Said::Agent => (
-            "message",
-            Line::Message {
-                id,
-                role: match said {
-                    Said::User => MessageRole::User,
-                    _ => MessageRole::Assistant,
+        Said::User | Said::Agent => {
+            let role = match said {
+                Said::User => MessageRole::User,
+                _ => MessageRole::Assistant,
+            };
+            (
+                message_kind(role),
+                Line::Message {
+                    id,
+                    role,
+                    text: String::new(),
                 },
-                text: String::new(),
-            },
-        ),
+            )
+        }
+    }
+}
+
+/// A user's message and the agent's are two kinds of item, whatever
+/// their ids.
+fn message_kind(role: MessageRole) -> &'static str {
+    match role {
+        MessageRole::User => "user message",
+        MessageRole::Assistant => "agent message",
     }
 }
 
@@ -986,11 +1060,19 @@ fn the_status_is_the_phase_with_a_running_tool_or_how_the_turn_ended(
             SessionPhase::Running => SessionStatus::Running,
             SessionPhase::RequiresAction => SessionStatus::WaitingForApproval,
             SessionPhase::Terminated => SessionStatus::Terminated,
+            // What it does is not known; a state not known is busy.
+            SessionPhase::Unknown => SessionStatus::Unknown,
+            SessionPhase::Busy => SessionStatus::Running,
             SessionPhase::Idle => match expected.reason {
                 Some(TurnEndReason::Completed) => SessionStatus::Completed,
                 Some(TurnEndReason::Cancelled) => SessionStatus::Cancelled,
                 Some(TurnEndReason::Failed) => SessionStatus::Failed,
-                Some(TurnEndReason::HaltedByIterationCap) => SessionStatus::Paused,
+                Some(TurnEndReason::HaltedByIterationCap | TurnEndReason::MaxTokens) => {
+                    SessionStatus::Paused
+                }
+                Some(TurnEndReason::Refusal | TurnEndReason::Unrecognized) => {
+                    SessionStatus::WaitingForInput
+                }
                 None if spoken => SessionStatus::WaitingForInput,
                 None => SessionStatus::Starting,
             },

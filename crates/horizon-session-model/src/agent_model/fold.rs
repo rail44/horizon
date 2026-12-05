@@ -22,6 +22,8 @@ pub enum AgentEvent {
         identity: ToolCallIdentity,
         decision: PermissionDecision,
     },
+    /// The client sent `session/cancel`.
+    CancelSent,
 }
 
 /// Turn bookkeeping kept beside the frame so the frame itself stays
@@ -47,9 +49,12 @@ pub struct AgentModel {
     pub subagents: Vec<Subagent>,
     /// The terminals the session told of, in the order it did.
     pub terminals: Vec<BackgroundTerminal>,
-    /// The ids of the session's background work, as its last state listed
-    /// them.
+    /// The ids of the session's background terminals, as the last state
+    /// that listed its background work listed them.
     pub background: Vec<String>,
+    /// The session's background work, when its last state reported it:
+    /// a state that does not leaves it unknown.
+    reported: Option<Background>,
     /// The title the agent gives the session (`session_info_update`), once
     /// it has given one.
     pub title: Option<String>,
@@ -102,7 +107,15 @@ impl AgentModel {
     pub fn apply(&mut self, event: AgentEvent) {
         match event {
             AgentEvent::Update(update) => self.apply_update(*update),
-            AgentEvent::Ended => self.frame.phase = Some(SessionPhase::Terminated),
+            // What ran on the connection can no longer be told of: the
+            // subagents and the terminals are not shown as going on.
+            AgentEvent::Ended => {
+                self.frame.phase = Some(SessionPhase::Terminated);
+                self.subagents.clear();
+                self.terminals.clear();
+                self.background.clear();
+                self.reported = None;
+            }
             AgentEvent::PermissionRequested(permission, _) => {
                 let existing = self.frame.items.iter().position(|item| {
                     matches!(item, AgentFrameItem::Permission(held) if held.identity == permission.identity)
@@ -118,6 +131,7 @@ impl AgentModel {
                         .push(AgentFrameItem::Permission(permission)),
                 }
             }
+            AgentEvent::CancelSent => self.mark_cancelled(),
             AgentEvent::PermissionResolved { identity, decision } => {
                 let held = self.frame.items.iter().rposition(|item| {
                     matches!(item, AgentFrameItem::Permission(held) if held.identity == identity)
@@ -238,7 +252,7 @@ impl AgentModel {
     }
 
     fn append_message(&mut self, id: String, role: MessageRole, text: &str) {
-        let is_new = !self.has_message(&id);
+        let is_new = !self.has_message(&id, role);
         if is_new {
             self.note_new_message(role);
         }
@@ -252,11 +266,10 @@ impl AgentModel {
         role: MessageRole,
         content: MaybeUndefined<Vec<v2::ContentBlock>>,
     ) {
-        if !self.has_message(&id) {
+        if !self.has_message(&id, role) {
             self.note_new_message(role);
         }
         let message = self.message_mut(id, role);
-        message.role = role;
         match content {
             MaybeUndefined::Undefined => {}
             MaybeUndefined::Null => message.text.clear(),
@@ -271,18 +284,19 @@ impl AgentModel {
         }
     }
 
-    fn has_message(&self, id: &str) -> bool {
-        self.frame
-            .items
-            .iter()
-            .any(|item| matches!(item, AgentFrameItem::Message(message) if message.id == id))
+    /// Whether the frame has the message `id` names among `role`'s: a
+    /// user's message and the agent's are told apart by their kind as
+    /// well as their id (ACP's "key entities by both type and ID").
+    fn has_message(&self, id: &str, role: MessageRole) -> bool {
+        self.frame.items.iter().any(|item| {
+            matches!(item, AgentFrameItem::Message(message) if message.id == id && message.role == role)
+        })
     }
 
     fn message_mut(&mut self, id: String, role: MessageRole) -> &mut Message {
-        let index =
-            self.frame.items.iter().position(
-                |item| matches!(item, AgentFrameItem::Message(message) if message.id == id),
-            );
+        let index = self.frame.items.iter().position(|item| {
+            matches!(item, AgentFrameItem::Message(message) if message.id == id && message.role == role)
+        });
         let index = match index {
             Some(index) => {
                 self.touched(index);
@@ -328,23 +342,38 @@ impl AgentModel {
     }
 
     /// A state that lists the background work replaces the list; one
-    /// that does not leaves it.
+    /// that does not leaves the terminals shown, and the work not known.
     fn apply_background(&mut self, state: &v2::StateUpdate) {
         let listed = match state {
             v2::StateUpdate::Running(state) => state.background.as_ref(),
             v2::StateUpdate::RequiresAction(state) => state.background.as_ref(),
             v2::StateUpdate::Idle(state) => state.background.as_ref(),
+            v2::StateUpdate::Unknown(state) => state.background.as_ref(),
             _ => None,
         };
         let Some(listed) = listed else {
+            self.reported = None;
             return;
         };
-        self.background = (listed.iter())
-            .filter_map(|work| match work {
-                v2::BackgroundWork::Terminal(terminal) => Some(terminal.terminal_id.to_string()),
-                _ => None,
-            })
-            .collect();
+        self.reported = Some(Background {
+            terminals: (listed.iter())
+                .filter_map(|work| match work {
+                    v2::BackgroundWork::Terminal(terminal) => {
+                        Some(terminal.terminal_id.to_string())
+                    }
+                    _ => None,
+                })
+                .collect(),
+            tool_calls: (listed.iter())
+                .filter_map(|work| match work {
+                    v2::BackgroundWork::ToolCall(call) => Some(call.tool_call_id.to_string()),
+                    _ => None,
+                })
+                .collect(),
+        });
+        self.background = (self.reported.as_ref())
+            .map(|reported| reported.terminals.clone())
+            .unwrap_or_default();
         // A terminal no longer listed is not told of again.
         let background = &self.background;
         (self.terminals).retain(|terminal| background.contains(&terminal.terminal_id));
@@ -363,8 +392,20 @@ impl AgentModel {
                 self.frame.phase = Some(SessionPhase::RequiresAction);
                 self.frame.turn_end_reason = None;
             }
+            // Idle after work on this attachment ends the work, with a stop
+            // reason or none. Idle again, or idle first (as a resumed
+            // session is told it), ends nothing: its stop reason only says
+            // how the last work ended.
             v2::StateUpdate::Idle(idle) => {
-                let was_idle = self.frame.phase == Some(SessionPhase::Idle);
+                let worked = matches!(
+                    self.frame.phase,
+                    Some(
+                        SessionPhase::Running
+                            | SessionPhase::RequiresAction
+                            | SessionPhase::Unknown
+                            | SessionPhase::Busy
+                    )
+                );
                 let failure = match &idle.stop_reason {
                     Some(v2::StopReason::Error(stop)) => {
                         stop.error.as_ref().map(|error| error.message.clone())
@@ -372,19 +413,15 @@ impl AgentModel {
                     _ => None,
                 };
                 self.frame.phase = Some(SessionPhase::Idle);
-                let Some(reason) = idle.stop_reason.as_ref().map(turn_end_reason) else {
-                    return;
-                };
-                let repeated = was_idle
-                    && self.frame.turn_end_reason == Some(reason)
-                    && matches!(
-                        self.frame.items.last(),
-                        Some(AgentFrameItem::TurnEnded { .. })
-                    );
-                self.frame.turn_end_reason = Some(reason);
-                if repeated {
+                let reason = idle.stop_reason.as_ref().map(turn_end_reason);
+                if !worked {
+                    if reason.is_some() {
+                        self.frame.turn_end_reason = reason;
+                    }
                     return;
                 }
+                let reason = reason.unwrap_or(TurnEndReason::Unrecognized);
+                self.frame.turn_end_reason = Some(reason);
                 if let Some(message) = failure.filter(|message| !message.is_empty()) {
                     self.frame.items.push(AgentFrameItem::Error(message));
                 }
@@ -394,11 +431,39 @@ impl AgentModel {
                     .take()
                     .map(|started| started.elapsed())
                     .unwrap_or(Duration::ZERO);
-                self.frame
-                    .items
-                    .push(AgentFrameItem::TurnEnded { reason, elapsed });
+                self.frame.items.push(AgentFrameItem::TurnEnded {
+                    reason,
+                    elapsed,
+                    background: self.reported.clone(),
+                });
             }
-            _ => {}
+            // What was shown as going on is no longer confirmed.
+            v2::StateUpdate::Unknown(_) => {
+                self.frame.phase = Some(SessionPhase::Unknown);
+                self.frame.turn_end_reason = None;
+            }
+            _ => {
+                self.frame.phase = Some(SessionPhase::Busy);
+                self.frame.turn_end_reason = None;
+            }
+        }
+    }
+
+    /// The client sent `session/cancel`: the open turn's calls that have
+    /// not finished are shown cancelled, as a hint the agent's updates may
+    /// overwrite, but for those going on in the background.
+    fn mark_cancelled(&mut self) {
+        let start = (self.frame.items.iter())
+            .rposition(|item| matches!(item, AgentFrameItem::TurnEnded { .. }))
+            .map_or(0, |end| end + 1);
+        let reported = self.reported.clone().unwrap_or_default();
+        for item in &mut self.frame.items[start..] {
+            if let AgentFrameItem::ToolCall(call) = item
+                && call.outcome().is_none()
+                && !reported.runs(call)
+            {
+                call.status = ToolCallStatus::Cancelled;
+            }
         }
     }
 
@@ -475,15 +540,22 @@ impl AgentModel {
         if let Some(content) = content {
             call.content = content;
         }
-        if let MaybeUndefined::Value(status) = &update.status {
-            call.status = match status {
-                v2::ToolCallStatus::Pending => ToolCallStatus::Pending,
-                v2::ToolCallStatus::InProgress => ToolCallStatus::InProgress,
-                v2::ToolCallStatus::Completed => ToolCallStatus::Completed,
-                v2::ToolCallStatus::Failed => ToolCallStatus::Failed,
-                v2::ToolCallStatus::Cancelled => ToolCallStatus::Cancelled,
-                _ => call.status,
-            };
+        match &update.status {
+            MaybeUndefined::Undefined => {}
+            // A status cleared is the default one.
+            MaybeUndefined::Null => call.status = ToolCallStatus::Pending,
+            MaybeUndefined::Value(status) => {
+                call.status = match status {
+                    v2::ToolCallStatus::Pending => ToolCallStatus::Pending,
+                    v2::ToolCallStatus::InProgress => ToolCallStatus::InProgress,
+                    v2::ToolCallStatus::Paused => ToolCallStatus::Paused,
+                    v2::ToolCallStatus::Completed => ToolCallStatus::Completed,
+                    v2::ToolCallStatus::Failed => ToolCallStatus::Failed,
+                    v2::ToolCallStatus::Cancelled => ToolCallStatus::Cancelled,
+                    // A status not known is still in progress.
+                    _ => ToolCallStatus::InProgress,
+                }
+            }
         }
         match update.raw_input {
             MaybeUndefined::Undefined => {}
@@ -705,8 +777,10 @@ fn turn_end_reason(reason: &v2::StopReason) -> TurnEndReason {
         v2::StopReason::EndTurn => TurnEndReason::Completed,
         v2::StopReason::Cancelled => TurnEndReason::Cancelled,
         v2::StopReason::MaxTurnRequests => TurnEndReason::HaltedByIterationCap,
+        v2::StopReason::MaxTokens => TurnEndReason::MaxTokens,
+        v2::StopReason::Refusal => TurnEndReason::Refusal,
         v2::StopReason::Error(_) => TurnEndReason::Failed,
-        _ => TurnEndReason::Failed,
+        _ => TurnEndReason::Unrecognized,
     }
 }
 

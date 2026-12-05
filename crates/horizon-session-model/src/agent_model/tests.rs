@@ -738,3 +738,204 @@ fn a_terminal_or_a_session_a_call_shows_is_a_line_naming_it_once_its_name_is_kno
         ["[terminal: npm test]", "[session: Run the tests]"]
     );
 }
+
+#[test]
+fn a_users_message_and_the_agents_of_one_id_are_two() {
+    let mut model = AgentModel::default();
+    apply(&mut model, user_message("m", "question"));
+    apply(&mut model, agent_chunk("m", "answer"));
+    let said: Vec<(MessageRole, &str)> = (model.frame.items.iter())
+        .filter_map(|item| match item {
+            AgentFrameItem::Message(message) => Some((message.role, message.text.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (MessageRole::User, "question"),
+            (MessageRole::Assistant, "answer")
+        ]
+    );
+}
+
+fn turn_ends(model: &AgentModel) -> Vec<TurnEndReason> {
+    (model.frame.items.iter())
+        .filter_map(|item| match item {
+            AgentFrameItem::TurnEnded { reason, .. } => Some(*reason),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn idle_ends_work_once_and_only_after_work() {
+    let mut model = AgentModel::default();
+    // A resumed session is told it is idle, with how its last work ended:
+    // that ends no work here.
+    apply(&mut model, idle(Some(v2::StopReason::EndTurn)));
+    assert!(turn_ends(&model).is_empty());
+    assert_eq!(model.frame.status(), Some(SessionStatus::Completed));
+
+    apply(&mut model, running());
+    apply(&mut model, idle(None));
+    apply(&mut model, idle(Some(v2::StopReason::Refusal)));
+    // Idle without a reason ends the work; idle again ends nothing more.
+    assert_eq!(turn_ends(&model), [TurnEndReason::Unrecognized]);
+
+    apply(&mut model, running());
+    apply(&mut model, idle(Some(v2::StopReason::MaxTokens)));
+    assert_eq!(
+        turn_ends(&model),
+        [TurnEndReason::Unrecognized, TurnEndReason::MaxTokens]
+    );
+    assert_eq!(model.frame.status(), Some(SessionStatus::Paused));
+}
+
+#[test]
+fn an_unknown_state_is_not_shown_as_running_and_ends_no_work() {
+    let mut model = AgentModel::default();
+    apply(&mut model, user_message("m", "go"));
+    apply(&mut model, running());
+    apply(
+        &mut model,
+        wire(json!({ "sessionUpdate": "state_update", "state": "unknown" })),
+    );
+    assert_eq!(model.frame.status(), Some(SessionStatus::Unknown));
+    assert!(turn_ends(&model).is_empty());
+    let live = |model: &AgentModel| {
+        let adapted = crate::agent_view::adapter::adapt(
+            model,
+            false,
+            0,
+            &mut crate::agent_view::adapter::SettledUnits::default(),
+        );
+        (adapted.transcript.units.iter()).find_map(|unit| match &**unit {
+            crate::agent_display::Unit::Turn(turn) => turn.live.clone(),
+            _ => None,
+        })
+    };
+    assert_eq!(live(&model), Some(crate::agent_display::Live::Unknown));
+
+    // A state this client does not know is busy.
+    apply(
+        &mut model,
+        wire(json!({ "sessionUpdate": "state_update", "state": "_dreaming" })),
+    );
+    assert_eq!(model.frame.status(), Some(SessionStatus::Running));
+    assert_eq!(live(&model), Some(crate::agent_display::Live::Busy));
+
+    apply(&mut model, idle(Some(v2::StopReason::EndTurn)));
+    assert_eq!(turn_ends(&model), [TurnEndReason::Completed]);
+}
+
+/// The status a call the turn left unfinished is shown with, when the
+/// turn's idle state reported `background` as given.
+fn left_with(background: Option<serde_json::Value>) -> crate::agent_display::CallStatus {
+    let mut model = AgentModel::default();
+    apply(&mut model, user_message("m", "go"));
+    apply(&mut model, running());
+    let call = tool_update("call", Some(v2::ToolCallStatus::InProgress), Some("bash"));
+    apply(&mut model, v2::SessionUpdate::ToolCallUpdate(call));
+    let mut idle =
+        json!({ "sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn" });
+    if let Some(background) = background {
+        idle["background"] = background;
+    }
+    apply(&mut model, wire(idle));
+    let adapted = crate::agent_view::adapter::adapt(
+        &model,
+        false,
+        0,
+        &mut crate::agent_view::adapter::SettledUnits::default(),
+    );
+    (adapted.transcript.units.iter())
+        .find_map(|unit| match &**unit {
+            crate::agent_display::Unit::Turn(turn) => {
+                turn.parts.iter().find_map(|part| match part {
+                    crate::agent_display::TurnPart::Receipt(receipt) => {
+                        Some(receipt.calls[0].status)
+                    }
+                    _ => None,
+                })
+            }
+            _ => None,
+        })
+        .expect("the call is in a receipt")
+}
+
+#[test]
+fn a_call_left_unfinished_is_cancelled_only_when_the_background_reported_leaves_it_out() {
+    use crate::agent_display::CallStatus;
+    assert_eq!(left_with(Some(json!([]))), CallStatus::Cancelled);
+    assert_eq!(left_with(None), CallStatus::Unfinished);
+    let listed = json!([{ "type": "tool_call", "toolCallId": "call" }]);
+    assert_eq!(left_with(Some(listed)), CallStatus::Unfinished);
+}
+
+#[test]
+fn a_cancel_sent_shows_the_calls_cancelled_but_those_in_the_background() {
+    let mut model = AgentModel::default();
+    apply(&mut model, user_message("m", "go"));
+    apply(
+        &mut model,
+        wire(json!({
+            "sessionUpdate": "state_update", "state": "running",
+            "background": [{ "type": "tool_call", "toolCallId": "server" }],
+        })),
+    );
+    for id in ["edit", "server"] {
+        let call = tool_update(id, Some(v2::ToolCallStatus::InProgress), Some("bash"));
+        apply(&mut model, v2::SessionUpdate::ToolCallUpdate(call));
+    }
+    model.apply(AgentEvent::CancelSent);
+    let statuses: Vec<ToolCallStatus> = (model.frame.items.iter())
+        .filter_map(|item| match item {
+            AgentFrameItem::ToolCall(call) => Some(call.status),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        statuses,
+        [ToolCallStatus::Cancelled, ToolCallStatus::InProgress]
+    );
+}
+
+#[test]
+fn what_ran_on_a_connection_that_ended_is_not_shown_as_going_on() {
+    let mut model = AgentModel::default();
+    apply(&mut model, subagent("child", at_work(), Some("Explore")));
+    apply(
+        &mut model,
+        wire(json!({
+            "sessionUpdate": "state_update", "state": "running",
+            "background": [{ "type": "terminal", "terminalId": "job_1" }],
+        })),
+    );
+    apply(
+        &mut model,
+        wire(json!({ "sessionUpdate": "terminal_update", "terminalId": "job_1" })),
+    );
+    model.apply(AgentEvent::Ended);
+    assert!(model.subagents.is_empty());
+    assert!(model.terminals.is_empty());
+    assert!(model.background.is_empty());
+}
+
+#[test]
+fn a_tool_calls_status_cleared_is_pending_and_one_not_known_is_in_progress() {
+    let mut model = AgentModel::default();
+    let status = |model: &AgentModel| match &model.frame.items[0] {
+        AgentFrameItem::ToolCall(call) => call.status,
+        _ => panic!("a tool call"),
+    };
+    let told = |status: serde_json::Value| {
+        wire(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call", "status": status }))
+    };
+    apply(&mut model, told(json!("paused")));
+    assert_eq!(status(&model), ToolCallStatus::Paused);
+    apply(&mut model, told(json!("_waiting")));
+    assert_eq!(status(&model), ToolCallStatus::InProgress);
+    apply(&mut model, told(json!(null)));
+    assert_eq!(status(&model), ToolCallStatus::Pending);
+}
