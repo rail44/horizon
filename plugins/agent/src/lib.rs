@@ -360,8 +360,8 @@ mod agent {
         horizon_session_model::agent_model::AgentModel,
     )> {
         let session = held::resume(id.clone()).await.ok()?;
-        let own = agent_client_protocol_schema::v2::SessionId::new(id);
-        let mut model = horizon_session_model::agent_model::AgentModel::default();
+        let own = agent_client_protocol_schema::v2::SessionId::new(id.clone());
+        let mut model = horizon_session_model::agent_model::AgentModel::of_session(id);
         for message in session.session().messages_since(0).0 {
             if let Some(event) = crate::shown::event_of(&message, &own) {
                 model.apply(event);

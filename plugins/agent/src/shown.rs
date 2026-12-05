@@ -80,7 +80,7 @@ pub fn event_of(message: &str, own: &v2::SessionId) -> Option<AgentEvent> {
 pub fn live(id: String) -> (AgentView, Showing) {
     let session: Rc<RefCell<Option<Rc<Held>>>> = Rc::default();
     let approvals: Rc<RefCell<Vec<(String, ToolCallIdentity)>>> = Rc::default();
-    let model: Rc<RefCell<AgentModel>> = Rc::default();
+    let model = Rc::new(RefCell::new(AgentModel::of_session(id.clone())));
     let (shown, set_shown) = signal(None);
     let (choices, set_choices) = signal(Choices::default());
     let (options, set_options) = signal(Vec::<OtherOption>::new());

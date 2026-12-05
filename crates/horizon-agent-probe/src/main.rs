@@ -298,6 +298,11 @@ fn describe(item: &AgentFrameItem) -> Option<Value> {
             "seconds": elapsed.as_secs_f64(),
         }),
         AgentFrameItem::Notice(notice) => json!({ "notice": notice.text }),
+        AgentFrameItem::SessionMessage(message) => json!({
+            "session_message": message.peer(),
+            "outgoing": message.outgoing,
+            "text": message.text,
+        }),
         AgentFrameItem::Thought(_)
         | AgentFrameItem::Permission(_)
         | AgentFrameItem::Compaction(_) => return None,

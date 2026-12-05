@@ -34,6 +34,34 @@ pub struct Message {
     pub text: String,
 }
 
+/// A message between this session and another (`session_message`,
+/// `session_message_chunk`), folded by `messageId`: a parent's to its
+/// subagent, or a subagent's to its parent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionMessage {
+    pub id: String,
+    pub sender: Option<String>,
+    pub recipient: Option<String>,
+    /// Whether this session sent it: its sender is this session, or, when
+    /// the session is not known, it names no sender.
+    pub outgoing: bool,
+    /// The title of the other session, as its last `subagent_update` gave
+    /// it.
+    pub peer_title: Option<String>,
+    pub text: String,
+}
+
+impl SessionMessage {
+    /// The other session: the recipient of one this session sent, else
+    /// the sender.
+    pub fn peer(&self) -> Option<&str> {
+        match self.outgoing {
+            true => self.recipient.as_deref(),
+            false => self.sender.as_deref(),
+        }
+    }
+}
+
 /// An `agent_thought`/`agent_thought_chunk` stream, folded by `messageId`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Thought {
@@ -76,6 +104,17 @@ pub enum ToolContent {
         changes: Vec<(String, bool)>,
         patch: Option<String>,
     },
+    /// A terminal or a session the call shows, as a line that names it.
+    Reference { target: Reference, label: String },
+}
+
+/// What a tool call's content points at, for display only.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reference {
+    /// An agent-owned terminal, by its id.
+    Terminal(String),
+    /// Another session, such as a subagent, by its id.
+    Session(String),
 }
 
 /// One `tool_call_update` series, upserted by occurrence id.
@@ -190,6 +229,7 @@ pub enum AgentFrameItem {
     ToolCall(Box<ToolCall>),
     Permission(Permission),
     Compaction(Compaction),
+    SessionMessage(SessionMessage),
     Notice(Notice),
     Error(String),
     Exited(String),

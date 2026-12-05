@@ -608,3 +608,133 @@ fn a_terminal_is_known_from_its_first_output() {
     assert_eq!(terminal.terminal_id, "job_1");
     assert_eq!(terminal.command, None);
 }
+
+fn session_message(id: &str, sender: &str, recipient: &str) -> v2::SessionUpdate {
+    wire(json!({
+        "sessionUpdate": "session_message", "messageId": id,
+        "senderSessionId": sender, "recipientSessionId": recipient,
+    }))
+}
+
+fn session_chunk(id: &str, text: &str) -> v2::SessionUpdate {
+    wire(json!({
+        "sessionUpdate": "session_message_chunk", "messageId": id,
+        "content": { "type": "text", "text": text },
+    }))
+}
+
+fn the_session_message(model: &AgentModel, id: &str) -> SessionMessage {
+    (model.frame.items.iter())
+        .find_map(|item| match item {
+            AgentFrameItem::SessionMessage(message) if message.id == id => Some(message.clone()),
+            _ => None,
+        })
+        .expect("the message is in the frame")
+}
+
+#[test]
+fn a_message_between_sessions_is_named_by_the_other_session_and_which_way_it_went() {
+    let mut model = AgentModel::of_session("parent");
+    apply(
+        &mut model,
+        subagent("child", at_work(), Some("Look for the config")),
+    );
+    // A chunk before the upsert that names its sessions is kept.
+    apply(&mut model, session_chunk("out", "Read the config."));
+    apply(&mut model, session_message("out", "parent", "child"));
+    apply(&mut model, session_message("in", "child", "parent"));
+    apply(&mut model, session_chunk("in", "It is in /etc."));
+
+    let out = the_session_message(&model, "out");
+    assert!(out.outgoing);
+    assert_eq!(out.peer(), Some("child"));
+    assert_eq!(out.peer_title.as_deref(), Some("Look for the config"));
+    assert_eq!(out.text, "Read the config.");
+    let back = the_session_message(&model, "in");
+    assert!(!back.outgoing);
+    assert_eq!(back.peer(), Some("child"));
+
+    // The child retires; a title given again still names its messages.
+    let idle = v2::StateUpdate::Idle(v2::IdleStateUpdate::new());
+    apply(&mut model, subagent("child", Some(idle), None));
+    assert!(model.subagents.is_empty());
+    apply(
+        &mut model,
+        subagent("child", at_work(), Some("Config search")),
+    );
+    assert_eq!(
+        the_session_message(&model, "out").peer_title.as_deref(),
+        Some("Config search")
+    );
+
+    let adapted = crate::agent_view::adapter::adapt(
+        &model,
+        false,
+        0,
+        &mut crate::agent_view::adapter::SettledUnits::default(),
+    );
+    let texts: Vec<String> = (adapted.transcript.units.iter())
+        .filter_map(|unit| match &**unit {
+            crate::agent_display::Unit::Turn(turn) => Some(turn.parts.clone()),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|part| match part {
+            crate::agent_display::TurnPart::Text(text) => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "→ Config search\n\nRead the config.",
+            "← Config search\n\nIt is in /etc."
+        ]
+    );
+}
+
+#[test]
+fn a_terminal_or_a_session_a_call_shows_is_a_line_naming_it_once_its_name_is_known() {
+    let mut model = AgentModel::of_session("parent");
+    let shows = |content: serde_json::Value| {
+        wire(json!({
+            "sessionUpdate": "tool_call_content_chunk", "toolCallId": "call",
+            "content": content,
+        }))
+    };
+    apply(
+        &mut model,
+        shows(json!({ "type": "terminal", "terminalId": "job_1" })),
+    );
+    apply(
+        &mut model,
+        shows(json!({ "type": "session", "sessionId": "child" })),
+    );
+    let labels = |model: &AgentModel| -> Vec<String> {
+        let AgentFrameItem::ToolCall(call) = &model.frame.items[0] else {
+            panic!("a tool call");
+        };
+        (call.content.iter())
+            .map(|content| match content {
+                ToolContent::Reference { label, .. } => label.clone(),
+                other => panic!("a reference, not {other:?}"),
+            })
+            .collect()
+    };
+    assert_eq!(labels(&model), ["[terminal: job_1]", "[session: child]"]);
+
+    apply(
+        &mut model,
+        wire(json!({
+            "sessionUpdate": "terminal_update", "terminalId": "job_1", "command": "npm test",
+        })),
+    );
+    apply(
+        &mut model,
+        subagent("child", at_work(), Some("Run the tests")),
+    );
+    assert_eq!(
+        labels(&model),
+        ["[terminal: npm test]", "[session: Run the tests]"]
+    );
+}

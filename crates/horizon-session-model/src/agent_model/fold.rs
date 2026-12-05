@@ -55,6 +55,11 @@ pub struct AgentModel {
     pub title: Option<String>,
     /// The commands the agent offers, as it last listed them.
     pub commands: Vec<SlashCommand>,
+    /// The id the agent gives the session, when the model was made for one.
+    session_id: Option<String>,
+    /// The titles of the sessions `subagent_update` told of, kept when
+    /// they retire: the messages they sent or were sent are named by them.
+    session_titles: std::collections::HashMap<String, String>,
     clock: TurnClock,
 }
 
@@ -62,9 +67,20 @@ impl AgentModel {
     /// Starts the fold over for a new bootstrap of the attachment. The
     /// settled revision moves on, so a reader holding units built from the
     /// old items rebuilds them.
+    /// The model of the session the agent names `id`.
+    pub fn of_session(id: impl Into<String>) -> Self {
+        Self {
+            session_id: Some(id.into()),
+            ..Self::default()
+        }
+    }
+
     pub fn restart(&mut self) {
         let revision = self.frame.settled_revision + 1;
-        *self = Self::default();
+        *self = Self {
+            session_id: self.session_id.take(),
+            ..Self::default()
+        };
         self.frame.settled_revision = revision;
     }
 
@@ -159,18 +175,29 @@ impl AgentModel {
                 self.apply_state(state);
             }
             v2::SessionUpdate::TerminalUpdate(update) => {
-                apply_terminal(&mut self.terminals, update)
+                let id = update.terminal_id.to_string();
+                apply_terminal(&mut self.terminals, update);
+                self.relabel(&Reference::Terminal(id));
             }
             v2::SessionUpdate::Notice(notice) => self.apply_notice(notice),
             v2::SessionUpdate::CompactionUpdate(update) => self.apply_compaction(update),
             v2::SessionUpdate::SubagentUpdate(update) => {
+                if let MaybeUndefined::Value(title) = &update.title {
+                    self.retitle(update.session_id.to_string(), title.clone());
+                }
                 apply_subagent(&mut self.subagents, update)
+            }
+            v2::SessionUpdate::SessionMessage(update) => self.apply_session_message(update),
+            v2::SessionUpdate::SessionMessageChunk(chunk) => {
+                let message = self.session_message_mut(chunk.message_id.to_string());
+                message.text.push_str(&block_text(&chunk.content));
             }
             v2::SessionUpdate::ToolCallUpdate(update) => self.apply_tool_call(update),
             // A chunk adds one item to what the call has produced.
             v2::SessionUpdate::ToolCallContentChunk(chunk) => {
+                let content = self.tool_content(chunk.content);
                 let call = self.tool_call_mut(chunk.tool_call_id.to_string());
-                call.content.extend(tool_content(chunk.content));
+                call.content.extend(content);
             }
             v2::SessionUpdate::CompactionSummaryChunk(chunk) => {
                 let compaction = self.compaction_mut(chunk.compaction_id.0.to_string());
@@ -415,6 +442,15 @@ impl AgentModel {
             (_, MaybeUndefined::Value(title)) => Some(title.clone()),
             _ => None,
         };
+        let content = match update.content {
+            MaybeUndefined::Undefined => None,
+            MaybeUndefined::Null => Some(Vec::new()),
+            MaybeUndefined::Value(content) => Some(
+                (content.into_iter())
+                    .filter_map(|content| self.tool_content(content))
+                    .collect(),
+            ),
+        };
         let call = self.tool_call_mut(update.tool_call_id.to_string());
         if let Some(named) = named {
             call.tool_id = named;
@@ -436,12 +472,8 @@ impl AgentModel {
                     .collect()
             }
         }
-        match update.content {
-            MaybeUndefined::Undefined => {}
-            MaybeUndefined::Null => call.content.clear(),
-            MaybeUndefined::Value(content) => {
-                call.content = content.into_iter().filter_map(tool_content).collect()
-            }
+        if let Some(content) = content {
+            call.content = content;
         }
         if let MaybeUndefined::Value(status) = &update.status {
             call.status = match status {
@@ -462,6 +494,147 @@ impl AgentModel {
             MaybeUndefined::Undefined => {}
             MaybeUndefined::Null => call.output = None,
             MaybeUndefined::Value(output) => call.output = Some(output),
+        }
+    }
+
+    /// The message between sessions `id` names: found where it is, or
+    /// added at the end with no sender or recipient yet.
+    fn session_message_mut(&mut self, id: String) -> &mut SessionMessage {
+        let index = self.frame.items.iter().position(
+            |item| matches!(item, AgentFrameItem::SessionMessage(message) if message.id == id),
+        );
+        let index = match index {
+            Some(index) => {
+                self.touched(index);
+                index
+            }
+            None => {
+                let outgoing = self.session_id.is_none();
+                self.frame
+                    .items
+                    .push(AgentFrameItem::SessionMessage(SessionMessage {
+                        id,
+                        sender: None,
+                        recipient: None,
+                        outgoing,
+                        peer_title: None,
+                        text: String::new(),
+                    }));
+                self.frame.items.len() - 1
+            }
+        };
+        let AgentFrameItem::SessionMessage(message) = &mut self.frame.items[index] else {
+            unreachable!("index points at a message between sessions");
+        };
+        message
+    }
+
+    /// An upsert of a message between sessions patches what it names.
+    fn apply_session_message(&mut self, update: v2::SessionMessage) {
+        let own = self.session_id.clone();
+        let titles = self.session_titles.clone();
+        let message = self.session_message_mut(update.message_id.to_string());
+        let patch = |field: &mut Option<String>, value: MaybeUndefined<v2::SessionId>| match value {
+            MaybeUndefined::Undefined => {}
+            MaybeUndefined::Null => *field = None,
+            MaybeUndefined::Value(id) => *field = Some(id.to_string()),
+        };
+        patch(&mut message.sender, update.sender_session_id);
+        patch(&mut message.recipient, update.recipient_session_id);
+        match update.content {
+            MaybeUndefined::Undefined => {}
+            MaybeUndefined::Null => message.text.clear(),
+            MaybeUndefined::Value(blocks) => message.text = blocks_text(&blocks),
+        }
+        message.outgoing = match &own {
+            Some(own) => message.sender.as_ref() == Some(own),
+            None => message.sender.is_none(),
+        };
+        message.peer_title = (message.peer()).and_then(|peer| titles.get(peer).cloned());
+    }
+
+    /// A session's title, given again: the messages it sent or was sent
+    /// are named by it.
+    fn retitle(&mut self, session: String, title: String) {
+        let named: Vec<usize> = (self.frame.items.iter().enumerate())
+            .filter(|(_, item)| {
+                matches!(item, AgentFrameItem::SessionMessage(message)
+                    if message.peer() == Some(session.as_str())
+                        && message.peer_title.as_ref() != Some(&title))
+            })
+            .map(|(index, _)| index)
+            .collect();
+        for index in named {
+            self.touched(index);
+            if let AgentFrameItem::SessionMessage(message) = &mut self.frame.items[index] {
+                message.peer_title = Some(title.clone());
+            }
+        }
+        self.session_titles.insert(session.clone(), title);
+        self.relabel(&Reference::Session(session));
+    }
+
+    /// One item of a tool call's `content` this client draws: text (a
+    /// block that is not text, as what stands for it), a change of files,
+    /// or a line naming the terminal or the session it shows.
+    fn tool_content(&self, content: v2::ToolCallContent) -> Option<ToolContent> {
+        let target = match content {
+            v2::ToolCallContent::Terminal(terminal) => {
+                Reference::Terminal(terminal.terminal_id.to_string())
+            }
+            v2::ToolCallContent::Session(session) => {
+                Reference::Session(session.session_id.to_string())
+            }
+            content => return tool_content(content),
+        };
+        let label = self.label(&target);
+        Some(ToolContent::Reference { target, label })
+    }
+
+    /// The line that names what a tool call shows: a terminal by its
+    /// command, a session by its title, either by its id until those are
+    /// known.
+    fn label(&self, target: &Reference) -> String {
+        match target {
+            Reference::Terminal(id) => {
+                let command = (self.terminals.iter())
+                    .find(|terminal| terminal.terminal_id == *id)
+                    .and_then(|terminal| terminal.command.as_deref());
+                format!("[terminal: {}]", command.unwrap_or(id))
+            }
+            Reference::Session(id) => {
+                let title = self.session_titles.get(id).map(String::as_str);
+                format!("[session: {}]", title.unwrap_or(id))
+            }
+        }
+    }
+
+    /// The lines naming `target` in the tool calls' content, said again
+    /// with what is now known of it.
+    fn relabel(&mut self, target: &Reference) {
+        let label = self.label(target);
+        let stale = |content: &ToolContent| {
+            matches!(content, ToolContent::Reference { target: named, label: had }
+                if named == target && *had != label)
+        };
+        let named: Vec<usize> = (self.frame.items.iter().enumerate())
+            .filter(|(_, item)| {
+                matches!(item, AgentFrameItem::ToolCall(call) if call.content.iter().any(stale))
+            })
+            .map(|(index, _)| index)
+            .collect();
+        for index in named {
+            self.touched(index);
+            let AgentFrameItem::ToolCall(call) = &mut self.frame.items[index] else {
+                unreachable!("index points at a tool call");
+            };
+            for content in &mut call.content {
+                if stale(content)
+                    && let ToolContent::Reference { label: had, .. } = content
+                {
+                    *had = label.clone();
+                }
+            }
         }
     }
 
@@ -593,8 +766,9 @@ fn tool_kind(kind: &v2::ToolKind) -> ToolKind {
     }
 }
 
-/// One item of a tool call's `content` this client draws: text (a block
-/// that is not text, as what stands for it), or a change of files.
+/// One item of a tool call's `content` this client draws, of those that
+/// name nothing outside it: text (a block that is not text, as what stands
+/// for it), or a change of files.
 fn tool_content(content: v2::ToolCallContent) -> Option<ToolContent> {
     match content {
         v2::ToolCallContent::Content(content) => match content.content {
@@ -821,8 +995,6 @@ pub fn apply_subagent(subagents: &mut Vec<Subagent>, update: v2::SubagentUpdate)
     }
 }
 
-/// A terminal is kept from its first update; what an update says patches
-/// it, and one that exited can no longer be stopped.
 /// The terminal `id` names: found, or added with nothing known of it.
 fn terminal_mut(terminals: &mut Vec<BackgroundTerminal>, id: String) -> &mut BackgroundTerminal {
     let index = match (terminals.iter()).position(|terminal| terminal.terminal_id == id) {
@@ -840,6 +1012,8 @@ fn terminal_mut(terminals: &mut Vec<BackgroundTerminal>, id: String) -> &mut Bac
     &mut terminals[index]
 }
 
+/// A terminal is kept from its first update; what an update says patches
+/// it, and one that exited can no longer be stopped.
 pub fn apply_terminal(terminals: &mut Vec<BackgroundTerminal>, update: v2::TerminalUpdate) {
     let terminal = terminal_mut(terminals, update.terminal_id.to_string());
     match update.command {

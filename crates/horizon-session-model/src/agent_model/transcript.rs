@@ -71,13 +71,15 @@ fn is_tool_related(item: &AgentFrameItem) -> bool {
     )
 }
 
+/// Text the turn's card shows: the agent's, or a message between this
+/// session and another.
 fn is_assistant_text(item: &AgentFrameItem) -> bool {
     matches!(
         item,
         AgentFrameItem::Message(Message {
             role: MessageRole::Assistant,
             ..
-        })
+        }) | AgentFrameItem::SessionMessage(_)
     )
 }
 
@@ -161,7 +163,7 @@ fn files_of(call: &ToolCall) -> Vec<String> {
             ToolContent::Diff { changes, .. } => {
                 changes.iter().map(|(path, _)| path.clone()).collect()
             }
-            ToolContent::Text(_) => Vec::new(),
+            ToolContent::Text(_) | ToolContent::Reference { .. } => Vec::new(),
         })
         .collect();
     match changed.is_empty() {

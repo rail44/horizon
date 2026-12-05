@@ -119,7 +119,7 @@ pub fn build_tool_call_body(call: &ToolCall) -> ToolCallBody {
     let diffs: Vec<Change> = (call.content.iter())
         .filter_map(|content| match content {
             ToolContent::Diff { changes, patch } => Some((changes.as_slice(), patch.as_deref())),
-            ToolContent::Text(_) => None,
+            ToolContent::Text(_) | ToolContent::Reference { .. } => None,
         })
         .collect();
     if !diffs.is_empty() {
@@ -144,7 +144,9 @@ pub fn build_tool_call_body(call: &ToolCall) -> ToolCallBody {
     }
     let texts: Vec<&str> = (call.content.iter())
         .filter_map(|content| match content {
-            ToolContent::Text(text) => Some(text.as_str()),
+            ToolContent::Text(text) | ToolContent::Reference { label: text, .. } => {
+                Some(text.as_str())
+            }
             ToolContent::Diff { .. } => None,
         })
         .collect();

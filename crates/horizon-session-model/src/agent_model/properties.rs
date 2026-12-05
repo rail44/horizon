@@ -161,6 +161,21 @@ pub(crate) enum Step {
         id: u8,
         summary: Patch,
     },
+    /// An upsert of a message between sessions: its sender left (`None`),
+    /// set to the child (`Some(true)`) or cleared (`Some(false)`).
+    Peer {
+        #[ephyra(gen = gens::int(0u8..=2))]
+        id: u8,
+        child: Option<bool>,
+        text: Patch,
+    },
+    /// Text added to a message between sessions.
+    PeerChunk {
+        #[ephyra(gen = gens::int(0u8..=2))]
+        id: u8,
+        #[ephyra(gen = word(0))]
+        text: String,
+    },
     /// Text added to a compaction's summary.
     SummaryChunk {
         #[ephyra(gen = gens::int(0u8..=2))]
@@ -351,6 +366,19 @@ impl Step {
             Self::Compaction { id, summary } => update(v2::SessionUpdate::CompactionUpdate(
                 v2::CompactionUpdate::new(format!("c-{id}")).summary(blocks(summary)),
             )),
+            Self::Peer { id, child, text } => {
+                let mut message = v2::SessionMessage::new(format!("p-{id}"));
+                message.sender_session_id = match child {
+                    None => MaybeUndefined::Undefined,
+                    Some(true) => MaybeUndefined::Value("child".into()),
+                    Some(false) => MaybeUndefined::Null,
+                };
+                message.content = blocks(text);
+                update(v2::SessionUpdate::SessionMessage(message))
+            }
+            Self::PeerChunk { id, text } => update(v2::SessionUpdate::SessionMessageChunk(
+                v2::SessionMessageChunk::new(format!("p-{id}"), text.as_str().into()),
+            )),
             Self::SummaryChunk { id, text } => update(v2::SessionUpdate::CompactionSummaryChunk(
                 v2::CompactionSummaryChunk::new(format!("c-{id}"), text.as_str().into()),
             )),
@@ -450,6 +478,12 @@ enum Line {
         id: String,
         summary: String,
     },
+    Peer {
+        id: String,
+        sender: Option<String>,
+        outgoing: bool,
+        text: String,
+    },
     Permission {
         id: String,
         reason: String,
@@ -488,6 +522,12 @@ impl Line {
                 id: compaction.id.clone(),
                 summary: compaction.summary.clone(),
             },
+            AgentFrameItem::SessionMessage(message) => Self::Peer {
+                id: message.id.clone(),
+                sender: message.sender.clone(),
+                outgoing: message.outgoing,
+                text: message.text.clone(),
+            },
             AgentFrameItem::Permission(permission) => Self::Permission {
                 id: permission.identity.occurrence_id.clone(),
                 reason: permission.reason.clone(),
@@ -512,6 +552,7 @@ impl Line {
             Self::Thought { id, .. } => Some(("thought", id)),
             Self::Tool { id, .. } => Some(("tool", id)),
             Self::Compaction { id, .. } => Some(("compaction", id)),
+            Self::Peer { id, .. } => Some(("peer", id)),
             Self::Permission { id, .. } => Some(("permission", id)),
             _ => None,
         }
@@ -592,6 +633,17 @@ impl Expected {
             summary: String::new(),
         };
         self.item("compaction", id, new)
+    }
+
+    /// The message between sessions `id` names, from no session yet.
+    fn peer(&mut self, id: &str) -> &mut Line {
+        let new = Line::Peer {
+            id: id.to_string(),
+            sender: None,
+            outgoing: true,
+            text: String::new(),
+        };
+        self.item("peer", id, new)
     }
 
     fn step(&mut self, step: &Step) {
@@ -686,6 +738,32 @@ impl Expected {
                     unreachable!("a compaction");
                 };
                 patched(had, summary);
+            }
+            Step::Peer { id, child, text } => {
+                let Line::Peer {
+                    sender,
+                    outgoing,
+                    text: had,
+                    ..
+                } = self.peer(&format!("p-{id}"))
+                else {
+                    unreachable!("a message between sessions");
+                };
+                match child {
+                    None => {}
+                    Some(true) => *sender = Some("child".to_string()),
+                    Some(false) => *sender = None,
+                }
+                patched(had, text);
+                // Of a session not known, one sent by no session is its own.
+                *outgoing = sender.is_none();
+            }
+            Step::PeerChunk { id, text } => {
+                // A chunk appends; one for a message not seen makes it.
+                let Line::Peer { text: had, .. } = self.peer(&format!("p-{id}")) else {
+                    unreachable!("a message between sessions");
+                };
+                had.push_str(text);
             }
             Step::SummaryChunk { id, text } => {
                 // A chunk appends; one for a compaction not seen makes it.

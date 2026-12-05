@@ -484,10 +484,10 @@ impl Session {
     fn new(own: String, generation: Rc<Generation>, directory: Option<String>) -> Rc<Self> {
         Rc::new(Self {
             id: generation.known(&own),
+            model: RefCell::new(AgentModel::of_session(own.clone())),
             own: v2::SessionId::new(own),
             generation,
             directory: RefCell::new(directory),
-            model: RefCell::default(),
             log: RefCell::default(),
             changes: Changes::default(),
             held: RefCell::default(),

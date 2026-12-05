@@ -25,8 +25,8 @@ use crate::agent_display::{
     Receipt, Status, Stoppable, Task, Tone, Transcript, Turn, TurnPart, TurnState, Unit,
 };
 use crate::agent_model::{
-    AgentFrameItem, AgentModel, BackgroundTerminal, MessageRole, SessionState, Subagent,
-    ToolCallIdentity, ToolOutcome, TurnEndReason, TurnSpan,
+    AgentFrameItem, AgentModel, BackgroundTerminal, MessageRole, SessionMessage, SessionState,
+    Subagent, ToolCallIdentity, ToolOutcome, TurnEndReason, TurnSpan,
     actionable_pending_approval_identities_in, state_indicates_turn_in_flight,
 };
 
@@ -386,6 +386,12 @@ fn span_units(
                     }));
                 }
             },
+            AgentFrameItem::SessionMessage(message) => {
+                if !message.text.is_empty() {
+                    parts.push(TurnPart::Text(session_message_text(message)));
+                    started = true;
+                }
+            }
             AgentFrameItem::Thought(_) => started = true,
             item => {
                 let side = if started { &mut after } else { &mut before };
@@ -448,6 +454,17 @@ fn turn_state(reason: TurnEndReason) -> TurnState {
         TurnEndReason::Cancelled => TurnState::Stopped,
         TurnEndReason::Failed | TurnEndReason::HaltedByIterationCap => TurnState::Failed,
     }
+}
+
+/// A message between sessions as the card's text: a line naming the
+/// other session, after an arrow that says which way it went, above what
+/// it says.
+fn session_message_text(message: &SessionMessage) -> String {
+    let arrow = if message.outgoing { "→" } else { "←" };
+    let peer = (message.peer_title.as_deref())
+        .or(message.peer())
+        .unwrap_or("another session");
+    format!("{arrow} {peer}\n\n{}", message.text)
 }
 
 /// The line a system item reads as; `None` for an item that is not one.
