@@ -215,7 +215,8 @@ impl Agent {
     }
 
     /// Puts `confirmation` to the client; its answer, or `None` when the turn
-    /// was cancelled or the client cancelled the request.
+    /// was cancelled, the request withdrawn from the client, or the client
+    /// cancelled the request.
     async fn ask(
         &self,
         id: &str,
@@ -239,12 +240,16 @@ impl Agent {
         request.subject = Some(v2::RequestPermissionSubject::ToolCall(Box::new(
             v2::ToolCallPermissionSubject::new(call),
         )));
-        let answered = self
+        let asked = self
             .out
             .request(v2::CLIENT_METHOD_NAMES.session_request_permission, request);
+        let request_id = asked.id;
         let answer = tokio::select! {
-            answer = answered => answer.ok()?.ok()?,
-            () = cancel.cancelled() => return None,
+            answer = asked => answer.ok()?.ok()?,
+            () = cancel.cancelled() => {
+                self.withdraw(request_id);
+                return None;
+            }
         };
         let response: v2::RequestPermissionResponse = serde_json::from_value(answer).ok()?;
         match response.outcome {
@@ -255,6 +260,17 @@ impl Agent {
                 })
             }
             _ => None,
+        }
+    }
+
+    /// Stops waiting for the permission request `request` and tells the client
+    /// it is withdrawn; nothing is sent for one already answered.
+    fn withdraw(&self, request: u64) {
+        if self.out.withdraw(request) {
+            self.out.notify(
+                v2::PROTOCOL_LEVEL_METHOD_NAMES.cancel_request,
+                v2::CancelRequestNotification::new(request as i64),
+            );
         }
     }
 

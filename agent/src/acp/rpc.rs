@@ -2,6 +2,7 @@
 //! line: what ACP is carried on.
 
 use std::collections::HashMap;
+use std::future::IntoFuture;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -95,6 +96,23 @@ impl RpcError {
 /// Where the answer to one request the agent sent goes.
 type Answer = oneshot::Sender<Result<Value, RpcError>>;
 
+/// A request the agent sent, waiting for its answer: awaiting it gives the
+/// answer, and `id` is the id the client knows the request by.
+pub(crate) struct Asked {
+    /// The id the request was sent with, as the client knows it.
+    pub(crate) id: u64,
+    answer: oneshot::Receiver<Result<Value, RpcError>>,
+}
+
+impl IntoFuture for Asked {
+    type Output = Result<Result<Value, RpcError>, oneshot::error::RecvError>;
+    type IntoFuture = oneshot::Receiver<Result<Value, RpcError>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        self.answer
+    }
+}
+
 /// Where messages to the client go: one writer puts them out in the order
 /// they are sent.
 #[derive(Clone)]
@@ -117,18 +135,25 @@ impl Out {
     }
 
     /// Sends a request to the client; its answer, when it comes.
-    pub(crate) fn request(
-        &self,
-        method: &str,
-        params: impl Serialize,
-    ) -> oneshot::Receiver<Result<Value, RpcError>> {
+    pub(crate) fn request(&self, method: &str, params: impl Serialize) -> Asked {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (answer, answered) = oneshot::channel();
         (self.waiting.lock().unwrap_or_else(PoisonError::into_inner)).insert(id, answer);
         let params = serde_json::to_value(params).unwrap_or(Value::Null);
         let _ = (self.sender)
             .send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
-        answered
+        Asked {
+            id,
+            answer: answered,
+        }
+    }
+
+    /// Stops waiting for request `id`'s answer, so that one arriving later is
+    /// not delivered; whether the request was still waiting.
+    pub(crate) fn withdraw(&self, id: u64) -> bool {
+        (self.waiting.lock().unwrap_or_else(PoisonError::into_inner))
+            .remove(&id)
+            .is_some()
     }
 
     /// Hands the client's answer to the request it answers.
@@ -209,5 +234,24 @@ mod tests {
         assert_eq!(request["method"], json!("session/request_permission"));
         out.answered(&request["id"], Ok(json!({ "outcome": "ok" })));
         assert_eq!(answer.await.unwrap(), Ok(json!({ "outcome": "ok" })));
+    }
+
+    #[tokio::test]
+    async fn a_withdrawn_request_is_no_longer_waited_for_and_one_answered_is_not() {
+        let (out, mut sent) = Out::new();
+        let answered = out.request("session/request_permission", json!({ "x": 1 }));
+        let answered_id = sent.recv().await.unwrap()["id"].clone();
+        out.answered(&answered_id, Ok(json!({ "outcome": "ok" })));
+        assert!(!out.withdraw(answered.id));
+
+        let withdrawn = out.request("session/request_permission", json!({ "x": 2 }));
+        let withdrawn_id = withdrawn.id;
+        let request = sent.recv().await.unwrap();
+        assert_eq!(json!(withdrawn_id), request["id"]);
+        assert!(out.withdraw(withdrawn_id));
+        // Nothing waits for it any more, so a later answer reaches nobody.
+        out.answered(&request["id"], Ok(json!({ "outcome": "ok" })));
+        assert!(withdrawn.await.is_err());
+        assert!(!out.withdraw(withdrawn_id));
     }
 }

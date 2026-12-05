@@ -730,6 +730,34 @@ fn a_turn_cancelled_while_it_waits_for_a_person_ends_and_closes_the_call() {
 }
 
 #[test]
+fn a_permission_request_a_cancelled_turn_stops_waiting_for_is_withdrawn() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, session, mut heard) = asked_about_bash(dir.path());
+    let asked = heard.last().unwrap()["id"].clone();
+    agent.send(json!({ "jsonrpc": "2.0", "method": "session/cancel",
+                       "params": { "sessionId": session } }));
+    agent.updates_until(&mut heard, is_idle);
+    let withdrawn: Vec<&Value> = (heard.iter())
+        .filter(|message| message["method"] == json!("$/cancel_request"))
+        .collect();
+    assert_eq!(withdrawn.len(), 1, "{heard:?}");
+    assert_eq!(withdrawn[0]["params"]["requestId"], asked);
+    let at = (heard.iter()).position(|message| message["method"] == json!("$/cancel_request"));
+    let idle = (heard.iter()).rposition(is_idle);
+    assert!(at < idle, "{heard:?}");
+    assert!(agent.end().success());
+}
+
+#[test]
+fn a_permission_request_the_client_answers_is_not_withdrawn() {
+    let (heard, _bodies, _dir) = run_with_an_approval("allow_once");
+    assert!(
+        !(heard.iter()).any(|message| message["method"] == json!("$/cancel_request")),
+        "{heard:?}"
+    );
+}
+
+#[test]
 fn a_call_left_waiting_for_a_person_is_asked_again_when_the_session_is_resumed() {
     let dir = tempfile::tempdir().unwrap();
     let (agent, session, _heard) = asked_about_bash(dir.path());
