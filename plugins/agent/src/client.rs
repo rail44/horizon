@@ -95,6 +95,42 @@ pub struct Generation {
     /// Whether `initialize` has been answered, and how.
     ready: RefCell<Option<Result<(), String>>>,
     readied: Changes,
+    /// What its sessions take, as `initialize`'s answer advertised it.
+    takes: RefCell<v2::SessionCapabilities>,
+}
+
+impl Generation {
+    /// Whether the agent takes stdio MCP servers for its sessions: only
+    /// then are they sent.
+    fn takes_stdio_mcp(&self) -> bool {
+        (self.takes.borrow().mcp.as_ref()).is_some_and(|mcp| mcp.stdio.is_some())
+    }
+
+    /// Whether the agent takes instructions for its sessions
+    /// (`systemPrompt`): only then are they sent.
+    fn takes_instructions(&self) -> bool {
+        self.takes.borrow().system_prompt.is_some()
+    }
+
+    /// The MCP servers a session in `directory` is given, and a warning
+    /// naming those it is not, when the agent takes none.
+    fn mcp_servers(&self, directory: &str) -> (Vec<v2::McpServer>, Option<String>) {
+        let servers = mcp_servers(directory);
+        if servers.is_empty() || self.takes_stdio_mcp() {
+            return (servers, None);
+        }
+        let names: Vec<String> = (servers.iter())
+            .filter_map(|server| match server {
+                v2::McpServer::Stdio(stdio) => Some(stdio.name.clone()),
+                _ => None,
+            })
+            .collect();
+        let left = format!(
+            "MCP servers not given: the agent does not take stdio MCP servers ({})",
+            names.join(", ")
+        );
+        (Vec::new(), Some(left))
+    }
 }
 
 impl Generation {
@@ -138,6 +174,7 @@ async fn current(name: &str) -> Result<Rc<Generation>, String> {
         connection: connection.clone(),
         ready: RefCell::new(None),
         readied: Changes::default(),
+        takes: RefCell::default(),
     });
     AGENT.with(|agent| {
         (agent.generations.borrow_mut().entry(name.to_string()))
@@ -176,9 +213,12 @@ async fn current(name: &str) -> Result<Rc<Generation>, String> {
                     serde_json::to_value(response.protocol_version).unwrap_or_default()
                 ));
             }
-            match response.capabilities.session.is_some() {
-                true => Ok(()),
-                false => Err("the agent does not have ACP v2's sessions".to_string()),
+            match response.capabilities.session {
+                Some(takes) => {
+                    *generation.takes.borrow_mut() = takes;
+                    Ok(())
+                }
+                None => Err("the agent does not have ACP v2's sessions".to_string()),
             }
         });
     *generation.ready.borrow_mut() = Some(initialized.clone());
@@ -337,9 +377,17 @@ pub struct Start {
 pub async fn start(start: Start) -> Result<Rc<Session>, String> {
     let agent = start.agent.unwrap_or_else(default_agent);
     let generation = current(&agent).await?;
-    let mut request = v2::NewSessionRequest::new(PathBuf::from(&start.directory))
-        .mcp_servers(mcp_servers(&start.directory));
+    let (servers, left) = generation.mcp_servers(&start.directory);
+    let mut request =
+        v2::NewSessionRequest::new(PathBuf::from(&start.directory)).mcp_servers(servers);
+    // Instructions go only to an agent that takes them; a session asked
+    // for with them does not start without them.
     if let Some(text) = start.instructions {
+        if !generation.takes_instructions() {
+            return Err(format!(
+                "the agent {agent} does not take a session's instructions (systemPrompt)"
+            ));
+        }
         request = request.system_prompt(v2::SystemPrompt::new(vec![text.into()]));
     }
     let response: v2::NewSessionResponse = (generation.connection)
@@ -351,6 +399,9 @@ pub async fn start(start: Start) -> Result<Rc<Session>, String> {
     session.update(v2::SessionUpdate::ConfigOptionUpdate(options));
     session.offered(response.available_commands);
     adopt(&session);
+    if let Some(left) = left {
+        session.warn(left);
+    }
     // A session that changes nothing is put in the agent's read-only mode
     // before it is asked anything; one the agent does not put there is
     // not kept.
@@ -422,8 +473,9 @@ async fn resume_on(
     let id = session.id.clone();
     // (Held before it is asked for: its history comes before the answer.)
     adopt(&session);
+    let (servers, left) = generation.mcp_servers(&directory);
     let request = v2::ResumeSessionRequest::new(info.session_id.clone(), info.cwd.0.clone())
-        .mcp_servers(mcp_servers(&directory))
+        .mcp_servers(servers)
         .replay_from(v2::ReplayFrom::from(v2::ReplayFromStart::new()));
     let resumed = (generation.connection)
         .request::<Value>(AGENT_METHOD_NAMES.session_resume, &request)
@@ -437,6 +489,9 @@ async fn resume_on(
                 let options = v2::ConfigOptionUpdate::new(answer.config_options);
                 session.update(v2::SessionUpdate::ConfigOptionUpdate(options));
                 session.offered(answer.available_commands);
+            }
+            if let Some(left) = left {
+                session.warn(left);
             }
             Ok(session)
         }
@@ -735,6 +790,12 @@ impl Session {
 
     fn notice(&self, message: String) {
         let notice = v2::Notice::new(v2::NoticeSeverity::Error, message);
+        self.update(v2::SessionUpdate::Notice(notice));
+    }
+
+    /// Says in the session what it goes on without.
+    fn warn(&self, message: String) {
+        let notice = v2::Notice::new(v2::NoticeSeverity::Warning, message);
         self.update(v2::SessionUpdate::Notice(notice));
     }
 

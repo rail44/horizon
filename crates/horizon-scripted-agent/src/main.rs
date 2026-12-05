@@ -256,8 +256,12 @@ fn main() {
         };
         match method {
             "initialize" => {
-                let capabilities =
-                    v2::AgentCapabilities::new().session(v2::SessionCapabilities::new());
+                // What Horizon's agent takes: stdio MCP servers, and
+                // instructions appended to its own.
+                let takes = v2::SessionCapabilities::new()
+                    .mcp(v2::McpCapabilities::new().stdio(v2::McpStdioCapabilities::new()))
+                    .system_prompt(v2::SessionSystemPromptCapabilities::new());
+                let capabilities = v2::AgentCapabilities::new().session(takes);
                 let answer = v2::InitializeResponse::new(
                     agent_client_protocol_schema::ProtocolVersion::V2,
                     v2::Implementation::new("horizon-scripted-agent", "0"),
