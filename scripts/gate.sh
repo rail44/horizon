@@ -6,8 +6,9 @@
 #   scripts/gate.sh --all    every step
 #
 # What changed is the working tree, untracked files included, against its
-# merge-base with `main`. A change only to files no step reads (AGENTS.md,
-# CLAUDE.md, README.md, docs/) runs nothing; one only under `agent/` runs
+# merge-base with `main`. A change only to files no step reads (an
+# AGENTS.md at any level, README.md, docs/, the skills under .agents/ and
+# their links under .claude/) runs nothing; one only under `agent/` runs
 # the agent's steps; any other runs every step, as does a tree with no
 # change from `main` or no `main` to compare with.
 #
@@ -35,7 +36,7 @@ scope() {
     echo all
     return
   }
-  read=$(grep -vE '^(AGENTS\.md|CLAUDE\.md|README\.md|docs/)' <<<"$files" || true)
+  read=$(grep -vE '(^|/)AGENTS\.md$|^README\.md$|^docs/|^\.agents/skills/|^\.claude/skills/' <<<"$files" || true)
   if [[ -z $files ]]; then
     echo all
   elif [[ -z $read ]]; then

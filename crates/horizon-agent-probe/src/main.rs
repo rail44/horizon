@@ -317,8 +317,6 @@ fn tool_call(call: &ToolCall) -> Value {
         "call": call.occurrence_id,
         "input": call.input,
         "status": format!("{:?}", call.status),
-        "auto_approved": call.output.as_ref().and_then(|output| output.get("auto_approved")),
-        "policy_tier": call.output.as_ref().and_then(|output| output.get("policy_tier")),
         "output": call.output.as_ref().map(shorten),
     })
 }
