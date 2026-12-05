@@ -278,7 +278,7 @@ mod agent {
                 read_only_tools: false,
             })
             .await?;
-            if let Some(text) = start.prompt {
+            if let Some(text) = start.prompt.filter(|text| !text.trim().is_empty()) {
                 session.prompt(text);
             }
             Ok(hosted_sessions::Session::new(Kept::new(session)))

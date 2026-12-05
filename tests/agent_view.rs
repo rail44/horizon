@@ -919,6 +919,115 @@ fn the_panes_commands_answer_the_approval() {
     opened.until("the agent told", || opened.text().contains("denied"));
 }
 
+fn open_logging_agent(session: horizon_workspace::SessionId) -> (Opened, PathBuf) {
+    let log = std::env::temp_dir().join(format!("horizon-acp-{}.jsonl", session.as_uuid()));
+    let mut agents = horizon::agent_program::AgentProgram::own(scripted());
+    agents.agents[0].args = vec![
+        "--session".to_string(),
+        session.as_uuid().to_string(),
+        "--request-log".to_string(),
+        log.to_str().unwrap().to_string(),
+    ];
+    let mut workspace = Workspace::mvp();
+    workspace.close_active_tab();
+    (open_shell_with(agents, workspace), log)
+}
+
+fn acp_requests(log: &Path, method: &str) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|request| request["method"] == method)
+        .collect()
+}
+
+#[test]
+fn a_resumed_agent_session_gets_its_original_instructions() {
+    use horizon_workspace::types::Doing;
+    use horizon_workspace::{SessionId, SessionKind};
+    let id = SessionId::new();
+    let (mut opened, log) = open_logging_agent(id);
+    opened.session = id.as_uuid().to_string();
+    opened
+        .shell
+        .set_model
+        .update(|model| model.register_detached_session(SessionKind::hosted("agent"), id));
+    opened.until("the fixture's session is kept", || {
+        opened.shell.keeps_hosted(id)
+    });
+    let already_resumed = acp_requests(&log, "session/resume").len();
+    opened.shell.start_hosted(
+        "agent",
+        id,
+        "/tmp".to_string(),
+        Some("Use short answers.".to_string()),
+        None,
+        None,
+    );
+    opened.until("the new session's directory", || {
+        opened.model(|model| model.session_directory(id) == Some(Path::new("/tmp")))
+    });
+    let new = acp_requests(&log, "session/new");
+    assert_eq!(new.len(), 1);
+    let instructions = &new[0]["params"]["systemPrompt"];
+    assert!(!instructions.is_null());
+
+    opened.send("exit");
+    opened.until("the first agent process ended", || {
+        opened.model(|model| {
+            model.session_summaries().into_iter().any(|summary| {
+                summary.id == id
+                    && matches!(summary.activity.map(|activity| activity.doing),
+                        Some(Doing::Hosted(activity)) if activity.state == "terminated")
+            })
+        })
+    });
+    opened.send("after resume");
+    opened.until("a prompt on the resumed session", || {
+        acp_requests(&log, "session/prompt").len() == 2
+    });
+    let resumed = acp_requests(&log, "session/resume");
+    assert_eq!(resumed.len(), already_resumed + 1);
+    assert_eq!(
+        resumed[already_resumed]["params"]["systemPrompt"],
+        *instructions
+    );
+    std::fs::remove_file(log).unwrap();
+}
+
+fn skips_first_prompt(prompt: &str) {
+    let (mut opened, log) = open_logging_agent(horizon_workspace::SessionId::new());
+    opened.session = named(opened.answered(
+        "new",
+        serde_json::json!({
+            "plugin": "agent", "directory": "/tmp", "activate": true,
+            "named": { "prompt": prompt },
+        }),
+    ));
+    opened.send("first real prompt");
+    opened.until("the answer to the real prompt", || {
+        opened.text().contains("answer to: first real prompt")
+    });
+    let prompts = acp_requests(&log, "session/prompt");
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    assert_eq!(
+        prompts[0]["params"]["prompt"][0]["text"],
+        "first real prompt"
+    );
+    std::fs::remove_file(log).unwrap();
+}
+
+#[test]
+fn an_empty_first_prompt_is_not_sent() {
+    skips_first_prompt("");
+}
+
+#[test]
+fn a_blank_first_prompt_is_not_sent() {
+    skips_first_prompt(" \t\n");
+}
+
 /// An agent session the workspace kept from its last run is resumed from
 /// the agent once the extensions are read: the session list shows what
 /// it is about.

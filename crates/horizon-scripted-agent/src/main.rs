@@ -9,6 +9,7 @@
 //! resumed, comes with
 //! `HORIZON_SCRIPTED_HISTORY` turns of history (none when unset). A prompt
 //! is a turn of its own: the agent says `answer to: <prompt>`, except for
+//! - `exit`: it ends the process;
 //! - `ask`: it asks to write a file (a `session/request_permission`), and
 //!   says `approved` or `denied` once answered;
 //! - `run`: it asks to run `npm test` in `/work` (a `command` subject,
@@ -29,6 +30,9 @@
 //! - `task`: it starts a child session in the background (`child-1`,
 //!   titled `look around`) that the client can stop (`session/cancel` on
 //!   the child), and says `stopped child-1` once it is stopped.
+//!
+//! With `--request-log <path>`, it appends the requests it receives to the
+//! file, one JSON message per line.
 //!
 //! Its sessions have a model, of two groups (`Alpha`: `alpha-1`, `alpha-2`;
 //! `Beta`: `beta-1`), an effort (`low`, `high`) and an approval mode (`ask`,
@@ -215,6 +219,13 @@ fn main() {
             .unwrap_or_else(fresh),
     );
     let says = argument("--name").map_or_else(String::new, |name| format!("{name}: "));
+    let mut request_log = argument("--request-log").map(|path| {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .expect("open request log")
+    });
     let mut cwd = String::from("/");
     let mut asking: Option<Asking> = None;
     let mut next_request = 1000u64;
@@ -254,6 +265,11 @@ fn main() {
             respond(&waiting.prompt, value(v2::PromptResponse::new(fresh())));
             continue;
         };
+        if let Some(log) = &mut request_log
+            && !id.is_null()
+        {
+            writeln!(log, "{line}").expect("write request log");
+        }
         match method {
             "initialize" => {
                 // What Horizon's agent takes: stdio MCP servers, and
@@ -308,6 +324,9 @@ fn main() {
                 let text = (params.pointer("/prompt/0/text").and_then(Value::as_str))
                     .unwrap_or_default()
                     .to_string();
+                if text == "exit" {
+                    break;
+                }
                 if text == "run" {
                     user(&session, &text);
                     running(&session);

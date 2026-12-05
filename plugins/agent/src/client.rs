@@ -78,6 +78,8 @@ struct Agent {
     generations: RefCell<HashMap<String, Vec<Rc<Generation>>>>,
     /// By the workspace's id.
     sessions: RefCell<HashMap<String, Rc<Session>>>,
+    /// By agent name and the agent's own session id.
+    instructions: RefCell<HashMap<(String, String), v2::SystemPrompt>>,
     /// A subagent's session, by the session that started it, both by the
     /// workspace's id: its approvals are shown there.
     parents: RefCell<HashMap<String, String>>,
@@ -382,18 +384,30 @@ pub async fn start(start: Start) -> Result<Rc<Session>, String> {
         v2::NewSessionRequest::new(PathBuf::from(&start.directory)).mcp_servers(servers);
     // Instructions go only to an agent that takes them; a session asked
     // for with them does not start without them.
-    if let Some(text) = start.instructions {
+    let instructions = start
+        .instructions
+        .map(|text| v2::SystemPrompt::new(vec![text.into()]));
+    if let Some(instructions) = &instructions {
         if !generation.takes_instructions() {
             return Err(format!(
                 "the agent {agent} does not take a session's instructions (systemPrompt)"
             ));
         }
-        request = request.system_prompt(v2::SystemPrompt::new(vec![text.into()]));
+        request = request.system_prompt(instructions.clone());
     }
     let response: v2::NewSessionResponse = (generation.connection)
         .request(AGENT_METHOD_NAMES.session_new, &request)
         .await?;
     let own = response.session_id.to_string();
+    AGENT.with(|state| {
+        let mut remembered = state.instructions.borrow_mut();
+        let key = (agent, own.clone());
+        if let Some(instructions) = instructions {
+            remembered.insert(key, instructions);
+        } else {
+            remembered.remove(&key);
+        }
+    });
     let session = Session::new(own, generation, Some(start.directory));
     let options = v2::ConfigOptionUpdate::new(response.config_options.clone());
     session.update(v2::SessionUpdate::ConfigOptionUpdate(options));
@@ -469,6 +483,12 @@ async fn resume_on(
 ) -> Result<Rc<Session>, String> {
     let directory = info.cwd.0.to_string_lossy().into_owned();
     let own = info.session_id.to_string();
+    let instructions = if generation.takes_instructions() {
+        let key = (generation.agent.clone(), own.clone());
+        AGENT.with(|agent| agent.instructions.borrow().get(&key).cloned())
+    } else {
+        None
+    };
     let session = Session::new(own, generation.clone(), Some(directory.clone()));
     let id = session.id.clone();
     // (Held before it is asked for: its history comes before the answer.)
@@ -476,6 +496,7 @@ async fn resume_on(
     let (servers, left) = generation.mcp_servers(&directory);
     let request = v2::ResumeSessionRequest::new(info.session_id.clone(), info.cwd.0.clone())
         .mcp_servers(servers)
+        .system_prompt(instructions)
         .replay_from(v2::ReplayFrom::from(v2::ReplayFromStart::new()));
     let resumed = (generation.connection)
         .request::<Value>(AGENT_METHOD_NAMES.session_resume, &request)
