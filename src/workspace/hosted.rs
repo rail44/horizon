@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use horizon_ui::El;
+use horizon_workspace::lineage::worktree_repository;
 use horizon_workspace::types::{Attention, Doing, HostedActivity};
 use horizon_workspace::{PaneId, PluginPane, SessionId, SessionKind};
 
@@ -527,11 +528,14 @@ impl Shell {
         let kept = self.kept();
         let host = self.host_of(kind)?;
         if let Some(start) = begins {
-            // It works where the session it was made from is.
+            // It works where the session it was made from is; in the
+            // repository, when that session works in a linked worktree, which
+            // is that session's own (board #130).
             let directory = start.directory.or_else(|| {
                 let from = start.from?;
-                (self.model)
-                    .with_untracked(|model| model.session_directory(from).map(PathBuf::from))
+                let inherited = (self.model)
+                    .with_untracked(|model| model.session_directory(from).map(PathBuf::from))?;
+                Some(worktree_repository(&inherited).unwrap_or(inherited))
             });
             let directory = (directory.or_else(|| std::env::current_dir().ok()))
                 .unwrap_or_else(|| PathBuf::from("/"));

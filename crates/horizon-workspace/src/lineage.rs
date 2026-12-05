@@ -63,15 +63,30 @@ pub fn project_root(directory: &std::path::Path) -> Option<std::path::PathBuf> {
         if git.is_dir() {
             return Some(ancestor.to_path_buf());
         }
-        let named = std::fs::read_to_string(&git).ok()?;
-        let metadata = std::path::Path::new(named.trim().strip_prefix("gitdir:")?.trim());
-        // (Relative to the worktree where it is written so.)
-        let metadata = ancestor.join(metadata);
-        let worktrees = metadata.parent()?;
-        let common = worktrees.parent()?;
-        let is_linked = worktrees.file_name()? == "worktrees" && common.file_name()? == ".git";
-        is_linked.then(|| common.parent().map(std::path::Path::to_path_buf))?
+        linked_repository(ancestor)
     })
+}
+
+/// The repository whose linked worktree `directory` is in, by its root;
+/// `None` when the nearest checkout `directory` is in is not a linked
+/// worktree (a main checkout, a submodule), or there is none.
+pub fn worktree_repository(directory: &std::path::Path) -> Option<std::path::PathBuf> {
+    let checkout = (directory.ancestors())
+        .find(|ancestor| std::fs::symlink_metadata(ancestor.join(".git")).is_ok())?;
+    linked_repository(checkout)
+}
+
+/// The repository `worktree` is a linked worktree of, when its `.git` is
+/// the file a linked worktree has.
+fn linked_repository(worktree: &std::path::Path) -> Option<std::path::PathBuf> {
+    let named = std::fs::read_to_string(worktree.join(".git")).ok()?;
+    let metadata = std::path::Path::new(named.trim().strip_prefix("gitdir:")?.trim());
+    // (Relative to the worktree where it is written so.)
+    let metadata = worktree.join(metadata);
+    let worktrees = metadata.parent()?;
+    let common = worktrees.parent()?;
+    let is_linked = worktrees.file_name()? == "worktrees" && common.file_name()? == ".git";
+    is_linked.then(|| common.parent().map(std::path::Path::to_path_buf))?
 }
 
 #[cfg(test)]
@@ -207,6 +222,18 @@ mod tests {
             repository.canonicalize().unwrap()
         );
         assert_eq!(project_root(&plain), None);
+
+        // Only a directory in a linked worktree names the repository the
+        // worktree is of: the main checkout's own, even under the
+        // worktrees kept inside it, does not.
+        use super::worktree_repository;
+        assert_eq!(
+            worktree_repository(&inside.join("src")),
+            Some(repository.clone())
+        );
+        assert_eq!(worktree_repository(&repository.join("src/deep")), None);
+        assert_eq!(worktree_repository(&repository.join(".claude")), None);
+        assert_eq!(worktree_repository(&plain), None);
         std::fs::remove_dir_all(&base).unwrap();
     }
 }
