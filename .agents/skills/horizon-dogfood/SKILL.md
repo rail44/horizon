@@ -98,12 +98,11 @@ the owner's sessions alone.
 
 ## Reporting findings
 
-You are acting as the dogfooding issue channel. File real findings as
-`docs/issues/NNN-short-slug.md` per `docs/issues/README.md` (repro +
-observed vs expected, no fix, no triage — filing is not a request to
-fix now), and mention them to whoever you report to. Small in-code
-observations go to `docs/tasks/backlog.md`. Evidence beats adjectives:
-quote event-log lines (seq numbers) and CLI output.
+File each real finding on the board, `horizon board add "<title>" --body
+"<repro, observed vs expected>"` (no fix, no triage: filing is not a
+request to fix now), and mention it to whoever you report to. Evidence
+beats adjectives: quote the session record's lines and the CLI's
+output.
 
 ## Cautions
 

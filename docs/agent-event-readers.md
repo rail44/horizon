@@ -9,8 +9,7 @@ Adding a new variant to `Event` is therefore a compile error at all five sites,
 which forces the author to decide, for each reader, whether the new variant is
 consumed or ignored — and to update the table below.
 
-This is the structural fix for the family of accidents documented in
-`docs/issues/012`: a variant visible in the UI but absent from the provider
+This is the structural fix for a family of accidents: a variant visible in the UI but absent from the provider
 history (or the reverse) used to slip in silently when a reader caught it with
 `_ =>`. With the wildcards gone, a new variant cannot reach any reader without a
 deliberate arm.
