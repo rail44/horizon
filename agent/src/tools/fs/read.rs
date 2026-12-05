@@ -45,76 +45,145 @@ pub(in crate::tools) fn execute(
 }
 
 fn render(content: &str, input: &ReadFile) -> FileRead {
-    let offset = usize::try_from(bounded(input.offset, 1, 1, u64::MAX)).unwrap_or(usize::MAX);
-    let limit = bounded(input.limit, READ_LINE_CAP, 1, READ_LINE_MAX) as usize;
     let lines: Vec<&str> = content.lines().collect();
     let total_lines = lines.len();
-    let start_index = offset.saturating_sub(1).min(total_lines);
-    let requested_end_index = start_index.saturating_add(limit).min(total_lines);
-    let mut truncated_line_count = 0usize;
-    let mut rendered = String::new();
-    let mut rendered_chars = 0usize;
-    let mut rendered_line_count = 0usize;
-    let mut capped_by_chars = false;
-    for (position, line) in lines[start_index..requested_end_index].iter().enumerate() {
-        let line_number = start_index + position + 1;
-        let was_truncated = line.chars().count() > MAX_LINE_LEN;
-        let text: String = line.chars().take(MAX_LINE_LEN).collect();
-        let mut rendered_line = format!("{line_number:>6}\t{text}");
-        if was_truncated {
-            rendered_line.push_str(" …[line truncated]");
-        }
-        rendered_line.push('\n');
-        let line_chars = rendered_line.chars().count();
-        if rendered_chars.saturating_add(line_chars) > MAX_CONTENT_CHARS {
-            capped_by_chars = true;
-            break;
-        }
-        if was_truncated {
-            truncated_line_count += 1;
-        }
-        rendered.push_str(&rendered_line);
-        rendered_chars += line_chars;
-        rendered_line_count += 1;
-    }
-    let end_index = start_index + rendered_line_count;
-    let next_offset = (end_index < total_lines).then_some(end_index + 1);
-    let mut notices = Vec::new();
-    if let (true, Some(next)) = (capped_by_chars, next_offset) {
-        notices.push(format!(
-            "Output stopped at the {MAX_CONTENT_CHARS}-character cap after lines {}-{end_index} \
-             of {total_lines}. Continue with `offset` {next}.",
-            start_index + 1,
-        ));
-    } else if let (true, Some(next)) = (requested_end_index < total_lines, next_offset) {
-        notices.push(format!(
-            "Showing lines {}-{end_index} of {total_lines}. Continue with `offset` {next} or \
-             pass a larger `limit`.",
-            start_index + 1,
-        ));
-    } else if total_lines == 0 {
-        notices.push("File is empty.".to_string());
-    } else if start_index >= total_lines {
-        notices.push(format!(
-            "`offset` {offset} is beyond the end of the file ({total_lines} lines)."
-        ));
-    }
-    if truncated_line_count > 0 {
-        notices.push(format!(
-            "{truncated_line_count} line(s) were longer than {MAX_LINE_LEN} characters and were \
-             truncated."
-        ));
-    }
+    let window = Window::of(total_lines, input);
+    let rendered = render_lines(&lines, &window);
+    let end = window.start + rendered.line_count;
+    let next = next_offset(end, total_lines);
     FileRead {
         path: String::new(),
         content_version: None,
-        start_line: start_index + 1,
-        end_line: end_index,
+        start_line: window.start + 1,
+        end_line: end,
         total_lines,
-        truncated: next_offset.is_some() || truncated_line_count > 0,
-        next_offset,
-        content_chars: rendered_chars,
-        notice: (!notices.is_empty()).then(|| notices.join(" ")),
-        content: rendered,
+        truncated: next.is_some() || rendered.truncated_lines > 0,
+        next_offset: next,
+        content_chars: rendered.chars,
+        notice: notices(&window, &rendered, total_lines),
+        content: rendered.text,
     }
+}
+
+/// The lines one read asks for: `limit` lines from `offset`, within the file.
+struct Window {
+    /// The line the read was asked to start at, 1-based.
+    offset: usize,
+    /// The index of the first line shown, 0-based.
+    start: usize,
+    /// The index one past the last line asked for, 0-based.
+    requested_end: usize,
+}
+
+impl Window {
+    fn of(total_lines: usize, input: &ReadFile) -> Self {
+        let offset = usize::try_from(bounded(input.offset, 1, 1, u64::MAX)).unwrap_or(usize::MAX);
+        let limit = bounded(input.limit, READ_LINE_CAP, 1, READ_LINE_MAX) as usize;
+        let start = offset.saturating_sub(1).min(total_lines);
+        Self {
+            offset,
+            start,
+            requested_end: start.saturating_add(limit).min(total_lines),
+        }
+    }
+}
+
+/// What the lines of a window render to.
+#[derive(Default)]
+struct Rendered {
+    text: String,
+    chars: usize,
+    line_count: usize,
+    truncated_lines: usize,
+    capped_by_chars: bool,
+}
+
+/// The window's lines, numbered and cut to the caps.
+fn render_lines(lines: &[&str], window: &Window) -> Rendered {
+    let mut rendered = Rendered::default();
+    for (position, line) in lines[window.start..window.requested_end].iter().enumerate() {
+        let (text, truncated) = numbered_line(line, window.start + position + 1);
+        let chars = text.chars().count();
+        if rendered.chars.saturating_add(chars) > MAX_CONTENT_CHARS {
+            rendered.capped_by_chars = true;
+            break;
+        }
+        if truncated {
+            rendered.truncated_lines += 1;
+        }
+        rendered.text.push_str(&text);
+        rendered.chars += chars;
+        rendered.line_count += 1;
+    }
+    rendered
+}
+
+/// One line as a read shows it: its number and text, and whether the text was
+/// cut at the line cap.
+fn numbered_line(line: &str, number: usize) -> (String, bool) {
+    let truncated = line.chars().count() > MAX_LINE_LEN;
+    let text: String = line.chars().take(MAX_LINE_LEN).collect();
+    let mut rendered = format!("{number:>6}\t{text}");
+    if truncated {
+        rendered.push_str(" …[line truncated]");
+    }
+    rendered.push('\n');
+    (rendered, truncated)
+}
+
+/// Where a read of `total_lines` lines that ends at `end` continues, when the
+/// file goes on.
+fn next_offset(end: usize, total_lines: usize) -> Option<usize> {
+    (end < total_lines).then_some(end + 1)
+}
+
+/// What the read says of where it stopped, if anything.
+fn notices(window: &Window, rendered: &Rendered, total_lines: usize) -> Option<String> {
+    let end = window.start + rendered.line_count;
+    let next = next_offset(end, total_lines);
+    let mut notices = Vec::new();
+    if let (true, Some(next)) = (rendered.capped_by_chars, next) {
+        notices.push(capped_notice(window.start, end, total_lines, next));
+    } else if let (true, Some(next)) = (window.requested_end < total_lines, next) {
+        notices.push(showing_notice(window.start, end, total_lines, next));
+    } else if total_lines == 0 {
+        notices.push("File is empty.".to_string());
+    } else if window.start >= total_lines {
+        notices.push(beyond_notice(window.offset, total_lines));
+    }
+    if rendered.truncated_lines > 0 {
+        notices.push(truncated_notice(rendered.truncated_lines));
+    }
+    (!notices.is_empty()).then(|| notices.join(" "))
+}
+
+/// The notice of a read stopped at the character cap.
+fn capped_notice(start: usize, end: usize, total_lines: usize, next: usize) -> String {
+    format!(
+        "Output stopped at the {MAX_CONTENT_CHARS}-character cap after lines {}-{end} \
+         of {total_lines}. Continue with `offset` {next}.",
+        start + 1,
+    )
+}
+
+/// The notice of a window that stops short of the end of the file.
+fn showing_notice(start: usize, end: usize, total_lines: usize, next: usize) -> String {
+    format!(
+        "Showing lines {}-{end} of {total_lines}. Continue with `offset` {next} or \
+         pass a larger `limit`.",
+        start + 1,
+    )
+}
+
+/// The notice of a window that starts past the end of the file.
+fn beyond_notice(offset: usize, total_lines: usize) -> String {
+    format!("`offset` {offset} is beyond the end of the file ({total_lines} lines).")
+}
+
+/// The notice of lines cut at the line cap.
+fn truncated_notice(lines: usize) -> String {
+    format!(
+        "{lines} line(s) were longer than {MAX_LINE_LEN} characters and were \
+         truncated."
+    )
 }
