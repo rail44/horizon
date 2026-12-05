@@ -229,6 +229,20 @@ fn heard(generation: &Rc<Generation>, incoming: Incoming) {
         Incoming::Request { id, method, .. } => {
             (generation.connection).refuse(id, &format!("this client has no `{method}`"));
         }
+        // A request the agent no longer waits on: one answered, or not
+        // one of the permission requests held, is let be.
+        Incoming::Notification { method, params } if method == "$/cancel_request" => {
+            let Some(id) = params.get("requestId") else {
+                return;
+            };
+            let sessions: Vec<Rc<Session>> =
+                AGENT.with(|agent| agent.sessions.borrow().values().cloned().collect());
+            for session in sessions {
+                if Rc::ptr_eq(&session.generation, generation) && session.withdrawn(id) {
+                    return;
+                }
+            }
+        }
         Incoming::Notification { .. } => {}
     }
 }
@@ -456,6 +470,8 @@ struct Held {
     identity: String,
     id: Value,
     options: Vec<v2::PermissionOption>,
+    /// Asked by a subagent of the session, not the session itself.
+    child: bool,
 }
 
 /// A session of an agent's, as this client holds it.
@@ -548,6 +564,7 @@ impl Session {
             identity,
             id,
             options: request.options.clone(),
+            child: request.session_id != self.own,
         });
         // The log names this session as its readers know it: by the
         // workspace's id (a subagent's request keeps its own).
@@ -663,10 +680,35 @@ impl Session {
         // Its calls are shown cancelled from now (ACP's "preemptively mark").
         let message = json!({ "method": "horizon/cancel-sent", "params": {} });
         self.event(AgentEvent::CancelSent, message);
-        for held in self.held.take() {
+        // The requests of the work cancelled are answered cancelled; a
+        // subagent's, and one for work in the background, stay open (ACP:
+        // `session/cancel` does not cover them).
+        let held = self.held.take();
+        let (cancelled_work, open): (Vec<Held>, Vec<Held>) = held
+            .into_iter()
+            .partition(|held| !held.child && !self.model.borrow().in_background(&held.identity));
+        *self.held.borrow_mut() = open;
+        for held in cancelled_work {
             self.generation.connection.respond(held.id, &cancelled());
             self.resolved(&held.identity, PermissionDecision::Cancelled);
         }
+    }
+
+    /// The agent no longer waits for the answer to its request `id`
+    /// (`$/cancel_request`): its prompt goes, answered cancelled. Whether
+    /// it was this session's is told by the id.
+    fn withdrawn(&self, id: &Value) -> bool {
+        let held = {
+            let mut held = self.held.borrow_mut();
+            let at = held.iter().position(|held| held.id == *id);
+            at.map(|at| held.remove(at))
+        };
+        let Some(held) = held else {
+            return false;
+        };
+        self.generation.connection.respond(held.id, &cancelled());
+        self.resolved(&held.identity, PermissionDecision::Cancelled);
+        true
     }
 
     /// Stops the session's background terminal `terminal` (ACP's

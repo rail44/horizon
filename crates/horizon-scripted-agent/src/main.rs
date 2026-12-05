@@ -11,6 +11,9 @@
 //! is a turn of its own: the agent says `answer to: <prompt>`, except for
 //! - `ask`: it asks to write a file (a `session/request_permission`), and
 //!   says `approved` or `denied` once answered;
+//! - `withdraw`: it asks so, then withdraws the request at once
+//!   (`$/cancel_request`), and says `withdrawn, answered cancelled` once
+//!   it is answered so;
 //! - `stream <n>`: it says `part <i>` n times, a message each, 30 ms apart;
 //! - `think <ms>`: it thinks for that long (a thought), then says
 //!   `thought it over`;
@@ -178,6 +181,8 @@ fn options(model: &str, effort: &str) -> Vec<v2::SessionConfigOption> {
 struct Asking {
     prompt: Value,
     permission: u64,
+    /// The request was withdrawn as soon as it was sent.
+    withdrawn: bool,
 }
 
 /// The value of the argument `flag`, if it is given.
@@ -218,10 +223,15 @@ fn main() {
             let selected = message
                 .pointer("/result/outcome/optionId")
                 .and_then(Value::as_str);
+            let outcome = message
+                .pointer("/result/outcome/outcome")
+                .and_then(Value::as_str);
             agent(
                 &session,
-                match selected {
-                    Some("allow") => "approved",
+                match (waiting.withdrawn, selected, outcome) {
+                    (true, _, Some("cancelled")) => "withdrawn, answered cancelled",
+                    (true, _, _) => "withdrawn, answered otherwise",
+                    (false, Some("allow"), _) => "approved",
                     _ => "denied",
                 },
             );
@@ -278,7 +288,7 @@ fn main() {
                 let text = (params.pointer("/prompt/0/text").and_then(Value::as_str))
                     .unwrap_or_default()
                     .to_string();
-                if text == "ask" {
+                if text == "ask" || text == "withdraw" {
                     user(&session, &text);
                     running(&session);
                     let call = v2::ToolCallUpdate::new(format!("call-{next_request}"))
@@ -308,9 +318,17 @@ fn main() {
                         "jsonrpc": "2.0", "id": next_request,
                         "method": "session/request_permission", "params": value(request),
                     }));
+                    let withdrawn = text == "withdraw";
+                    if withdrawn {
+                        send(&json!({
+                            "jsonrpc": "2.0", "method": "$/cancel_request",
+                            "params": { "requestId": next_request },
+                        }));
+                    }
                     asking = Some(Asking {
                         prompt: id,
                         permission: next_request,
+                        withdrawn,
                     });
                     next_request += 1;
                     continue;

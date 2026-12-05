@@ -478,6 +478,18 @@ fn enter_with_nothing_typed_approves() {
     opened.until("the approval gone", || opened.all("approval").is_empty());
 }
 
+/// A request the agent withdraws (`$/cancel_request`) is answered
+/// cancelled, and its approval goes.
+#[test]
+fn an_approval_the_agent_withdraws_goes() {
+    let opened = open(1);
+    opened.send("withdraw");
+    opened.until("the agent told", || {
+        opened.text().contains("withdrawn, answered cancelled")
+    });
+    opened.until("the approval gone", || opened.all("deny").is_empty());
+}
+
 /// A click on an approval's deny denies.
 #[test]
 fn a_click_on_deny_denies() {

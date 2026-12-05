@@ -939,3 +939,33 @@ fn a_tool_calls_status_cleared_is_pending_and_one_not_known_is_in_progress() {
     apply(&mut model, told(json!(null)));
     assert_eq!(status(&model), ToolCallStatus::Pending);
 }
+
+#[test]
+fn a_request_says_of_its_tool_call_what_an_update_would() {
+    let mut model = AgentModel::default();
+    let mut request = permission_request("call");
+    let call = v2::ToolCallUpdate::new("call")
+        .title("Write notes.md".to_string())
+        .status(v2::ToolCallStatus::Pending);
+    request.subject = Some(v2::RequestPermissionSubject::ToolCall(Box::new(
+        v2::ToolCallPermissionSubject::new(call),
+    )));
+    let permission = Permission::from_request(&request, &v2::SessionId::new("session"))
+        .expect("the request names its tool call");
+    model.apply(AgentEvent::PermissionRequested(
+        permission,
+        Box::new(request),
+    ));
+    // The call is made, titled, before the prompt for it.
+    let titles: Vec<&str> = (model.frame.items.iter())
+        .filter_map(|item| match item {
+            AgentFrameItem::ToolCall(call) => Some(call.title.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(titles, ["Write notes.md"]);
+    assert!(matches!(
+        model.frame.items[1],
+        AgentFrameItem::Permission(_)
+    ));
+}

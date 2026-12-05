@@ -72,6 +72,18 @@ impl AgentModel {
     /// Starts the fold over for a new bootstrap of the attachment. The
     /// settled revision moves on, so a reader holding units built from the
     /// old items rebuilds them.
+    /// Whether the tool call `occurrence_id` names goes on in the
+    /// background, as the last state that reported the background said.
+    pub fn in_background(&self, occurrence_id: &str) -> bool {
+        let Some(reported) = &self.reported else {
+            return false;
+        };
+        (self.frame.items.iter()).any(|item| {
+            matches!(item, AgentFrameItem::ToolCall(call)
+                if call.occurrence_id == occurrence_id && reported.runs(call))
+        }) || reported.tool_calls.iter().any(|id| id == occurrence_id)
+    }
+
     /// The model of the session the agent names `id`.
     pub fn of_session(id: impl Into<String>) -> Self {
         Self {
@@ -116,7 +128,14 @@ impl AgentModel {
                 self.background.clear();
                 self.reported = None;
             }
-            AgentEvent::PermissionRequested(permission, _) => {
+            AgentEvent::PermissionRequested(permission, request) => {
+                // A request for this session's tool call says of the call
+                // what an update would, before it is shown.
+                if permission.task_session_id.is_none()
+                    && let Some(v2::RequestPermissionSubject::ToolCall(subject)) = &request.subject
+                {
+                    self.apply_tool_call(subject.tool_call.clone());
+                }
                 let existing = self.frame.items.iter().position(|item| {
                     matches!(item, AgentFrameItem::Permission(held) if held.identity == permission.identity)
                 });

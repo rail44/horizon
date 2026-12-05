@@ -871,6 +871,11 @@ impl Expected {
                 task,
             } => {
                 let id = occurrence(*id);
+                // This session's request says of its tool call what an
+                // update would: it names the call, which it makes if new.
+                if !task {
+                    self.tool(&id);
+                }
                 // The request's title, with its description when it has one;
                 // asked by another session, a subagent's, that session's.
                 let asked = Line::Permission {
