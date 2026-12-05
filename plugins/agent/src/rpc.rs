@@ -45,7 +45,7 @@ pub enum Incoming {
 pub struct Connection {
     process: Process,
     next: Cell<u64>,
-    waiting: RefCell<HashMap<u64, Slot<Result<Value, String>>>>,
+    waiting: RefCell<HashMap<u64, Slot<Result<Value, Refusal>>>>,
     ended: Cell<bool>,
     /// What is to be written to its input, in order.
     unwritten: RefCell<VecDeque<Vec<u8>>>,
@@ -115,23 +115,37 @@ impl Connection {
         self.written.moved();
     }
 
-    /// Asks `method` with `params`, and gives its result.
+    /// Asks `method` with `params`, and gives its result, or why it was
+    /// refused.
     pub async fn request<R: DeserializeOwned>(
         &self,
         method: &str,
         params: &impl Serialize,
     ) -> Result<R, String> {
+        self.call(method, params)
+            .await
+            .map_err(|refusal| refusal.message)
+    }
+
+    /// Asks `method` with `params`, and gives its result, or the error
+    /// the agent answered, with its code.
+    pub async fn call<R: DeserializeOwned>(
+        &self,
+        method: &str,
+        params: &impl Serialize,
+    ) -> Result<R, Refusal> {
         if self.ended.get() {
-            return Err("the agent's process has ended".to_string());
+            return Err(Refusal::ended());
         }
         let id = self.next.get();
         self.next.set(id + 1);
         let answered = Slot::new();
         self.waiting.borrow_mut().insert(id, answered.clone());
-        let params = serde_json::to_value(params).map_err(|error| error.to_string())?;
+        let params = serde_json::to_value(params).map_err(Refusal::said)?;
         self.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
         let result = answered.take().await?;
-        serde_json::from_value(result).map_err(|error| format!("`{method}`'s result: {error}"))
+        serde_json::from_value(result)
+            .map_err(|error| Refusal::said(format!("`{method}`'s result: {error}")))
     }
 
     /// Tells `method` with `params`.
@@ -148,11 +162,11 @@ impl Connection {
         }
     }
 
-    /// Refuses the agent's request `id`.
-    pub fn refuse(&self, id: Value, message: &str) {
+    /// Refuses the agent's request `id` with the JSON-RPC error `code`.
+    pub fn refuse(&self, id: Value, code: i64, message: &str) {
         self.send(&json!({
             "jsonrpc": "2.0", "id": id,
-            "error": { "code": -32601, "message": message },
+            "error": { "code": code, "message": message },
         }));
     }
 
@@ -177,6 +191,14 @@ impl Connection {
             let Ok(message) = serde_json::from_slice::<Value>(&line) else {
                 continue;
             };
+            // ACP has no batches, and a request has an id: either is
+            // refused, as one invalid request with no id.
+            let unnamed =
+                message.get("method").is_some() && message.get("id").is_some_and(Value::is_null);
+            if message.is_array() || unnamed {
+                self.refuse(Value::Null, INVALID_REQUEST, "not one ACP message");
+                continue;
+            }
             let method = message
                 .get("method")
                 .and_then(Value::as_str)
@@ -198,9 +220,12 @@ impl Connection {
                         .and_then(|id| self.waiting.borrow_mut().remove(&id));
                     if let Some(answered) = answered {
                         answered.fill(match message.get("error") {
-                            Some(error) => Err((error.get("message").and_then(Value::as_str))
-                                .unwrap_or("the agent refused")
-                                .to_string()),
+                            Some(error) => Err(Refusal {
+                                code: error.get("code").and_then(Value::as_i64),
+                                message: (error.get("message").and_then(Value::as_str))
+                                    .unwrap_or("the agent refused")
+                                    .to_string(),
+                            }),
                             None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
                         });
                         // Whoever waited goes first: a new session is held
@@ -213,7 +238,35 @@ impl Connection {
         }
         self.ended.set(true);
         for (_, answered) in self.waiting.take() {
-            answered.fill(Err("the agent's process has ended".to_string()));
+            answered.fill(Err(Refusal::ended()));
+        }
+    }
+}
+
+/// JSON-RPC's errors this client answers with.
+pub const INVALID_REQUEST: i64 = -32600;
+pub const METHOD_NOT_FOUND: i64 = -32601;
+pub const INVALID_PARAMS: i64 = -32602;
+/// ACP's: what a request names does not exist.
+pub const RESOURCE_NOT_FOUND: i64 = -32002;
+
+/// Why a request had no result: the agent's error, with its code, or no
+/// answer at all.
+#[derive(Debug)]
+pub struct Refusal {
+    pub code: Option<i64>,
+    pub message: String,
+}
+
+impl Refusal {
+    fn ended() -> Self {
+        Self::said("the agent's process has ended")
+    }
+
+    fn said(message: impl ToString) -> Self {
+        Self {
+            code: None,
+            message: message.to_string(),
         }
     }
 }

@@ -31,8 +31,9 @@
 //!   the child), and says `stopped child-1` once it is stopped.
 //!
 //! Its sessions have a model, of two groups (`Alpha`: `alpha-1`, `alpha-2`;
-//! `Beta`: `beta-1`), and an effort (`low`, `high`), which the client can
-//! set. A new one offers the commands `review`, `plan` and `explain`
+//! `Beta`: `beta-1`), an effort (`low`, `high`) and an approval mode (`ask`,
+//! `read-only`), which the client can set. A new one offers the commands
+//! `review`, `plan` and `explain`
 //! (ACP's available commands, in its answer); a prompt that asks for one
 //! is answered as any other.
 
@@ -156,7 +157,7 @@ fn commands() -> Vec<v2::AvailableCommand> {
 
 /// The session's config options, at the values set: the model's and the
 /// effort's.
-fn options(model: &str, effort: &str) -> Vec<v2::SessionConfigOption> {
+fn options(model: &str, effort: &str, mode: &str) -> Vec<v2::SessionConfigOption> {
     let group = |id: &str, name: &str, entries: &[&str]| {
         v2::SessionConfigSelectGroup::new(
             id,
@@ -170,6 +171,9 @@ fn options(model: &str, effort: &str) -> Vec<v2::SessionConfigOption> {
         group("alpha", "Alpha", &["alpha-1", "alpha-2"]),
         group("beta", "Beta", &["beta-1"]),
     ];
+    let modes = ["ask", "read-only"]
+        .map(|mode| v2::SessionConfigSelectOption::new(mode, mode))
+        .to_vec();
     let efforts = ["low", "high"]
         .map(|level| v2::SessionConfigSelectOption::new(level, level))
         .to_vec();
@@ -178,6 +182,8 @@ fn options(model: &str, effort: &str) -> Vec<v2::SessionConfigOption> {
             .category(v2::SessionConfigOptionCategory::Model),
         v2::SessionConfigOption::select("effort", "Effort", effort.to_string(), efforts)
             .category(v2::SessionConfigOptionCategory::ThoughtLevel),
+        // The mode a session that changes nothing is put in.
+        v2::SessionConfigOption::select("mode", "Approval", mode.to_string(), modes),
     ]
 }
 
@@ -213,6 +219,7 @@ fn main() {
     let mut asking: Option<Asking> = None;
     let mut next_request = 1000u64;
     let (mut model, mut effort) = ("alpha-1".to_string(), "high".to_string());
+    let mut mode = "ask".to_string();
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         let Ok(message) = serde_json::from_str::<Value>(&line) else {
@@ -263,7 +270,7 @@ fn main() {
                     cwd = given.to_string();
                 }
                 let answer = v2::NewSessionResponse::new(session.clone())
-                    .config_options(options(&model, &effort))
+                    .config_options(options(&model, &effort, &mode))
                     .available_commands(commands());
                 respond(&id, value(answer));
                 history(&session);
@@ -274,7 +281,7 @@ fn main() {
             }
             "session/resume" => {
                 history(&session);
-                let options = v2::ConfigOptionUpdate::new(options(&model, &effort));
+                let options = v2::ConfigOptionUpdate::new(options(&model, &effort, &mode));
                 update(&session, v2::SessionUpdate::ConfigOptionUpdate(options));
                 respond(&id, json!({}));
             }
@@ -285,9 +292,10 @@ fn main() {
                 match params.get("configId").and_then(Value::as_str) {
                     Some("model") => model = set.to_string(),
                     Some("effort") => effort = set.to_string(),
+                    Some("mode") => mode = set.to_string(),
                     _ => {}
                 }
-                let options = options(&model, &effort);
+                let options = options(&model, &effort, &mode);
                 let update_of = v2::ConfigOptionUpdate::new(options.clone());
                 update(&session, v2::SessionUpdate::ConfigOptionUpdate(update_of));
                 respond(&id, json!({ "configOptions": value(options) }));

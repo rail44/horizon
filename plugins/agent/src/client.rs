@@ -24,12 +24,13 @@ use std::rc::Rc;
 
 use agent_client_protocol_schema::v2::{self, AGENT_METHOD_NAMES, CLIENT_METHOD_NAMES};
 use horizon_session_model::agent_model::{
-    AgentEvent, AgentModel, Permission, PermissionDecision, SessionStatus, ToolCallIdentity,
+    AgentEvent, AgentModel, OptionValue, Permission, PermissionDecision, SessionStatus,
+    ToolCallIdentity,
 };
 use horizon_ui::guest::bindings::horizon::ui::{agent_program, process};
 use serde_json::{Value, json};
 
-use crate::rpc::{Connection, Incoming};
+use crate::rpc::{self, Connection, Incoming};
 use crate::wait::Changes;
 
 thread_local! {
@@ -168,9 +169,17 @@ async fn current(name: &str) -> Result<Rc<Generation>, String> {
     let initialized = (generation.connection)
         .request::<v2::InitializeResponse>(AGENT_METHOD_NAMES.initialize, &request)
         .await
-        .and_then(|response| match response.capabilities.session.is_some() {
-            true => Ok(()),
-            false => Err("the agent does not have ACP v2's sessions".to_string()),
+        .and_then(|response| {
+            if response.protocol_version != agent_client_protocol_schema::ProtocolVersion::V2 {
+                return Err(format!(
+                    "the agent speaks ACP {}, not 2",
+                    serde_json::to_value(response.protocol_version).unwrap_or_default()
+                ));
+            }
+            match response.capabilities.session.is_some() {
+                true => Ok(()),
+                false => Err("the agent does not have ACP v2's sessions".to_string()),
+            }
         });
     *generation.ready.borrow_mut() = Some(initialized.clone());
     generation.readied.moved();
@@ -213,7 +222,8 @@ fn heard(generation: &Rc<Generation>, incoming: Incoming) {
             if method == CLIENT_METHOD_NAMES.session_request_permission =>
         {
             let Ok(request) = serde_json::from_value::<v2::RequestPermissionRequest>(params) else {
-                generation.connection.refuse(id, "not a permission request");
+                let refused = "not a permission request";
+                (generation.connection).refuse(id, rpc::INVALID_PARAMS, refused);
                 return;
             };
             let named = generation.known(&request.session_id.to_string());
@@ -227,7 +237,8 @@ fn heard(generation: &Rc<Generation>, incoming: Incoming) {
             }
         }
         Incoming::Request { id, method, .. } => {
-            (generation.connection).refuse(id, &format!("this client has no `{method}`"));
+            let refused = format!("this client has no `{method}`");
+            (generation.connection).refuse(id, rpc::METHOD_NOT_FOUND, &refused);
         }
         // A request the agent no longer waits on: one answered, or not
         // one of the permission requests held, is let be.
@@ -343,11 +354,25 @@ pub async fn start(start: Start) -> Result<Rc<Session>, String> {
     // A session that changes nothing is put in the agent's read-only mode
     // before it is asked anything; one the agent does not put there is
     // not kept.
-    if start.read_only_tools
-        && let Err(why) = (session.set_option(MODE.to_string(), READ_ONLY.to_string())).await
-    {
-        session.terminate().await;
-        return Err(format!("the agent did not take the read-only mode: {why}"));
+    if start.read_only_tools {
+        // (Only an option the agent offers is set.)
+        let offered = (session.model.borrow().options.iter()).any(|option| {
+            option.config_id == MODE
+                && matches!(&option.value, OptionValue::Select { choices, .. }
+                    if choices.iter().any(|choice| choice.value == READ_ONLY))
+        });
+        let set = match offered {
+            true => {
+                session
+                    .set_option(MODE.to_string(), READ_ONLY.to_string())
+                    .await
+            }
+            false => Err("it offers no read-only mode".to_string()),
+        };
+        if let Err(why) = set {
+            session.terminate().await;
+            return Err(format!("the agent did not take the read-only mode: {why}"));
+        }
     }
     Ok(session)
 }
@@ -408,6 +433,9 @@ async fn resume_on(
             // (An answer that does not read as one leaves the session as
             // its updates made it.)
             if let Ok(answer) = serde_json::from_value::<v2::ResumeSessionResponse>(answer) {
+                // Its options, whole, as the answer has them.
+                let options = v2::ConfigOptionUpdate::new(answer.config_options);
+                session.update(v2::SessionUpdate::ConfigOptionUpdate(options));
                 session.offered(answer.available_commands);
             }
             Ok(session)
@@ -692,7 +720,10 @@ impl Session {
     pub fn prompt(self: &Rc<Self>, text: String) {
         let session = self.clone();
         horizon_ui::guest::spawn(async move {
-            let request = v2::PromptRequest::new(session.own.clone(), vec![text.into()]);
+            // One key for this submission (ACP's retry key).
+            let key = uuid::Uuid::new_v4().to_string();
+            let request = v2::PromptRequest::new(session.own.clone(), vec![text.into()])
+                .idempotency_key(v2::IdempotencyKey::new(key).ok());
             let sent = (session.generation.connection)
                 .request::<Value>(AGENT_METHOD_NAMES.session_prompt, &request)
                 .await;
@@ -749,8 +780,7 @@ impl Session {
     pub fn cancel_terminal(self: &Rc<Self>, terminal: String) {
         let session = self.clone();
         horizon_ui::guest::spawn(async move {
-            let request =
-                v2::CancelTerminalRequest::new(v2::SessionId::new(session.id.clone()), terminal);
+            let request = v2::CancelTerminalRequest::new(session.own.clone(), terminal);
             let sent = (session.generation.connection)
                 .request::<Value>(AGENT_METHOD_NAMES.terminal_cancel, &request)
                 .await;
@@ -777,12 +807,15 @@ impl Session {
             .await
     }
 
+    /// Sets an option; the answer's options, whole, are the session's.
     async fn set(&self, id: String, value: v2::SessionConfigOptionValue) -> Result<(), String> {
         let request = v2::SetSessionConfigOptionRequest::new(self.own.clone(), id, value);
-        (self.generation.connection)
-            .request::<Value>(AGENT_METHOD_NAMES.session_set_config_option, &request)
-            .await
-            .map(drop)
+        let answer: v2::SetSessionConfigOptionResponse = (self.generation.connection)
+            .request(AGENT_METHOD_NAMES.session_set_config_option, &request)
+            .await?;
+        let options = v2::ConfigOptionUpdate::new(answer.config_options);
+        self.update(v2::SessionUpdate::ConfigOptionUpdate(options));
+        Ok(())
     }
 
     /// Ends the session (ACP's `session/close`), and comes back once the
@@ -790,11 +823,13 @@ impl Session {
     pub async fn terminate(&self) {
         let request = v2::CloseSessionRequest::new(self.own.clone());
         let closed = (self.generation.connection)
-            .request::<Value>(AGENT_METHOD_NAMES.session_close, &request)
+            .call::<Value>(AGENT_METHOD_NAMES.session_close, &request)
             .await;
         match closed {
+            // (One the agent does not have is as closed.)
             Ok(_) => self.ended(),
-            Err(error) => self.notice(format!("close failed: {error}")),
+            Err(refusal) if refusal.code == Some(rpc::RESOURCE_NOT_FOUND) => self.ended(),
+            Err(refusal) => self.notice(format!("close failed: {}", refusal.message)),
         }
     }
 
