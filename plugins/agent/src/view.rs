@@ -27,8 +27,9 @@ use horizon_ui::keys::Key;
 use keyboard_types::Key as Pressed;
 
 use horizon_session_model::agent_display::{
-    Approval, Call, CallBody, CallStatus, ComposerMode, DiffKind, Live, Notice, Receipt,
-    SlashCommand, Status, Stoppable, Task, Tone, Transcript, Turn, TurnPart, TurnState, Unit,
+    Approval, ApprovalKind, Call, CallBody, CallStatus, ComposerMode, DiffKind, Live, Notice,
+    Receipt, SlashCommand, Status, Stoppable, Task, Tone, Transcript, Turn, TurnPart, TurnState,
+    Unit,
 };
 use horizon_session_model::agent_display::{chrome, slash};
 
@@ -87,9 +88,12 @@ pub(crate) mod styles {
                 color: var(--text-muted); }
         .live { font-size: var(--meta-size); line-height: var(--meta-line); }
         .now { flex: 1; min-width: 0; display: flex; align-items: center; }
-        .approval { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--u8);
-                    font-size: var(--meta-size); line-height: var(--meta-line); }
+        .approval { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center;
+                    gap: var(--u8); font-size: var(--meta-size); line-height: var(--meta-line); }
         .reason { flex: 1; min-width: 0; }
+        .asked { flex-basis: 100%; display: flex; flex-direction: column; gap: var(--u2);
+                 white-space: pre-wrap; overflow-wrap: anywhere; }
+        .where { color: var(--text-muted); }
         .end { display: flex; justify-content: flex-end; align-items: baseline;
                gap: var(--u8); font-size: var(--meta-size); line-height: var(--meta-line);
                color: var(--text-muted); }
@@ -121,6 +125,8 @@ pub enum Asked {
     Send(String),
     Approve(String),
     Deny(String),
+    /// An approval answered with one of the options it offers, by id.
+    Choose(String, String),
     Stop,
     /// Stop background work of the session.
     StopBackground(Stoppable),
@@ -910,36 +916,51 @@ fn approval_block(approval: &Approval, state: Agent) -> El {
         .child(approval_answer(approval, state))
 }
 
-/// What an approval asks, and what answers it. (Its keys, Enter and Esc,
-/// are said by the bar at the bottom.)
+/// What an approval asks, and what answers it: why it is asked, the
+/// command it would run, in full, and where, and a button for each answer
+/// the agent offers, by its name, the first that allows the primary one.
+/// (Its keys, Enter and Esc, are said by the bar at the bottom: Enter with
+/// nothing typed is still an approval, and a reason typed a denial.)
 fn approval_answer(approval: &Approval, state: Agent) -> El {
-    let (approve, deny) = (approval.id.clone(), approval.id.clone());
-    el("div")
+    let answer = el("div")
         .class(styles::APPROVAL)
-        .child(el("span").class(styles::REASON).text(&approval.reason))
-        .child(
+        .child(el("span").class(styles::REASON).text(&approval.reason));
+    if let Some((command, cwd)) = &approval.command {
+        answer.child(
+            el("div")
+                .class(styles::ASKED)
+                .child(el("code").text(command))
+                .child(
+                    el("span")
+                        .class(styles::WHERE)
+                        .text(chrome::in_directory(cwd)),
+                ),
+        );
+    }
+    let primary = (approval.options.iter()).position(|option| option.kind == ApprovalKind::Allow);
+    for (index, option) in approval.options.iter().enumerate() {
+        let (id, chosen) = (approval.id.clone(), option.id.clone());
+        answer.child(
             Button {
-                label: chrome::APPROVE.into(),
-                kind: ButtonKind::Primary,
+                label: option.name.clone().into(),
+                kind: match Some(index) == primary {
+                    true => ButtonKind::Primary,
+                    false => ButtonKind::default(),
+                },
                 on_press: Some(Callback::new(move |()| {
                     stop_propagation();
-                    state.ask(Asked::Approve(approve.clone()));
+                    state.ask(Asked::Choose(id.clone(), chosen.clone()));
                 })),
                 ..Default::default()
             }
-            .class("approve"),
-        )
-        .child(
-            Button {
-                label: chrome::DENY.into(),
-                on_press: Some(Callback::new(move |()| {
-                    stop_propagation();
-                    state.ask(Asked::Deny(deny.clone()));
-                })),
-                ..Default::default()
-            }
-            .class("deny"),
-        )
+            .class(match option.kind {
+                ApprovalKind::Allow => "approve",
+                ApprovalKind::Reject => "deny",
+                ApprovalKind::Other => "answer",
+            }),
+        );
+    }
+    answer
 }
 
 fn call_body(body: &CallBody) -> El {

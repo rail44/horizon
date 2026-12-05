@@ -133,6 +133,10 @@ mod agent {
             self.session.0.approve(&tool_call);
         }
 
+        fn choose(&self, tool_call: String, option_id: String) {
+            self.session.0.choose(&tool_call, &option_id);
+        }
+
         fn deny(&self, tool_call: String, reason: Option<String>) {
             self.session.0.deny(&tool_call, reason);
         }

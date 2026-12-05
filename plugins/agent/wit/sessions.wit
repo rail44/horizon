@@ -23,8 +23,9 @@ interface sessions {
         /// Sends it a prompt (ACP's `session/prompt`).
         prompt: func(text: string);
         /// What the agent has sent for it, as ACP JSON: each a
-        /// `session/update`'s or a `session/request_permission`'s
-        /// `{"method", "params"}`, and what this client says of the
+        /// `session/update`'s `{"method", "params"}` or a
+        /// `session/request_permission`'s `{"method", "id", "params"}`,
+        /// and what this client says of the
         /// session in the same shape: `horizon/permission-resolved`
         /// (`{"toolCallId", "decision"}`, the decision `approved`,
         /// `denied` or `cancelled`) and `horizon/ended`. The messages so
@@ -37,6 +38,9 @@ interface sessions {
         /// A reason is the next prompt: the agent hears it after the
         /// denial.
         deny: func(tool-call: string, reason: option<string>);
+        /// Answers the request of `tool-call` with the option the agent
+        /// offered as `option-id` (its `optionId`).
+        choose: func(tool-call: string, option-id: string);
         /// Stops the turn under way (ACP's `session/cancel`).
         cancel: func();
         /// Sets its config option `id` to `value` (the model and effort

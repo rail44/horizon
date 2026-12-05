@@ -11,6 +11,10 @@
 //! is a turn of its own: the agent says `answer to: <prompt>`, except for
 //! - `ask`: it asks to write a file (a `session/request_permission`), and
 //!   says `approved` or `denied` once answered;
+//! - `run`: it asks to run `npm test` in `/work` (a `command` subject,
+//!   no tool call), offering `Allow once`, `Always allow npm test` and
+//!   `Reject`, and says `chose <optionId>` (or `chose nothing`) once
+//!   answered;
 //! - `withdraw`: it asks so, then withdraws the request at once
 //!   (`$/cancel_request`), and says `withdrawn, answered cancelled` once
 //!   it is answered so;
@@ -183,6 +187,8 @@ struct Asking {
     permission: u64,
     /// The request was withdrawn as soon as it was sent.
     withdrawn: bool,
+    /// The answer is told by the option chosen.
+    told: bool,
 }
 
 /// The value of the argument `flag`, if it is given.
@@ -226,9 +232,11 @@ fn main() {
             let outcome = message
                 .pointer("/result/outcome/outcome")
                 .and_then(Value::as_str);
+            let chose = format!("chose {}", selected.unwrap_or("nothing"));
             agent(
                 &session,
                 match (waiting.withdrawn, selected, outcome) {
+                    _ if waiting.told => &chose,
                     (true, _, Some("cancelled")) => "withdrawn, answered cancelled",
                     (true, _, _) => "withdrawn, answered otherwise",
                     (false, Some("allow"), _) => "approved",
@@ -288,6 +296,42 @@ fn main() {
                 let text = (params.pointer("/prompt/0/text").and_then(Value::as_str))
                     .unwrap_or_default()
                     .to_string();
+                if text == "run" {
+                    user(&session, &text);
+                    running(&session);
+                    let subject = v2::RequestPermissionSubject::Command(
+                        v2::CommandPermissionSubject::new("npm test", "/work"),
+                    );
+                    let option = |id: &str, name: &str, kind| {
+                        v2::PermissionOption::new(id.to_string(), name.to_string(), kind)
+                    };
+                    let mut request = v2::RequestPermissionRequest::new(
+                        session.clone(),
+                        "Run a command",
+                        vec![
+                            option("once", "Allow once", v2::PermissionOptionKind::AllowOnce),
+                            option(
+                                "always",
+                                "Always allow npm test",
+                                v2::PermissionOptionKind::AllowAlways,
+                            ),
+                            option("reject", "Reject", v2::PermissionOptionKind::RejectOnce),
+                        ],
+                    );
+                    request.subject = Some(subject);
+                    send(&json!({
+                        "jsonrpc": "2.0", "id": next_request,
+                        "method": "session/request_permission", "params": value(request),
+                    }));
+                    asking = Some(Asking {
+                        prompt: id,
+                        permission: next_request,
+                        withdrawn: false,
+                        told: true,
+                    });
+                    next_request += 1;
+                    continue;
+                }
                 if text == "ask" || text == "withdraw" {
                     user(&session, &text);
                     running(&session);
@@ -329,6 +373,7 @@ fn main() {
                         prompt: id,
                         permission: next_request,
                         withdrawn,
+                        told: false,
                     });
                     next_request += 1;
                     continue;

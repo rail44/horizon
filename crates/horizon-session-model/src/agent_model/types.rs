@@ -167,6 +167,8 @@ pub enum PermissionDecision {
 /// once the shell has answered it, the answer given.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Permission {
+    /// The tool call it asks for; for a command not named by a tool call,
+    /// `command-<request id>`.
     pub identity: ToolCallIdentity,
     /// The request's `title`, with its `description` appended when present.
     pub reason: String,
@@ -174,6 +176,47 @@ pub struct Permission {
     /// The `task` child asking, when the approval is not the session's own
     /// (`docs/agent-subagent-design.md` decision 4).
     pub task_session_id: Option<String>,
+    /// What the agent offers to answer with, in its order.
+    pub options: Vec<PermissionChoice>,
+    /// The command it asks to run, when it asks for one (a `command`
+    /// subject).
+    pub command: Option<AskedCommand>,
+}
+
+/// One of the answers a permission request offers (ACP's permission
+/// option): its id, its name, which says what it covers, and its kind.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PermissionChoice {
+    pub id: String,
+    pub name: String,
+    pub kind: PermissionChoiceKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PermissionChoiceKind {
+    AllowOnce,
+    AllowAlways,
+    RejectOnce,
+    RejectAlways,
+    /// A kind this client does not know: chosen by its name alone.
+    Other,
+}
+
+impl PermissionChoiceKind {
+    pub fn allows(self) -> bool {
+        matches!(self, Self::AllowOnce | Self::AllowAlways)
+    }
+
+    pub fn rejects(self) -> bool {
+        matches!(self, Self::RejectOnce | Self::RejectAlways)
+    }
+}
+
+/// A command a permission request asks to run, and where.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AskedCommand {
+    pub command: String,
+    pub cwd: String,
 }
 
 /// A subagent of the session with work under way (`subagent_update`).

@@ -51,7 +51,8 @@ pub fn event_of(message: &str, own: &v2::SessionId) -> Option<AgentEvent> {
         }
         "session/request_permission" => {
             let request: v2::RequestPermissionRequest = serde_json::from_value(params).ok()?;
-            let permission = Permission::from_request(&request, own)?;
+            let id = message.get("id").cloned().unwrap_or(Value::Null);
+            let permission = Permission::from_request(&request, own, &id)?;
             Some(AgentEvent::PermissionRequested(
                 permission,
                 Box::new(request),
@@ -113,6 +114,11 @@ pub fn live(id: String) -> (AgentView, Showing) {
             Asked::Deny(id) => {
                 if let Some(identity) = identity(&id) {
                     session.deny(identity, None);
+                }
+            }
+            Asked::Choose(id, option) => {
+                if let Some(identity) = identity(&id) {
+                    session.choose(identity, option);
                 }
             }
             Asked::Stop => session.cancel(),

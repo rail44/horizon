@@ -466,8 +466,12 @@ impl Step {
                     v2::ToolCallPermissionSubject::new(v2::ToolCallUpdate::new(occurrence(*id))),
                 )));
                 request.description = description.clone();
-                let permission = Permission::from_request(&request, &v2::SessionId::new("session"))
-                    .expect("the request names its tool call");
+                let permission = Permission::from_request(
+                    &request,
+                    &v2::SessionId::new("session"),
+                    &serde_json::Value::Null,
+                )
+                .expect("the request names its tool call");
                 AgentEvent::PermissionRequested(permission, Box::new(request))
             }
             Self::Resolve { id, approved } => AgentEvent::PermissionResolved {

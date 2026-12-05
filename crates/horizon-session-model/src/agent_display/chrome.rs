@@ -13,6 +13,11 @@ pub const REFUSED: &str = "Refused";
 pub const UNKNOWN: &str = "Unknown";
 pub const BUSY: &str = "Busy";
 pub const PAUSED: &str = "Paused";
+
+/// Where a command asked for would run.
+pub fn in_directory(cwd: &str) -> String {
+    format!("in {cwd}")
+}
 pub const STOP: &str = "Stop";
 pub const APPROVE: &str = "Approve";
 pub const DENY: &str = "Deny";

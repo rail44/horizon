@@ -478,6 +478,24 @@ fn enter_with_nothing_typed_approves() {
     opened.until("the approval gone", || opened.all("approval").is_empty());
 }
 
+/// A command the agent asks to run is shown in full, with where, and
+/// answered with the option whose name is clicked.
+#[test]
+fn a_command_asked_for_is_answered_with_the_option_named() {
+    let opened = open(1);
+    opened.send("run");
+    opened.until("the approval", || {
+        opened.text().contains("Always allow npm test")
+    });
+    let text = opened.text();
+    assert!(text.contains("npm test"), "{text}");
+    assert!(text.contains("in /work"), "{text}");
+    assert!(text.contains("Allow once"), "{text}");
+    let always = opened.all("approve")[1];
+    opened.click(always);
+    opened.until("the agent told", || opened.text().contains("chose always"));
+}
+
 /// A request the agent withdraws (`$/cancel_request`) is answered
 /// cancelled, and its approval goes.
 #[test]

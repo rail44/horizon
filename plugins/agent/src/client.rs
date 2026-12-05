@@ -545,7 +545,7 @@ impl Session {
     }
 
     fn permission(&self, id: Value, request: v2::RequestPermissionRequest) {
-        let Some(permission) = Permission::from_request(&request, &self.own) else {
+        let Some(permission) = Permission::from_request(&request, &self.own, &id) else {
             self.generation.connection.respond(id, &cancelled());
             return;
         };
@@ -562,7 +562,7 @@ impl Session {
         }
         self.held.borrow_mut().push(Held {
             identity,
-            id,
+            id: id.clone(),
             options: request.options.clone(),
             child: request.session_id != self.own,
         });
@@ -572,7 +572,7 @@ impl Session {
         if logged.session_id == self.own {
             logged.session_id = v2::SessionId::new(self.id.clone());
         }
-        let message = json!({ "method": "session/request_permission", "params": logged });
+        let message = json!({ "method": "session/request_permission", "id": id, "params": logged });
         self.event(
             AgentEvent::PermissionRequested(permission, Box::new(request)),
             message,
@@ -631,6 +631,39 @@ impl Session {
                 PermissionDecision::Cancelled
             }
         };
+        self.resolved(identity, decision);
+    }
+
+    /// Answers the held request of `identity` with the option the agent
+    /// offered as `option`; an option it did not offer answers nothing.
+    pub fn choose(&self, identity: &str, option: &str) {
+        let held = {
+            let mut held = self.held.borrow_mut();
+            let at = held.iter().position(|held| {
+                held.identity == identity
+                    && held
+                        .options
+                        .iter()
+                        .any(|offered| offered.option_id.to_string() == option)
+            });
+            at.map(|at| held.remove(at))
+        };
+        let Some(held) = held else {
+            return;
+        };
+        let kind = (held.options.iter())
+            .find(|offered| offered.option_id.to_string() == option)
+            .map(|offered| offered.kind.clone());
+        let decision = match kind {
+            Some(v2::PermissionOptionKind::RejectOnce | v2::PermissionOptionKind::RejectAlways) => {
+                PermissionDecision::Denied
+            }
+            _ => PermissionDecision::Approved,
+        };
+        let outcome = v2::SelectedPermissionOutcome::new(option.to_string());
+        let response =
+            v2::RequestPermissionResponse::new(v2::RequestPermissionOutcome::Selected(outcome));
+        self.generation.connection.respond(held.id, &response);
         self.resolved(identity, decision);
     }
 

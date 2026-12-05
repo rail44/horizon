@@ -235,6 +235,8 @@ pub mod test_support {
             reason: "writes a file".to_string(),
             decision: None,
             task_session_id: None,
+            options: Vec::new(),
+            command: None,
         })
     }
 
@@ -247,6 +249,8 @@ pub mod test_support {
             reason: "reads outside the workspace".to_string(),
             decision: None,
             task_session_id: Some(task_session_id.to_string()),
+            options: Vec::new(),
+            command: None,
         })
     }
 

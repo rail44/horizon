@@ -140,11 +140,32 @@ pub enum DiffKind {
     Removed,
 }
 
-/// A permission request pending on a call.
-#[derive(Clone, Debug, PartialEq)]
+/// A permission request pending: on a call, or for a command.
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Approval {
     pub id: String,
     pub reason: String,
+    /// The command it asks to run, in full, and where.
+    pub command: Option<(String, String)>,
+    /// The answers the agent offers, by their names, in its order.
+    pub options: Vec<ApprovalOption>,
+}
+
+/// One answer an approval offers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ApprovalOption {
+    pub id: String,
+    pub name: String,
+    pub kind: ApprovalKind,
+}
+
+/// What an answer does, as far as this client knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApprovalKind {
+    Allow,
+    Reject,
+    /// An answer of a kind this client does not know.
+    Other,
 }
 
 /// A line from the system rather than from either speaker.

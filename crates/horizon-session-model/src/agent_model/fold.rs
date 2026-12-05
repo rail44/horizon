@@ -1134,16 +1134,34 @@ fn epoch_ms() -> u64 {
 
 impl Permission {
     /// Reads a `session/request_permission` the attachment of `session`
-    /// received into a held permission: one for another session is a
-    /// subagent's, shown through this one. `None` when it names no tool call.
+    /// received as request `id` into a held permission: one for another
+    /// session is a subagent's, shown through this one. `None` when it asks
+    /// for neither a tool call nor a command.
     pub fn from_request(
         request: &v2::RequestPermissionRequest,
         session: &v2::SessionId,
+        id: &serde_json::Value,
     ) -> Option<Self> {
-        let Some(v2::RequestPermissionSubject::ToolCall(subject)) = &request.subject else {
-            return None;
+        let (occurrence_id, command) = match &request.subject {
+            Some(v2::RequestPermissionSubject::ToolCall(subject)) => {
+                (subject.tool_call.tool_call_id.to_string(), None)
+            }
+            Some(v2::RequestPermissionSubject::Command(subject)) => {
+                let occurrence_id = match &subject.tool_call_id {
+                    Some(call) => call.to_string(),
+                    None => match id {
+                        serde_json::Value::String(id) => format!("command-{id}"),
+                        id => format!("command-{id}"),
+                    },
+                };
+                let command = AskedCommand {
+                    command: subject.command.clone(),
+                    cwd: subject.cwd.0.display().to_string(),
+                };
+                (occurrence_id, Some(command))
+            }
+            _ => return None,
         };
-        let occurrence_id = subject.tool_call.tool_call_id.to_string();
         let reason = match &request.description {
             Some(description) if !description.is_empty() => {
                 format!("{} — {description}", request.title)
@@ -1156,6 +1174,38 @@ impl Permission {
             decision: None,
             task_session_id: (request.session_id != *session)
                 .then(|| request.session_id.to_string()),
+            options: (request.options.iter())
+                .map(|option| PermissionChoice {
+                    id: option.option_id.to_string(),
+                    name: option.name.clone(),
+                    kind: match option.kind {
+                        v2::PermissionOptionKind::AllowOnce => PermissionChoiceKind::AllowOnce,
+                        v2::PermissionOptionKind::AllowAlways => PermissionChoiceKind::AllowAlways,
+                        v2::PermissionOptionKind::RejectOnce => PermissionChoiceKind::RejectOnce,
+                        v2::PermissionOptionKind::RejectAlways => {
+                            PermissionChoiceKind::RejectAlways
+                        }
+                        _ => PermissionChoiceKind::Other,
+                    },
+                })
+                .collect(),
+            command,
         })
+    }
+
+    /// The option an approval, or a denial, answers with: one of that
+    /// kind for this time, else for always.
+    pub fn answer(&self, allow: bool) -> Option<&PermissionChoice> {
+        let kinds = match allow {
+            true => [
+                PermissionChoiceKind::AllowOnce,
+                PermissionChoiceKind::AllowAlways,
+            ],
+            false => [
+                PermissionChoiceKind::RejectOnce,
+                PermissionChoiceKind::RejectAlways,
+            ],
+        };
+        (kinds.iter()).find_map(|kind| self.options.iter().find(|option| option.kind == *kind))
     }
 }

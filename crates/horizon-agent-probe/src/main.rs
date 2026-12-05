@@ -220,7 +220,7 @@ fn heard(
             let id = message.get("id").cloned().unwrap_or(Value::Null);
             let request: v2::RequestPermissionRequest = serde_json::from_value(params)
                 .map_err(|error| format!("a permission request: {error}"))?;
-            let Some(permission) = Permission::from_request(&request, session) else {
+            let Some(permission) = Permission::from_request(&request, session, &id) else {
                 return agent.respond(id, to_value(cancelled()));
             };
             let (response, decision) = answered(&permission, answer, &request.options);

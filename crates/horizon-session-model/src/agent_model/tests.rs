@@ -51,6 +51,7 @@ fn permission(occurrence: &str) -> Permission {
     Permission::from_request(
         &permission_request(occurrence),
         &v2::SessionId::new("session"),
+        &serde_json::Value::Null,
     )
     .expect("the request names its tool call")
 }
@@ -950,8 +951,12 @@ fn a_request_says_of_its_tool_call_what_an_update_would() {
     request.subject = Some(v2::RequestPermissionSubject::ToolCall(Box::new(
         v2::ToolCallPermissionSubject::new(call),
     )));
-    let permission = Permission::from_request(&request, &v2::SessionId::new("session"))
-        .expect("the request names its tool call");
+    let permission = Permission::from_request(
+        &request,
+        &v2::SessionId::new("session"),
+        &serde_json::Value::Null,
+    )
+    .expect("the request names its tool call");
     model.apply(AgentEvent::PermissionRequested(
         permission,
         Box::new(request),

@@ -21,13 +21,14 @@ use super::turns::{
 };
 use crate::agent_display::chrome;
 use crate::agent_display::{
-    Approval, Call, CallBody, CallStatus, ComposerMode, DiffKind, DiffLine, Live, Message, Notice,
-    Receipt, Status, Stoppable, Task, Tone, Transcript, Turn, TurnPart, TurnState, Unit,
+    Approval, ApprovalKind, ApprovalOption, Call, CallBody, CallStatus, ComposerMode, DiffKind,
+    DiffLine, Live, Message, Notice, Receipt, Status, Stoppable, Task, Tone, Transcript, Turn,
+    TurnPart, TurnState, Unit,
 };
 use crate::agent_model::{
-    AgentFrameItem, AgentModel, BackgroundTerminal, MessageRole, SessionMessage, SessionState,
-    Subagent, ToolCallIdentity, ToolCallStatus, ToolOutcome, TurnEnd, TurnEndReason, TurnSpan,
-    actionable_pending_approval_identities_in, state_indicates_turn_in_flight,
+    AgentFrameItem, AgentModel, BackgroundTerminal, MessageRole, Permission, SessionMessage,
+    SessionState, Subagent, ToolCallIdentity, ToolCallStatus, ToolOutcome, TurnEnd, TurnEndReason,
+    TurnSpan, actionable_pending_approval_identities_in, state_indicates_turn_in_flight,
 };
 
 /// The display model, and the identity behind each approval id it carries.
@@ -158,13 +159,7 @@ fn task_lines(model: &AgentModel, pending: &[ToolCallIdentity], now_ms: u64) -> 
         .filter_map(|item| match item {
             AgentFrameItem::Permission(permission) if pending.contains(&permission.identity) => {
                 let task = permission.task_session_id.as_deref()?;
-                Some((
-                    task,
-                    Approval {
-                        id: approval_id(&permission.identity),
-                        reason: permission.reason.clone(),
-                    },
-                ))
+                Some((task, approval_of(permission)))
             }
             _ => None,
         })
@@ -303,8 +298,8 @@ fn units(
     units
 }
 
-/// The approvals pending on the calls among `items[range]`, as their calls
-/// show them.
+/// The approvals pending on the calls among `items[range]`, or asked there
+/// for a command, as they are shown.
 fn approvals_on(
     items: &[AgentFrameItem],
     range: &Range<usize>,
@@ -312,14 +307,13 @@ fn approvals_on(
 ) -> Vec<Approval> {
     (pending.iter())
         .filter(|identity| {
-            items[range.clone()].iter().any(|item| {
-                matches!(item, AgentFrameItem::ToolCall(call) if call.occurrence_id == identity.occurrence_id)
+            items[range.clone()].iter().any(|item| match item {
+                AgentFrameItem::ToolCall(call) => call.occurrence_id == identity.occurrence_id,
+                AgentFrameItem::Permission(permission) => permission.identity == **identity,
+                _ => false,
             })
         })
-        .map(|identity| Approval {
-            id: approval_id(identity),
-            reason: permission_reason(items, identity).unwrap_or_default(),
-        })
+        .map(|identity| approval(items, identity))
         .collect()
 }
 
@@ -405,7 +399,20 @@ fn span_units(
     }
     let thinking = matches!(turn_items.last(), Some(AgentFrameItem::Thought(_)))
         || !parts.iter().any(|part| matches!(part, TurnPart::Text(_)));
-    let live = running.then(|| match (live(&parts, thinking), state) {
+    // An approval for a command no call of the turn carries.
+    let asked = (turn_items.iter()).find_map(|item| match item {
+        AgentFrameItem::Permission(permission)
+            if pending.contains(&permission.identity)
+                && !turn_items.iter().any(|item| {
+                    matches!(item, AgentFrameItem::ToolCall(call)
+                        if call.occurrence_id == permission.identity.occurrence_id)
+                }) =>
+        {
+            Some(approval_of(permission))
+        }
+        _ => None,
+    });
+    let live = running.then(|| match (live(&parts, thinking, asked), state) {
         // An approval asked is still to be answered.
         (live @ Live::Approving(_), _) => live,
         (_, Some(SessionState::Unknown)) => Live::Unknown,
@@ -437,7 +444,7 @@ fn span_units(
 /// What a turn in progress with `parts` does now: answering an approval
 /// one of its calls waits on comes first, then the last call in flight,
 /// then `thinking` (a thought streaming, or nothing said yet).
-fn live(parts: &[TurnPart], thinking: bool) -> Live {
+fn live(parts: &[TurnPart], thinking: bool, asked: Option<Approval>) -> Live {
     let calls = || {
         (parts.iter())
             .filter_map(|part| match part {
@@ -446,7 +453,7 @@ fn live(parts: &[TurnPart], thinking: bool) -> Live {
             })
             .flatten()
     };
-    if let Some(approval) = calls().find_map(|call| call.approval.clone()) {
+    if let Some(approval) = calls().find_map(|call| call.approval.clone()).or(asked) {
         return Live::Approving(approval);
     }
     if let Some(call) = calls().rfind(|call| call.status == CallStatus::Running) {
@@ -567,10 +574,9 @@ fn call(
         Some(ToolOutcome::Cancelled) => CallStatus::Cancelled,
     };
     let identity = view.identity();
-    let approval = pending.contains(&identity).then(|| Approval {
-        id: approval_id(&identity),
-        reason: permission_reason(items, &identity).unwrap_or_default(),
-    });
+    let approval = pending
+        .contains(&identity)
+        .then(|| approval(items, &identity));
     Call {
         title: view.title.clone(),
         status,
@@ -579,13 +585,44 @@ fn call(
     }
 }
 
-fn permission_reason(items: &[AgentFrameItem], identity: &ToolCallIdentity) -> Option<String> {
-    items.iter().rev().find_map(|item| match item {
+/// The approval pending for `identity`, as the request among `items` asks
+/// it.
+fn approval(items: &[AgentFrameItem], identity: &ToolCallIdentity) -> Approval {
+    let asked = items.iter().rev().find_map(|item| match item {
         AgentFrameItem::Permission(permission) if &permission.identity == identity => {
-            Some(permission.reason.clone())
+            Some(permission)
         }
         _ => None,
-    })
+    });
+    match asked {
+        Some(permission) => approval_of(permission),
+        None => Approval {
+            id: approval_id(identity),
+            ..Approval::default()
+        },
+    }
+}
+
+/// A permission request as its approval shows it: why, the command it
+/// would run, and the answers it offers.
+fn approval_of(permission: &Permission) -> Approval {
+    Approval {
+        id: approval_id(&permission.identity),
+        reason: permission.reason.clone(),
+        command: (permission.command.as_ref())
+            .map(|asked| (asked.command.clone(), asked.cwd.clone())),
+        options: (permission.options.iter())
+            .map(|option| ApprovalOption {
+                id: option.id.clone(),
+                name: option.name.clone(),
+                kind: match option.kind {
+                    kind if kind.allows() => ApprovalKind::Allow,
+                    kind if kind.rejects() => ApprovalKind::Reject,
+                    _ => ApprovalKind::Other,
+                },
+            })
+            .collect(),
+    }
 }
 
 /// A finished call's body.
