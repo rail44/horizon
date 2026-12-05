@@ -775,10 +775,7 @@ impl Session {
     pub fn prompt(self: &Rc<Self>, text: String) {
         let session = self.clone();
         horizon_ui::guest::spawn(async move {
-            // One key for this submission (ACP's retry key).
-            let key = uuid::Uuid::new_v4().to_string();
-            let request = v2::PromptRequest::new(session.own.clone(), vec![text.into()])
-                .idempotency_key(v2::IdempotencyKey::new(key).ok());
+            let request = v2::PromptRequest::new(session.own.clone(), vec![text.into()]);
             let sent = (session.generation.connection)
                 .request::<Value>(AGENT_METHOD_NAMES.session_prompt, &request)
                 .await;
