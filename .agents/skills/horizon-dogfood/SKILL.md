@@ -28,8 +28,7 @@ happens, and report friction/bugs with evidence.
 
 For the agent alone -- a build's tools, sandbox and approvals -- without
 the running Horizon, or while it is on a build that predates the change,
-use `./target/debug/horizon-agent-probe` instead (AGENTS.md, "GUI
-Verification"): it needs no pane, no restart and no reload.
+use `./target/debug/horizon-agent-probe` instead (`agent/AGENTS.md`): it needs no pane, no restart and no reload.
 
 ## The loop
 

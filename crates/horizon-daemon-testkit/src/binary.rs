@@ -41,7 +41,8 @@ pub fn cargo_bin_exe_var(binary_name: &str) -> String {
 /// nextest run`) while diagnosing `docs/tasks/backlog.md` #40.
 ///
 /// That distinction is load-bearing here because this repo's
-/// `build.build-dir` split (`AGENTS.md` "Build setup") makes test binaries
+/// `build.build-dir` split (since retired; `.cargo/config.toml`'s
+/// history) made test binaries
 /// themselves shared, reusable *intermediate* build artifacts: unlike a
 /// daemon (a real `[[bin]]` target, uplifted fresh into every worktree's own
 /// `target/`), a compiled integration-test binary can be reused unchanged

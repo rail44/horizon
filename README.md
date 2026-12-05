@@ -183,7 +183,8 @@ extension's instance in the running Horizon, the file's one writer
 session as an MCP server over standard input and output.
 
 The views are checked without a window, in tests (`cargo nextest run
---workspace`); see "GUI Verification" in `AGENTS.md`.
+--workspace`); see the `gui-verify` skill
+(`.agents/skills/gui-verify`).
 
 ## Next Integration Points
 

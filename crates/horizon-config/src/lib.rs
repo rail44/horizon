@@ -1,7 +1,6 @@
 //! Horizon's single configuration file.
 //!
-//! See `AGENTS.md`'s "Configuration" section for the user-facing summary
-//! and `config.example.toml` at the repo root for every knob with its
+//! See `config.example.toml` at the repo root for every knob with its
 //! default. This module owns locating and parsing the TOML file into a
 //! [`RawConfig`]; `horizon-agent`'s `config` module and the shell
 //! crate's `keymap`/`theme`/`terminal` modules each read the section

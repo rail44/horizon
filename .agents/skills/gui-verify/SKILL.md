@@ -13,7 +13,7 @@ is verified without a window, in a test.
 ## A view through its document
 
 The tests under `tests/` build a view into a document with
-`horizon_ui::App::new(width, height, css, || view)`, feed it the document's
+`horizon_ui::App::new(width, height, title, css, || view)`, feed it the document's
 own input events, and assert on the document.
 
 - Keys, the input method, a paste: `app.dispatch(UiEvent::KeyDown(..))`,
@@ -26,10 +26,14 @@ own input events, and assert on the document.
 - What is on the page: walk `app.document()` by class, or ask a node's
   `text_content()` and `get_client_bounding_rect`.
 
-Each view has a file to start from: `tests/terminal.rs`, `tests/agent/`,
-`tests/board.rs` (the board, an extension), `tests/extension.rs` (the
-Markdown view, an extension), `tests/wiki.rs` (the wiki, an extension), `crates/horizon-components/tests/components.rs`, and `tests/workspace.rs` for the whole
-shell.
+Each view has a file to start from: `tests/terminal.rs`,
+`tests/agent_view.rs`, `tests/board.rs`, `tests/extension.rs` (the
+Markdown view and the agent extension), `tests/wiki.rs`,
+`tests/sessions.rs`, `tests/image.rs`, `tests/status_bar.rs`,
+`crates/horizon-components/tests/components.rs`, and `tests/workspace.rs`
+for the whole shell. What the host does for a guest is tested through the
+preview pane with the fixture extension (`plugins/fixture`,
+`tests/preview.rs`).
 
 ## What is drawn
 
@@ -46,20 +50,33 @@ renderer.render_to_vec(
 
 At a display scale other than one, set the document's viewport to that
 scale first (`document.set_viewport(Viewport::new(width, height, scale, ..))`)
-and paint at it: edges that are on whole pixels at one are not at 1.25.
+and paint at it: edges that are on whole pixels at one are not at 1.25
+(`block_art_has_no_seams_in_either_pane_of_a_split_at_a_fractional_scale`
+in `tests/workspace.rs`).
+
+The components' gallery is painted in this machine's theme with
+`HORIZON_GALLERY_OUT=<file.ppm> cargo nextest run -p horizon-components
+--test components --run-ignored only paint_the_gallery`.
 
 To look at a picture yourself, write the pixels out from the test (the
 terminal and workspace tests do when `HORIZON_TEST_DUMP=<path>` is set, as
 raw RGBA), convert it to PNG, and read the PNG.
 
-## Over real daemons
+## Over the real processes
 
-`tests/terminald.rs` and `tests/agentd.rs` start `horizon-terminald` and
-`horizon-agentd` on sockets and a data home of the test's own, never the ones in daily use. The agent's
-provider is `scripts/mock-openai-provider.py`. Build the daemons first
+`tests/terminald.rs` runs the shell over a real `horizon-terminald`,
+started for the test on a socket and a data home of its own, never the
+ones in daily use: a session created and typed into, the workspace coming
+back after the shell is closed, the runtime reloaded. Build it first
 (`cargo build --workspace`). A test that fails may leave its daemon
-running: find it by its socket under `/tmp/hzb*` and stop that process
-only.
+running: find it by its socket under the temp directory's `hzb-<pid>` and
+stop that process only.
+
+`tests/extension.rs` runs the agent extension over the real
+`horizon-agent` (`./scripts/agent.sh build` first) with a provider whose
+key is unset, so a turn fails at once and says why. The agent's own
+`agent/tests/acp.rs` runs its binary over ACP against an endpoint the test
+serves on OpenAI's wire.
 
 ## What a person has to look at
 
