@@ -1,6 +1,6 @@
 ---
 name: agent-inspect
-description: Investigate Horizon agent-session behavior from its persisted JSONL event log and optional DuckDB projection - trace an agent session, replay events, find out why an agent session appeared to freeze or went silent, inspect agent history, attribute a gap to provider latency vs. tool execution vs. approval wait, extract tool call args/results, or locate bash output spill files. Trigger words: trace an agent session, replay events, why did it freeze, inspect agent history, agent latency, provider gap, agent silence.
+description: Read the event logs and DuckDB projection left by the agent runtime before oi-kit (one `<session id>.jsonl` per session under `$XDG_DATA_HOME/horizon/sessions`, `agent-events.jsonl`, `agent-state.duckdb`) - replay an old session, attribute a gap to provider latency vs. tool execution vs. approval wait, extract tool call args/results. Not for sessions of the current `horizon-agent`, whose records are under `<data home>/horizon/agent` (`docs/agent-oikit-runtime-design.md`, "記録"). Trigger words: old agent event log, agent-events.jsonl, agent-state.duckdb, pre-oi-kit session.
 ---
 
 # Inspecting Horizon agent sessions

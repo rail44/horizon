@@ -50,31 +50,19 @@ to place it in a split (bare `--split` splits off the pane you're
 running in; pass a session-id to split off a different pane) /
 `--active` to activate the new pane. Destructive verbs need `--yes`.
 
-**Identify.** Since `6b0c57a` (2026-07-25), `new agent` echoes the created
-session id — `OK <session-id>` in human mode, `payload.session_id` under
-`--json`. Use that; do not diff `horizon sessions --json` before/after
-(racy when spawns interleave — the old workaround this replaced). Caveat:
-the id comes from the control-plane host, which is the running GUI
-process — a GUI started before `6b0c57a` still replies with a bare `OK`,
-and then the sessions diff is the only fallback. `horizon sessions --json`
-lists sessions (id, role, attach state); `horizon state` dumps the
-workspace snapshot.
+**Identify.** `new agent` echoes the created session id — `OK
+<session-id>` in human mode, `payload.session_id` under `--json`. Use
+that; diffing `horizon sessions --json` before and after is racy when
+spawns interleave. `horizon sessions --json` lists sessions (id, role,
+attach state); `horizon state` dumps the workspace snapshot.
 
-**Observe live.** Each session's event stream persists to its own log,
-`~/.local/share/horizon/sessions/<session id>.jsonl`. Tail it:
-
-```sh
-tail -f ~/.local/share/horizon/sessions/"$SID".jsonl \
-  | jq -c '{seq: .sequence, kind: .event_kind, ev: .event}'
-```
-
-Key kinds: `state_changed` (`WaitingForApproval` means it's blocked on
-you), `message_committed`, `tool_call_requested` (the `input` is the
-raw args — read them), `approval_requested` (carries the `call_id` you
-need), `tool_call_finished` (the `output` JSON carries the audit
-markers). Schema subtleties and data-quality caveats (top-level
-`is_error` unreliability, `call_id` reuse, `turn_id` nulling) live in
-the `agent-inspect` skill — read it before aggregate analysis.
+**Observe live.** The agent records each session as one append-only
+JSONL file, `<id>.jsonl` under `<data home>/horizon/agent`
+(`HORIZON_AGENT_SESSIONS_DIR` overrides it; `agent/src/places.rs`).
+What its lines are and how to read them is
+`docs/agent-oikit-runtime-design.md`, "記録": the conversation, the
+approvals' requests and answers among it, are `message` lines. The
+`agent-inspect` skill reads only the logs of the runtime before oi-kit.
 
 **Act.** `horizon approve <session_id> <occurrence_id>` / `deny <session_id>
 <occurrence_id>` resolve a pending approval; `horizon send
@@ -85,10 +73,9 @@ machine.** Never approve an outside-worktree write or a network-shaped
 command unless the owner asked for exactly that test.
 
 **Verify tier 1** (with or without an entered worktree): `fs_write`/`fs_edit`
-inside the workspace root and in-root `bash` must produce **no**
-`approval_requested` at all, and their `tool_call_finished.output` must
-carry `auto_approved: true`, `policy_tier: "contained"` (bash also
-`sandboxed: true`). A session's commits on its own worktree branch stay
+inside the workspace root and in-root `bash` must ask for **no**
+approval, and a contained `bash` call's output carries `sandboxed: true`
+(`agent/src/tools/output.rs`). A session's commits on its own worktree branch stay
 in the sandbox. What still asks: a `bash` call with `outside_sandbox: true`
 (one host execution, judged first), a `bash` call naming `domains` the
 session lacks (opened for that call only), an `fs_write`/`fs_edit` into
@@ -120,9 +107,9 @@ quote event-log lines (seq numbers) and CLI output.
 
 ## Cautions
 
-- The event log and DuckDB projection are the owner's real data — read
+- The agent's session records are the owner's real data — read
   freely, never write, never delete.
-- Do not end the agent's process (`horizon-agent-acp`), or run
+- Do not end the agent's process (`horizon-agent`), or run
   `reload-terminal-runtime` or `reload-config`, casually: they affect the
   owner's whole live instance.
   `reload-terminal-runtime` hands every PTY the owner has open to a new

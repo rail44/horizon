@@ -12,9 +12,9 @@ without merging and without a restart (`src/preview.rs`,
 `docs/preview-pane-design.md`). The extension has the view's signals,
 effects and handlers, and the document is the shell's.
 
-A view of the shell's own (the board, the terminal, the agent) cannot be
-shown this way: it is checked by its windowless tests, and looked at in a
-Horizon built from the branch.
+A view of the shell's own (the terminal) cannot be shown this way: it is
+checked by its windowless tests, and looked at in a Horizon built from
+the branch.
 
 ## Writing a view as an extension
 
