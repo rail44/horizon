@@ -14,8 +14,7 @@
 //! -- override the plain XDG/`/tmp` fallback below. This is what lets a
 //! test harness point an isolated daemon and Horizon's own connect attempt
 //! at the same scratch path with a single env var, without separately
-//! threading `--socket` through a spawn (see `docs/tasks/backlog.md` item
-//! 14).
+//! threading `--socket` through a spawn.
 //!
 //! Deliberately not part of any hub vocabulary: hub framing is
 //! transport-agnostic, whereas these default paths only make sense for the

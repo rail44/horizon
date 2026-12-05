@@ -121,8 +121,8 @@ client-side half is
 `horizon-agent` (and DuckDB) sits in the terminal daemon's *link* graph
 without a single symbol being used. That is build-time only — process,
 socket, and trait separation all hold — and carving the protocol crate's
-domain-free foundation into its own crate is tracked as follow-up
-(`docs/tasks/backlog.md`) so the wire itself moves exactly once.
+domain-free foundation into its own crate was left as follow-up so the
+wire itself moves exactly once.
 
 *Update (`docs/runtime-crate-alignment-design.md` phase 1):* the
 foundation is carved out as `horizon-wire`, and `horizon-terminald`'s

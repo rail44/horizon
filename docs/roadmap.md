@@ -954,5 +954,4 @@ The 2026-07-18 open-item triage closed the stale remainder — the Todo
 tool (implemented once and reverted as an unintended landing;
 re-propose only on explicit owner intent), floem-era backlog entries,
 and speculative capabilities — each with evidence and re-open
-conditions recorded in `docs/tasks/backlog-resolved.md` and git
-(`82e592a`, `5a8fb74`, `3c61588`).
+conditions recorded in git (`82e592a`, `5a8fb74`, `3c61588`).

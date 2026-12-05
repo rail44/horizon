@@ -168,8 +168,7 @@ F failure display + stop button (each visually confirmed).
 
 ## Contract addendum (2026-07-12)
 
-Stage A of the turn-receipts work (`docs/tasks/backlog.md` item 16,
-now resolved): `horizon-agent`'s contract/frame gained the model-only
+Stage A of the turn-receipts work: `horizon-agent`'s contract/frame gained the model-only
 groundwork decisions 1–2's receipt line and decision 5's failure
 display need, with no rendering change. Model-only means exactly
 that — the pane view (`src/agent/view.rs`) only got the one match arm
@@ -354,8 +353,7 @@ deviation rather than asking for a mock update):
   ever left on a collapsed receipt are failures.
 - **Turn grouping fixed to actually partition the item list (root cause
   of a live "incomprehensible screen state" report).** From a real,
-  reproduced event sequence (`docs/tasks/backlog.md`-adjacent
-  investigation, 2026-07-13): a user typed another message while an
+  reproduced event sequence (2026-07-13): a user typed another message while an
   earlier bash call's approval was still unresolved (next-turn delivery
   is deliberate even mid-flight, decision 6) -- and again, twice more,
   each retry requesting its own new unresolved approval. `turns::

@@ -330,8 +330,7 @@ impl TerminalHost {
     /// reaches `exec` would block it forever. The child is prepared with
     /// system calls alone (`pty::Pty::spawn`): a heap allocation there, as
     /// `portable-pty` 0.9.0 made, could wait forever on a lock another
-    /// thread of this process held at the instant of the fork
-    /// (`docs/tasks/backlog.md` item 31).
+    /// thread of this process held at the instant of the fork.
     ///
     /// Bounding this call is correct on its own merits: nothing should let
     /// one connection's terminal creation block that connection's entire

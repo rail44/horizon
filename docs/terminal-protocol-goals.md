@@ -160,7 +160,6 @@ defect) remains accepted as backlog #62.
   brain; row-diff push; logical colors).
 - `docs/research/session-daemon.md` §2.D, §3 — push/pull as an
   independent axis; tmux/wezterm/zellij precedents.
-- `docs/tasks/backlog.md` #44 — style bits on `TerminalSpan`.
 - The floem-era fine-grained-reactivity record (superseded, removed). GPUI's Entity/notify removed that
   layer's problem; this document addresses the coarse remainder one
   level below it: a notify carries no payload, and paint has no memo.

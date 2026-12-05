@@ -4,8 +4,7 @@ Status: core judgments decided with the owner, 2026-07-31 (consult
 session 6fa635f0). Implements `docs/view-runtime-principle.md` principle
 3 ("one shared foundation") and principle 4 ("crates follow runtime
 boundaries") at the crate/module level, and abolishes the residual
-`sessiond` concept. Subsumes `docs/tasks/backlog.md` #70 (the
-`horizon-wire` carve-out) as phase 1.
+`sessiond` concept. Its phase 1 is the `horizon-wire` carve-out.
 
 ## The decision, in one line
 

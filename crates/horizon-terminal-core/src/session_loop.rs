@@ -831,8 +831,8 @@ mod tests {
         }
     }
 
-    /// End-to-end regression coverage for OSC 52 clipboard-write plumbing
-    /// (`docs/tasks/backlog-resolved.md`): a PTY chunk carrying an OSC 52
+    /// End-to-end regression coverage for OSC 52 clipboard-write plumbing:
+    /// a PTY chunk carrying an OSC 52
     /// write sequence must come out the other side of `run_terminal_core`
     /// as a `TerminalUpdate::Clipboard`, exercised through the real
     /// `pty_rx` -> `TerminalCore::write_vt` -> `update_tx` path rather than

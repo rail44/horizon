@@ -690,8 +690,6 @@ work:
   accent at a fixed low alpha (`SELECTION_ACCENT_ALPHA`, `#RRGGBBAA` hex,
   set to match gpui-component's own 0.3 alpha ceiling for `selection` so
   the look is unchanged).
-- `docs/tasks/backlog.md` item 25: `Reload Config` does not repaint
-  already-drawn terminal rows.
 
 ## 2026-07-15 contrast audit (mechanical follow-up)
 

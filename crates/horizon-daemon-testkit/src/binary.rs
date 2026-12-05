@@ -9,8 +9,8 @@ use std::time::Duration;
 /// daemon binary transiently missing -- see [`resolve_daemon_binary`] and
 /// [`spawn_with_link_retry`]. A single bounded wait, not a polling loop: the
 /// race this covers is cargo's own artifact-uplift `remove_file`-then-relink
-/// (a link syscall's worth of time), confirmed locally (`docs/tasks/backlog.md`
-/// #36) to close well under this.
+/// (a link syscall's worth of time), confirmed locally to close well under
+/// this.
 pub const TRANSIENT_LINK_RETRY_DELAY: Duration = Duration::from_millis(200);
 
 /// The name of the runtime environment variable cargo injects for
@@ -38,7 +38,7 @@ pub fn cargo_bin_exe_var(binary_name: &str) -> String {
 /// ("Cargo sets several environment variables when tests are run. You can
 /// retrieve the values when the tests are run"). Confirmed empirically
 /// against this repo's actual toolchain (both `cargo test` and `cargo
-/// nextest run`) while diagnosing `docs/tasks/backlog.md` #40.
+/// nextest run`).
 ///
 /// That distinction is load-bearing here because this repo's
 /// `build.build-dir` split (since retired; `.cargo/config.toml`'s
@@ -64,7 +64,7 @@ pub fn cargo_bin_exe_var(binary_name: &str) -> String {
 /// unobserved) case of a test binary being invoked directly, bypassing
 /// `cargo test`/`cargo nextest run`'s own env injection. Either path can
 /// still be transiently missing due to cargo's own non-atomic
-/// artifact-uplift step (`docs/tasks/backlog.md` #36); that race is handled
+/// artifact-uplift step; that race is handled
 /// at the `spawn()` call site by [`spawn_with_link_retry`], not here.
 pub fn resolve_daemon_binary(binary_name: &str, baked_in: &str) -> PathBuf {
     let var = cargo_bin_exe_var(binary_name);
@@ -82,8 +82,7 @@ pub fn resolve_daemon_binary(binary_name: &str, baked_in: &str) -> PathBuf {
 
     panic!(
         "could not locate the {binary_name} binary to spawn for this test -- probed runtime env \
-         var {var} = {:?} and the compile-time {var} bake = {} (exists = {}) -- see \
-         docs/tasks/backlog.md #40",
+         var {var} = {:?} and the compile-time {var} bake = {} (exists = {})",
         std::env::var(&var),
         baked_in.display(),
         baked_in.is_file(),
@@ -113,7 +112,7 @@ pub fn sibling_daemon_binary(anchor: &Path, binary_name: &str) -> PathBuf {
 
 /// Spawns `command`, retrying once after [`TRANSIENT_LINK_RETRY_DELAY`] if
 /// the program is momentarily missing -- cargo's own non-atomic
-/// artifact-uplift window (`docs/tasks/backlog.md` #36).
+/// artifact-uplift window.
 pub fn spawn_with_link_retry(command: &mut Command) -> Child {
     match command.spawn() {
         Ok(child) => child,
@@ -123,8 +122,7 @@ pub fn spawn_with_link_retry(command: &mut Command) -> Child {
                 let program = command.get_program().to_owned();
                 panic!(
                     "failed to spawn {} even after a retry for a transient link window: first \
-                     error = {first_error}, retry error = {retry_error} (exists = {}) -- see \
-                     docs/tasks/backlog.md #36",
+                     error = {first_error}, retry error = {retry_error} (exists = {})",
                     program.to_string_lossy(),
                     Path::new(&program).is_file(),
                 )

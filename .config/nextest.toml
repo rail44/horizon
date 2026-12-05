@@ -10,7 +10,7 @@
 # once, racing wall-clock timeouts against both each other *and* whatever
 # else happens to be running on the machine (a concurrent `cargo build`, a
 # sibling worker's own gate run, ...). This tripped the merge gate at least
-# 6 times on 2026-07-12 alone (`docs/tasks/backlog.md` #27, #28: an empty
+# 6 times on 2026-07-12 alone (an empty
 # `session_load` replay racing a resumed session's own startup work, and a
 # real-PTY terminal test's fixed timeout). Real per-test fixes (generous
 # poll ceilings instead of tight fixed timeouts, a production timeout bump)
