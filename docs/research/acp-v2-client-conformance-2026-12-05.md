@@ -16,6 +16,11 @@ ACP v2 がクライアントに求めることと、Horizon の ACP クライア
   `StateUpdate::Unknown` を無視、`adapter.rs` の「ターンが終われば Cancelled」、`client.rs` の
   `terminal/cancel` に `session.id`、`read_only_tools` の `mode=read-only`。
 
+**読み直し(2026-12-05)**: 「不足」の欄は、はじめ、仕様がその話題に触れている文を前後を確かめずに
+「求められていること」として数えていた。原文を文脈ごと読み直し、次の行を直した: 理解できない subject、
+subject の説明と option の名前、子の `session_message`、`terminal_update`・`terminal_output_chunk`、
+`session_message(_chunk)`、`session/prompt` の `idempotencyKey`。直した行には「読み直し」と書いた。
+
 パスの略: `client.rs` = `plugins/agent/src/client.rs`、`rpc.rs` = `plugins/agent/src/rpc.rs`、
 `fold.rs` = `crates/horizon-session-model/src/agent_model/fold.rs`、`adapter.rs` =
 `crates/horizon-session-model/src/agent_view/adapter.rs`。行番号は 72718898 のもの。
@@ -42,8 +47,8 @@ ACP v2 がクライアントに求めることと、Horizon の ACP クライア
 | "A Client **MUST NOT** treat anything as abandoned when `background` is not reported"(prompt-lifecycle) | MUST | [検証] 終わったターンの outcome のない呼び出しを、`background` を見ずに Cancelled と描く(`adapter.rs:516-518`) | 一部 |
 | `background` の省略は "treats background work as unknown"(prompt-lifecycle) | 仕様の文 | [検証] 省略なら前のまま。追うのは terminal だけ(`fold.rs:291-310`) | 一部 |
 | "Clients apply a `tool_call` subject's `toolCall` to their stored tool call exactly like a `tool_call_update`"(tool-calls) | 仕様の文 | [検証] 要求本体を使わない(`fold.rs:90-104`) | 未実装 |
-| 理解できない subject は "use the common prompt fields or decline… with the `cancelled` outcome"(tool-calls) | SHOULD | [検証] `tool_call` 以外の subject(既知の `command` も)は表示せず cancelled で答える(`fold.rs:816-818`、`client.rs:532-534`) | 一部 |
-| "Clients **SHOULD** describe the operation from `subject`… show commands and paths in full"、option の `name` が範囲を言う(tool-calls) | SHOULD | [検証] allow_once(なければ allow_always)・reject_once(なければ reject_always)を自動で選ぶ(`client.rs:600-602`)。option の名前は出さない | 一部 |
+| 理解できない subject は "use the common prompt fields or decline… with the `cancelled` outcome"(tool-calls) | SHOULD | [検証] `tool_call` 以外の subject(既知の `command` も)は表示せず cancelled で答える(`fold.rs:816-818`、`client.rs:532-534`) | なし(読み直し: 理解しない subject を cancelled で断るのは、この文が認める扱い) |
+| "Clients **SHOULD** describe the operation from `subject`… show commands and paths in full"、option の `name` が範囲を言う(tool-calls) | SHOULD | [検証] allow_once(なければ allow_always)・reject_once(なければ reject_always)を自動で選ぶ(`client.rs:600-602`)。option の名前は出さない | なし(読み直し: 前者は Security の節の文で、操作を見せるときの描き方。後者「Clients **SHOULD NOT** infer the scope from `kind`」は「常に許可」の範囲を覚えるのはエージェントだという文脈で、今回だけ許可を自動で選ぶことはこれに反しない) |
 | 認識できない status は "still in progress"、`paused` は paused、`"status": null` は pending(tool-calls) | 仕様の文 / SHOULD | [検証] `Paused` と `Other` は直前を保つ。null は無視(`fold.rs:426-434`) | 一部 |
 | 表示できない画像・音声・resource は "**SHOULD** show a placeholder… **SHOULD NOT** drop it silently"(content) | SHOULD | [検証] テキスト以外の block を空文字にする(`fold.rs:515-520, 544-547`)。tool content の `Terminal`・`Session` を捨てる(`:566`) | 未実装 |
 | 未知の diff operation は "show… generically"、未知の patch format は "as if `patch` were omitted"(tool-calls) | 仕様の文 | [検証] 未知の op を捨てる(`fold.rs:561`)。`patch.format` を見ない(`:564`) | 一部 |
@@ -52,7 +57,7 @@ ACP v2 がクライアントに求めることと、Horizon の ACP クライア
 | stdio は改行区切りで、"The Client **MUST NOT** write anything… that is not a valid ACP message"(transports) | MUST | [検証] compact な JSON + `\n`。JSON でない行は飛ばす | なし |
 | バッチは "receivers reject one with a single `-32600`… `id: null`"(transports) | 仕様の文 | [検証] 配列を黙って捨てる(`rpc.rs:211`) | 一部 |
 | "**MUST** apply a session's `session/update` notifications in the order they are received"(transports) | MUST | [検証] 受けた順。未知のセッション宛ては 4096 件まで貯める(`client.rs:200-209`) | なし |
-| 子: "Every Client **MUST**: understand `subagent_update`… understand `session_message` and `session_message_chunk`"(subagents) | MUST | [検証] `subagent_update` は扱う(`client.rs:191-194`、`fold.rs:723-766`)。`session_message` 系は無視(`fold.rs:191`) | 一部 |
+| 子: "Every Client **MUST**: understand `subagent_update`… understand `session_message` and `session_message_chunk`"(subagents) | MUST | [検証] `subagent_update` は扱う(`client.rs:191-194`、`fold.rs:723-766`)。`session_message` 系は無視(`fold.rs:191`) | 一部(読み直し: 「understand」は定義されていない。クライアントへの MUST は、ID が同じだけで 2 つの見え方を結びつけない、送った側から受け取った側を作らない・転送しない、の 2 つ。周りの文 "Clients can render "To …" … or "From …"" は表示する前提で書かれている。表示の要否は仕様からは決まらない) |
 | 子への通知は "attribute… to that child"(subagents) | MUST | [検証] 子宛ての update は `early` に貯めるだけ。子の承認は親のペインに出す。[推測] 子はペインで開けない | 一部 |
 | 接続が終わったら "**MUST NOT** keep presenting a child's last `running`… as confirmed"(subagents) | MUST | [検証] `Ended` は phase を Terminated にするだけ(`fold.rs:89`)。[推測] 子の行は running のまま | 一部 |
 | 設定の一覧は setup 応答で置き換え、`set_config_option` の応答も "The response remains the source of truth"(session-config-options) | 仕様の文 | [検証] `session/new` の応答は使う(`client.rs:325-326`)。resume の `configOptions` と set の応答は捨てる(`:396-397, 707`) | 一部 |
@@ -67,8 +72,8 @@ ACP v2 がクライアントに求めることと、Horizon の ACP クライア
 | `state_update` | running / requires_action / idle。`unknown`・`Other` を無視。background は terminal だけ | 一部 |
 | `tool_call_update` | name、title、kind、locations、content(text と diff)、status、raw_input、raw_output。`capabilities`・テキスト以外・terminal / session の content は無視 | 一部 |
 | `tool_call_content_chunk` | 捨てる | 未実装 |
-| `terminal_update` | command、capabilities.cancel、exit_status。`output`・`cwd`・`size` は無視 | 一部 |
-| `terminal_output_chunk` | 捨てる | 未実装 |
+| `terminal_update` | command、capabilities.cancel、exit_status。`output`・`cwd`・`size` は無視 | 一部(読み直し: 求められているのは端末を ID で覚えること。出力を表示することは求められていない。表示するなら安全に描くことが SHOULD) |
+| `terminal_output_chunk` | 捨てる | 未実装(読み直し: 捨てずに端末を作ることは MUST。中身の表示は求められていない) |
 | `plan_update` / `plan_removed` | 無視 | 表示なし |
 | `available_commands_update` | 置き換える。`command` 型だけ | ほぼなし |
 | `config_option_update` | model、thought_level、select、boolean | 一部 |
@@ -79,7 +84,7 @@ ACP v2 がクライアントに求めることと、Horizon の ACP クライア
 | `compaction_summary_chunk` | 捨てる | 未実装 |
 | `replay_complete` | 無視 | 未実装 |
 | `subagent_update` | state、capabilities.cancel、title | なし |
-| `session_message(_chunk)` | 無視 | 未実装 |
+| `session_message(_chunk)` | 無視 | 未実装(読み直し: 要否は 1 節の子の行のとおり) |
 | 未知(`Other`) | ログに残し、表示しない | なし |
 
 ## 3. エージェント→クライアントの要求と通知
@@ -101,7 +106,7 @@ ACP v2 がクライアントに求めることと、Horizon の ACP クライア
 | `session/new` | stdio の MCP と、`instructions` があれば `systemPrompt` を、申告を見ずに送る(`client.rs:315-322`) | 未実装(MUST) |
 | `session/list` | 最後まで辿る | なし |
 | `session/resume` | `replayFrom: start`、cwd、MCP を送る。`systemPrompt` は送り直さない(SHOULD)。答えから使うのは commands だけ | 一部 |
-| `session/prompt` | テキストの block 1 つ。`idempotencyKey` なし。起動時の prompt(`lib.rs:277-279`)は空を確かめない | 一部 |
+| `session/prompt` | テキストの block 1 つ。`idempotencyKey` なし。起動時の prompt(`lib.rs:277-279`)は空を確かめない | 一部(読み直し: `idempotencyKey` は省略してよい。答えが届かなかった prompt を送り直すときの印で、送り直さないクライアントには要らない。不足は空の prompt だけ: "Clients **MUST NOT** send an empty `prompt` array") |
 | `session/cancel` | 子への cancel は cancel を申告した子だけ | なし |
 | `session/close` | -32002 を成功とみなせない | 一部 |
 | `session/set_config_option` | 申告された option から選ぶ。読み取り専用のモードは例外。答えを捨てる | 一部 |
