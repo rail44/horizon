@@ -80,4 +80,4 @@ commits as they will be on `main`.
   `crates/horizon-components` first.
 - A test's own values reach the code as arguments, not through
   `std::env::set_var`; an environment variable only crosses into a process
-  the test spawns (owner decision 2026-11-20).
+  the test spawns.
