@@ -1259,7 +1259,7 @@ gate (fmt / clippy `-D warnings` / nextest, 803 passed 4 skipped), and
 `scripts/check-gpui-terminal.sh` (marker + `Indexed(208)` + `Spec(Rgb`
 spans all present). Build setup for this host (Homebrew DuckDB 1.5.4 +
 `DUCKDB_LIB_DIR`/`DUCKDB_INCLUDE_DIR` via `.envrc.local`) is recorded
-in AGENTS.md "Build setup".
+in AGENTS.md "Build setup" at the time.
 
 ### Animation frame continuity: `with_animation` elements stalled after one frame (fixed 2026-07-14)
 

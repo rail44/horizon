@@ -74,7 +74,7 @@ instance nested inside the stable one.
   linked statically from a prebuilt DuckDB 2.0 archive installed per machine
   (`scripts/install-duckdb-prefix.sh`), so a binary carries exactly the
   engine its bindings target and depends on no `libduckdb.so` at run time.
-  See AGENTS.md "Build setup"; `--features bundled-duckdb` compiles DuckDB
+  See `duckdb-ext/AGENTS.md`; `--features bundled-duckdb` compiles DuckDB
   from source instead.
 - **alacritty_terminal + termwiz + portable-pty** — a deliberate three-way
   split: output interpretation / keyboard input encoding (incl. the kitty

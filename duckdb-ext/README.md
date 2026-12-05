@@ -157,7 +157,7 @@ con.sql("SELECT * FROM read_scip(['target/code-db/scip/root.scip']) WHERE is_def
 ```
 
 Rust, with the `duckdb` crate linked against the machine-installed
-`libduckdb` 2.0.1 the way Horizon links it (AGENTS.md "Build setup"):
+`libduckdb` 2.0.1 the way Horizon links it (`duckdb-ext/AGENTS.md`):
 
 ```rust
 let config = duckdb::Config::default().allow_unsigned_extensions()?;

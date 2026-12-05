@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The local quality gate (AGENTS.md, "Commands"): its steps, in order,
+# The local quality gate (AGENTS.md, "The gate"): its steps, in order,
 # stopping at the first that fails. Nothing runs this by itself.
 #
 #   scripts/gate.sh          the steps for what changed since main
