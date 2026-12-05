@@ -115,25 +115,35 @@ fn skill_files(place: &Path) -> Vec<PathBuf> {
         if visited.len() >= MAX_DIRS {
             break;
         }
-        let Ok(canonical) = dir.canonicalize() else {
+        let Some(dir) = first_visit(dir, &mut visited) else {
             continue;
         };
-        if !visited.insert(canonical) {
-            continue;
-        }
-        let file = dir.join("SKILL.md");
-        if depth > 0 && file.is_file() {
+        if let Some(file) = skill_in(&dir, depth) {
             files.push(file);
-            continue;
-        }
-        if depth == MAX_DEPTH {
-            continue;
-        }
-        for below in subdirectories(&dir) {
-            waiting.push_back((below, depth + 1));
+        } else if depth < MAX_DEPTH {
+            waiting.extend(
+                subdirectories(&dir)
+                    .into_iter()
+                    .map(|below| (below, depth + 1)),
+            );
         }
     }
     files
+}
+
+/// `dir`, when this is the first time it is looked in: it resolves, and is
+/// now marked as looked in; `None` when it does not resolve or was looked
+/// in before.
+fn first_visit(dir: PathBuf, visited: &mut HashSet<PathBuf>) -> Option<PathBuf> {
+    let canonical = dir.canonicalize().ok()?;
+    visited.insert(canonical).then_some(dir)
+}
+
+/// The `SKILL.md` of `dir`, `depth` levels below a place: `None` for the
+/// place itself, which is no skill, and for a directory that holds none.
+fn skill_in(dir: &Path, depth: usize) -> Option<PathBuf> {
+    let file = dir.join("SKILL.md");
+    (depth > 0 && file.is_file()).then_some(file)
 }
 
 /// The directories in `dir` looked in, by name: not hidden, not skipped.
@@ -256,27 +266,61 @@ fn supporting_files(dir: &Path) -> Vec<String> {
         if visited.len() >= MAX_DIRS || !visited.insert(at.clone()) {
             continue;
         }
-        let Ok(entries) = std::fs::read_dir(&at) else {
-            continue;
-        };
-        let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
-        paths.sort();
-        for path in paths {
-            let hidden = (path.file_name().and_then(|name| name.to_str()))
-                .is_none_or(|name| name.starts_with('.'));
-            if hidden {
-                continue;
-            }
-            if path.is_dir() {
-                if !path.join("SKILL.md").is_file() {
-                    waiting.push_back(path);
-                }
-            } else if at != dir || path.file_name() != Some("SKILL.md".as_ref()) {
-                files.push(path.to_string_lossy().into_owned());
-            }
-        }
+        let (here, below) = entries(&at, dir);
+        files.extend(here);
+        waiting.extend(below);
     }
     files
+}
+
+/// The files of the skill in `root` among the entries of the directory
+/// `at`, by name, and the directories among them to look in next; both
+/// empty when `at` does not read.
+fn entries(at: &Path, root: &Path) -> (Vec<String>, Vec<PathBuf>) {
+    let Ok(read) = std::fs::read_dir(at) else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut paths: Vec<PathBuf> = read.flatten().map(|entry| entry.path()).collect();
+    paths.sort();
+    let mut files = Vec::new();
+    let mut below = Vec::new();
+    for path in paths {
+        match entry(&path, at, root) {
+            Entry::File => files.push(path.to_string_lossy().into_owned()),
+            Entry::Below => below.push(path),
+            Entry::Skipped => {}
+        }
+    }
+    (files, below)
+}
+
+/// What one entry of a skill's directory is to [`supporting_files`].
+enum Entry {
+    /// A file of the skill.
+    File,
+    /// A directory that is no skill itself, looked in next.
+    Below,
+    /// Hidden, a skill of its own, or the skill's own `SKILL.md`.
+    Skipped,
+}
+
+/// What the path `path` in `at`, a directory of the skill in `root`, is.
+fn entry(path: &Path, at: &Path, root: &Path) -> Entry {
+    let name = path.file_name().and_then(|name| name.to_str());
+    if name.is_none_or(|name| name.starts_with('.')) {
+        return Entry::Skipped;
+    }
+    if path.is_dir() {
+        return if path.join("SKILL.md").is_file() {
+            Entry::Skipped
+        } else {
+            Entry::Below
+        };
+    }
+    if at == root && name == Some("SKILL.md") {
+        return Entry::Skipped;
+    }
+    Entry::File
 }
 
 /// The system prompt's section listing `skills`, within the budget a
