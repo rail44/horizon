@@ -297,6 +297,18 @@ fn command(dir: &Path, args: &[&str]) -> Command {
     for key in GIT_ROUTING {
         command.env_remove(key);
     }
+    // A test build's git reads no configuration but the repository's own:
+    // the machine's global and system files are not a test's to read, and
+    // a global `core.hooksPath` would run its hooks from every fixture
+    // commit. The binary reads the owner's configuration, whose repository
+    // it works in.
+    #[cfg(test)]
+    for (key, value) in [
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    ] {
+        command.env(key, value);
+    }
     command
 }
 

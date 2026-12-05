@@ -30,7 +30,13 @@ impl Agent {
             .env_remove("HORIZON_TEST_AGENT_KEY")
             .env_remove("EXA_API_KEY")
             // The user's skills are the test's own.
-            .env("HOME", dir.join("home"));
+            .env("HOME", dir.join("home"))
+            // So is the git configuration the agent's tools read: the
+            // machine's global and system files are not a test's to read (a
+            // global `core.hooksPath` would run its hooks from the agent's
+            // git in a fixture repository).
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null");
         if let Some(key) = key {
             command.env("HORIZON_TEST_AGENT_KEY", key);
         }
@@ -1008,7 +1014,9 @@ fn the_tools_the_client_hands_are_offered_and_run_asking_for_those_that_change()
 }
 
 /// Runs git in `dir`, sent to `dir`'s repository whatever the test's
-/// environment says.
+/// environment says, and reading no configuration but the repository's
+/// own: the machine's global and system files are not a test's to read (a
+/// global `core.hooksPath` would run its hooks from every fixture commit).
 fn git(dir: &Path, args: &[&str]) {
     let mut command = Command::new("git");
     command.args(args).current_dir(dir);
@@ -1020,6 +1028,8 @@ fn git(dir: &Path, args: &[&str]) {
     ] {
         command.env_remove(key);
     }
+    command.env("GIT_CONFIG_NOSYSTEM", "1");
+    command.env("GIT_CONFIG_GLOBAL", "/dev/null");
     assert!(command.status().unwrap().success(), "git {args:?}");
 }
 
