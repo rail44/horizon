@@ -102,6 +102,7 @@
 use proc_macro::TokenStream;
 use proc_macro2::{Span, TokenStream as Tokens};
 use quote::quote;
+use std::collections::HashSet;
 use syn::spanned::Spanned;
 use syn::{
     Attribute, Expr, ExprArray, ExprLit, FnArg, Item, ItemFn, ItemMod, ItemStruct, Lit, LitByteStr,
@@ -949,12 +950,11 @@ fn extensions(
 /// The directories, each once, as they really are: a plugin that uses what
 /// it provides names its own twice.
 fn distinct(directories: Vec<String>) -> Vec<String> {
-    let mut read = Vec::new();
+    let mut read = HashSet::new();
     let mut distinct = Vec::new();
     for directory in directories {
         let same = std::fs::canonicalize(&directory).unwrap_or_else(|_| directory.clone().into());
-        if !read.contains(&same) {
-            read.push(same);
+        if read.insert(same) {
             distinct.push(directory);
         }
     }
@@ -1042,13 +1042,10 @@ fn exports(parts: &Parts) -> Exports {
 
 /// What is derived for every record of the bindings': once each.
 fn derived(panes: &[Pane]) -> Vec<&syn::Path> {
+    let mut said = HashSet::new();
     let mut derives = Vec::new();
     for derive in panes.iter().flat_map(|pane| &pane.derives) {
-        let said = quote!(#derive).to_string();
-        if !derives
-            .iter()
-            .any(|other| quote!(#other).to_string() == said)
-        {
+        if said.insert(quote!(#derive).to_string()) {
             derives.push(derive);
         }
     }
