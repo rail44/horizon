@@ -49,6 +49,7 @@ mod control;
 mod extension_calls;
 mod extensions;
 mod finder;
+mod finder_listing;
 pub(crate) mod held;
 mod hints;
 mod hosted;
@@ -519,6 +520,8 @@ struct Kept {
     /// The sessions extensions host, as the workspace keeps them
     /// (`hosted`).
     hosting: hosted::Hosting,
+    /// How many listings of extensions' are under way (`finder_listing`).
+    finder_walks: Arc<std::sync::atomic::AtomicUsize>,
     /// The configuration in use: what a theme's seed is read from, and
     /// what one being edited replaces the theme of.
     config: RefCell<RawConfig>,
@@ -1247,6 +1250,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
             said_unknown: RefCell::default(),
             providers: extension_calls::Providers::default(),
             hosting: hosted::Hosting::default(),
+            finder_walks: Arc::default(),
             config: RefCell::new(opening.config.clone()),
             startup_layout_applied: Cell::new(false),
             save_theme: opening.save_theme,

@@ -53,6 +53,22 @@ pub mod bindings {
     });
 }
 
+/// The host's `finder` (`horizon:ui/finder`): its listing holds a stream,
+/// which a record of the view's own bindings cannot (they derive
+/// `PartialEq`), so the interface is generated from a world of its own.
+#[doc(hidden)]
+pub mod finder_bindings {
+    wit_bindgen::generate!({
+        path: "wit",
+        world: "finder-imports",
+    });
+}
+
+/// The files under a session's directory, as the shell lists them: the
+/// directory it started the session in, and the files under it in batches,
+/// then how the listing ended.
+pub use finder_bindings::horizon::ui::finder;
+
 use bindings::exports::horizon::ui::events::{
     Coords, DragEvent, EventData, Handled, ImeEvent, KeyEvent, KeyLocation, PointerEvent,
     WheelDelta, WheelEvent, WheelPhase, WheelSource,

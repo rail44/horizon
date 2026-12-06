@@ -749,6 +749,65 @@ interface jobs {
     }
 }
 
+/// The files under the directory a session the calling extension hosts
+/// began in, as the shell's finder lists them: what a pane offers to
+/// complete a path with. The shell's own picker is not this.
+///
+/// The walk is the shell's: what `.gitignore`, `.ignore` and git's own
+/// excludes leave out is left out, and so is `.git`; files whose names
+/// start with a dot are listed; links are followed only into the
+/// directory.
+interface finder {
+    /// How a listing ended.
+    enum listing-end {
+        /// Every entry was looked at.
+        complete,
+        /// A limit of the shell's stopped the walk: the paths are a
+        /// prefix of the files there are.
+        limited,
+        /// An entry could not be read, or its name handed on (a name that
+        /// is not UTF-8, a name too long for a batch): it is left out.
+        /// Told even where a limit stopped the walk as well.
+        incomplete,
+    }
+
+    /// What a listing gives next.
+    variant listing-item {
+        /// Paths, each `/`-separated and from the listing's directory:
+        /// they append to the batches before. A name that is not a path
+        /// is never given.
+        paths(list<string>),
+        /// The end of the listing: no item follows.
+        finished(listing-end),
+    }
+
+    /// A listing begun: where it is, and what it gives.
+    record listing {
+        /// The directory listed, absolute: the one the shell started the
+        /// session in.
+        directory: string,
+        /// The files, in batches, then how the listing ended.
+        items: stream<listing-item>,
+    }
+
+    /// Lists the files under the directory the shell started the session
+    /// `session-id` in: a Horizon session the calling extension hosts,
+    /// never another extension's, and never a directory of the caller's
+    /// choosing. The answer comes once the walk has begun, and its stream
+    /// gives the files as they are found. A session the shell did not
+    /// start, or started before it kept its directory, is refused, as a
+    /// call beyond the shell's limits on listings under way.
+    list-files: async func(session-id: string) -> result<listing, string>;
+}
+
+/// What a plugin imports of the finder (`finder`), which a plugin's world
+/// includes on its own: a listing holds a stream, and a stream cannot be a
+/// field of a record the `view` bindings derive `PartialEq` for, so it is
+/// kept out of `imports` and generated where it is used.
+world finder-imports {
+    import finder;
+}
+
 /// What a plugin imports: a plugin's world includes it, and declares
 /// only what is its own.
 world imports {

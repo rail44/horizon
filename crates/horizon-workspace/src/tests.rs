@@ -789,6 +789,29 @@ fn what_was_looked_at_stays_seen_until_the_session_has_been_at_work() {
 }
 
 #[test]
+fn where_the_shell_started_a_session_is_kept_across_a_restart() {
+    let mut workspace = Workspace::mvp();
+    let session = workspace.active_terminal_session_id().expect("session");
+    // A session started before the shell kept a directory has none, and
+    // the state says nothing of one: nothing is read back in its place.
+    let untouched = workspace.to_persisted_json().expect("serialize");
+    assert!(!untouched.contains("start_directory"), "{untouched}");
+    assert_eq!(workspace.session_start_directory(session), None);
+
+    workspace.set_session_start_directory(session, std::path::PathBuf::from("/work/project"));
+    let json = workspace.to_persisted_json().expect("serialize");
+    let restored = Workspace::from_persisted_json(&json).expect("restore");
+    assert_eq!(
+        restored.session_start_directory(session),
+        Some(std::path::Path::new("/work/project"))
+    );
+    // (It is the shell's record of where it started the session, not the
+    // directory the session is said to work in, which is not kept.)
+    assert_eq!(restored.session_directory(session), None);
+    assert_eq!(restored.to_persisted_json().expect("serialize again"), json);
+}
+
+#[test]
 fn what_was_looked_at_is_kept_across_a_restart() {
     use crate::types::{BlockedOn, Doing, ProgramState, ProgramStatus};
 

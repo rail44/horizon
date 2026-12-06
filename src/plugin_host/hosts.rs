@@ -383,6 +383,41 @@ impl<T: Send> super::horizon::ui::modal::HostModalWithStore<T> for HasSelf<State
 
 impl super::horizon::ui::files::Host for State {}
 
+impl super::finder_imports::horizon::ui::finder::Host for State {}
+
+impl<T: Send> super::finder_imports::horizon::ui::finder::HostWithStore<T> for HasSelf<State> {
+    async fn list_files(
+        accessor: &Accessor<T, Self>,
+        session_id: String,
+    ) -> wasmtime::Result<Result<super::finder_imports::horizon::ui::finder::Listing, String>> {
+        let (answer, answered) = tokio::sync::oneshot::channel();
+        accessor.with(|mut access| -> wasmtime::Result<()> {
+            let state = access.get();
+            state.may("finder", "list-files")?;
+            (state.left.lock().unwrap().asked).push(Asked::ListFiles(session_id, answer));
+            Ok(())
+        })?;
+        // (Whoever shows the plugin answers once the poll this was asked
+        // in is over.)
+        let listed = match answered.await {
+            Ok(Ok(listed)) => listed,
+            Ok(Err(error)) => return Ok(Err(error)),
+            Err(_) => return Ok(Err("the finder is not given to this plugin".to_string())),
+        };
+        let FinderListing {
+            directory,
+            items,
+            stopped,
+        } = listed;
+        let items = accessor
+            .with(|access| StreamReader::new(access, finder::Batches::of(items, stopped)))?;
+        Ok(Ok(super::finder_imports::horizon::ui::finder::Listing {
+            directory,
+            items,
+        }))
+    }
+}
+
 /// How many times a watched file has changed and sat still, or why it
 /// cannot be watched: a state of the host's (`files.changes`).
 type Changes = Result<u64, String>;

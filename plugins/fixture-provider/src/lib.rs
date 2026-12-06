@@ -7,11 +7,52 @@
 #[horizon_ui::plugin(
     name = "fixture-provider",
     title = "Fixture Provider",
+    uses = ["finder.list-files"],
     provides = ["counter", "horizon:ui/hosted-sessions"]
 )]
 mod fixture_provider {
     use std::cell::{Cell, RefCell};
     use std::task::{Poll, Waker};
+
+    /// Lists the files the shell gives of a session it hosts, as
+    /// `finder.list-files` gives them: the directory, the paths in the
+    /// order they come, and how the listing ended; or why it was refused.
+    #[command(
+        title = "List Files",
+        description = "List the files under the directory the shell started a session it hosts in."
+    )]
+    pub async fn list_files(session: String) -> Result<String, String> {
+        use horizon_ui::guest::finder;
+        let finder::Listing {
+            directory,
+            mut items,
+        } = finder::list_files(session).await?;
+        let mut said = format!("{directory}\n");
+        loop {
+            let (_, read) = items.read(Vec::with_capacity(128)).await;
+            if read.is_empty() {
+                return Err("the listing ended without saying how".to_string());
+            }
+            for item in read {
+                match item {
+                    finder::ListingItem::Paths(paths) => {
+                        for path in paths {
+                            said.push_str(&path);
+                            said.push('\n');
+                        }
+                    }
+                    finder::ListingItem::Finished(end) => {
+                        said.push_str(match end {
+                            finder::ListingEnd::Complete => "complete",
+                            finder::ListingEnd::Limited => "limited",
+                            finder::ListingEnd::Incomplete => "incomplete",
+                        });
+                        return Ok(said);
+                    }
+                }
+            }
+        }
+    }
 
     use exports::horizon_ext::fixture_provider::counter::{Guest, GuestTally};
 

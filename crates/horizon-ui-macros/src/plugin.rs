@@ -783,7 +783,7 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
     let crate_directory = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
     let mut wit = vec![concat!(env!("CARGO_MANIFEST_DIR"), "/../horizon-ui/wit").to_string()];
     let mut text = format!(
-        "package horizon-plugin:{package};\n\nworld plugin {{\n    include horizon:ui/imports;\n"
+        "package horizon-plugin:{package};\n\nworld plugin {{\n    include horizon:ui/imports;\n    include horizon:ui/finder-imports;\n"
     );
     for used in &about.uses {
         let Some(interface) = used.strip_prefix(PROVIDED) else {
@@ -933,6 +933,9 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
                     "horizon:ui/jobs": ::horizon_ui::guest::bindings::horizon::ui::jobs,
                     "horizon:ui/agent-program": ::horizon_ui::guest::bindings::horizon::ui::agent_program,
                     "horizon:ui/process": ::horizon_ui::guest::bindings::horizon::ui::process,
+                    // (A listing holds a stream, so the finder is bound
+                    // from a world of its own in the SDK.)
+                    "horizon:ui/finder": ::horizon_ui::guest::finder,
                     #(#generated: generate,)*
                 },
                 additional_derives: [#(#derives),*],

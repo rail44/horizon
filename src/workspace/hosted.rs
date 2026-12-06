@@ -476,6 +476,11 @@ impl Shell {
         self.kept().hosting.hosted.borrow().contains_key(&session)
     }
 
+    /// The extension that hosts `session`, while the workspace keeps it.
+    pub(super) fn host_keeping(&self, session: SessionId) -> Option<&'static str> {
+        (self.kept().hosting.hosted.borrow().get(&session)).map(|hosted| hosted.extension)
+    }
+
     /// Takes in the answers that have come to calls of hosting
     /// extensions.
     pub(super) fn take_hosting_answers(&self) {
@@ -528,20 +533,35 @@ impl Shell {
         let kept = self.kept();
         let host = self.host_of(kind)?;
         if let Some(start) = begins {
-            // It works where the session it was made from is; in the
+            // It works where the session it was made from works; in the
             // repository, when that session works in a linked worktree, which
-            // is that session's own (board #130).
+            // is that session's own (board #130). A session of the shell's is
+            // known by the directory its runtime gives; one an extension
+            // hosts, by where the shell started it, never by what its
+            // extension says it works in.
             let directory = start.directory.or_else(|| {
                 let from = start.from?;
-                let inherited = (self.model)
-                    .with_untracked(|model| model.session_directory(from).map(PathBuf::from))?;
+                let inherited =
+                    (self.model).with_untracked(|model| match model.session_kind(from) {
+                        Some(SessionKind::Hosted(_)) => {
+                            model.session_start_directory(from).map(PathBuf::from)
+                        }
+                        Some(SessionKind::Terminal) => {
+                            model.session_directory(from).map(PathBuf::from)
+                        }
+                        None => None,
+                    })?;
                 Some(worktree_repository(&inherited).unwrap_or(inherited))
             });
             let directory = (directory.or_else(|| std::env::current_dir().ok()))
                 .unwrap_or_else(|| PathBuf::from("/"));
             kept.unnamed.borrow_mut().entry(session).or_default();
-            self.set_model
-                .update(|model| model.set_session_directory(session, directory.clone()));
+            self.set_model.update(|model| {
+                model.set_session_directory(session, directory.clone());
+                // (The shell's own record, which outlives a restart and is
+                // what the extension may list the files under.)
+                model.set_session_start_directory(session, directory.clone());
+            });
             self.start_hosted(
                 host,
                 session,

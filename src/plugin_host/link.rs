@@ -14,6 +14,8 @@ pub(super) fn linker(
     let mut linker = Linker::<State>::new(engine);
     wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
     View::add_to_linker::<_, HasSelf<State>>(&mut linker, |state| state)?;
+    // (The finder is a world of its own: its listing holds a stream.)
+    finder_imports::FinderImports::add_to_linker::<_, HasSelf<State>>(&mut linker, |state| state)?;
     for (interface, resources, functions) in crate::provided::imported(component) {
         if provided(&interface) {
             link_provided(&mut linker, &interface, &resources, &functions)?;

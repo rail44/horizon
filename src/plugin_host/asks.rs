@@ -46,6 +46,47 @@ pub struct SessionAsks {
     pub act: Rc<dyn Fn(SessionAsk)>,
 }
 
+/// What the host does for a plugin's `finder.list-files`: lists the files
+/// under the directory the shell started a session the plugin hosts in.
+#[derive(Clone)]
+pub struct FinderAsks {
+    /// The listing of a session's directory, or why it cannot be given.
+    pub list: ListFiles,
+}
+
+/// The listing of a session's directory, or why it cannot be given.
+pub type ListFiles = Rc<dyn Fn(&str) -> Result<FinderListing, String>>;
+
+/// A listing the host began: where it is, and what it gives.
+pub struct FinderListing {
+    /// The directory listed, absolute.
+    pub directory: String,
+    /// The files, in batches, then how the listing ended.
+    pub items: tokio::sync::mpsc::Receiver<FinderItem>,
+    /// Whether the walk is to stop: told as the stream is let go of.
+    pub stopped: Arc<AtomicBool>,
+}
+
+/// What a listing gives next.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FinderItem {
+    /// Paths from the directory listed, which append to those before.
+    Paths(Vec<String>),
+    /// The end of the listing.
+    Finished(FinderEnd),
+}
+
+/// How a listing ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FinderEnd {
+    /// Every entry was looked at.
+    Complete,
+    /// A limit of the host's stopped the walk.
+    Limited,
+    /// An entry could not be read, or its name handed on.
+    Incomplete,
+}
+
 /// A view a plugin has over the workspace, for as long as the plugin
 /// holds this.
 /// A job of a plugin's, held while it runs.
@@ -122,6 +163,8 @@ pub struct Asks {
     pub jobs: Option<JobAsks>,
     /// The interfaces other extensions provide.
     pub provided: Option<ProvidedAsks>,
+    /// The files under a session's directory (`finder.list-files`).
+    pub finder: Option<FinderAsks>,
     /// The agent's program.
     pub agent_program: Option<Arc<crate::agent_program::AgentProgram>>,
 }
@@ -176,6 +219,12 @@ pub(super) enum Asked {
     ApplyTheme(Seed),
     /// The answer goes back to the plugin's task that waits for it.
     SaveTheme(Seed, tokio::sync::oneshot::Sender<Result<String, String>>),
+    /// The listing of a session's directory, its answer going back to the
+    /// plugin's task that waits for it.
+    ListFiles(
+        String,
+        tokio::sync::oneshot::Sender<Result<FinderListing, String>>,
+    ),
     Session(SessionAsk),
     OpenModal(NodeId, Arc<ModalThere>),
     CloseModal(NodeId),
@@ -262,6 +311,15 @@ impl Loaded {
                         let saved = (theme.save)(&seed);
                         let _ = answer.send(saved.map(|path| path.to_string_lossy().into_owned()));
                     }
+                }
+                // (With no finder given, the answer is dropped, which the
+                // plugin's task hears.)
+                Asked::ListFiles(session, answer) => {
+                    let listed = match &self.asks.finder {
+                        Some(finder) => (finder.list)(&session),
+                        None => Err("the finder is not given to this plugin".to_string()),
+                    };
+                    let _ = answer.send(listed);
                 }
                 Asked::Session(ask) => {
                     if let Some(sessions) = &self.asks.sessions {

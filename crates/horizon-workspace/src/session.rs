@@ -13,6 +13,16 @@ impl Workspace {
         }
     }
 
+    /// Records `directory` as where the shell started `session_id` (a no-op
+    /// if it is unknown) -- the shell's own record, which no extension
+    /// writes and which is kept across a restart. See
+    /// `WorkspaceSession::start_directory`'s doc comment.
+    pub fn set_session_start_directory(&mut self, session_id: SessionId, directory: PathBuf) {
+        if let Some(session) = self.sessions.iter_mut().find(|s| s.id == session_id) {
+            session.start_directory = Some(directory);
+        }
+    }
+
     /// Gives the session `was` the id `is`, wherever the workspace keeps
     /// it: an agent names the sessions the shell starts once it has them.
     pub fn rename_session(&mut self, was: SessionId, is: SessionId) {

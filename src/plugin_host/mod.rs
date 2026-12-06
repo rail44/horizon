@@ -95,6 +95,19 @@ use self::horizon::ui::document::{Bounds, Host, Selected};
 use self::horizon::ui::keys::Focus;
 use wasmtime::component::{Lift, Lower};
 
+/// The host's `finder` import, typed: its listing holds a stream, which no
+/// record of the `view` world's may (those derive `PartialEq`), so the
+/// interface is a world of its own (`horizon:ui/finder-imports`).
+mod finder_imports {
+    wasmtime::component::bindgen!({
+        path: "crates/horizon-ui/wit",
+        world: "finder-imports",
+        imports: {
+            "horizon:ui/finder.list-files": async | store | trappable,
+        },
+    });
+}
+
 /// What an extension's run has failed of, if it has: written where it
 /// fails, read by whoever shows the extension and whoever lets it go.
 #[derive(Clone, Copy)]
@@ -126,6 +139,7 @@ pub struct WorkingDirectory(pub PathBuf);
 mod asks;
 mod document;
 mod driving;
+mod finder;
 mod hosts;
 mod link;
 mod process_streams;
@@ -183,6 +197,7 @@ const USED: &[(&str, &[&str])] = &[
     ("keys", &["focused"]),
     ("agent-program", &["agents", "mcp-servers"]),
     ("process", &["start", "process"]),
+    ("finder", &["list-files"]),
 ];
 
 impl Uses {

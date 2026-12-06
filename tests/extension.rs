@@ -1326,13 +1326,106 @@ impl Opened {
     /// The fixture's own command `name`, given `arguments`, from the
     /// command line: what it answers.
     fn run_with(&self, name: &str, arguments: serde_json::Value) -> EnvelopeBody {
+        self.extension_command("fixture", name, arguments)
+    }
+
+    /// `extension`'s own command `name`, given `arguments`, from the
+    /// command line: what it answers.
+    fn extension_command(
+        &self,
+        extension: &str,
+        name: &str,
+        arguments: serde_json::Value,
+    ) -> EnvelopeBody {
         self.answered(
             "plugin-command",
             serde_json::json!({
-                "extension": "fixture", "name": name, "arguments": arguments,
+                "extension": extension, "name": name, "arguments": arguments,
             }),
         )
     }
+}
+
+/// A session the provider hosts, and the directory the shell says it
+/// started it in: what a session resumed after a restart has (the shell's
+/// own record, kept across one).
+fn a_hosted_session_started_in(directory: &Path) -> (Opened, SessionId) {
+    let (opened, session) = a_hosted_session();
+    (opened.shell.set_model).update(|model| {
+        model.set_session_start_directory(session, directory.to_path_buf());
+    });
+    (opened, session)
+}
+
+/// The files under the directory the shell started a session in are
+/// listed for the extension that hosts it, in the finder's order, and the
+/// listing says when it is complete.
+#[test]
+fn an_extension_lists_the_files_of_a_session_it_hosts() {
+    let root = directory("finder");
+    std::fs::write(root.join("README.md"), "").unwrap();
+    std::fs::create_dir_all(root.join("docs")).unwrap();
+    std::fs::write(root.join("docs/notes.txt"), "").unwrap();
+    std::fs::write(root.join("docs/roadmap.md"), "").unwrap();
+    let (opened, session) = a_hosted_session_started_in(&root);
+    let answer = opened.extension_command(
+        "fixture-provider",
+        "list-files",
+        serde_json::json!([format!("\"{}\"", session.as_uuid())]),
+    );
+    let EnvelopeBody::Answered { text } = answer else {
+        panic!("{answer:?}");
+    };
+    let root = root.canonicalize().unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], root.to_string_lossy());
+    assert_eq!(
+        &lines[1..],
+        ["README.md", "docs/notes.txt", "docs/roadmap.md", "complete"]
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A session the shell kept no directory for -- one it started before it
+/// kept one -- is no listing: it is refused, not listed from anywhere.
+#[test]
+fn a_session_the_shell_kept_no_directory_for_is_refused() {
+    let (opened, session) = a_hosted_session();
+    let answer = opened.extension_command(
+        "fixture-provider",
+        "list-files",
+        serde_json::json!([format!("\"{}\"", session.as_uuid())]),
+    );
+    let EnvelopeBody::Error(refused) = answer else {
+        panic!("{answer:?}");
+    };
+    assert!(refused.message.contains("no directory"), "{refused:?}");
+}
+
+/// A session the extension does not host is no listing either, wherever
+/// the shell says it was started.
+#[test]
+fn a_session_an_extension_does_not_host_is_refused() {
+    let root = directory("finder-scope");
+    let opened = the_fixture_and_its_provider();
+    let session = SessionId::new();
+    (opened.shell.set_model).update(|model| {
+        model.register_detached_session(SessionKind::Hosted("fixture-provider"), session);
+        model.set_session_start_directory(session, root.clone());
+    });
+    let answer = opened.extension_command(
+        "fixture-provider",
+        "list-files",
+        serde_json::json!([format!("\"{}\"", session.as_uuid())]),
+    );
+    let EnvelopeBody::Error(refused) = answer else {
+        panic!("{answer:?}");
+    };
+    assert!(
+        refused.message.contains("not one `fixture-provider` hosts"),
+        "{refused:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// An extension's own command that takes arguments, asked for by name

@@ -44,6 +44,14 @@ pub struct WorkspaceSession {
     /// session's `directory` goes back to `None` until recreated, and a
     /// reattached terminal is sent its current cwd again.
     pub directory: Option<PathBuf>,
+    /// Where the shell started this session, as the shell recorded it
+    /// (`Workspace::set_session_start_directory`), when the shell started
+    /// it. Unlike `directory`, this is the shell's own record, which no
+    /// extension writes, and it is kept across a restart: a session resumed
+    /// after one is still listed from where it began. `None` for a session
+    /// started before the shell kept one, and for one the shell did not
+    /// start.
+    pub start_directory: Option<PathBuf>,
     /// Mirrors `wire::SessionSummary.parent_session_id` -- the derivation
     /// edge, as the
     /// daemon reports it (a fresh spawn records none).
@@ -103,6 +111,7 @@ impl WorkspaceSession {
             display_number,
             title: session_title(kind, display_number),
             directory: None,
+            start_directory: None,
             parent_session_id: None,
             activity: None,
             looked_at: None,

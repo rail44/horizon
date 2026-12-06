@@ -3,6 +3,7 @@ mod validation;
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fmt;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -180,6 +181,11 @@ struct SessionState {
         deserialize_with = "read_if_known"
     )]
     last_known: Option<SinceState>,
+    /// Where the shell started the session (`WorkspaceSession::
+    /// start_directory`), left out where it kept none: a session kept from
+    /// before the shell recorded one has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start_directory: Option<PathBuf>,
 }
 
 /// What was kept, read as none where it is in a shape this build does not
@@ -465,6 +471,7 @@ impl WorkspaceState {
                         doing: DoingState::from(doing),
                         since_ms: *since_ms,
                     }),
+                    start_directory: session.start_directory.clone(),
                 })
                 .collect(),
         })
@@ -490,6 +497,10 @@ impl WorkspaceState {
                     // doc comment) -- a restored session's directory
                     // starts unknown again.
                     directory: None,
+                    // Persisted, unlike `directory`: the shell's own record
+                    // of where it started the session, which a session
+                    // resumed after a restart is still listed from.
+                    start_directory: session.start_directory,
                     // Same as `directory` above -- `WorkspaceSession::
                     // parent_session_id`'s doc comment.
                     parent_session_id: None,

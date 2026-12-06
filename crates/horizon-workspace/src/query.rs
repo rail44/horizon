@@ -430,4 +430,12 @@ impl Workspace {
     pub fn session_directory(&self, session_id: SessionId) -> Option<&std::path::Path> {
         self.session(session_id)?.directory.as_deref()
     }
+
+    /// Where the shell started `session_id`, as the shell recorded it
+    /// (`WorkspaceSession::start_directory`), when it started it -- `None`
+    /// for a session started before the shell kept one, for one the shell
+    /// did not start, and for an unknown session id.
+    pub fn session_start_directory(&self, session_id: SessionId) -> Option<&std::path::Path> {
+        self.session(session_id)?.start_directory.as_deref()
+    }
 }
