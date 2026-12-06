@@ -70,17 +70,11 @@ fn serve(server: impl ServerHandler, stderr: &mut impl Write) -> u8 {
         running.waiting().await.map_err(|error| error.to_string())
     }) {
         Ok(served) => served,
-        Err(error) => {
-            let _ = writeln!(stderr, "error: {error}");
-            return 1;
-        }
+        Err(error) => return crate::error_exit(stderr, error),
     };
     match served {
         Ok(_) => 0,
-        Err(error) => {
-            let _ = writeln!(stderr, "error: {error}");
-            1
-        }
+        Err(error) => crate::error_exit(stderr, error),
     }
 }
 

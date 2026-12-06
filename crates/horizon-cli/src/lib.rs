@@ -34,6 +34,13 @@ pub(crate) fn block_on<F: std::future::Future>(future: F) -> std::io::Result<F::
     Ok(runtime.block_on(future))
 }
 
+/// Says `error: <message>` on stderr and gives the exit code a runtime
+/// failure ends with.
+pub(crate) fn error_exit(stderr: &mut impl Write, message: impl std::fmt::Display) -> u8 {
+    let _ = writeln!(stderr, "error: {message}");
+    1
+}
+
 /// Runs one `horizon-cli` invocation end to end and returns the process
 /// exit code:
 ///
@@ -98,8 +105,7 @@ pub fn run(
         if text.is_none() {
             let mut buf = String::new();
             if let Err(err) = stdin.read_to_string(&mut buf) {
-                let _ = writeln!(stderr, "error: failed to read stdin: {err}");
-                return 1;
+                return error_exit(stderr, format!("failed to read stdin: {err}"));
             }
             *text = Some(buf);
         }
@@ -126,10 +132,7 @@ pub fn run(
 
     let resolved_split = match cli::resolved_split_for(&parsed.subcommand, env_session_id.clone()) {
         Ok(resolved) => resolved,
-        Err(message) => {
-            let _ = writeln!(stderr, "error: {message}");
-            return 1;
-        }
+        Err(message) => return error_exit(stderr, message),
     };
 
     let socket_path = cli::resolve_socket_path(parsed.global.socket.clone(), env_socket);
@@ -137,42 +140,32 @@ pub fn run(
     let stream = match UnixStream::connect(&socket_path) {
         Ok(stream) => stream,
         Err(err) => {
-            let _ = writeln!(
+            return error_exit(
                 stderr,
-                "error: failed to connect to {}: {err}",
-                socket_path.display()
+                format!("failed to connect to {}: {err}", socket_path.display()),
             );
-            return 1;
         }
     };
     let writer = match stream.try_clone() {
         Ok(writer) => writer,
-        Err(err) => {
-            let _ = writeln!(stderr, "error: {err}");
-            return 1;
-        }
+        Err(err) => return error_exit(stderr, err),
     };
     let mut conn = client::Connection::new(BufReader::new(stream), writer);
 
     if let Err(err) = conn.handshake() {
-        let _ = writeln!(stderr, "error: {err}");
-        return 1;
+        return error_exit(stderr, err);
     }
 
     if commands::is_destructive(&parsed.subcommand) {
         let name = commands::external_name(&parsed.subcommand);
         let state = match conn.query_state() {
             Ok(state) => state,
-            Err(err) => {
-                let _ = writeln!(stderr, "error: {err}");
-                return 1;
-            }
+            Err(err) => return error_exit(stderr, err),
         };
         if state.destructive_commands.iter().any(|c| c == name)
             && let Err(message) = confirm::resolve(parsed.global.yes, stdin_is_tty, name, ask)
         {
-            let _ = writeln!(stderr, "error: {message}");
-            return 1;
+            return error_exit(stderr, message);
         }
     }
 
@@ -187,9 +180,6 @@ pub fn run(
             output::render(&body, parsed.global.json, stdout);
             0
         }
-        Err(err) => {
-            let _ = writeln!(stderr, "error: {err}");
-            1
-        }
+        Err(err) => error_exit(stderr, err),
     }
 }

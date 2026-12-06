@@ -66,28 +66,21 @@ fn run_board(
 
     let directory = std::env::current_dir().map_err(StoreError::Io);
     let store = match directory.and_then(|directory| through::store_for(&directory, socket)) {
-        Ok(s) => s,
-        Err(e) => {
-            let _ = writeln!(stderr, "error: {e}");
-            return 1;
-        }
+        Ok(store) => store,
+        Err(e) => return crate::error_exit(stderr, e),
     };
 
     // The board write methods are async; reads (`list`/`show`) stay
     // synchronous file folds.
     let result = match crate::block_on(dispatch(command, &options, &store, stdout)) {
         Ok(result) => result,
-        Err(e) => {
-            let _ = writeln!(stderr, "error: {e}");
-            return 1;
-        }
+        Err(e) => return crate::error_exit(stderr, e),
     };
 
-    if let Err(e) = result {
-        let _ = writeln!(stderr, "error: {e}");
-        return 1;
+    match result {
+        Ok(()) => 0,
+        Err(e) => crate::error_exit(stderr, e),
     }
-    0
 }
 
 async fn dispatch(
