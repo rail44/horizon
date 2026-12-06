@@ -1,9 +1,9 @@
 # The agent runtime: an ACP agent over its standard input and output, its
 # loop goose's oi-kit (docs/agent-oikit-runtime-design.md). A workspace of
 # its own because oi-kit-agent pins agent-client-protocol-schema to 1.9.1
-# (through goose-acp-types) while the agent extension pins 1.22.0, and the
-# two do not fit one lockfile. `scripts/agent.sh` runs cargo here, building
-# into the repository's `target/`.
+# (through goose-acp-types) while the agent extension pins 1.22.0 from the
+# same registry, and the two do not fit one lockfile. `scripts/agent.sh`
+# runs cargo here, building into the repository's `target/`.
 [workspace]
 members = ["."]
 resolver = "3"
@@ -38,8 +38,11 @@ oi-kit-provider-types = "=0.1.0-alpha.16"
 oi-kit-context-management = "=0.1.0-alpha.16"
 # The skill entries oi-kit's skill operation reads.
 goose-acp-types = "=0.1.0-alpha.16"
-# The version oi-kit's goose-acp-types pins; ACP v2's types.
-agent-client-protocol-schema = { version = "=1.9.1", default-features = false, features = ["unstable_protocol_v2", "unstable_session_compaction", "unstable_session_notices"] }
+# ACP v2's types, at the release the agent extension speaks (1.22.0). Taken
+# from the release's commit rather than the registry: goose-acp-types pins
+# the registry's crate to 1.9.1 for its own use, and one lockfile holds two
+# 1.x versions of a crate only from two sources.
+agent-client-protocol-schema = { git = "https://github.com/agentclientprotocol/agent-client-protocol", rev = "065b57951b6b2a91ac5eddd249e145d1f6d54545", default-features = false, features = ["unstable_protocol_v2"] }
 horizon-config = { path = "../crates/horizon-config" }
 # The seam between `bash` and the runtime that contains it, and Fence.
 horizon-sandbox = { path = "../crates/horizon-sandbox" }
