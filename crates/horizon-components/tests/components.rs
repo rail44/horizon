@@ -1029,14 +1029,15 @@ fn markdown_text_keeps_where_in_the_source_it_is() {
 }
 
 /// Markdown asked for its bare URLs tells the URLs written out in it,
-/// whole: the emphasis inside one is its text, an apostrophe within a word
-/// is its own, and its code has them too. An explicit link is the
+/// whole: the emphasis inside one is its text, the emphasis round one is
+/// not, an apostrophe within a word is its own, and its code has them too. An explicit link is the
 /// author's, and only HTTP(S) is a link.
 #[test]
 fn markdown_bare_urls_are_links_where_they_are_written_out() {
     use horizon_components::markdown::{Headings, render_with_bare_urls};
 
     const TEXT: &str = "See https://a.test/_draft_/report and https://a.test/O'Reilly.\n\n\
+                        **https://a.test/strong** and *https://a.test/em*.\n\n\
                         `https://a.test/inline`\n\n\
                         ```\nhttps://a.test/code\n```\n\n\
                         [https://a.test/label](https://a.test/target) and \
@@ -1063,6 +1064,8 @@ fn markdown_bare_urls_are_links_where_they_are_written_out() {
         [
             "https://a.test/_draft_/report",
             "https://a.test/O'Reilly",
+            "https://a.test/strong",
+            "https://a.test/em",
             "https://a.test/inline",
             "https://a.test/code",
             "https://a.test/label",
@@ -1077,6 +1080,8 @@ fn markdown_bare_urls_are_links_where_they_are_written_out() {
         [
             "https://a.test/_draft_/report",
             "https://a.test/O'Reilly",
+            "https://a.test/strong",
+            "https://a.test/em",
             "https://a.test/inline",
             "https://a.test/code",
             "https://a.test/target",

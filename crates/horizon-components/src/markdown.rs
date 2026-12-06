@@ -192,8 +192,10 @@ fn url_tail_len(text: &str) -> usize {
             '[' => brackets.push(']'),
             '{' => brackets.push('}'),
             ')' | ']' | '}' if brackets.pop() != Some(c) => break,
-            // (An apostrophe within a word, as in `O'Reilly`, is the URL's.)
-            '.' | ',' | ';' | ':' | '!' | '?' | '\'' => continue,
+            // (An apostrophe within a word, as in `O'Reilly`, is the URL's;
+            // so is emphasis's mark within one, and not the one that closes
+            // the emphasis the URL is in.)
+            '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '*' | '~' => continue,
             _ => {}
         }
         end = at + c.len_utf8();
