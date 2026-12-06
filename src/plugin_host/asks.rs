@@ -306,98 +306,110 @@ impl Loaded {
             self.layout_work.set(any);
         }
         for asked in asked {
-            match asked {
-                Asked::OpenUrl(url) => {
-                    if let Some(open_url) = &self.asks.open_url {
-                        open_url(&url);
-                    }
+            self.carry_out(asked);
+        }
+        self.hear(listens);
+    }
+
+    /// Does what the plugin asked of this shell: what `asked` is a handler
+    /// for, and nothing where this shell was given none.
+    fn carry_out(&self, asked: Asked) {
+        match asked {
+            Asked::OpenUrl(url) => {
+                if let Some(open_url) = &self.asks.open_url {
+                    open_url(&url);
                 }
-                Asked::SetState(view, state) => {
-                    if let Some(set_state) = &self.asks.set_state {
-                        set_state(view, state);
-                    }
+            }
+            Asked::SetState(view, state) => {
+                if let Some(set_state) = &self.asks.set_state {
+                    set_state(view, state);
                 }
-                Asked::Show(shown) => {
-                    if let Some(show) = &self.asks.show {
-                        show(shown);
-                    }
+            }
+            Asked::Show(shown) => {
+                if let Some(show) = &self.asks.show {
+                    show(shown);
                 }
-                Asked::ApplyTheme(seed) => {
-                    if let Some(theme) = &self.asks.theme {
-                        (theme.apply)(&seed);
-                    }
+            }
+            Asked::ApplyTheme(seed) => {
+                if let Some(theme) = &self.asks.theme {
+                    (theme.apply)(&seed);
                 }
-                // (With no theme given, the answer is dropped, which the
-                // plugin's task hears.)
-                Asked::SaveTheme(seed, answer) => {
-                    if let Some(theme) = &self.asks.theme {
-                        let saved = (theme.save)(&seed);
-                        let _ = answer.send(saved.map(|path| path.to_string_lossy().into_owned()));
-                    }
+            }
+            // (With no theme given, the answer is dropped, which the
+            // plugin's task hears.)
+            Asked::SaveTheme(seed, answer) => {
+                if let Some(theme) = &self.asks.theme {
+                    let saved = (theme.save)(&seed);
+                    let _ = answer.send(saved.map(|path| path.to_string_lossy().into_owned()));
                 }
-                // (With no finder given, the answer is dropped, which the
-                // plugin's task hears.)
-                Asked::ListFiles(session, answer) => {
-                    let listed = match &self.asks.finder {
-                        Some(finder) => (finder.list)(&session),
-                        None => Err("the finder is not given to this plugin".to_string()),
+            }
+            // (With no finder given, the answer is dropped, which the
+            // plugin's task hears.)
+            Asked::ListFiles(session, answer) => {
+                let listed = match &self.asks.finder {
+                    Some(finder) => (finder.list)(&session),
+                    None => Err("the finder is not given to this plugin".to_string()),
+                };
+                let _ = answer.send(listed);
+            }
+            Asked::ReadFile(session, path, most, answer) => {
+                if let Some(finder) = &self.asks.finder {
+                    (finder.read)(&session, &path, most, answer);
+                }
+            }
+            Asked::Session(ask) => {
+                if let Some(sessions) = &self.asks.sessions {
+                    (sessions.act)(ask);
+                }
+            }
+            Asked::OpenModal(node, closed) => {
+                if let Some(modal) = &self.asks.modal {
+                    self.over.borrow_mut().push(node);
+                    (modal.open)(node, closed);
+                }
+            }
+            Asked::CloseModal(node) => {
+                if let Some(modal) = &self.asks.modal {
+                    (modal.close)(node);
+                }
+            }
+            Asked::JobBegan(id) => {
+                if let Some(jobs) = &self.asks.jobs {
+                    (jobs.began)(id);
+                }
+            }
+            Asked::JobEnded(id) => {
+                if let Some(jobs) = &self.asks.jobs {
+                    (jobs.ended)(id);
+                }
+            }
+            // (With no provided interfaces given, the answer is
+            // dropped, which the plugin's task hears.)
+            Asked::Provided(call) => {
+                if let Some(provided) = &self.asks.provided {
+                    (provided.call)(call);
+                }
+            }
+            Asked::Released(interface, id) => {
+                if let Some(provided) = &self.asks.provided {
+                    (provided.release)(interface, id);
+                }
+            }
+            Asked::SetCursor(node, session) => {
+                if let Some(workspace) = &self.asks.workspace {
+                    match session.is_some() {
+                        true => self.cursored.borrow_mut().insert(node),
+                        false => self.cursored.borrow_mut().remove(&node),
                     };
-                    let _ = answer.send(listed);
-                }
-                Asked::ReadFile(session, path, most, answer) => {
-                    if let Some(finder) = &self.asks.finder {
-                        (finder.read)(&session, &path, most, answer);
-                    }
-                }
-                Asked::Session(ask) => {
-                    if let Some(sessions) = &self.asks.sessions {
-                        (sessions.act)(ask);
-                    }
-                }
-                Asked::OpenModal(node, closed) => {
-                    if let Some(modal) = &self.asks.modal {
-                        self.over.borrow_mut().push(node);
-                        (modal.open)(node, closed);
-                    }
-                }
-                Asked::CloseModal(node) => {
-                    if let Some(modal) = &self.asks.modal {
-                        (modal.close)(node);
-                    }
-                }
-                Asked::JobBegan(id) => {
-                    if let Some(jobs) = &self.asks.jobs {
-                        (jobs.began)(id);
-                    }
-                }
-                Asked::JobEnded(id) => {
-                    if let Some(jobs) = &self.asks.jobs {
-                        (jobs.ended)(id);
-                    }
-                }
-                // (With no provided interfaces given, the answer is
-                // dropped, which the plugin's task hears.)
-                Asked::Provided(call) => {
-                    if let Some(provided) = &self.asks.provided {
-                        (provided.call)(call);
-                    }
-                }
-                Asked::Released(interface, id) => {
-                    if let Some(provided) = &self.asks.provided {
-                        (provided.release)(interface, id);
-                    }
-                }
-                Asked::SetCursor(node, session) => {
-                    if let Some(workspace) = &self.asks.workspace {
-                        match session.is_some() {
-                            true => self.cursored.borrow_mut().insert(node),
-                            false => self.cursored.borrow_mut().remove(&node),
-                        };
-                        (workspace.set_cursor)(node, session);
-                    }
+                    (workspace.set_cursor)(node, session);
                 }
             }
         }
+    }
+
+    /// Has the plugin hear `listens`: where it asked for an event, the
+    /// handler that tells it.
+    fn hear(self: &Rc<Self>, listens: Vec<(NodeId, &'static str, bool)>) {
         // A handler holds the plugin loosely: the nodes may outlast it.
         for (node, event, capture) in listens {
             let loaded = Rc::downgrade(self);
