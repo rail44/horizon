@@ -241,7 +241,7 @@ fn wit(ty: &Type) -> syn::Result<String> {
     })
 }
 
-/// A function's parameters as (name, type), and its WIT signature.
+/// A function's parameter names, and its WIT signature.
 fn signature(function: &ItemFn) -> syn::Result<(Vec<syn::Ident>, String)> {
     let mut names = Vec::new();
     let mut parameters = Vec::new();
@@ -1002,6 +1002,7 @@ struct Exports {
     status_bar: Option<Tokens>,
 }
 
+/// What the plugin exports beside its views, where it has each.
 fn exports(parts: &Parts) -> Exports {
     let commands = (!parts.commands.functions.is_empty()).then(|| {
         let functions = &parts.commands.functions;
