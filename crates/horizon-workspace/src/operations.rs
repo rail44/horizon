@@ -638,6 +638,11 @@ impl Workspace {
             Some(pane) => self.note_focus(pane),
             None => self.focus = None,
         }
+        self.forget_gone_last_group();
+    }
+
+    /// Points `last_group` at the first group when the one it names is gone.
+    pub(crate) fn forget_gone_last_group(&mut self) {
         if self
             .last_group
             .is_some_and(|group| self.root.group(group).is_none())

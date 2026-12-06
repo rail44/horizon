@@ -32,8 +32,37 @@ impl Workspace {
     /// stays where it was when that pane is still on screen, and goes to
     /// the first pane on screen otherwise. Workspace mode ends.
     pub fn arrange(&mut self, arrangement: &Arrangement) -> Vec<SessionId> {
-        // The panes already showing a view the arrangement has are taken
-        // out, to be put where it says.
+        let (views, rest) = self.take_view_panes(arrangement);
+        // (An empty root group is no workspace to put anywhere.)
+        let rest =
+            rest.filter(|rest| !matches!(rest, LayoutNode::Tabs(group) if group.tabs.is_empty()));
+        let slot = arrangement.has_slot();
+        let closed = match slot {
+            true => Vec::new(),
+            false => self.close_panes_of(rest.as_ref()),
+        };
+        let mut views = views.into_iter();
+        let mut rest = match slot {
+            true => rest,
+            false => None,
+        };
+        self.root = match arrangement.build(&mut views, &mut rest) {
+            Some(mut root) => {
+                root.flatten();
+                root
+            }
+            None => LayoutNode::Tabs(TabGroup::empty()),
+        };
+        self.focus_after_arranging();
+        self.forget_gone_last_group();
+        self.exit_workspace_mode();
+        closed
+    }
+
+    /// The panes showing `arrangement`'s views, in the order the tree is
+    /// built in -- a pane already showing the same view taken out of the
+    /// tree, another made -- and the tree they were taken out of.
+    fn take_view_panes(&mut self, arrangement: &Arrangement) -> (Vec<PaneId>, Option<LayoutNode>) {
         let mut taken = Vec::new();
         let mut rest = Some(self.root.clone());
         for view in arrangement.views() {
@@ -54,35 +83,36 @@ impl Workspace {
                 }
             }
         }
-        // (An empty root group is no workspace to put anywhere.)
-        let rest =
-            rest.filter(|rest| !matches!(rest, LayoutNode::Tabs(group) if group.tabs.is_empty()));
-        let slot = arrangement.has_slot();
-        let mut closed = Vec::new();
-        if !slot && let Some(rest) = &rest {
-            let gone = rest.pane_ids();
-            self.panes.retain(|pane| {
-                if !gone.contains(&pane.id) {
-                    return true;
-                }
-                if let Some(session) = pane.session_id
-                    && !closed.contains(&session)
-                {
-                    closed.push(session);
-                }
-                false
-            });
-        }
-        let mut views = taken.into_iter();
-        let mut rest = if slot { rest } else { None };
-        let built = arrangement.build(&mut views, &mut rest);
-        self.root = match built {
-            Some(mut root) => {
-                root.flatten();
-                root
-            }
-            None => LayoutNode::Tabs(TabGroup::empty()),
+        (taken, rest)
+    }
+
+    /// Closes the panes of `rest` -- the workspace as it was, where the
+    /// arrangement has no place for it -- and the sessions they showed:
+    /// those, left detached, in the order the panes are in.
+    fn close_panes_of(&mut self, rest: Option<&LayoutNode>) -> Vec<SessionId> {
+        let Some(rest) = rest else {
+            return Vec::new();
         };
+        let gone = rest.pane_ids();
+        let mut closed = Vec::new();
+        self.panes.retain(|pane| {
+            if !gone.contains(&pane.id) {
+                return true;
+            }
+            if let Some(session) = pane.session_id
+                && !closed.contains(&session)
+            {
+                closed.push(session);
+            }
+            false
+        });
+        closed
+    }
+
+    /// Focus stays on the pane it was on while that is on screen, and goes
+    /// to the first pane on screen otherwise; with nothing on screen, it is
+    /// nowhere.
+    fn focus_after_arranging(&mut self) {
         let visible = self.root.visible_pane_ids();
         match self.focus.filter(|focus| visible.contains(focus)) {
             Some(focus) => self.note_focus(focus),
@@ -91,11 +121,6 @@ impl Workspace {
                 None => self.focus = None,
             },
         }
-        if (self.last_group).is_some_and(|group| self.root.group(group).is_none()) {
-            self.last_group = self.root.groups().first().map(|group| group.id);
-        }
-        self.exit_workspace_mode();
-        closed
     }
 }
 
@@ -143,14 +168,7 @@ impl Arrangement {
                         })
                     })
                     .collect();
-                match children.len() {
-                    0 => None,
-                    1 => children.into_iter().next().map(|child| child.node),
-                    _ => Some(LayoutNode::Split {
-                        axis: *axis,
-                        children,
-                    }),
-                }
+                LayoutNode::split_of(*axis, children)
             }
             Self::Tabs(tabs) => {
                 let tabs: Vec<Tab> = (tabs.iter())
