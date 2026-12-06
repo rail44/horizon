@@ -78,7 +78,6 @@ pub struct Containment {
     pub read_only: Vec<PathBuf>,      // existing paths inside them kept read-only
     pub domains: Vec<String>,         // hosts the proxy lets through
     pub loopback_ports: Vec<u16>,     // host 127.0.0.1 ports it may connect to
-    pub mach_services: Vec<String>,   // macOS only
     pub temp_dir: Option<PathBuf>,    // writable, and the call's TMPDIR
 }
 
@@ -120,12 +119,11 @@ script sets `TMPDIR` to it first, since Fence sets its own. A file a call
 leaves there is there for the session's next call; the directory is removed
 when the session ends.
 
-`horizon-agent`'s `tools::sandbox` holds the runtime in use and whether it
-can contain a call (probed once, and again at each turn's start).
-`horizon-agent-acp` sets it at start from `[sandbox] fence` in `config.toml`,
-else `fence` on `PATH`, and logs when it is unavailable.
+The agent holds the runtime in use (`agent/src/tools/place.rs`) and asks
+whether it can contain a call. It is set at start from `[sandbox] fence`
+in `config.toml`, else `fence` on `PATH` (`agent/src/lib.rs`).
 
-The `bash` tool keeps one execution path (`exec/plain.rs`: process group,
+The `bash` tool keeps one execution path (`agent/src/tools/bash.rs`: process group,
 niceness, timeout, process-tree kill, bounded drain, output spill). A
 contained call runs `Contained::command` on it; an approved
 outside-the-sandbox call runs `bash -c` directly. The wrapper reports the
@@ -142,7 +140,7 @@ not ship it.
 
 | Session | `writable` | `read_only` |
 |---|---|---|
-| In its own worktree | the worktree, and what `horizon-agent-host`'s `own_metadata_grants` grants: the worktree's gitdir, the common dir's `objects`, the session branch's ref and reflog | the worktree's `.git` file; the gitdir's `config.worktree` (created empty first), `commondir` and `gitdir` (the common dir's `hooks` and `config` are outside `writable`) |
+| In its own worktree | the worktree, and the session's own git metadata (`agent/src/tools/worktree.rs`): the worktree's gitdir, the common dir's `objects`, the session branch's ref and reflog | the worktree's `.git` file; the gitdir's `config.worktree` (created empty first), `commondir` and `gitdir` (the common dir's `hooks` and `config` are outside `writable`) |
 | In a primary checkout | nothing of the checkout until the session's primary-checkout approval (the one `fs_write`/`fs_edit` ask for there) | — |
 | Read-only (exploration children, consultation stage) | nothing | — |
 | Any of the above | plus `[[grants.project]] trees` | — |
@@ -150,7 +148,7 @@ not ship it.
 `domains` is the session's domains (`[[grants.project]] network` names,
 plus what a `web_fetch` approval added) and the hosts this call was
 approved for (below). `loopback_ports` comes from `network`
-`127.0.0.1:<port>` entries; `mach_services` from `mach_services`. The
+`127.0.0.1:<port>` entries. The
 over-broad tree rule (`is_overbroad_tree`, refusing `$HOME`, `/`, system
 roots) checks `[grants]` in `horizon-config` and every grant again before
 a call.
@@ -181,58 +179,6 @@ output.
 When `probe` fails (Fence or `bwrap` missing), every `bash` call is
 uncontained and asks, as a missing sandbox does today.
 
-## What goes, what changes, what stays
-
-Removed:
-
-- `horizon-sandbox`'s former contents (all but the grant types and their
-  checks), `horizon-sandbox-runtime`, the helper and network-probe
-  binaries, the hudsucker proxy (and with them the `nono` and `hudsucker`
-  dependencies).
-- Approval kinds `FilesystemDenialRetry`, `DomainDenialRetry`,
-  `MachServiceGrant`, `SandboxAreaGrant`, `PrimaryCheckoutRetry`, their
-  completion variants, and agentd's `session/completion/retry.rs` folds
-  for them; the `request_sandbox_area` tool; the per-session network
-  proxy; the denial-detail evidence fields (`denied_filesystem_paths`,
-  `ungrantable_filesystem_paths`, `denied_network_routes`, ...); the
-  `.horizon-sandbox-tmp` scratch directory.
-
-Changed:
-
-- `exec/sandboxed/*` is gone: `bash::job::containment` builds the
-  `Containment`, and the one execution path reads `refused_hosts`.
-- `ACP`'s `ApprovalKind` keeps `Standard` and `DomainGrant`.
-- `[[grants.project]] mach_services` takes any service name (Fence's
-  `macos.mach.lookup`) instead of nono's list.
-- The recall `denial_count` SQL counts `refused_hosts`.
-- Prompts: the `bash` description, the `$TMPDIR` line in `prompt.rs`, the
-  exploration role's sandbox sentence.
-- `scripts/gate.sh` recognises a contained session by an environment
-  variable Horizon sets on contained calls (`HORIZON_SANDBOX=fence`)
-  instead of the `TMPDIR` suffix.
-
-Stays: the gate and judge path, `ApprovalKind::Standard` and
-`DomainGrant`, the reissue machinery `web_fetch` uses, the domain
-`Allowlist` type (moved into `horizon-agent`'s `tools::network`),
-`metadata_writable_roots` (fs tools), the plain execution path.
-
-Compatibility:
-
-- Event log: `PersistedSessionContext::filesystem_grants` keeps its serde
-  shape (the type stays in `horizon-sandbox`), so no version bump; lines
-  with a removed approval kind decode as `SkippedEvent`.
-- ACP: removing variants is not additive, so `HORIZON_ACP_EXT_VERSION`
-  goes 10 → 11 with a regenerated artifact, and the change needs a full
-  restart.
-
-Design docs this replaces, each marked superseded at its top:
-`agent-approval-design.md` ("Sandbox architecture"),
-`containment-denial-narrow-grants-design.md`,
-`macos-containment-denial-reporting-design.md`,
-`sandbox-area-grants-design.md`, the perimeter sections of
-`sandbox-perimeter-design.md`; partly `agent-tools-design.md` and
-`agent-subagent-design.md` (decisions 7, 10, 12).
-
 ## Decisions
 
 The four points this design left open were settled as recommended (board
@@ -247,20 +193,3 @@ The four points this design left open were settled as recommended (board
    open it.
 4. The unix-socket grants (`SSH_AUTH_SOCK`, gpg-agent) are gone: `git push`
    and signing are calls outside the sandbox.
-
-## Verification
-
-- `horizon-sandbox`: `tests/fence.rs` against the real binary (writes
-  inside and outside, `read_only` inside `writable`, a refused host named,
-  a workspace `fence.json` ignored, the process group ending the command);
-  listed in the `sandboxed` nextest profile, as are the tests below that
-  start Fence.
-- `horizon-agent`: the tier policy for `bash` (contained, `outside_sandbox`,
-  `domains`), the read-only refusal, a contained call reporting its
-  directory, tier-1 dispatch running contained.
-- `horizon-agent-host` and `horizon-agent-acp`: a session committing in its own worktree under Fence
-  and moving no other branch; the e2e approval of an outside-the-sandbox
-  call.
-- Dogfooding on Linux, and the same scenarios on the owner's Mac (install
-  Fence with Homebrew, set `[sandbox] fence` if the app does not see it on
-  `PATH`, run the agent's `cargo test`, a commit, a refused host).
