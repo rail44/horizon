@@ -43,7 +43,7 @@
 # build script) is built optimized in every profile. Its build script
 # would build a debug profile's in Zig's `Debug` mode, which takes in a
 # program's output about a thousand times slower (926 ms against 0.7-1 ms
-# for 117 KB, docs/research/libghostty-vt-engine-spike-2026-11-19.md), and
+# for 117 KB, measured 2026-11-19), and
 # the view runs that engine on the UI thread
 # (docs/terminal-stream-design.md). The cost: no stepping into the engine
 # in a debugger.

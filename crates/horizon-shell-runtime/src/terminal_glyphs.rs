@@ -6,9 +6,7 @@
 //! the module names no UI framework, and its lengths are plain numbers of
 //! pixels. A font's em box cannot fill a terminal cell
 //! whose height exceeds it (line_height 18px vs. a 13px font), which is
-//! exactly the seam reported in ASCII-art rectangles -- see
-//! `docs/research/gpui-terminal-presentation-2026-07-18.md`'s "Box-drawing /
-//! block elements" finding.
+//! exactly the seam reported in ASCII-art rectangles.
 //!
 //! Ported from lassejlv/termy's `crates/terminal_ui/src/grid.rs`
 //! (<https://github.com/lassejlv/termy>, commit

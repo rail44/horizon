@@ -38,8 +38,8 @@ use crate::codec::{DecodeSkipLog, WireCodec};
 
 /// The item buffer every hub gives the remote `rch::mpsc` channels it hands
 /// a client -- the rch-side counterpart of the unbounded local channels each
-/// daemon's synchronous side pumps into them. 64 is the spike bench's
-/// channel sizing (`docs/research/remoc-spike-2026-07-20.md`), applied
+/// daemon's synchronous side pumps into them. 64 is the channel sizing of
+/// the 2026-07-20 remoc spike's bench, applied
 /// uniformly to every mpsc class in every runtime rather than tuned per
 /// channel, because nothing measured has ever been buffer-bound. (The v11
 /// frame path is an `rch::watch` and has no buffer at all -- it keeps only
@@ -51,8 +51,8 @@ pub const CHANNEL_BUFFER: usize = 64;
 /// (`docs/remoc-adoption-design.md` §5 Option A), so this caps every full
 /// frame the daemon publishes (the watch keeps only the latest; slow
 /// readers converge). A full 200x50 fully-styled snapshot measured ~50 KB
-/// under Postbag (`docs/research/remoc-spike-2026-07-20.md` §1a: 178,743 B
-/// under the *worst-case* all-rows-styled synthetic frame); 4 MiB leaves an
+/// under Postbag (178,743 B under the *worst-case* all-rows-styled
+/// synthetic frame, in the 2026-07-20 remoc spike); 4 MiB leaves an
 /// order of magnitude of headroom for pathological scrollback/styling
 /// without admitting absurd buffers. The cap is the watch *receiver's*
 /// `MAX_ITEM_SIZE` const parameter (carried with the receiver when

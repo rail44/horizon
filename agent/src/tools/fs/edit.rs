@@ -6,7 +6,7 @@
 //! The input is a list and only a list — there is no single-edit top-level
 //! shape — so batching several hunks of one file, or edits across several
 //! files, is the ordinary path rather than a capability the model has to
-//! discover (`docs/research/agent-editing-phase-analysis-2026-07-28.md`).
+//! discover.
 //!
 //! The contract every caller depends on:
 //!

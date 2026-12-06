@@ -946,8 +946,7 @@ fn a_selection_dragged_backwards_has_both_its_ends_in_it() {
 /// `TerminalSelectionKind::Word` maps to alacritty's `SelectionType::
 /// Semantic`, which selects the whole word under the click point as part
 /// of construction -- no drag needed, and no need to port termy's own
-/// char-class module (docs/research/gpui-terminal-presentation-2026-07-18.md,
-/// "Selection").
+/// char-class module.
 #[test]
 fn word_selection_selects_the_whole_word_under_the_click_with_no_drag() {
     let mut core = TerminalCore::new(TerminalSize::new(30, 3));

@@ -4,8 +4,8 @@
 
 /// The one wire codec, named everywhere a codec parameter appears
 /// (adoption condition 1): Postbag in its Full configuration — the exact
-/// configuration the spike's perf/skew experiments validated
-/// (`docs/research/remoc-spike-2026-07-20.md` §§1–2). Never
+/// configuration the 2026-07-20 remoc spike's perf/skew experiments
+/// validated. Never
 /// `remoc::codec::Default`: what that alias names is remoc's to change
 /// (0.18.0 did), and a wire that names its codec does not move with it.
 ///
