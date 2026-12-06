@@ -1,7 +1,12 @@
 # Board and wiki as ACP clients, and sessions hosted on demand
 
-Status: designed; stages 1 to 6 implemented. Board item #117 holds the
-decisions this design follows.
+Status: built (board #117). Written against the agent runtime before
+oi-kit: what it says of a session's lock, of `Event`s and of the agent's
+internals is of that runtime, and `docs/agent-oikit-runtime-design.md`
+says how the agent is made now. What holds as written: the board and the
+wiki as ACP clients, their tools as MCP servers (`horizon mcp board`,
+`horizon mcp wiki`), a process per build of the agent, and how a client
+knows a turn's final answer.
 
 ## Goal
 
@@ -16,68 +21,6 @@ With that knowledge gone, what one session needs of another is little,
 and a session is hosted only while something needs it: a pane showing
 it, or a client prompting it. Whatever process first takes the session's
 own lock hosts it, and a process runs one session.
-
-Order (#117): the board and the wiki move to the client side first; the
-process per session follows.
-
-The board's mechanism is to be made smaller later, after the shape of
-other agents' tasks (#117). What is built for it now is what that will
-stand on: a board view that starts a task's session, prompts it and
-writes the answer back, and the board's tools as an MCP server. The
-board's own operations beyond that are taken out of the agent and not
-rebuilt.
-
-## What the agent holds for them today
-
-Read 2026-11-27 at `41678ed0`.
-
-- **Composition.** `horizon-agent-acp` depends on `horizon-board-flow`
-  and `horizon-wiki-flow` and composes both (`lib.rs:101-110`); its
-  `Places` carries the logd socket only for the board (`lib.rs:38`), and
-  `Composition.start_dir` exists only so the wiki of that project is
-  watched (`lib.rs:78-80`).
-- **The extension seam.** `horizon-agent-host`'s `Extension` trait
-  (`extension.rs:16-36`) has four hooks; three of them (`trigger_sources`,
-  `reply_sinks`, `board_host`) serve only the board and the wiki.
-- **Board tools in the core.** `board_read`, `board_update`,
-  `board_session`, `board_comment` are builtins of `horizon-agent`
-  (`tools/catalog.rs:354-416`, `tools/board.rs`), offered to every
-  session whose role has no allowlist, through the `BoardHost` seam.
-- **`board_session`** (`horizon-board-flow/src/operations.rs`):
-  `consult` binds a task to a session and starts it with role
-  `board-task`; `implement` sends the caller `ActivateWorktree`;
-  `review` makes a detached worktree at the tip and starts a
-  `board-reviewer` session in it; `send` passes text to another session.
-  Each queues `Event::SessionInputSent` with a `reply_to`.
-- **The outbox** (`horizon-agent-host/src/outbox/`) tails every session
-  log, delivers those sends as `Command::SessionInput`, and hands each
-  answer (`InputOutcome` with its `reply_to`) to a sink: `BoardSink`
-  posts a comment to the task's thread or relays a review to its
-  caller, `WikiSink` appends the reply to the page's thread. The only
-  trigger source is the wiki's: it polls the page logs of the start
-  directory's project and prompts a session per thread, whose id is
-  derived from the thread (UUID v5), starting or resuming it.
-- **What exists only for these deliveries.** `SessionInput` and its
-  queue in the rig session (`providers/rig/session/input.rs`),
-  `InputAccepted` / `InputStarted` / `InputQueuePaused` / `InputOutcome`
-  / `DeliveryAcknowledged` / `SessionInputSent`, `SendSessionInput` and
-  `AcknowledgeDelivery` (no production sender), the reply addresses
-  (`board`, `review-result`, `session`, `wiki`), `ExternalTool` (only the
-  wiki registers one), `suspend_session` (only the wiki calls it), and
-  the roles' `unattended` and `RoleWrites::InOwnWorktree` (only the board
-  and wiki roles set them).
-- **Startup** resumes every session its log leaves alive, board task and
-  reviewer sessions among them, and one process holds the data home's
-  lock (`startup.rs:96-120`), because the outbox and the sessions no
-  window holds are the host's.
-
-The shell, for its part: the board views are native plugins
-(`src/board/`) that read and write the board store directly; they find
-a task's session through `session/list` and attach to it, but cannot
-start one or prompt it. The wiki view is a wasm extension
-(`plugins/wiki`) whose host interface (`crates/horizon-ui/wit/plugin.wit`)
-has no way to reach an agent at all. The agent never reads
-`session/new`'s `mcpServers`, and rig (0.46) has no MCP client.
 
 ## The shape
 
@@ -264,27 +207,6 @@ settings (#117):
     sessions of one process already write the same way at once, so a
     process per session adds no case; writing through a temporary file
     and a rename would close the half-written read.
-  - The history projection (DuckDB) is opened per query and closed, and
-    an open waits up to 30 s for another process to close it
-    (`projection/duckdb`).
-
-## Stages
-
-Each ends with the gate clean.
-
-1. **The MCP client** in the agent, with a test MCP server.
-2. **The board's tools** as `horizon mcp board`; the shell names it at
-   `session/new`. The builtin board tools go.
-3. **The board's sessions**: the board view starts and prompts a task's
-   session and writes the answer to its thread. `board_session`, the
-   board flow crate, its roles, skills and sink go.
-4. **The wiki**: `horizon mcp wiki`, the `agent` interface in
-   `plugin.wit`, the wiki extension prompting its threads; the wiki
-   flow crate, its trigger and sink go.
-5. **The outbox and the input queue** go, with the events and commands
-   only they used.
-6. **Sessions on demand**: per-session locks, no startup resume, one
-   process per build of the agent.
 
 ## How a client knows a turn's final answer
 

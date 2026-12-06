@@ -1,6 +1,6 @@
 # エージェントランタイムを oi-kit の上に組む
 
-Status: 「最初の形」と、移植の「ファイルのツール・bash・封じ込めの承認」「バックグラウンドのジョブ」「文脈の管理」「クライアントが渡すツール」「worktree と主チェックアウト」「実行時の切り替え」(モデルと effort)「judge と承認の方針」「task の子」「web の検索と取得」「skill」「リポジトリの指示文」「タイトル」を実装した(`agent/`)。ほかは移植の途中で、未決は末尾。読んだのは goose のリポジトリ(`github.com/aaif-goose/goose`)の commit 8c075f5(2026-12-01)にある `crates/oi-kit-agent`(crates.io では 0.1.0-alpha.16)と、その周りの `oi-kit-provider-types`・`oi-kit-providers`・`goose`。ビルドと実行はしていない。
+Status: 「最初の形」と、移植の「ファイルのツール・bash・封じ込めの承認」「バックグラウンドのジョブ」「文脈の管理」「クライアントが渡すツール」「worktree と主チェックアウト」「実行時の切り替え」(モデルと effort)「judge と承認の方針」「task の子」「web の検索と取得」「skill」「リポジトリの指示文」「タイトル」を実装した(`agent/`)。ほかは移植の途中(「移植」の表)。読んだのは goose のリポジトリ(`github.com/aaif-goose/goose`)の commit 8c075f5(2026-12-01)にある `crates/oi-kit-agent`(crates.io では 0.1.0-alpha.16)と、その周りの `oi-kit-provider-types`・`oi-kit-providers`・`goose`。
 
 ## 目的
 
@@ -8,7 +8,7 @@ Status: 「最初の形」と、移植の「ファイルのツール・bash・�
 
 ## 形
 
-- **ループ**: `oi-kit-agent` の `StateMachine`。エージェントランタイム(`horizon-agent-acp`)が、セッションを作るときに `Step` の列(operation の並びと、最後の inference)をコードで組む。
+- **ループ**: `oi-kit-agent` の `StateMachine`。エージェントランタイム(`horizon-agent`)が、セッションを作るときに `Step` の列(operation の並びと、最後の inference)をコードで組む。
 - **プロバイダ**: `oi-kit-providers`(anthropic・openai・openai_compatible・ollama・openrouter・google など)と、`oi-kit-provider-types` の `Provider` trait。`rig-core` は使わない。
 - **ツール**: rmcp のツール型(`SyncTool`・`AsyncTool`)と、セッションごとに変わるツールの `ToolProvider<S>`。定義と実行は一つのツールにまとまる。実行は `ToolOperation` の形に従う。一つの応答の tool call を順に待ち、結果をまとめて一つのメッセージにする。tool call の並列の実行と、結果を後から届ける形(今の `tools::tool::Dispatch::Spawned`)は持たない。
 - **承認**: `ToolApproval` の `check` が、一つの応答の tool call をまとめて、セッションと会話を見て Allow・Deny・Ask を返す。Ask では確認の要求を会話に書いてターンを止め、答えも会話に書く。保留中の承認は会話に残るので、ランタイムを立て直しても残る。
@@ -16,7 +16,7 @@ Status: 「最初の形」と、移植の「ファイルのツール・bash・�
 
 ## ACP が境
 
-設定はエージェントランタイムのものとする。Horizon は、ランタイムが ACP の session config option として出すものを表示し、`session/set_config_option` で変える。今のモデルと読み取り専用のツールの選択と同じ口である(`horizon-agent-host/src/hub.rs` の `session_model_options`・`set_config_option`)。Horizon の側には、エージェントの設定を持つ仕組みを置かない。
+設定はエージェントランタイムのものとする。Horizon は、ランタイムが ACP の session config option として出すものを表示し、`session/set_config_option` で変える。Horizon の側には、エージェントの設定を持つ仕組みを置かない。
 
 最初は operation の並びをコードで組む。ランタイムで使う機構を実行時に切り替えられるようにするのは後の段階で、そのときも切り替えは同じ config option の口に載せる。
 
@@ -93,24 +93,11 @@ ACP の側は、セッションの時機ごとに部品を呼ぶ(`Part`): 見せ
 
 巻き戻しは、次の行の `parentId` を過去の行に向けて書く。元の枝は残る。fork は、枝を新しいファイルに写して自己完結させ、ヘッダーの `parentSession` に元のファイルを書く。
 
-### 実装の最初に確かめること
-
-- ストリーミングの断片が同じメッセージの `id` を持つか。oi-kit の inference は受け取った断片ごとに `AppendMessage` を出す。同じ `id` なら、一ステップの効果を書くときに一行にまとめる。
-- oi-kit の圧縮(`standalone`・`complete`)が `compact` に渡す会話から、要約と残す範囲を取り出せるか。→ 圧縮は oi-kit の `CompactionOperation` を使わず自前の operation にし(「文脈の管理」)、`replace` で書く。圧縮は窓の近くでしか起きない。
-
 セッションをまたいだ索引(recall、一覧)は記録に持たない。要るときは、記録から作り直せる読み手として足す。
 
 ## 移行
 
-新しいランタイムは今のランタイムを置き換える。今のコードを移すのではなく oi-kit の上で作り直し、今の機能は要るものから順に載せる。今の記録(`persistence::event_log` の JSONL と DuckDB の projection)は読まない。
-
-### クレート
-
-Horizon とエージェントの間は ACP だけで(シェルはエージェントのクレートをリンクせず、`[agents.<name>] command` のプログラム、なければこのバイナリを子として起動する、`src/agent_program.rs`)、ランタイムは ACP を話す一つのバイナリである。
-
-- `horizon-agent`・`horizon-agent-host`・`horizon-agent-acp` を、ライブラリとバイナリを持つ一つのクレート `horizon-agent` にする。バイナリの名前も `horizon-agent`。拡張(operation・ツール・承認・記録の型)は、まずこのクレートのモジュールとして置く。
-- ACP の外側のクレートは残す: `horizon-session-model`(ACP の更新を畳むクライアント側)、`horizon-scripted-agent`(ビューのテストの ACP エージェント)、`horizon-agent-probe`(バイナリを子として動かして見る道具)、`horizon-daemon-testkit`(バイナリを子として動かすテストの支え)。
-- バイナリの名前が変わるので、`[agent] command` の既定(`src/agent_program.rs` が実行ファイルの隣に探すもの)、probe と testkit が起動するもの、`.config/nextest.toml` の `sandboxed` profile、`AGENTS.md` の説明が追って変わる。
+このランタイムは前のランタイム(rig の上のもの)を置き換えた。前の記録(JSONL のイベントログと DuckDB の projection)は読まない。Horizon とエージェントの間は ACP だけで、シェルはエージェントのクレートをリンクせず、`[agents.<name>] command` のプログラム、なければこのバイナリを子として起動する(`src/agent_program.rs`)。
 
 ### ワークスペースと ACP の版
 
@@ -125,24 +112,6 @@ Horizon とエージェントの間は ACP だけで(シェルはエージェン
 `plugins/agent`(1.22.0)と通じないところが出たら、ACP のメッセージをランタイムが自分の serde の型で書く形に替える。
 
 `cargo build --workspace` はランタイムを作らないので、ビルドの手順とゲート(`scripts/gate.sh`)は、ランタイムのワークスペースの build・clippy・テストを別に持つ。
-
-### 置き換えに伴って変わるもの
-
-- 本物のランタイムの上で動くテスト(`tests/extension.rs`、`crates/horizon-agent-acp/tests/e2e.rs`)は、新しいランタイムの上で書き直す。
-- DuckDB を使わなくなる。`AGENTS.md` の DuckDB の導入(`scripts/install-duckdb-prefix.sh`、rpath)は要らなくなり、DuckDB の上の recall は載せるまで無い。
-- `[[providers]]` は rig の vendor の名前で書いているので、`oi-kit-providers` の書き方に変わる(`horizon-config`、`config.example.toml`)。
-
-### 最初の形
-
-最初のランタイムは、ACP ビュー(`plugins/agent`)の上でエージェントが動く最小の形とする。
-
-- **ACP**: `initialize`、`session/new`、`session/prompt`、cancel、`session/close`、`session/list`、`session/resume`。応答は `agent_message_chunk` で流し、`agent_message` と状態の更新で終える。`list`・`resume` は、Horizon が再起動のときにペインを戻すのに使う。
-- **ループ**: `StateMachine` に inference だけを置く。ツールは無い。
-- **プロバイダ**: `oi-kit-providers` で、`config.toml` の既定のモデル一つ。モデルと effort の config option はまだ出さない。
-- **記録**: 上の「記録」の形で、使う種類は `message`・`usage`・`prompt`。
-- 承認、Fence、MCP、config option、fork と cursor は入れない。
-
-今のランタイムを消すと、本物のランタイムの上で動くテスト(上の「置き換えに伴って変わるもの」)が通らなくなるので、最初の形を入れるときに新しいランタイムの上で書き直す。
 
 ### 移植
 

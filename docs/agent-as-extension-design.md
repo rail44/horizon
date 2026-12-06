@@ -1,22 +1,16 @@
 # The agent as an extension, and extensions that serve each other
 
-Status: decided 2026-11-28 (board #114); steps 1 to 5 done. Agents of
+Status: decided 2026-11-28 (board #114); built. Agents of
 other makers: decided 2026-12-03 (board #120), below.
 
 ## Why
 
-The shell is to be a plain ACP client (#114, #117): it knows nothing of
-the board or the wiki, and asks of its agent nothing but ACP. What is
-left of the agent in the shell is the ACP client itself
-(`horizon-shell-runtime`'s `agent.rs`, `routing.rs`, `attachment.rs`,
-the process per build of #117), the fold of what the agent sends
-(`agent_model`), the view of a session (`agent_view`, `agent_display`,
-`src/agent/`), and the `agent` interface the extensions use
-(`plugin.wit`, #117). The owner's direction (#114, 2026-11-25 and
-2026-11-27): the agent view becomes an extension that is an ACP client
-view, and extensions publish their own functions through WIT for other
-extensions, so that starting a session and the like are an extension's,
-and the shell's public surface, concerns and code shrink.
+The shell is a plain ACP client's carrier: it knows nothing of the board
+or the wiki, and asks of its agent nothing but ACP. The agent's view is an
+extension that is an ACP client view, and extensions publish their own
+functions through WIT for other extensions, so that starting a session
+and the like are an extension's, and the shell's public surface, concerns
+and code shrink (board #114, #117).
 
 ## Decided (#114, 2026-11-28)
 
@@ -46,13 +40,9 @@ and the shell's public surface, concerns and code shrink.
 
 ## Steps
 
-1. **The fold and the view model, a crate that builds for wasm.**
-   `agent_model`, `agent_view` and `agent_display` leave
-   `horizon-shell-runtime` for a crate that depends on ACP's schema
-   crate (serde only) instead of the SDK, and on nothing that needs
-   tokio, so both the shell and an extension build it. Done:
-   `horizon-session-model` (with the session title's shape, from
-   `horizon-workspace`), checked for `wasm32-wasip2` by the gate.
+1. **The fold and the view model** are a crate that builds for wasm,
+   `crates/horizon-session-model`.
+
 2. **Extensions serving extensions**: the manifest says what a plugin
    provides and which providers it uses; the shell links them, carries
    calls and resources across, and keeps a provider running by the rule
@@ -128,21 +118,9 @@ and the shell's public surface, concerns and code shrink.
      `set-model`, `set-effort`) are `plugin-command`s of the agent
      extension, their arguments WAVE text; each command starts the job
      that carries it out (`horizon_ui::guest::job`).
-4. **The agent view as an extension**; the shell's `src/agent/` and
-   `horizon-shell-runtime`'s ACP client go. Done: the view and the model
-   picker are the extension's pane and a view over the workspace (the SDK
-   gives a guest the windowed column); the pane's commands keep their
-   names (`approve-tool-call`, `cancel-agent-turn`, ...). Gone with the
-   shell's agent: `src/agent/`, `src/agent_acp.rs`, the model picker in
-   `src/workspace/models.rs`, `horizon:ui/agent`, the board's own agent
-   sessions (`board_consult`, `board_sessions`: the board no longer sends a
-   task's session what was written, nor takes in a bound session it does
-   not have; its rows still say what a bound session is doing, from the
-   summaries), `horizon-shell-runtime`'s ACP client, and the shell's
-   tests and benchmarks of the native view (`tests/agent/`,
-   `tests/agent_acp.rs`, `tests/agent_builds.rs`,
-   `benches/scenarios/agent.rs`). `horizon-agent-probe` has a blocking ACP
-   client of its own.
+4. **The agent view is an extension**: the view and the model picker are
+   the extension's pane and a view over the workspace; the pane's commands
+   keep their names (`approve-tool-call`, `cancel-agent-turn`, ...).
 
 5. **Session kinds of any extension's** (#114, the owner's choices of
    2026-11-29). Done:
