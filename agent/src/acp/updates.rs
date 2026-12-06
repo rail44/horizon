@@ -137,6 +137,12 @@ pub(crate) fn replay(
         .collect()
 }
 
+/// The end of a replay: every update of the conversation before it was sent
+/// again.
+pub(crate) fn replayed() -> v2::SessionUpdate {
+    v2::SessionUpdate::ReplayComplete(v2::ReplayComplete::new())
+}
+
 /// Where the conversation was compacted, with `summary`, the summary the
 /// model is sent in its place.
 pub(crate) fn compacted(summary: &Message) -> v2::SessionUpdate {

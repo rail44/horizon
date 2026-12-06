@@ -398,11 +398,58 @@ fn a_session_is_started_prompted_listed_and_resumed_by_another_process() {
         json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
         &mut replayed,
     );
+    // Resumed with no `replayFrom`, nothing of the conversation is sent.
+    let mut unasked = Vec::new();
     again.ask(
         "session/resume",
         json!({ "sessionId": session, "cwd": "/tmp", "mcpServers": [] }),
+        &mut unasked,
+    );
+    let of_the_conversation = |message: &Value| {
+        matches!(
+            kind(message),
+            "user_message" | "agent_message" | "replay_complete"
+        )
+    };
+    assert!(!unasked.iter().any(of_the_conversation), "{unasked:?}");
+    // A place to replay from that this agent does not know is refused.
+    let refused = again.ask_refused(
+        "session/resume",
+        json!({ "sessionId": session, "cwd": "/tmp", "mcpServers": [],
+                "replayFrom": { "type": "_somewhere" } }),
+    );
+    assert_eq!(refused["code"], json!(-32602), "{refused}");
+    again.ask(
+        "session/resume",
+        json!({ "sessionId": session, "cwd": "/tmp", "mcpServers": [],
+                "replayFrom": { "type": "start" } }),
         &mut replayed,
     );
+    // The replay ends once, after the last of the conversation.
+    let ends: Vec<usize> = (replayed.iter().enumerate())
+        .filter(|(_, message)| kind(message) == "replay_complete")
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(ends.len(), 1, "{replayed:?}");
+    let last = (replayed.iter())
+        .rposition(|message| matches!(kind(message), "user_message" | "agent_message"));
+    assert!(last < Some(ends[0]), "{replayed:?}");
+    // A session with nothing said in it is replayed too, and says so.
+    let mut empty = Vec::new();
+    let fresh = again.ask(
+        "session/new",
+        json!({ "cwd": "/tmp", "mcpServers": [] }),
+        &mut empty,
+    );
+    empty.clear();
+    again.ask(
+        "session/resume",
+        json!({ "sessionId": fresh["sessionId"], "cwd": "/tmp", "mcpServers": [],
+                "replayFrom": { "type": "start" } }),
+        &mut empty,
+    );
+    let ended = (empty.iter()).filter(|message| kind(message) == "replay_complete");
+    assert_eq!(ended.count(), 1, "{empty:?}");
     let texts: Vec<(&str, &str)> = (replayed.iter())
         .filter(|message| matches!(kind(message), "user_message" | "agent_message"))
         .map(|message| {
@@ -929,7 +976,8 @@ fn old_tool_results_are_cleared_near_the_window_and_the_conversation_is_compacte
     );
     again.ask(
         "session/resume",
-        json!({ "sessionId": session, "cwd": work, "mcpServers": [] }),
+        json!({ "sessionId": session, "cwd": work, "mcpServers": [],
+                "replayFrom": { "type": "start" } }),
         &mut heard,
     );
     let answered_a: Vec<&Value> = (heard.iter())
