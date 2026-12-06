@@ -28,10 +28,7 @@ pub fn try_run(args: &[String], stderr: &mut impl Write) -> Option<u8> {
     }
     let (server, dir) = match &args[1..] {
         [server, flag, dir] if flag == "--dir" => (server.as_str(), PathBuf::from(dir)),
-        _ => {
-            let _ = writeln!(stderr, "{USAGE}");
-            return Some(2);
-        }
+        _ => return Some(usage(stderr)),
     };
     // A directory with no board or wiki (outside a git repository) gets a
     // server that offers no tools, so a session there still starts.
@@ -53,11 +50,15 @@ pub fn try_run(args: &[String], stderr: &mut impl Write) -> Option<u8> {
             }
             Some(serve(WikiServer { store }, stderr))
         }
-        _ => {
-            let _ = writeln!(stderr, "{USAGE}");
-            Some(2)
-        }
+        _ => Some(usage(stderr)),
     }
+}
+
+/// Says how to run the servers, and gives the exit code a usage error ends
+/// with.
+fn usage(stderr: &mut impl Write) -> u8 {
+    let _ = writeln!(stderr, "{USAGE}");
+    2
 }
 
 /// Serves `server` over standard input and output until the client goes.
@@ -82,13 +83,46 @@ struct WikiServer {
     store: Option<horizon_wiki::Store>,
 }
 
+/// What this server says of itself to a client: its `name`, this build's
+/// version, and that it offers tools.
+fn server_info(name: &str) -> InitializeResult {
+    InitializeResult::new(ServerCapabilities::builder().enable_tools().build())
+        .with_server_info(Implementation::new(name, env!("CARGO_PKG_VERSION")))
+}
+
+/// The tools this server offers a session: `tools`, or none when it has
+/// nothing to serve.
+fn served_tools<T>(store: &Option<T>, tools: impl FnOnce() -> Vec<Tool>) -> ListToolsResult {
+    match store {
+        Some(_) => ListToolsResult::with_all_items(tools()),
+        None => ListToolsResult::with_all_items(Vec::new()),
+    }
+}
+
+/// `value` as a JSON object, or an empty one: a tool's schema.
+fn object(value: Value) -> serde_json::Map<String, Value> {
+    match value {
+        Value::Object(map) => map,
+        _ => Default::default(),
+    }
+}
+
+/// A tool call's outcome as MCP answers it: `succeeded` with what the tool
+/// made, or the failure's message as the call's error.
+fn answered(
+    result: Result<Value, String>,
+    succeeded: impl FnOnce(Value) -> CallToolResult,
+) -> CallToolResponse {
+    match result {
+        Ok(value) => succeeded(value),
+        Err(message) => CallToolResult::error(vec![ContentBlock::text(message)]),
+    }
+    .into()
+}
+
 impl ServerHandler for WikiServer {
     fn get_info(&self) -> InitializeResult {
-        InitializeResult::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new(
-                "horizon-wiki",
-                env!("CARGO_PKG_VERSION"),
-            ))
+        server_info("horizon-wiki")
     }
 
     async fn list_tools(
@@ -96,14 +130,7 @@ impl ServerHandler for WikiServer {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        if self.store.is_none() {
-            return Ok(ListToolsResult::with_all_items(Vec::new()));
-        }
-        let object = |value: Value| match value {
-            Value::Object(object) => object,
-            _ => Default::default(),
-        };
-        Ok(ListToolsResult::with_all_items(
+        Ok(served_tools(&self.store, || {
             horizon_wiki::agent::tool_definitions()
                 .into_iter()
                 .map(|tool| {
@@ -121,8 +148,8 @@ impl ServerHandler for WikiServer {
                     .with_raw_output_schema(Arc::new(output))
                     .annotate(ToolAnnotations::new().read_only(read_only))
                 })
-                .collect(),
-        ))
+                .collect()
+        }))
     }
 
     async fn call_tool(
@@ -135,11 +162,7 @@ impl ServerHandler for WikiServer {
             Some(store) => horizon_wiki::agent::run_tool(store, &request.name, &input),
             None => Err("this session's directory has no wiki".to_string()),
         };
-        Ok(match result {
-            Ok(value) => CallToolResult::structured(value),
-            Err(message) => CallToolResult::error(vec![ContentBlock::text(message)]),
-        }
-        .into())
+        Ok(answered(result, CallToolResult::structured))
     }
 }
 
@@ -150,11 +173,7 @@ struct BoardServer {
 
 impl ServerHandler for BoardServer {
     fn get_info(&self) -> InitializeResult {
-        InitializeResult::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new(
-                "horizon-board",
-                env!("CARGO_PKG_VERSION"),
-            ))
+        server_info("horizon-board")
     }
 
     async fn list_tools(
@@ -162,23 +181,17 @@ impl ServerHandler for BoardServer {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        if self.store.is_none() {
-            return Ok(ListToolsResult::with_all_items(Vec::new()));
-        }
-        Ok(ListToolsResult::with_all_items(
+        Ok(served_tools(&self.store, || {
             horizon_board::tools::tools()
                 .into_iter()
                 .map(|tool| {
-                    let schema = match tool.input_schema {
-                        Value::Object(schema) => schema,
-                        _ => Default::default(),
-                    };
+                    let schema = object(tool.input_schema);
                     Tool::new(tool.name, tool.description, Arc::new(schema))
                         .with_title(tool.title)
                         .annotate(ToolAnnotations::new().read_only(tool.read_only))
                 })
-                .collect(),
-        ))
+                .collect()
+        }))
     }
 
     async fn call_tool(
@@ -193,11 +206,9 @@ impl ServerHandler for BoardServer {
             }
             None => Err("this session's directory has no board".to_string()),
         };
-        Ok(match result {
-            Ok(value) => CallToolResult::success(vec![ContentBlock::text(value.to_string())]),
-            Err(message) => CallToolResult::error(vec![ContentBlock::text(message)]),
-        }
-        .into())
+        Ok(answered(result, |value| {
+            CallToolResult::success(vec![ContentBlock::text(value.to_string())])
+        }))
     }
 }
 
