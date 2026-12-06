@@ -16,12 +16,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use agent_client_protocol_schema::v2;
-use agent_client_protocol_schema::{ProtocolVersion, v2::AGENT_METHOD_NAMES as METHODS};
+use agent_client_protocol::schema::ProtocolVersion;
+use agent_client_protocol::v2::{ConnectionTo, schema as v2};
+use agent_client_protocol::{Agent as AcpAgent, Client, ConnectTo, Stdio};
 use oi_kit_provider_types::conversation::message::MessageContent;
-use serde::de::DeserializeOwned;
-use serde_json::Value;
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
 use crate::client_tools::Servers;
@@ -33,17 +31,13 @@ use crate::tools::place::Places;
 use crate::turn::{Store, first_sections};
 use crate::{DecisionModel, ModelChoice, Services, Start};
 use crate::{assembly, provider};
-use rpc::{Incoming, Out, RpcError};
+use rpc::{Out, RpcError};
 
-/// Serves the client that writes `input` and reads `output` until it closes
-/// `input`, with what the process was `start`ed with. Sessions are recorded
-/// in its sessions directory; their turns run on one of its models, or end
-/// at once with why there is none.
-pub async fn serve(
-    input: impl AsyncBufRead + Unpin,
-    mut output: impl AsyncWrite + Unpin + Send + 'static,
-    start: Start,
-) -> anyhow::Result<()> {
+/// Serves the client on the process's standard input and output until it
+/// closes them, with what the process was `start`ed with. Sessions are
+/// recorded in its sessions directory; their turns run on one of its models,
+/// or end at once with why there is none.
+pub async fn serve(start: Start) -> anyhow::Result<()> {
     let decisions = match start.decisions {
         Some(Ok(DecisionModel(decisions))) => Some(decisions),
         Some(Err(why)) => {
@@ -52,16 +46,6 @@ pub async fn serve(
         }
         None => None,
     };
-    let (out, mut outgoing) = Out::new();
-    let writer = tokio::spawn(async move {
-        while let Some(message) = outgoing.recv().await {
-            let mut line = serde_json::to_vec(&message)?;
-            line.push(b'\n');
-            output.write_all(&line).await?;
-            output.flush().await?;
-        }
-        anyhow::Ok(())
-    });
     let agent = Arc::new(Agent {
         dir: start.sessions,
         models: start.model.map(|ModelChoice(models)| Arc::new(models)),
@@ -72,26 +56,29 @@ pub async fn serve(
         services: start.services,
         context: start.context,
         servers: Arc::default(),
-        out,
+        out: Out::default(),
         sessions: Mutex::default(),
         ending: AtomicBool::new(false),
     });
-    let mut lines = input.lines();
-    while let Some(line) = lines.next_line().await? {
-        match rpc::parse(&line) {
-            Some(Incoming::Request { id, method, params }) => {
-                let answer = agent.request(&method, params);
-                agent.out.respond(id, answer);
-            }
-            Some(Incoming::Notification { method, params }) => agent.notified(&method, params),
-            Some(Incoming::Response { id, result }) => agent.out.answered(&id, result),
-            None => {}
-        }
-    }
+    let served = agent.clone().connection().connect_to(Stdio::new()).await;
     agent.end();
-    drop(agent);
-    writer.await??;
-    Ok(())
+    served.map_err(|error| anyhow::anyhow!("{}: {}", error.code, error.message))
+}
+
+/// Registers one request of the client's: `$answer` is what the agent
+/// `$agent` answers `$request` with.
+macro_rules! on_request {
+    ($builder:expr, $agent:expr, |$this:ident, $request:ident: $type:ty| $answer:expr) => {{
+        let agent = $agent.clone();
+        $builder.on_receive_request(
+            async move |$request: $type, responder, connection: ConnectionTo<Client>| {
+                agent.out.bind(&connection);
+                let $this = &agent;
+                rpc::answer(responder, $answer)
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+    }};
 }
 
 struct Agent {
@@ -156,53 +143,63 @@ enum Work {
 }
 
 impl Agent {
-    fn request(self: &Arc<Self>, method: &str, params: Value) -> Result<Value, RpcError> {
-        if method == METHODS.initialize {
-            return answer(self.initialize(read(params)?));
-        }
-        if method == METHODS.session_new {
-            return answer(self.new_session(read(params)?)?);
-        }
-        if method == METHODS.session_list {
-            return answer(self.list());
-        }
-        if method == METHODS.session_resume {
-            return answer(self.resume(read(params)?)?);
-        }
-        if method == METHODS.session_prompt {
-            return answer(self.prompt(read(params)?)?);
-        }
-        if method == METHODS.session_set_config_option {
-            return answer(self.set_config_option(read(params)?)?);
-        }
-        if method == METHODS.session_close {
-            return answer(self.close(read(params)?));
-        }
-        if method == METHODS.terminal_cancel {
-            return answer(self.cancel_terminal(read(params)?)?);
-        }
-        Err(RpcError::method_not_found(method))
+    /// The connection a client is served on: what the agent answers each of
+    /// its requests with, and what it does at each of its notifications.
+    fn connection(self: Arc<Self>) -> impl ConnectTo<Client> {
+        let builder = AcpAgent.v2().name("horizon-agent");
+        let builder = on_request!(builder, self, |agent, request: v2::InitializeRequest| Ok(
+            agent.initialize(request)
+        ));
+        let builder = on_request!(builder, self, |agent, request: v2::NewSessionRequest| agent
+            .new_session(request));
+        let builder = on_request!(
+            builder,
+            self,
+            |agent, _request: v2::ListSessionsRequest| Ok(agent.list())
+        );
+        let builder = on_request!(builder, self, |agent, request: v2::ResumeSessionRequest| {
+            agent.resume(request)
+        });
+        let builder = on_request!(builder, self, |agent, request: v2::PromptRequest| agent
+            .prompt(request));
+        let builder = on_request!(
+            builder,
+            self,
+            |agent, request: v2::SetSessionConfigOptionRequest| agent.set_config_option(request)
+        );
+        let builder = on_request!(builder, self, |agent, request: v2::CloseSessionRequest| Ok(
+            agent.close(request)
+        ));
+        let builder = on_request!(
+            builder,
+            self,
+            |agent, request: v2::CancelTerminalRequest| { agent.cancel_terminal(request) }
+        );
+        builder.on_receive_notification(
+            async move |cancel: v2::CancelSessionNotification,
+                        _connection: ConnectionTo<Client>| {
+                self.cancelled(&cancel);
+                Ok(())
+            },
+            agent_client_protocol::on_receive_notification!(),
+        )
     }
 
-    fn notified(&self, method: &str, params: Value) {
-        if method == METHODS.session_cancel
-            && let Ok(cancel) = read::<v2::CancelSessionNotification>(params)
-        {
-            // A session another one runs in its background is stopped by
-            // the part that runs it.
-            let child = Item::Subagent(cancel.session_id.0.to_string());
-            let sessions: Vec<Arc<Session>> =
-                (self.sessions.lock().unwrap_or_else(PoisonError::into_inner))
-                    .values()
-                    .cloned()
-                    .collect();
-            if (sessions.iter()).any(|session| session.parts.iter().any(|part| part.cancel(&child)))
-            {
-                return;
-            }
-            if let Some(session) = self.held(&cancel.session_id.0) {
-                session.cancel();
-            }
+    /// The client stops what session `cancel` names does.
+    fn cancelled(&self, cancel: &v2::CancelSessionNotification) {
+        // A session another one runs in its background is stopped by the
+        // part that runs it.
+        let child = Item::Subagent(cancel.session_id.0.to_string());
+        let sessions: Vec<Arc<Session>> =
+            (self.sessions.lock().unwrap_or_else(PoisonError::into_inner))
+                .values()
+                .cloned()
+                .collect();
+        if (sessions.iter()).any(|session| session.parts.iter().any(|part| part.cancel(&child))) {
+            return;
+        }
+        if let Some(session) = self.held(&cancel.session_id.0) {
+            session.cancel();
         }
     }
 
@@ -467,7 +464,7 @@ impl Agent {
             tokio::spawn(async move {
                 for (name, error) in client_tools.start().await {
                     let why = format!("MCP server `{name}` did not start: {error}");
-                    send_update(&out, &id, updates::server_not_started(&why));
+                    out.update(&id, updates::server_not_started(&why));
                 }
             });
         }
@@ -545,13 +542,13 @@ impl Agent {
             }
             (update, _) => update,
         };
-        send_update(&self.out, id, update);
+        self.out.update(id, update);
     }
 
     /// Tells session `id`'s client what one of its parts shows.
     fn tell(&self, id: &str, shown: &Shown) {
         if let Some(update) = updates::shown(shown) {
-            send_update(&self.out, id, update);
+            self.out.update(id, update);
         }
     }
 
@@ -568,7 +565,7 @@ impl Agent {
             Some(state) => state,
             None => v2::StateUpdate::Idle(v2::IdleStateUpdate::new()),
         };
-        send_update(&self.out, id, with_background(state, &session));
+        self.out.update(id, with_background(state, &session));
     }
 
     /// Shows session `id`'s client what one of its parts shows; when what
@@ -656,21 +653,6 @@ fn with_background(state: v2::StateUpdate, session: &Session) -> v2::SessionUpda
         }
         state => state,
     })
-}
-
-fn send_update(out: &Out, id: &str, update: v2::SessionUpdate) {
-    out.notify(
-        v2::CLIENT_METHOD_NAMES.session_update,
-        v2::UpdateSessionNotification::new(v2::SessionId::new(id), update),
-    );
-}
-
-fn read<T: DeserializeOwned>(params: Value) -> Result<T, RpcError> {
-    serde_json::from_value(params).map_err(|error| RpcError::invalid_params(error.to_string()))
-}
-
-fn answer(value: impl serde::Serialize) -> Result<Value, RpcError> {
-    serde_json::to_value(value).map_err(internal)
 }
 
 fn internal(error: impl std::fmt::Display) -> RpcError {

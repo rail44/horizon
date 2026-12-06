@@ -1,7 +1,7 @@
 //! A prompt's content blocks as the message the model is sent: its text, the
 //! files it links to, and those it embeds.
 
-use agent_client_protocol_schema::v2;
+use agent_client_protocol::v2::schema as v2;
 
 use super::rpc::RpcError;
 

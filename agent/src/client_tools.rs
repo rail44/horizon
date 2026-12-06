@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use agent_client_protocol_schema::v2;
+use agent_client_protocol::v2::schema as v2;
 use anyhow::Result;
 use async_trait::async_trait;
 use oi_kit_agent::action_required_manager::ActionRequiredManager;

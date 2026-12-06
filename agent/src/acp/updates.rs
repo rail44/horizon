@@ -2,7 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use agent_client_protocol_schema::{MaybeUndefined, v2};
+use agent_client_protocol::schema::MaybeUndefined;
+use agent_client_protocol::v2::schema as v2;
 use oi_kit_agent::events::AgentEvent;
 use oi_kit_provider_types::conversation::message::{Message, MessageContent};
 use oi_kit_provider_types::conversation::{Conversation, EffectiveRole, effective_role};
@@ -38,12 +39,12 @@ pub(super) fn forward(
             match event {
                 AgentEvent::Message(message) => {
                     for update in pieces(&message, &root, &calls) {
-                        super::send_update(&out, &id, update);
+                        out.update(&id, update);
                     }
                 }
                 AgentEvent::HistoryReplaced(conversation) => {
                     if let Some(summary) = summary_of(&conversation) {
-                        super::send_update(&out, &id, compacted(summary));
+                        out.update(&id, compacted(summary));
                     }
                 }
                 _ => {}

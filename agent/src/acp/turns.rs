@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use agent_client_protocol_schema::v2;
+use agent_client_protocol::v2::schema as v2;
 use oi_kit_agent::operation::Emitter;
 use oi_kit_agent::tool_approval::confirmation_response_message;
 use oi_kit_provider_types::conversation::Conversation;
@@ -255,18 +255,22 @@ impl Agent {
         request.subject = Some(v2::RequestPermissionSubject::ToolCall(Box::new(
             v2::ToolCallPermissionSubject::new(call),
         )));
-        let asked = self
-            .out
-            .request(v2::CLIENT_METHOD_NAMES.session_request_permission, request);
-        let request_id = asked.id;
-        let answer = tokio::select! {
-            answer = asked => answer.ok()?.ok()?,
-            () = cancel.cancelled() => {
-                self.withdraw(request_id);
-                return None;
-            }
+        // Dropped at the turn's cancel, the request is withdrawn from the
+        // client.
+        let asked = self.out.request(request)?;
+        let response = tokio::select! {
+            answer = asked.block_task() => match answer {
+                Ok(response) => response,
+                // The client went, which answers nothing: the call waits
+                // until the turn is stopped.
+                Err(_) if self.out.closed() => {
+                    cancel.cancelled().await;
+                    return None;
+                }
+                Err(_) => return None,
+            },
+            () = cancel.cancelled() => return None,
         };
-        let response: v2::RequestPermissionResponse = serde_json::from_value(answer).ok()?;
         match response.outcome {
             v2::RequestPermissionOutcome::Selected(selected) => {
                 Some(match &*selected.option_id.0 {
@@ -275,17 +279,6 @@ impl Agent {
                 })
             }
             _ => None,
-        }
-    }
-
-    /// Stops waiting for the permission request `request` and tells the client
-    /// it is withdrawn; nothing is sent for one already answered.
-    fn withdraw(&self, request: u64) {
-        if self.out.withdraw(request) {
-            self.out.notify(
-                v2::PROTOCOL_LEVEL_METHOD_NAMES.cancel_request,
-                v2::CancelRequestNotification::new(request as i64),
-            );
         }
     }
 

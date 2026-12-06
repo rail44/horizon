@@ -4,7 +4,7 @@
 //! one, and the settings its parts give it. A change is recorded, and the
 //! session runs on it from its next turn on.
 
-use agent_client_protocol_schema::v2;
+use agent_client_protocol::v2::schema as v2;
 
 use super::rpc::RpcError;
 use crate::parts::{Set, Setting, SettingValue};

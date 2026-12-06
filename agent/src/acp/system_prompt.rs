@@ -2,7 +2,7 @@
 //! An agent that advertises it takes `append` and text blocks, and refuses
 //! the session for anything it cannot apply.
 
-use agent_client_protocol_schema::v2;
+use agent_client_protocol::v2::schema as v2;
 
 use super::rpc::RpcError;
 

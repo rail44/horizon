@@ -541,9 +541,13 @@ fn a_method_this_agent_does_not_have_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     configure(dir.path(), "http://127.0.0.1:9/v1");
     let mut agent = Agent::start(dir.path(), None);
-    agent.send(json!({ "jsonrpc": "2.0", "id": 1, "method": "session/teleport", "params": {} }));
-    let answer = agent.next();
-    assert_eq!(answer["error"]["code"], json!(-32601));
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut Vec::new(),
+    );
+    let answer = agent.ask_refused("session/teleport", json!({}));
+    assert_eq!(answer["code"], json!(-32601));
     assert!(agent.end().success());
 }
 
