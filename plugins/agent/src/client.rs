@@ -78,6 +78,7 @@ struct Agent {
     generations: RefCell<HashMap<String, Vec<Rc<Generation>>>>,
     /// By the workspace's id.
     sessions: RefCell<HashMap<String, Rc<Session>>>,
+    resuming: RefCell<HashMap<String, Rc<Resuming>>>,
     /// By agent name and the agent's own session id.
     instructions: RefCell<HashMap<(String, String), v2::SystemPrompt>>,
     /// A subagent's session, by the session that started it, both by the
@@ -442,13 +443,46 @@ pub async fn start(start: Start) -> Result<Rc<Session>, String> {
     Ok(session)
 }
 
+#[derive(Default)]
+struct Resuming {
+    result: RefCell<Option<Result<Rc<Session>, String>>>,
+    ready: Changes,
+}
+
 /// The session the workspace knows as `id`: the one held here, else
 /// resumed on the newest process of the agent that lists it (each asked
 /// in turn, Horizon's own first), its history sent again.
 pub async fn resume(id: &str) -> Result<Rc<Session>, String> {
-    if let Some(session) = session(id).filter(|session| !session.ended.get()) {
-        return Ok(session);
-    }
+    let pending = AGENT.with(|agent| agent.resuming.borrow().get(id).cloned());
+    let resuming = match pending {
+        Some(resuming) => resuming,
+        None => {
+            if let Some(session) = session(id).filter(|session| !session.ended.get()) {
+                return Ok(session);
+            }
+            let resuming = Rc::new(Resuming::default());
+            let id = id.to_string();
+            AGENT.with(|agent| {
+                agent
+                    .resuming
+                    .borrow_mut()
+                    .insert(id.clone(), resuming.clone())
+            });
+            let waiting = resuming.clone();
+            horizon_ui::guest::spawn_unowned(async move {
+                let result = find_and_resume(&id).await;
+                AGENT.with(|agent| agent.resuming.borrow_mut().remove(&id));
+                *waiting.result.borrow_mut() = Some(result);
+                waiting.ready.moved();
+            });
+            resuming
+        }
+    };
+    resuming.ready.past(0).await;
+    resuming.result.borrow().as_ref().unwrap().clone()
+}
+
+async fn find_and_resume(id: &str) -> Result<Rc<Session>, String> {
     let mut refused = Vec::new();
     for agent in agents() {
         let listed = match current(&agent.name).await {
@@ -491,6 +525,11 @@ async fn resume_on(
     };
     let session = Session::new(own, generation.clone(), Some(directory.clone()));
     let id = session.id.clone();
+    if let Some(title) = info.title {
+        session.update(v2::SessionUpdate::SessionInfoUpdate(
+            v2::SessionInfoUpdate::new().title(title),
+        ));
+    }
     // (Held before it is asked for: its history comes before the answer.)
     adopt(&session);
     let (servers, left) = generation.mcp_servers(&directory);

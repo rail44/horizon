@@ -1051,6 +1051,64 @@ fn a_kept_agent_session_is_resumed_from_the_agent() {
     assert!(opened.shell.keeps_hosted(session));
 }
 
+#[test]
+fn a_restored_agent_pane_and_workspace_follow_the_same_session() {
+    use horizon_workspace::{SessionId, SessionKind};
+
+    let session = SessionId::new();
+    let id = session.as_uuid().to_string();
+    let log = std::env::temp_dir().join(format!("horizon-acp-{id}.jsonl"));
+    let mut agents = horizon::agent_program::AgentProgram::own(scripted());
+    agents.agents[0].args = vec![
+        "--session".into(),
+        id.clone(),
+        "--history".into(),
+        "1".into(),
+        "--title".into(),
+        "Restored title".into(),
+        "--request-log".into(),
+        log.to_str().unwrap().into(),
+    ];
+    let mut model = Workspace::mvp();
+    model.close_active_tab();
+    model.register_detached_session(SessionKind::hosted("agent"), session);
+    model
+        .attach_existing_session_to_split_activated(session, true)
+        .unwrap();
+    model.set_session_derived_title(session, Some("Saved title"));
+    let saved = model.to_persisted_json().unwrap();
+    let model = Workspace::from_persisted_json(&saved).unwrap();
+    let mut opened = open_shell_with(agents, model);
+    opened.session = id;
+
+    opened.until("the restored transcript", || {
+        opened.text().contains("answer 1")
+    });
+    opened.until("the restored title", || {
+        opened.text().contains("Restored title")
+    });
+    let status = |expected: &str| {
+        opened.model(|model| {
+            model
+                .session_activity(session)
+                .is_some_and(|activity| activity.state() == expected)
+        })
+    };
+    opened.until("the restored status", || status("completed"));
+    opened.send("ask");
+    opened.until("the approval in the restored pane", || {
+        !opened.all("approval").is_empty()
+    });
+    opened.until("the resumed turn's status", || status("running"));
+    assert!(opened.shell.execute_plugin("approve-tool-call"));
+    opened.until("the approval's answer in the restored pane", || {
+        opened.text().contains("approved")
+    });
+    opened.until("the resumed turn completed", || status("completed"));
+    assert_eq!(acp_requests(&log, "session/resume").len(), 1);
+    std::fs::remove_file(log).unwrap();
+}
+
 /// Horizon's own agent and another, `other`, both the scripted agent: the
 /// other names its session `session` and begins its answers `other: `.
 fn two_agents(session: &str) -> horizon::agent_program::AgentProgram {

@@ -1091,7 +1091,7 @@ thread_local! {
 /// that asked for it, the host giving it a turn whenever it is woken.
 /// [`spawn`] for a task that says itself when it ends (a watch, a view
 /// over the workspace), whatever it was started under.
-fn spawn_unowned(task: impl std::future::Future<Output = ()> + 'static) {
+pub fn spawn_unowned(task: impl std::future::Future<Output = ()> + 'static) {
     ASKED.with(|asked| asked.borrow_mut().push(Box::pin(task)));
     if let Some(starter) = STARTER.with(|starter| starter.borrow().clone()) {
         starter.wake();

@@ -141,7 +141,8 @@ fn turn(session: &v2::SessionId, asked: &str, answer: &str) {
 }
 
 fn history(session: &v2::SessionId) {
-    let turns: usize = (std::env::var("HORIZON_SCRIPTED_HISTORY").ok())
+    let turns: usize = argument("--history")
+        .or_else(|| std::env::var("HORIZON_SCRIPTED_HISTORY").ok())
         .and_then(|turns| turns.parse().ok())
         .unwrap_or(0);
     for at in 1..=turns {
@@ -228,6 +229,7 @@ fn main() {
             .open(path)
             .expect("open request log")
     });
+    let title = argument("--title");
     let mut cwd = String::from("/");
     let mut asking: Option<Asking> = None;
     let mut next_request = 1000u64;
@@ -298,7 +300,8 @@ fn main() {
                 history(&session);
             }
             "session/list" => {
-                let info = v2::SessionInfo::new(session.clone(), std::path::PathBuf::from(&cwd));
+                let info = v2::SessionInfo::new(session.clone(), std::path::PathBuf::from(&cwd))
+                    .title(title.clone());
                 respond(&id, value(v2::ListSessionsResponse::new(vec![info])));
             }
             "session/resume" => {
