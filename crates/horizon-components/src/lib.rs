@@ -56,7 +56,7 @@ pub use gallery::gallery;
 pub use icon::Icon;
 pub use link::LINK;
 pub use list_row::{LIST_ROW, ROW_SELECTED};
-pub use menu::{MenuButton, MenuItem, MenuLabel};
+pub use menu::{ContextMenu, MenuButton, MenuItem, MenuLabel};
 pub use notice::{Notice, NoticeTone};
 pub use picker::{Picker, PickerList, PickerRow, stepped};
 pub use select::Select;

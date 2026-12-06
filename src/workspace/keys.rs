@@ -17,8 +17,8 @@ pub(super) fn pressed(shell: Shell, event: &DomEvent) {
     let DomEventData::KeyDown(key) = &event.data else {
         return;
     };
-    // An open list has the keys.
-    if shell.modal.get_untracked().is_some() {
+    // An open list, or a pane's context menu, has the keys.
+    if shell.modal.get_untracked().is_some() || shell.context_menu.get_untracked().is_some() {
         return;
     }
     let character = match &key.key {

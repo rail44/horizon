@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use horizon_ui::Accessor;
 use horizon_ui::Chord;
-use horizon_ui::blitz_traits::events::DomEventData;
+use horizon_ui::blitz_traits::events::{DomEventData, MouseEventButton};
 use horizon_ui::keys::Key;
 use horizon_ui::{
     Callback, Component, El, each_layout, el, prevent_default, relayout, stop_propagation,
@@ -47,6 +47,10 @@ mod styles {
         .key { color: var(--text-muted); }
     }
     .menu.open .trigger { background: var(--hover); color: var(--text); }
+    /* A context menu: a list opened where the pointer is, on no trigger. */
+    .context { position: absolute; z-index: 90; display: flex; flex-direction: column;
+               padding: var(--u4); outline: none;
+               font-size: var(--meta-size); line-height: var(--meta-line); }
 "}
 }
 
@@ -124,9 +128,19 @@ impl Component for MenuButton {
             set_open_now.set(to);
         };
         if let Some(opens_on) = opens_on {
-            opens_on.on("contextmenu", move |_| {
+            // (A right-click on the element it is of: on the button's
+            // coming up, and no further out, so what holds the row -- a
+            // pane's own menu -- does not open too.)
+            opens_on.on("pointerup", move |event| {
+                let DomEventData::PointerUp(pointer) = &event.data else {
+                    return;
+                };
+                if pointer.button != MouseEventButton::Secondary {
+                    return;
+                }
                 set_open(true);
                 prevent_default();
+                stop_propagation();
             });
         }
         // The item the keyboard is on while the list is open.
@@ -285,5 +299,142 @@ impl Component for MenuButton {
                     list
                 },
             )
+    }
+}
+
+/// A list of things to do, opened where the pointer is by a right-click on
+/// what it is of (a context menu). It has no trigger: the shell opens it,
+/// and takes it away once it says it is shut.
+///
+/// Its keys are the menu button's list's: the arrows, Home and End move,
+/// Enter or Space does the item the keys are on, and Escape shuts it.
+/// Another key shuts it too, and is not taken. A press outside it shuts
+/// it, as the keys leaving it does.
+pub struct ContextMenu {
+    pub items: Accessor<Vec<MenuItem>>,
+    /// Where its top left corner goes, in page pixels.
+    pub at: (f32, f32),
+    /// What it stays inside: it is moved up and left where it would pass
+    /// that element's end.
+    pub within: Option<El>,
+    /// Told of the item chosen, by its place among the items.
+    pub on_select: Callback<usize>,
+    /// Told when it is shut without an item chosen.
+    pub on_close: Callback<()>,
+}
+
+impl Component for ContextMenu {
+    fn view(self) -> El {
+        let ContextMenu {
+            items,
+            at,
+            within,
+            on_select,
+            on_close,
+        } = self;
+        let count = move || items.with(Vec::len);
+        let (active, set_active) = signal(0usize);
+        let (left, set_left) = signal(0f32);
+        let (up, set_up) = signal(0f32);
+        let choose = move |index: usize| on_select.run(index);
+        let close = move || on_close.run(());
+        let root = el("div")
+            .class(styles::CONTEXT)
+            .class(crate::FLOATING)
+            .style("left", move || format!("{}px", at.0 + left.get()))
+            .style("top", move || format!("{}px", at.1 + up.get()))
+            .attr("tabindex", "0");
+        // Shut when the keys leave it: a press outside it.
+        let has_keys = root.has_focus_within();
+        effect(move |was: Option<bool>| {
+            let now = has_keys.get();
+            if was == Some(true) && !now {
+                close();
+            }
+            now
+        });
+        // Kept inside what it is in, up and left, where it would pass it.
+        each_layout(move |page| {
+            let (Some(menu), Some(within)) = (
+                page.bounds(root),
+                within.and_then(|within| page.bounds(within)),
+            ) else {
+                return;
+            };
+            let mut moved_left = f64::from(left.get_untracked());
+            let mut moved_up = f64::from(up.get_untracked());
+            let beyond = (menu.x + menu.width) - (within.x + within.width);
+            if beyond > 0. {
+                moved_left = (moved_left - beyond).min(0.);
+            }
+            let below = (menu.y + menu.height) - (within.y + within.height);
+            if below > 0. {
+                moved_up = (moved_up - below).min(0.);
+            }
+            if (moved_left - f64::from(left.get_untracked())).abs() > 0.5
+                || (moved_up - f64::from(up.get_untracked())).abs() > 0.5
+            {
+                set_left.set(moved_left as f32);
+                set_up.set(moved_up as f32);
+                relayout();
+            }
+        });
+        // The keys, as the menu button's list takes them.
+        let at = move || active.get_untracked();
+        let chosen_by_key = choose;
+        let taken = ["down", "up", "enter", "space", "home", "end", "esc"];
+        let keys = vec![
+            Key::group("↑/↓", "choose")
+                .bind("down", move || {
+                    set_active.set((at() + 1).min(count().saturating_sub(1)))
+                })
+                .bind("up", move || set_active.set(at().saturating_sub(1))),
+            Key::group("enter", "choose")
+                .bind("enter", move || chosen_by_key(at()))
+                .bind("space", move || chosen_by_key(at()))
+                .hidden(),
+            Key::group("home/end", "the first or the last")
+                .bind("home", move || set_active.set(0))
+                .bind("end", move || set_active.set(count().saturating_sub(1)))
+                .hidden(),
+            Key::when("esc", "shut", move || {
+                close();
+                true
+            })
+            .hidden(),
+        ];
+        let taken: Vec<Chord> = taken
+            .iter()
+            .filter_map(|chord| Chord::parse(chord))
+            .collect();
+        let listed = Accessor::from(move || items.get().into_iter().enumerate().collect());
+        root.keys(keys)
+            // Another key shuts it, and is not taken.
+            .on("keydown", move |event| {
+                let DomEventData::KeyDown(key) = &event.data else {
+                    return;
+                };
+                if !taken.iter().any(|chord| chord.matches(key)) {
+                    close();
+                }
+            })
+            .children(listed.map_keyed(move |item: Accessor<(usize, MenuItem)>| {
+                let (index, item) = item.get();
+                let row = el("div")
+                    .class((styles::ITEM, item.danger.then_some(styles::DANGER)))
+                    .class(move || (active.get() == index).then_some(styles::ACTIVE))
+                    .child(el("span").text(&item.label));
+                // (No key where none does the same.)
+                match &item.key {
+                    Some(key) => row.child(el("span").class(styles::KEY).text(key)),
+                    None => row,
+                }
+                .on("pointermove", move |_| set_active.set(index))
+                .on("click", move |_| {
+                    choose(index);
+                    stop_propagation();
+                })
+            }))
+            .focus()
     }
 }

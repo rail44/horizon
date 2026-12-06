@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use horizon_components::{Button, ButtonSize};
-use horizon_ui::blitz_traits::events::{DomEvent, DomEventData};
+use horizon_ui::blitz_traits::events::{DomEvent, DomEventData, MouseEventButton};
 use horizon_ui::{
     Accessor, Callback, Component, El, capture_pointer, dispatched, el, prevent_default,
     stop_propagation,
@@ -361,7 +361,14 @@ fn arrange(
             let divider = el("div").class(styles::DIVIDER);
             split.child(divider.child(el("div").class(styles::GRIP)).on(
                 "pointerdown",
-                move |_| {
+                move |event| {
+                    let DomEventData::PointerDown(pointer) = &event.data else {
+                        return;
+                    };
+                    // (A right-click is not the boundary's to drag.)
+                    if pointer.button != MouseEventButton::Main {
+                        return;
+                    }
                     let resize = resize.clone();
                     shell
                         .set_resizing
@@ -476,6 +483,10 @@ fn strip(shell: Shell, group: TabGroupId) -> El {
                             let DomEventData::PointerDown(pointer) = &event.data else {
                                 return;
                             };
+                            // (A right-click is not the label's to move.)
+                            if pointer.button != MouseEventButton::Main {
+                                return;
+                            }
                             let tab =
                                 (shell.model).with_untracked(|model| model.tab_in(group, index));
                             if let Some(tab) = tab {

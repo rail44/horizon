@@ -28,7 +28,8 @@ use std::task::Waker;
 use horizon_config::RawConfig;
 use horizon_terminal_core::{TerminalNotification, TerminalUpdate};
 use horizon_theme_css::{Theme, themed};
-use horizon_ui::{El, each_layout, el, relayout};
+use horizon_ui::blitz_traits::events::{DomEventData, MouseEventButton};
+use horizon_ui::{El, each_layout, el, prevent_default, relayout};
 use horizon_ui::{Owner, Setter, Stored, effect, memo, signal};
 use horizon_workspace::title::derive_session_title;
 use horizon_workspace::types::TabGroupId;
@@ -45,6 +46,7 @@ mod activity;
 mod arrangement;
 mod chooser;
 mod commands;
+mod context_menu;
 mod control;
 mod extension_calls;
 mod extensions;
@@ -67,6 +69,7 @@ mod palette;
 mod plugins;
 mod reload;
 mod session_feed;
+mod terminate;
 
 pub(crate) mod styles {
     horizon_ui::css_module! {"
@@ -401,6 +404,8 @@ pub enum Modal {
     Layouts,
     /// Which tab the pane the cursor is on is moved to.
     MoveTo,
+    /// Whether to end this session, asked from a pane's context menu.
+    Terminate(SessionId),
 }
 
 /// A list over everything is what it is: another is another list.
@@ -506,6 +511,8 @@ struct Kept {
     /// asked for.
     over: RefCell<Option<Over>>,
     over_asked: Cell<u64>,
+    /// How many context menus were opened.
+    context_menu_asked: Cell<u64>,
     /// The list a workspace with no tab shows, while it has none.
     choices: Cell<Option<El>>,
     /// The extensions carrying out commands of their own.
@@ -552,6 +559,9 @@ pub struct Shell {
     cursor: Accessor<Option<PaneId>>,
     modal: Accessor<Option<Modal>>,
     set_modal: Setter<Option<Modal>>,
+    /// The context menu of a pane, where the pointer was.
+    context_menu: Accessor<Option<context_menu::State>>,
+    set_context_menu: Setter<Option<context_menu::State>>,
     /// The extensions' views that hold workspace mode's cursor, and the
     /// cursor of the one with the focus, shown (`lent_cursor`).
     held: Accessor<Vec<lent_cursor::Held>>,
@@ -749,7 +759,30 @@ impl Shell {
                         (false, _) => None,
                     }
                 })
-                .on("pointerdown", move |_| shell.pane_pressed(id))
+                .on("pointerdown", move |event| {
+                    let DomEventData::PointerDown(pointer) = &event.data else {
+                        return;
+                    };
+                    match pointer.button {
+                        MouseEventButton::Main => shell.pane_pressed(id),
+                        // (A right-click offers the pane's commands, and
+                        // takes neither the focus nor the keys.)
+                        _ => prevent_default(),
+                    }
+                })
+                // (A right-click opens the pane's menu where the pointer
+                // is. It is the pointer's release that says so: a view
+                // drawn by a widget of its own -- a terminal's screen --
+                // gets no context menu event.)
+                .on("pointerup", move |event| {
+                    let DomEventData::PointerUp(pointer) = &event.data else {
+                        return;
+                    };
+                    if pointer.button == MouseEventButton::Secondary {
+                        shell.open_context_menu(id, pointer.page_x(), pointer.page_y());
+                        prevent_default();
+                    }
+                })
                 .child(content)
                 .when(move || shell.veiled(id), || el("div").class(styles::VEIL))
                 // Where a view moving would go beside it: a line on that side.
@@ -1190,6 +1223,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
         .extend((opening.sessions.into_iter()).map(|(id, session)| (id, Rc::new(session))));
     let (theme, set_theme) = signal(theme);
     let (modal, set_modal) = signal(None);
+    let (context_menu, set_context_menu) = signal(None);
     let (held, set_held) = signal(Vec::new());
     let (lent, set_lent) = signal(None);
     let (resizing, set_resizing) = signal(None);
@@ -1205,6 +1239,8 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
         cursor: memo(move |_| model.with(Workspace::cursor_pane_id)),
         modal,
         set_modal,
+        context_menu,
+        set_context_menu,
         held,
         set_held,
         lent,
@@ -1245,6 +1281,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
             status_bar: RefCell::new(None),
             over: RefCell::default(),
             over_asked: Cell::new(0),
+            context_menu_asked: Cell::new(0),
             choices: Cell::new(None),
             instances: instances::Instances::default(),
             said_unknown: RefCell::default(),
@@ -1333,6 +1370,10 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
         .child(arrangement::view(shell))
         .child(moving::carried(shell))
         .children(
+            Accessor::from(move || shell.context_menu.get().into_iter().collect::<Vec<_>>())
+                .map_keyed(move |state| context_menu::view(shell, state.get())),
+        )
+        .children(
             Accessor::from(
                 // (An extension's view is put in a sheet made around it when it
                 // is asked for: the view is the extension's to remove.)
@@ -1348,6 +1389,9 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
             )
             .map_keyed(move |item| {
                 let modal = &item.get();
+                if let Modal::Terminate(session) = modal {
+                    return terminate::view(shell, *session);
+                }
                 let inside = match modal {
                     Modal::Palette => palette::view(shell),
                     Modal::Chooser(placement) => chooser::view(shell, *placement),
@@ -1357,6 +1401,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
                     Modal::Extension(_) => el("div"),
                     Modal::Layouts => layouts::view(shell),
                     Modal::MoveTo => move_to::view(shell),
+                    Modal::Terminate(_) => el("div"),
                 };
                 over::view(shell, inside)
             }),

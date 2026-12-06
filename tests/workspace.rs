@@ -11,7 +11,7 @@ use horizon_control::host::executor::ControlRequest;
 use horizon_ui::App;
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{BlitzKeyEvent, BlitzPointerId, KeyState, UiEvent};
-use horizon_ui::testing::{Picture, Pointer, click_at, pointer};
+use horizon_ui::testing::{Picture, Pointer, click_at, pointer, pointer_with, right_click_at};
 use horizon_workspace::{Cursor, PaneId, Workspace};
 use keyboard_types::{Key, Modifiers, NamedKey};
 
@@ -2434,4 +2434,206 @@ fn the_pointer_moved_after_a_view_is_dropped_and_before_a_frame_is_heard() {
     }
     settle();
     assert_eq!(opened.panes(), vec![panes[1], panes[0]]);
+}
+
+/// The menu a right-click in a pane opens, at the pointer: the commands
+/// the pane's view declares, then the shell's that act on a pane. A
+/// command that cannot run now is left out: a pane alone in its tab has
+/// none to close or move to another tab, and this session has no
+/// directory for a terminal.
+#[test]
+fn a_right_click_in_a_pane_offers_the_commands_for_that_pane() {
+    let opened = open();
+    let (x, y) = opened.middle(opened.all("pane")[0]);
+    right_click_at(&opened.app, x, y);
+    opened.settle();
+    let menu = opened.all("context")[0];
+    let (menu_x, menu_y, _, _) = opened.bounds(menu);
+    assert!(
+        (menu_x - x).abs() < 1. && (menu_y - y).abs() < 1.,
+        "{menu_x} {menu_y} at {x} {y}"
+    );
+    let labels: Vec<String> = (opened.all("item").into_iter())
+        .map(|item| opened.text_of(item))
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "Copy Terminal Selection",
+            "Paste into Terminal",
+            "Split Right…",
+            "Split Down…",
+            "Split Left…",
+            "Split Up…",
+            "Terminate Active Session",
+        ]
+    );
+}
+
+/// A right-click offers a pane's commands and takes neither the focus
+/// nor the keys: the pane that had them keeps them, and the menu is of the
+/// pane the pointer was in.
+#[test]
+fn a_right_click_takes_neither_the_focus_nor_the_keys() {
+    let opened = open();
+    opened.chord();
+    opened.character("s");
+    opened.settle();
+    let panes = opened.panes();
+    opened.click_pane(panes[0]);
+    assert_eq!(opened.model(|model| model.cursor_pane_id()), Some(panes[0]));
+    let (x, y) = opened.middle(opened.all("pane")[1]);
+    right_click_at(&opened.app, x, y);
+    opened.settle();
+    assert!(!opened.all("context").is_empty());
+    assert_eq!(opened.model(|model| model.cursor_pane_id()), Some(panes[0]));
+    let focused = opened.all("focused");
+    assert!(focused.contains(&opened.all("pane")[0]));
+    assert!(!focused.contains(&opened.all("pane")[1]));
+}
+
+/// The menu's item acts on the pane it was opened on, the pane made the
+/// cursor's first: the right-clicked pane closes, not the one with the
+/// keys.
+#[test]
+fn a_panes_menu_acts_on_the_pane_it_was_opened_on() {
+    let opened = open();
+    opened.chord();
+    opened.character("s");
+    opened.settle();
+    let panes = opened.panes();
+    opened.click_pane(panes[0]);
+    let (x, y) = opened.middle(opened.all("pane")[1]);
+    right_click_at(&opened.app, x, y);
+    opened.settle();
+    let close = (opened.all("item").into_iter())
+        .find(|item| opened.text_of(*item) == "Close Active Pane")
+        .expect("a close item");
+    let (x, y) = opened.middle(close);
+    click_at(&opened.app, x, y);
+    opened.settle();
+    assert_eq!(opened.panes(), vec![panes[0]]);
+}
+
+/// A menu opened in workspace mode takes the keys before the mode does:
+/// Escape shuts the menu, not the mode.
+/// A right-click is the menu's, not a drag's: it neither resizes a
+/// boundary nor moves a tab.
+#[test]
+fn a_right_click_does_not_drag_a_boundary_or_a_tab() {
+    let opened = open();
+    opened.chord();
+    opened.character("s");
+    opened.settle();
+    let panes = opened.panes();
+    let before = opened.bounds(opened.all("pane")[0]);
+    let (x, y) = opened.middle(opened.all("divider")[0]);
+    right_click_at(&opened.app, x, y);
+    pointer_with(&opened.app, x + 100., y, Pointer::Drag, true);
+    pointer_with(&opened.app, x + 100., y, Pointer::Up, true);
+    opened.settle();
+    assert_eq!(opened.bounds(opened.all("pane")[0]), before);
+    assert_eq!(opened.panes(), panes);
+    // A tab's label is not taken by a right-click either.
+    let label = opened.all("tab-label")[0];
+    let (x, y) = opened.middle(label);
+    right_click_at(&opened.app, x, y);
+    pointer_with(&opened.app, x + 100., y, Pointer::Drag, true);
+    assert!(opened.all("moving").is_empty(), "the tab was taken");
+}
+
+#[test]
+fn a_panes_menu_in_the_mode_takes_the_keys_before_the_mode() {
+    let opened = open();
+    opened.chord();
+    assert!(opened.mode());
+    let (x, y) = opened.middle(opened.all("pane")[0]);
+    right_click_at(&opened.app, x, y);
+    opened.settle();
+    assert!(!opened.all("context").is_empty());
+    opened.named(NamedKey::Escape);
+    assert!(opened.all("context").is_empty());
+    assert!(opened.mode(), "the mode is still on");
+}
+
+/// A menu opened near a corner is moved up and left to stay inside the
+/// workspace.
+#[test]
+fn a_panes_menu_is_kept_inside_the_workspace() {
+    let opened = open();
+    let (x, y, wide, tall) = opened.bounds(opened.all("pane")[0]);
+    let (x, y) = (x + wide - 2., y + tall - 2.);
+    right_click_at(&opened.app, x, y);
+    opened.until("the menu inside the workspace", || {
+        let Some(menu) = opened.all("context").first().copied() else {
+            return false;
+        };
+        let (mx, my, mw, mh) = opened.bounds(menu);
+        let (wx, wy, ww, wh) = opened.bounds(opened.all("workspace")[0]);
+        mx >= wx - 0.5 && my >= wy - 0.5 && mx + mw <= wx + ww + 0.5 && my + mh <= wy + wh + 0.5
+    });
+}
+
+#[test]
+fn escape_shuts_a_panes_menu() {
+    let opened = open();
+    let (x, y) = opened.middle(opened.all("pane")[0]);
+    right_click_at(&opened.app, x, y);
+    opened.settle();
+    assert!(!opened.all("context").is_empty());
+    opened.named(NamedKey::Escape);
+    assert!(opened.all("context").is_empty());
+}
+
+/// Ending a session is asked about first: the menu opens the question, and
+/// keeping things as they are leaves the session.
+#[test]
+fn a_panes_menu_asks_before_ending_a_session() {
+    let opened = open();
+    let session = opened
+        .model(|model| model.pane_session_id(opened.panes()[0]))
+        .expect("a session");
+    let (x, y) = opened.middle(opened.all("pane")[0]);
+    right_click_at(&opened.app, x, y);
+    opened.settle();
+    let terminate = (opened.all("item").into_iter())
+        .find(|item| opened.text_of(*item) == "Terminate Active Session")
+        .expect("a terminate item");
+    let (x, y) = opened.middle(terminate);
+    click_at(&opened.app, x, y);
+    opened.settle();
+    assert!(!opened.all("alert").is_empty());
+    assert!(
+        opened.model(|model| model.session_summaries().iter().any(|s| s.id == session)),
+        "the session is still here"
+    );
+    opened.named(NamedKey::Escape);
+    assert!(opened.all("alert").is_empty());
+    assert!(
+        opened.model(|model| model.session_summaries().iter().any(|s| s.id == session)),
+        "the session is kept"
+    );
+}
+
+#[test]
+fn a_panes_menu_ends_the_session_once_asked() {
+    let opened = open();
+    let session = opened
+        .model(|model| model.pane_session_id(opened.panes()[0]))
+        .expect("a session");
+    let (x, y) = opened.middle(opened.all("pane")[0]);
+    right_click_at(&opened.app, x, y);
+    opened.settle();
+    let terminate = (opened.all("item").into_iter())
+        .find(|item| opened.text_of(*item) == "Terminate Active Session")
+        .expect("a terminate item");
+    let (x, y) = opened.middle(terminate);
+    click_at(&opened.app, x, y);
+    opened.settle();
+    opened.character("y");
+    assert!(opened.all("alert").is_empty());
+    assert!(
+        !opened.model(|model| model.session_summaries().iter().any(|s| s.id == session)),
+        "the session is ended"
+    );
 }

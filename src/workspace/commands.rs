@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use horizon_workspace::commands::{CommandCategory, CommandId, CommandState, command_entries};
 use horizon_workspace::types::TabGroupId;
-use horizon_workspace::{CloseCursorOutcome, Side, Workspace};
+use horizon_workspace::{CloseCursorOutcome, PaneId, Side, Workspace};
 
 use super::{Modal, Placement, Shell};
 use crate::extension::{Extension, Running};
@@ -41,6 +41,19 @@ enum By {
     /// The extension of this name, for itself.
     Extension(&'static str),
 }
+
+/// The shell's commands a pane's context menu offers, in the palette's
+/// order: the ones that act on a pane, not on the workspace or the shell.
+const MENU_COMMANDS: [CommandId; 8] = [
+    CommandId::SplitRight,
+    CommandId::SplitDown,
+    CommandId::SplitLeft,
+    CommandId::SplitUp,
+    CommandId::CloseActivePane,
+    CommandId::MoveToTab,
+    CommandId::OpenTerminalInSessionDirectory,
+    CommandId::TerminateActiveSession,
+];
 
 impl Shell {
     /// Every command there is now, in the order the palette lists them:
@@ -97,6 +110,77 @@ impl Shell {
             .iter()
             .position(|command| matches!(command.by, By::Shell(_)));
         (!named.is_empty()).then(|| named.swap_remove(own.unwrap_or(0)))
+    }
+
+    /// What a right-click in `pane` offers: the commands its view declares,
+    /// then the shell's that act on a pane, with those that cannot run now
+    /// left out. (Not the palette's list: another extension's own command
+    /// is not the pane's.)
+    pub(super) fn menu_commands(&self, pane: PaneId) -> Vec<Listed> {
+        let shown = self.view_of(pane).and_then(|view| view.plugin);
+        let of_pane = shown.into_iter().flat_map(|shown| {
+            (shown.declared().into_iter()).map(|command| Listed {
+                name: command.name,
+                title: command.title,
+                description: command.description,
+                category: None,
+                destructive: command.destructive,
+                enabled: true,
+                by: By::Pane,
+            })
+        });
+        // (A pane alone in its tab has nowhere to move to.)
+        let alone = self
+            .model
+            .with_untracked(|model| model.tab_panes(pane).len() == 1);
+        let own = (command_entries(self.command_state_of(pane)).into_iter())
+            .filter(|entry| MENU_COMMANDS.contains(&entry.spec.id))
+            .filter(|entry| entry.enabled)
+            .filter(|entry| !(alone && entry.spec.id == CommandId::MoveToTab))
+            .map(|entry| Listed {
+                name: entry.spec.name.to_string(),
+                title: entry.spec.title.to_string(),
+                description: entry.spec.description.to_string(),
+                category: Some(entry.spec.category),
+                destructive: entry.spec.destructive,
+                enabled: entry.enabled,
+                by: By::Shell(entry.spec.id),
+            });
+        of_pane.chain(own).collect()
+    }
+
+    /// Carries out the context menu's item `index` for `pane`: the pane is
+    /// made the cursor's first, out of workspace mode, so the command acts
+    /// on it. A session is ended only once asked. `false` where there is no
+    /// such item now.
+    pub(super) fn run_menu_command(&self, pane: PaneId, index: usize) -> bool {
+        let Some(command) = self.menu_commands(pane).into_iter().nth(index) else {
+            return false;
+        };
+        self.set_context_menu.set(None);
+        self.model_changed(|model| {
+            model.exit_workspace_mode();
+            model.activate_pane(pane);
+        });
+        match command.by {
+            By::Shell(CommandId::TerminateActiveSession) => {
+                let session = self
+                    .model
+                    .with_untracked(|model| model.pane_session_id(pane));
+                match session {
+                    Some(session) => {
+                        self.open(Modal::Terminate(session));
+                        true
+                    }
+                    None => false,
+                }
+            }
+            _ => {
+                self.run(&command);
+                self.focus_active();
+                true
+            }
+        }
     }
 
     /// Carries a command out; `false` where whoever would is gone.
@@ -195,6 +279,19 @@ impl Shell {
             has_active_session: model.active_session_id().is_some(),
             detached_session_count: model.detached_session_count(),
             has_active_session_directory: (model.active_session_id())
+                .is_some_and(|session| model.session_directory(session).is_some()),
+        })
+    }
+
+    /// [`command_state`](Self::command_state) as `pane` has it, for the
+    /// commands a context menu offers on it.
+    fn command_state_of(&self, pane: PaneId) -> CommandState {
+        self.model.with_untracked(|model| CommandState {
+            tab_count: model.tab_count(),
+            visible_pane_count: model.visible_panes().len(),
+            has_active_session: model.pane_session_id(pane).is_some(),
+            detached_session_count: model.detached_session_count(),
+            has_active_session_directory: (model.pane_session_id(pane))
                 .is_some_and(|session| model.session_directory(session).is_some()),
         })
     }

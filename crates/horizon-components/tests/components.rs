@@ -6,8 +6,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use horizon_components::{
-    AlertDialog, ColorPicker, Field, LIST_ROW, MenuButton, MenuItem, MenuLabel, Picker, PickerRow,
-    ROW_SELECTED, Range, Select, Slider,
+    AlertDialog, ColorPicker, ContextMenu, Field, LIST_ROW, MenuButton, MenuItem, MenuLabel,
+    Picker, PickerRow, ROW_SELECTED, Range, Select, Slider,
 };
 use horizon_theme_css::{Theme, themed};
 use horizon_ui::blitz_dom::NodeId;
@@ -329,6 +329,69 @@ fn a_menu_button_opens_its_items_and_one_is_done_by_click_or_key() {
     app.resolve();
     assert!(all(&app, "item").is_empty());
     assert_eq!(*heard.borrow(), [1, 1, 2]);
+}
+
+/// A context menu opens where it is put, and is chosen by click or key;
+/// Escape and a press outside shut it without choosing.
+#[test]
+fn a_context_menu_opens_where_it_is_put_and_is_chosen_by_click_or_key() {
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let log = heard.clone();
+    let (shown, set_shown) = signal(true);
+    let shown_in_the_view = shown;
+    let item = |label: &str, key: &str| MenuItem {
+        label: label.to_string(),
+        key: Some(key.to_string()),
+        danger: label == "Terminate",
+    };
+    let app = open(move || {
+        let items = vec![item("Go to", "Enter"), item("Terminate", "x")];
+        el("div").class("somewhere").when(
+            move || shown_in_the_view.get(),
+            move || ContextMenu {
+                items: items.clone().into(),
+                at: (120., 80.),
+                within: None,
+                on_select: {
+                    let log = log.clone();
+                    Callback::new(move |index| {
+                        log.borrow_mut().push(index);
+                        set_shown.set(false);
+                    })
+                },
+                on_close: Callback::new(move |()| set_shown.set(false)),
+            },
+        )
+    });
+    let reopen = || {
+        set_shown.set(true);
+        app.run_effects();
+        app.resolve();
+        assert_eq!(all(&app, "item").len(), 2);
+    };
+    // Where it was put, and what it lists.
+    let (x, y, _, _) = bounds(&app, all(&app, "context")[0]);
+    assert_eq!((x, y), (120., 80.));
+    assert_eq!(all(&app, "item").len(), 2);
+    // The arrows move and Enter does it.
+    named(&app, NamedKey::ArrowDown);
+    named(&app, NamedKey::Enter);
+    assert_eq!(*heard.borrow(), [1]);
+    assert!(all(&app, "item").is_empty());
+    // Escape shuts it, doing nothing.
+    reopen();
+    named(&app, NamedKey::Escape);
+    assert!(all(&app, "item").is_empty());
+    assert_eq!(*heard.borrow(), [1]);
+    // A press outside shuts it.
+    reopen();
+    click(&app, all(&app, "other")[0], 0.5, 0.5);
+    assert!(all(&app, "item").is_empty());
+    // And a press on an item does it.
+    reopen();
+    click(&app, all(&app, "item")[0], 0.5, 0.5);
+    assert_eq!(*heard.borrow(), [1, 0]);
+    assert!(all(&app, "item").is_empty());
 }
 
 #[test]

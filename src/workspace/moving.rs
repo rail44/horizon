@@ -20,7 +20,7 @@
 //! tab's label is still the click.
 
 use horizon_components::Icon;
-use horizon_ui::blitz_traits::events::{DomEvent, DomEventData};
+use horizon_ui::blitz_traits::events::{DomEvent, DomEventData, MouseEventButton};
 use horizon_ui::{Bounds, El, Page, dispatched, el, prevent_default, stop_propagation};
 use horizon_workspace::types::{TabGroupId, TabId};
 use horizon_workspace::{PaneId, Side};
@@ -235,9 +235,14 @@ pub(super) fn tag(shell: Shell, pane: PaneId) -> El {
                 }),
         )
         .on("pointerdown", move |event| {
-            if let DomEventData::PointerDown(pointer) = &event.data {
-                shell.begin_moving(Taken::Pane(pane), pointer.page_x(), pointer.page_y());
+            let DomEventData::PointerDown(pointer) = &event.data else {
+                return;
+            };
+            // (A right-click is the pane's menu's: the view does not move.)
+            if pointer.button != MouseEventButton::Main {
+                return;
             }
+            shell.begin_moving(Taken::Pane(pane), pointer.page_x(), pointer.page_y());
             // (Not a press in the pane: its view keeps the focus as it
             // was, and nothing is selected.)
             prevent_default();

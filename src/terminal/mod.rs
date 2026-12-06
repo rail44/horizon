@@ -563,6 +563,11 @@ pub fn build(given: TerminalView) -> (El, Terminal) {
             let DomEventData::PointerDown(pointer) = &event.data else {
                 return;
             };
+            // (A right-click is the pane's context menu's, not the
+            // program's.)
+            if pointer.button == MouseEventButton::Secondary {
+                return;
+            }
             let point = cell_down(pointer.element.x, pointer.element.y);
             let button = button(pointer.button);
             // A link clicked with Ctrl held (Cmd on macOS) is followed, and
