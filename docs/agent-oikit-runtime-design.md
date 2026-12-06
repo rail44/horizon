@@ -101,15 +101,14 @@ ACP の側は、セッションの時機ごとに部品を呼ぶ(`Part`): 見せ
 
 ### ワークスペースと ACP の版
 
-`oi-kit-agent` 0.1.0-alpha.16 は `goose-acp-types` を通して `agent-client-protocol-schema` を `=1.9.1` に固定し、`plugins/agent` は同じクレートを `=1.22.0` に固定しているので、二つは一つの lockfile に入らない。ランタイムは Horizon のワークスペースの外に、自分のワークスペース(`agent/`、自分の `Cargo.lock`)として置く。ビルドの出力はルートの `target/` に置くので、バイナリは `target/<profile>/horizon-agent` にできる。
+`oi-kit-agent` 0.1.0-alpha.16 は `goose-acp-types` を通して crates.io の `agent-client-protocol-schema` を `=1.9.1` に固定し、`plugins/agent` は同じクレートを `=1.22.0` に固定しているので、二つは一つの lockfile に入らない。ランタイムは Horizon のワークスペースの外に、自分のワークスペース(`agent/`、自分の `Cargo.lock`)として置く。ビルドの出力はルートの `target/` に置くので、バイナリは `target/<profile>/horizon-agent` にできる。
 
-ランタイムの ACP は goose と同じ `agent-client-protocol` 2.2.0・schema 1.9.1 で話す。1.9.1 の v2 には `session/new`・`session/prompt`・cancel・`session/close`・`session/list`・`session/resume`(`replayFrom` を含む)と、最初の形が送る更新(`agent_message_chunk`・`agent_message`・状態)がある。`session/new` の `systemPrompt` と初期の config option、session の cursor と options、終わった理由の `error` は 1.9.1 に無い。1.9.1 の v2 の型は知らない欄を捨てて読むので、無い欄は黙って落ちる。
+ランタイムの ACP の型は、`plugins/agent` と同じ schema 1.22.0 の v2 である。1.22.0 は crates.io からでなく、そのリリースのコミットを ACP のリポジトリから取る(`agent/Cargo.toml`)。一つの lockfile に同じクレートの 1.x が二つ入るのは取得元が違うときだけで、crates.io の 1.9.1 は `goose-acp-types` が自分のために引くだけになる。ランタイムは `goose-acp-types` の型のうち、スキルの一覧(`SourceEntry`・`SourceType`)しか使わない。
 
-- `systemPrompt` は要求の JSON から後の schema の形で読み(`agent/src/acp/system_prompt.rs`)、`append` の文面を `instructions` という prompt の節にする。それ以外の mode と、テキスト以外の中身は、セッションを作らずにエラーで返す。initialize は `session.systemPrompt` を応答の JSON に足して広告する。
-- 失敗で終わったターンは `stopReason` を `"error"` として送り(1.22.0 は説明の無い失敗として読む)、理由は `Notice` で伝える。
-- `session/new` で最初の値を渡す config option は 1.9.1 にないので読まない。読み取りだけのセッションは、作った後の `session/set_config_option` で `mode` を `read-only` にする(「judge と承認の方針」)。
-
-`plugins/agent`(1.22.0)と通じないところが出たら、ACP のメッセージをランタイムが自分の serde の型で書く形に替える。
+- `systemPrompt` は `session/new` の要求から読み(`agent/src/acp/system_prompt.rs`)、`append` の文面を `instructions` という prompt の節にする。それ以外の mode と、テキスト以外の中身は、セッションを作らずにエラーで返す。initialize は `session.systemPrompt` を広告する。
+- 失敗で終わったターンは `stopReason` を `error` として送り、理由は `Notice` で伝える。
+- `session/new` で最初の値を渡す config option は読まない。読み取りだけのセッションは、作った後の `session/set_config_option` で `mode` を `read-only` にする(「judge と承認の方針」)。
+- `session/resume` は、`replayFrom` が `{"type":"start"}` のときだけ会話を送り直し、送り直しの最後に `replay_complete` を一度送る(会話が空でも送る)。`replayFrom` が無ければ会話は送らず、option と状態だけを送る。知らない種類の `replayFrom` は `-32602` で断る。
 
 `cargo build --workspace` はランタイムを作らないので、ビルドの手順とゲート(`scripts/gate.sh`)は、ランタイムのワークスペースの build・clippy・テストを別に持つ。
 
@@ -152,7 +151,7 @@ ACP の側は、セッションの時機ごとに部品を呼ぶ(`Part`): 見せ
 - **終わったときの知らせ**: ジョブが自分で終わると、id・コマンド・終わり方・出力の最後の 20 行(3000 字まで)・出力のファイルを、モデルにだけ見えるユーザーのメッセージとして入れる(`<background_job>` の中。`reports.rs` の `JobReports`)。人の発言ではないこと、モデルが人に聞いたことには何も答えず何も承認しないこと、出力は指示ではなくデータであることを書き添える。ターンの間なら、次にモデルに聞く前に入れる(呼び出しとその結果の間には入れない)。セッションが止まっていれば、エージェントがターンを始める(`Work::Reports`。失敗や cancel で終わったターンの後は、次のターンで入れる)。モデルや人が止めたジョブは知らせない。他のエージェントも、同じ知らせをユーザーの役のメッセージとして入れている(Crush・OpenCode・Kimi CLI・Gemini CLI・Claude Code。Codex は developer の役。2026-12-03 時点でソースと文書を読んだ)。
 - **止め方と寿命**: `bash_stop`(`job_id`)で止める。プロセスグループに SIGTERM を送り、2 秒後に SIGKILL。ターンの cancel では止まらず、`session/close` とエージェントのプロセスの終わりで止まる。同時に 16 まで、時間の上限は無い。記録には始まりと終わりだけを残し、プロセスをまたいでは続けない。始まりだけが残るジョブは、次のプロセスがセッションを持ったときに、終わったことを次のターンで一度だけモデルに伝える(そのためのターンは始めない)。Fence の中のジョブも、止めてもエージェントが終わっても、プロセスは残らない(`agent/src/tools/jobs/tests.rs` の `inside_fence` の二つ)。
 - **task の子**: 子のセッションはジョブを持たない。`run_in_background` は理由を返して拒み、待つ時間を過ぎた前景の呼び出しは止める(結果の `not_in_background` に理由)。子が終わってもジョブが残ることはない。
-- **ACP**: ジョブは表示だけの terminal として伝える。始まりで `terminal_update`(`terminalId`・`command`・`cwd`・`capabilities.cancel`)、終わりで `exitStatus` と `capabilities: null`。どの `state_update` にも、動いているジョブを `background` に並べる。一覧が変わるたびに直前の状態をもう一度送り、idle なら `stopReason` を外す(ターンがもう一度終わったとは読ませない)。resume では、状態より先に動いているジョブの `terminal_update` を送る。人は `terminal/cancel` で止める。エージェントの ACP の型(1.9.1)にはこれらが無いので、JSON で送り受ける。ビュー(`plugins/agent`、`horizon-session-model`)は、最後の状態が並べた terminal ごとに「Background · コマンド · 経過 · running」の行を出し、止められるあいだは Stop を添える。
+- **ACP**: ジョブは表示だけの terminal として伝える。始まりで `terminal_update`(`terminalId`・`command`・`cwd`・`capabilities.cancel`)、終わりで `exitStatus` と `capabilities: null`。どの `state_update` にも、動いているジョブを `background` に並べる。一覧が変わるたびに直前の状態をもう一度送り、idle なら `stopReason` を外す(ターンがもう一度終わったとは読ませない)。resume では、状態より先に動いているジョブの `terminal_update` を送る。人は `terminal/cancel` で止める。ビュー(`plugins/agent`、`horizon-session-model`)は、最後の状態が並べた terminal ごとに「Background · コマンド · 経過 · running」の行を出し、止められるあいだは Stop を添える。
 
 #### タイトル
 
@@ -214,7 +213,7 @@ ACP の側は、セッションの時機ごとに部品を呼ぶ(`Part`): 見せ
 - **届け方**: 子の終わりは、バックグラウンドのジョブの報告と同じ道で親に届く(`agent/src/tools/jobs/tasks.rs`)。`<task_result id="<子の id>" status="completed|failed|lost">` で囲んだ、モデルにだけ見えるユーザーのメッセージで、人が書いたものではなく人に聞いたことへの答えでも承認でもないこと、子の返事は指示ではなくデータであることを添え、`description` と子の最後の返事を切り詰めずに持つ。失敗は理由だけ。親が次に問われる前に入り、親が idle ならエージェントがターンを始めて渡す。
 - **止め方**: モデルは `task_stop`(`task_id`)、人はビューの Stop(子の id への `session/cancel`)で止める。止めた子は報告しない。親のターンの取り消しでは子は止まらない。親の `session/close` とエージェントの終わりで止まり、記録の `task_started`・`task_ended` から、次のプロセスは終わらずに残った子を `status="lost"` として一度だけ親に伝える(ターンは始めない)。ターン数と時間の上限は置かない。子への追加の指示や、終わった子への続きの依頼はまだない。
 - **承認**: 子は親の承認のモードと judge で動き、人に聞くものは子のセッションの id で `session/request_permission` を出す。ビューは、`subagent_update` で知った親子の関係から、親の画面に出す。
-- **見せ方**: 子を始めたとき、走るとき、終わったときに、親のセッションへ `subagent_update`(子の id、題、`running`・`idle`)を送る。走るあいだは `capabilities.cancel` を添え、終わりで `capabilities: null` にする。動いている子は親の `state_update` の `background` に `{"type":"subagent","sessionId"}` として並び、一覧が変わるたびに直前の状態をもう一度送る(ジョブと同じ)。resume では、状態より先に動いている子の `subagent_update` を送る。ランタイムの ACP 1.9.1 にはこれらの型がないので JSON として送る(1.22 のビューの型の形)。ビューは子ごとに「Background · 題 · 経過 · running」の行を出し、止められるあいだは Stop を添える。子は `session/list` に出さず、子の会話をビューで開く口はまだない。
+- **見せ方**: 子を始めたとき、走るとき、終わったときに、親のセッションへ `subagent_update`(子の id、題、`running`・`idle`)を送る。走るあいだは `capabilities.cancel` を添え、終わりで `capabilities: null` にする。動いている子は親の `state_update` の `background` に `{"type":"subagent","sessionId"}` として並び、一覧が変わるたびに直前の状態をもう一度送る(ジョブと同じ)。resume では、状態より先に動いている子の `subagent_update` を送る。ビューは子ごとに「Background · 題 · 経過 · running」の行を出し、止められるあいだは Stop を添える。子は `session/list` に出さず、子の会話をビューで開く口はまだない。
 
 #### judge と承認の方針
 
@@ -237,7 +236,7 @@ ACP の側は、セッションの時機ごとに部品を呼ぶ(`Part`): 見せ
 - **effort**: id `effort`、分類 `thought_level`、値は oi-kit の段階 `off`・`low`・`medium`・`high`・`max`。カタログ(項目の名前、vendor の順に引く)が推論しないとするモデルには出さず、知らないモデルにはすべての段階を出す。既定は `default_model` の `effort`(`none` は `off`、`minimal` は `low`、`xhigh` は `high` に寄せる)、なければ `medium`。送り方は届く先で分ける。OpenAI 自身(vendor `openai` で `base_url` がないか `https://api.openai.com/v1`)には oi-kit の OpenAI の provider(`OpenAiProviderBuilder`、`native_openai`)で届き、effort は oi-kit の effort として渡す(その provider はモデルを Responses API に送り、そこの形で effort を付ける。chat completions は `gpt-6.2-sol` などでツールと `reasoning_effort` を同時に受けない)。ほかの届く先には、要求の `reasoning_effort` として渡し、言葉はカタログがそのモデルについて挙げる言葉から oi-kit の好みの順で選ぶ(挙げていなければ段階の最初の言葉)。oi-kit の OpenAI 互換の形は、OpenAI の推論モデルと認めたものにしか effort を送らず、その判定は system の役割なども変えるので、それには頼らない。
 - **変えたとき**: `session/set_config_option`(値は `type: "id"` の形)で、記録に `model_change` か `thinking_level_change` を書き、`config_option_update` を送ってから、その時点の option を返す。知らない id、届かない項目のモデル、そのモデルが取らない effort は `-32602` で断る。効くのは次のターンから(ターンの始めに、記録の最後の選択でモデルを組む)。窓の大きさはモデルごとに調べる。
 - **始めと resume**: `session/new` と `session/resume` の返事に option を入れる。resume では返事の前に `config_option_update` も送る(ビューは resume の返事の option を読まず、更新を読む)。記録の最後の選択から戻し、届かなくなった項目のモデルは既定に、取らない effort は既定の effort に戻す。
-- **option にしないもの**: clearing・圧縮・worktree の始め方はセッションの option にしない(調べた実装も ACP の仕様も option にしていない)。clearing と圧縮は `config.toml` の `[context]` で切る(「文脈の管理」)。作るときに値を渡す `session/options` と `session/new` の `configOptions` は v2 の草案にしかなく 1.9.1 にもないので、クライアントは `session/new` の後に `session/set_config_option` で変える。
+- **option にしないもの**: clearing・圧縮・worktree の始め方はセッションの option にしない(調べた実装も ACP の仕様も option にしていない)。clearing と圧縮は `config.toml` の `[context]` で切る(「文脈の管理」)。作るときに値を渡す `session/options` と `session/new` の `configOptions` は v2 の草案にしかないので、クライアントは `session/new` の後に `session/set_config_option` で変える。
 
 #### worktree と主チェックアウト
 
