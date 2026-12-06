@@ -12,7 +12,7 @@ crate-type = ["cdylib"]
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 horizon-ui = { path = "../../crates/horizon-ui" }
-wit-bindgen = { version = "0.63", features = ["async", "async-spawn", "inter-task-wakeup"] }
+wit-bindgen = { version = "0.64", features = ["async", "async-spawn", "inter-task-wakeup"] }
 
 [lints]
 workspace = true

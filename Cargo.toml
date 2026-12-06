@@ -64,7 +64,7 @@ all = { level = "warn", priority = -1 }
 unused_dependencies = "warn"
 
 [workspace.dependencies]
-remoc = { version = "=0.20.6", default-features = false, features = ["rtc"] }
+remoc = { version = "=0.20.9", default-features = false, features = ["rtc"] }
 # The ACP SDK: an exact pin (docs/acp-agentd-implementation-plan.md). The
 # testkit's client speaks to the agent with it; the agent (`agent/`) has
 # its own, and what the two compare is ACP's own protocol version.

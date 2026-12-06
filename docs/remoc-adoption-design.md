@@ -125,6 +125,22 @@ were read against each other and the two were run against each other.
   surface test reads the fields serde is asked for instead of reading a
   request written out as JSON.
 
+#### 0.20.6 to 0.20.9 (2026-12)
+
+The two releases' sources were read against each other; the two were not
+run against each other.
+
+- **chmux's messages are unchanged** (`src/chmux/msg.rs` is the same
+  file). What changed in chmux is the order of two things one end sends:
+  the closing of a port accepted tentatively is held back until the
+  acceptance or the rejection before it is queued.
+- **The codec is unchanged** (`src/codec` is the same tree).
+- **A oneshot receiver is serialized as it was.** It serializes by hand
+  now, through a newtype renamed to `Receiver` around the mpsc receiver:
+  the shape the derive wrote.
+- The `otel` feature is split by OpenTelemetry version; Horizon enables
+  none of them.
+
 The bus-factor risk is accepted with eyes open: remoc has a small
 maintainer set and no large ecosystem behind it. Mitigations: chmux has
 been wire-stable since 2021; Horizon's usage surface is narrow (rtc

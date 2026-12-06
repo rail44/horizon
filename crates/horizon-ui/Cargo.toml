@@ -36,7 +36,7 @@ anyrender_vello_cpu = { version = "0.19", optional = true }
 blitz-paint = { workspace = true, optional = true }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-wit-bindgen = { version = "0.63", features = ["async", "async-spawn", "inter-task-wakeup"] }
+wit-bindgen = { version = "0.64", features = ["async", "async-spawn", "inter-task-wakeup"] }
 
 [lints]
 workspace = true

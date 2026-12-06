@@ -15,7 +15,7 @@ horizon-ui = { path = "../../crates/horizon-ui" }
 horizon-components = { path = "../../crates/horizon-components" }
 horizon-markdown = { path = "../../crates/horizon-markdown" }
 keyboard-types = "0.8"
-wit-bindgen = { version = "0.63", features = ["async", "async-spawn", "inter-task-wakeup"] }
+wit-bindgen = { version = "0.64", features = ["async", "async-spawn", "inter-task-wakeup"] }
 
 [lints]
 workspace = true

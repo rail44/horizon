@@ -23,7 +23,7 @@ serde_json = "1.0"
 # The workspace's id of a session whose agent names it by what is not a
 # UUID: one made from the agent's name and its own.
 uuid = { version = "1.18", default-features = false, features = ["v5"] }
-wit-bindgen = { version = "0.63", features = ["async", "async-spawn", "inter-task-wakeup"] }
+wit-bindgen = { version = "0.64", features = ["async", "async-spawn", "inter-task-wakeup"] }
 
 [lints]
 workspace = true
