@@ -33,9 +33,10 @@
 mod checks;
 mod plugin;
 
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use lightningcss::css_modules::{Config, Pattern};
+use lightningcss::css_modules::{Config, CssModuleExports, Pattern};
 use lightningcss::stylesheet::{ParserOptions, PrinterOptions, StyleSheet};
 use proc_macro::TokenStream;
 use quote::{format_ident, quote};
@@ -93,6 +94,42 @@ fn constant(class: &str) -> String {
         .collect()
 }
 
+/// The names the printed sheet exports as classes: those `code` has a rule
+/// for, since an animation's name is declared too.
+fn classes(exports: CssModuleExports, code: &str) -> Vec<(String, String)> {
+    let mut classes: Vec<(String, String)> = (exports.into_iter())
+        .map(|(local, export)| (local, export.name))
+        .filter(|(_, name)| code.contains(&format!(".{name}")))
+        .collect();
+    classes.sort();
+    classes
+}
+
+/// One constant per class, named by it, each where no earlier class is
+/// named by the same one.
+fn constants(classes: &[(String, String)]) -> Result<Vec<proc_macro2::TokenStream>, String> {
+    let mut named = HashMap::<String, &str>::new();
+    let mut constants = Vec::new();
+    for (local, name) in classes {
+        let constant = constant(local);
+        if syn::parse_str::<syn::Ident>(&constant).is_err() {
+            return Err(format!("the class `{local}` cannot be named by a constant"));
+        }
+        if let Some(other) = named.insert(constant.clone(), local) {
+            return Err(format!(
+                "the classes `{other}` and `{local}` are both `{constant}`"
+            ));
+        }
+        let constant = format_ident!("{constant}");
+        let said = format!("The class `{local}`.");
+        constants.push(quote! {
+            #[doc = #said]
+            pub const #constant: ::horizon_ui::Class = ::horizon_ui::Class::new(#name, &__SHEET);
+        });
+    }
+    Ok(constants)
+}
+
 fn module(css: &str, written_colors: bool) -> Result<proc_macro2::TokenStream, String> {
     // The sheet's name: the same CSS is the same sheet wherever it is
     // written.
@@ -122,32 +159,8 @@ fn module(css: &str, written_colors: bool) -> Result<proc_macro2::TokenStream, S
         })
         .map_err(|error| error.to_string())?;
     let code = printed.code;
-    let mut classes: Vec<(String, String)> = (printed.exports.unwrap_or_default().into_iter())
-        .map(|(local, export)| (local, export.name))
-        // The names that are classes: an animation's name is declared too.
-        .filter(|(_, name)| code.contains(&format!(".{name}")))
-        .collect();
-    classes.sort();
-    let mut constants = Vec::new();
-    for (index, (local, name)) in classes.iter().enumerate() {
-        let constant = constant(local);
-        if syn::parse_str::<syn::Ident>(&constant).is_err() {
-            return Err(format!("the class `{local}` cannot be named by a constant"));
-        }
-        if let Some((other, _)) =
-            (classes[..index].iter()).find(|(other, _)| self::constant(other) == constant)
-        {
-            return Err(format!(
-                "the classes `{other}` and `{local}` are both `{constant}`"
-            ));
-        }
-        let constant = format_ident!("{constant}");
-        let said = format!("The class `{local}`.");
-        constants.push(quote! {
-            #[doc = #said]
-            pub const #constant: ::horizon_ui::Class = ::horizon_ui::Class::new(#name, &__SHEET);
-        });
-    }
+    let classes = classes(printed.exports.unwrap_or_default(), &code);
+    let constants = constants(&classes)?;
     Ok(quote! {
         #[doc(hidden)]
         pub const __SHEET: ::horizon_ui::Sheet = ::horizon_ui::Sheet::new(#id, #code);
