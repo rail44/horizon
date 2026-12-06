@@ -155,21 +155,15 @@ pub fn to_request(
         Subcommand::ReloadTerminalRuntime => invoke(command_name, serde_json::json!({})),
         Subcommand::ReloadConfig => invoke(command_name, serde_json::json!({})),
         Subcommand::OpenTerminalInSessionDirectory => invoke(command_name, serde_json::json!({})),
-        Subcommand::Sessions => Request::Query(Query {
-            what: command_name.to_string(),
-        }),
-        Subcommand::State => Request::Query(Query {
-            what: command_name.to_string(),
-        }),
+        Subcommand::Sessions => query(command_name),
+        Subcommand::State => query(command_name),
         Subcommand::ExtensionUse { file } => {
             invoke(command_name, serde_json::json!({ "file": file }))
         }
         Subcommand::ExtensionReset { name } => {
             invoke(command_name, serde_json::json!({ "name": name }))
         }
-        Subcommand::ExtensionList => Request::Query(Query {
-            what: command_name.to_string(),
-        }),
+        Subcommand::ExtensionList => query(command_name),
     }
 }
 
@@ -210,10 +204,18 @@ fn wave_option(text: Option<&str>) -> String {
     }
 }
 
+/// An [`Invoke`] of `command` with `args`.
 fn invoke(command: &str, args: serde_json::Value) -> Request {
     Request::Invoke(Invoke {
         command: command.to_string(),
         args,
+    })
+}
+
+/// A [`Query`] of `command`.
+fn query(command: &str) -> Request {
+    Request::Query(Query {
+        what: command.to_string(),
     })
 }
 
