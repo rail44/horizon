@@ -57,7 +57,9 @@ fn read_under(root: &Path, path: &str, most: u64) -> Result<Vec<u8>, FinderUnrea
     // first.)
     let file = root.join(path).canonicalize().map_err(said)?;
     if !file.starts_with(root) {
-        return Err(refused(format!("{path} is not under the session's directory")));
+        return Err(refused(format!(
+            "{path} is not under the session's directory"
+        )));
     }
     let size = std::fs::metadata(&file).map_err(said)?;
     if !size.is_file() {

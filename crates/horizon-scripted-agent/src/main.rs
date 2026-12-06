@@ -26,7 +26,8 @@
 //!   call running for 40 ms, then says `read <n> files`;
 //! - any other prompt comes back with the blocks it was sent in, and the
 //!   answer names the links and images among them; started with
-//!   `--images`, the agent takes images in a prompt;
+//!   `--images`, the agent takes images in a prompt, and with
+//!   `--embedded`, files embedded in one;
 //! - `links <text>`: it sends tool output and a Markdown reply with URLs;
 //! - `plan`, `plan text`: it makes a plan, a list of five steps or a
 //!   Markdown one, tells the context and cost so far, and says `planned`;
@@ -286,11 +287,19 @@ fn main() {
                 let mut takes = v2::SessionCapabilities::new()
                     .mcp(v2::McpCapabilities::new().stdio(v2::McpStdioCapabilities::new()))
                     .system_prompt(v2::SessionSystemPromptCapabilities::new());
-                // (Images in a prompt, when started with `--images`.)
-                if std::env::args().any(|arg| arg == "--images") {
-                    takes = takes.prompt(
-                        v2::PromptCapabilities::new().image(v2::PromptImageCapabilities::new()),
-                    );
+                // (Images in a prompt when started with `--images`, and
+                // files embedded in one with `--embedded`.)
+                let given = |flag: &str| std::env::args().any(|arg| arg == flag);
+                if given("--images") || given("--embedded") {
+                    let mut prompt = v2::PromptCapabilities::new();
+                    if given("--images") {
+                        prompt = prompt.image(v2::PromptImageCapabilities::new());
+                    }
+                    if given("--embedded") {
+                        prompt =
+                            prompt.embedded_context(v2::PromptEmbeddedContextCapabilities::new());
+                    }
+                    takes = takes.prompt(prompt);
                 }
                 let capabilities = v2::AgentCapabilities::new().session(takes);
                 let answer = v2::InitializeResponse::new(
@@ -579,6 +588,12 @@ fn main() {
                             v2::ContentBlock::Image(image) => {
                                 Some(format!(" (with an image, {})", image.mime_type.0))
                             }
+                            v2::ContentBlock::Resource(resource) => match &resource.resource {
+                                v2::EmbeddedResourceResource::TextResourceContents(file) => {
+                                    Some(format!(" (with the file {}: {})", file.uri, file.text))
+                                }
+                                _ => None,
+                            },
                             _ => None,
                         })
                         .collect();

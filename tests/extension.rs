@@ -1430,7 +1430,10 @@ fn an_extension_reads_a_file_of_a_session_it_hosts() {
         other => panic!("{path}: {other:?}"),
     };
     assert!(refused("large.txt").contains("too large: 9"));
-    let away = format!("../{}/secret.txt", outside.file_name().unwrap().to_string_lossy());
+    let away = format!(
+        "../{}/secret.txt",
+        outside.file_name().unwrap().to_string_lossy()
+    );
     for path in [away.as_str(), "link.txt"] {
         let why = refused(path);
         assert!(why.contains("not under the session's directory"), "{why}");

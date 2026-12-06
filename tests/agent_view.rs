@@ -800,8 +800,8 @@ fn a_click_on_a_command_offered_puts_it_in_the_field() {
 }
 
 /// A directory of a few files, and a session started in it, the keys in
-/// its composer; its agent takes images when `images`.
-fn among_files(name: &str, images: bool) -> (Opened, PathBuf) {
+/// its composer; its agent given `arguments`.
+fn among_files(name: &str, arguments: &[&str]) -> (Opened, PathBuf) {
     let directory =
         std::env::temp_dir().join(format!("hz-agent-view-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&directory);
@@ -814,7 +814,6 @@ fn among_files(name: &str, images: bool) -> (Opened, PathBuf) {
         std::fs::write(directory.join(file), "x").unwrap();
     }
     let directory = directory.canonicalize().unwrap();
-    let arguments: &[&str] = if images { &["--images"] } else { &[] };
     let opened = open_given(0, horizon_config::RawConfig::default(), arguments);
     // (Where the shell started the session, as it records it.)
     let session = SessionId::from_uuid(opened.session.parse().unwrap());
@@ -842,7 +841,7 @@ fn attached(opened: &Opened, within: NodeId) -> Vec<String> {
 /// with the prompt as a link to the file, which the message sent shows.
 #[test]
 fn an_at_offers_the_sessions_files_and_the_one_picked_goes_with_the_prompt() {
-    let (opened, directory) = among_files("at", false);
+    let (opened, directory) = among_files("at", &[]);
     opened.commit("see @");
     opened.until("the files", || commands_offered(&opened).len() == 3);
     opened.commit("mo");
@@ -903,12 +902,47 @@ fn paste_image(opened: &Opened) {
     opened.app.resolve();
 }
 
+/// The file picked after an `@`, and sent.
+fn send_file(opened: &Opened, named: &str) {
+    opened.commit(&format!("@{named}"));
+    opened.until("the file", || commands_offered(opened).len() == 1);
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the files put away", || commands_offered(opened).is_empty());
+    opened.press(NamedKey::Enter, Code::Enter, false);
+}
+
+/// For an agent that takes files embedded in a prompt, a file picked goes
+/// with its text; one too large for that, as a link to it. For one that
+/// takes images, a file that is an image goes as the image, which the
+/// message sent shows.
+#[test]
+fn a_file_picked_goes_as_its_text_or_as_the_image_it_is_where_the_agent_takes_them() {
+    let (opened, directory) = among_files("embedded", &["--embedded", "--images"]);
+    std::fs::write(directory.join("large.txt"), vec![b'x'; (256 << 10) + 1]).unwrap();
+    std::fs::write(directory.join("shot.png"), PNG).unwrap();
+    let at = |file: &str| format!("file://{}/{file}", directory.display());
+    send_file(&opened, "notes");
+    let embedded = format!("(with the file {}: x)", at("notes.md"));
+    opened.until("the file's text", || opened.text().contains(&embedded));
+    send_file(&opened, "large");
+    let linked = format!("(with the link {})", at("large.txt"));
+    opened.until("the link", || opened.text().contains(&linked));
+    send_file(&opened, "shot");
+    opened.until("the image", || {
+        opened.text().contains("(with an image, image/png)")
+    });
+    let sent = opened.all("user");
+    assert_eq!(attached(&opened, sent[0]), ["notes.md"]);
+    assert_eq!(attached(&opened, sent[1]), ["large.txt"]);
+    assert_eq!(attached(&opened, sent[2]), ["image"]);
+}
+
 /// An image pasted into the composer of an agent that takes images is
 /// attached, drawn small, and goes with the prompt, with no text too; the
 /// message sent shows it.
 #[test]
 fn an_image_pasted_is_attached_and_goes_with_the_prompt() {
-    let (opened, _) = among_files("image", true);
+    let (opened, _) = among_files("image", &["--images"]);
     let composer = opened.all("composer")[0];
     paste_image(&opened);
     opened.until("the image attached", || {
@@ -927,7 +961,7 @@ fn an_image_pasted_is_attached_and_goes_with_the_prompt() {
 /// composer says so until something is typed.
 #[test]
 fn an_image_pasted_for_an_agent_that_takes_none_is_refused() {
-    let (opened, _) = among_files("no-image", false);
+    let (opened, _) = among_files("no-image", &[]);
     let composer = opened.all("composer")[0];
     paste_image(&opened);
     opened.until("the refusal", || {

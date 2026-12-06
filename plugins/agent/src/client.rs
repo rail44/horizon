@@ -98,20 +98,24 @@ pub enum Carried {
     Image { mime_type: String, data: String },
 }
 
-impl Carried {
-    /// The block of a prompt it is: a file as a link to it, which every
-    /// agent takes.
-    fn block(self) -> v2::ContentBlock {
-        match self {
-            Self::File { directory, path } => {
-                let name = path.rsplit('/').next().unwrap_or(&path).to_string();
-                let whole = format!("{}/{path}", directory.trim_end_matches('/'));
-                v2::ContentBlock::ResourceLink(v2::ResourceLink::new(name, file_uri(&whole)))
-            }
-            Self::Image { mime_type, data } => {
-                v2::ContentBlock::Image(v2::ImageContent::new(data, mime_type))
-            }
-        }
+/// The most bytes of a file whose text is embedded in a prompt: a larger
+/// one is linked to.
+const TEXT_MOST: u64 = 256 << 10;
+
+/// The most bytes of an image file sent in a prompt: what an image pasted
+/// may be.
+const IMAGE_MOST: u64 = 16 << 20;
+
+/// The media type of the image a file named `name` is, by its extension:
+/// those sent as images.
+fn image_type(name: &str) -> Option<&'static str> {
+    let (_, extension) = name.rsplit_once('.')?;
+    match extension.to_ascii_lowercase().as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        _ => None,
     }
 }
 
@@ -877,6 +881,53 @@ impl Session {
         (takes.prompt.as_ref()).is_some_and(|prompt| prompt.image.is_some())
     }
 
+    /// Whether the agent takes files embedded in a prompt: only then is a
+    /// file's text sent, and a link to it otherwise.
+    fn takes_embedded(&self) -> bool {
+        let takes = self.generation.takes.borrow();
+        (takes.prompt.as_ref()).is_some_and(|prompt| prompt.embedded_context.is_some())
+    }
+
+    /// The block of a prompt the file at `path` under `directory` is: an
+    /// image, where it is one and the agent takes images; its text, where
+    /// the agent takes files embedded; a link to it otherwise, and where
+    /// it is too large, is not text, or cannot be read.
+    async fn file_block(&self, directory: &str, path: &str) -> v2::ContentBlock {
+        use base64::Engine;
+        use horizon_ui::guest::finder;
+
+        let name = path.rsplit('/').next().unwrap_or(path).to_string();
+        let uri = file_uri(&format!("{}/{path}", directory.trim_end_matches('/')));
+        let link =
+            || v2::ContentBlock::ResourceLink(v2::ResourceLink::new(name.clone(), uri.clone()));
+        let read = |most: u64| finder::read_file(self.id.clone(), path.to_string(), most);
+        if let Some(mime_type) = image_type(&name) {
+            if !self.takes_images() {
+                return link();
+            }
+            return match read(IMAGE_MOST).await {
+                Ok(bytes) => {
+                    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+                    let image = v2::ImageContent::new(data, mime_type).uri(uri.clone());
+                    v2::ContentBlock::Image(image)
+                }
+                Err(_) => link(),
+            };
+        }
+        if !self.takes_embedded() {
+            return link();
+        }
+        match read(TEXT_MOST).await.map(String::from_utf8) {
+            Ok(Ok(text)) => v2::ContentBlock::Resource(v2::EmbeddedResource::new(
+                v2::EmbeddedResourceResource::TextResourceContents(v2::TextResourceContents::new(
+                    text,
+                    uri.clone(),
+                )),
+            )),
+            _ => link(),
+        }
+    }
+
     /// Sends a prompt; what refuses it is said in the session.
     pub fn prompt(self: &Rc<Self>, text: String) {
         self.prompt_with(text, Vec::new());
@@ -891,7 +942,16 @@ impl Session {
             if !text.is_empty() || carried.is_empty() {
                 blocks.push(text.into());
             }
-            blocks.extend(carried.into_iter().map(Carried::block));
+            for carried in carried {
+                blocks.push(match carried {
+                    Carried::File { directory, path } => {
+                        session.file_block(&directory, &path).await
+                    }
+                    Carried::Image { mime_type, data } => {
+                        v2::ContentBlock::Image(v2::ImageContent::new(data, mime_type))
+                    }
+                });
+            }
             let request = v2::PromptRequest::new(session.own.clone(), blocks);
             let sent = (session.generation.connection)
                 .request::<Value>(AGENT_METHOD_NAMES.session_prompt, &request)

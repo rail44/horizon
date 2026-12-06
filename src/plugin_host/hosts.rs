@@ -422,17 +422,15 @@ impl<T: Send> super::finder_imports::horizon::ui::finder::HostWithStore<T> for H
         session_id: String,
         path: String,
         most: u64,
-    ) -> wasmtime::Result<Result<Vec<u8>, super::finder_imports::horizon::ui::finder::Unread>>
-    {
+    ) -> wasmtime::Result<Result<Vec<u8>, super::finder_imports::horizon::ui::finder::Unread>> {
         use super::finder_imports::horizon::ui::finder::Unread;
 
         let (answer, answered) = tokio::sync::oneshot::channel();
         accessor.with(|mut access| -> wasmtime::Result<()> {
             let state = access.get();
             state.may("finder", "read-file")?;
-            (state.left.lock().unwrap().asked).push(Asked::ReadFile(
-                session_id, path, most, answer,
-            ));
+            (state.left.lock().unwrap().asked)
+                .push(Asked::ReadFile(session_id, path, most, answer));
             Ok(())
         })?;
         Ok(match answered.await {
