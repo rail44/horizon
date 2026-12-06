@@ -106,9 +106,7 @@ async fn dispatch(
     let (top, json, all) = (*top, *json, *all);
     match command {
         "add" => {
-            let title = positionals
-                .first()
-                .ok_or_else(|| "add requires a <title>".to_string())?;
+            let title = text_at(positionals, 0, "add requires a <title>")?;
             let parent_id = parent
                 .as_deref()
                 .map(parse_id)
@@ -153,9 +151,7 @@ async fn dispatch(
         }
         "comment" => {
             let id = id_at(positionals, 0, "comment requires an <id>")?;
-            let text = positionals
-                .get(1)
-                .ok_or_else(|| "comment requires <text>".to_string())?;
+            let text = text_at(positionals, 1, "comment requires <text>")?;
             let author = author
                 .as_deref()
                 .ok_or_else(|| "comment requires --author".to_string())?;
@@ -185,9 +181,7 @@ async fn dispatch(
         }
         "set-status" => {
             let id = id_at(positionals, 0, "set-status requires an <id>")?;
-            let s = positionals
-                .get(1)
-                .ok_or_else(|| "set-status requires a <status>".to_string())?;
+            let s = text_at(positionals, 1, "set-status requires a <status>")?;
             store.set_status(id, s).await.map_err(|e| e.to_string())?;
             let _ = writeln!(stdout, "Item {id} -> status: {s}");
             Ok(())
@@ -284,10 +278,17 @@ fn watch(store: &Store, since: Option<u64>, stdout: &mut impl Write) -> Result<(
     }
 }
 
+/// The text `positionals[index]` is, or `missing` when there is none.
+fn text_at<'a>(positionals: &'a [String], index: usize, missing: &str) -> Result<&'a str, String> {
+    positionals
+        .get(index)
+        .map(String::as_str)
+        .ok_or_else(|| missing.to_string())
+}
+
 /// The id `positionals[index]` names, or `missing` when there is none.
 fn id_at(positionals: &[String], index: usize, missing: &str) -> Result<u64, String> {
-    let text = positionals.get(index).ok_or_else(|| missing.to_string())?;
-    parse_id(text).map_err(|e| e.to_string())
+    parse_id(text_at(positionals, index, missing)?).map_err(|e| e.to_string())
 }
 
 fn parse_id(s: &str) -> Result<u64, StoreError> {
