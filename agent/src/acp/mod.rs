@@ -267,6 +267,17 @@ impl Agent {
         request: v2::ResumeSessionRequest,
     ) -> Result<v2::ResumeSessionResponse, RpcError> {
         let id = request.session_id.0.to_string();
+        // Whether the client asked for the conversation again; from its
+        // start is the one place this agent replays from.
+        let replays = match &request.replay_from {
+            None => false,
+            Some(v2::ReplayFrom::Start(_)) => true,
+            Some(_) => {
+                return Err(RpcError::invalid_params(
+                    "this agent replays a session only from its start",
+                ));
+            }
+        };
         let session = match self.held(&id) {
             Some(session) => session,
             None => {
@@ -285,9 +296,12 @@ impl Agent {
         let options = self.config_options(&id);
         self.update(&id, updates::options(options.clone()));
         self.list_models_for(&id);
-        let root = session.store.place().root().to_path_buf();
-        for update in updates::replay(&loaded.folded.conversation, &root, &self.calls) {
-            self.update(&id, update);
+        if replays {
+            let root = session.store.place().root().to_path_buf();
+            for update in updates::replay(&loaded.folded.conversation, &root, &self.calls) {
+                self.update(&id, update);
+            }
+            self.update(&id, updates::replayed());
         }
         // What its parts show, before a state lists what runs.
         for part in &session.parts {
