@@ -202,16 +202,22 @@ const USED: &[(&str, &[&str])] = &[
 ];
 
 impl Uses {
+    /// The interface a manifest's `name` is of, and the one thing of it
+    /// where the name is one (`workspace`, `workspace.set-cursor`).
+    fn split(name: &str) -> (&str, Option<&str>) {
+        match name.split_once('.') {
+            Some((interface, item)) => (interface, Some(item)),
+            None => (name, None),
+        }
+    }
+
     /// The names a manifest says, each one of the host's.
     pub fn new(names: Vec<String>) -> Result<Self, String> {
         for name in &names {
             if name.starts_with(PROVIDED) {
                 continue;
             }
-            let (interface, item) = match name.split_once('.') {
-                Some((interface, item)) => (interface, Some(item)),
-                None => (name.as_str(), None),
-            };
+            let (interface, item) = Self::split(name);
             let known = (USED.iter())
                 .find(|(of, _)| *of == interface)
                 .is_some_and(|(_, items)| item.is_none_or(|item| items.contains(&item)));
@@ -231,9 +237,9 @@ impl Uses {
     /// Whether `item` of `interface` is used: the interface is named, or
     /// it is.
     fn allows(&self, interface: &str, item: &str) -> bool {
-        (self.0.iter()).any(|name| match name.split_once('.') {
-            Some((of, named)) => of == interface && named == item,
-            None => name == interface,
+        (self.0.iter()).any(|name| {
+            let (of, named) = Self::split(name);
+            of == interface && named.is_none_or(|named| named == item)
         })
     }
 }
