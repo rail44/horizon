@@ -105,32 +105,67 @@ fn collect_warnings(contents: &str) -> Vec<String> {
         // as `RawConfig` before reaching this function.
         return Vec::new();
     };
-    let mut warnings = Vec::new();
-    for key in root.keys() {
-        if !TOP_LEVEL_KEYS.contains(&key.as_str()) {
-            warnings.push(format!(
-                "unrecognized top-level key {key:?}, ignoring (see config.example.toml for the recognized names)"
-            ));
-        }
-    }
+    let mut warnings = top_level_key_warnings(&root);
     warnings.extend(model_pair_warnings(&root));
-    for section in SECTIONS {
-        let Some(toml::Value::Table(table)) = root.get(section.name) else {
-            continue;
-        };
-        for key in table.keys() {
-            if !section.known_keys.contains(&key.as_str()) {
-                warnings.push(format!(
-                    "[{}]: unrecognized key {key:?}, ignoring (see config.example.toml for the recognized names)",
-                    section.name
-                ));
-            }
-        }
-    }
+    warnings.extend(section_key_warnings(&root));
     warnings.extend(project_grant_warnings(&root));
     warnings.extend(provider_entry_warnings(&root));
     warnings.extend(agent_entry_warnings(&root));
     warnings.sort();
+    warnings
+}
+
+/// The keys of `table` that `known` does not name.
+fn unrecognized_keys<'a>(
+    table: &'a toml::Table,
+    known: &'a [&'a str],
+) -> impl Iterator<Item = &'a str> + 'a {
+    table
+        .keys()
+        .map(String::as_str)
+        .filter(move |key| !known.contains(key))
+}
+
+/// Pushes the probable-typo warning for every key of `table` that `known`
+/// does not name, each said of `at` (a table as a diagnostic names it).
+fn push_unrecognized_keys(
+    warnings: &mut Vec<String>,
+    table: &toml::Table,
+    known: &[&str],
+    at: &str,
+) {
+    for key in unrecognized_keys(table, known) {
+        warnings.push(format!(
+            "{at}: unrecognized key {key:?}, ignoring (see config.example.toml for the recognized names)"
+        ));
+    }
+}
+
+/// The top-level keys nothing reads.
+fn top_level_key_warnings(root: &toml::Table) -> Vec<String> {
+    unrecognized_keys(root, TOP_LEVEL_KEYS)
+        .map(|key| {
+            format!(
+                "unrecognized top-level key {key:?}, ignoring (see config.example.toml for the recognized names)"
+            )
+        })
+        .collect()
+}
+
+/// The keys of each [`SECTIONS`] table that its typed config does not read.
+fn section_key_warnings(root: &toml::Table) -> Vec<String> {
+    let mut warnings = Vec::new();
+    for section in SECTIONS {
+        let Some(toml::Value::Table(table)) = root.get(section.name) else {
+            continue;
+        };
+        push_unrecognized_keys(
+            &mut warnings,
+            table,
+            section.known_keys,
+            &format!("[{}]", section.name),
+        );
+    }
     warnings
 }
 
@@ -147,13 +182,11 @@ fn model_pair_warnings(root: &toml::Table) -> Vec<String> {
                     super::DEFAULT_MODEL_KEY => DEFAULT_MODEL_PAIR_KEYS,
                     _ => MODEL_PAIR_KEYS,
                 };
-                for inner in table.keys() {
-                    if !known.contains(&inner.as_str()) {
-                        warnings.push(format!(
-                            "{key}: unrecognized key {inner:?}, ignoring (expected only {})",
-                            known.join(", ")
-                        ));
-                    }
+                for inner in unrecognized_keys(table, known) {
+                    warnings.push(format!(
+                        "{key}: unrecognized key {inner:?}, ignoring (expected only {})",
+                        known.join(", ")
+                    ));
                 }
             }
             Some(_) => warnings.push(format!(
@@ -178,12 +211,10 @@ fn provider_entry_warnings(root: &toml::Table) -> Vec<String> {
         let toml::Value::Table(table) = entry else {
             continue;
         };
-        for key in table.keys() {
-            if !PROVIDER_ENTRY_KEYS.contains(&key.as_str()) {
-                warnings.push(format!(
-                    "[[providers]]: entry {index} unrecognized key {key:?}, ignoring (see config.example.toml for the recognized names)"
-                ));
-            }
+        for key in unrecognized_keys(table, PROVIDER_ENTRY_KEYS) {
+            warnings.push(format!(
+                "[[providers]]: entry {index} unrecognized key {key:?}, ignoring (see config.example.toml for the recognized names)"
+            ));
         }
     }
     warnings
@@ -203,13 +234,12 @@ fn agent_entry_warnings(root: &toml::Table) -> Vec<String> {
             ));
             continue;
         };
-        for key in table.keys() {
-            if !AGENT_ENTRY_KEYS.contains(&key.as_str()) {
-                warnings.push(format!(
-                    "[agents.{name}]: unrecognized key {key:?}, ignoring (see config.example.toml for the recognized names)"
-                ));
-            }
-        }
+        push_unrecognized_keys(
+            &mut warnings,
+            table,
+            AGENT_ENTRY_KEYS,
+            &format!("[agents.{name}]"),
+        );
     }
     warnings
 }
@@ -219,10 +249,10 @@ fn agent_entry_warnings(root: &toml::Table) -> Vec<String> {
 /// section: serde's `#[serde(default)]` would otherwise turn a misspelled
 /// `tree = [...]` into a silently empty grant list.
 fn project_grant_warnings(root: &toml::Table) -> Vec<String> {
-    let Some(toml::Value::Array(entries)) = root.get("grants").and_then(|grants| match grants {
-        toml::Value::Table(table) => table.get("project"),
-        _ => None,
-    }) else {
+    let Some(toml::Value::Table(grants)) = root.get("grants") else {
+        return Vec::new();
+    };
+    let Some(toml::Value::Array(entries)) = grants.get("project") else {
         return Vec::new();
     };
     let mut warnings = Vec::new();
@@ -230,14 +260,12 @@ fn project_grant_warnings(root: &toml::Table) -> Vec<String> {
         let toml::Value::Table(entry) = entry else {
             continue;
         };
-        for key in entry.keys() {
-            if !PROJECT_GRANT_KEYS.contains(&key.as_str()) {
-                warnings.push(format!(
-                    "[[grants.project]]: unrecognized key {key:?}, ignoring (see \
-                     config.example.toml for the recognized names)"
-                ));
-            }
-        }
+        push_unrecognized_keys(
+            &mut warnings,
+            entry,
+            PROJECT_GRANT_KEYS,
+            "[[grants.project]]",
+        );
     }
     warnings
 }
