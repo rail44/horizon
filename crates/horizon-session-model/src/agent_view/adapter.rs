@@ -590,10 +590,9 @@ fn notice(item: &AgentFrameItem) -> Option<Notice> {
             },
             notice.text.clone(),
         ),
-        AgentFrameItem::Compaction(compaction) => (
-            Tone::Muted,
-            format!("History compacted: {}", compaction.summary),
-        ),
+        // Its summary is what the model is sent in the history's place,
+        // pages long: the line says only that it happened.
+        AgentFrameItem::Compaction(_) => (Tone::Muted, "History compacted".to_string()),
         _ => return None,
     };
     Some(Notice { tone, text })
@@ -1215,7 +1214,7 @@ mod tests {
             assistant_delta("a"),
             AgentFrameItem::Compaction(Compaction {
                 id: "c1".to_string(),
-                summary: "12 tool outputs, 31204 characters reclaimed".to_string(),
+                summary: "## Goal\nWhat the model is sent in the place of the history".to_string(),
             }),
             AgentFrameItem::Error("boom".to_string()),
             turn_end(TurnEndReason::Failed),
@@ -1238,10 +1237,7 @@ mod tests {
                     Tone::Warning,
                     "Provider rate limited (attempt 2, retrying in 2s)".to_string()
                 ),
-                (
-                    Tone::Muted,
-                    "History compacted: 12 tool outputs, 31204 characters reclaimed".to_string()
-                ),
+                (Tone::Muted, "History compacted".to_string()),
                 (Tone::Danger, "boom".to_string()),
                 (Tone::Danger, "gone".to_string()),
             ]
