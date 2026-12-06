@@ -189,6 +189,9 @@ fn diff_value(path: &str, old: &Value, new: &Value, out: &mut Classification) {
     }
 }
 
+/// Compares two objects member by member: a key only `old` has, a key both
+/// have with different values, and a key only `new` has each follow their own
+/// rule.
 fn diff_object(
     path: &str,
     old: &Map<String, Value>,
@@ -196,50 +199,78 @@ fn diff_object(
     out: &mut Classification,
 ) {
     for (key, old_value) in old {
-        let child = format!("{path}/{key}");
-        let Some(new_value) = new.get(key) else {
-            if key == "required" {
-                out.additive
-                    .push(format!("{child}: every member became optional"));
-            } else if ANNOTATION_KEYS.contains(&key.as_str()) {
-                out.additive.push(format!("{child}: annotation removed"));
-            } else {
-                out.violations.push(format!("{child}: removed (reshape)"));
-            }
-            continue;
-        };
-        if old_value == new_value {
-            continue;
-        }
-        match key.as_str() {
-            "properties" | "$defs" | "definitions" => {
-                diff_named_map(&child, old_value, new_value, out)
-            }
-            // A hub's methods: one may be added, never removed.
-            key if path == "#" && key.ends_with("_hub") => {
-                diff_named_map(&child, old_value, new_value, out)
-            }
-            "required" => diff_required(&child, old_value, new_value, out),
-            "enum" => diff_appended_values(&child, old_value, new_value, out),
-            "anyOf" | "oneOf" => diff_appended_subschemas(&child, old_value, new_value, out),
-            key if ANNOTATION_KEYS.contains(&key) => {
-                out.additive.push(format!("{child}: annotation changed"));
-            }
-            _ => diff_value(&child, old_value, new_value, out),
+        match new.get(key) {
+            None => diff_removed_key(path, key, out),
+            Some(new_value) if new_value == old_value => {}
+            Some(new_value) => diff_changed_key(path, key, old_value, new_value, out),
         }
     }
-    for (key, _) in new.iter().filter(|(key, _)| !old.contains_key(*key)) {
-        let child = format!("{path}/{key}");
-        if ANNOTATION_KEYS.contains(&key.as_str()) {
-            out.additive.push(format!("{child}: annotation added"));
-        } else {
-            // A brand-new structural keyword — including a `required` array
-            // appearing where there was none — tightens or reshapes what
-            // decodes; only annotations may appear freely.
-            out.violations
-                .push(format!("{child}: added constraint (reshape)"));
-        }
+    for key in added_keys(old, new) {
+        diff_added_key(path, key, out);
     }
+}
+
+/// A key `old` has and `new` does not: a dropped `required` entry (a field
+/// gained `#[serde(default)]`) and an annotation are additive, anything else
+/// is a reshape.
+fn diff_removed_key(path: &str, key: &str, out: &mut Classification) {
+    let child = format!("{path}/{key}");
+    if key == "required" {
+        out.additive
+            .push(format!("{child}: every member became optional"));
+    } else if ANNOTATION_KEYS.contains(&key) {
+        out.additive.push(format!("{child}: annotation removed"));
+    } else {
+        out.violations.push(format!("{child}: removed (reshape)"));
+    }
+}
+
+/// A key both objects have, with different values: each structural keyword
+/// has its own rule, an annotation is additive, and anything else is a plain
+/// value change.
+fn diff_changed_key(
+    path: &str,
+    key: &str,
+    old_value: &Value,
+    new_value: &Value,
+    out: &mut Classification,
+) {
+    let child = format!("{path}/{key}");
+    match key {
+        "properties" | "$defs" | "definitions" => diff_named_map(&child, old_value, new_value, out),
+        // A hub's methods: one may be added, never removed.
+        key if path == "#" && key.ends_with("_hub") => {
+            diff_named_map(&child, old_value, new_value, out)
+        }
+        "required" => diff_required(&child, old_value, new_value, out),
+        "enum" => diff_appended_values(&child, old_value, new_value, out),
+        "anyOf" | "oneOf" => diff_appended_subschemas(&child, old_value, new_value, out),
+        key if ANNOTATION_KEYS.contains(&key) => {
+            out.additive.push(format!("{child}: annotation changed"));
+        }
+        _ => diff_value(&child, old_value, new_value, out),
+    }
+}
+
+/// A key only `new` has: a brand-new structural keyword — including a
+/// `required` array appearing where there was none — tightens or reshapes what
+/// decodes; only annotations may appear freely.
+fn diff_added_key(path: &str, key: &str, out: &mut Classification) {
+    let child = format!("{path}/{key}");
+    if ANNOTATION_KEYS.contains(&key) {
+        out.additive.push(format!("{child}: annotation added"));
+    } else {
+        out.violations
+            .push(format!("{child}: added constraint (reshape)"));
+    }
+}
+
+/// The keys `new` has that `old` does not.
+fn added_keys<'a>(
+    old: &Map<String, Value>,
+    new: &'a Map<String, Value>,
+) -> impl Iterator<Item = &'a String> {
+    new.keys().filter(|key| !old.contains_key(*key))
 }
 
 /// `properties` / `$defs`: entries may be added (a new field, a new named
@@ -261,17 +292,33 @@ fn diff_named_map(path: &str, old: &Value, new: &Value, out: &mut Classification
             Some(new_value) => diff_value(&child, old_value, new_value, out),
         }
     }
-    for (key, _) in new.iter().filter(|(key, _)| !old.contains_key(*key)) {
+    for key in added_keys(old, new) {
         out.additive.push(format!("{path}/{key}: added"));
+    }
+}
+
+/// Both sides of a comparison whose keyword takes an array, or a reshape
+/// violation when either side is not an array.
+fn both_arrays<'a>(
+    path: &str,
+    old: &'a Value,
+    new: &'a Value,
+    out: &mut Classification,
+) -> Option<(&'a [Value], &'a [Value])> {
+    match (old, new) {
+        (Value::Array(old), Value::Array(new)) => Some((old, new)),
+        _ => {
+            out.violations
+                .push(format!("{path}: expected an array on both sides (reshape)"));
+            None
+        }
     }
 }
 
 /// `required`: compared as string sets. Entries may be dropped (a field
 /// gained `#[serde(default)]`), never added.
 fn diff_required(path: &str, old: &Value, new: &Value, out: &mut Classification) {
-    let (Value::Array(old), Value::Array(new)) = (old, new) else {
-        out.violations
-            .push(format!("{path}: expected an array on both sides (reshape)"));
+    let Some((old, new)) = both_arrays(path, old, new, out) else {
         return;
     };
     for entry in new.iter().filter(|entry| !old.contains(entry)) {
@@ -288,9 +335,7 @@ fn diff_required(path: &str, old: &Value, new: &Value, out: &mut Classification)
 /// reordered value is a reshape (order is wire-meaningful under
 /// index-based codecs).
 fn diff_appended_values(path: &str, old: &Value, new: &Value, out: &mut Classification) {
-    let (Value::Array(old), Value::Array(new)) = (old, new) else {
-        out.violations
-            .push(format!("{path}: expected an array on both sides (reshape)"));
+    let Some((old, new)) = both_arrays(path, old, new, out) else {
         return;
     };
     if new.len() < old.len() {
@@ -315,9 +360,7 @@ fn diff_appended_values(path: &str, old: &Value, new: &Value, out: &mut Classifi
 /// `anyOf` / `oneOf`: variants append at the end; surviving variants are
 /// recursed into so an existing variant may itself evolve additively.
 fn diff_appended_subschemas(path: &str, old: &Value, new: &Value, out: &mut Classification) {
-    let (Value::Array(old), Value::Array(new)) = (old, new) else {
-        out.violations
-            .push(format!("{path}: expected an array on both sides (reshape)"));
+    let Some((old, new)) = both_arrays(path, old, new, out) else {
         return;
     };
     if new.len() < old.len() {
