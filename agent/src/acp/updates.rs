@@ -142,7 +142,8 @@ pub(crate) fn replay(
 pub(crate) fn compacted(summary: &Message) -> v2::SessionUpdate {
     let id = summary.id.clone().unwrap_or_default();
     v2::SessionUpdate::CompactionUpdate(
-        v2::CompactionUpdate::new(id, v2::CompactionStatus::Completed)
+        v2::CompactionUpdate::new(id)
+            .status(v2::CompactionStatus::Completed)
             .summary(vec![v2::ContentBlock::from(summary.as_concat_text())]),
     )
 }
@@ -173,9 +174,7 @@ pub(crate) fn idle(stop: Option<&Stop>) -> v2::SessionUpdate {
         idle = idle.stop_reason(match stop {
             Stop::EndTurn => v2::StopReason::EndTurn,
             Stop::Cancelled => v2::StopReason::Cancelled,
-            // ACP v2 of this schema has no error stop; the clients of a later
-            // one read "error" as a failed turn.
-            Stop::Failed(_) => v2::StopReason::Other("error".to_string()),
+            Stop::Failed(_) => v2::StopReason::Error(v2::ErrorStopReason::new()),
         });
     }
     v2::SessionUpdate::StateUpdate(v2::StateUpdate::Idle(idle))
