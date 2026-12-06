@@ -8,7 +8,9 @@ use std::collections::HashMap;
 use super::mode::{Cursor, Direction};
 use super::nav::{layout_rects, nearest_in_direction};
 use super::operations::Side;
-use super::types::{LayoutNode, NodeKey, PaneId, SplitAxis, Tab, TabGroupId, TabId, Workspace};
+use super::types::{
+    LayoutNode, NodeKey, PaneId, SplitAxis, Tab, TabGroup, TabGroupId, TabId, Workspace,
+};
 
 impl LayoutNode {
     /// The node `key` names, if one here does.
@@ -103,6 +105,24 @@ impl Cursor {
             Self::Pane(pane) => NodeKey::Pane(pane),
             Self::Strip(group) => NodeKey::Group(group),
         }
+    }
+}
+
+impl TabGroup {
+    /// Moves the tab at `from` to `at` -- the place between the tabs as
+    /// they are, 0 before the first, their count after the last -- and
+    /// shows it. `None` when that is the place it is at already; otherwise
+    /// the pane the tab has active, which focus goes to.
+    fn move_tab_to(&mut self, from: usize, at: usize) -> Option<PaneId> {
+        let to = if at > from { at - 1 } else { at }.min(self.tabs.len() - 1);
+        if to == from {
+            return None;
+        }
+        let tab = self.tabs.remove(from);
+        self.shown = tab.id;
+        let active = tab.active;
+        self.tabs.insert(to, tab);
+        Some(active)
     }
 }
 
@@ -226,13 +246,9 @@ impl Workspace {
             let Some(kept) = self.root.group_mut(group) else {
                 return false;
             };
-            let to = if at > from { at - 1 } else { at }.min(kept.tabs.len() - 1);
-            if to == from {
+            if kept.move_tab_to(from, at).is_none() {
                 return false;
             }
-            let tab = kept.tabs.remove(from);
-            kept.shown = tab.id;
-            kept.tabs.insert(to, tab);
             self.note_focus(pane);
             return true;
         }
@@ -285,14 +301,9 @@ impl Workspace {
             let Some(kept) = self.root.group_mut(group) else {
                 return false;
             };
-            let to = if at > from { at - 1 } else { at }.min(kept.tabs.len() - 1);
-            if to == from {
+            let Some(active) = kept.move_tab_to(from, at) else {
                 return false;
-            }
-            let moved = kept.tabs.remove(from);
-            let active = moved.active;
-            kept.shown = moved.id;
-            kept.tabs.insert(to, moved);
+            };
             self.note_focus(active);
             return true;
         }
