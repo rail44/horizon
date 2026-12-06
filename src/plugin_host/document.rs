@@ -113,7 +113,7 @@ impl Host for State {
         for node in &gone {
             self.owned.remove(node);
             if self.cursored.remove(node) {
-                (self.left.lock().unwrap().asked).push(Asked::SetCursor(*node, None));
+                self.ask(Asked::SetCursor(*node, None));
             }
         }
         Ok(gone.into_iter().map(|node| node.as_u64()).collect())

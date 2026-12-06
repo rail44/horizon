@@ -50,7 +50,7 @@ fn link_provided(
             match now {
                 Some(now) => (now.release)(named.clone(), id),
                 None => {
-                    (state.left.lock().unwrap().asked).push(Asked::Released(named.clone(), id));
+                    state.ask(Asked::Released(named.clone(), id));
                 }
             }
             Ok(())
@@ -69,7 +69,7 @@ fn link_provided(
                     let (answer, answered) = tokio::sync::oneshot::channel();
                     accessor.with(|mut access| -> wasmtime::Result<()> {
                         let call = linked.call(&mut access, &function, params, answer)?;
-                        (access.get().left.lock().unwrap().asked).push(Asked::Provided(call));
+                        access.get().ask(Asked::Provided(call));
                         Ok(())
                     })?;
                     // (The provider's instance answers once the poll this

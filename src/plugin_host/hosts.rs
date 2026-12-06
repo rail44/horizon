@@ -6,14 +6,14 @@ use super::*;
 
 impl super::horizon::ui::desktop::Host for State {
     fn open_url(&mut self, url: String) -> wasmtime::Result<()> {
-        (self.left.lock().unwrap().asked).push(Asked::OpenUrl(url));
+        self.ask(Asked::OpenUrl(url));
         Ok(())
     }
 }
 
 impl super::horizon::ui::pane::Host for State {
     fn set_state(&mut self, view: u64, state: String) -> wasmtime::Result<()> {
-        (self.left.lock().unwrap().asked).push(Asked::SetState(view, state));
+        self.ask(Asked::SetState(view, state));
         Ok(())
     }
 
@@ -36,7 +36,7 @@ impl super::horizon::ui::pane::Host for State {
             state,
             place,
         };
-        (self.left.lock().unwrap().asked).push(Asked::Show(shown));
+        self.ask(Asked::Show(shown));
         Ok(())
     }
 }
@@ -87,7 +87,7 @@ impl super::horizon::ui::theme::Host for State {
     fn apply(&mut self, seed: super::horizon::ui::theme::Seed) -> wasmtime::Result<()> {
         self.may("theme", "apply")?;
         let seed = seed_of(seed)?;
-        (self.left.lock().unwrap().asked).push(Asked::ApplyTheme(seed));
+        self.ask(Asked::ApplyTheme(seed));
         Ok(())
     }
 }
@@ -116,7 +116,7 @@ impl<T: Send> super::horizon::ui::theme::HostWithStore<T> for HasSelf<State> {
         accessor.with(|mut access| -> wasmtime::Result<()> {
             let state = access.get();
             state.may("theme", "save")?;
-            (state.left.lock().unwrap().asked).push(Asked::SaveTheme(seed, answer));
+            state.ask(Asked::SaveTheme(seed, answer));
             Ok(())
         })?;
         // (Whoever shows the plugin answers once the poll this was asked
@@ -241,13 +241,13 @@ impl super::horizon::ui::jobs::HostJob for State {
     fn new(&mut self) -> wasmtime::Result<Resource<JobHeld>> {
         self.jobs += 1;
         let id = self.jobs;
-        (self.left.lock().unwrap().asked).push(Asked::JobBegan(id));
+        self.ask(Asked::JobBegan(id));
         Ok(self.table.push(JobHeld { id })?)
     }
 
     fn drop(&mut self, job: Resource<JobHeld>) -> wasmtime::Result<()> {
         let held = self.table.delete(job)?;
-        (self.left.lock().unwrap().asked).push(Asked::JobEnded(held.id));
+        self.ask(Asked::JobEnded(held.id));
         Ok(())
     }
 }
@@ -260,7 +260,7 @@ impl State {
                 "the sessions are not given to this plugin",
             ));
         }
-        (self.left.lock().unwrap().asked).push(Asked::Session(ask));
+        self.ask(Asked::Session(ask));
         Ok(())
     }
 }
@@ -325,7 +325,7 @@ impl super::horizon::ui::workspace::Host for State {
             true => self.cursored.insert(node),
             false => self.cursored.remove(&node),
         };
-        (self.left.lock().unwrap().asked).push(Asked::SetCursor(node, session));
+        self.ask(Asked::SetCursor(node, session));
         Ok(())
     }
 }
@@ -357,13 +357,13 @@ impl super::horizon::ui::modal::HostModal for State {
             node,
             there: Arc::downgrade(&there),
         };
-        (self.left.lock().unwrap().asked).push(Asked::OpenModal(node, there));
+        self.ask(Asked::OpenModal(node, there));
         Ok(self.table.push(shown)?)
     }
 
     fn drop(&mut self, modal: Resource<ModalShown>) -> wasmtime::Result<()> {
         let shown = self.table.delete(modal)?;
-        (self.left.lock().unwrap().asked).push(Asked::CloseModal(shown.node));
+        self.ask(Asked::CloseModal(shown.node));
         Ok(())
     }
 }
@@ -394,7 +394,7 @@ impl<T: Send> super::finder_imports::horizon::ui::finder::HostWithStore<T> for H
         accessor.with(|mut access| -> wasmtime::Result<()> {
             let state = access.get();
             state.may("finder", "list-files")?;
-            (state.left.lock().unwrap().asked).push(Asked::ListFiles(session_id, answer));
+            state.ask(Asked::ListFiles(session_id, answer));
             Ok(())
         })?;
         // (Whoever shows the plugin answers once the poll this was asked

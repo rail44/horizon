@@ -327,6 +327,12 @@ impl Owned {
 }
 
 impl State {
+    /// Leaves `asked` for this shell to do once the poll it was made in is
+    /// over.
+    fn ask(&self, asked: Asked) {
+        (self.left.lock().unwrap().asked).push(asked);
+    }
+
     /// A node the plugin names, if it is one of its own.
     fn own(&self, node: u64) -> wasmtime::Result<NodeId> {
         let node = NodeId::from_u64(node);
