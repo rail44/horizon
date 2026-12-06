@@ -76,110 +76,166 @@ impl Layout {
     }
 }
 
+/// The keys a node's table may have.
+const NODE_KEYS: &[&str] = &[
+    "view",
+    "arguments",
+    "workspace",
+    "split",
+    "children",
+    "tabs",
+    "weight",
+];
+
+/// What is wrong with the node at `at`: `what` says it.
+fn wrong(at: &str, what: impl fmt::Display) -> LayoutError {
+    LayoutError(format!("{at}: {what}"))
+}
+
+/// Which of the four kinds a node's table is.
+#[derive(Clone, Copy)]
+enum NodeKind {
+    View,
+    Workspace,
+    Split,
+    Tabs,
+}
+
+impl NodeKind {
+    /// The kind `table` states, at `at` (what the error says it is);
+    /// `weighed` where it is a split's child, which may have a weight.
+    fn of(table: &toml::Table, at: &str, weighed: bool) -> Result<Self, LayoutError> {
+        if let Some(key) = table.keys().find(|key| !NODE_KEYS.contains(&key.as_str())) {
+            return Err(wrong(at, format!("no key `{key}`")));
+        }
+        if table.contains_key("weight") && !weighed {
+            return Err(wrong(at, "`weight` is a split's child's only"));
+        }
+        let stated: Vec<Self> = [
+            ("view", Self::View),
+            ("workspace", Self::Workspace),
+            ("split", Self::Split),
+            ("tabs", Self::Tabs),
+        ]
+        .into_iter()
+        .filter(|(key, _)| table.contains_key(*key))
+        .map(|(_, kind)| kind)
+        .collect();
+        let [kind] = stated[..] else {
+            return Err(wrong(
+                at,
+                "one of `view`, `workspace = true`, `split` or `tabs`",
+            ));
+        };
+        if table.contains_key("arguments") && !matches!(kind, Self::View) {
+            return Err(wrong(at, "`arguments` is a view's only"));
+        }
+        if table.contains_key("children") && !matches!(kind, Self::Split) {
+            return Err(wrong(at, "`children` is a split's only"));
+        }
+        Ok(kind)
+    }
+}
+
 /// The node `value` is, at `at` (what the error says it is); `weighed`
 /// where it is a split's child, which may have a weight.
 fn node(value: &toml::Value, at: &str, weighed: bool) -> Result<Layout, LayoutError> {
-    let wrong = |what: String| LayoutError(format!("{at}: {what}"));
     let Some(table) = value.as_table() else {
-        return Err(wrong("a table".to_string()));
+        return Err(wrong(at, "a table"));
     };
-    let allowed = [
-        "view",
-        "arguments",
-        "workspace",
-        "split",
-        "children",
-        "tabs",
-        "weight",
-    ];
-    if let Some(key) = table.keys().find(|key| !allowed.contains(&key.as_str())) {
-        return Err(wrong(format!("no key `{key}`")));
+    match NodeKind::of(table, at, weighed)? {
+        NodeKind::View => read_view(table, at),
+        NodeKind::Workspace => read_workspace(table, at),
+        NodeKind::Split => read_split(table, at),
+        NodeKind::Tabs => read_tabs(table, at),
     }
-    if table.contains_key("weight") && !weighed {
-        return Err(wrong("`weight` is a split's child's only".to_string()));
-    }
-    let kinds: Vec<&str> = ["view", "workspace", "split", "tabs"]
-        .into_iter()
-        .filter(|kind| table.contains_key(*kind))
-        .collect();
-    if kinds.len() != 1 {
-        return Err(wrong(
-            "one of `view`, `workspace = true`, `split` or `tabs`".to_string(),
-        ));
-    }
-    if table.contains_key("arguments") && kinds[0] != "view" {
-        return Err(wrong("`arguments` is a view's only".to_string()));
-    }
-    if table.contains_key("children") && kinds[0] != "split" {
-        return Err(wrong("`children` is a split's only".to_string()));
-    }
-    match kinds[0] {
-        "view" => {
-            let name = (table["view"].as_str())
-                .filter(|name| !name.is_empty())
-                .ok_or_else(|| wrong("`view` names a view".to_string()))?;
-            let arguments = match table.get("arguments") {
-                None => Vec::new(),
-                Some(value) => (value.as_array())
-                    .and_then(|values| {
-                        values
-                            .iter()
-                            .map(|value| value.as_str().map(str::to_string))
-                            .collect::<Option<Vec<_>>>()
-                    })
-                    .ok_or_else(|| wrong("`arguments` is a list of strings".to_string()))?,
-            };
-            Ok(Layout::View {
-                name: name.to_string(),
-                arguments,
+}
+
+/// The view the table of a `view` node names, with its arguments.
+fn read_view(table: &toml::Table, at: &str) -> Result<Layout, LayoutError> {
+    let name = table["view"]
+        .as_str()
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| wrong(at, "`view` names a view"))?;
+    let arguments = match table.get("arguments") {
+        None => Vec::new(),
+        Some(value) => value
+            .as_array()
+            .and_then(|values| {
+                values
+                    .iter()
+                    .map(|value| value.as_str().map(str::to_string))
+                    .collect::<Option<Vec<_>>>()
             })
-        }
-        "workspace" => match table["workspace"].as_bool() {
-            Some(true) => Ok(Layout::Workspace),
-            _ => Err(wrong("`workspace = true`".to_string())),
-        },
-        "split" => {
-            let axis = match table["split"].as_str() {
-                Some("horizontal") => LayoutAxis::Horizontal,
-                Some("vertical") => LayoutAxis::Vertical,
-                _ => {
-                    return Err(wrong(
-                        "`split` is \"horizontal\" or \"vertical\"".to_string(),
-                    ));
-                }
-            };
-            let children = (table.get("children"))
-                .and_then(toml::Value::as_array)
-                .filter(|children| children.len() >= 2)
-                .ok_or_else(|| wrong("a split has two `children` or more".to_string()))?;
-            let children = (children.iter().enumerate())
-                .map(|(index, child)| {
-                    let at = format!("{at}'s child {}", index + 1);
-                    let weight = match child.get("weight") {
-                        None => 1.0,
-                        Some(weight) => (weight.as_float())
-                            .or_else(|| weight.as_integer().map(|weight| weight as f64))
-                            .map(|weight| weight as f32)
-                            .filter(|weight| weight.is_finite() && *weight > 0.0)
-                            .ok_or_else(|| {
-                                LayoutError(format!("{at}: `weight` is a number above 0"))
-                            })?,
-                    };
-                    Ok((weight, node(child, &at, true)?))
-                })
-                .collect::<Result<Vec<_>, LayoutError>>()?;
-            Ok(Layout::Split { axis, children })
-        }
-        _ => {
-            let tabs = (table["tabs"].as_array())
-                .filter(|tabs| !tabs.is_empty())
-                .ok_or_else(|| wrong("`tabs` is a list of one tab or more".to_string()))?;
-            let tabs = (tabs.iter().enumerate())
-                .map(|(index, tab)| node(tab, &format!("{at}'s tab {}", index + 1), false))
-                .collect::<Result<Vec<_>, LayoutError>>()?;
-            Ok(Layout::Tabs(tabs))
-        }
+            .ok_or_else(|| wrong(at, "`arguments` is a list of strings"))?,
+    };
+    Ok(Layout::View {
+        name: name.to_string(),
+        arguments,
+    })
+}
+
+/// The `workspace = true` node: where the workspace as it is goes.
+fn read_workspace(table: &toml::Table, at: &str) -> Result<Layout, LayoutError> {
+    match table["workspace"].as_bool() {
+        Some(true) => Ok(Layout::Workspace),
+        _ => Err(wrong(at, "`workspace = true`")),
     }
+}
+
+/// The split the table of a `split` node states: its axis and its weighed
+/// children, two or more.
+fn read_split(table: &toml::Table, at: &str) -> Result<Layout, LayoutError> {
+    let axis = match table["split"].as_str() {
+        Some("horizontal") => LayoutAxis::Horizontal,
+        Some("vertical") => LayoutAxis::Vertical,
+        _ => return Err(wrong(at, "`split` is \"horizontal\" or \"vertical\"")),
+    };
+    let children = table
+        .get("children")
+        .and_then(toml::Value::as_array)
+        .filter(|children| children.len() >= 2)
+        .ok_or_else(|| wrong(at, "a split has two `children` or more"))?;
+    let children = children
+        .iter()
+        .enumerate()
+        .map(|(index, child)| read_split_child(child, at, index + 1))
+        .collect::<Result<Vec<_>, LayoutError>>()?;
+    Ok(Layout::Split { axis, children })
+}
+
+/// One child of the split at `at`, `number` (from 1) saying which child it
+/// is in an error: its weight (1 where it has none) and its own tree.
+fn read_split_child(
+    child: &toml::Value,
+    at: &str,
+    number: usize,
+) -> Result<(f32, Layout), LayoutError> {
+    let at = format!("{at}'s child {number}");
+    let weight = match child.get("weight") {
+        None => 1.0,
+        Some(weight) => weight
+            .as_float()
+            .or_else(|| weight.as_integer().map(|weight| weight as f64))
+            .map(|weight| weight as f32)
+            .filter(|weight| weight.is_finite() && *weight > 0.0)
+            .ok_or_else(|| wrong(&at, "`weight` is a number above 0"))?,
+    };
+    Ok((weight, node(child, &at, true)?))
+}
+
+/// The tab group the table of a `tabs` node states: one tab's tree or more.
+fn read_tabs(table: &toml::Table, at: &str) -> Result<Layout, LayoutError> {
+    let tabs = table["tabs"]
+        .as_array()
+        .filter(|tabs| !tabs.is_empty())
+        .ok_or_else(|| wrong(at, "`tabs` is a list of one tab or more"))?;
+    let tabs = tabs
+        .iter()
+        .enumerate()
+        .map(|(index, tab)| node(tab, &format!("{at}'s tab {}", index + 1), false))
+        .collect::<Result<Vec<_>, LayoutError>>()?;
+    Ok(Layout::Tabs(tabs))
 }
 
 #[cfg(test)]
