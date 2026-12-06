@@ -125,7 +125,7 @@ struct Session {
     turns: Mutex<Turns>,
     /// The state the client was told last, without its background list:
     /// told again when the list changes.
-    state: Mutex<Option<Value>>,
+    state: Mutex<Option<v2::StateUpdate>>,
 }
 
 /// What a session's turns are doing.
@@ -156,13 +156,10 @@ enum Work {
 impl Agent {
     fn request(self: &Arc<Self>, method: &str, params: Value) -> Result<Value, RpcError> {
         if method == METHODS.initialize {
-            let mut answered = answer(self.initialize(read(params)?))?;
-            system_prompt::advertise(&mut answered);
-            return Ok(answered);
+            return answer(self.initialize(read(params)?));
         }
         if method == METHODS.session_new {
-            let instructions = system_prompt::read(&params)?;
-            return answer(self.new_session(read(params)?, instructions)?);
+            return answer(self.new_session(read(params)?)?);
         }
         if method == METHODS.session_list {
             return answer(self.list());
@@ -179,8 +176,8 @@ impl Agent {
         if method == METHODS.session_close {
             return answer(self.close(read(params)?));
         }
-        if method == TERMINAL_CANCEL {
-            return self.cancel_terminal(&params);
+        if method == METHODS.terminal_cancel {
+            return answer(self.cancel_terminal(read(params)?)?);
         }
         Err(RpcError::method_not_found(method))
     }
@@ -220,18 +217,19 @@ impl Agent {
                         v2::PromptCapabilities::new()
                             .embedded_context(v2::PromptEmbeddedContextCapabilities::new()),
                     )
-                    .mcp(v2::McpCapabilities::new().stdio(v2::McpStdioCapabilities::new())),
+                    .mcp(v2::McpCapabilities::new().stdio(v2::McpStdioCapabilities::new()))
+                    .system_prompt(system_prompt::advertised()),
             ),
         )
     }
 
     /// A new session in `request`'s directory, its system prompt the agent's
-    /// own sections and then, when the client gave them, `instructions`.
+    /// own sections and then, when the client gave them, its instructions.
     fn new_session(
         self: &Arc<Self>,
         request: v2::NewSessionRequest,
-        instructions: Option<String>,
     ) -> Result<v2::NewSessionResponse, RpcError> {
+        let instructions = system_prompt::read(request.system_prompt.as_ref())?;
         let id = uuid::Uuid::new_v4().to_string();
         let record = Record::create(&self.dir, &id, &request.cwd.0).map_err(internal)?;
         let cwd = request.cwd.0.clone();
@@ -353,7 +351,7 @@ impl Agent {
             let (servers, id) = (self.servers.clone(), request.session_id.0.to_string());
             for part in &session.parts {
                 for shown in part.closed() {
-                    self.update_json(&id, updates::shown(&shown));
+                    self.tell(&id, &shown);
                 }
             }
             tokio::spawn(async move { servers.release(&id).await });
@@ -537,24 +535,21 @@ impl Agent {
     /// Tells session `id`'s client `update`; a state, with the session's
     /// background list.
     fn update(&self, id: &str, update: v2::SessionUpdate) {
-        if let v2::SessionUpdate::StateUpdate(_) = &update
-            && let Some(session) = self.held(id)
-            && let Ok(state) = serde_json::to_value(&update)
-        {
-            *session.state.lock().unwrap_or_else(PoisonError::into_inner) = Some(state.clone());
-            self.update_json(id, with_background(state, &session));
-            return;
-        }
+        let update = match (update, self.held(id)) {
+            (v2::SessionUpdate::StateUpdate(state), Some(session)) => {
+                *session.state.lock().unwrap_or_else(PoisonError::into_inner) = Some(state.clone());
+                with_background(state, &session)
+            }
+            (update, _) => update,
+        };
         send_update(&self.out, id, update);
     }
 
-    /// Tells session `id`'s client `update`, given as JSON: a kind the
-    /// runtime's ACP types do not have.
-    fn update_json(&self, id: &str, update: Value) {
-        (self.out).notify(
-            v2::CLIENT_METHOD_NAMES.session_update,
-            serde_json::json!({ "sessionId": id, "update": update }),
-        );
+    /// Tells session `id`'s client what one of its parts shows.
+    fn tell(&self, id: &str, shown: &Shown) {
+        if let Some(update) = updates::shown(shown) {
+            send_update(&self.out, id, update);
+        }
     }
 
     /// Tells session `id`'s client its state again, with its background
@@ -564,14 +559,13 @@ impl Agent {
             return;
         };
         let state = (session.state.lock().unwrap_or_else(PoisonError::into_inner)).clone();
-        let mut state = state
-            .or_else(|| serde_json::to_value(updates::idle(None)).ok())
-            .unwrap_or(Value::Null);
-        // Told again, an idle state ends no turn.
-        if let Some(state) = state.as_object_mut() {
-            state.remove("stopReason");
-        }
-        self.update_json(id, with_background(state, &session));
+        let state = match state {
+            // Told again, an idle state ends no turn.
+            Some(v2::StateUpdate::Idle(idle)) => v2::StateUpdate::Idle(idle.stop_reason(None)),
+            Some(state) => state,
+            None => v2::StateUpdate::Idle(v2::IdleStateUpdate::new()),
+        };
+        send_update(&self.out, id, with_background(state, &session));
     }
 
     /// Shows session `id`'s client what one of its parts shows; when what
@@ -579,7 +573,7 @@ impl Agent {
     /// what a part has for the model starts one.
     fn show(self: &Arc<Self>, id: &str, shown: Shown) {
         if shown != Shown::Background {
-            self.update_json(id, updates::shown(&shown));
+            self.tell(id, &shown);
             return;
         }
         self.repeat_state(id);
@@ -592,14 +586,11 @@ impl Agent {
     }
 
     /// Stops the background terminal a `terminal/cancel` request names.
-    fn cancel_terminal(&self, params: &Value) -> Result<Value, RpcError> {
-        let (Some(session_id), Some(terminal)) =
-            (params["sessionId"].as_str(), params["terminalId"].as_str())
-        else {
-            return Err(RpcError::invalid_params(
-                "`sessionId` and `terminalId` are required",
-            ));
-        };
+    fn cancel_terminal(
+        &self,
+        request: v2::CancelTerminalRequest,
+    ) -> Result<v2::CancelTerminalResponse, RpcError> {
+        let (session_id, terminal) = (&*request.session_id.0, &*request.terminal_id.0);
         let session = (self.held(session_id))
             .ok_or_else(|| RpcError::invalid_params(format!("no session {session_id} here")))?;
         let item = Item::Terminal(terminal.to_string());
@@ -608,7 +599,7 @@ impl Agent {
                 "no running terminal {terminal}"
             )));
         }
-        Ok(serde_json::json!({}))
+        Ok(v2::CancelTerminalResponse::new())
     }
 
     /// The client is gone: every turn stops, and every background job ends.
@@ -647,16 +638,21 @@ impl Session {
     }
 }
 
-/// The method a client stops a background job with (ACP v2's "Cancelling
-/// terminals"), which the runtime's ACP types do not have.
-const TERMINAL_CANCEL: &str = "terminal/cancel";
-
-/// `state`, a state update, with what `session`'s parts run as its
-/// background list.
-fn with_background(mut state: Value, session: &Session) -> Value {
-    let items = (session.parts.iter()).flat_map(|part| part.background());
-    state["background"] = Value::Array(items.map(|item| updates::item(&item)).collect());
-    state
+/// `state` as an update, with what `session`'s parts run as its background
+/// list.
+fn with_background(state: v2::StateUpdate, session: &Session) -> v2::SessionUpdate {
+    let items: Vec<v2::BackgroundWork> = (session.parts.iter())
+        .flat_map(|part| part.background())
+        .map(|item| updates::item(&item))
+        .collect();
+    v2::SessionUpdate::StateUpdate(match state {
+        v2::StateUpdate::Running(running) => v2::StateUpdate::Running(running.background(items)),
+        v2::StateUpdate::Idle(idle) => v2::StateUpdate::Idle(idle.background(items)),
+        v2::StateUpdate::RequiresAction(waiting) => {
+            v2::StateUpdate::RequiresAction(waiting.background(items))
+        }
+        state => state,
+    })
 }
 
 fn send_update(out: &Out, id: &str, update: v2::SessionUpdate) {

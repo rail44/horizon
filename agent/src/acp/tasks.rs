@@ -26,7 +26,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use super::updates::{self, Stop};
+use super::updates::Stop;
 use super::{Agent, Session};
 use crate::parts::Shown;
 use crate::provider::{self, effort_word};
@@ -170,7 +170,7 @@ impl ToolProvider<Loaded> for Tasks {
         let child = match jobs.adopt_task(&id, &input.description) {
             Ok(child) => child,
             Err(why) => {
-                agent.update_json(&parent, updates::shown(&child_shown(&id, None, false)));
+                agent.tell(&parent, &child_shown(&id, None, false));
                 return Ok(output::error(why).into_result());
             }
         };
@@ -254,7 +254,7 @@ impl Agent {
         record.append(entries).map_err(|error| error.to_string())?;
         // The client is told of the child before anything of it.
         let shown = child_shown(id, Some(input.description.clone()), true);
-        self.update_json(parent.id(), updates::shown(&shown));
+        self.tell(parent.id(), &shown);
         Ok(())
     }
 
@@ -277,7 +277,7 @@ impl Agent {
             .and_then(|_| self.held(parent))
             .and_then(|session| session.store.client_tools.clone());
         let session = self.hold_task(child, record, &header.cwd, handed);
-        self.update_json(parent, updates::shown(&child_shown(child, None, true)));
+        self.tell(parent, &child_shown(child, None, true));
         let stop = self.settle(child, &session, None, &cancel).await;
         let ending = match stop {
             _ if cancel.is_cancelled() => None,
@@ -285,7 +285,7 @@ impl Agent {
             Stop::Cancelled => Some(TaskEnding::Failed("it was cancelled".to_string())),
             Stop::Failed(why) => Some(TaskEnding::Failed(why)),
         };
-        self.update_json(parent, updates::shown(&child_shown(child, None, false)));
+        self.tell(parent, &child_shown(child, None, false));
         self.release(child);
         ending
     }
