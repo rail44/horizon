@@ -142,6 +142,15 @@ struct Opener {
     types: Vec<String>,
 }
 
+/// The media types one `types = [..]` names, as `#[open(..)]` and a
+/// parameter of `#[create(..)]` give them.
+fn types_of(meta: syn::meta::ParseNestedMeta) -> syn::Result<Vec<String>> {
+    if !meta.path.is_ident("types") {
+        return Err(meta.error("`types`"));
+    }
+    strings(&meta.value()?.parse::<ExprArray>()?)
+}
+
 /// Takes `function` in as the opener if it is marked `#[open(..)]`.
 fn opener_of(function: &mut ItemFn) -> syn::Result<Option<Opener>> {
     let Some(attribute) = take(&mut function.attrs, "open") else {
@@ -149,12 +158,8 @@ fn opener_of(function: &mut ItemFn) -> syn::Result<Option<Opener>> {
     };
     let mut types = Vec::new();
     attribute.parse_nested_meta(|meta| {
-        if meta.path.is_ident("types") {
-            types = strings(&meta.value()?.parse::<ExprArray>()?)?;
-            Ok(())
-        } else {
-            Err(meta.error("`types`"))
-        }
+        types = types_of(meta)?;
+        Ok(())
     })?;
     if types.is_empty() {
         return Err(error(
@@ -540,12 +545,8 @@ fn asked_of(attribute: &Attribute, names: &[syn::Ident]) -> syn::Result<Vec<Aske
             .to_string();
         let mut types = Vec::new();
         meta.parse_nested_meta(|meta| {
-            if meta.path.is_ident("types") {
-                types = strings(&meta.value()?.parse::<ExprArray>()?)?;
-                Ok(())
-            } else {
-                Err(meta.error("`types`"))
-            }
+            types = types_of(meta)?;
+            Ok(())
         })?;
         if !names.iter().any(|name| *name == parameter) {
             return Err(meta.error("`create` has no such parameter"));
