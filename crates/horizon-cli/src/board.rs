@@ -73,21 +73,15 @@ fn run_board(
         }
     };
 
-    // The board write methods are async. The CLI is a plain synchronous
-    // process, so this is the one place that owns a tokio runtime —
-    // `block_on` here is safe because no outer runtime exists. Reads
-    // (`list`/`show`) stay synchronous file folds.
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(rt) => rt,
+    // The board write methods are async; reads (`list`/`show`) stay
+    // synchronous file folds.
+    let result = match crate::block_on(dispatch(command, &options, &store, stdout)) {
+        Ok(result) => result,
         Err(e) => {
             let _ = writeln!(stderr, "error: {e}");
             return 1;
         }
     };
-    let result = runtime.block_on(dispatch(command, &options, &store, stdout));
 
     if let Err(e) = result {
         let _ = writeln!(stderr, "error: {e}");

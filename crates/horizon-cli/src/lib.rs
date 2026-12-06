@@ -24,6 +24,16 @@ mod output;
 use std::io::{BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 
+/// Runs `future` on the one tokio runtime a CLI invocation makes -- a
+/// current-thread one, since the CLI is a plain synchronous process -- or
+/// says why none could be made.
+pub(crate) fn block_on<F: std::future::Future>(future: F) -> std::io::Result<F::Output> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    Ok(runtime.block_on(future))
+}
+
 /// Runs one `horizon-cli` invocation end to end and returns the process
 /// exit code:
 ///

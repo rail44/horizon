@@ -62,23 +62,19 @@ pub fn try_run(args: &[String], stderr: &mut impl Write) -> Option<u8> {
 
 /// Serves `server` over standard input and output until the client goes.
 fn serve(server: impl ServerHandler, stderr: &mut impl Write) -> u8 {
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            let _ = writeln!(stderr, "error: {error}");
-            return 1;
-        }
-    };
-    let served = runtime.block_on(async {
+    let served = match crate::block_on(async {
         let running = server
             .serve(rmcp::transport::stdio())
             .await
             .map_err(|error| error.to_string())?;
         running.waiting().await.map_err(|error| error.to_string())
-    });
+    }) {
+        Ok(served) => served,
+        Err(error) => {
+            let _ = writeln!(stderr, "error: {error}");
+            return 1;
+        }
+    };
     match served {
         Ok(_) => 0,
         Err(error) => {
