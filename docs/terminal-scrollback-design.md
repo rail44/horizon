@@ -1,9 +1,6 @@
 # Terminal Scrollback
 
-Status: designed 2026-11-22; being implemented on the branch
-`worktree-terminal-row-texture-design`. It replaces the windowed design
-that came before it (in git history), whose windows were sized and fetched
-for a daemon round trip that no longer happens.
+Status: implemented (`TerminalCore::scroll_back_to`, `src/terminal/rows.rs`).
 
 Scrolling back through a terminal's history moves the viewport of the
 view's own terminal (the session's mirror,
@@ -116,59 +113,9 @@ new pane only when no pane shows it. For one already shown it answers with
 that pane, and shows it when asked to activate. `horizon attach` goes
 through it.
 
-## 4. What goes
+## 4. What is left
 
-- `horizon-shell-runtime`'s `terminal_scrollback` (the windowed state
-  machine and its tests).
-- `TerminalScrollWindow`, `TerminalCore::snapshot_window`,
-  `render::snapshot_window`, `max_window_rows` and its byte bound.
-  None of them is on a wire.
-
-## 5. Tests
-
-- **Core.**
-  - A frame after the viewport moved, reading only the rows new to it, is
-    the frame built from nothing.
-  - Output while scrolled back leaves the rows in view as they were.
-  - `below` is the row under the viewport.
-  - `scroll_back_to` clamps at the top and at the bottom.
-- **View** (`tests/terminal.rs`, over a real shell).
-  - The wheel moves the history by its distance, part of a row too.
-  - Output while scrolled back leaves the view on the same rows.
-  - A program taking the screen puts the view back at the bottom.
-  - Selecting in the history selects the rows shown.
-  - The kept-rows pixel test of history scrolled into a row
-    (`docs/terminal-row-texture-design.md` §6).
-- **Workspace.** Attaching a session a pane shows adds no pane.
-- **Measuring.** `terminal/scrollback` at 48000 cells, before and after.
-
-### Measured 2026-11-22
-
-Debug build, the median in milliseconds:
-
-- **`cargo bench --bench scenarios -- terminal/scrollback`** at 48000
-  cells, no window: input handling (`act`) 7.8 → 0.03; the whole frame
-  9.3 → 1.7. At 1920 and 12000 cells both were under a millisecond before
-  and after.
-- **A frame after moving the viewport three rows** (`engine_observations.rs`'s
-  `how_long_a_frame_takes_as_the_viewport_scrolls`):
-  - 400×120: 9.0 → 1.3, and in release 3.6 → 0.25;
-  - 200×60: 2.6 → 0.46, and in release 0.95 → 0.10.
-- **In a window** (`--window`, with the owner's consent), three binaries in
-  turn, twice each: before the row store, the row store with the windowed
-  scrollback, and this design. `terminal/scrollback` at 48000 cells:
-
-  | | the whole frame | `render` | late of 200 |
-  | --- | --- | --- | --- |
-  | before the row store | 11.3–14.5 | 3.7–4.2 | 1–50 |
-  | the row store, windowed scrollback | 14.2–16.5 | 6.3–6.6 | 35–99 |
-  | this design | 7.4–7.8 | 6.7–7.3 | 0 |
-
-  At 12000 cells the whole frame was 2.3–2.4, 2.5–2.6 and 3.4–3.7, never
-  late. Typing, idle frames and lines of output came out as before this
-  design.
-
-**Open.** `render` while scrolling back was about 3 ms over what it was
+Measured 2026-11-22/23 in a window, `render` while scrolling back was about 3 ms over what it was
 before the row store at 48000 cells, and about 1 ms at 12000. That cost
 was in painting from the row store, not in scrolling. Since 2026-11-23,
 two things have cut a wheel step's `render` at 48000 cells from about
@@ -178,7 +125,7 @@ two things have cut a wheel step's `render` at 48000 cells from about
 - the rows new to a frame are painted into it.
 
 What is left is filling from the store image
-(`docs/terminal-row-texture-design.md` §7, "Measured 2026-11-23").
+(`docs/terminal-row-texture-design.md` §7).
 
 ## References
 

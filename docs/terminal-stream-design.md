@@ -1,13 +1,10 @@
 # ターミナルの流れ — デーモンはバイト列を送り、ビューも端末を持つ
 
-Status: 試作ブランチ `worktree-ghostty-vt-spike` で実装(2026-11-19)、main には未統合。
-ワイヤの版は 22(現行値はコードの `TERMINAL_PROTOCOL_VERSION` を参照)。
-測った数字と試した経緯は `docs/research/libghostty-vt-engine-spike-2026-11-19.md`。
+Status: 実装済み(2026-11-19)。ワイヤの版はコードの `TERMINAL_PROTOCOL_VERSION`。
 
 ## 何を決めたか
 
-端末のエンジンを `alacritty_terminal` から libghostty-vt に替え、`horizon-terminald` と
-ビューの間を次の形にした。
+端末のエンジンは libghostty-vt で、`horizon-terminald` とビューの間は次の形にする。
 
 - デーモンは PTY を持ち、自分の端末(`TerminalCore`)に PTY の出力を通す。プログラムへの
   応答、ベル、タイトル、クリップボードへの書き込み(OSC 52)、通知、プログラム状態は、
@@ -133,7 +130,7 @@ PTY の書き込み役へ 1 本の流れで渡る。fish はプロンプトの�
 
 ## ワイヤの版と、版のずれ
 
-ワイヤの版は 22(`MIN_SUPPORTED` も 22)。版を上げたときは、ランタイムの再読み込みでは
+`MIN_SUPPORTED` は現行の版と同じにする。版を上げたときは、ランタイムの再読み込みでは
 なく Horizon の再起動が要る。デーモンとビューは同じビルドの libghostty-vt を使う前提で、
 スナップショットの形式の互換は考えていない(合わなければデーモンを入れ替える)。版がずれた
 ときに VT 列で状態を渡す代替は後回し。
@@ -144,34 +141,6 @@ libghostty-vt はクレートのビルドスクリプトが Zig 0.17 でソー�
 `.cargo/config.toml` の `[env]` で、すべてのプロファイルを ReleaseFast にしている。debug
 ビルドのエンジンは出力の取り込みが約 1000 倍遅く(117KB に 926ms)、ビューは UI スレッドで
 エンジンを動かすため。
-
-## 捨てたもの
-
-- デーモンのフレームの経路(`watch<TerminalFrame>`、フレームをまとめる間隔、
-  `HORIZON_TERMINAL_FRAME_INTERVAL_MS`)。
-- デーモン側の選択・コピー・履歴の窓(`SelectionStart`、`SelectionUpdate`、`CopySelection`、
-  `RequestScrollWindow`、`ScrollWindow`)。履歴は手元の端末のビューポートを動かして見る
-  (`docs/terminal-scrollback-design.md`、2026-11-22 に窓をやめた)。
-- Horizon 自前のキーエンコーダ(`protocol/kitty_keyboard.rs`)と、その kitty の適合表。
-  `docs/terminal-kitty-associated-text-design.md` の、確定文字を `CSI 0;1;…u` で送る部分も
-  無くなった(エンジンは文字をそのまま書く)。
-- シェルの cwd の読み直しのきっかけ: フレームが静かになった後だったのを、PTY の出力が
-  200ms 静かになった後にした。
-- フレームの到着時間を測る手動の計測(`crates/horizon-terminald/tests/latency_probe.rs`)。
-
-## オーナーの判断
-
-- 構成: 「ではYで設計や判断の続きをしていきましょうか」(2026-11-19)。
-- 表示していないセッションは端末を持たない、キーをエンジンに任せる、版のずれは当面今の
-  方針、試作ブランチの上で通しで組む: 「それぞれ推奨通りでよいです」(2026-11-19)。
-- 送り直す状態を全体にする、時計をデーモンの 1 つにする、フレーム経路と自前エンコーダを
-  消す、落ちていたテストをエンジンの応答に合わせる、ReleaseFast をリポジトリの設定に置く、
-  この文書の名前: 「それぞれ推奨の形でよさそうです」(2026-11-19)。
-- Ctrl+Shift+英字: 他のターミナルの調査の後、「はい。それで行きましょう。」(2026-11-19)。
-- 描く行をセルから直接組む(上の「描く行」)と、遅れたビューには画面の部分を送り、
-  落ち着いたら全体で履歴を埋める: 「1. A / 2. a」(2026-11-19)。
-- デーモン宛てのキー・入力のコマンド(`Key`、`KeyInput`、`TextInput`、`Paste`、`Scroll`、
-  `Mouse`、`Focus`)を消す: 「Aで」(2026-11-19)。
 
 ## 決めていないこと、既知の穴
 

@@ -1,20 +1,14 @@
 # terminald handover — a terminal daemon that gives its sessions to its next build
 
-Status: designed 2026-11-21 (board #99). Step 1, the daemon's own PTY
-(`crates/horizon-terminald/src/pty.rs`), is implemented; the handover
-itself is not.
+Status: implemented (board #99; `crates/horizon-terminald/src/handover.rs`).
 
 ## Problem
 
 `Reload Terminal Runtime` is how a rebuilt `horizon-terminald` comes into
-use, and it ends every terminal session and what runs in it: the shell
-terminates the sessions in the workspace, the daemon is drained, and a new
-one starts empty (`src/workspace/reload.rs`, `src/terminald.rs`).
-`docs/terminald-split-design.md` made that daemon rarely restarted, and
-recorded a server hot-swap as work no terminal multiplexer had done, to be
-avoided; its backstop is the workspace snapshot restore.
+use. Draining the daemon and starting a new one would end every terminal
+session and what runs in it; the handover keeps them.
 
-## What changed since
+## What makes it possible
 
 A session's state is two things: the PTY with the program in it, and the
 terminal emulator's state.
@@ -28,7 +22,7 @@ terminal emulator's state.
   `a_state_taken_between_any_two_bytes_goes_on_to_the_same_screen` (in
   the gate) checks that a state taken between any two bytes of a
   program's output goes on to the same screen.
-- **The PTY is held by a descriptor and a process id.** Since step 1 the
+- **The PTY is held by a descriptor and a process id.** The
   daemon keeps nothing else of either, so both can be given to another
   executable.
 
@@ -42,7 +36,7 @@ the same, so the programs stay its children; descriptors without
 close-on-exec stay open, so the PTYs' master sides and the listening
 socket stay open.
 
-1. **Asked.** The shell calls a new `TerminalHub` method, `hand_over`.
+1. **Asked.** The shell calls the `TerminalHub` method `hand_over`.
 2. **Reading stops.** Each session's reader stops before its next read
    (the reader waits on the PTY and a wake descriptor with `poll` rather
    than in `read`). What a program writes after that waits in the
@@ -100,10 +94,7 @@ Session`.
 
 ## The shell's side
 
-`Reload Agent Runtime` already keeps its sessions across a new daemon
-(`reload_agent_runtime` in `src/workspace/reload.rs`): once the runtime is
-back it takes the runtime's list in (`take_in`) and attaches to each. The
-terminal reload does the same off the UI thread (`Terminald::hand_over`):
+The terminal reload runs off the UI thread (`Terminald::hand_over`):
 the handover, a new connection, its `list_terminals`, and
 `attach_terminals`, as the shell's opening does (`src/restore.rs`). The
 panes keep their sessions until the new ones are attached, since a pane

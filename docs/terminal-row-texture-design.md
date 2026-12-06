@@ -1,7 +1,6 @@
 # Terminal Row Textures
 
-Status: designed 2026-11-22; being implemented on the branch
-`worktree-terminal-row-texture-design`.
+Status: implemented (`src/terminal/{store,slots,rows}.rs`).
 
 The terminal view keeps each row it has drawn as pixels in a texture of its
 own, and a frame that does not change the terminal's contents costs one image
@@ -338,197 +337,11 @@ used. `terminal/idle` times frames that change nothing in a full screen:
 the case in §1. `--window` (a real window on the desktop) is run only with
 the owner's consent each time.
 
-### Measured 2026-11-22
+### What is left
 
-Debug build, `--gpu` on the machine's own GPU (radv), the median in
-milliseconds.
-
-**On the CPU.** `paint_scene`, the commands built for a frame, at 48000
-cells:
-
-| scenario | before | after |
-| --- | --- | --- |
-| idle, a full screen | 25.3 | 0.2 |
-| typing, an almost empty screen | 0.4 | 1.3 |
-
-**The whole frame.** This includes Vello's encoding, the GPU and the read
-back, and could not be measured to a few milliseconds here, for two reasons:
-
-- The GPU is shared with the desktop, where a running Horizon draws every
-  frame.
-- The machine was low on memory (its swap full), and its CPU slowed as it
-  heated.
-
-How the measurements went:
-
-- **Separate runs.** Runs of the before and after binaries minutes apart
-  differed by more than any effect: the same before binary took 43, 64 and
-  69 ms a typing frame at 48000 cells.
-- **Alternated.** To compare under the same conditions, temporary code
-  switched the way of drawing every frame within one run:
-  - the rows from the store;
-  - the store's strips filled with one color;
-  - no strips at all;
-  - the screen drawn whole, with and without a clip per row.
-- **What the alternated runs showed.**
-  - A full screen (`lines`) was faster from the store: 100 → 91 at 48000
-    cells, 28.4 → 24.5 at 12000.
-  - On an almost empty screen (`typing`) the order changed from one run to
-    the next: from the store 7 ms slower in one, 22 ms faster in another.
-  - The store, one-color strips and no strips came out the same within the
-    noise. So copying the store into Vello's atlas, which `anyrender_vello`
-    asks for every frame, and filling from it, are not a cost these runs
-    can see.
-
-### Measured in a window, 2026-11-22
-
-Debug build, `--window` (run with the owner's consent), the before and
-after binaries in turn, twice each. `render` is the median in milliseconds,
-for the scene, the GPU's work and the presentation. The display refreshes
-every 16.67 ms.
-
-| scenario | 1920 cells | 12000 cells | 48000 cells |
-| --- | --- | --- | --- |
-| idle | 2.8–3.2 → 1.2–1.3 | 9.5–9.8 → 2.3–3.9 | 35–36 → 5.9–7.3 |
-| lines | 2.4–2.5 → 2.4–2.7 | 11.3–11.9 → 3.7–3.9 | 37.6–39.4 → 13.2–13.7 |
-| typing | 1.3–2.2 → 2.5–2.6 | 1.3–1.5 → 2.9–3.3 | 2.4–3.6 → 6.2–6.9 |
-| scrollback | 1.4–1.6 → 2.4–3.0 | 2.3 → 3.1–3.5 | 3.9–4.0 → 7.3–7.4 |
-
-What changed:
-
-- **idle.** At 48000 cells every frame was over a refresh before; none was
-  after.
-- **lines.** Twice as many of the output's frames were taken in (42 → 82
-  at 48000 cells).
-- **scrollback at 48000 cells.** The wheel's own handling takes 9–11 ms.
-  With `render` up by 3.4 ms, the frames over a refresh went from 5–11 of
-  200 to 100.
-
-#### Where typing's and scrollback's added cost goes
-
-Temporary code switched the way of drawing every frame within one window
-run. The ways were:
-
-- the screen drawn whole without a clip per row, as before;
-- the rows from the store;
-- the store without drawing new rows;
-- the store's strips filled with one color.
-
-Typing at 48000 cells:
-
-| way | median ms |
-| --- | --- |
-| drawn whole | 4.1 |
-| the store's last scene reused | 5.1 |
-| the store, no new rows | 6.3 |
-| the store | 6.6 |
-
-At 12000 cells the same four were 2.2, 2.3, 2.9 and 3.4.
-
-- **Drawing the new rows** (one when typing, three per wheel step) costs
-  0.3–0.5 ms. It is not where the cost goes.
-- **Filling the grid from the store image on the GPU** costs about 1 ms at
-  48000 cells over drawing an almost empty screen whole. This is reading
-  from Vello's image atlas across the grid, after the copy of the whole
-  store into the atlas that `anyrender_vello` asks for every frame.
-- **The per-frame work on the CPU** in a debug build makes up the rest:
-  hashing and placing the rows, and the composition.
-
-Two things found on the way:
-
-- **Vello's image atlas is rebuilt after a frame without images.** In a
-  frame with no image, Vello's resolver reports an atlas of no size, and
-  `vello/src/render.rs` replaces the atlas it keeps with a 1×1 one. The
-  next frame that uses the store allocates the atlas again and copies the
-  whole store into it. Alternating the store with frames drawn without it
-  took 26 ms a frame at 48000 cells.
-- **The store lives in Vello's atlas, which is at most 8192 × 8192.** A
-  store is twice the grid's rows, and a 48000-cell grid's store is 3200 ×
-  4356. Every visible terminal's store has to fit in the one atlas. An
-  image that does not fit is not drawn.
-
-#### What followed
-
-Three changes followed these measurements:
-
-- a blank row is left to the ground and takes no slot (§4.1);
-- the store holds the visible rows and a quarter of a screen, not twice the
-  rows (§3.4);
-- a row's hash is taken when it is shaped, with foldhash, and a row shown
-  again is matched by its shaping (§3.3).
-
-Measured again in a window, three binaries in turn, twice each: before the
-store, the store before these changes, and the store with them. `render` is
-the median in milliseconds, and *late* counts frames over a refresh.
-
-| scenario | before | the store | with the changes |
-| --- | --- | --- | --- |
-| idle, 48000 cells | 39.3–39.9, all late | 5.8–6.3 | 5.4–5.7 |
-| typing, 12000 cells | 1.5–1.6 | 3.0 | 2.5–2.9 |
-| typing, 48000 cells | 3.1–3.5 | 6.5–6.6 | 4.2–4.3 |
-| lines, 48000 cells | 38.9–39.0, 39–43 frames taken in | 13.1–13.3, 76–80 | 7.9, 98–100 |
-| scrollback, 12000 cells | 1.8–2.2 | 3.1 | 2.9 |
-| scrollback, 48000 cells | 3.9, 3–4 late of 200 | 7.3–7.4, 100 late | 6.5–6.6, 100 late |
-
-**Open.** Typing on an almost empty screen is still about 1 ms over before,
-and scrollback at 48000 cells about 2.6 ms. In scrollback the rows are not
-blank, so leaving blank rows to the ground does not help there. Its frames
-are late because the wheel's own handling takes 9–11 ms at that size,
-before and after alike, and the added `render` takes the frame past a
-refresh. Where the 2.6 ms goes is not measured yet.
-
-### Measured 2026-11-23
-
-Temporary timers in `paint()` (offscreen GPU renderer, debug build, 48000
-cells) split scrollback's frame:
-
-- **Shaping every row again: 1.5 ms.** The view looked for a row it had
-  shaped only at its own place and a few rows below, and stopped looking
-  after two rows it did not find. Scrolling back moves rows down and brings
-  new ones in at the top, so all 120 rows were shaped again for three new
-  ones. The rows are now found by their line's hash wherever they moved
-  (`Screen::shape_rows`), and shaping takes 0.17 ms.
-- **Drawing the new rows into the store: 0.7–1.0 ms**, about the same for
-  one row as for three. This is what led to §4.4.
-- **Hashing, placing and composing: 0.15 ms.**
-
-Window runs alternating ways of drawing within one run put the store's
-remaining cost over drawing an almost empty screen whole at 0.5–0.8 ms.
-That cost is filling the grid from the store image, after the copy of the
-whole store into the atlas.
-
-After §4.4, measured in a window, three binaries in turn, twice each:
-
-- before the store;
-- the store with the shaping fix;
-- the store with §4.4 as well.
-
-Medians in milliseconds:
-
-| scenario | before | shaping fix | with §4.4 |
-| --- | --- | --- | --- |
-| typing, 12000 cells | 1.1 | 1.8–2.2 | 1.8 |
-| typing, 48000 cells | 2.3–3.2 | 5.0–5.2 | 4.2–4.3 |
-| scrollback, a wheel step, 12000 cells | | 2.6–2.7 | 2.2 |
-| scrollback, a wheel step, 48000 cells | | 6.4–6.5 | 5.7–5.9 |
-| scrollback, the page drawn again unchanged, 48000 cells | | 5.1–5.3 | 6.0–6.3 |
-| lines, 48000 cells | 38.3–39.1 | 8.0 | 8.0–8.1 |
-
-Notes on the table:
-
-- **Scrollback.** In the scrollback scenario, a frame with nothing changed
-  follows each wheel step. It is where the new rows are put in the store,
-  so it costs about 1 ms more than reusing the last scene did. In a window
-  where nothing else draws the page, that frame does not come. The
-  scenario's median over both kinds of frame was 5.9–6.2 ms with §4.4 and
-  6.0 with the shaping fix, against 3.7–4.2 before the store.
-- **Lines.** Each frame brings two or three long rows, over §4.4's limit,
-  so they are drawn into the store as before.
-
-**Open.** A frame that paints the screen from the store is still about
-1.5 ms over drawing a screen of short rows whole at 48000 cells. That
-is the case of the shaping fix's frames with nothing changed (5.1–5.3 ms)
-against before. The cost is filling from the store image, after
+Measured 2026-11-23 in a window, a frame that paints the screen from
+the store is still about 1.5 ms over drawing a screen of short rows whole
+at 48000 cells. The cost is filling from the store image, after
 `anyrender_vello`'s copy of every registered texture into Vello's atlas each
 frame. Neither is code of this repository's.
 
@@ -546,8 +359,5 @@ That cost is not measured.
 ## References
 
 - `docs/remoc-adoption-design.md` §5 — the snapshot-valued frame wire.
-- `docs/terminal-protocol-goals.md` — the terminal frame path's goals.
-- `docs/terminal-row-metrics-design.md` — one baseline per row (written for
-  the GPUI shell; the principle carries over).
 - Blitz `examples/wgpu_texture/src/demo_renderer.rs` — a custom widget
   drawing into its own registered texture.
