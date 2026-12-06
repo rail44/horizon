@@ -36,20 +36,23 @@ mod styles {
                    cursor: pointer; }
         .trigger.more { width: calc(var(--u4) * 5); padding: 0; }
         .trigger:hover { background: var(--hover); color: var(--text); }
-        .items { position: absolute; z-index: 60; right: 0; top: 100%; margin-top: var(--u4);
-                 padding: var(--u4); }
-        .items.above { top: auto; bottom: 100%; margin-top: 0; margin-bottom: var(--u4); }
-        .item { display: flex; align-items: baseline; justify-content: space-between;
-                gap: var(--u24); padding: var(--u4) var(--u8); border-radius: var(--radius);
-                white-space: nowrap; color: var(--text); cursor: pointer; }
-        .item.active { background: var(--selected); }
-        .item.danger { color: var(--danger); }
-        .key { color: var(--text-muted); }
     }
     .menu.open .trigger { background: var(--hover); color: var(--text); }
-    /* A context menu: a list opened where the pointer is, on no trigger. */
-    .context { position: absolute; z-index: 90; display: flex; flex-direction: column;
-               padding: var(--u4); outline: none;
+    /* What a menu lists, the menu button's or a context menu's: the surface,
+       and one item a line, the one the keys are on in the selected ground. */
+    .items { position: absolute; z-index: 60; right: 0; top: 100%; margin-top: var(--u4);
+             padding: var(--u4); }
+    .items.above { top: auto; bottom: 100%; margin-top: 0; margin-bottom: var(--u4); }
+    .items.from-pointer { right: auto; left: 0; }
+    .item { display: flex; align-items: baseline; justify-content: space-between;
+            gap: var(--u24); padding: var(--u4) var(--u8); border-radius: var(--radius);
+            white-space: nowrap; color: var(--text); cursor: pointer; }
+    .item.active { background: var(--selected); }
+    .item.danger { color: var(--danger); }
+    .key { color: var(--text-muted); }
+    /* A context menu: the menu button's list, opened where the pointer is,
+       on no trigger. */
+    .context { position: absolute; z-index: 90; outline: none;
                font-size: var(--meta-size); line-height: var(--meta-line); }
 "}
 }
@@ -334,15 +337,14 @@ impl Component for ContextMenu {
         } = self;
         let count = move || items.with(Vec::len);
         let (active, set_active) = signal(0usize);
+        let (above, set_above) = signal(false);
         let (left, set_left) = signal(0f32);
-        let (up, set_up) = signal(0f32);
         let choose = move |index: usize| on_select.run(index);
         let close = move || on_close.run(());
         let root = el("div")
             .class(styles::CONTEXT)
-            .class(crate::FLOATING)
             .style("left", move || format!("{}px", at.0 + left.get()))
-            .style("top", move || format!("{}px", at.1 + up.get()))
+            .style("top", move || format!("{}px", at.1))
             .attr("tabindex", "0");
         // Shut when the keys leave it: a press outside it.
         let has_keys = root.has_focus_within();
@@ -353,29 +355,48 @@ impl Component for ContextMenu {
             }
             now
         });
-        // Kept inside what it is in, up and left, where it would pass it.
+        let listed = Accessor::from(move || items.get().into_iter().enumerate().collect());
+        let list = el("div")
+            .class(styles::ITEMS)
+            .class(styles::FROM_POINTER)
+            .class(crate::FLOATING)
+            .class(move || above.get().then_some(styles::ABOVE))
+            .children(listed.map_keyed(move |item: Accessor<(usize, MenuItem)>| {
+                let (index, item) = item.get();
+                let row = el("div")
+                    .class((styles::ITEM, item.danger.then_some(styles::DANGER)))
+                    .class(move || (active.get() == index).then_some(styles::ACTIVE))
+                    .child(el("span").text(&item.label));
+                // (No key where none does the same.)
+                match &item.key {
+                    Some(key) => row.child(el("span").class(styles::KEY).text(key)),
+                    None => row,
+                }
+                .on("pointermove", move |_| set_active.set(index))
+                .on("click", move |_| {
+                    choose(index);
+                    stop_propagation();
+                })
+            }));
+        // The menu button's list: turned above the pointer where it would
+        // pass the end of what it is in, and moved left where it would pass
+        // that element's side.
         each_layout(move |page| {
             let (Some(menu), Some(within)) = (
-                page.bounds(root),
+                page.bounds(list),
                 within.and_then(|within| page.bounds(within)),
             ) else {
                 return;
             };
-            let mut moved_left = f64::from(left.get_untracked());
-            let mut moved_up = f64::from(up.get_untracked());
+            if !above.get_untracked() && menu.y + menu.height > within.y + within.height {
+                set_above.set(true);
+                relayout();
+                return;
+            }
             let beyond = (menu.x + menu.width) - (within.x + within.width);
-            if beyond > 0. {
-                moved_left = (moved_left - beyond).min(0.);
-            }
-            let below = (menu.y + menu.height) - (within.y + within.height);
-            if below > 0. {
-                moved_up = (moved_up - below).min(0.);
-            }
-            if (moved_left - f64::from(left.get_untracked())).abs() > 0.5
-                || (moved_up - f64::from(up.get_untracked())).abs() > 0.5
-            {
+            let moved_left = (f64::from(left.get_untracked()) - beyond).min(0.);
+            if beyond > 0. && (moved_left - f64::from(left.get_untracked())).abs() > 0.5 {
                 set_left.set(moved_left as f32);
-                set_up.set(moved_up as f32);
                 relayout();
             }
         });
@@ -407,7 +428,6 @@ impl Component for ContextMenu {
             .iter()
             .filter_map(|chord| Chord::parse(chord))
             .collect();
-        let listed = Accessor::from(move || items.get().into_iter().enumerate().collect());
         root.keys(keys)
             // Another key shuts it, and is not taken.
             .on("keydown", move |event| {
@@ -418,23 +438,7 @@ impl Component for ContextMenu {
                     close();
                 }
             })
-            .children(listed.map_keyed(move |item: Accessor<(usize, MenuItem)>| {
-                let (index, item) = item.get();
-                let row = el("div")
-                    .class((styles::ITEM, item.danger.then_some(styles::DANGER)))
-                    .class(move || (active.get() == index).then_some(styles::ACTIVE))
-                    .child(el("span").text(&item.label));
-                // (No key where none does the same.)
-                match &item.key {
-                    Some(key) => row.child(el("span").class(styles::KEY).text(key)),
-                    None => row,
-                }
-                .on("pointermove", move |_| set_active.set(index))
-                .on("click", move |_| {
-                    choose(index);
-                    stop_propagation();
-                })
-            }))
+            .child(list)
             .focus()
     }
 }

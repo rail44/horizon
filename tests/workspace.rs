@@ -2565,7 +2565,7 @@ fn a_panes_menu_is_kept_inside_the_workspace() {
     let (x, y) = (x + wide - 2., y + tall - 2.);
     right_click_at(&opened.app, x, y);
     opened.until("the menu inside the workspace", || {
-        let Some(menu) = opened.all("context").first().copied() else {
+        let Some(menu) = opened.all("items").first().copied() else {
             return false;
         };
         let (mx, my, mw, mh) = opened.bounds(menu);

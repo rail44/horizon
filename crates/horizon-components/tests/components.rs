@@ -394,6 +394,58 @@ fn a_context_menu_opens_where_it_is_put_and_is_chosen_by_click_or_key() {
     assert!(all(&app, "item").is_empty());
 }
 
+/// A context menu's list is the menu button's: the same items, the same
+/// box, and the item the keys are on in the selected ground.
+#[test]
+fn a_context_menus_list_is_the_menu_buttons() {
+    let item = |label: &str, key: &str| MenuItem {
+        label: label.to_string(),
+        key: Some(key.to_string()),
+        danger: label == "Terminate",
+    };
+    let app = open_with(|| {
+        let items = || vec![item("Go to", "Enter"), item("Terminate", "x")];
+        let button = MenuButton {
+            label: MenuLabel::Text("More".into()),
+            items: items().into(),
+            opens_on: None,
+            on_open: None,
+            starts_open: false,
+            on_select: Callback::new(|_| {}),
+            within: None,
+        }
+        .view();
+        let context = ContextMenu {
+            items: items().into(),
+            at: (40., 200.),
+            within: None,
+            on_select: Callback::new(|_| {}),
+            on_close: Callback::new(|_| {}),
+        }
+        .view();
+        el("div").child(button).child(context)
+    });
+    click(&app, all(&app, "trigger")[0], 0.5, 0.5);
+    app.resolve();
+    // The button's two, then the context menu's.
+    let items = all(&app, "item");
+    assert_eq!(items.len(), 4);
+    let (_, _, button_width, button_height) = bounds(&app, items[0]);
+    let (_, _, context_width, context_height) = bounds(&app, items[2]);
+    assert_eq!(
+        (button_width, button_height),
+        (context_width, context_height),
+        "the items are not the same box"
+    );
+    let color = painted(&app);
+    let middle = |item| {
+        let (x, y) = point(&app, item, 0.5, 0.5);
+        color(x, y)
+    };
+    assert_eq!(middle(items[0]), middle(items[2]), "not the same ground");
+    assert_ne!(middle(items[0]), middle(items[1]));
+}
+
 #[test]
 fn a_menu_button_s_three_dots_are_drawn_in_the_middle_of_its_box() {
     let app = open_with(|| {
