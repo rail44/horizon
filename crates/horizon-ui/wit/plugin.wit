@@ -281,6 +281,13 @@ interface events {
         files: list<string>,
     }
 
+    /// An image pasted from the clipboard into a field that takes one:
+    /// its MIME type, and its bytes as the clipboard held them.
+    record pasted-image {
+        mime-type: string,
+        bytes: list<u8>,
+    }
+
     /// All of what happened, by the kind of event.
     variant event-data {
         key(key-event),
@@ -296,6 +303,9 @@ interface events {
         /// A keybinding of the platform's (macOS's standard ones), by its
         /// selector.
         keybinding(string),
+        /// An image pasted at the field the paste was made in, heard as
+        /// `paste-image` by the view that listens for it there.
+        paste-image(pasted-image),
     }
 
     record handled {

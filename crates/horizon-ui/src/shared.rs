@@ -72,6 +72,9 @@ pub(crate) struct Shared {
     /// What takes a paste when the focus is on an element that is not a
     /// text field.
     pub(crate) pastes: RefCell<HashMap<NodeId, PasteTaker>>,
+    /// What takes an image pasted at an element or inside it, while the
+    /// focus is in it.
+    pub(crate) images: RefCell<HashMap<NodeId, crate::image_paste::Taker>>,
     /// What makes the widget of each element that has one: blitz-dom lets
     /// go of a node's widget when the node is taken out of its parent,
     /// also to be put somewhere else.
@@ -131,6 +134,7 @@ impl Shared {
             composing_for: Cell::new(None),
             purpose: Cell::new(InputPurpose::Normal),
             pastes: RefCell::default(),
+            images: RefCell::default(),
             widgets: RefCell::default(),
             laid_out: RefCell::default(),
             retired: RefCell::default(),
@@ -273,6 +277,7 @@ pub(crate) fn drop_node(shared: &Shared, document: &mut BaseDocument, node: Node
         shared.captures.borrow_mut().remove(&id);
         shared.text_targets.borrow_mut().remove(&id);
         shared.pastes.borrow_mut().remove(&id);
+        shared.images.borrow_mut().remove(&id);
         shared.widgets.borrow_mut().remove(&id);
     }
     document.mutate().remove_and_drop_node(node);

@@ -11,7 +11,7 @@
 //! A view's code is the same on both sides (`plugin.wit` is the whole
 //! vocabulary). What a view cannot have here is what does not cross: a
 //! paint widget, the input method for an element that is not a field,
-//! pastes and the clipboard, the page's selection.
+//! pastes of text and the clipboard, the page's selection.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -37,6 +37,7 @@ use reactive_graph::traits::{Get, Set};
 
 use crate::class::Classes;
 use crate::component::Component;
+use crate::image_paste::{EVENT as PASTE_IMAGE, PastedImage};
 use crate::list::Children;
 use crate::reactive::{Accessor, Setter};
 use crate::value::{ClassList, Given, Value};
@@ -100,6 +101,10 @@ fn named(classes: &impl Classes) -> String {
 type Handler = Rc<dyn Fn(&DomEvent)>;
 /// The handlers at a node, by whether they hear an event on its way in.
 type Handlers = HashMap<(NodeId, bool), Vec<(&'static str, Handler)>>;
+/// What takes an image pasted at a node.
+type ImageHandler = Rc<dyn Fn(&PastedImage)>;
+/// What takes an image pasted at each node, in its order.
+type ImageHandlers = HashMap<NodeId, Vec<ImageHandler>>;
 /// Work done after every layout, under the id it is taken back out by.
 type LayoutWork = (u64, Box<dyn FnMut(&Page)>);
 type DispatchedWork = Box<dyn FnOnce(&Page)>;
@@ -108,6 +113,8 @@ type DispatchedWork = Box<dyn FnOnce(&Page)>;
 #[derive(Default)]
 struct Kept {
     handlers: RefCell<Handlers>,
+    /// What takes an image pasted at each node.
+    pasted_images: RefCell<ImageHandlers>,
     laid_out: RefCell<Vec<LayoutWork>>,
     retired: RefCell<HashSet<u64>>,
     dispatched: RefCell<Vec<DispatchedWork>>,
@@ -195,6 +202,7 @@ fn drop_node(dropped: NodeId) {
             handlers.remove(&(node(gone), false));
             handlers.remove(&(node(gone), true));
             text_fields.remove(&node(gone));
+            kept.pasted_images.borrow_mut().remove(&node(gone));
         }
     });
 }
@@ -332,6 +340,23 @@ impl El {
     /// element inside this one, before that element's own handlers.
     pub fn on_capture(self, event: &'static str, handler: impl Fn(&DomEvent) + 'static) -> Self {
         self.listen(event, true, Rc::new(handler))
+    }
+
+    /// Runs `handler` with an image pasted while this element or something
+    /// inside it has the focus. The host asks the clipboard for an image
+    /// in place of its text there, and hands it to this element alone.
+    pub fn on_paste_image(self, handler: impl Fn(&PastedImage) + 'static) -> Self {
+        let first = KEPT.with(|kept| {
+            let mut pasted_images = kept.pasted_images.borrow_mut();
+            let at = pasted_images.entry(self.0).or_default();
+            at.push(Rc::new(handler));
+            at.len() == 1
+        });
+        // (The host is told once for each node.)
+        if first {
+            host::listen(id(self), PASTE_IMAGE, false);
+        }
+        self
     }
 
     /// A child that is there while `shown` says so, built by `view` each
@@ -797,6 +822,27 @@ pub fn handle(at: u64, target: u64, name: &str, capture: bool, data: &EventData)
     if let Some(event) = event(name, node(target), data) {
         for handler in handlers {
             handler(&event);
+        }
+    }
+    // The host's own event, not one of the document's: what takes a pasted
+    // image at the node hears it, and there is no DOM event to make.
+    if let EventData::PasteImage(image) = data {
+        let image = PastedImage {
+            mime_type: image.mime_type.clone(),
+            bytes: image.bytes.clone(),
+        };
+        let handlers: Vec<ImageHandler> = KEPT.with(|kept| {
+            (kept
+                .pasted_images
+                .borrow()
+                .get(&node(at))
+                .into_iter()
+                .flatten())
+            .cloned()
+            .collect()
+        });
+        for handler in handlers {
+            handler(&image);
         }
     }
     Handled {

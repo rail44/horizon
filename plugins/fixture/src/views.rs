@@ -5,7 +5,7 @@ use horizon_ui::{El, dispatched, el, stop_propagation};
 use horizon_ui::{Setter, signal};
 use keyboard_types::Key;
 
-pub const NAMES: [&str; 15] = [
+pub const NAMES: [&str; 16] = [
     "heard",
     "agent",
     "program",
@@ -21,6 +21,7 @@ pub const NAMES: [&str; 15] = [
     "added",
     "tail",
     "pair",
+    "pasted",
 ];
 
 pub fn view(name: &str) -> Option<El> {
@@ -31,6 +32,7 @@ pub fn view(name: &str) -> Option<El> {
         "over" => Some(over()),
         "tail" => Some(tail()),
         "pair" => Some(pair()),
+        "pasted" => Some(pasted()),
         "tally" | "tally-dropped" | "added" => Some(provided(name)),
         "program" => Some(program()),
         "agent" => Some(agent()),
@@ -74,7 +76,35 @@ mod styles {
         .tail-box { display: flex; flex-direction: column; height: 100%; outline: none; }
         .scroller { flex: 1; overflow-y: auto; }
         .heard { width: 200px; height: 100px; }
+        .pasted { display: flex; flex-direction: column; }
+        .elsewhere { height: 20px; }
+        .field { height: 20px; }
     "}
+}
+
+/// An image pasted into the field it takes, as it was handed over: its
+/// MIME type and its bytes in hex. `elsewhere` is an element that takes
+/// the focus instead, taking no image.
+fn pasted() -> El {
+    let (said, set_said) = signal(String::new());
+    let field = el("div")
+        .class(styles::FIELD)
+        .attr("tabindex", "0")
+        .text(move || said.get())
+        .on_paste_image(move |image| {
+            let hex: String = image
+                .bytes
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            set_said.set(format!("{} {hex}", image.mime_type));
+        });
+    el("div").class(styles::PASTED).child(field.focus()).child(
+        el("div")
+            .class(styles::ELSEWHERE)
+            .attr("tabindex", "0")
+            .text("elsewhere"),
+    )
 }
 
 /// Two boxes as wide as each other, whose sizes the view follows: `j`

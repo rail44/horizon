@@ -7,6 +7,7 @@ use blitz_traits::events::{DomEvent, DomEventData};
 use reactive_graph::effect::Effect;
 
 use crate::component::Component;
+use crate::image_paste::PastedImage;
 use crate::input_method::InputPurpose;
 use crate::list::Children;
 use crate::reactive::Accessor;
@@ -353,6 +354,16 @@ impl El {
     /// focus. blitz-dom gives a paste to its own text fields only.
     pub fn on_paste(self, handler: impl Fn(&str) + 'static) -> Self {
         (shared().pastes.borrow_mut()).insert(self.0, Rc::new(handler));
+        self
+    }
+
+    /// Runs `handler` with an image pasted while this element or something
+    /// inside it has the focus. Where the focus is in such an element, the
+    /// shell asks the clipboard for an image in place of its text, and
+    /// hands it here alone: a paste where the clipboard has no image is
+    /// the text's, as it was.
+    pub fn on_paste_image(self, handler: impl Fn(&PastedImage) + 'static) -> Self {
+        (shared().images.borrow_mut()).insert(self.0, Rc::new(handler));
         self
     }
 

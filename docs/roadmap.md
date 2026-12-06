@@ -36,8 +36,8 @@ the `horizon` command line.
   harnesses, cargo-mutants to check a replacement). Open: the
   property-test library, and whether cargo-mutants joins the gate. See
   [the testing approach](testing-approach-design.md).
-- **Preview pane.** A paint widget, text fields, the clipboard and the
-  page's selection do not cross to a previewed extension
+- **Preview pane.** A paint widget, text fields, the clipboard's text and
+  the page's selection do not cross to a previewed extension
   ([design](preview-pane-design.md)).
 - **Project wiki.** Comment threads on selected text
   ([design](project-wiki-design.md)).

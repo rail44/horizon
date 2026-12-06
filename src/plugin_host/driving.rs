@@ -204,9 +204,39 @@ impl Loaded {
         capture: bool,
         happened: &DomEvent,
     ) {
-        let data = payload(happened);
-        let target = happened.target.as_u64();
+        self.dispatch(node, happened.target, event, capture, payload(happened));
+    }
+
+    /// Hands the plugin an image pasted at `node`, the field the paste was
+    /// made in: the host's own event, which is no DOM event's.
+    pub fn paste_image(self: &Rc<Self>, node: NodeId, image: &horizon_ui::PastedImage) {
+        self.dispatch(
+            node,
+            node,
+            horizon_ui::image_paste::EVENT,
+            false,
+            EventData::PasteImage(dispatched::PastedImage {
+                mime_type: image.mime_type.clone(),
+                bytes: image.bytes.clone(),
+            }),
+        );
+    }
+
+    /// Tells the plugin the event `event` at `node`, with `target` as its
+    /// target, and does what it asks of this shell.
+    fn dispatch(
+        self: &Rc<Self>,
+        node: NodeId,
+        target: NodeId,
+        event: &str,
+        capture: bool,
+        data: EventData,
+    ) {
+        let target = target.as_u64();
         let event = event.to_string();
+        // What only the document's own events have: a default to prevent,
+        // and elements around the one it reached to stop it at.
+        let dispatched_event = !matches!(&data, EventData::PasteImage(_));
         let handled = self.call(move |plugin, accessor| {
             Box::pin(async move {
                 (plugin.events())
@@ -217,10 +247,10 @@ impl Loaded {
         let Some(handled) = handled else {
             return;
         };
-        if handled.prevent_default {
+        if dispatched_event && handled.prevent_default {
             prevent_default();
         }
-        if handled.stop_propagation {
+        if dispatched_event && handled.stop_propagation {
             stop_propagation();
         }
         if handled.asks_page {

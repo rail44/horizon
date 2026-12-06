@@ -373,6 +373,14 @@ impl Loaded {
         // A handler holds the plugin loosely: the nodes may outlast it.
         for (node, event, capture) in listens {
             let loaded = Rc::downgrade(self);
+            if event == horizon_ui::image_paste::EVENT {
+                El(node).on_paste_image(move |image| {
+                    if let Some(loaded) = loaded.upgrade() {
+                        loaded.paste_image(node, image);
+                    }
+                });
+                continue;
+            }
             let handler = move |happened: &DomEvent| {
                 if let Some(loaded) = loaded.upgrade() {
                     loaded.handle(node, event, capture, happened);

@@ -156,7 +156,15 @@ impl Host for State {
 
     fn listen(&mut self, node: u64, event: String, capture: bool) -> wasmtime::Result<()> {
         let element = El(self.own(node)?);
-        let Some(event) = EVENTS.iter().find(|known| **known == event).copied() else {
+        // The document's events, and the host's own: an image pasted
+        // (`horizon_ui::image_paste`).
+        let known = |event: &str| -> Option<&'static str> {
+            if event == horizon_ui::image_paste::EVENT {
+                return Some(horizon_ui::image_paste::EVENT);
+            }
+            (EVENTS.iter()).find(|known| **known == event).copied()
+        };
+        let Some(event) = known(&event) else {
             // (An event that does not cross: the plugin never hears it.)
             return Ok(());
         };

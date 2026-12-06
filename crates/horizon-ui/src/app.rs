@@ -109,8 +109,8 @@ impl App {
     }
 
     /// How many things the layer keeps by element (handlers, and what
-    /// takes text and pastes): for a test that what it keeps for an
-    /// element goes with the element.
+    /// takes text, pastes and pasted images): for a test that what it
+    /// keeps for an element goes with the element.
     pub fn kept(&self) -> usize {
         let handlers = |kept: &crate::shared::Handlers| -> usize {
             kept.borrow().values().map(Vec::len).sum()
@@ -119,6 +119,7 @@ impl App {
             + handlers(&self.shared.captures)
             + self.shared.text_targets.borrow().len()
             + self.shared.pastes.borrow().len()
+            + self.shared.images.borrow().len()
     }
 
     /// Runs `work` whenever the shell polls the document, with the waker

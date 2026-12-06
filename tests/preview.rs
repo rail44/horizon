@@ -308,6 +308,59 @@ fn an_extension_hears_what_is_selected_of_its_own_text() {
     });
 }
 
+/// A PNG three pixels wide and two high: what the clipboard holds, byte
+/// for byte.
+const PNG: [u8; 74] = [
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 3, 0, 0, 0, 2, 8, 6, 0,
+    0, 0, 157, 116, 102, 26, 0, 0, 0, 17, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 240, 31,
+    134, 25, 144, 57, 0, 155, 126, 11, 245, 114, 176, 185, 60, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66,
+    96, 130,
+];
+
+/// The fixture's `pasted` field takes an image pasted, with its MIME type
+/// and its bytes.
+#[test]
+fn an_image_pasted_at_a_field_in_an_extension_is_handed_to_it() {
+    let opened = open("pasted");
+    opened.until("the field that takes an image", || {
+        horizon_ui::image_paste::field().is_some()
+    });
+    let field = horizon_ui::image_paste::field().unwrap();
+    assert!(horizon_ui::image_paste::paste(
+        field,
+        "image/png",
+        PNG.to_vec()
+    ));
+    let hex: String = PNG.iter().map(|byte| format!("{byte:02x}")).collect();
+    let said = format!("image/png {hex}");
+    opened.until("the image, as it was pasted", || {
+        opened.text_of(field).trim() == said
+    });
+}
+
+/// The focus left the field before the clipboard answered: the image is
+/// dropped, and nothing there asks for one any more.
+#[test]
+fn an_image_pasted_is_not_handed_to_a_field_the_focus_has_left() {
+    let opened = open("pasted");
+    opened.until("the field that takes an image", || {
+        horizon_ui::image_paste::field().is_some()
+    });
+    let field = horizon_ui::image_paste::field().unwrap();
+    let elsewhere = horizon_ui::testing::find_one(&opened.app, opened.root, "elsewhere");
+    horizon_ui::El(elsewhere).focus();
+    opened.until("the focus elsewhere", || {
+        horizon_ui::image_paste::field().is_none()
+    });
+    assert!(!horizon_ui::image_paste::paste(
+        field,
+        "image/png",
+        PNG.to_vec()
+    ));
+    opened.settle();
+    assert_eq!(opened.text_of(field), "");
+}
+
 #[test]
 fn the_components_are_drawn_from_an_extension_with_their_sheets() {
     let opened = open_at(&component("gallery"), &[]);

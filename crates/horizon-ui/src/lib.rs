@@ -40,6 +40,7 @@ mod frame;
 pub mod guest;
 #[cfg(not(target_family = "wasm"))]
 pub mod host;
+pub mod image_paste;
 #[cfg(not(target_family = "wasm"))]
 mod input_method;
 pub mod keys;
@@ -82,6 +83,7 @@ pub use chord::Chord;
 pub use class::{Class, Classes, Sheet};
 pub use component::Component;
 pub use horizon_ui_macros::{css_module, plugin};
+pub use image_paste::PastedImage;
 pub use list::{Children, Keyed};
 pub use load::{Resource, spawn};
 pub use one_of::OneOf;

@@ -19,6 +19,9 @@
 //! - The window's taking and losing the desktop's focus reaches
 //!   [`crate::window`].
 //! - The primary selection is set and pasted from ([`crate::primary`]).
+//! - A paste asks the clipboard for an image where the focus is in a field
+//!   that takes one, and for its text otherwise; the image is handed to
+//!   the field it was pasted into, if it is still the focus.
 //! - A frame drawn for nothing but a CSS animation is drawn on every
 //!   [`crate::window::animation_every_nth_refresh`]th refresh of the
 //!   display, not on every one: the whole window is drawn for it. A frame
@@ -32,7 +35,7 @@ use std::time::{Duration, Instant};
 
 use anyrender::{RenderContext, WindowRenderer};
 use anyrender_vello::VelloWindowRenderer;
-use blitz_dom::Document;
+use blitz_dom::{Document, NodeId};
 use blitz_paint::paint_scene;
 use blitz_shell::{BlitzApplication, BlitzShellEvent, BlitzShellProvider, BlitzShellProxy, View};
 use blitz_shell::{WindowConfig, create_default_event_loop};
@@ -61,6 +64,7 @@ pub fn run(document: Box<dyn Document>) {
         inner: BlitzApplication::new(proxy, events),
         pending: Some(WindowConfig::new(document, Renderer::new())),
         primary_reads: HashMap::new(),
+        image_reads: HashMap::new(),
         animation_frames: HashMap::new(),
     };
     event_loop.run_app(application).expect("the event loop");
@@ -76,6 +80,8 @@ thread_local! {
 enum Request {
     SetPrimary(String),
     PastePrimary,
+    /// The clipboard's image at a field that takes one, or its text.
+    Paste,
 }
 
 fn send(request: Request) {
@@ -100,26 +106,43 @@ struct Application {
     pending: Option<WindowConfig<Renderer>>,
     /// The primary selection asked for, by the window it is pasted into.
     primary_reads: HashMap<AsyncRequestSerial, WindowId>,
+    /// The clipboard's image asked for, by the window it is pasted into and
+    /// the field the paste was made in, and when it was asked for.
+    image_reads: HashMap<AsyncRequestSerial, (WindowId, NodeId, Instant)>,
     /// When each window whose page is animating draws its next frame for
     /// the animation, if nothing has it drawn before then.
     animation_frames: HashMap<WindowId, Instant>,
 }
 
+/// The clipboard's image, as it is asked for: PNG, unchanged.
+const PNG: TypeHint = TypeHint::Image {
+    extension_hint: Some("png"),
+};
+
+/// How long an image asked for waits for its answer before it is forgotten:
+/// the clipboard may never answer one, and the request it was asked for is
+/// gone by then.
+const READ_LIMIT: Duration = Duration::from_secs(5);
+
 impl Application {
     fn request(&mut self, event_loop: &dyn ActiveEventLoop, request: &Request) {
-        let Some(primary) = event_loop.primary_selection_ext() else {
+        self.forget_stale_reads();
+        // Pasted into the window there is: Horizon has one.
+        let Some(&window_id) = self.inner.windows.keys().next() else {
             return;
         };
         match request {
             Request::SetPrimary(text) => {
+                let Some(primary) = event_loop.primary_selection_ext() else {
+                    return;
+                };
                 let data = DataTransferSendBuilder::new(text.clone())
                     .with_type(TypeHint::Plaintext, |text, _| Some(text.clone()))
                     .build();
                 let _ = primary.set_primary_selection(data);
             }
             Request::PastePrimary => {
-                // Pasted into the window there is: Horizon has one.
-                let Some(&window_id) = self.inner.windows.keys().next() else {
+                let Some(primary) = event_loop.primary_selection_ext() else {
                     return;
                 };
                 if let Ok(Some(id)) = primary.primary_selection()
@@ -128,7 +151,63 @@ impl Application {
                     self.primary_reads.insert(serial, window_id);
                 }
             }
+            Request::Paste => self.paste(event_loop, window_id),
         }
+    }
+
+    /// Asks the clipboard for an image where the focus is in a field that
+    /// takes one, and for its text otherwise: the image only where the
+    /// clipboard has one, the text where it has not.
+    fn paste(&mut self, event_loop: &dyn ActiveEventLoop, window_id: WindowId) {
+        let field = horizon_ui::image_paste::field();
+        let clipboard = event_loop.clipboard().ok().flatten();
+        if let (Some(field), Some(id)) = (field, clipboard)
+            && (event_loop.data_transfer(id)).is_ok_and(|transfer| transfer.has_type(&PNG))
+            && let Ok(serial) = event_loop.fetch_data_transfer(id, &PNG)
+        {
+            self.image_reads
+                .insert(serial, (window_id, field, Instant::now()));
+            return;
+        }
+        // (The text's paste is blitz-shell's, unchanged.)
+        self.inner.handle_blitz_shell_event(
+            event_loop,
+            BlitzShellEvent::RequestClipboardText { window_id },
+        );
+    }
+
+    /// Forgets the images asked for that were never answered: the clipboard
+    /// is free not to answer one, and nothing else would let go of it.
+    fn forget_stale_reads(&mut self) {
+        let now = Instant::now();
+        self.image_reads
+            .retain(|_, (_, _, asked)| now.duration_since(*asked) < READ_LIMIT);
+    }
+
+    /// The clipboard's image asked for has arrived: it is handed to the
+    /// field the paste was made in, if it is still the focus and still
+    /// there. False if it was not asked for here.
+    fn image_arrived(&mut self, event: &WindowEvent) -> bool {
+        let WindowEvent::DataTransferReceived { serial, value, .. } = event else {
+            return false;
+        };
+        self.forget_stale_reads();
+        let Some(&(window_id, field, _)) = self.image_reads.get(serial) else {
+            return false;
+        };
+        let bytes = value.try_as_bytes();
+        if (bytes.as_ref()).is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock) {
+            return true;
+        }
+        self.image_reads.remove(serial);
+        if let Ok(bytes) = bytes
+            && horizon_ui::image_paste::paste(field, mime(value.type_().hint()), bytes)
+            && let Some(view) = self.inner.windows.get_mut(&window_id)
+        {
+            view.request_redraw();
+            (self.inner.proxy).send_event(BlitzShellEvent::Poll { window_id });
+        }
+        true
     }
 
     /// The primary selection asked for has arrived: it is handed over as
@@ -212,6 +291,7 @@ impl ApplicationHandler for Application {
             }
             // Passed on too: blitz-shell's accessibility follows it.
             WindowEvent::Focused(focused) => crate::window::set_active(*focused),
+            event if self.image_arrived(event) => return,
             event if self.primary_arrived(event) => return,
             _ => {}
         }
@@ -422,6 +502,27 @@ fn every_nth_refresh(millihertz: Option<u32>, every: u32) -> Duration {
     Duration::from_secs_f64(f64::from(every.max(1)) * 1000. / f64::from(millihertz))
 }
 
+/// The MIME type of the image `hint` names, for a view to be told what it
+/// was handed: PNG, the one the clipboard is asked for.
+fn mime(hint: Option<TypeHint>) -> &'static str {
+    match hint {
+        Some(TypeHint::Image {
+            extension_hint: Some(extension),
+        }) => match extension {
+            "bmp" => "image/bmp",
+            "gif" => "image/gif",
+            "jpg" => "image/jpeg",
+            "raw" => "image/x-raw",
+            "svg" => "image/svg+xml",
+            "tiff" => "image/tiff",
+            "webp" => "image/webp",
+            "ico" => "image/x-icon",
+            _ => "image/png",
+        },
+        _ => "image/png",
+    }
+}
+
 /// blitz-shell's shell for a window, but for the input method: enabled
 /// with its cursor area declared as a capability, with a first value.
 /// Without the capability winit discards every later cursor area, and the
@@ -519,7 +620,10 @@ impl ShellProvider for InputMethodShell {
         self.inner.set_window_title(title);
     }
     fn request_clipboard_text(&self) -> Result<(), ClipboardError> {
-        self.inner.request_clipboard_text()
+        // The window asks the clipboard: an image at a field that takes
+        // one, and the text otherwise ([`Request::Paste`]).
+        send(Request::Paste);
+        Ok(())
     }
     fn set_clipboard_text(&self, text: String) -> Result<(), ClipboardError> {
         self.inner.set_clipboard_text(text)
@@ -570,6 +674,31 @@ mod tests {
         // Turned on again, the input method has an area of its own.
         told.forget();
         assert!(told.news(((18., 20., 8., 16.), ImePurpose::Normal)));
+    }
+
+    #[test]
+    fn an_image_pasted_is_told_by_the_mime_type_of_the_bytes_it_is() {
+        use super::{PNG, mime};
+
+        use winit::data_transfer::TypeHint;
+
+        assert_eq!(mime(Some(PNG)), "image/png");
+        assert_eq!(
+            mime(Some(TypeHint::Image {
+                extension_hint: Some("jpg")
+            })),
+            "image/jpeg"
+        );
+        // An image that does not say how it is encoded, or one that is
+        // not an image: what the clipboard is asked for.
+        assert_eq!(
+            mime(Some(TypeHint::Image {
+                extension_hint: None
+            })),
+            "image/png"
+        );
+        assert_eq!(mime(Some(TypeHint::Plaintext)), "image/png");
+        assert_eq!(mime(None), "image/png");
     }
 
     #[test]
