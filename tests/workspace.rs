@@ -1726,6 +1726,16 @@ fn distance(pixel: [u8; 3], ground: [u8; 3]) -> u32 {
         .sum()
 }
 
+/// `across`, as [`across_sides`] reads the `side`, read outward from the
+/// pane's ground: across the left and the top sides runs inward.
+fn outward(side: &str, across: &[[u8; 3]]) -> Vec<[u8; 3]> {
+    let mut pixels = across.to_vec();
+    if matches!(side, "left" | "top") {
+        pixels.reverse();
+    }
+    pixels
+}
+
 /// A focused pane's side as the focus draws it, `across` read as
 /// [`across_sides`] reads the `side`: from the pane's ground inside it, its
 /// line one display pixel wide, and beyond the line the glow round the
@@ -1733,12 +1743,7 @@ fn distance(pixel: [u8; 3], ground: [u8; 3]) -> u32 {
 /// other line beside the pane's own. The line's color, or the runs read
 /// instead.
 fn focus_line(side: &str, across: &[[u8; 3]]) -> Result<[u8; 3], String> {
-    let mut pixels = across.to_vec();
-    // (Read outward: across the left and the top sides runs inward.)
-    if matches!(side, "left" | "top") {
-        pixels.reverse();
-    }
-    let runs = runs(&pixels);
+    let runs = runs(&outward(side, across));
     let [(ground, _), (line, 1), beyond @ ..] = runs.as_slice() else {
         return Err(format!("{runs:?}"));
     };
@@ -1751,6 +1756,35 @@ fn focus_line(side: &str, across: &[[u8; 3]]) -> Result<[u8; 3], String> {
         nearest = far;
     }
     Ok(*line)
+}
+
+/// A pane alone in its tab draws the focus as one in a split does: its line
+/// in the accent, one display pixel wide, and beyond it the glow out from
+/// the line, fading to the ground. (Read on the sides and the bottom: the
+/// tab strip is above the card.)
+#[test]
+fn a_pane_alone_in_a_tab_glows_out_from_its_line_as_one_in_a_split_does() {
+    for scale in [1.0f32, 1.5] {
+        let opened = open();
+        opened.at_scale(1200, 800, scale);
+        let picture = opened.paint();
+        let pane = opened.all("pane")[0];
+        assert!(opened.all("focused").contains(&pane));
+        for (side, across) in across_sides(&opened, &picture, pane, 0.5, 4) {
+            if side == "top" {
+                continue;
+            }
+            // The ground, the line, and the glow just beyond it: the
+            // ground there is a pane whose glow is cut off at its card.
+            let runs = runs(&outward(side, &across));
+            let [(ground, _), (_, 1), (beyond, _), ..] = runs.as_slice() else {
+                panic!("alone at {scale}, {side}: {runs:?}");
+            };
+            assert_ne!(*beyond, *ground, "the glow at {scale}, {side}: {runs:?}");
+            focus_line(side, &across)
+                .unwrap_or_else(|runs| panic!("alone at {scale}, {side}: {runs}"));
+        }
+    }
 }
 
 #[test]
