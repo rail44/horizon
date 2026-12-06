@@ -37,61 +37,63 @@ use serde_json::{Map, Value};
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    let (old, new) = match refs.as_slice() {
+    match schemas_to_compare(&refs) {
+        Ok((old, new)) => report(classify_schema_change(&old, &new)),
+        Err(exit) => exit,
+    }
+}
+
+/// The old and new documents to classify, chosen by the command line: either
+/// the two paths given, or the merge-base's pre-split union next to the
+/// current artifacts reassembled into it.
+fn schemas_to_compare(args: &[&str]) -> Result<(Value, Value), ExitCode> {
+    match args {
         ["--transition", base, artifacts @ ..] if !artifacts.is_empty() => {
-            let base = match read_schema(base) {
-                Ok(value) => value,
-                Err(error) => return fail_reading(base, &error),
-            };
-            let mut parsed = Vec::with_capacity(artifacts.len());
-            for path in artifacts {
-                match read_schema(path) {
-                    Ok(value) => parsed.push(value),
-                    Err(error) => return fail_reading(path, &error),
-                }
-            }
-            let mut merge_violations = Vec::new();
-            let merged = reassemble_union(&parsed, &mut merge_violations);
-            if !merge_violations.is_empty() {
-                for violation in &merge_violations {
-                    println!("RESHAPE:  {violation}");
-                }
-                eprintln!(
-                    "the wire-schema artifacts disagree about a shared definition, so \
-                     they no longer reassemble into the document they were split out of. \
-                     Fix the disagreement (every hub shares horizon-wire's types by \
-                     construction) before this branch can be classified against its \
-                     pre-split merge-base."
-                );
-                return ExitCode::FAILURE;
-            }
-            println!(
-                "wire-schema: merge-base predates the artifact split; classifying the \
-                 reassembled union against it"
-            );
-            (base, merged)
+            transition_union(base, artifacts)
         }
-        [old_path, new_path] => {
-            let old = match read_schema(old_path) {
-                Ok(value) => value,
-                Err(error) => return fail_reading(old_path, &error),
-            };
-            let new = match read_schema(new_path) {
-                Ok(value) => value,
-                Err(error) => return fail_reading(new_path, &error),
-            };
-            (old, new)
-        }
+        [old_path, new_path] => Ok((
+            read_schema_or_fail(old_path)?,
+            read_schema_or_fail(new_path)?,
+        )),
         _ => {
             eprintln!(
                 "usage: check_wire_schema <old-schema.json> <new-schema.json>\n       \
                  check_wire_schema --transition <base-union.json> <artifact.json>..."
             );
-            return ExitCode::FAILURE;
+            Err(ExitCode::FAILURE)
         }
-    };
+    }
+}
 
-    report(classify_schema_change(&old, &new))
+/// The merge-base's union and the artifacts reassembled into it. Artifacts
+/// that disagree about a shared definition are reported here: they no longer
+/// reassemble into the document they were split out of.
+fn transition_union(base: &str, artifacts: &[&str]) -> Result<(Value, Value), ExitCode> {
+    let base = read_schema_or_fail(base)?;
+    let artifacts = artifacts
+        .iter()
+        .map(|path| read_schema_or_fail(path))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut violations = Vec::new();
+    let merged = reassemble_union(&artifacts, &mut violations);
+    if !violations.is_empty() {
+        for violation in &violations {
+            println!("RESHAPE:  {violation}");
+        }
+        eprintln!(
+            "the wire-schema artifacts disagree about a shared definition, so \
+             they no longer reassemble into the document they were split out of. \
+             Fix the disagreement (every hub shares horizon-wire's types by \
+             construction) before this branch can be classified against its \
+             pre-split merge-base."
+        );
+        return Err(ExitCode::FAILURE);
+    }
+    println!(
+        "wire-schema: merge-base predates the artifact split; classifying the \
+         reassembled union against it"
+    );
+    Ok((base, merged))
 }
 
 fn report(result: Classification) -> ExitCode {
@@ -174,6 +176,10 @@ fn merge_named_map(section: &str, source: &Value, into: &mut Value, violations: 
             }
         }
     }
+}
+
+fn read_schema_or_fail(path: &str) -> Result<Value, ExitCode> {
+    read_schema(path).map_err(|error| fail_reading(path, &error))
 }
 
 fn fail_reading(path: &str, error: &str) -> ExitCode {
