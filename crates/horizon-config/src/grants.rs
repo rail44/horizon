@@ -178,24 +178,16 @@ pub(crate) fn expand(value: &str, home: Option<&Path>) -> Option<PathBuf> {
     expanded.is_absolute().then_some(expanded)
 }
 
-/// Parses and validates one `network` entry that already parsed as a
-/// `SocketAddr` (the direct-connect dispatch branch, see the module doc).
-/// Accepts only an IPv4 loopback address (`127.0.0.0/8`) with a non-zero
-/// port -- the shape the seccomp-notify enforcement layer can proxy-connect
-/// (it builds a `sockaddr_in` on a duplicated `AF_INET` socket). IPv6
-/// loopback (`[::1]`) is refused here rather than silently failing at
-/// enforcement time, where the `AF_INET` socket-domain check would deny it.
-/// Returns a human-readable reason on failure so `resolve` can fold it into
-/// its warn-and-ignore warning, matching the over-broad-tree refusal
-/// pattern.
-fn validate_loopback_endpoint(value: &str) -> Result<SocketAddr, String> {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        return Err("empty endpoint".to_string());
-    }
-    let addr: SocketAddr = trimmed
-        .parse()
-        .map_err(|_| format!("{trimmed:?} is not a valid ip:port"))?;
+/// Validates a `network` entry that parsed as `addr` (the direct-connect
+/// dispatch branch, see the module doc). Accepts only an IPv4 loopback
+/// address (`127.0.0.0/8`) with a non-zero port -- the shape the
+/// seccomp-notify enforcement layer can proxy-connect (it builds a
+/// `sockaddr_in` on a duplicated `AF_INET` socket). IPv6 loopback (`[::1]`)
+/// is refused here rather than silently failing at enforcement time, where
+/// the `AF_INET` socket-domain check would deny it. Returns a
+/// human-readable reason on failure so `resolve` can fold it into its
+/// warn-and-ignore warning, matching the over-broad-tree refusal pattern.
+fn validate_loopback_endpoint(addr: SocketAddr) -> Result<SocketAddr, String> {
     match addr {
         SocketAddr::V4(v4) if v4.ip().is_loopback() && v4.port() != 0 => Ok(SocketAddr::V4(v4)),
         SocketAddr::V4(v4) if v4.port() == 0 => {

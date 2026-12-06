@@ -83,8 +83,8 @@ fn resolve_network(
     let mut domains = Vec::new();
     for value in &entry.network {
         let trimmed = value.trim();
-        if trimmed.parse::<SocketAddr>().is_ok() {
-            match validate_loopback_endpoint(trimmed) {
+        if let Ok(addr) = trimmed.parse::<SocketAddr>() {
+            match validate_loopback_endpoint(addr) {
                 Ok(addr) => {
                     if !loopback_connect.contains(&addr) {
                         loopback_connect.push(addr);
