@@ -463,6 +463,262 @@ fn component_of(items: &[Item], span: Span) -> syn::Result<syn::Ident> {
     Ok(component)
 }
 
+/// What a pane's view declares: its items as they are written out, its
+/// state, and the functions the bindings hand on.
+#[derive(Default)]
+struct Declared {
+    /// The module's items, as they are written out.
+    kept: Vec<Item>,
+    /// Its `State`, where the pane keeps anything.
+    record: Option<ItemStruct>,
+    /// How each parameter of `create` is asked for.
+    asked: Vec<Asked>,
+    /// Each exported function, as a line of the interface.
+    lines: Vec<String>,
+    /// Each handed on from the bindings' trait.
+    functions: Vec<Tokens>,
+}
+
+impl Declared {
+    /// Reads the items of a `#[view(pane)]` module.
+    fn of(items: Vec<Item>) -> syn::Result<Self> {
+        let mut declared = Self::default();
+        for item in items {
+            match item {
+                Item::Struct(record) if record.ident == "State" => declared.record = Some(record),
+                Item::Fn(function) => declared.take(function)?,
+                other => declared.kept.push(other),
+            }
+        }
+        Ok(declared)
+    }
+
+    /// Takes in `function`: the pane's `create`, or one written out as it
+    /// is.
+    fn take(&mut self, mut function: ItemFn) -> syn::Result<()> {
+        if take(&mut function.attrs, "command").is_some() {
+            return Err(error(
+                function.sig.ident.span(),
+                "a pane's commands are declared on its view's elements (`El::commands`)",
+            ));
+        }
+        let named = function.sig.ident.to_string();
+        if named == "state" || named == "mount" {
+            return Err(error(
+                function.sig.ident.span(),
+                "a view is its component: it is given the state as a prop",
+            ));
+        }
+        // (Only what is exported crosses: a function of the module's own
+        // takes whatever it likes.)
+        let Some(attribute) = take(&mut function.attrs, "create") else {
+            self.kept.push(Item::Fn(function));
+            return Ok(());
+        };
+        let (names, shape) = signature(&function)?;
+        self.asked.extend(asked_of(&attribute, &names)?);
+        if named != "create" {
+            return Err(error(function.sig.ident.span(), "named `create`"));
+        }
+        self.lines.push(format!("        {named}: {shape};"));
+        self.functions.push(forward(&function, &names));
+        self.kept.push(Item::Fn(function));
+        Ok(())
+    }
+}
+
+/// How each parameter of `create` is asked for, as `file(types = [..])`
+/// says: none where the attribute names none.
+fn asked_of(attribute: &Attribute, names: &[syn::Ident]) -> syn::Result<Vec<Asked>> {
+    if matches!(attribute.meta, syn::Meta::Path(_)) {
+        return Ok(Vec::new());
+    }
+    let mut asked = Vec::new();
+    attribute.parse_nested_meta(|meta| {
+        let parameter = (meta.path.get_ident())
+            .ok_or_else(|| meta.error("a parameter's name"))?
+            .to_string();
+        let mut types = Vec::new();
+        meta.parse_nested_meta(|meta| {
+            if meta.path.is_ident("types") {
+                types = strings(&meta.value()?.parse::<ExprArray>()?)?;
+                Ok(())
+            } else {
+                Err(meta.error("`types`"))
+            }
+        })?;
+        if !names.iter().any(|name| *name == parameter) {
+            return Err(meta.error("`create` has no such parameter"));
+        }
+        asked.push(Asked {
+            parameter: kebab(&parameter),
+            types,
+        });
+        Ok(())
+    })?;
+    Ok(asked)
+}
+
+/// The props a pane gives the component: its state as the workspace keeps
+/// it, and the way to have it keep another -- those the component declares,
+/// and no others.
+fn props_given(items: &[Item], component: &syn::Ident) -> (Option<Tokens>, Option<Tokens>) {
+    let fields: Vec<String> = (items.iter())
+        .find_map(|item| match item {
+            Item::Struct(declared) if declared.ident == *component => Some(
+                (declared.fields.iter())
+                    .filter_map(|field| Some(field.ident.as_ref()?.to_string()))
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let takes = |prop: &str| fields.iter().any(|field| field == prop);
+    let state = takes("state").then(|| {
+        quote! {
+            state: ::horizon_ui::Accessor::from(move || state.get().unwrap_or_default()),
+        }
+    });
+    let on_state = takes("on_state").then(|| {
+        quote! {
+            on_state: ::horizon_ui::Callback::new(move |now| set_state.set(Some(now))),
+        }
+    });
+    (state, on_state)
+}
+
+/// The name of one of a record's fields.
+fn field_name(field: &syn::Field) -> syn::Result<&syn::Ident> {
+    (field.ident.as_ref()).ok_or_else(|| error(field.span(), "a field with a name"))
+}
+
+/// What is derived for `State`, which is the bindings' own record.
+fn derives_of(record: Option<&ItemStruct>) -> syn::Result<Vec<syn::Path>> {
+    let mut derives = Vec::new();
+    for attribute in record.iter().flat_map(|record| &record.attrs) {
+        if attribute.path().is_ident("derive") {
+            attribute.parse_nested_meta(|meta| {
+                derives.push(meta.path);
+                Ok(())
+            })?;
+        }
+    }
+    Ok(derives)
+}
+
+/// The view as it is mounted: its line of the interface, the export that
+/// mounts it, and what `State` is given where the pane keeps any.
+struct Mount {
+    /// Its line of the interface.
+    line: &'static str,
+    /// The export that mounts the view.
+    function: Tokens,
+    /// `Default`, `Wave` and `Shown` for the record the bindings make.
+    state: Option<Tokens>,
+}
+
+/// The view mounted on the state the pane kept, as a signal: the state goes
+/// back to the host as the view writes it. Without a state, the view is
+/// mounted with none.
+fn mount_of(
+    record: Option<&ItemStruct>,
+    component: &syn::Ident,
+    view: &str,
+    state_prop: Option<Tokens>,
+    on_state_prop: Option<Tokens>,
+) -> syn::Result<Mount> {
+    let Some(record) = record else {
+        return Ok(Mount {
+            line: "        mount: func() -> u64;",
+            function: quote! {
+                fn mount() -> u64 {
+                    ::horizon_ui::guest::mount_stateless(|| {
+                        ::horizon_ui::Component::view(#component {})
+                    })
+                }
+            },
+            state: None,
+        });
+    };
+    // (The component given the state, as the workspace keeps it, and told
+    // to keep another.)
+    let function = quote! {
+        fn mount(state: Option<State>) -> u64 {
+            #[allow(unused_variables)]
+            ::horizon_ui::guest::mount_pane(state, |state, set_state| {
+                ::horizon_ui::Component::view(#component {
+                    #state_prop
+                    #on_state_prop
+                })
+            })
+        }
+    };
+    // (Which view it is the state of, for `guest::show`.)
+    let shown = quote! {
+        impl ::horizon_ui::guest::Shown for State {
+            const VIEW: &'static str = #view;
+        }
+    };
+    // (Its WAVE text, as the host keeps it.)
+    let mut written = Vec::new();
+    for (index, field) in record.fields.iter().enumerate() {
+        let name = field_name(field)?;
+        let label = format!(
+            "{}{}: ",
+            if index > 0 { ", " } else { "" },
+            kebab(&name.to_string())
+        );
+        written.push(quote! {
+            into.push_str(#label);
+            ::horizon_ui::guest::Wave::wave(&self.#name, into);
+        });
+    }
+    // (What a pane with none kept is mounted on: each field's own default.)
+    let names = (record.fields.iter()).filter_map(|field| field.ident.as_ref());
+    let state = quote! {
+        impl ::core::default::Default for State {
+            fn default() -> Self {
+                Self { #(#names: ::core::default::Default::default()),* }
+            }
+        }
+
+        impl ::horizon_ui::guest::Wave for State {
+            fn wave(&self, into: &mut String) {
+                into.push('{');
+                #(#written)*
+                into.push('}');
+            }
+        }
+
+        #shown
+    };
+    Ok(Mount {
+        line: "        mount: func(state: option<pane-state>) -> u64;",
+        function,
+        state: Some(state),
+    })
+}
+
+/// The record of what a pane keeps, as its interface declares it: nothing
+/// where it keeps nothing.
+fn record_declared(record: Option<&ItemStruct>) -> syn::Result<String> {
+    let Some(record) = record else {
+        return Ok(String::new());
+    };
+    let mut fields = Vec::new();
+    for field in &record.fields {
+        fields.push(format!(
+            "            {}: {},",
+            kebab(&field_name(field)?.to_string()),
+            wit(&field.ty)?
+        ));
+    }
+    Ok(format!(
+        "        record pane-state {{\n{}\n        }}\n\n",
+        fields.join("\n")
+    ))
+}
+
 fn pane_of(module: ItemMod, title: Option<String>) -> syn::Result<Pane> {
     let span = module.ident.span();
     let name = kebab(&module.ident.to_string());
@@ -472,198 +728,27 @@ fn pane_of(module: ItemMod, title: Option<String>) -> syn::Result<Pane> {
     let (_, items) = module
         .content
         .ok_or_else(|| error(span, "a module with its items in it"))?;
-    let mut kept = Vec::new();
-    let mut record = None::<ItemStruct>;
-    let mut lines = Vec::new();
-    let mut functions = Vec::new();
-    let mut asked = Vec::new();
     let component = component_of(&items, span)?;
-    // The props the component takes of those a pane gives: its state, and
-    // the way to have the workspace keep another.
-    let fields: Vec<String> = (items.iter())
-        .find_map(|item| match item {
-            Item::Struct(declared) if declared.ident == component => Some(
-                (declared.fields.iter())
-                    .filter_map(|field| Some(field.ident.as_ref()?.to_string()))
-                    .collect(),
-            ),
-            _ => None,
-        })
-        .unwrap_or_default();
-    let takes = |prop: &str| fields.iter().any(|field| field == prop);
-    let state_prop = takes("state").then(|| {
-        quote! {
-            state: ::horizon_ui::Accessor::from(move || state.get().unwrap_or_default()),
-        }
-    });
-    let on_state_prop = takes("on_state").then(|| {
-        quote! {
-            on_state: ::horizon_ui::Callback::new(move |now| set_state.set(Some(now))),
-        }
-    });
-
-    for item in items {
-        match item {
-            Item::Struct(declared) if declared.ident == "State" => record = Some(declared),
-            Item::Fn(mut function) => {
-                if take(&mut function.attrs, "command").is_some() {
-                    return Err(error(
-                        function.sig.ident.span(),
-                        "a pane's commands are declared on its view's elements (`El::commands`)",
-                    ));
-                }
-                let named = function.sig.ident.to_string();
-                if named == "state" || named == "mount" {
-                    return Err(error(
-                        function.sig.ident.span(),
-                        "a view is its component: it is given the state as a prop",
-                    ));
-                }
-                let created = take(&mut function.attrs, "create");
-                // (Only what is exported crosses: a function of the
-                // module's own takes whatever it likes.)
-                let Some(attribute) = created else {
-                    kept.push(Item::Fn(function));
-                    continue;
-                };
-                let (names, shape) = signature(&function)?;
-                // (How each parameter is asked for: `file(types = [..])`.)
-                if !matches!(attribute.meta, syn::Meta::Path(_)) {
-                    attribute.parse_nested_meta(|meta| {
-                        let parameter = (meta.path.get_ident())
-                            .ok_or_else(|| meta.error("a parameter's name"))?
-                            .to_string();
-                        let mut types = Vec::new();
-                        meta.parse_nested_meta(|meta| {
-                            if meta.path.is_ident("types") {
-                                types = strings(&meta.value()?.parse::<ExprArray>()?)?;
-                                Ok(())
-                            } else {
-                                Err(meta.error("`types`"))
-                            }
-                        })?;
-                        if !names.iter().any(|name| *name == parameter) {
-                            return Err(meta.error("`create` has no such parameter"));
-                        }
-                        asked.push(Asked {
-                            parameter: kebab(&parameter),
-                            types,
-                        });
-                        Ok(())
-                    })?;
-                }
-                if named != "create" {
-                    return Err(error(function.sig.ident.span(), "named `create`"));
-                }
-                lines.push(format!("        {named}: {shape};"));
-                functions.push(forward(&function, &names));
-                kept.push(Item::Fn(function));
-            }
-            other => kept.push(other),
-        }
-    }
-    // (The record is the bindings' own: what is derived for `State` is
-    // derived for that.)
-    let mut derives = Vec::<syn::Path>::new();
-    for attribute in record.iter().flat_map(|record| &record.attrs) {
-        if attribute.path().is_ident("derive") {
-            attribute.parse_nested_meta(|meta| {
-                derives.push(meta.path);
-                Ok(())
-            })?;
-        }
-    }
-    // The view mounted on the state the pane kept, as a signal: the state
-    // goes back to the host as the view writes it.
-    let wave = match &record {
-        Some(record) => {
-            lines.push("        mount: func(state: option<pane-state>) -> u64;".to_string());
-            // (The component given the state, as the workspace keeps it,
-            // and told to keep another.)
-            functions.push(quote! {
-                fn mount(state: Option<State>) -> u64 {
-                    #[allow(unused_variables)]
-                    ::horizon_ui::guest::mount_pane(state, |state, set_state| {
-                        ::horizon_ui::Component::view(#component {
-                            #state_prop
-                            #on_state_prop
-                        })
-                    })
-                }
-            });
-            // (Which view it is the state of, for `guest::show`.)
-            let view = &name;
-            let shown = quote! {
-                impl ::horizon_ui::guest::Shown for State {
-                    const VIEW: &'static str = #view;
-                }
-            };
-            // (Its WAVE text, as the host keeps it.)
-            let mut written = Vec::new();
-            for (index, field) in record.fields.iter().enumerate() {
-                let name = (field.ident.as_ref())
-                    .ok_or_else(|| error(field.span(), "a field with a name"))?;
-                let label = format!(
-                    "{}{}: ",
-                    if index > 0 { ", " } else { "" },
-                    kebab(&name.to_string())
-                );
-                written.push(quote! {
-                    into.push_str(#label);
-                    ::horizon_ui::guest::Wave::wave(&self.#name, into);
-                });
-            }
-            // (What a pane with none kept is mounted on: each field's own
-            // default.)
-            let names = (record.fields.iter()).filter_map(|field| field.ident.as_ref());
-            Some(quote! {
-                impl ::core::default::Default for State {
-                    fn default() -> Self {
-                        Self { #(#names: ::core::default::Default::default()),* }
-                    }
-                }
-
-                impl ::horizon_ui::guest::Wave for State {
-                    fn wave(&self, into: &mut String) {
-                        into.push('{');
-                        #(#written)*
-                        into.push('}');
-                    }
-                }
-
-                #shown
-            })
-        }
-        None => {
-            lines.push("        mount: func() -> u64;".to_string());
-            functions.push(quote! {
-                fn mount() -> u64 {
-                    ::horizon_ui::guest::mount_stateless(|| {
-                        ::horizon_ui::Component::view(#component {})
-                    })
-                }
-            });
-            None
-        }
-    };
-
-    let mut declared = String::new();
-    if let Some(record) = &record {
-        let mut fields = Vec::new();
-        for field in &record.fields {
-            let name =
-                (field.ident.as_ref()).ok_or_else(|| error(field.span(), "a field with a name"))?;
-            fields.push(format!(
-                "            {}: {},",
-                kebab(&name.to_string()),
-                wit(&field.ty)?
-            ));
-        }
-        declared = format!(
-            "        record pane-state {{\n{}\n        }}\n\n",
-            fields.join("\n")
-        );
-    }
+    let (state_prop, on_state_prop) = props_given(&items, &component);
+    let Declared {
+        kept,
+        record,
+        asked,
+        mut lines,
+        mut functions,
+    } = Declared::of(items)?;
+    let derives = derives_of(record.as_ref())?;
+    let mount = mount_of(
+        record.as_ref(),
+        &component,
+        &name,
+        state_prop,
+        on_state_prop,
+    )?;
+    lines.push(mount.line.to_string());
+    functions.push(mount.function);
+    let state_impls = mount.state;
+    let declared = record_declared(record.as_ref())?;
     let interface = format!(
         "\n    export {interface_name}: interface {{\n        use horizon:ui/files.{{file, working-directory}};\n\n\
          {declared}{}\n    }}\n",
@@ -687,7 +772,7 @@ fn pane_of(module: ItemMod, title: Option<String>) -> syn::Result<Pane> {
 
             #(#kept)*
 
-            #wave
+            #state_impls
 
             impl super::exports::#exported::Guest for super::HorizonPlugin {
                 #(#functions)*
