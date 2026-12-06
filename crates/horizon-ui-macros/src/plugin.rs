@@ -929,18 +929,18 @@ fn extensions(
         text.push_str(&format!("\n    import {used};\n"));
         wit.push(format!("{crate_directory}/../{provider}/wit"));
     }
-    // (One named whole is the SDK's, such as `horizon:ui/hosted-sessions`.)
+    // (One named whole is the SDK's, such as `horizon:ui/hosted-sessions`;
+    // the rest are the plugin's own, declared in its `wit` directory.)
+    let mut own = false;
     for provided in &about.provides {
-        match provided.contains(':') {
-            true => text.push_str(&format!("\n    export {provided};\n")),
-            false => text.push_str(&format!("\n    export {PROVIDED}{package}/{provided};\n")),
+        if provided.contains(':') {
+            text.push_str(&format!("\n    export {provided};\n"));
+        } else {
+            own = true;
+            text.push_str(&format!("\n    export {PROVIDED}{package}/{provided};\n"));
         }
     }
-    if about
-        .provides
-        .iter()
-        .any(|provided| !provided.contains(':'))
-    {
+    if own {
         wit.push(format!("{crate_directory}/wit"));
     }
     Ok((text, wit))
