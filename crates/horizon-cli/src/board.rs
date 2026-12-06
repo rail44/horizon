@@ -151,12 +151,7 @@ async fn dispatch(
             Ok(())
         }
         "show" => {
-            let id = parse_id(
-                positionals
-                    .first()
-                    .ok_or_else(|| "show requires an <id>".to_string())?,
-            )
-            .map_err(|e| e.to_string())?;
+            let id = id_at(positionals, 0, "show requires an <id>")?;
             match store.show(id).map_err(|e| e.to_string())? {
                 Some(item) => {
                     if json {
@@ -170,12 +165,7 @@ async fn dispatch(
             }
         }
         "comment" => {
-            let id = parse_id(
-                positionals
-                    .first()
-                    .ok_or_else(|| "comment requires an <id>".to_string())?,
-            )
-            .map_err(|e| e.to_string())?;
+            let id = id_at(positionals, 0, "comment requires an <id>")?;
             let text = positionals
                 .get(1)
                 .ok_or_else(|| "comment requires <text>".to_string())?;
@@ -190,12 +180,7 @@ async fn dispatch(
             Ok(())
         }
         "edit" => {
-            let id = parse_id(
-                positionals
-                    .first()
-                    .ok_or_else(|| "edit requires an <id>".to_string())?,
-            )
-            .map_err(|e| e.to_string())?;
+            let id = id_at(positionals, 0, "edit requires an <id>")?;
             if title.is_none() && body.is_none() {
                 return Err("edit requires at least one of --title / --body".to_string());
             }
@@ -212,12 +197,7 @@ async fn dispatch(
             Ok(())
         }
         "set-status" => {
-            let id = parse_id(
-                positionals
-                    .first()
-                    .ok_or_else(|| "set-status requires an <id>".to_string())?,
-            )
-            .map_err(|e| e.to_string())?;
+            let id = id_at(positionals, 0, "set-status requires an <id>")?;
             let s = positionals
                 .get(1)
                 .ok_or_else(|| "set-status requires a <status>".to_string())?;
@@ -226,8 +206,7 @@ async fn dispatch(
             Ok(())
         }
         "close" | "reopen" => {
-            let id = parse_id(positionals.first().ok_or("task id required")?)
-                .map_err(|e| e.to_string())?;
+            let id = id_at(positionals, 0, "task id required")?;
             store
                 .set_closed(id, command == "close", status.as_deref())
                 .await
@@ -235,8 +214,7 @@ async fn dispatch(
             Ok(())
         }
         "dependencies" => {
-            let id = parse_id(positionals.first().ok_or("task id required")?)
-                .map_err(|e| e.to_string())?;
+            let id = id_at(positionals, 0, "task id required")?;
             let dependencies = positionals[1..]
                 .iter()
                 .map(|s| parse_id(s).map_err(|e| e.to_string()))
@@ -248,8 +226,7 @@ async fn dispatch(
             Ok(())
         }
         "parent" => {
-            let id = parse_id(positionals.first().ok_or("task id required")?)
-                .map_err(|e| e.to_string())?;
+            let id = id_at(positionals, 0, "task id required")?;
             let parent = positionals
                 .get(1)
                 .filter(|s| s.as_str() != "none")
@@ -266,12 +243,7 @@ async fn dispatch(
             Ok(())
         }
         "move" => {
-            let id = parse_id(
-                positionals
-                    .first()
-                    .ok_or_else(|| "move requires an <id>".to_string())?,
-            )
-            .map_err(|e| e.to_string())?;
+            let id = id_at(positionals, 0, "move requires an <id>")?;
             let pos = resolve_position(top, after.as_deref(), before.as_deref())?;
             let rank = store.move_item(id, pos).await.map_err(|e| e.to_string())?;
             let _ = writeln!(stdout, "Item {id} -> rank: {rank}");
@@ -323,6 +295,12 @@ fn watch(store: &Store, since: Option<u64>, stdout: &mut impl Write) -> Result<(
         std::thread::sleep(WATCHED_EVERY);
         seen = seq()?;
     }
+}
+
+/// The id `positionals[index]` names, or `missing` when there is none.
+fn id_at(positionals: &[String], index: usize, missing: &str) -> Result<u64, String> {
+    let text = positionals.get(index).ok_or_else(|| missing.to_string())?;
+    parse_id(text).map_err(|e| e.to_string())
 }
 
 fn parse_id(s: &str) -> Result<u64, StoreError> {
