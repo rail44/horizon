@@ -515,7 +515,7 @@ where
 }
 
 /// Value-level warnings for the provider sections, beside the name-walking
-/// [`warnings::warn`] (same warn-and-continue policy, never fail startup).
+/// [`warnings`] module (same warn-and-continue policy, never fail startup).
 /// Collected once per parse alongside key-name warnings.
 pub fn provider_config_warnings(config: &RawConfig) -> Vec<String> {
     let mut warnings = Vec::new();
@@ -782,12 +782,10 @@ pub fn trusted_projects(config: &RawConfig) -> Vec<std::path::PathBuf> {
                     resolved.push(path);
                 }
             }
-            None => {
-                eprintln!(
-                    "horizon config: trusted_projects: entry {entry:?} is not an absolute path \
-                     (and no $HOME is set to expand a leading \"~/\" against), ignoring it"
-                );
-            }
+            None => warn(format!(
+                "trusted_projects: entry {entry:?} is not an absolute path (and no $HOME is set \
+                 to expand a leading \"~/\" against), ignoring it"
+            )),
         }
     }
     resolved
@@ -831,24 +829,7 @@ fn read_config(path: Option<&Path>) -> ConfigRead {
     };
     match parse(&contents) {
         Ok(config) => {
-            // Retired/unrecognized-key warnings (`[agent]`/`[[providers]]`/
-            // `[terminal]`/`[ui]`/`[grants]` -- see `warnings`' module doc)
-            // run here, once per successful parse, so both
-            // `load_from_path` (startup) and `reload_from_path` (`Reload
-            // Config`) get them through this one shared call site.
-            warnings::warn(&contents);
-            // `[grants]`' *value* validation (over-broad trees, unexpandable
-            // `~`) can't be done by name-walking the raw table, so it runs
-            // beside it, off the same successful parse.
-            for warning in grants::resolve(&config.grants.project, home_dir().as_deref()).1 {
-                eprintln!("horizon config: {warning}");
-            }
-            // Provider value warnings (invalid selections and nameless or
-            // duplicate entries) are likewise
-            // name-walk-invisible, off the same successful parse.
-            for warning in provider_config_warnings(&config) {
-                eprintln!("horizon config: {warning}");
-            }
+            warn_about(&contents, &config);
             ConfigRead::Parsed(Box::new(config))
         }
         Err(error) => {
@@ -857,12 +838,31 @@ fn read_config(path: Option<&Path>) -> ConfigRead {
     }
 }
 
+/// Says on stderr what a file that parsed as `config` gets wrong: keys
+/// nothing reads, grants refused, and model selections that do not resolve.
+/// Called once per successful parse, so both [`load_from_path`] (startup) and
+/// [`reload_from_path`] (`Reload Config`) get them through this one call
+/// site.
+fn warn_about(contents: &str, config: &RawConfig) {
+    let mut warnings = warnings::collect_warnings(contents);
+    warnings.extend(grants::resolve(&config.grants.project, home_dir().as_deref()).1);
+    warnings.extend(provider_config_warnings(config));
+    for warning in warnings {
+        warn(warning);
+    }
+}
+
+/// Says one config diagnostic on stderr, prefixed as every one is.
+fn warn(message: impl std::fmt::Display) {
+    eprintln!("horizon config: {message}");
+}
+
 fn load_from_path(path: Option<&Path>) -> RawConfig {
     match read_config(path) {
         ConfigRead::Missing => RawConfig::default(),
         ConfigRead::Parsed(config) => *config,
         ConfigRead::ReadError(message) | ConfigRead::ParseError(message) => {
-            eprintln!("horizon config: {message} -- using built-in defaults");
+            warn(format!("{message} -- using built-in defaults"));
             RawConfig::default()
         }
     }

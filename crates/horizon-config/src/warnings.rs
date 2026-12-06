@@ -12,7 +12,7 @@
 //! there is nothing left in the typed struct to inspect it from -- this
 //! module re-parses the same file text into a generic table and walks it
 //! by name instead. Called once per successful parse from
-//! [`super::read_config`], covering both [`super::load_from_path`]
+//! [`super::warn_about`], covering both [`super::load_from_path`]
 //! (startup) and [`super::reload_from_path`] (`Reload Config`) through
 //! that one shared call site.
 
@@ -95,11 +95,10 @@ const DEFAULT_MODEL_PAIR_KEYS: &[&str] = &["provider", "model", "effort", "conte
 /// tables.
 const PROVIDER_ENTRY_KEYS: &[&str] = &["name", "vendor", "base_url", "api_key_env", "decision_url"];
 
-/// Pure collection of warning strings for `contents` -- factored out from
-/// [`warn`] so tests can assert on the returned strings instead of
-/// capturing stderr, mirroring `theme::warnings`' own
-/// `theme_color_warnings`/`theme_ansi_warnings` split.
-fn collect_warnings(contents: &str) -> Vec<String> {
+/// Pure collection of warning strings for `contents`, sorted -- so tests
+/// can assert on the returned strings instead of capturing stderr, mirroring
+/// `theme::warnings`' own `theme_color_warnings`/`theme_ansi_warnings` split.
+pub(crate) fn collect_warnings(contents: &str) -> Vec<String> {
     let Ok(root) = toml::from_str::<toml::Table>(contents) else {
         // Defensive only: every caller already confirmed `contents` parses
         // as `RawConfig` before reaching this function.
@@ -268,14 +267,6 @@ fn project_grant_warnings(root: &toml::Table) -> Vec<String> {
         );
     }
     warnings
-}
-
-/// Prints [`collect_warnings`]'s results to stderr, one line each, prefixed
-/// like every other `horizon config` diagnostic (see [`super::load_from_path`]).
-pub(crate) fn warn(contents: &str) {
-    for warning in collect_warnings(contents) {
-        eprintln!("horizon config: {warning}");
-    }
 }
 
 #[cfg(test)]
