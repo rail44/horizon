@@ -649,6 +649,37 @@ fn a_linked_file_gives_its_location_and_an_embedded_one_its_text_to_the_model() 
     assert!(sent.contains("file:///w/plan.md"), "{sent}");
     assert!(sent.contains("file:///w/notes.txt"), "{sent}");
     assert!(sent.contains("NOTE-TEXT"), "{sent}");
+
+    // The client is told the prompt as it sent it: its text, the link and
+    // the resource, each the kind it was, not the text the model is sent.
+    let told = |heard: &[Value]| -> Vec<String> {
+        let message = (heard.iter())
+            .find(|message| kind(message) == "user_message")
+            .expect("the person's message");
+        (update(message)["content"].as_array().expect("its content"))
+            .iter()
+            .map(|block| block["type"].as_str().unwrap_or_default().to_string())
+            .collect()
+    };
+    assert_eq!(told(&heard), ["text", "resource_link", "resource"]);
+    agent.ask("session/close", json!({ "sessionId": session }), &mut heard);
+    assert!(agent.end().success());
+
+    // And again to a client that resumes the session in another process.
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    agent.ask(
+        "session/resume",
+        json!({ "sessionId": session, "cwd": "/tmp", "mcpServers": [],
+                "replayFrom": { "type": "start" } }),
+        &mut heard,
+    );
+    assert_eq!(told(&heard), ["text", "resource_link", "resource"]);
     assert!(agent.end().success());
 }
 

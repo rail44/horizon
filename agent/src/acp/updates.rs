@@ -96,7 +96,11 @@ pub(crate) fn whole(message: &Message) -> Option<v2::SessionUpdate> {
     if !message.is_user_visible() || text.is_empty() || message.is_tool_response() {
         return None;
     }
-    let content = vec![v2::ContentBlock::from(text)];
+    // (The person's own, where it carried more than text: as they sent it.)
+    let sent = (message.metadata)
+        .operation_note(super::prompt::NAME, super::prompt::SENT)
+        .and_then(|sent| serde_json::from_value::<Vec<v2::ContentBlock>>(sent.clone()).ok());
+    let content = sent.unwrap_or_else(|| vec![v2::ContentBlock::from(text)]);
     let id = message_id(message);
     Some(if is_assistant(message) {
         v2::SessionUpdate::AgentMessage(v2::AgentMessage::new(id).content(content))

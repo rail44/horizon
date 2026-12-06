@@ -12,6 +12,9 @@ pub(super) struct Prompt {
     pub(super) content: Vec<String>,
     /// The person's own text, without what the files it names add.
     pub(super) text: String,
+    /// The blocks as they were sent, where some are not text: what the
+    /// client is told the message is, again.
+    pub(super) sent: Option<serde_json::Value>,
 }
 
 /// `blocks` as a prompt; or why this agent does not take one of them.
@@ -19,6 +22,7 @@ pub(super) fn read(blocks: &[v2::ContentBlock]) -> Result<Prompt, RpcError> {
     let mut prompt = Prompt {
         content: Vec::new(),
         text: String::new(),
+        sent: None,
     };
     for block in blocks {
         match block {
@@ -37,8 +41,16 @@ pub(super) fn read(blocks: &[v2::ContentBlock]) -> Result<Prompt, RpcError> {
             _ => {}
         }
     }
+    if blocks.iter().any(|block| !matches!(block, v2::ContentBlock::Text(_))) {
+        prompt.sent = serde_json::to_value(blocks).ok();
+    }
     Ok(prompt)
 }
+
+/// The operation a message's note of the blocks it was sent in is under,
+/// and the note's key.
+pub(super) const NAME: &str = "prompt";
+pub(super) const SENT: &str = "sent";
 
 /// What a linked file says: its name and where it is.
 fn linked(link: &v2::ResourceLink) -> String {
@@ -102,6 +114,12 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(prompt.text, "look at ");
+        // What was sent is kept as it was sent, for the client.
+        let sent: Vec<v2::ContentBlock> =
+            serde_json::from_value(prompt.sent.clone().unwrap()).unwrap();
+        assert!(matches!(sent[1], v2::ContentBlock::ResourceLink(_)));
+        assert!(matches!(sent[2], v2::ContentBlock::Resource(_)));
+        assert!(read(&[text("only text")]).unwrap().sent.is_none());
         assert_eq!(prompt.content.len(), 3);
         assert_eq!(prompt.content[0], "look at ");
         assert!(

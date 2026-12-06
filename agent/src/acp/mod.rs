@@ -146,6 +146,8 @@ enum Work {
     Input {
         message_id: String,
         content: Vec<String>,
+        /// The blocks as they were sent, where some are not text.
+        sent: Option<serde_json::Value>,
     },
     /// Put the calls that wait for a person, after a resume, to the client.
     Settle,
@@ -338,6 +340,7 @@ impl Agent {
         let work = Work::Input {
             message_id: message_id.clone(),
             content: prompt.content,
+            sent: prompt.sent,
         };
         self.start(&id, &session, work);
         Ok(v2::PromptResponse::new(v2::MessageId::new(message_id)))

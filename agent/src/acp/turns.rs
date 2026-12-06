@@ -61,7 +61,11 @@ impl Agent {
                 Work::Input {
                     message_id,
                     content,
-                } => self.input(&id, &session, message_id, content, cancel).await,
+                    sent,
+                } => {
+                    self.input(&id, &session, message_id, content, sent, cancel)
+                        .await
+                }
                 Work::Settle => self.settle(&id, &session, None, &cancel).await,
                 // The reports were told in a turn that ran meanwhile.
                 Work::Reports if !session.wakes() => continue,
@@ -93,11 +97,17 @@ impl Agent {
         session: &Session,
         message_id: String,
         content: Vec<String>,
+        sent: Option<serde_json::Value>,
         cancel: CancellationToken,
     ) -> Stop {
+        // The model is sent the text made of the prompt; the client is told
+        // the prompt as it sent it, kept beside the text.
         let mut input = Message::user();
         for text in content {
             input = input.with_text(text);
+        }
+        if let Some(sent) = sent {
+            (input.metadata).set_operation_note(super::prompt::NAME, super::prompt::SENT, sent);
         }
         let input = input.with_id(message_id.clone());
         if let Err(error) = (session.store.record).append([Entry::Message {
