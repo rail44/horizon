@@ -808,6 +808,23 @@ interface finder {
     /// start, or started before it kept its directory, is refused, as a
     /// call beyond the shell's limits on listings under way.
     list-files: async func(session-id: string) -> result<listing, string>;
+
+    /// Why a file was not read.
+    variant unread {
+        /// It is larger than was asked for, or than the shell hands over:
+        /// its size in bytes.
+        too-large(u64),
+        /// It is not there, cannot be read, or is not one the calling
+        /// extension may read.
+        refused(string),
+    }
+
+    /// Reads the file at `path`, as a listing of `session-id`'s files gave
+    /// it: a file under the directory the shell started the session in,
+    /// which the calling extension hosts, and nothing a link leads to
+    /// outside that directory. One larger than `most` bytes, or than the
+    /// shell's own limit, is not read: its size is told.
+    read-file: async func(session-id: string, path: string, most: u64) -> result<list<u8>, unread>;
 }
 
 /// What a plugin imports of the finder (`finder`), which a plugin's world

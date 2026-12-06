@@ -416,6 +416,34 @@ impl<T: Send> super::finder_imports::horizon::ui::finder::HostWithStore<T> for H
             items,
         }))
     }
+
+    async fn read_file(
+        accessor: &Accessor<T, Self>,
+        session_id: String,
+        path: String,
+        most: u64,
+    ) -> wasmtime::Result<Result<Vec<u8>, super::finder_imports::horizon::ui::finder::Unread>>
+    {
+        use super::finder_imports::horizon::ui::finder::Unread;
+
+        let (answer, answered) = tokio::sync::oneshot::channel();
+        accessor.with(|mut access| -> wasmtime::Result<()> {
+            let state = access.get();
+            state.may("finder", "read-file")?;
+            (state.left.lock().unwrap().asked).push(Asked::ReadFile(
+                session_id, path, most, answer,
+            ));
+            Ok(())
+        })?;
+        Ok(match answered.await {
+            Ok(Ok(bytes)) => Ok(bytes),
+            Ok(Err(FinderUnread::TooLarge(size))) => Err(Unread::TooLarge(size)),
+            Ok(Err(FinderUnread::Refused(why))) => Err(Unread::Refused(why)),
+            Err(_) => Err(Unread::Refused(
+                "the finder is not given to this plugin".to_string(),
+            )),
+        })
+    }
 }
 
 /// How many times a watched file has changed and sat still, or why it

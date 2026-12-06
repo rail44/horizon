@@ -46,12 +46,32 @@ pub struct SessionAsks {
     pub act: Rc<dyn Fn(SessionAsk)>,
 }
 
-/// What the host does for a plugin's `finder.list-files`: lists the files
-/// under the directory the shell started a session the plugin hosts in.
+/// What the host does for a plugin's `finder`: lists the files under the
+/// directory the shell started a session the plugin hosts in, and reads
+/// one of them.
 #[derive(Clone)]
 pub struct FinderAsks {
     /// The listing of a session's directory, or why it cannot be given.
     pub list: ListFiles,
+    /// Reads a file under a session's directory, answering when it has.
+    pub read: ReadFile,
+}
+
+/// Reads the file at a path under a session's directory, no more than so
+/// many bytes of it: what it holds, or why it was not read, goes to the
+/// answer once it is known.
+pub type ReadFile = Rc<dyn Fn(&str, &str, u64, FileAnswer)>;
+
+/// Where what a file holds, or why it was not read, is sent.
+pub type FileAnswer = tokio::sync::oneshot::Sender<Result<Vec<u8>, FinderUnread>>;
+
+/// Why a file was not read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FinderUnread {
+    /// It is larger than may be handed over: its size in bytes.
+    TooLarge(u64),
+    /// It is not there, cannot be read, or is not the plugin's to read.
+    Refused(String),
 }
 
 /// The listing of a session's directory, or why it cannot be given.
@@ -225,6 +245,9 @@ pub(super) enum Asked {
         String,
         tokio::sync::oneshot::Sender<Result<FinderListing, String>>,
     ),
+    /// What a file under a session's directory holds, no more than so many
+    /// bytes, its answer going back to the plugin's task that waits for it.
+    ReadFile(String, String, u64, FileAnswer),
     Session(SessionAsk),
     OpenModal(NodeId, Arc<ModalThere>),
     CloseModal(NodeId),
@@ -320,6 +343,11 @@ impl Loaded {
                         None => Err("the finder is not given to this plugin".to_string()),
                     };
                     let _ = answer.send(listed);
+                }
+                Asked::ReadFile(session, path, most, answer) => {
+                    if let Some(finder) = &self.asks.finder {
+                        (finder.read)(&session, &path, most, answer);
+                    }
                 }
                 Asked::Session(ask) => {
                     if let Some(sessions) = &self.asks.sessions {

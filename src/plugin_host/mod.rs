@@ -104,6 +104,7 @@ mod finder_imports {
         world: "finder-imports",
         imports: {
             "horizon:ui/finder.list-files": async | store | trappable,
+            "horizon:ui/finder.read-file": async | store | trappable,
         },
     });
 }
@@ -197,7 +198,7 @@ const USED: &[(&str, &[&str])] = &[
     ("keys", &["focused"]),
     ("agent-program", &["agents", "mcp-servers"]),
     ("process", &["start", "process"]),
-    ("finder", &["list-files"]),
+    ("finder", &["list-files", "read-file"]),
 ];
 
 impl Uses {

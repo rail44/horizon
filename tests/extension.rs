@@ -1402,6 +1402,45 @@ fn a_session_the_shell_kept_no_directory_for_is_refused() {
     assert!(refused.message.contains("no directory"), "{refused:?}");
 }
 
+/// A file under the directory the shell started a session in is read for
+/// the extension that hosts it: one within the size asked for, and under
+/// that directory once `..` and links are followed.
+#[test]
+fn an_extension_reads_a_file_of_a_session_it_hosts() {
+    let root = directory("finder-read");
+    let outside = directory("finder-read-outside");
+    std::fs::write(root.join("small.txt"), "12345678").unwrap();
+    std::fs::write(root.join("large.txt"), "123456789").unwrap();
+    std::fs::write(outside.join("secret.txt"), "s").unwrap();
+    std::os::unix::fs::symlink(outside.join("secret.txt"), root.join("link.txt")).unwrap();
+    let (opened, session) = a_hosted_session_started_in(&root);
+    let read = |path: &str| {
+        opened.extension_command(
+            "fixture-provider",
+            "read-file",
+            serde_json::json!([format!("\"{}\"", session.as_uuid()), format!("\"{path}\"")]),
+        )
+    };
+    let EnvelopeBody::Answered { text } = read("small.txt") else {
+        panic!("the small file");
+    };
+    assert_eq!(text, "12345678");
+    let refused = |path: &str| match read(path) {
+        EnvelopeBody::Error(refused) => refused.message,
+        other => panic!("{path}: {other:?}"),
+    };
+    assert!(refused("large.txt").contains("too large: 9"));
+    let away = format!("../{}/secret.txt", outside.file_name().unwrap().to_string_lossy());
+    for path in [away.as_str(), "link.txt"] {
+        let why = refused(path);
+        assert!(why.contains("not under the session's directory"), "{why}");
+    }
+    assert!(refused("none.txt").contains("refused"));
+    assert!(refused(".").contains("not a file"));
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&outside);
+}
+
 /// A session the extension does not host is no listing either, wherever
 /// the shell says it was started.
 #[test]

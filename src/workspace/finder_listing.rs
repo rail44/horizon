@@ -18,7 +18,9 @@ use horizon_workspace::SessionId;
 
 use super::Shell;
 use crate::finder::{Batch, Budget, End, Links, Names, Rules, walk_with};
-use crate::plugin_host::{FinderAsks, FinderEnd, FinderItem, FinderListing};
+use crate::plugin_host::{
+    FileAnswer, FinderAsks, FinderEnd, FinderItem, FinderListing, FinderUnread,
+};
 
 /// The most paths one batch of a listing holds.
 const PATHS: usize = 128;
@@ -40,6 +42,39 @@ const ENTRIES: usize = 100_000;
 
 /// The most bytes of paths one walk hands over.
 const EMITTED: usize = 16 << 20;
+
+/// The most bytes of a file an extension is handed.
+const READ: u64 = 16 << 20;
+
+/// What the file at `path` under `root` holds, where it is a file there
+/// (a link that leads out of `root` is not) of `most` bytes at most.
+fn read_under(root: &Path, path: &str, most: u64) -> Result<Vec<u8>, FinderUnread> {
+    use std::io::Read;
+
+    let refused = |why: String| FinderUnread::Refused(why);
+    let said = |error: std::io::Error| refused(format!("{path}: {error}"));
+    // (Resolved, not compared as written: `..` and links are followed
+    // first.)
+    let file = root.join(path).canonicalize().map_err(said)?;
+    if !file.starts_with(root) {
+        return Err(refused(format!("{path} is not under the session's directory")));
+    }
+    let size = std::fs::metadata(&file).map_err(said)?;
+    if !size.is_file() {
+        return Err(refused(format!("{path} is not a file")));
+    }
+    if size.len() > most {
+        return Err(FinderUnread::TooLarge(size.len()));
+    }
+    // (It may have grown since: no more than the limit is read.)
+    let mut bytes = Vec::with_capacity(size.len() as usize);
+    let opened = std::fs::File::open(&file).map_err(said)?;
+    (opened.take(most + 1).read_to_end(&mut bytes)).map_err(said)?;
+    match bytes.len() as u64 > most {
+        true => Err(FinderUnread::TooLarge(bytes.len() as u64)),
+        false => Ok(bytes),
+    }
+}
 
 /// A listing under way: counted for as long as it goes.
 struct UnderWay {
@@ -77,7 +112,38 @@ impl Shell {
             list: Rc::new(move |session_id| {
                 shell.begin_listing(extension, session_id, under_way.clone())
             }),
+            read: Rc::new(move |session_id, path, most, answer| {
+                shell.read_listed(extension, session_id, path, most, answer);
+            }),
         }
+    }
+
+    /// Reads the file at `path` under the directory of `session_id`, which
+    /// `extension` hosts, on a thread of its own, and answers with what it
+    /// holds: no more than `most` bytes, nor than [`READ`].
+    fn read_listed(
+        &self,
+        extension: &'static str,
+        session_id: &str,
+        path: &str,
+        most: u64,
+        answer: FileAnswer,
+    ) {
+        let root = (uuid::Uuid::parse_str(session_id).ok())
+            .map(SessionId::from_uuid)
+            .ok_or_else(|| format!("{session_id:?} is not a session id"))
+            .and_then(|session| self.listing_root(extension, session));
+        let root = match root {
+            Ok(root) => root,
+            Err(why) => {
+                let _ = answer.send(Err(FinderUnread::Refused(why)));
+                return;
+            }
+        };
+        let path = path.to_string();
+        std::thread::spawn(move || {
+            let _ = answer.send(read_under(&root, &path, most.min(READ)));
+        });
     }
 
     /// Begins the listing of `session_id`, which `extension` hosts, for
