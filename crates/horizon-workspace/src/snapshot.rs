@@ -40,7 +40,7 @@ fn layout_of(
 ) -> Value {
     match node {
         LayoutNode::Pane(pane_id) => {
-            let pane = workspace.panes.iter().find(|pane| pane.id == *pane_id);
+            let pane = workspace.pane(*pane_id);
             json!({
                 "pane": {
                     "title": pane.map(|pane| workspace.pane_title(pane)),

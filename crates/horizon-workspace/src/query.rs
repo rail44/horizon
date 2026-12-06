@@ -6,6 +6,11 @@ use super::types::{
 use crate::SessionId;
 
 impl Workspace {
+    /// The pane `pane_id` is, if the workspace has it.
+    pub(crate) fn pane(&self, pane_id: PaneId) -> Option<&Pane> {
+        self.panes.iter().find(|pane| pane.id == pane_id)
+    }
+
     /// The pane that shows `session_id`, wherever it is; none for a
     /// detached session.
     pub(crate) fn pane_of_session(&self, session_id: SessionId) -> Option<PaneId> {
@@ -24,18 +29,12 @@ impl Workspace {
     /// The visible-index counterpart's `PaneId`-keyed equivalent: the
     /// shell builds each pane's view directly off its `PaneId`.
     pub fn pane_plugin(&self, pane_id: PaneId) -> Option<&crate::PluginPane> {
-        self.panes
-            .iter()
-            .find(|pane| pane.id == pane_id)
-            .map(|pane| &pane.plugin)
+        self.pane(pane_id).map(|pane| &pane.plugin)
     }
 
     /// The session a pane shows, if it shows one.
     pub fn pane_session_id(&self, pane_id: PaneId) -> Option<SessionId> {
-        self.panes
-            .iter()
-            .find(|pane| pane.id == pane_id)
-            .and_then(|pane| pane.session_id)
+        self.pane(pane_id).and_then(|pane| pane.session_id)
     }
 
     /// The session `pane` shows, when it is one of `kind`.
@@ -56,13 +55,13 @@ impl Workspace {
     }
 
     pub fn terminal_session_id(&self, pane_id: PaneId) -> Option<SessionId> {
-        let pane = self.panes.iter().find(|pane| pane.id == pane_id)?;
+        let pane = self.pane(pane_id)?;
         self.pane_session_of(pane, SessionKind::Terminal)
     }
 
     /// The session an extension hosts that the pane shows, if it shows one.
     pub fn hosted_session_id(&self, pane_id: PaneId) -> Option<SessionId> {
-        let pane = self.panes.iter().find(|pane| pane.id == pane_id)?;
+        let pane = self.pane(pane_id)?;
         let session = pane.session_id?;
         matches!(self.session_kind(session), Some(SessionKind::Hosted(_))).then_some(session)
     }
@@ -71,10 +70,7 @@ impl Workspace {
     /// audit); kept as a small test fixture helper.
     #[cfg(test)]
     pub(crate) fn pane_title_for(&self, pane_id: PaneId) -> Option<String> {
-        self.panes
-            .iter()
-            .find(|pane| pane.id == pane_id)
-            .map(|pane| self.pane_title(pane))
+        self.pane(pane_id).map(|pane| self.pane_title(pane))
     }
 
     pub fn is_active_pane(&self, pane_id: PaneId) -> bool {
@@ -208,10 +204,7 @@ impl Workspace {
     /// [`active_session_id`]: Self::active_session_id
     pub fn cursor_session_id(&self) -> Option<SessionId> {
         let pane_id = self.cursor_pane_id()?;
-        self.panes
-            .iter()
-            .find(|pane| pane.id == pane_id)
-            .and_then(|pane| pane.session_id)
+        self.pane(pane_id).and_then(|pane| pane.session_id)
     }
 
     /// Test-only: the shell resolves a terminal pane's session by `PaneId`
@@ -307,10 +300,7 @@ impl Workspace {
 
     pub fn visible_panes(&self) -> Vec<&Pane> {
         let visible = self.visible_pane_ids();
-        visible
-            .iter()
-            .filter_map(|id| self.panes.iter().find(|pane| pane.id == *id))
-            .collect()
+        visible.iter().filter_map(|id| self.pane(*id)).collect()
     }
 
     /// Test-only: the shell names panes by id, not by place.
@@ -330,9 +320,8 @@ impl Workspace {
     }
 
     pub(crate) fn active_title(&self) -> String {
-        self.panes
-            .iter()
-            .find(|pane| Some(pane.id) == self.focus)
+        self.focus
+            .and_then(|pane_id| self.pane(pane_id))
             .map(|pane| self.pane_title(pane))
             .unwrap_or_else(|| "none".to_string())
     }
@@ -362,7 +351,7 @@ impl Workspace {
     /// What the pane `pane` is called, as its tab would be: its session's
     /// title, or its view's.
     pub fn pane_label(&self, pane: PaneId) -> Option<String> {
-        let pane = self.panes.iter().find(|candidate| candidate.id == pane)?;
+        let pane = self.pane(pane)?;
         Some(self.pane_title(pane))
     }
 
@@ -387,18 +376,13 @@ impl Workspace {
     }
 
     pub(crate) fn tab_title(&self, tab: &Tab) -> String {
-        self.panes
-            .iter()
-            .find(|pane| pane.id == tab.active)
+        self.pane(tab.active)
             .map(|pane| self.pane_title(pane))
             .unwrap_or_else(|| "Empty".to_string())
     }
 
     pub(crate) fn tab_session_id(&self, tab: &Tab) -> Option<SessionId> {
-        self.panes
-            .iter()
-            .find(|pane| pane.id == tab.active)
-            .and_then(|pane| pane.session_id)
+        self.pane(tab.active).and_then(|pane| pane.session_id)
     }
 
     pub(crate) fn pane_title(&self, pane: &Pane) -> String {
