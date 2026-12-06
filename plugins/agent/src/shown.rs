@@ -19,7 +19,8 @@ use serde_json::Value;
 
 use crate::agent::Held;
 use crate::agent::exports::horizon_ext::agent::sessions::GuestSession;
-use crate::view::{AgentView, Asked};
+use crate::client::Carried;
+use crate::view::{AgentView, Asked, Attached, Files};
 
 /// The session a pane shows, once it is held: what its commands and its
 /// model picker reach it by.
@@ -93,6 +94,11 @@ pub fn live(id: String) -> (AgentView, Showing) {
         options,
     };
     let picking = showing.clone();
+    let (files, set_files) = signal(Files::default());
+    let (takes_images, set_takes_images) = signal(false);
+    // The directory the files were listed from last.
+    let listed_from: Rc<RefCell<String>> = Rc::default();
+    let (from, listed) = (listed_from.clone(), id.clone());
     let (asking, known) = (session.clone(), approvals.clone());
     let ask = Callback::new(move |asked: Asked| {
         let held = asking.borrow();
@@ -105,7 +111,24 @@ pub fn live(id: String) -> (AgentView, Showing) {
                 .map(|(_, identity)| identity.occurrence_id.clone())
         };
         match asked {
-            Asked::Send(text) => session.prompt(text),
+            Asked::Send(text, attached) => {
+                let directory = from.borrow().clone();
+                let carried = (attached.into_iter())
+                    .map(|attached| match attached {
+                        Attached::File(path) => Carried::File {
+                            directory: directory.clone(),
+                            path,
+                        },
+                        Attached::Image { mime_type, url } => Carried::Image {
+                            mime_type,
+                            // (What follows the `data:` URL's comma.)
+                            data: url.split_once(',').map_or("", |(_, data)| data).to_string(),
+                        },
+                    })
+                    .collect();
+                session.session().prompt_with(text, carried);
+            }
+            Asked::ListFiles => list_files(listed.clone(), from.clone(), set_files),
             Asked::Approve(id) => {
                 if let Some(identity) = identity(&id) {
                     session.approve(identity);
@@ -151,6 +174,7 @@ pub fn live(id: String) -> (AgentView, Showing) {
             };
         let own = v2::SessionId::new(id.clone());
         let read = held.session().clone();
+        set_takes_images.set(read.takes_images());
         *session.borrow_mut() = Some(Rc::new(held));
         // (Read as the session itself: a stream of this extension's own
         // would be written and read in one instance, which wasmtime does
@@ -196,7 +220,70 @@ pub fn live(id: String) -> (AgentView, Showing) {
             read.changes.past(now).await;
         }
     });
-    (AgentView { shown, ask }, showing)
+    let view = AgentView {
+        shown,
+        ask,
+        files,
+        takes_images,
+    };
+    (view, showing)
+}
+
+/// Lists the files of the session `id` into `files` as they come, from
+/// the directory told in `from`: those found so far each time they have
+/// doubled, and all of them at the end.
+fn list_files(id: String, from: Rc<RefCell<String>>, files: horizon_ui::Setter<Files>) {
+    use horizon_ui::guest::finder;
+
+    horizon_ui::guest::spawn(async move {
+        let listing = Files {
+            listing: true,
+            ..Files::default()
+        };
+        files.set(listing);
+        let finder::Listing {
+            directory,
+            mut items,
+        } = match finder::list_files(id).await {
+            Ok(listing) => listing,
+            Err(why) => {
+                files.set(Files {
+                    refused: Some(why),
+                    ..Files::default()
+                });
+                return;
+            }
+        };
+        *from.borrow_mut() = directory;
+        let mut paths: Vec<String> = Vec::new();
+        let mut told = 0;
+        let tell = |paths: &Vec<String>, listing: bool| {
+            files.set(Files {
+                paths: Rc::new(paths.clone()),
+                listing,
+                refused: None,
+            });
+        };
+        loop {
+            let (_, read) = items.read(Vec::with_capacity(8)).await;
+            // (A listing that ends without saying how: what came is kept.)
+            let mut over = read.is_empty();
+            for item in read {
+                match item {
+                    finder::ListingItem::Paths(found) => paths.extend(found),
+                    finder::ListingItem::Finished(_) => over = true,
+                }
+            }
+            if over {
+                tell(&paths, false);
+                return;
+            }
+            if paths.len() >= told * 2 {
+                told = paths.len().max(1);
+                tell(&paths, true);
+            }
+        }
+    });
 }
 
 /// `units`, each one equal to the one in its place in `kept` being that

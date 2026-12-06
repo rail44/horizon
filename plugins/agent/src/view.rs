@@ -31,7 +31,7 @@ use horizon_session_model::agent_display::{
     PlanMark, PlanView, PlanViewBody, Receipt, SlashCommand, Status, Stoppable, Task, Tone,
     Transcript, Turn, TurnPart, TurnState, Unit, UsageView,
 };
-use horizon_session_model::agent_display::{chrome, slash};
+use horizon_session_model::agent_display::{Attachment, Message, chrome, mention, slash};
 
 const COMPOSER_MAX_ROWS: u32 = 8;
 
@@ -123,16 +123,89 @@ pub(crate) mod styles {
                  font-size: var(--micro-size); line-height: var(--micro-line);
                  color: var(--text-muted); }
         .model { cursor: pointer; }
+        .attachments { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--u4);
+                       font-size: var(--meta-size); line-height: var(--meta-line); }
+        .box > .attachments { padding: 0 var(--u12); }
+        .user > .attachments { margin-bottom: var(--u4); }
+        .attachment { display: flex; align-items: center; gap: var(--u4);
+                      padding: 0 var(--u8); border: var(--line) solid var(--border);
+                      border-radius: var(--radius); }
+        .attachment .remove { color: var(--text-muted); cursor: pointer; }
+        .thumb { position: relative; display: flex; }
+        .thumb img { height: calc(var(--u32) * 1.5); border-radius: var(--radius);
+                     border: var(--line) solid var(--border); }
+        .thumb .remove { position: absolute; top: var(--u2); right: var(--u2);
+                         padding: 0 var(--u4); border-radius: var(--radius);
+                         background: var(--background); color: var(--text-muted);
+                         cursor: pointer; }
+        .refused { padding: 0 var(--u12); font-size: var(--meta-size);
+                   line-height: var(--meta-line); color: var(--warning); }
         .usage { white-space: nowrap; }
     }
     @keyframes thinking { from { opacity: 1; } to { opacity: 0.25; } }
 "}
 }
 
+/// What is attached to the prompt being written.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Attached {
+    /// A file, by its path from the directory the files are listed from.
+    File(String),
+    /// An image, by its media type and a `data:` URL of its bytes.
+    Image {
+        mime_type: String,
+        url: std::sync::Arc<str>,
+    },
+}
+
+impl Attached {
+    /// The image `pasted`.
+    fn pasted(pasted: &horizon_ui::PastedImage) -> Self {
+        use base64::Engine;
+
+        let held = base64::engine::general_purpose::STANDARD.encode(&pasted.bytes);
+        Self::Image {
+            url: format!("data:{};base64,{held}", pasted.mime_type).into(),
+            mime_type: pasted.mime_type.clone(),
+        }
+    }
+
+    /// What it is shown by: a file's name, an image's bytes.
+    fn shown(&self) -> Attachment {
+        match self {
+            Self::File(path) => Attachment {
+                name: path.rsplit('/').next().unwrap_or(path).to_string(),
+                image: None,
+            },
+            Self::Image { url, .. } => Attachment {
+                name: String::new(),
+                image: Some(url.clone()),
+            },
+        }
+    }
+}
+
+/// The session's files, as far as they are listed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Files {
+    /// Their paths from the directory listed.
+    pub paths: Rc<Vec<String>>,
+    /// Whether the listing goes on.
+    pub listing: bool,
+    /// Why there is none.
+    pub refused: Option<String>,
+}
+
+/// The most files offered after an `@`.
+const FILES_OFFERED: usize = 50;
+
 /// What the view asks of whatever holds it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Asked {
-    Send(String),
+    /// A prompt: its text, and what is attached to it.
+    Send(String, Vec<Attached>),
+    /// The session's files are wanted, for those after an `@`.
+    ListFiles,
     Approve(String),
     Deny(String),
     /// An approval answered with one of the options it offers, by id.
@@ -167,6 +240,15 @@ struct Agent {
     /// What the composer holds.
     typed: Accessor<String>,
     set_typed: Setter<String>,
+    /// What is attached to the prompt being written.
+    attached: Accessor<Vec<Attached>>,
+    set_attached: Setter<Vec<Attached>>,
+    /// The session's files that match the path being typed after an `@`,
+    /// until Escape puts them away.
+    files: Accessor<Vec<String>>,
+    /// An image was pasted that the agent does not take, and nothing has
+    /// been typed since.
+    set_refused: Setter<bool>,
     /// The agent's commands whose names hold the one being typed after a
     /// leading `/`, until Escape puts them away (`docs/agent-pane-design.md`).
     offered: Accessor<Vec<SlashCommand>>,
@@ -191,14 +273,17 @@ impl Agent {
     /// approval with nothing typed, approve.
     fn submit(&self) {
         let text = self.typed.get_untracked().trim().to_string();
-        if text.is_empty() {
+        let attached = self.attached.get_untracked();
+        if text.is_empty() && attached.is_empty() {
             if let ComposerMode::Approval { id } = self.composer.get_untracked() {
                 self.ask(Asked::Approve(id));
             }
             return;
         }
         self.set_typed.set(String::new());
-        self.ask(Asked::Send(text));
+        self.set_attached.set(Vec::new());
+        self.set_refused.set(false);
+        self.ask(Asked::Send(text, attached));
     }
 
     /// Whether Enter and Escape answer an approval: one is waited on, and
@@ -206,17 +291,20 @@ impl Agent {
     fn answering(&self) -> bool {
         matches!(self.composer.get(), ComposerMode::Approval { .. })
             && self.typed.with(|typed| typed.trim().is_empty())
+            && self.attached.with(Vec::is_empty)
     }
 
     /// Whether commands are offered over the composer. (Followed where it
     /// is read.)
     fn offering(&self) -> bool {
         self.offered.with(|offered| !offered.is_empty())
+            || self.files.with(|files| !files.is_empty())
     }
 
-    /// Moves the choice among the commands offered.
+    /// Moves the choice among the commands or the files offered.
     fn step(&self, by: isize) {
-        let count = self.offered.with_untracked(Vec::len);
+        let count =
+            (self.offered.with_untracked(Vec::len)).max(self.files.with_untracked(Vec::len));
         let at = self.chosen.get_untracked().min(count.saturating_sub(1));
         self.set_chosen.set(stepped(at, count, by));
     }
@@ -225,6 +313,17 @@ impl Agent {
     /// takes to be typed after it. (The list may have grown shorter since
     /// the choice was made: the last is taken then.)
     fn complete(&self, index: usize) {
+        let file = self.files.with_untracked(|files| {
+            let last = files.len().checked_sub(1)?;
+            files.get(index.min(last)).cloned()
+        });
+        if let Some(path) = file {
+            let typed = self.typed.get_untracked();
+            self.set_typed.set(mention::completed(&typed, &path));
+            self.attach(Attached::File(path));
+            self.field.focus();
+            return;
+        }
         let picked = self.offered.with_untracked(|offered| {
             let last = offered.len().checked_sub(1)?;
             offered.get(index.min(last)).cloned()
@@ -232,6 +331,15 @@ impl Agent {
         if let Some(command) = picked {
             self.set_typed.set(slash::completed(&command));
             self.field.focus();
+        }
+    }
+
+    /// Attaches `attached` to the prompt being written, once.
+    fn attach(&self, attached: Attached) {
+        let mut all = self.attached.get_untracked();
+        if !all.contains(&attached) {
+            all.push(attached);
+            self.set_attached.set(all);
         }
     }
 
@@ -258,11 +366,15 @@ pub struct AgentView {
     pub shown: Shown,
     /// Hears what the owner asks for.
     pub ask: Callback<Asked>,
+    /// The session's files, once they were asked for ([`Asked::ListFiles`]).
+    pub files: Accessor<Files>,
+    /// Whether the agent takes images in a prompt.
+    pub takes_images: Accessor<bool>,
 }
 
 impl Component for AgentView {
     fn view(self) -> El {
-        build(self.shown, self.ask)
+        build(self)
     }
 }
 
@@ -313,7 +425,7 @@ impl PartialEq for Placed {
 /// follows it).
 #[derive(Clone, PartialEq)]
 enum Shape {
-    User(String),
+    User(Message),
     Notice(Notice),
     Turn,
 }
@@ -321,14 +433,20 @@ enum Shape {
 impl Shape {
     fn of(unit: &Unit) -> Self {
         match unit {
-            Unit::User(message) => Self::User(message.text.clone()),
+            Unit::User(message) => Self::User(message.clone()),
             Unit::Notice(notice) => Self::Notice(notice.clone()),
             Unit::Turn(_) => Self::Turn,
         }
     }
 }
 
-fn build(shown: Shown, ask: Callback<Asked>) -> El {
+fn build(view: AgentView) -> El {
+    let AgentView {
+        shown,
+        ask,
+        files: listed,
+        takes_images,
+    } = view;
     // What the view reads of the session: each tells its readers only of
     // a change of its own.
     let (expanded, set_expanded) = signal(HashSet::new());
@@ -337,6 +455,8 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
     let (typed, set_typed) = signal(String::new());
     let (chosen, set_chosen) = signal(0usize);
     let (dismissed, set_dismissed) = signal(false);
+    let (attached, set_attached) = signal(Vec::<Attached>::new());
+    let (refused, set_refused) = signal(false);
     let commands = memo(move |_| {
         shown
             .with(|shown| (shown.as_ref()).map(|shown| shown.commands.clone()))
@@ -384,6 +504,18 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
         set_open_bodies,
         typed,
         set_typed,
+        attached,
+        set_attached,
+        files: memo(move |_| match dismissed.get() {
+            true => Vec::new(),
+            false => typed.with(|typed| match mention::typed_path(typed) {
+                Some(path) => {
+                    listed.with(|listed| mention::matching(&listed.paths, path, FILES_OFFERED))
+                }
+                None => Vec::new(),
+            }),
+        }),
+        set_refused,
         offered: memo(move |_| match dismissed.get() {
             true => Vec::new(),
             false => typed.with(|typed| match slash::typed_name(typed) {
@@ -419,10 +551,19 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
         el("div").class(styles::UNIT).children(built(
             move || Some(shape()),
             move |shape| match shape {
-                Shape::User(text) => with_urls(
-                    el("div").class((styles::USER, components::CARD, components::CARD_SENT)),
-                    &text,
-                ),
+                Shape::User(message) => {
+                    let card =
+                        el("div").class((styles::USER, components::CARD, components::CARD_SENT));
+                    if message.attachments.is_empty() {
+                        with_urls(card, &message.text)
+                    } else {
+                        // What it carries, over what it says.
+                        let attachments = (el("div").class(styles::ATTACHMENTS))
+                            .children(message.attachments.iter().map(|a| attachment(a, None)));
+                        card.child(attachments)
+                            .child(with_urls(el("div"), &message.text))
+                    }
+                }
                 Shape::Notice(notice) => notice_line(&notice),
                 Shape::Turn => {
                     let turn = memo(turn);
@@ -533,9 +674,41 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
         move || state.plan.get(),
         move |plan| plan_block(plan, state),
     ));
+    // An image pasted is attached, where the agent takes one; where it
+    // takes none, that is said until something is typed.
+    state.field.on_paste_image(move |pasted| {
+        if takes_images.get_untracked() {
+            state.attach(Attached::pasted(pasted));
+        } else {
+            set_refused.set(true);
+        }
+    });
     let composer = composer.child(
         el("div")
             .class(styles::BOX)
+            .children(built(
+                move || Some(state.attached.get()).filter(|attached| !attached.is_empty()),
+                move |attached| {
+                    let chips = attached.into_iter().enumerate().map(|(index, attached)| {
+                        let remove = Callback::new(move |()| {
+                            let mut all = state.attached.get_untracked();
+                            if index < all.len() {
+                                all.remove(index);
+                                state.set_attached.set(all);
+                            }
+                            state.field.focus();
+                        });
+                        attachment(&attached.shown(), Some(remove))
+                    });
+                    el("div")
+                        .class(styles::ATTACHMENTS)
+                        .children(chips.collect::<Vec<_>>())
+                },
+            ))
+            .children(built(
+                move || refused.get().then_some(()),
+                |()| el("div").class(styles::REFUSED).text(chrome::NO_IMAGES),
+            ))
             .child(el("div").class(styles::FIELD).child(Field {
                 input: state.field,
                 prompt: Some(Prompt {
@@ -543,7 +716,15 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
                     shown: Accessor::from(move || state.typed.get().is_empty()),
                 }),
                 value: Some(state.typed),
-                on_input: Some(Callback::new(move |typed| {
+                on_input: Some(Callback::new(move |typed: String| {
+                    // The files are listed again each time an `@` begins a
+                    // path.
+                    let began = mention::typed_path(&typed).is_some()
+                        && (state.typed).with_untracked(|was| mention::typed_path(was).is_none());
+                    if began {
+                        state.ask(Asked::ListFiles);
+                    }
+                    state.set_refused.set(false);
                     state.set_typed.set(typed);
                     state.set_dismissed.set(false);
                     state.set_chosen.set(0);
@@ -571,7 +752,19 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
                     .child(el("span").text(chrome::SEND_HINT)),
             ),
     );
-    let composer = composer.when(move || state.offering(), move || commands_offered(state));
+    let composer = composer.when(
+        move || state.offered.with(|offered| !offered.is_empty()),
+        move || commands_offered(state),
+    );
+    // The files after an `@`, or what there is to say of them while none
+    // is offered.
+    let naming = move || {
+        !dismissed.get()
+            && state
+                .typed
+                .with(|typed| mention::typed_path(typed).is_some())
+    };
+    let composer = composer.when(naming, move || files_offered(state, listed));
 
     root.class(styles::AGENT)
         // (Escape denies an approval waited on with nothing typed, and is
@@ -631,6 +824,62 @@ fn commands_offered(state: Agent) -> El {
             on_pick: Callback::new(move |index| state.complete(index)),
             nothing: None,
         })
+}
+
+/// The session's files offered over the composer, as the agent's commands
+/// are: each by its whole path.
+fn files_offered(state: Agent, listed: Accessor<Files>) -> El {
+    let rows = Accessor::from(move || {
+        state.files.with(|files| {
+            (files.iter())
+                .map(|path| PickerRow {
+                    value: (),
+                    name: path.clone(),
+                    about: String::new(),
+                    danger: false,
+                    disabled: false,
+                })
+                .collect::<Vec<_>>()
+        })
+    });
+    let nothing = Accessor::from(move || {
+        listed.with(|listed| match (&listed.refused, listed.listing) {
+            (Some(why), _) => why.clone(),
+            (None, true) => chrome::LISTING_FILES.to_string(),
+            (None, false) => chrome::NO_FILES.to_string(),
+        })
+    });
+    el("div")
+        .class((FLOATING, styles::SLASH_COMMANDS))
+        .on("mousedown", |_| prevent_default())
+        .child(PickerList {
+            rows,
+            chosen: state.chosen,
+            on_pick: Callback::new(move |index| state.complete(index)),
+            nothing: Some(nothing),
+        })
+}
+
+/// A file or an image attached: a file by its name, an image by itself,
+/// small; with what takes it away beside it, where `remove` does.
+fn attachment(attached: &Attachment, remove: Option<Callback<()>>) -> El {
+    let shown = match &attached.image {
+        Some(url) => {
+            (el("span").class(styles::THUMB)).child(el("img").attr("src", url.to_string()))
+        }
+        None => (el("span").class(styles::ATTACHMENT)).child(el("span").text(&attached.name)),
+    };
+    match remove {
+        Some(remove) => shown.child(
+            el("span")
+                .class(styles::REMOVE)
+                .text("\u{2715}")
+                // (A press here would take the focus from the field.)
+                .on("mousedown", |_| prevent_default())
+                .on("click", move |_| remove.run(())),
+        ),
+        None => shown,
+    }
 }
 
 fn placeholder(status: Status) -> &'static str {

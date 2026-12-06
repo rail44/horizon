@@ -54,6 +54,13 @@ pub const DENY: &str = "Deny";
 pub const APPROVAL_NEEDED: &str = "Approval needed";
 pub const THINKING: &str = "Thinking";
 pub const PLACEHOLDER: &str = "Write a message";
+/// Said above the composer when an image is pasted for an agent that takes
+/// none.
+pub const NO_IMAGES: &str = "This agent takes no images";
+/// Said in place of the files after an `@` while they are being listed.
+pub const LISTING_FILES: &str = "Listing files";
+/// Said in place of the files after an `@` when none matches.
+pub const NO_FILES: &str = "No file matches";
 pub const PLACEHOLDER_ENDED: &str = "This session has ended";
 pub const PLACEHOLDER_UNREACHABLE: &str = "Runtime unreachable";
 /// What follows the `Enter` key chip in the composer.
@@ -92,6 +99,9 @@ pub fn all(count: usize, task: &Task) -> Vec<String> {
         APPROVAL_NEEDED,
         THINKING,
         PLACEHOLDER,
+        NO_IMAGES,
+        LISTING_FILES,
+        NO_FILES,
         PLACEHOLDER_ENDED,
         PLACEHOLDER_UNREACHABLE,
         SEND_HINT,

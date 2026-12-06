@@ -24,7 +24,7 @@ use horizon_ui::blitz_traits::events::{
     BlitzKeyEvent, BlitzWheelDelta, BlitzWheelEvent, KeyState, PointerCoords, UiEvent,
 };
 use horizon_ui::testing::{click_at, move_to};
-use horizon_workspace::Workspace;
+use horizon_workspace::{SessionId, Workspace};
 use keyboard_types::{Code, Key, Modifiers, NamedKey};
 
 mod support;
@@ -57,8 +57,14 @@ fn open(history: usize) -> Opened {
 
 /// [`open`], the shell read from `config`.
 fn open_in(history: usize, config: horizon_config::RawConfig) -> Opened {
+    open_given(history, config, &[])
+}
+
+/// [`open_in`], the agent given `arguments` too.
+fn open_given(history: usize, config: horizon_config::RawConfig, arguments: &[&str]) -> Opened {
     let mut agents = horizon::agent_program::AgentProgram::own(scripted());
     agents.agents[0].args = vec!["--history".into(), history.to_string()];
+    (agents.agents[0].args).extend(arguments.iter().map(|argument| argument.to_string()));
     let mut opened = open_shell_in(agents, Workspace::mvp(), config);
     let answer = opened.answered(
         "new",
@@ -778,6 +784,147 @@ fn a_click_on_a_command_offered_puts_it_in_the_field() {
     opened.press(NamedKey::Enter, Code::Enter, false);
     opened.until("the answer", || {
         opened.text().contains("answer to: /review this")
+    });
+}
+
+/// A directory of a few files, and a session started in it, the keys in
+/// its composer; its agent takes images when `images`.
+fn among_files(name: &str, images: bool) -> (Opened, PathBuf) {
+    let directory =
+        std::env::temp_dir().join(format!("hz-agent-view-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(directory.join("src/workspace")).unwrap();
+    for file in [
+        "src/workspace/hosted.rs",
+        "src/workspace/mod.rs",
+        "notes.md",
+    ] {
+        std::fs::write(directory.join(file), "x").unwrap();
+    }
+    let directory = directory.canonicalize().unwrap();
+    let arguments: &[&str] = if images { &["--images"] } else { &[] };
+    let opened = open_given(0, horizon_config::RawConfig::default(), arguments);
+    // (Where the shell started the session, as it records it.)
+    let session = SessionId::from_uuid(opened.session.parse().unwrap());
+    (opened.shell.set_model).update(|model| {
+        model.set_session_start_directory(session, directory.clone());
+    });
+    opened.click(opened.field());
+    (opened, directory)
+}
+
+/// What is attached, in the composer or in a sent message: each file's
+/// name, and `image` for an image.
+fn attached(opened: &Opened, within: NodeId) -> Vec<String> {
+    let files = horizon_ui::testing::find(&opened.app, within, "attachment");
+    let images = horizon_ui::testing::find(&opened.app, within, "thumb");
+    (files.into_iter())
+        .map(|file| opened.text_of(file).replace('\u{2715}', ""))
+        .chain(images.into_iter().map(|_| "image".to_string()))
+        .collect()
+}
+
+/// An `@` offers the files of the directory the session began in, each by
+/// its path, those whose name begins with what is typed first; the one
+/// picked is in the field by its path and attached by its name, and goes
+/// with the prompt as a link to the file, which the message sent shows.
+#[test]
+fn an_at_offers_the_sessions_files_and_the_one_picked_goes_with_the_prompt() {
+    let (opened, directory) = among_files("at", false);
+    opened.commit("see @");
+    opened.until("the files", || commands_offered(&opened).len() == 3);
+    opened.commit("mo");
+    opened.until("the files narrowed", || {
+        commands_offered(&opened).len() == 1
+    });
+    let offered = commands_offered(&opened);
+    assert_eq!(offered[0].0, "src/workspace/mod.rs", "{offered:?}");
+    opened.until("the bar says what Enter does", || {
+        opened.text().contains("complete")
+    });
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the files put away", || {
+        commands_offered(&opened).is_empty()
+    });
+    let composer = opened.all("composer")[0];
+    assert_eq!(attached(&opened, composer), ["mod.rs"]);
+    // A second file, and the first taken away again.
+    opened.commit("and @notes");
+    opened.until("the other file", || commands_offered(&opened).len() == 1);
+    opened.press(NamedKey::Tab, Code::Tab, false);
+    opened.until("two attached", || attached(&opened, composer).len() == 2);
+    let first = horizon_ui::testing::find(&opened.app, composer, "remove")[0];
+    opened.click(first);
+    opened.until("one attached", || {
+        attached(&opened, composer) == ["notes.md"]
+    });
+    assert!(in_field(&opened), "the focus stays in the field");
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    let link = format!("(with the link file://{}/notes.md)", directory.display());
+    opened.until("the answer", || opened.text().contains(&link));
+    assert!(
+        (opened.text()).contains("answer to: see src/workspace/mod.rs and notes.md"),
+        "{}",
+        opened.text()
+    );
+    assert!(attached(&opened, composer).is_empty());
+    let sent = opened.all("user")[0];
+    assert_eq!(attached(&opened, sent), ["notes.md"]);
+}
+
+/// A PNG three pixels wide and two high.
+const PNG: [u8; 74] = [
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 3, 0, 0, 0, 2, 8, 6, 0,
+    0, 0, 157, 116, 102, 26, 0, 0, 0, 17, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 240, 31,
+    134, 25, 144, 57, 0, 155, 126, 11, 245, 114, 176, 185, 60, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66,
+    96, 130,
+];
+
+/// The image `PNG` pasted where the focus is.
+fn paste_image(opened: &Opened) {
+    let field = focused(opened).expect("the focus");
+    assert!(horizon_ui::image_paste::paste(
+        field,
+        "image/png",
+        PNG.to_vec()
+    ));
+    opened.app.resolve();
+}
+
+/// An image pasted into the composer of an agent that takes images is
+/// attached, drawn small, and goes with the prompt, with no text too; the
+/// message sent shows it.
+#[test]
+fn an_image_pasted_is_attached_and_goes_with_the_prompt() {
+    let (opened, _) = among_files("image", true);
+    let composer = opened.all("composer")[0];
+    paste_image(&opened);
+    opened.until("the image attached", || {
+        attached(&opened, composer) == ["image"]
+    });
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the answer", || {
+        opened.text().contains("(with an image, image/png)")
+    });
+    assert!(attached(&opened, composer).is_empty());
+    let sent = opened.all("user")[0];
+    assert_eq!(attached(&opened, sent), ["image"]);
+}
+
+/// An image pasted for an agent that takes none is not attached: the
+/// composer says so until something is typed.
+#[test]
+fn an_image_pasted_for_an_agent_that_takes_none_is_refused() {
+    let (opened, _) = among_files("no-image", false);
+    let composer = opened.all("composer")[0];
+    paste_image(&opened);
+    opened.until("the refusal", || {
+        opened.text().contains("This agent takes no images")
+    });
+    assert!(attached(&opened, composer).is_empty());
+    opened.commit("a");
+    opened.until("the refusal gone", || {
+        !opened.text().contains("This agent takes no images")
     });
 }
 

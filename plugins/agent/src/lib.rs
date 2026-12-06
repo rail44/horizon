@@ -18,7 +18,7 @@ mod wait;
 #[horizon_ui::plugin(
     name = "agent",
     title = "Agent",
-    uses = ["agent-program", "process", "modal"],
+    uses = ["agent-program", "process", "modal", "finder.list-files"],
     provides = ["sessions", "horizon:ui/hosted-sessions"]
 )]
 mod agent {

@@ -90,6 +90,46 @@ struct Agent {
     early: RefCell<HashMap<String, Vec<v2::SessionUpdate>>>,
 }
 
+/// What a prompt carries besides its text.
+pub enum Carried {
+    /// A file, by the directory it is under and its path from there.
+    File { directory: String, path: String },
+    /// An image, by its media type and its bytes in base64.
+    Image { mime_type: String, data: String },
+}
+
+impl Carried {
+    /// The block of a prompt it is: a file as a link to it, which every
+    /// agent takes.
+    fn block(self) -> v2::ContentBlock {
+        match self {
+            Self::File { directory, path } => {
+                let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+                let whole = format!("{}/{path}", directory.trim_end_matches('/'));
+                v2::ContentBlock::ResourceLink(v2::ResourceLink::new(name, file_uri(&whole)))
+            }
+            Self::Image { mime_type, data } => {
+                v2::ContentBlock::Image(v2::ImageContent::new(data, mime_type))
+            }
+        }
+    }
+}
+
+/// The `file:` URI of the absolute `path`: each byte but the unreserved
+/// ones and `/` as `%XX`.
+fn file_uri(path: &str) -> String {
+    let mut written = String::from("file://");
+    for byte in path.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                written.push(byte as char);
+            }
+            other => written.push_str(&format!("%{other:02X}")),
+        }
+    }
+    written
+}
+
 /// One process of an agent's program.
 pub struct Generation {
     /// The agent's name.
@@ -831,11 +871,28 @@ impl Session {
         }
     }
 
+    /// Whether the agent takes images in a prompt: only then is one sent.
+    pub fn takes_images(&self) -> bool {
+        let takes = self.generation.takes.borrow();
+        (takes.prompt.as_ref()).is_some_and(|prompt| prompt.image.is_some())
+    }
+
     /// Sends a prompt; what refuses it is said in the session.
     pub fn prompt(self: &Rc<Self>, text: String) {
+        self.prompt_with(text, Vec::new());
+    }
+
+    /// Sends a prompt of `text` and what it carries; what refuses it is
+    /// said in the session.
+    pub fn prompt_with(self: &Rc<Self>, text: String, carried: Vec<Carried>) {
         let session = self.clone();
         horizon_ui::guest::spawn(async move {
-            let request = v2::PromptRequest::new(session.own.clone(), vec![text.into()]);
+            let mut blocks: Vec<v2::ContentBlock> = Vec::new();
+            if !text.is_empty() || carried.is_empty() {
+                blocks.push(text.into());
+            }
+            blocks.extend(carried.into_iter().map(Carried::block));
+            let request = v2::PromptRequest::new(session.own.clone(), blocks);
             let sent = (session.generation.connection)
                 .request::<Value>(AGENT_METHOD_NAMES.session_prompt, &request)
                 .await;

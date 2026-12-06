@@ -24,6 +24,9 @@
 //!   `thought it over`;
 //! - `tools <n>`: it calls a tool n times, each after a thought, the
 //!   call running for 40 ms, then says `read <n> files`;
+//! - any other prompt comes back with the blocks it was sent in, and the
+//!   answer names the links and images among them; started with
+//!   `--images`, the agent takes images in a prompt;
 //! - `links <text>`: it sends tool output and a Markdown reply with URLs;
 //! - `plan`, `plan text`: it makes a plan, a list of five steps or a
 //!   Markdown one, tells the context and cost so far, and says `planned`;
@@ -280,9 +283,15 @@ fn main() {
             "initialize" => {
                 // What Horizon's agent takes: stdio MCP servers, and
                 // instructions appended to its own.
-                let takes = v2::SessionCapabilities::new()
+                let mut takes = v2::SessionCapabilities::new()
                     .mcp(v2::McpCapabilities::new().stdio(v2::McpStdioCapabilities::new()))
                     .system_prompt(v2::SessionSystemPromptCapabilities::new());
+                // (Images in a prompt, when started with `--images`.)
+                if std::env::args().any(|arg| arg == "--images") {
+                    takes = takes.prompt(
+                        v2::PromptCapabilities::new().image(v2::PromptImageCapabilities::new()),
+                    );
+                }
                 let capabilities = v2::AgentCapabilities::new().session(takes);
                 let answer = v2::InitializeResponse::new(
                     agent_client_protocol_schema::ProtocolVersion::V2,
@@ -328,9 +337,16 @@ fn main() {
                 respond(&id, json!({ "configOptions": value(options) }));
             }
             "session/prompt" => {
-                let text = (params.pointer("/prompt/0/text").and_then(Value::as_str))
-                    .unwrap_or_default()
-                    .to_string();
+                // The prompt's text, and the blocks it came in.
+                let blocks: Vec<v2::ContentBlock> = (params.get("prompt").cloned())
+                    .and_then(|blocks| serde_json::from_value(blocks).ok())
+                    .unwrap_or_default();
+                let text: String = (blocks.iter())
+                    .filter_map(|block| match block {
+                        v2::ContentBlock::Text(text) => Some(text.text.as_str()),
+                        _ => None,
+                    })
+                    .collect();
                 if text == "exit" {
                     break;
                 }
@@ -553,7 +569,24 @@ fn main() {
                     agent(&session, "started child-1");
                     child_idle(&session, true);
                 } else {
-                    turn(&session, &text, &format!("{says}answer to: {text}"));
+                    // The prompt comes back as it was sent, and the answer
+                    // names what it carried besides its text.
+                    let carried: String = (blocks.iter())
+                        .filter_map(|block| match block {
+                            v2::ContentBlock::ResourceLink(link) => {
+                                Some(format!(" (with the link {})", link.uri))
+                            }
+                            v2::ContentBlock::Image(image) => {
+                                Some(format!(" (with an image, {})", image.mime_type.0))
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    let message = v2::UserMessage::new(fresh()).content(blocks);
+                    update(&session, v2::SessionUpdate::UserMessage(message));
+                    running(&session);
+                    agent(&session, &format!("{says}answer to: {text}{carried}"));
+                    idle(&session);
                 }
                 respond(&id, value(v2::PromptResponse::new(fresh())));
             }
