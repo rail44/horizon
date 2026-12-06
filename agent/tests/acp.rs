@@ -558,6 +558,99 @@ fn a_clients_system_prompt_is_appended_to_the_agents_and_reaches_the_model() {
     assert!(agent.end().success());
 }
 
+#[test]
+fn a_linked_file_gives_its_location_and_an_embedded_one_its_text_to_the_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, bodies) = serve_completions_telling(&["ok"]);
+    configure(dir.path(), &url);
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    let initialized = agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let capabilities = &initialized["capabilities"]["session"]["prompt"];
+    assert!(capabilities["embeddedContext"].is_object(), "{initialized}");
+    // The agent takes no image or audio in a prompt: it advertises neither.
+    assert!(capabilities.get("image").is_none(), "{initialized}");
+    assert!(capabilities.get("audio").is_none(), "{initialized}");
+
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": "/tmp", "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [
+            { "type": "text", "text": "look at these" },
+            { "type": "resource_link", "name": "plan.md", "uri": "file:///w/plan.md" },
+            { "type": "resource", "resource": {
+                "uri": "file:///w/notes.txt", "mimeType": "text/plain", "text": "NOTE-TEXT",
+            } },
+        ] }),
+        &mut heard,
+    );
+    agent.updates_until(&mut heard, is_idle);
+
+    let body = bodies.recv_timeout(Duration::from_secs(20)).unwrap();
+    let sent = body["messages"].to_string();
+    assert!(sent.contains("look at these"), "{sent}");
+    assert!(sent.contains("plan.md"), "{sent}");
+    assert!(sent.contains("file:///w/plan.md"), "{sent}");
+    assert!(sent.contains("file:///w/notes.txt"), "{sent}");
+    assert!(sent.contains("NOTE-TEXT"), "{sent}");
+    assert!(agent.end().success());
+}
+
+#[test]
+fn an_image_or_a_blob_resource_in_a_prompt_is_refused_by_name_and_not_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, bodies) = serve_completions_telling(&["ok"]);
+    configure(dir.path(), &url);
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": "/tmp", "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+
+    let image = agent.ask_refused(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [
+            { "type": "text", "text": "what is this" },
+            { "type": "image", "mimeType": "image/png", "data": "AAAA" },
+        ] }),
+    );
+    assert_eq!(image["code"], json!(-32602), "{image}");
+    let why = image["message"].as_str().unwrap();
+    assert!(why.contains("image"), "{why}");
+    // Refused whole: no turn ran, so the model was asked nothing.
+    assert!(bodies.try_recv().is_err());
+
+    let blob = agent.ask_refused(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [
+            { "type": "resource", "resource": { "uri": "file:///w/a.bin", "blob": "AAAA" } },
+        ] }),
+    );
+    assert_eq!(blob["code"], json!(-32602), "{blob}");
+    let why = blob["message"].as_str().unwrap();
+    assert!(why.contains("blob"), "{why}");
+    assert!(why.contains("file:///w/a.bin"), "{why}");
+    assert!(bodies.try_recv().is_err());
+    assert!(agent.end().success());
+}
+
 /// What a session that reads a file, then asks to run `bash` outside the
 /// sandbox, says when its `bash` call is answered with `option`.
 fn run_with_an_approval(option: &str) -> (Vec<Value>, Vec<Value>, tempfile::TempDir) {

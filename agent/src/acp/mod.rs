@@ -3,6 +3,7 @@
 //! sessions.
 
 mod options;
+mod prompt;
 mod rpc;
 mod system_prompt;
 mod tasks;
@@ -140,8 +141,12 @@ struct Turns {
 
 /// What a session's turns do next.
 enum Work {
-    /// An input, with the id its message gets.
-    Input { message_id: String, text: String },
+    /// An input, with the id its message gets and the text blocks it is made
+    /// of.
+    Input {
+        message_id: String,
+        content: Vec<String>,
+    },
     /// Put the calls that wait for a person, after a resume, to the client.
     Settle,
     /// Tell the model of the background jobs that ended.
@@ -211,6 +216,10 @@ impl Agent {
         .capabilities(
             v2::AgentCapabilities::new().session(
                 v2::SessionCapabilities::new()
+                    .prompt(
+                        v2::PromptCapabilities::new()
+                            .embedded_context(v2::PromptEmbeddedContextCapabilities::new()),
+                    )
                     .mcp(v2::McpCapabilities::new().stdio(v2::McpStdioCapabilities::new())),
             ),
         )
@@ -309,19 +318,14 @@ impl Agent {
         let id = request.session_id.0.to_string();
         let session = (self.held(&id))
             .ok_or_else(|| RpcError::invalid_params(format!("no session {id} here")))?;
-        let text: String = (request.prompt.iter())
-            .filter_map(|block| match block {
-                v2::ContentBlock::Text(text) => Some(text.text.as_str()),
-                _ => None,
-            })
-            .collect();
+        let prompt = prompt::read(&request.prompt)?;
         let message_id = format!("msg_{}", uuid::Uuid::new_v4().simple());
         for part in &session.parts {
-            part.prompted(&text);
+            part.prompted(&prompt.text);
         }
         let work = Work::Input {
             message_id: message_id.clone(),
-            text: text.clone(),
+            content: prompt.content,
         };
         self.start(&id, &session, work);
         Ok(v2::PromptResponse::new(v2::MessageId::new(message_id)))

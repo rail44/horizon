@@ -58,9 +58,10 @@ impl Agent {
                 return;
             };
             let stop = match work {
-                Work::Input { message_id, text } => {
-                    self.input(&id, &session, message_id, text, cancel).await
-                }
+                Work::Input {
+                    message_id,
+                    content,
+                } => self.input(&id, &session, message_id, content, cancel).await,
                 Work::Settle => self.settle(&id, &session, None, &cancel).await,
                 // The reports were told in a turn that ran meanwhile.
                 Work::Reports if !session.wakes() => continue,
@@ -91,10 +92,14 @@ impl Agent {
         id: &str,
         session: &Session,
         message_id: String,
-        text: String,
+        content: Vec<String>,
         cancel: CancellationToken,
     ) -> Stop {
-        let input = Message::user().with_text(text).with_id(message_id.clone());
+        let mut input = Message::user();
+        for text in content {
+            input = input.with_text(text);
+        }
+        let input = input.with_id(message_id.clone());
         if let Err(error) = (session.store.record).append([Entry::Message {
             message: input.clone(),
         }]) {
