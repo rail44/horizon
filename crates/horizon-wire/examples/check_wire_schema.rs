@@ -8,8 +8,7 @@
 //!   bump.
 //! - `check_wire_schema --transition <base-union.json> <artifact.json>...`
 //!   — the one-time arm for a branch whose merge-base still has the
-//!   pre-split `session-wire.json`
-//!   (`docs/runtime-crate-alignment-design.md` phase 2). It reassembles the
+//!   pre-split `session-wire.json`. It reassembles the
 //!   new artifacts (however many the script discovered — two today) into
 //!   the union document they were split out of and classifies *that*
 //!   against the merge-base's copy, so the split itself is checked exactly

@@ -1,6 +1,4 @@
-//! Where each runtime daemon binds, and where its clients look --
-//! `docs/runtime-crate-alignment-design.md` judgment 2's "socket path
-//! conventions for every daemon". The daemon and the shell arrive at the
+//! Where each runtime daemon binds, and where its clients look. The daemon and the shell arrive at the
 //! same default without either depending on the other, and the
 //! daemons' conventions sit side by side so they cannot drift apart
 //! unnoticed (the reason this module is one file rather than one per

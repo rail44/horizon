@@ -31,7 +31,7 @@
 # union `session-wire.json` and classifies *that* rather than skipping; and
 # for a merge-base that still has the remoc agent hub's `agent-wire.json`
 # or the ACP extension vocabulary's `acp-ext-wire.json`, the arm that
-# reports its retirement (docs/agent-stdio-child-design.md).
+# reports its retirement.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"

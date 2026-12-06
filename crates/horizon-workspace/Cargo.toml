@@ -2,8 +2,7 @@
 # session attachments, operations/queries, workspace-mode state, and
 # spatial navigation — extracted framework-free (no GPUI dependency) so
 # the shell's `src/` holds only views and wiring over
-# this crate's model. See docs/gpui-migration-design.md; mirrors the
-# horizon-terminal-core / horizon-agent extraction pattern.
+# this crate's model.
 [package]
 name = "horizon-workspace"
 version = "0.1.0"

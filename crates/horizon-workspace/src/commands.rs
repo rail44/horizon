@@ -57,8 +57,7 @@ command_ids! {
         /// in their place.
         ResetExtensions,
         /// Opens a new terminal tab whose cwd is the active session's
-        /// `directory` (`docs/session-relationship-design.md` decision
-        /// 4a) -- v1's "hunt down the agent's worktree and cd there" fix,
+        /// `directory` -- v1's "hunt down the agent's worktree and cd there" fix,
         /// scoped to the active session only.
         OpenTerminalInSessionDirectory,
         /// Moves the live terminal font size up one step (the shell crate's
@@ -109,8 +108,7 @@ pub struct CommandState {
     pub has_active_session: bool,
     pub detached_session_count: usize,
     /// Whether the active session has a known `directory` --
-    /// `CommandId::OpenTerminalInSessionDirectory`'s enablement signal
-    /// (`docs/session-relationship-design.md` decision 4a). Kept as a
+    /// `CommandId::OpenTerminalInSessionDirectory`'s enablement signal. Kept as a
     /// bare bool here (mirroring every other enablement flag on this
     /// struct) rather than carrying the path itself, which stays
     /// `Copy`-friendly and keeps the actual value's resolution
@@ -511,7 +509,7 @@ mod tests {
 
     #[test]
     fn open_terminal_in_session_directory_requires_a_known_directory() {
-        // `docs/session-relationship-design.md` decision 4a: disabled with
+        // Disabled with
         // no active session, and disabled just the same when there is one
         // but its `directory` isn't known (a terminal whose cwd has not
         // been published yet, or a resumed agent session) -- only enabled

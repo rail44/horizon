@@ -92,8 +92,7 @@ pub struct ReadReport {
     pub skipped_count: u32,
     pub torn_trailing: bool,
     /// The number of non-empty, non-torn lines in the file — the 1-based
-    /// sequence number the next appended line will get. Used by the logd
-    /// subscribe path (`docs/logd-design.md` Subscription shape): the seq
+    /// sequence number the next appended line will get: the seq
     /// is the line index in the JSONL, so a consumer that misses the stream
     /// and catches up via `tail -n +N -F` sees byte-identical results.
     pub line_count: u64,

@@ -4,8 +4,7 @@
 //!
 //! `core::render` had an equivalent table (`resolve_color`/`named_rgb`/
 //! `indexed_rgb`) for painting cells, but that one moved to the host
-//! (now `theme::resolve` in `src/theme/ansi.rs`;
-//! `docs/session-daemon-design.md` decision 8) once cell colors stopped
+//! once cell colors stopped
 //! needing an immediate RGB answer at all. This module's
 //! table stays here because a color *query reply* is a byte sequence sent
 //! back to the app right now — it cannot be deferred to a UI paint the way
@@ -22,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 /// Crate-local mirror of the host's theme color roles (the shell's
 /// `src/theme/`). This crate has no dependency on the shell's theme or its
-/// UI toolkit at all (`docs/session-daemon-design.md` decision 9), so
+/// UI toolkit at all, so
 /// the host converts its live theme into this plain-data struct and pushes
 /// it in via `TerminalCore::set_color_scheme` — the same "crate-local
 /// newtype / plain-data mirror" pattern `crates/horizon-agent` already uses

@@ -2,8 +2,7 @@
 //! running yet. The client half of [`crate::socket`]'s path conventions --
 //! that module says *where* a daemon listens, this one gets a connected
 //! socket at that path, starting the daemon once if nothing is there yet
-//! (`docs/agent-runtime-split-design.md` decision 4, extended to
-//! `horizon-terminald` by `docs/terminald-split-design.md` decision 1).
+//! (`docs/terminald-split-design.md` decision 1).
 //!
 //! Domain-free like the rest of this crate: it hands back a raw, connected
 //! `UnixStream` and knows nothing about what will be spoken over it. The

@@ -15,7 +15,7 @@ fn vt_stream_updates_snapshot() {
     assert!(snapshot.contains("red"));
 }
 
-/// `docs/session-daemon-design.md` decision 8: a cell's color is a logical
+/// A cell's color is a logical
 /// value (here, `NamedColor::Red`/`NamedColor::Foreground`), not a resolved
 /// RGB triple — resolving against a theme is the host's job now
 /// (`theme::resolve`, `src/theme/ansi.rs`).
@@ -37,7 +37,7 @@ fn vt_stream_preserves_ansi_foreground_color() {
     }));
 }
 
-/// `docs/session-daemon-design.md` decision 8: an app's live OSC 4 palette
+/// An app's live OSC 4 palette
 /// override now rides the frame as `TerminalFrame::palette_overrides`, a
 /// sparse index→RGB table the host consults at paint time (the host half
 /// is `theme::resolve`, `src/theme/ansi.rs`).
@@ -145,7 +145,7 @@ fn mid_line_space_run_with_background_is_a_blank_colored_span() {
     assert_eq!(first_line.cells, vec![(0, 0), (1, 4)]);
 }
 
-/// Goal 2 of `docs/terminal-protocol-goals.md`: selection is semantic
+/// Selection is semantic
 /// frame metadata (`TerminalFrame::selection`), not literal RGB baked into
 /// span colors -- a selected frame's rows are byte-identical to the
 /// unselected frame's, and only the `selection` field moves. (Before v7,
@@ -346,7 +346,7 @@ fn style_attributes_are_part_of_the_span_merge_key() {
     assert_eq!(frame.lines[0].cells, vec![(0, 4)]);
 }
 
-/// Goal 4 of `docs/terminal-protocol-goals.md`, first step: frame size is
+/// Frame size is
 /// proportional to *style runs*, not characters. Before run merging every
 /// printable cell was its own span, so a full 80-column single-style row
 /// cost 80 spans -- and the GUI pays one shape_line + scene-layer
@@ -1101,7 +1101,7 @@ fn xtwinops_14t_reports_real_pixel_dimensions_after_sized_resize() {
     assert_eq!(events.pty_writes, vec![b"\x1b[4;88;180t".to_vec()]);
 }
 
-/// `docs/session-daemon-design.md` decision 9: OSC 4/10/11/12 defaults
+/// OSC 4/10/11/12 defaults
 /// resolve against this crate's own [`TerminalColorScheme`] (a plain-data
 /// mirror the host overwrites with its live theme via
 /// `TerminalCore::set_color_scheme`), not `ui::theme` directly — a fresh

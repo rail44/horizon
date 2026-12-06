@@ -21,6 +21,15 @@ What is wanted of the boundary (board #75's follow-up, 2026-11-13):
 - A guest builds any view. What a view can express, and how its code is
   written, do not depend on its being in a plugin.
 
+## Why wasm
+
+An extension's code is not trusted: an agent that writes one writes bugs,
+and one that was injected writes malice. A wasm component has memory of
+its own and calls only what the host hands it, one file runs on Linux and
+macOS, and making and dropping an instance is a safe reload. A native
+library loaded into the process was not taken: Rust has no stable ABI,
+unloading one is unsound in practice, and its crash is the host's.
+
 ## Three models
 
 **1. The guest has the signals and the handlers; the document is the

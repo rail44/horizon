@@ -440,8 +440,7 @@ impl Workspace {
     /// in, when known -- `None` for a session nothing has recorded one for
     /// yet (every terminal session today, plus a resumed agent session; see
     /// `WorkspaceSession::directory`'s doc comment) or an unknown
-    /// session id. The read side of `docs/session-relationship-design.md`
-    /// decision 4a's "open a terminal in any session's directory" command --
+    /// session id. The read side of the "open a terminal in any session's directory" command --
     /// `CommandId::OpenTerminalInSessionDirectory`'s enablement and target
     /// cwd both resolve through this for the active session.
     pub fn session_directory(&self, session_id: SessionId) -> Option<&std::path::Path> {

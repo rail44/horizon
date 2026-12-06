@@ -24,8 +24,8 @@ use crate::core::{TerminalColorScheme, TerminalCore, TerminalEvents};
 use crate::types::TerminalSize;
 
 /// Construction-time options a real session feeds into `TerminalCore`,
-/// mirroring host-config-derived values the crate itself has no way to read
-/// (`docs/session-daemon-design.md` decision 9). A bare `TerminalCore::new`
+/// mirroring host-config-derived values the crate itself has no way to
+/// read. A bare `TerminalCore::new`
 /// (every test in this crate) uses its own built-in defaults instead.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TerminalCoreOptions {

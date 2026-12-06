@@ -1,5 +1,5 @@
 //! The session identifier — the one piece of a session that is shared
-//! vocabulary. `docs/runtime-crate-alignment-design.md` judgment 1: a
+//! vocabulary. A
 //! session is an attachment record, (view kind, runtime, session id), and
 //! the id is the only part of it any two runtimes ever need to agree on.
 //!
@@ -14,8 +14,7 @@ use uuid::Uuid;
 
 /// This crate's own session identifier: a UUID newtype that serializes as a
 /// bare UUID string (serde's transparent treatment of one-field tuple
-/// structs) — the shape a future wire/IPC boundary will use (see
-/// `docs/agent-runtime-split-design.md`). Horizon has its own shared
+/// structs). Horizon has its own shared
 /// `session::SessionId` (used across terminal and agent sessions alike) —
 /// this crate cannot depend on it (that's the whole point of the split), so
 /// the two are distinct types connected by `From` impls at the seam in

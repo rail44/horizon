@@ -1,6 +1,5 @@
 //! The domain-free foundation under every Horizon runtime's wire
-//! (`docs/runtime-crate-alignment-design.md` judgment 2, implementing
-//! `docs/view-runtime-principle.md` principle 3): the codec pin, the
+//! (`docs/view-runtime-principle.md` principle 3): the codec pin, the
 //! per-purpose channel size caps and the receive pump that drains them,
 //! version negotiation and the `hello` gate that enforces it, the shared hub
 //! error vocabulary, the socket-path conventions with their spawn-or-connect

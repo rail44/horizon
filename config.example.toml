@@ -106,7 +106,8 @@
 #   (https://api.openai.com/v1 for openai, http://localhost:11434/v1 for
 #   ollama). No environment variable overrides it.
 # - decision_url: the full URL of the entry's System One decision route,
-#   for decision_model.
+#   for decision_model. Used as written, not joined onto base_url: a
+#   provider may serve the route outside its chat base.
 #
 # [[providers]]
 # name = "synthetic"

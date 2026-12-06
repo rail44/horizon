@@ -1,13 +1,12 @@
 //! The terminal runtime's hub — `horizon-terminald`'s whole rtc surface —
 //! and the version pair it negotiates.
 //!
-//! Until `docs/runtime-crate-alignment-design.md` phase 2 this trait lived
+//! This trait once lived
 //! in `horizon-session-protocol` next to the agent hub, sharing one
 //! `SESSION_PROTOCOL_VERSION`. Under the lockstep policy that shared
 //! constant is what made an agent-only wire addition (v18 was exactly one)
 //! reject the running `horizon-terminald` too and auto-drain it — every PTY
-//! dying for a change that never touched the terminal wire. Judgment 3
-//! dissolved the union: this hub now lives in the runtime crate that owns
+//! dying for a change that never touched the terminal wire. So this hub now lives in the runtime crate that owns
 //! it, with its own version pair
 //! ([`TERMINAL_PROTOCOL_VERSION`]/[`MIN_SUPPORTED_TERMINAL_PROTOCOL_VERSION`])
 //! and its own schema artifact (`schema/terminal-wire.json`), while the
@@ -39,7 +38,7 @@ use crate::{TerminalCommand, TerminalSpawnSpec, TerminalSummary, TerminalUpdate}
 /// v11's snapshot-valued frame path, v12's scrollback windowing, v13's
 /// structured input, v17's carve-out of this very trait) — was recorded on
 /// the agent hub's `AGENT_PROTOCOL_VERSION`, which the ACP cutover retired
-/// (`docs/acp-agentd-design.md`; the text survives in the history of
+/// (the text survives in the history of
 /// `crates/horizon-agent/src/wire/hub.rs`). From 18 on this constant moves
 /// on its own, and only terminal-side history is recorded here.
 ///
@@ -79,7 +78,7 @@ pub const TERMINAL_PROTOCOL_VERSION: u32 = 22;
 /// The two such constants this wire once had (`SCROLLBACK_WINDOW_MIN_VERSION`
 /// = 12, `TERMINAL_STRUCTURED_INPUT_VERSION` = 13) were deleted with the
 /// phase-2 split: under a floor of 17+ their `>=` comparisons can never be
-/// false (`docs/runtime-granularity-design.md` Q4). `TerminalCommand::
+/// false. `TerminalCommand::
 /// KeyInput` is sent unconditionally now — no per-keystroke gate survives
 /// at all, versioned or otherwise (`src/terminal/session.rs`'s key-dispatch
 /// path).

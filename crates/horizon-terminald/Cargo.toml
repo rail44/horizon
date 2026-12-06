@@ -8,7 +8,7 @@ anyhow = "1.0"
 crossbeam-channel = "0.5"
 # This daemon's whole wire -- the `TerminalHub` rtc trait, its version
 # pair, and the vocabularies its channels carry -- lives in the runtime
-# crate it belongs to (docs/runtime-crate-alignment-design.md judgment 3),
+# crate it belongs to,
 # so there is no union protocol crate dragging the agent graph in behind it.
 horizon-terminal-core = { path = "../horizon-terminal-core" }
 # The domain-free foundation: codec pin, size caps, negotiation, the shared

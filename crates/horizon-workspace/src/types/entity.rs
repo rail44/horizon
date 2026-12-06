@@ -34,8 +34,7 @@ pub struct WorkspaceSession {
     /// [`Workspace::set_session_derived_title`]. Persisted as-is.
     pub title: String,
     /// The directory this session is confined to / was spawned in, when
-    /// known (`docs/session-relationship-design.md` decision 4a: "Horizon
-    /// knows every session's `directory`"). `None` until something
+    /// known. `None` until something
     /// records one via [`Workspace::set_session_directory`]: an agent
     /// session gets one right before `SessionNew` is sent
     /// (`WorkspaceShell::reconcile` in `src/workspace/session_lifecycle.rs`)
@@ -46,7 +45,7 @@ pub struct WorkspaceSession {
     /// reattached terminal is sent its current cwd again.
     pub directory: Option<PathBuf>,
     /// Mirrors `wire::SessionSummary.parent_session_id` -- the derivation
-    /// edge (`docs/session-relationship-design.md` decisions 1-2), as the
+    /// edge, as the
     /// daemon reports it (a fresh spawn records none).
     /// `None` for a lineage root or a session nothing has reported an edge
     /// for yet. Populated the same way as `directory` above: the

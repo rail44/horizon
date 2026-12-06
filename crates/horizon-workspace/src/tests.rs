@@ -427,7 +427,7 @@ fn session_summaries_include_attached_and_detached_sessions() {
 
 #[test]
 fn set_session_parent_is_reflected_in_session_summaries() {
-    // `docs/session-relationship-design.md` decision 4b: the session
+    // The session
     // manager's lineage view derives its tree from `SessionSummary.
     // parent_session_id`, so `set_session_parent` (mirroring `set_session_
     // directory`) must actually reach the summary a caller reads back.

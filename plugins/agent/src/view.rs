@@ -467,7 +467,7 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
                         };
                         let line = el("div").class(styles::TASK).child(first);
                         // A child's approval, shown here and answered to the
-                        // child (`docs/agent-subagent-design.md` decision 4).
+                        // child.
                         if let Some(approval) = &task.approval {
                             line.child(approval_block(approval, state));
                         }

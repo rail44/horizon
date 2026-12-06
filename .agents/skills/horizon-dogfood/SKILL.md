@@ -52,8 +52,7 @@ JSONL file, `<id>.jsonl` under `<data home>/horizon/agent`
 (`HORIZON_AGENT_SESSIONS_DIR` overrides it; `agent/src/places.rs`).
 What its lines are and how to read them is
 `docs/agent-oikit-runtime-design.md`, "記録": the conversation, the
-approvals' requests and answers among it, are `message` lines. The
-`agent-inspect` skill reads only the logs of the runtime before oi-kit.
+approvals' requests and answers among it, are `message` lines.
 
 **Act.** `horizon approve <session_id> <occurrence_id>` / `deny <session_id>
 <occurrence_id>` resolve a pending approval; `horizon send

@@ -5,11 +5,7 @@
 //! without sharing code with it: that module holds the *runtime daemons'*
 //! socket conventions (terminald, logd), whereas this is the control
 //! plane's own socket -- a different lifecycle with a different override
-//! variable. (Until `docs/runtime-crate-alignment-design.md` phase 1 those
-//! conventions lived in `horizon_agent::socket`, and the argument against
-//! sharing was the reusable-asset boundary of
-//! `docs/agent-runtime-split-design.md`; the crates realigned, the
-//! duplication decision has not been revisited.)
+//! variable.
 //!
 //! The path is fixed per *user*, exactly like
 //! `horizon_wire::socket::default_terminald_socket_path` -- the single-instance norm

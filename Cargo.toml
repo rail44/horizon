@@ -69,7 +69,7 @@ remoc = { version = "=0.20.9", default-features = false, features = ["rtc"] }
 # testkit's client speaks to the agent with it; the agent (`agent/`) has
 # its own, and what the two compare is ACP's own protocol version.
 agent-client-protocol = { version = "=5.6.1", features = ["unstable_protocol_v2", "unstable_session_fork", "unstable_session_cursors", "unstable_session_options"] }
-# The UI stack (`docs/ui-foundation-migration-design.md`): Blitz is a beta,
+# The UI stack: Blitz is a beta,
 # pinned to one release, and patched past it below only while a fix it
 # needs is not released. 0.3.0-beta.6 has every fix this needs (the
 # handling of a cancelled `pointerdown`, DioxusLabs/blitz#1641, and of a

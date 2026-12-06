@@ -32,10 +32,8 @@
 //! binary's graph -- `cargo tree -p horizon-terminald -e normal` has
 //! neither `horizon-agent` nor libduckdb. The socket-path convention it
 //! used to reach into `horizon-agent` for lives in `horizon-wire`, the
-//! domain-free foundation both daemons share
-//! (`docs/runtime-crate-alignment-design.md` phase 1), and phase 2 moved
-//! `TerminalHub` itself out of the union protocol crate and into
-//! `horizon_terminal_core::wire`, dissolving the last transitive edge.
+//! domain-free foundation, and `TerminalHub` itself is in
+//! `horizon_terminal_core::wire`.
 //! (`tests/e2e.rs` alone dev-depends on `horizon-agent`: the split's
 //! acceptance property is that restarting a *real* `horizon-agent`
 //! leaves this daemon's PTYs alive.)

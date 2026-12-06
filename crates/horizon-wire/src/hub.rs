@@ -1,7 +1,5 @@
 //! Domain-free hub plumbing: the error vocabulary every runtime's hub
-//! trait returns (`docs/runtime-crate-alignment-design.md` judgment 3 —
-//! "domain-free hub plumbing shared by both belongs in `horizon-wire`, not
-//! duplicated"), and the `hello`-first invariant two of its variants
+//! trait returns, and the `hello`-first invariant two of its variants
 //! describe — [`HelloGate`] and [`negotiate_hello`] are the enforcement
 //! half, kept next to the definition so the invariant has exactly one.
 //!

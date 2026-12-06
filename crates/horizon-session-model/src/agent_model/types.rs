@@ -173,8 +173,7 @@ pub struct Permission {
     /// The request's `title`, with its `description` appended when present.
     pub reason: String,
     pub decision: Option<PermissionDecision>,
-    /// The `task` child asking, when the approval is not the session's own
-    /// (`docs/agent-subagent-design.md` decision 4).
+    /// The `task` child asking, when the approval is not the session's own.
     pub task_session_id: Option<String>,
     /// What the agent offers to answer with, in its order.
     pub options: Vec<PermissionChoice>,

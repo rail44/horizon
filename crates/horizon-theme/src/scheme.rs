@@ -9,10 +9,7 @@ use super::written::Written;
 pub const BACKGROUND_DEFAULT: u32 = 0x16181d; // SURFACE_BASE_DEFAULT
 pub const CURSOR_DEFAULT: u32 = 0x84dcc6; // ACCENT_DEFAULT
 
-// Agent-pane role defaults -- historically chosen to match
-// the agent view's then-hardcoded hex values (`src/agent/view.rs` before
-// its split) exactly (see the
-// agent-output-ui-amendment doc's "changes plumbing, not design").
+// Agent-pane role defaults.
 // `danger`/`warning`/`success`/`info` happen to equal the built-in ANSI
 // red/yellow/green/blue defaults (config.example.toml's `[theme.ansi]`
 // comment already anticipated an agent-transcript renderer reusing that

@@ -3,8 +3,7 @@ name = "horizon-wire"
 version = "0.1.0"
 edition = "2024"
 
-# The domain-free foundation every runtime's wire is built on
-# (docs/runtime-crate-alignment-design.md judgment 2). It deliberately
+# The domain-free foundation every runtime's wire is built on. It deliberately
 # depends on nothing of Horizon's: no agent crate, no terminal crate, no
 # config -- which is what lets each daemon link it without dragging the
 # other view kind's graph (and its libduckdb) along.

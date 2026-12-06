@@ -9,9 +9,13 @@
 //! `blitz-dom` owns CSS (Stylo), layout (Taffy), text (Parley), hit
 //! testing, focus and event dispatch. This crate is the only code that
 //! names its document: a view builds and changes elements through [`El`]
-//! and asks what it needs of the layout through a [`Page`]
-//! (`docs/ui-foundation-migration-design.md`).
-
+//! and asks what it needs of the layout through a [`Page`].
+//!
+//! A pitfall of the document: an element whose children change while it,
+//! or an element around it, is `display: none` is laid out, once displayed
+//! again, from the children it had, and blitz-dom panics on one that is
+//! gone. A view hides such a part another way: no height or no width, and
+//! not visible.
 //!
 //! Built for wasm, the crate is that layer as a plugin has it
 //! ([`guest`]): the same names over the host's document.

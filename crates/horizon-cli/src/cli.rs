@@ -124,7 +124,7 @@ pub enum Subcommand {
     ReloadTerminalRuntime,
     ReloadConfig,
     /// Opens a new terminal tab whose cwd is the active session's directory
-    /// (`docs/session-relationship-design.md` decision 4a) -- a bare invoke
+    /// -- a bare invoke
     /// like `ReloadConfig`, since v1 always targets
     /// "whichever session is active", never a client-supplied id.
     OpenTerminalInSessionDirectory,

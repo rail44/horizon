@@ -26,8 +26,7 @@ pub struct SessionSummary {
     /// Mirrors `WorkspaceSession::directory` -- see its doc comment.
     pub directory: Option<PathBuf>,
     /// Mirrors `WorkspaceSession::parent_session_id` -- see its doc
-    /// comment. The session manager modal's lineage view
-    /// (`docs/session-relationship-design.md` decision 4b) derives its
+    /// comment. The session manager's lineage view derives its
     /// derivation tree from this field across every summary.
     pub parent_session_id: Option<SessionId>,
     /// Mirrors `WorkspaceSession::activity` -- see its doc comment.

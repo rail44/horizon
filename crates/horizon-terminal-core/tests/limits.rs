@@ -14,8 +14,7 @@
 //!
 //! The caps themselves are `horizon-wire`'s; this file lives here because
 //! the payloads that make the boundaries realistic are terminal frames and
-//! lines (`docs/runtime-crate-alignment-design.md` phase 2 moved it out of
-//! the dissolved `horizon-session-protocol`).
+//! lines.
 
 use horizon_wire::WireCodec;
 use remoc::prelude::*;

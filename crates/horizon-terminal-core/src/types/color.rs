@@ -32,7 +32,7 @@ pub fn fixed_palette_rgb(index: u8) -> Option<[u8; 3]> {
 /// `core::render` is the one place that converts the engine's style colors
 /// into this type, as a row is built.
 ///
-/// `docs/session-daemon-design.md` decision 8: a row carries this logical
+/// A row carries this logical
 /// color, not a resolved `[u8; 3]` RGB triple — resolving it against the
 /// theme is the view's (`src/terminal/mod.rs`'s `Palette`). A color a
 /// program redefined via OSC 4/10/11/12 still affects how cells are drawn:

@@ -138,8 +138,8 @@ where
 /// per-call task spawning until the client goes away.
 ///
 /// One connection at a time by construction: [`run`] awaits this before
-/// accepting the next connection (multi-client support is explicitly out of
-/// scope -- see `docs/agent-runtime-split-design.md`'s "Out of scope here").
+/// accepting the next connection (multi-client support is out of
+/// scope).
 /// Version negotiation is *not* a transport-level concern: it is the `hello`
 /// rtc call, answered by the hub itself (`docs/remoc-adoption-design.md`
 /// §3), which is also why a range-rejected client can still call `drain` --

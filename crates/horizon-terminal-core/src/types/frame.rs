@@ -9,8 +9,7 @@ use super::mouse::TerminalSelectionPoint;
 pub struct TerminalFrame {
     pub lines: Vec<TerminalLine>,
     pub cursor: Option<TerminalCursor>,
-    /// The live selection as semantic frame metadata (goal 2 of
-    /// `docs/terminal-protocol-goals.md`): spans stay pure content, and the
+    /// The live selection as semantic frame metadata: spans stay pure content, and the
     /// client resolves the highlight color against its own theme. Viewport
     /// coordinates (the same space as [`TerminalCursor`]), both ends
     /// inclusive. Clamped to the visible window: `None` while nothing is
@@ -21,7 +20,7 @@ pub struct TerminalFrame {
     pub mouse_reporting: bool,
     /// Sparse table of the colors the program set over the defaults (OSC
     /// 4/10/11/12), sorted ascending by index for deterministic
-    /// `Eq`/`PartialEq` — see `docs/session-daemon-design.md` decision 8.
+    /// `Eq`/`PartialEq`.
     /// Index space: 0..=15 base ANSI, 16..=255 the color cube, 256/257/258
     /// foreground/background/cursor (`NamedColor::Foreground`/`Background`/
     /// `Cursor`). The view consults it before the theme.

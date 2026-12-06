@@ -1,7 +1,5 @@
 //! `[grants]`: per-project filesystem trees and network destinations a
-//! session may access from the start
-//! (`docs/containment-denial-narrow-grants-design.md`'s 2026-07-26
-//! project-scoped-tree-grants decision).
+//! session may access from the start.
 //!
 //! ```toml
 //! [[grants.project]]
@@ -114,9 +112,7 @@ pub struct ProjectGrant {
     /// Validated domain names dispatched from `network`, pre-seeded into a
     /// spawned session's `SessionDomainPolicy`.
     pub domains: Vec<String>,
-    /// Validated macOS security services dispatched from `mach_services`
-    /// (`docs/macos-containment-denial-reporting-design.md`), pre-recorded
-    /// into a spawned session's mach-service grant set.
+    /// Validated macOS security services dispatched from `mach_services`.
     pub mach_services: Vec<String>,
 }
 
@@ -141,7 +137,7 @@ pub fn loopback_connect_for_project(
 }
 
 /// The macOS security services granted to a session whose project root is
-/// `project_root` (`docs/macos-containment-denial-reporting-design.md`),
+/// `project_root`,
 /// dispatched from `mach_services` entries. Same exact-root matching as
 /// [`trees_for_project`]/[`loopback_connect_for_project`]/
 /// [`domains_for_project`]; several entries naming the same root

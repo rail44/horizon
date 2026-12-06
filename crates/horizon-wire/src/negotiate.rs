@@ -7,8 +7,7 @@
 //! the version constants belong to the hub being spoken, so the "range this
 //! build advertises" constructor lives beside them (e.g.
 //! `horizon_terminal_core::wire::terminal_version_range`), one pair per hub.
-//! `horizon-agent` speaks ACP and negotiates through `initialize` instead
-//! (`docs/agent-stdio-child-design.md`).
+//! `horizon-agent` speaks ACP and negotiates through `initialize` instead.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

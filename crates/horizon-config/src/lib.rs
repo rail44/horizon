@@ -701,8 +701,7 @@ fn resolve_config_path() -> Option<PathBuf> {
 /// The config file path [`load`]/[`reload`] themselves resolve to
 /// (`HORIZON_CONFIG` > `XDG_CONFIG_HOME` > `HOME`), exposed for a caller
 /// that needs to *write* to the same file those read from -- the theme
-/// settings view's explicit Save action (`docs/theme-settings-view-design.md`)
-/// is the one caller today. `None` means the same thing it means for
+/// settings view's explicit Save action is the one caller today. `None` means the same thing it means for
 /// [`load`]: no `HOME`/`XDG_CONFIG_HOME` to fall back to.
 ///
 /// `#[cfg(test)]` resolves to `None` unconditionally, mirroring [`load`]/

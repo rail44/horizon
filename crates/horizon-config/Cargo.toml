@@ -1,6 +1,5 @@
 # Horizon's config-file loader (config.toml: agent, provider, terminal,
-# theme, keybindings), extracted framework-free so both shells share one
-# loader — see docs/gpui-migration-design.md (the M5 config port).
+# theme, keybindings), with no UI framework in it.
 [package]
 name = "horizon-config"
 version = "0.1.0"

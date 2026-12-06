@@ -1369,8 +1369,7 @@ mod tests {
         assert_eq!(settled.len(), 1);
     }
 
-    /// A `task` child's approval (`docs/agent-subagent-design.md` decision
-    /// 4) rides its task's line and the composer, and stays answerable after
+    /// A `task` child's approval rides its task's line and the composer, and stays answerable after
     /// the requester's own turn has ended: it waits on the child.
     #[test]
     fn a_task_childs_approval_rides_its_task_line_across_the_requesters_turns() {

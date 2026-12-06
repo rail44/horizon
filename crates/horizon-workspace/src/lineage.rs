@@ -1,5 +1,4 @@
-//! The sessions as the tree of what each was derived from
-//! (`docs/session-relationship-design.md`), and how a session's directory
+//! The sessions as the tree of what each was derived from, and how a session's directory
 //! is written short: what a session manager lists.
 
 use std::collections::{HashMap, HashSet};
