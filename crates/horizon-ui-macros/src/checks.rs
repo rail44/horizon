@@ -204,6 +204,28 @@ fn unconfined(rules: &[CssRule], faults: &mut Vec<String>) {
     }
 }
 
+/// The variables `THEME` sets, one per line, each followed by what it is
+/// for.
+fn theme() -> HashSet<&'static str> {
+    (THEME.lines())
+        .filter_map(|line| line.split_whitespace().next())
+        .filter(|name| name.starts_with("--"))
+        .collect()
+}
+
+/// What the sheet reads that is neither one of the theme's variables nor
+/// one it sets itself, each once.
+fn unknown_variables<'a>(read: &'a [String], set: &HashSet<String>) -> Vec<&'a str> {
+    let theme = theme();
+    let mut unknown: Vec<&str> = (read.iter())
+        .map(String::as_str)
+        .filter(|name| !theme.contains(name) && !set.contains(*name))
+        .collect();
+    unknown.sort();
+    unknown.dedup();
+    unknown
+}
+
 /// What in `sheet` is not as a CSS module is to be written, each said in
 /// a line.
 pub(crate) fn faults(sheet: &mut StyleSheet, written_colors: bool) -> Vec<String> {
@@ -213,17 +235,9 @@ pub(crate) fn faults(sheet: &mut StyleSheet, written_colors: bool) -> Vec<String
     };
     unconfined(&sheet.rules.0, &mut checks.faults);
     let Ok(()) = sheet.visit(&mut checks);
-    // (Each line names one, and may say what it is for after it.)
-    let theme: HashSet<&str> = (THEME.lines())
-        .filter_map(|line| line.split_whitespace().next())
-        .filter(|name| name.starts_with("--"))
-        .collect();
+    let unknown = unknown_variables(&checks.read, &checks.set);
     let mut faults = checks.faults;
-    let mut unknown: Vec<&String> = (checks.read.iter())
-        .filter(|name| !theme.contains(name.as_str()) && !checks.set.contains(*name))
-        .collect();
-    unknown.sort();
-    unknown.dedup();
+    // (Each line names one, and may say what it is for after it.)
     for name in unknown {
         faults.push(format!(
             "`var({name})` is not a variable of the theme's or one this sheet sets (a variable \
