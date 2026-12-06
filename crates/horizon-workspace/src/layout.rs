@@ -70,9 +70,57 @@ impl TabGroup {
             self.shown = tab.id;
         }
     }
+
+    /// The group with each tab rebuilt by `without`, a tab it leaves
+    /// nothing of gone; the tab at `gone` -- the place the shown tab had --
+    /// shown instead when the shown one went. A tab keeps its active pane
+    /// while it has it. `None` when no tab remains.
+    fn without(
+        &self,
+        gone: Option<usize>,
+        mut without: impl FnMut(&Tab) -> Option<LayoutNode>,
+    ) -> Option<Self> {
+        let mut tabs = Vec::with_capacity(self.tabs.len());
+        for tab in &self.tabs {
+            let Some(root) = without(tab) else {
+                continue;
+            };
+            let active = match root.pane_ids().contains(&tab.active) {
+                true => tab.active,
+                false => root.first_pane().unwrap_or(tab.active),
+            };
+            tabs.push(Tab {
+                id: tab.id,
+                root,
+                active,
+            });
+        }
+        if tabs.is_empty() {
+            return None;
+        }
+        let mut group = Self {
+            id: self.id,
+            tabs,
+            shown: self.shown,
+        };
+        if group.shown_tab().is_none() {
+            group.show_neighbor_of(gone.unwrap_or(0));
+        }
+        Some(group)
+    }
 }
 
 impl LayoutNode {
+    /// A split of `children` along `axis`: `None` with no child, the child
+    /// itself with one -- a split has at least two -- the split otherwise.
+    pub(crate) fn split_of(axis: SplitAxis, children: Vec<LayoutChild>) -> Option<Self> {
+        match children.len() {
+            0 => None,
+            1 => children.into_iter().next().map(|child| child.node),
+            _ => Some(Self::Split { axis, children }),
+        }
+    }
+
     fn set_split_weights(
         &mut self,
         split_anchor: NodeKey,
@@ -287,55 +335,20 @@ impl LayoutNode {
         match self {
             Self::Pane(id) if *id == pane_id => None,
             Self::Pane(id) => Some(Self::Pane(*id)),
-            Self::Split { axis, children } => {
-                let remaining: Vec<LayoutChild> = children
-                    .iter()
+            Self::Split { axis, children } => Self::split_of(
+                *axis,
+                (children.iter())
                     .filter_map(|child| {
                         child.node.without_pane(pane_id).map(|node| LayoutChild {
                             node,
                             weight: child.weight,
                         })
                     })
-                    .collect();
-                match remaining.len() {
-                    0 => None,
-                    1 => Some(remaining.into_iter().next().expect("len == 1").node),
-                    _ => Some(Self::Split {
-                        axis: *axis,
-                        children: remaining,
-                    }),
-                }
-            }
-            Self::Tabs(group) => {
-                let shown_index = group.shown_index();
-                let mut kept = Vec::with_capacity(group.tabs.len());
-                for tab in &group.tabs {
-                    let Some(root) = tab.root.without_pane(pane_id) else {
-                        continue;
-                    };
-                    let active = match root.pane_ids().contains(&tab.active) {
-                        true => tab.active,
-                        false => root.first_pane().unwrap_or(tab.active),
-                    };
-                    kept.push(Tab {
-                        id: tab.id,
-                        root,
-                        active,
-                    });
-                }
-                if kept.is_empty() {
-                    return None;
-                }
-                let mut group = TabGroup {
-                    id: group.id,
-                    tabs: kept,
-                    shown: group.shown,
-                };
-                if group.shown_tab().is_none() {
-                    group.show_neighbor_of(shown_index.unwrap_or(0));
-                }
-                Some(Self::Tabs(group))
-            }
+                    .collect(),
+            ),
+            Self::Tabs(group) => group
+                .without(group.shown_index(), |tab| tab.root.without_pane(pane_id))
+                .map(Self::Tabs),
         }
     }
 
@@ -345,57 +358,25 @@ impl LayoutNode {
     pub(crate) fn without_tab(&self, id: TabId) -> Option<Self> {
         match self {
             Self::Pane(pane_id) => Some(Self::Pane(*pane_id)),
-            Self::Split { axis, children } => {
-                let remaining: Vec<LayoutChild> = children
-                    .iter()
+            Self::Split { axis, children } => Self::split_of(
+                *axis,
+                (children.iter())
                     .filter_map(|child| {
                         child.node.without_tab(id).map(|node| LayoutChild {
                             node,
                             weight: child.weight,
                         })
                     })
-                    .collect();
-                match remaining.len() {
-                    0 => None,
-                    1 => Some(remaining.into_iter().next().expect("len == 1").node),
-                    _ => Some(Self::Split {
-                        axis: *axis,
-                        children: remaining,
-                    }),
-                }
-            }
+                    .collect(),
+            ),
             Self::Tabs(group) => {
                 let closed = group.tabs.iter().position(|tab| tab.id == id);
-                let mut tabs = Vec::with_capacity(group.tabs.len());
-                for tab in &group.tabs {
-                    if tab.id == id {
-                        continue;
-                    }
-                    let Some(root) = tab.root.without_tab(id) else {
-                        continue;
-                    };
-                    let active = match root.pane_ids().contains(&tab.active) {
-                        true => tab.active,
-                        false => root.first_pane().unwrap_or(tab.active),
-                    };
-                    tabs.push(Tab {
-                        id: tab.id,
-                        root,
-                        active,
-                    });
-                }
-                if tabs.is_empty() {
-                    return None;
-                }
-                let mut group = TabGroup {
-                    id: group.id,
-                    tabs,
-                    shown: group.shown,
-                };
-                if group.shown_tab().is_none() {
-                    group.show_neighbor_of(closed.unwrap_or(0));
-                }
-                Some(Self::Tabs(group))
+                group
+                    .without(closed, |tab| match tab.id == id {
+                        true => None,
+                        false => tab.root.without_tab(id),
+                    })
+                    .map(Self::Tabs)
             }
         }
     }
