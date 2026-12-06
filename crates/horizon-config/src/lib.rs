@@ -402,8 +402,7 @@ impl RawConfig {
     /// The `default_model` pair resolved against the provider entries, or
     /// why it does not (absent, no model id, unknown entry).
     pub fn resolved_default_model(&self) -> Result<ResolvedModelPair, String> {
-        let providers = self.resolved_providers().providers;
-        resolve_pair(DEFAULT_MODEL_KEY, self.default_model.as_ref(), &providers)
+        self.resolved_pair(DEFAULT_MODEL_KEY, self.default_model.as_ref())
             .map(|(_, pair)| pair)
     }
 
@@ -412,8 +411,7 @@ impl RawConfig {
     /// vendor speaks OpenAI's wire, as the judge needs, is rig's to say:
     /// `horizon-agent` checks it where it builds the connection.
     pub fn resolved_small_model(&self) -> Result<ResolvedSmallModel, String> {
-        let providers = self.resolved_providers().providers;
-        let (entry, pair) = resolve_pair(SMALL_MODEL_KEY, self.small_model.as_ref(), &providers)?;
+        let (entry, pair) = self.resolved_pair(SMALL_MODEL_KEY, self.small_model.as_ref())?;
         Ok(ResolvedSmallModel {
             provider: entry,
             model: pair.model,
@@ -424,9 +422,7 @@ impl RawConfig {
     /// provider must state a `decision_url`; an invalid pair never redirects
     /// a request to another entry.
     pub fn resolved_decision_model(&self) -> Result<ResolvedDecisionModel, String> {
-        let providers = self.resolved_providers().providers;
-        let (entry, pair) =
-            resolve_pair(DECISION_MODEL_KEY, self.decision_model.as_ref(), &providers)?;
+        let (entry, pair) = self.resolved_pair(DECISION_MODEL_KEY, self.decision_model.as_ref())?;
         let url = entry.decision_url.clone().ok_or_else(|| {
             format!(
                 "{DECISION_MODEL_KEY}: provider {:?} has no decision_url — {}",
@@ -439,6 +435,15 @@ impl RawConfig {
             url,
             model: pair.model,
         })
+    }
+
+    /// `pair` under `key`, resolved against the effective provider entries.
+    fn resolved_pair(
+        &self,
+        key: &str,
+        pair: Option<&RawModelPair>,
+    ) -> Result<(ResolvedProviderConfig, ResolvedModelPair), String> {
+        resolve_pair(key, pair, &self.resolved_providers().providers)
     }
 }
 
@@ -502,7 +507,7 @@ fn resolve_pair(
 /// Deserializes a top-level `{ provider, model }` pair leniently: a value
 /// that is not such a table becomes `None` instead of failing the whole
 /// file's parse (the per-value policy [`deserialize_lenient_f64`] applies
-/// too). `warnings` names the wrong shape.
+/// too). `warnings::model_pair_warnings` names the wrong shape.
 fn deserialize_lenient_model_pair<'de, D>(deserializer: D) -> Result<Option<RawModelPair>, D::Error>
 where
     D: serde::Deserializer<'de>,
