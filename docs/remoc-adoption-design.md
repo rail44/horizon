@@ -1,22 +1,12 @@
 # Session Wire — remoc Adoption Design
 
-Status: adoption decided 2026-07-20 (owner decision, following the IPC
-survey and the measured spike); **migration complete 2026-07-21** — all
-four staged PRs landed (§6) and the wire is remoc at protocol v11. This
-document records the decision, the target architecture, and the migration
-boundaries. Measurements and skew experiments live in
-`docs/research/remoc-spike-2026-07-20.md` (spike code preserved on the
-`remoc-spike` branch, PR #19, not for merge). Companions:
-`docs/session-daemon-design.md` (what the daemon split decided) and
-`docs/terminal-protocol-goals.md` (where the frame path is headed) — §8
-lists exactly which of their decisions this document supersedes or
-inherits.
-
-One section required an explicit owner call before implementation:
-**§5, frame delivery** (watch-of-full-frames vs mpsc-of-diffs) — resolved
-2026-07-20 in favour of Option A (full-frame watch), shipped as protocol
-v11. Everything else was settled by the adoption decision plus this
-document.
+Status: implemented; the terminal wire (`horizon-terminald`'s hub) is the
+one wire on remoc. The agent has no remoc wire any more: it speaks ACP
+over its standard input and output, so what this document says of the
+agent's side and of `horizon-agentd` is the design as it was. §5's frame
+path was replaced as well: the daemon sends bytes, not frames
+(`docs/terminal-stream-design.md`). The adoption conditions (§1), the
+negotiation (§3) and the skew discipline (§4) stand.
 
 ## 1. Decision record
 
@@ -264,7 +254,7 @@ the first rtc call on top of the established remoc connection:
   replies `HubHello { negotiated: u32, binary_id, … }` at the highest
   mutually supported version, or an explicit rejection error naming both
   ranges (which feeds the same auto-drain recovery as today's
-  `HandshakeRejected`, §6).
+  `HandshakeRejected`).
 
 `SESSION_PROTOCOL_VERSION` survives with its meaning shifted, then
 narrowed further by the standing **lockstep, no per-feature gates**
@@ -276,7 +266,7 @@ wire decode compatibility by default): `min_supported` always equals
 `crates/horizon-terminal-core/src/wire.rs`). A same-machine self-spawned
 daemon and its UI are always the same build, so a mismatched `hello` — a
 stale daemon that hasn't picked up a rebuild yet — is rejected and
-recovered by auto-drain-and-respawn (§6) rather than bridged by a
+recovered by auto-drain-and-respawn rather than bridged by a
 tolerated range. The version still bumps only on a deliberate wire
 reshape (§4's checker still tells additive from reshape, for exactly this
 reason): a purely additive change needs no bump, so a stale-but-current
@@ -360,7 +350,7 @@ by accident. Rules, then enforcement:
 
 The largest design fork the migration exposed, stated explicitly because
 it needed an owner call before implementation — resolved in favour of
-Option A (full-frame watch) and shipped as protocol v11 (§6 phase 3); the
+Option A (full-frame watch) and shipped as protocol v11; the
 Decision note below records the call. The two options, for the record:
 
 **Option A — `rch::watch<TerminalFrame>`, every delivery a full frame.**
@@ -445,18 +435,6 @@ work for roughly eight seconds after output stopped. The remaining periodic
 redraws are separately attributed wake/animation activity rather than queued
 terminal frames.
 
-## 6. Migration plan (completed)
-
-Hard cutover in four PRs, all landed 2026-07-21, no dual-stack daemon
-(pre-release, single-owner project): skew groundwork on the live JSONL
-wire, the remoc cutover itself (v10, hub trait + Postbag, `hello` range
-negotiation), the frame path (Option A, §5, protocol v11), then cleanup.
-The one transition hazard — a v10 UI meeting a still-running pre-remoc
-JSONL daemon, or the reverse — was bridged by a quarantined legacy JSONL
-prober/encoder, itself retired once no such daemon could plausibly still
-be running. The event log's on-disk format was out of scope throughout —
-independent of the wire, a daemon-local persistence concern.
-
 ## 7. Test strategy
 
 - **Real-socket e2e stays the house style.** The
@@ -482,61 +460,3 @@ independent of the wire, a daemon-local persistence concern.
   its numbers remain the recorded baseline; re-measure on codec or
   frame-path changes, per `docs/terminal-protocol-goals.md` goal 4's
   "verified, not asserted".
-
-## 8. Relation to prior decisions
-
-Superseded (by this document, or by §5 Option A, ratified 2026-07-20):
-
-- `docs/session-daemon-design.md` decision 4, "row-diff push; full
-  snapshot on attach" — Option A replaces both halves with the
-  snapshot-valued watch (the 16 ms rate control it names survives).
-  Under Option B only its transport changes.
-- `docs/session-daemon-design.md` step-1 note "neutral shared framing
-  crate" — the crate survives, the framing does not; dependency
-  direction inverts (§2).
-- `docs/terminal-protocol-goals.md` goal 1's *letter* ("declarative
-  snapshot ⊕ row replacement") under Option A — its *intent* (any client
-  state recoverable by one snapshot, O(1) resync, no stateful command
-  streams) is strengthened: every delivery is the resync anchor.
-- `docs/terminal-protocol-goals.md` goal 3's wire half ("`changed_rows`
-  reaches the view layer") under Option A — change information is
-  re-derived client-side at measured-negligible cost; the view-layer
-  half (generations drive cache invalidation, correctness never depends
-  on diffs) stands.
-- The exact-version handshake and its "reload required" fatal (§3).
-- `crates/horizon-agent/src/wire.rs`'s four `CONTRACT_VERSION` pin tests
-  (§4).
-
-Inherited unchanged:
-
-- Sister contracts, no union vocabulary (decision 3) — the hub trait is
-  the allowed thin shared layer.
-- Daemon owns PTY + emulation; UI renders frames (decisions 1, 8, 9);
-  logical colors on the wire.
-- One client connection with the `client_id`/multi-subscriber hedge
-  (decision 6) — rtc attach calls make future fan-out additive.
-- Socket discovery, spawn-on-demand, explicit destructive
-  `Reload Agent Runtime`, drain semantics.
-- PR #18's mismatch auto-recovery decisions, extended across the
-  transport generation (§6).
-- The event log's format and forward-compat guard (out of scope, §6).
-
-## References
-
-- `docs/research/remoc-spike-2026-07-20.md` — all measurements cited
-  here; reproduction commands; spike code on branch `remoc-spike`
-  (PR #19).
-- `docs/session-daemon-design.md`, `docs/terminal-protocol-goals.md` — 
-  the decisions §8 maps.
-- `crates/horizon-agent/src/wire/hub.rs`,
-  `crates/horizon-terminal-core/src/wire.rs` (the two remoc hubs and the
-  wire policy; one union crate until
-  `docs/runtime-crate-alignment-design.md` phase 2),
-  `crates/horizon-wire/` (the domain-free foundation),
-  `src/runtime/` (remoc client runtime),
-  `crates/horizon-agentd/src/terminal.rs` (full-frame watch publisher),
-  `crates/horizon-terminal-core/src/types/frame.rs` (snapshot type),
-  `crates/horizon-agent/src/wire.rs` (agent vocabulary).
-- remoc CHANGELOG (chmux v2→v3 compatibility note; 0.18.0 default-codec
-  change), postcard-rpc's `Key` schema-hash design (§4's reference
-  implementation).

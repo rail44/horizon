@@ -20,8 +20,7 @@ use tokio::task::JoinHandle;
 /// The bound on the whole establishment sequence — for terminald the chmux
 /// handshake, base-channel handover, and the `hello` rtc call; for the
 /// agent the ACP `initialize`. A healthy daemon completes it in milliseconds;
-/// what this bounds is the *cross-generation* case
-/// (`docs/remoc-adoption-design.md` §6): a still-running JSONL daemon
+/// what this bounds is the *cross-generation* case: a still-running JSONL daemon
 /// blocks in `read_line` waiting for a newline our chmux hello never
 /// contains (measured — the v9 pre-hello loop is *silent* against chmux
 /// bytes), so it presents as this timeout — never chmux's own raw 60 s
