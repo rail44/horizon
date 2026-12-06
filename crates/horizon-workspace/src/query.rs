@@ -233,8 +233,7 @@ impl Workspace {
     /// Test-only now: the workspace overview's header text
     /// (`ws.session_count()` alongside `detached_session_count()`) was its
     /// last production caller and is gone
-    /// (the retired plan `docs/plans/application-ui/01-session-manager.md`,
-    /// removed in a8839fc1 -- session
+    /// (session
     /// management moved to its own modal, which derives the same count from
     /// `control_surface::session_manager_items` instead).
     #[cfg(test)]

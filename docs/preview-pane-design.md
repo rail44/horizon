@@ -6,15 +6,6 @@ restarting the app. Horizon loads the extension's component from its
 file, shows its view in its own document, and reads the component again
 when the file on disk changes.
 
-(Until 2026-11-13 the pane showed a gpui view, drawn in the plugin and
-replayed by the GPUI shell's renderer. That went with the GPUI shell.
-Until 2026-11-16 it also showed "preview plugins": views of the shell's
-own, built into a wasm plugin over sample data, for which the root
-library was kept building for `wasm32-wasip2`. With the Markdown view,
-the wiki and the theme settings extensions themselves, the views that
-could be shown that way and were not extensions came down to the board's
-list, and that kind went: the root package builds for the host alone.)
-
 ## Mechanism
 
 A view is a function that builds elements once and follows signals

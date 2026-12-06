@@ -14,9 +14,8 @@ it is, `{data}/board/<main root, each / a ->/events.jsonl` (`{data}` the
 `horizon` of the data home), in the format `horizon-board` reads, so its
 history stays and nothing is converted. The instance appends to it and
 computes what a write needs -- a new task's number, a rank between two
-others, the checks on parents and dependencies -- with the code
-`horizon-logd` runs for that now (`crates/horizon-logd/src/writer`),
-moved back into `horizon-board`. It takes no lock: it is the only
+others, the checks on parents and dependencies -- with `horizon-board`'s
+own code. It takes no lock: it is the only
 process that writes, and it runs on one thread, so one write is
 appended before the next is read.
 
@@ -35,10 +34,6 @@ servers have Horizon's socket (`HORIZON_SOCKET`, `src/agent_program.rs`).
 `read` tool, fold the file as they do now, without Horizon: an append is
 one line, and a line not yet whole at the end is left out
 (`read_text`'s `torn_trailing`). `horizon board watch` watches the file.
-
-**`horizon-logd` goes**, with `horizon-board`'s logd client and wire
-types, the spawning of logd in `horizon-wire`, and their tests.
-`docs/logd-design.md` says it is superseded by this document.
 
 Two Horizon processes on one data home would be two writers. A second
 Horizon is started with a data home of its own (`HORIZON_DATA_HOME`).
@@ -83,31 +78,9 @@ What "An extension's shape" leaves for the board:
 - **Which view is at the bottom of the window**, from the configuration,
   waits for an extension with two of them: the board has none.
 
-## What the shell loses
-
-`src/board/`; `MountedPlugin`, and with it the commands listed apart from
-a view's document (`plugins::commands`, `Shown`'s `run` and `enabled`
-for them); `board_source`, `open_thread`, `back_to_board_list` and
-`board_activity`; the bound sessions a board view says (`Bound`), which
-nothing reads; and the store a test hands the shell (`kept.board`). A
-pane saved as `board-list` or `board-thread` is not made again; one is
-opened anew.
-
 ## Tests
 
 A test writes an `events.jsonl` into a data home of its own beforehand
 and opens the extension over it; a write from the command line is sent
-to the test's control socket. What `tests/board.rs`,
-`tests/board_thread.rs` and `tests/board_logd.rs` check moves to such
-tests, or to `horizon-board`'s own where it is the store's.
-
-## Stages
-
-1. `horizon-board` builds for a guest: what reaches a process, a socket
-   or git is native only, and the write path is in it.
-2. An extension's command answers, and the control plane answers with it.
-3. Several views of a pane in one extension, their names, and
-   `guest::show`.
-4. The board extension: the views moved from `src/board/`, the shell's
-   board gone.
-5. The command line and the MCP tools write through Horizon; logd gone.
+to the test's control socket (`tests/board.rs`); what is the store's is
+checked in `horizon-board`'s own tests.

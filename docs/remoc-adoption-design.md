@@ -144,7 +144,7 @@ transport re-swap would strand only the hub trait and channel plumbing.
 ## 2. Architecture
 
 > **Note (2026-09-27):** the agent hub moved to ACP v2 on 2026-09-27
-> (`docs/acp-agentd-design.md`, decision on board #63): `horizon-agentd` no
+> (board #63): `horizon-agentd` no
 > longer serves a remoc hub, and its `hello` is ACP's `initialize`. remoc
 > remains for the terminal hub (`horizon-terminald`) and the log hub
 > (`horizon-logd`). The text below records the design as it was.
@@ -226,8 +226,7 @@ its dependency direction: today the domain crates depend on it (for
 `Envelope` helpers); after the cutover it depends on *them* (the hub
 trait's signatures name `TerminalSpawnSpec` and `SessionNew`) plus remoc,
 and the domain crates lose their `encode_*`/`decode_*` wire helpers
-entirely. Decision 3 of `docs/session-daemon-design.md` (sister
-contracts, no union) is preserved: the vocabularies stay in their own
+entirely. Sister contracts with no union are preserved: the vocabularies stay in their own
 crates and never reference each other; the hub trait is the one place
 that names both — exactly the "thin shared layer" that decision already
 allowed.
@@ -280,8 +279,7 @@ with no version event at all.
 
 ## 4. Skew discipline
 
-> **Note (2026-09-27):** since the agent hub moved to ACP v2
-> (`docs/acp-agentd-design.md`), the agent side of this discipline is the
+> **Note (2026-09-27):** since the agent hub moved to ACP v2, the agent side of this discipline is the
 > `crates/horizon-acp/schema/acp-ext-wire.json` artifact, versioned by
 > `HORIZON_ACP_EXT_VERSION`; `agent-wire.json` and
 > `AGENT_PROTOCOL_VERSION` are gone. The terminal and log artifacts are
@@ -304,8 +302,7 @@ by accident. Rules, then enforcement:
    wire-visible type derives `schemars::JsonSchema`; a generator writes
    one canonical schema file per runtime
    (`crates/horizon-agent/schema/agent-wire.json`,
-   `crates/horizon-terminal-core/schema/terminal-wire.json` — one union
-   file until `docs/runtime-crate-alignment-design.md` phase 2) which is
+   `crates/horizon-terminal-core/schema/terminal-wire.json`) which is
    committed. Two checks enforce it:
    - a nextest test regenerates the schema and fails on any drift from
      the committed artifact — so every wire change is visible, reviewable
@@ -381,8 +378,7 @@ The frame channel becomes a snapshot-valued signal. Consequences:
 - Measured headroom says full frames are affordable: 361 fps at 200x50
   full-styled frames (the pathological all-rows-change case) against a
   60 fps ceiling; same-host unix socket, so bandwidth is not a scarce
-  resource (`docs/terminal-protocol-goals.md` non-goals: remote domains
-  out of scope).
+  resource (remote domains are out of scope).
 - Cost, stated honestly: `changed_rows` stops arriving on the wire, so
   the UI's row-generation table (the ShapedLine cache's invalidation
   signal, PR #13) is fed by a client-side row comparison of consecutive
@@ -458,5 +454,4 @@ terminal frames.
 - The frame-path benchmarks are not made CI gates (no CI; runtime
   variance would make them flaky as tests). The spike's bench binary and
   its numbers remain the recorded baseline; re-measure on codec or
-  frame-path changes, per `docs/terminal-protocol-goals.md` goal 4's
-  "verified, not asserted".
+  frame-path changes.

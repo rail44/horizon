@@ -65,7 +65,7 @@ unused_dependencies = "warn"
 
 [workspace.dependencies]
 remoc = { version = "=0.20.9", default-features = false, features = ["rtc"] }
-# The ACP SDK: an exact pin (docs/acp-agentd-implementation-plan.md). The
+# The ACP SDK: an exact pin. The
 # testkit's client speaks to the agent with it; the agent (`agent/`) has
 # its own, and what the two compare is ACP's own protocol version.
 agent-client-protocol = { version = "=5.6.1", features = ["unstable_protocol_v2", "unstable_session_fork", "unstable_session_cursors", "unstable_session_options"] }

@@ -159,28 +159,6 @@ next drives the plugin's tasks, as a wait coming back did before. A plugin that 
 reading its file in many reads) waits a frame each time; that is apart
 from this design and not changed by it.
 
-## What goes
-
-`sessions.all` and `sessions.watch`, `workspace.focus`, `cursor` and
-`watch`, `theme.current`, `files.watch` and `modal.closed`, with what
-the SDK did around them: the task that waited on a watch and read again,
-and the reading again after every layout that `El::size` and
-`follow_tail` did. Nothing is kept for a plugin built before this: an
-extension named in `config.toml`'s `extensions` is built again.
-
 ## Later
 
 - The agent program's lines may become a `stream<string>` given alone.
-
-## Stages
-
-1. The workspace as a state, the host's writer and the SDK's function,
-   with the list of sessions and the board moved to it. What is checked:
-   that a stream the host writes runs in the plugin's `run_concurrent`,
-   that a `tuple<T, stream<T>>` is generated and runs, that dropping the
-   stream stops the writer, that a value reaches the page no later than a
-   watch's did, and that an open stream does not keep a plugin's
-   instance.
-2. The rest of the state, and what goes.
-3. The events with all of their data, and the selection, a field's lines
-   and where the focus is as states.

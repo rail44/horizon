@@ -209,7 +209,7 @@ Requirements:
   - Status bar: the keys that work where the keys are, each with what it
     does (not every operation: that is the palette's), and room for
     lightweight feedback, diagnostics, or temporary state
-    (`docs/status-bar-design.md`).
+    (`plugins/status-bar`).
 - Avoid hidden destructive behavior. Termination should be explicit and visually
   distinct from closing a surface.
 - Leave room for growth. Terminal, agent, and plugin views must fit the same
