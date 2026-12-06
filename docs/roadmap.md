@@ -102,7 +102,6 @@ Extensions:
 [host state as streams](host-state-streams-design.md),
 [the preview pane](preview-pane-design.md),
 [the board](board-as-extension-design.md),
-[the board's tasks](board-redesign-design.md),
 [the wiki](project-wiki-design.md).
 
 Working on the code:
