@@ -42,19 +42,22 @@ struct Hasher<'repo> {
     workdir: &'repo Path,
     pipeline: gix::filter::Pipeline<'repo>,
     index: gix::worktree::IndexPersistedOrInMemory,
-    caps: gix::fs::Capabilities,
+    symlinks: bool,
+    executable_bit: bool,
     buf: Vec<u8>,
 }
 
 impl<'repo> Hasher<'repo> {
     fn new(repo: &'repo Repository, workdir: &'repo Path) -> Result<Self> {
         let (pipeline, index) = repo.filter_pipeline(None)?;
+        let caps = repo.filesystem_options()?;
         Ok(Hasher {
             repo,
             workdir,
             pipeline,
             index,
-            caps: repo.filesystem_options()?,
+            symlinks: caps.symlink,
+            executable_bit: caps.executable_bit,
             buf: Vec::new(),
         })
     }
@@ -68,9 +71,9 @@ impl<'repo> Hasher<'repo> {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
         };
-        Ok(Some(if meta.is_symlink() && self.caps.symlink {
+        Ok(Some(if meta.is_symlink() && self.symlinks {
             Mode::SYMLINK
-        } else if meta.is_executable() && self.caps.executable_bit {
+        } else if meta.is_executable() && self.executable_bit {
             Mode::FILE_EXECUTABLE
         } else {
             Mode::FILE
@@ -217,7 +220,13 @@ pub fn tracked_files(repo: &Repository, include_untracked: bool) -> Result<Vec<T
                     (true, Mode::FILE_EXECUTABLE) => Mode::FILE,
                     (_, mode) => mode,
                 };
-                rows.push(tracked(mode, content_change.unwrap_or(entry.id), true));
+                let id = match content_change {
+                    None => entry.id,
+                    Some(Some(id)) => id,
+                    // The file shrank while the status read it.
+                    Some(None) => hasher.blob_id(path, mode)?,
+                };
+                rows.push(tracked(mode, id, true));
             }
             Some(EntryStatus::Change(Change::Type { worktree_mode })) => {
                 let id = hasher.blob_id(path, worktree_mode)?;

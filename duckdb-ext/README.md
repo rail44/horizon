@@ -45,7 +45,7 @@ Pins:
 | DuckDB | v2.0.1 (`PRAGMA version`: `v2.0.1`, source id `8d78114e90`) |
 | `duckdb-neo` | `=0.20001.0`, feature `build-extension` |
 | `duckdb-loadable-macros` | `=1.20001.0`, feature `neo` |
-| `gix` | 0.90.0, no default features, features `sha1`, `max-performance`, `status` (resolves `gix-status` 0.37.0, `gix-dir` 0.32.0, `gix-filter` 0.36.1, `gix-odb` 0.87.0, `gix-pack` 0.77.0; `status` still pulls `gix-diff` 0.70.0 and `gix-imara-diff` 0.3.2) |
+| `gix` | 0.91.0, no default features, features `sha1`, `max-performance`, `status` (resolves `gix-status` 0.38.0, `gix-dir` 0.33.0, `gix-filter` 0.37.0, `gix-odb` 0.88.0, `gix-pack` 0.78.0; `status` still pulls `gix-diff` 0.71.0 and `gix-imara-diff` 0.3.4) |
 | `duckdb` (host check only) | `=1.20001.0`, the version the root `Cargo.lock` pins |
 | `scip.proto` (field numbers cited, not vendored) | `scip-code/scip` v0.10.0, commit `1c2b6db7e560d5233c944f36e4ac1377cc6963fc` |
 | `scip` CLI (tests only, never linked) | v0.10.0 `scip-<platform>.tar.gz` (linux-amd64 sha256 `eeb28ebbff443c01609fb1691809958f3f0c7a8651af689a5bc8560061cd8ab0`; the other platforms' digests, from the release's assets, are in the script), fetched by `scripts/fetch-scip-cli.sh` into `target/tools/scip-v0.10.0/` |
