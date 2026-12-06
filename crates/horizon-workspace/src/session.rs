@@ -4,11 +4,18 @@ use super::types::{Doing, SessionActivity, SessionKind, Workspace, WorkspaceSess
 use crate::SessionId;
 
 impl Workspace {
+    /// The session `session_id` is, to change.
+    fn session_mut(&mut self, session_id: SessionId) -> Option<&mut WorkspaceSession> {
+        self.sessions
+            .iter_mut()
+            .find(|session| session.id == session_id)
+    }
+
     /// Records `directory` on an existing session (a no-op if
     /// `session_id` is unknown) -- see `WorkspaceSession::directory`'s
     /// doc comment for who calls this and when.
     pub fn set_session_directory(&mut self, session_id: SessionId, directory: PathBuf) {
-        if let Some(session) = self.sessions.iter_mut().find(|s| s.id == session_id) {
+        if let Some(session) = self.session_mut(session_id) {
             session.directory = Some(directory);
         }
     }
@@ -18,7 +25,7 @@ impl Workspace {
     /// writes and which is kept across a restart. See
     /// `WorkspaceSession::start_directory`'s doc comment.
     pub fn set_session_start_directory(&mut self, session_id: SessionId, directory: PathBuf) {
-        if let Some(session) = self.sessions.iter_mut().find(|s| s.id == session_id) {
+        if let Some(session) = self.session_mut(session_id) {
             session.start_directory = Some(directory);
         }
     }
@@ -46,7 +53,7 @@ impl Workspace {
     /// doc comment for who calls this and when. Mirrors
     /// `set_session_directory` above exactly.
     pub fn set_session_parent(&mut self, session_id: SessionId, parent_session_id: SessionId) {
-        if let Some(session) = self.sessions.iter_mut().find(|s| s.id == session_id) {
+        if let Some(session) = self.session_mut(session_id) {
             session.parent_session_id = Some(parent_session_id);
         }
     }
@@ -63,7 +70,7 @@ impl Workspace {
         session_id: SessionId,
         title: Option<&str>,
     ) -> bool {
-        let Some(session) = self.sessions.iter_mut().find(|s| s.id == session_id) else {
+        let Some(session) = self.session_mut(session_id) else {
             return false;
         };
         let derived = title
@@ -96,7 +103,7 @@ impl Workspace {
         detail: Option<String>,
         now_ms: u64,
     ) -> bool {
-        let Some(session) = self.sessions.iter_mut().find(|s| s.id == session_id) else {
+        let Some(session) = self.session_mut(session_id) else {
             return false;
         };
         let Some(doing) = doing else {
@@ -134,7 +141,7 @@ impl Workspace {
     /// Records that the owner has looked at a session since it came to be
     /// doing what it does. Returns whether the model changed.
     pub fn mark_session_seen(&mut self, session_id: SessionId) -> bool {
-        let Some(session) = self.sessions.iter_mut().find(|s| s.id == session_id) else {
+        let Some(session) = self.session_mut(session_id) else {
             return false;
         };
         match session.activity.as_mut() {
