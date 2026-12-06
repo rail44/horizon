@@ -1,7 +1,8 @@
 //! Resolve each authority category in config order, retaining refusal diagnostics.
 
 use super::{
-    ProjectGrant, RawProjectGrant, expand, validate_domain_entry, validate_loopback_endpoint,
+    ProjectGrant, RawProjectGrant, expand, push_unique, validate_domain_entry,
+    validate_loopback_endpoint,
 };
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -68,9 +69,7 @@ fn resolve_trees(
             ));
             continue;
         }
-        if !trees.contains(&tree_path) {
-            trees.push(tree_path);
-        }
+        push_unique(&mut trees, &tree_path);
     }
     trees
 }
@@ -85,11 +84,7 @@ fn resolve_network(
         let trimmed = value.trim();
         if let Ok(addr) = trimmed.parse::<SocketAddr>() {
             match validate_loopback_endpoint(addr) {
-                Ok(addr) => {
-                    if !loopback_connect.contains(&addr) {
-                        loopback_connect.push(addr);
-                    }
-                }
+                Ok(addr) => push_unique(&mut loopback_connect, &addr),
                 Err(reason) => {
                     warnings.push(format!(
                         "[[grants.project]] root {:?}: network entry {value:?} -- {reason}; an \
@@ -101,11 +96,7 @@ fn resolve_network(
             }
         } else {
             match validate_domain_entry(trimmed) {
-                Ok(domain) => {
-                    if !domains.contains(&domain) {
-                        domains.push(domain);
-                    }
-                }
+                Ok(domain) => push_unique(&mut domains, &domain),
                 Err(reason) => {
                     warnings.push(format!(
                         "[[grants.project]] root {:?}: network entry {value:?} -- {reason}, \

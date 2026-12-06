@@ -777,11 +777,7 @@ pub fn trusted_projects(config: &RawConfig) -> Vec<std::path::PathBuf> {
     let mut resolved = Vec::new();
     for entry in &config.trusted_projects {
         match grants::expand(entry, home.as_deref()) {
-            Some(path) => {
-                if !resolved.contains(&path) {
-                    resolved.push(path);
-                }
-            }
+            Some(path) => grants::push_unique(&mut resolved, &path),
             None => warn(format!(
                 "trusted_projects: entry {entry:?} is not an absolute path (and no $HOME is set \
                  to expand a leading \"~/\" against), ignoring it"

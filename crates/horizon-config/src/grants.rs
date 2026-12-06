@@ -140,6 +140,14 @@ pub fn domains_for_project(entries: &[ProjectGrant], project_root: &Path) -> Vec
     collect_for_project(entries, project_root, |entry| &entry.domains)
 }
 
+/// Pushes `value` unless `values` already holds it, so every grant list
+/// keeps first-seen order without duplicates.
+pub(crate) fn push_unique<T: Clone + PartialEq>(values: &mut Vec<T>, value: &T) {
+    if !values.contains(value) {
+        values.push(value.clone());
+    }
+}
+
 /// Exact-root union shared by every authority category, in first-seen order.
 fn collect_for_project<T: Clone + PartialEq>(
     entries: &[ProjectGrant],
@@ -149,9 +157,7 @@ fn collect_for_project<T: Clone + PartialEq>(
     let mut collected = Vec::new();
     for entry in entries.iter().filter(|entry| entry.root == project_root) {
         for value in values(entry) {
-            if !collected.contains(value) {
-                collected.push(value.clone());
-            }
+            push_unique(&mut collected, value);
         }
     }
     collected
