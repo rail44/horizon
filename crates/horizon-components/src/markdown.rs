@@ -111,47 +111,62 @@ pub fn render_highlighted(
     on_link: Option<Callback<String>>,
     highlights: &[Highlight],
 ) -> El {
-    draw(source, headings, on_link, highlights, false)
+    draw(source, headings, on_link, highlights, None)
 }
 
-/// Markdown with explicit HTTP(S) links and bare HTTP(S) URLs both clickable.
+/// Markdown whose links are clickable: the explicit ones, and the HTTP(S)
+/// URLs written out in its text, which `on_link` is told of. A URL written
+/// out is a URL whole: Markdown's own syntax within it is its text, not an
+/// element.
 pub fn render_with_bare_urls(source: &str, headings: Headings, on_link: Callback<String>) -> El {
-    draw(source, headings, Some(on_link), &[], true)
+    draw(source, headings, Some(on_link), &[], Some(on_link))
 }
 
-/// Append plain text, turning bare HTTP(S) URLs into clickable spans.
-pub fn linkify_text(into: El, mut text: &str, on_link: Callback<String>) -> El {
-    let mut start = 0;
-    let mut previous = None;
-    while let Some(c) = text[start..].chars().next() {
-        let at_boundary = previous.is_none_or(|c: char| {
-            !c.is_ascii_alphanumeric() && !matches!(c, '_' | '/' | '+' | '-' | '.')
-        });
-        if matches!(c, 'h' | 'H')
-            && at_boundary
-            && let Some(prefix) = http_prefix_len(&text[start..])
-        {
-            let after_prefix = start + prefix;
-            let end = after_prefix + url_tail_len(&text[after_prefix..]);
-            if end > after_prefix {
-                if start > 0 {
-                    into.text(&text[..start]);
-                }
-                let url = &text[start..end];
-                into.child(link(url.to_owned(), Some(on_link)).text(url));
-                text = &text[end..];
-                start = 0;
-                previous = url.chars().next_back();
-                continue;
-            }
+/// `text`, plain, into `into`: each HTTP(S) URL written out in it a link
+/// `on_link` is told of.
+pub fn linkify_text(into: El, text: &str, on_link: Callback<String>) -> El {
+    let mut drawn = 0;
+    while let Some(url) = next_url(text, drawn) {
+        if url.start > drawn {
+            into.text(&text[drawn..url.start]);
         }
-        start += c.len_utf8();
-        previous = Some(c);
+        let shown = &text[url.clone()];
+        into.child(link(shown.to_owned(), Some(on_link)).text(shown));
+        drawn = url.end;
     }
-    if !text.is_empty() {
-        into.text(text);
+    if drawn < text.len() {
+        into.text(&text[drawn..]);
     }
     into
+}
+
+/// The first HTTP(S) URL written out in `text` at or after `from`: the
+/// bytes it is.
+fn next_url(text: &str, from: usize) -> Option<Range<usize>> {
+    let mut at = from;
+    let mut before = text[..from].chars().next_back();
+    while let Some(c) = text[at..].chars().next() {
+        let begins = before.is_none_or(|before| !joins_url(before));
+        if begins
+            && matches!(c, 'h' | 'H')
+            && let Some(prefix) = http_prefix_len(&text[at..])
+        {
+            let start = at + prefix;
+            let end = start + url_tail_len(&text[start..]);
+            if end > start {
+                return Some(at..end);
+            }
+        }
+        at += c.len_utf8();
+        before = Some(c);
+    }
+    None
+}
+
+/// Whether a URL carries on from `c`, which then does not begin one: a
+/// letter or a digit, or what a URL itself is written with.
+fn joins_url(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '/' | '+' | '-' | '.')
 }
 
 fn http_prefix_len(text: &str) -> Option<usize> {
@@ -162,23 +177,71 @@ fn http_prefix_len(text: &str) -> Option<usize> {
     })
 }
 
+/// Where an HTTP(S) URL's tail ends in `text`, the bytes just after its
+/// `http://` or `https://`: at the first space, and short of a mark of
+/// punctuation that ends what the URL is written in, unless the URL goes on
+/// after it.
 fn url_tail_len(text: &str) -> usize {
     let mut brackets = Vec::new();
     let mut end = 0;
     for (at, c) in text.char_indices() {
         match c {
-            '"' | '\'' | '<' | '>' | '`' | '“' | '”' | '‘' | '’' | '。' | '、' => break,
+            '"' | '<' | '>' | '`' | '\\' | '“' | '”' | '‘' | '’' | '。' | '、' => break,
             c if c.is_whitespace() || c.is_control() => break,
             '(' => brackets.push(')'),
             '[' => brackets.push(']'),
             '{' => brackets.push('}'),
             ')' | ']' | '}' if brackets.pop() != Some(c) => break,
-            '.' | ',' | ';' | ':' | '!' | '?' => continue,
+            // (An apostrophe within a word, as in `O'Reilly`, is the URL's.)
+            '.' | ',' | ';' | ':' | '!' | '?' | '\'' => continue,
             _ => {}
         }
         end = at + c.len_utf8();
     }
     end
+}
+
+/// The bytes of `source` that are HTTP(S) URLs written out in its text:
+/// not within an explicit link, whose text and destination are the
+/// author's, and not within code, whose text [`linkify_text`] reads.
+fn bare_url_ranges(source: &str, options: Options) -> Vec<Range<usize>> {
+    let (mut links, mut code) = (Vec::new(), Vec::new());
+    let mut open: Vec<(bool, usize)> = Vec::new();
+    for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
+        match event {
+            Event::Start(Tag::Link { .. }) => open.push((true, range.start)),
+            Event::Start(Tag::CodeBlock(_)) => open.push((false, range.start)),
+            Event::Code(_) => code.push(range),
+            Event::End(TagEnd::Link) => {
+                if let Some((true, start)) = open.pop() {
+                    links.push(start..range.end);
+                }
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                if let Some((false, start)) = open.pop() {
+                    code.push(start..range.end);
+                }
+            }
+            _ => {}
+        }
+    }
+    let within = |held: &[Range<usize>], url: &Range<usize>| {
+        held.iter()
+            .any(|held| held.start < url.end && url.start < held.end)
+    };
+    let mut urls = Vec::new();
+    let mut at = 0;
+    while let Some(url) = next_url(source, at) {
+        at = url.end;
+        // (Markdown's own link within it is the author's, not a URL's.)
+        if !source[url.clone()].contains(['[', ']'])
+            && !within(&links, &url)
+            && !within(&code, &url)
+        {
+            urls.push(url);
+        }
+    }
+    urls
 }
 
 fn link(target: String, on_link: Option<Callback<String>>) -> El {
@@ -194,7 +257,7 @@ fn draw(
     headings: Headings,
     on_link: Option<Callback<String>>,
     highlights: &[Highlight],
-    bare_urls: bool,
+    bare_urls: Option<Callback<String>>,
 ) -> El {
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
@@ -212,16 +275,25 @@ fn draw(
         aligned: Vec::new(),
         in_head: false,
         column: 0,
-        bare_urls: if bare_urls { on_link } else { None },
+        on_link,
+        bare_urls,
+        urls: if bare_urls.is_some() {
+            bare_url_ranges(source, options)
+        } else {
+            Vec::new()
+        },
+        next_url: 0,
+        url: None,
         in_link: false,
     };
     let events = Parser::new_ext(source, options).into_offset_iter();
-    let event = |(value, range)| drawing.event(value, range, on_link);
-    if bare_urls {
+    let event = |(value, range)| drawing.event(value, range);
+    if bare_urls.is_some() {
         TextMergeWithOffset::new(events).for_each(event);
     } else {
         events.for_each(event);
     }
+    drawing.close_url();
     body
 }
 
@@ -247,8 +319,27 @@ struct Drawing<'a> {
     aligned: Vec<Alignment>,
     in_head: bool,
     column: usize,
+    /// What a link tells, where a link tells anything.
+    on_link: Option<Callback<String>>,
+    /// What a URL written out in the text tells, where URLs are links.
     bare_urls: Option<Callback<String>>,
+    /// The URLs written out in the source, in order, and the one after the
+    /// last drawn.
+    urls: Vec<Range<usize>>,
+    next_url: usize,
+    /// The URL being drawn: Markdown's syntax may part it over events.
+    url: Option<OpenUrl>,
     in_link: bool,
+}
+
+/// A URL of the source being drawn, and its text so far: the bytes it is,
+/// where its text is drawn, the text, and the bytes of the source its text
+/// has come to.
+struct OpenUrl {
+    source: Range<usize>,
+    into: El,
+    text: String,
+    drawn_to: usize,
 }
 
 impl Drawing<'_> {
@@ -256,7 +347,16 @@ impl Drawing<'_> {
         *self.open.last().expect("the body")
     }
 
-    fn event(&mut self, event: Event, range: Range<usize>, on_link: Option<Callback<String>>) {
+    fn event(&mut self, event: Event, range: Range<usize>) {
+        // A URL whose last byte an earlier event carried is drawn before
+        // what comes after it.
+        if self
+            .url
+            .as_ref()
+            .is_some_and(|url| range.start >= url.source.end)
+        {
+            self.close_url();
+        }
         if let Some((_, text)) = &mut self.code {
             match event {
                 Event::Text(value) => {
@@ -272,7 +372,7 @@ impl Drawing<'_> {
                         range.end -= 1;
                     }
                     for (value, range) in text {
-                        self.inline_text(code, &value, range);
+                        self.code_text(code, &value, range);
                     }
                     self.open.pop();
                     return;
@@ -315,6 +415,13 @@ impl Drawing<'_> {
         let top = self.top();
         match event {
             Event::Start(tag) => {
+                // Markdown's syntax within a URL is that URL's own text: no
+                // element is made for it, and the one it would be is open
+                // twice, so that its end closes the same.
+                if self.in_url(range.start) {
+                    self.open.push(top);
+                    return;
+                }
                 let lines = matches!(tag, Tag::Paragraph | Tag::Heading { .. } | Tag::TableCell);
                 let element = match tag {
                     Tag::Paragraph => el("p"),
@@ -359,10 +466,12 @@ impl Drawing<'_> {
                     Tag::Strikethrough => el("s"),
                     Tag::Link { dest_url, .. } => {
                         self.in_link = true;
+                        // (Only HTTP(S) is opened; a link that goes
+                        // elsewhere is drawn as the text it shows.)
                         if self.bare_urls.is_some() && http_prefix_len(&dest_url).is_none() {
                             el("span")
                         } else {
-                            link(dest_url.to_string(), on_link)
+                            link(dest_url.to_string(), self.on_link)
                         }
                     }
                     Tag::Table(alignments) => {
@@ -414,11 +523,11 @@ impl Drawing<'_> {
                     self.open.pop();
                 }
             }
-            Event::Text(text) => self.inline_text(top, &text, range),
+            Event::Text(text) => self.text_with_urls(top, &text, range),
             Event::Code(code) => {
                 let element = el("code");
                 top.child(element);
-                self.inline_text(element, &code, range);
+                self.code_text(element, &code, range);
             }
             Event::SoftBreak => self.text(top, " ", range),
             Event::HardBreak => {
@@ -440,16 +549,119 @@ impl Drawing<'_> {
                 }
                 top.child(task);
             }
-            Event::Html(html) | Event::InlineHtml(html) => self.inline_text(top, &html, range),
+            Event::Html(html) | Event::InlineHtml(html) => self.text_with_urls(top, &html, range),
             _ => {}
         }
     }
 
-    fn inline_text(&self, into: El, value: &str, range: Range<usize>) {
-        if let Some(on_link) = self.bare_urls.filter(|_| !self.in_link) {
-            linkify_text(into, value, on_link);
-        } else {
+    /// Whether the source's `at` is within the URL being drawn.
+    fn in_url(&self, at: usize) -> bool {
+        self.url
+            .as_ref()
+            .is_some_and(|url| url.source.contains(&at))
+    }
+
+    /// Draws the URL being drawn, its text complete: the source's own bytes
+    /// it has not had drawn yet are its own too.
+    fn close_url(&mut self) {
+        let Some(mut url) = self.url.take() else {
+            return;
+        };
+        if let Some(on_link) = self.bare_urls {
+            if url.drawn_to < url.source.end {
+                url.text
+                    .push_str(&self.source[url.drawn_to..url.source.end]);
+            }
+            let shown = url.text;
+            url.into
+                .child(link(shown.clone(), Some(on_link)).text(shown));
+        }
+    }
+
+    /// `value`, the text of the source's `range`, into `into`: the URLs
+    /// written out in it links.
+    fn text_with_urls(&mut self, into: El, value: &str, range: Range<usize>) {
+        let Some(on_link) = self.bare_urls else {
             self.text(into, value, range);
+            return;
+        };
+        let (mut value, mut from, to) = (value, range.start, range.end);
+        // What a URL begun before this text still has of it here: the
+        // source's syntax between the two, and all of this text, or its
+        // start.
+        if let Some(mut url) = self.url.take() {
+            let split = value_index(self.source, from..to, value, url.source.end);
+            if from > url.drawn_to {
+                url.text.push_str(&self.source[url.drawn_to..from]);
+            }
+            url.text.push_str(&value[..split]);
+            url.drawn_to = if split == value.len() {
+                to
+            } else {
+                url.source.end
+            };
+            if split == value.len() && to < url.source.end {
+                self.url = Some(url);
+                return;
+            }
+            if url.drawn_to < url.source.end {
+                url.text
+                    .push_str(&self.source[url.drawn_to..url.source.end]);
+            }
+            url.into
+                .child(link(url.text.clone(), Some(on_link)).text(url.text));
+            value = &value[split..];
+            from = url.source.end;
+        }
+        loop {
+            while self
+                .urls
+                .get(self.next_url)
+                .is_some_and(|url| url.end <= from)
+            {
+                self.next_url += 1;
+            }
+            let next = (self.urls.get(self.next_url))
+                .cloned()
+                .filter(|url| url.start < to);
+            let Some(url) = next else {
+                into.text(value);
+                return;
+            };
+            self.next_url += 1;
+            let start = value_index(self.source, from..to, value, url.start);
+            if start > 0 {
+                into.text(&value[..start]);
+            }
+            let rest = &value[start..];
+            if url.end > to {
+                self.url = Some(OpenUrl {
+                    source: url,
+                    into,
+                    text: rest.to_owned(),
+                    drawn_to: to,
+                });
+                return;
+            }
+            let end = value_index(self.source, url.start..to, rest, url.end);
+            let shown = rest[..end].to_owned();
+            into.child(link(shown.clone(), Some(on_link)).text(shown));
+            value = &rest[end..];
+            from = url.end;
+            if value.is_empty() {
+                return;
+            }
+        }
+    }
+
+    /// `value`, text of the source's `range` in code, into `into`: its
+    /// URLs links too, where URLs are links.
+    fn code_text(&self, into: El, value: &str, range: Range<usize>) {
+        match self.bare_urls {
+            Some(on_link) if !self.in_link => {
+                linkify_text(into, value, on_link);
+            }
+            _ => self.text(into, value, range),
         }
     }
 
@@ -507,4 +719,23 @@ impl Drawing<'_> {
         }
         flush(&mut run);
     }
+}
+
+/// Where the source's `at` falls in `value`, the text of the source's
+/// `range`: each character at the next equal one of the source, as
+/// [`Drawing::text`] finds them.
+fn value_index(source: &str, range: Range<usize>, value: &str, at: usize) -> usize {
+    let held = &source[range.clone()];
+    let mut cursor = 0;
+    for (index, character) in value.char_indices() {
+        let found = held[cursor..].find(character);
+        let position = range.start + cursor + found.unwrap_or(0);
+        if position >= at {
+            return index;
+        }
+        if let Some(found) = found {
+            cursor += found + character.len_utf8();
+        }
+    }
+    value.len()
 }

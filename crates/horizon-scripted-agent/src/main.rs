@@ -234,6 +234,7 @@ fn main() {
     let mut cwd = String::from("/");
     let mut asking: Option<Asking> = None;
     let mut next_request = 1000u64;
+    let mut next_tool = 0u64;
     let (mut model, mut effort) = ("alpha-1".to_string(), "high".to_string());
     let mut mode = "ask".to_string();
     for line in std::io::stdin().lock().lines() {
@@ -468,7 +469,7 @@ fn main() {
                 } else if text.starts_with("links ") {
                     user(&session, &text);
                     running(&session);
-                    let call = v2::ToolCallUpdate::new("links-tool")
+                    let call = v2::ToolCallUpdate::new(format!("links-tool-{next_tool}"))
                         .title("Print URLs")
                         .kind(v2::ToolKind::Execute)
                         .content(vec![v2::ToolCallContent::Content(Box::new(
@@ -478,10 +479,13 @@ fn main() {
                         ))])
                         .status(v2::ToolCallStatus::Completed);
                     update(&session, v2::SessionUpdate::ToolCallUpdate(call));
+                    next_tool += 1;
                     agent(
                         &session,
                         "[https://example.test/label](https://example.test/target) and \
                          (https://example.test/reply?a=1&amp;b=2).\n\n\
+                         https://example.test/_draft_/report and \
+                         https://example.test/O'Reilly.\n\n\
                          `http://example.test/inline`\n\n\
                          ```text\nHTTPS://example.test/code\n```\n\n\
                          [Local file](file:///tmp/document) and [https://example.test/inert](mailto:test@example.test).",

@@ -1028,6 +1028,62 @@ fn markdown_text_keeps_where_in_the_source_it_is() {
     );
 }
 
+/// Markdown asked for its bare URLs tells the URLs written out in it,
+/// whole: the emphasis inside one is its text, an apostrophe within a word
+/// is its own, and its code has them too. An explicit link is the
+/// author's, and only HTTP(S) is a link.
+#[test]
+fn markdown_bare_urls_are_links_where_they_are_written_out() {
+    use horizon_components::markdown::{Headings, render_with_bare_urls};
+
+    const TEXT: &str = "See https://a.test/_draft_/report and https://a.test/O'Reilly.\n\n\
+                        `https://a.test/inline`\n\n\
+                        ```\nhttps://a.test/code\n```\n\n\
+                        [https://a.test/label](https://a.test/target) and \
+                        [file](file:///tmp/one).\n";
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let heard = told.clone();
+    let app = open(move || {
+        render_with_bare_urls(
+            TEXT,
+            Headings::Scaled,
+            Callback::new(move |url: String| heard.borrow_mut().push(url)),
+        )
+    });
+    let links = all(&app, "link");
+    let shown = {
+        let document = app.document();
+        let document = document.borrow();
+        (links.iter())
+            .map(|link| document.get_node(*link).unwrap().text_content())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        shown,
+        [
+            "https://a.test/_draft_/report",
+            "https://a.test/O'Reilly",
+            "https://a.test/inline",
+            "https://a.test/code",
+            "https://a.test/label",
+        ]
+    );
+    for (index, link) in links.iter().enumerate() {
+        click(&app, *link, 0.5, 0.5);
+        assert_eq!(told.borrow().len(), index + 1, "the link {index}");
+    }
+    assert_eq!(
+        *told.borrow(),
+        [
+            "https://a.test/_draft_/report",
+            "https://a.test/O'Reilly",
+            "https://a.test/inline",
+            "https://a.test/code",
+            "https://a.test/target",
+        ]
+    );
+}
+
 /// The parts of the source a highlight names are drawn in its class, cut
 /// where the Markdown's own elements are; the later of two covering a
 /// character wins.

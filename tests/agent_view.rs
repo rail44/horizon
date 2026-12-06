@@ -289,6 +289,8 @@ fn a_plain_click_opens_only_http_links_from_the_conversation() {
             "https://example.test/output",
             "https://example.test/label",
             "https://example.test/reply?a=1&b=2",
+            "https://example.test/_draft_/report",
+            "https://example.test/O'Reilly",
             "http://example.test/inline",
             "HTTPS://example.test/code",
         ]
@@ -306,10 +308,17 @@ fn a_plain_click_opens_only_http_links_from_the_conversation() {
             "https://example.test/output",
             "https://example.test/target",
             "https://example.test/reply?a=1&b=2",
+            "https://example.test/_draft_/report",
+            "https://example.test/O'Reilly",
             "http://example.test/inline",
             "HTTPS://example.test/code",
         ]
     );
+    // A second turn's call is its own: the first turn's is not patched.
+    opened.send("links (https://example.test/again).");
+    opened.until("the second turn's receipt", || {
+        opened.all("receipt-line").len() == 2
+    });
 }
 
 #[test]
