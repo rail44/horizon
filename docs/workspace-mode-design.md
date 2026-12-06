@@ -1,12 +1,7 @@
 # Workspace Mode and the Cursor
 
-Status: design settled and implemented 2026-07-06 (v1 core: mode,
-cursor, `:`-palette, visualization; phase B: `ctrl+'` default, global
-palette chord retired, click-dives). The former pending check
-(Super+Esc) is resolved — see "Pending verification". Amended
-2026-07-19: an empty workspace is now an implicit command surface, no
-`ctrl+'` needed — see "Empty workspace is an implicit command surface"
-below.
+Status: implemented (`crates/horizon-workspace/src/mode.rs`,
+`src/workspace/keys.rs`).
 
 ## Problem
 
@@ -133,16 +128,6 @@ preference is a config edit, not a redesign.
    the escape key to the app, exit by mouse only" valve). Add it when
    a real need appears.
 
-## Pending verification
-
-Resolved 2026-07-06: Super+Esc was checked on a real GNOME
-session and found to be intercepted by gnome-shell before reaching
-Horizon's window (Horizon's own key-handling path was independently
-verified healthy headless), so the shipped default was changed to
-`ctrl+'` -- see "The escape chord" above. Nothing outstanding here; a
-future collision remains a config edit via `[keybindings]`, not a
-redesign.
-
 ## Non-goals for v1
 
 - Multi-pane selection (the cursor is singular; `selection` remains
@@ -192,47 +177,6 @@ inert with zero tabs through their own existing guards (`s`/`x`/`tab`;
 tab's last one since 2026-09-07, via `Workspace::close_cursor_pane_or_tab`),
 so there was nothing left for a separate context to carry that the
 existing one doesn't already cover once it's reachable.
-
-**What `is_workspace_mode_active()` now means.** `true` because the mode
-was explicitly toggled on (the raw field, exact for a non-empty
-workspace) *or*, unconditionally, because the workspace has zero tabs.
-The raw field keeps its narrower, exact meaning; the getter layers the
-zero-tab bypass on top. A direct, harmless consequence: `ctrl+'` on an
-empty workspace becomes a no-op, because `toggle_mode`
-(`src/workspace/render.rs`) always sees this method return `true` there
-and takes its "cancel" branch, which is already idempotent when the
-cursor is `None`. No visual change either way, since `render_node`
-(the only place that paints the scrim/cursor-border chrome) never runs
-without a pane to paint it on.
-
-**The one hazard this reopened, and how it's closed.** Every
-modal-opening handler (`open_palette`/`open_view_chooser`/
-`open_session_manager`) calls `Workspace::exit_workspace_mode` before
-the modal takes focus, specifically so the mode's own fixed hjkl/Enter/
-Escape bindings stop competing with the modal's typed search keys (see
-`effective_scrim_pattern`'s doc comment for the identical scrim-side
-concern). The zero-tab bypass doesn't care about that flag, so on an
-empty workspace `is_workspace_mode_active()` would otherwise keep
-reporting `true` right through that exit call — reopening exactly the
-hazard the exit call exists to close. `src/workspace/render.rs`'s
-`mode_key_context_active(is_workspace_mode_active, modal_open)` is the
-fix: the render's key-context decision suppresses the mode context
-outright whenever any control-surface modal is open, independent of
-what the getter itself reports. The render additionally suppresses the
-mode context while a workspace restore is in flight (unless it failed,
-mirroring `workspace_mode_blocked_by_restore`'s existing exception for
-reaching `Reload Agent Runtime`) — a persisted zero-tab workspace
-still runs a real background round trip to `horizon-agentd` before the
-restore barrier lifts, so without this the bypass could let `:` open the
-palette mid-restore.
-
-**Transitions.** Both directions are airtight by the same construction:
-closing the last tab makes `tab_count() == 0` true, so the very next
-render sees the bypass fire with no explicit hand-off needed; creating
-the first tab (from the palette's `New Tab…`, or any other path) makes
-it false again, so the bypass stops applying and ordinary raw-field
-gating resumes immediately — matching "non-empty behavior changes not
-at all."
 
 ## The cursor moved from an extension's view (2026-11-21)
 
@@ -292,37 +236,3 @@ count no tab, show no list, and keep the mode's keys (2026-11-25).
 Explicitly out of scope here (per issue 003's own resolution note): the
 pane-bound visual signals themselves (cursor-pane border, scrim dim) for
 a *non-empty* workspace are untouched.
-
-## Keystroke-only focus states turn the IME off (2026-10-03)
-
-With an IME on (the owner's setup: GNOME Wayland + ibus-mozc), bare keys
-in workspace mode — `h`/`j`/`k`/`l`, `:` — never reached the bindings.
-gpui's Wayland backend enables `zwp_text_input_v3` every frame unless the
-installed input handler's `accepts_text_input` says no, and treats *no*
-handler as yes. Workspace mode focuses the shell root, which registered
-no handler, so the IME stayed on, turned the key into preedit, and gpui
-dropped the preedit for lack of a receiver.
-
-**Decision.** `src/keystroke_input.rs` provides an inert input handler
-that refuses text input, and an invisible zero-size element that installs
-it during paint for one focus handle. It is mounted on the three
-keystroke-only focus targets: the shell root (`WorkspaceShell`'s root
-`div`), `BoardListView`, and `BoardThreadView`. `Window::handle_input`
-registers only when that handle is *exactly* focused, so a focused
-descendant with its own handler (the terminal, a modal's input, the
-board's add-task / reply / status fields) keeps the IME as before. The
-root needs no `mode_active` condition: the root handle is focused only in
-keystroke-only states.
-
-**Platform scope.** Wayland is where this lever exists. On macOS, by code
-reading (gpui-pre-macos `window.rs`, `is_ime_printable_key` requires the
-handler's `prefers_ime_for_printable_keys`), bindings already win when no
-handler prefers the IME, so this changes nothing there. X11 routes every
-key through XIM with no `accepts_text_input` gate, so it is not covered.
-Neither the compositor behaviour nor macOS has been verified on a real
-machine; the owner checks the Wayland case by hand.
-
-**Not covered: the preview pane.** Keys reach a preview guest through two
-focus handles, one owned by `embedded_gpui::Surface`; covering only one
-would make the IME's behaviour depend on which of them holds focus, so the
-pane is left as it is.

@@ -51,7 +51,7 @@ is not a place of its own: it is whatever is not under a tab group.
   implicit command surface. Panes beside it stay.
 - A tab group that is not the root and comes down to one tab of one pane
   -- a tab or a pane closed or moved out of it -- is that pane: the
-  group goes, and its strip with it (owner decision 2026-11-24). One whose
+  group goes, and its strip with it. One whose
   one tab is split keeps its strip: a split in a tab is drawn as one card,
   its parts parted by lines, and one between cards as cards apart. The
   root group keeps its strip down to one tab of one pane, and a layout
@@ -137,13 +137,13 @@ moved into a new tab.
   has the focus; the mode stays.
 
 With the pointer (`src/workspace/moving.rs`), a view and a tab are two
-moves apart (owner decision 2026-11-24): a view is taken by its tag
+moves apart: a view is taken by its tag
 (below), a tab by its label.
 
 A view dropped on another view goes beside it, in whatever tab it is, on
 the side of it the pointer is nearest (the view's width and height
 counted as one, so that its diagonals part the sides); there is no
-middle, and the pointer swaps nothing (owner decision 2026-11-23: a
+middle, and the pointer swaps nothing (a
 view is wanted in a new tab or beside another far more often than in
 another's place). Dropped on a group's strip, it is a new tab of that
 group: before a label the pointer is on the first half of, after one it
@@ -212,10 +212,10 @@ What is drawn is chosen so that what holds what reads from the drawing
 - Every pane has a tag in its top right corner, clear of a terminal's
   text, which begins at the left: its name and the grip it is taken by
   -- a pane that is all of its tab too, though its tab's label names it
-  as well (owner decision 2026-11-21). The tag shows while the pointer is
+  as well. The tag shows while the pointer is
   over the pane or in workspace mode. At its right end is a button that
   closes the pane as `x` does -- its tab with it, when it is the tab's
-  last pane -- detaching the session in it (owner decision 2026-11-23); a
+  last pane -- detaching the session in it; a
   press on the button takes no view to move it.
 - The pane with the focus has its line in the accent. In workspace mode
   every pane is veiled and the cursor's is tinted with the accent; on a

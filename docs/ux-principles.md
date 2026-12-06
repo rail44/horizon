@@ -135,10 +135,6 @@ Close and terminate are different concepts.
   This may remain an internal concept or a less prominent UI term.
 - `Terminate Session`: End the live session.
 
-Current MVP behavior may temporarily terminate sessions when panes or tabs are
-closed because detached session management does not exist yet. Treat that as a
-temporary implementation constraint, not the long-term UX model.
-
 ## Agent Model
 
 Agents are sessions.
@@ -151,8 +147,7 @@ Agents are sessions.
 - A global assistant sidebar is not part of the default model.
 
 This keeps AI integrated without making AI the visible center of the
-application. Detailed Agent pane decisions are recorded in
-`docs/agent-pane-design.md`.
+application.
 
 ## Plugin Model
 
@@ -167,9 +162,6 @@ A plugin may provide:
 
 A plugin-provided view can run as a session and be attached to a pane. A plugin
 that only provides commands or tools does not need a pane.
-
-For the MVP, focus on view-providing wasm plugins as sessions. Keep the model
-open for command and tool providers.
 
 ## Command Palette Direction
 
@@ -188,9 +180,6 @@ For the long term:
   same palette.
 - Keep the palette extensible without forcing an object-manager UI into the main
   workspace.
-
-The top-level toolbar used during the MVP is scaffolding. It can be removed or
-moved to a debug/development mode once the command palette is available.
 
 ## Persistent UI Requirements
 

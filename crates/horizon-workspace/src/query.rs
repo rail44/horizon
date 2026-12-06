@@ -21,13 +21,8 @@ impl Workspace {
         self.visible_pane_ids().get(index).copied()
     }
 
-    /// The visible-index counterpart's `PaneId`-keyed equivalent
-    /// (`docs/recursive-layout-design.md`'s slice 2): `workspace::view`'s
-    /// recursive renderer builds each pane's view directly off its
-    /// `PaneId`, so it needs these rather than the index-based accessors
-    /// above (which stay as they are for every other caller -- the
-    /// control plane, palette, and workspace-mode's own flat cursor index
-    /// are all untouched by this slice).
+    /// The visible-index counterpart's `PaneId`-keyed equivalent: the
+    /// shell builds each pane's view directly off its `PaneId`.
     pub fn pane_plugin(&self, pane_id: PaneId) -> Option<&crate::PluginPane> {
         self.panes
             .iter()
@@ -158,12 +153,8 @@ impl Workspace {
         &self.root
     }
 
-    /// Test-only now: `workspace::mode`'s cursor is `PaneId`-keyed directly
-    /// (`docs/recursive-layout-design.md`'s slice 4), so no production call
-    /// site needs to resolve a `PaneId` back to a visible index anymore --
-    /// the GPUI shell's pane click handler (`src/workspace/render.rs`, its last
-    /// production caller) now targets `activate_pane` by `PaneId` directly.
-    /// Kept as a small test fixture helper.
+    /// Test-only: `workspace::mode`'s cursor is `PaneId`-keyed, so no
+    /// production call site resolves a `PaneId` back to a visible index.
     #[cfg(test)]
     pub fn visible_index_of(&self, pane_id: PaneId) -> Option<usize> {
         self.visible_pane_ids().iter().position(|id| *id == pane_id)
@@ -223,22 +214,16 @@ impl Workspace {
             .and_then(|pane| pane.session_id)
     }
 
-    /// Test-only now: the GPUI shell's recursive renderer
-    /// (`src/workspace/render.rs`, `docs/recursive-layout-design.md`'s slice 2)
-    /// resolves a terminal pane's session by `PaneId`
-    /// (`terminal_session_id`) rather than a visible index, which was
-    /// this method's last production caller.
+    /// Test-only: the shell resolves a terminal pane's session by `PaneId`
+    /// (`terminal_session_id`) rather than a visible index.
     #[cfg(test)]
     pub fn visible_terminal_session_id(&self, index: usize) -> Option<SessionId> {
         let pane_id = self.visible_pane_id(index)?;
         self.terminal_session_id(pane_id)
     }
 
-    /// Test-only now: the GPUI shell's recursive renderer
-    /// (`src/workspace/render.rs`, `docs/recursive-layout-design.md`'s slice 2)
-    /// resolves an agent pane's session by `PaneId` (`hosted_session_id`)
-    /// rather than a visible index, which was this method's last
-    /// production caller.
+    /// Test-only: the shell resolves an agent pane's session by `PaneId`
+    /// (`hosted_session_id`) rather than a visible index.
     #[cfg(test)]
     pub fn visible_hosted_session_id(&self, index: usize) -> Option<SessionId> {
         let pane_id = self.visible_pane_id(index)?;
@@ -355,7 +340,7 @@ impl Workspace {
 
     /// Test-only now: no production caller resolves a pane's title by
     /// visible index anymore. `pane_title_for` is the `PaneId`-keyed
-    /// counterpart (`docs/recursive-layout-design.md`'s slice 2), though
+    /// counterpart, though
     /// it too currently has no production caller of its own -- the
     /// `workspace_snapshot` payload's pane titles go through
     /// `pane_summaries`/`pane_title(&Pane)` instead
