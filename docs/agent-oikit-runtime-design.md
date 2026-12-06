@@ -101,10 +101,14 @@ ACP の側は、セッションの時機ごとに部品を呼ぶ(`Part`): 見せ
 
 ### ワークスペースと ACP の版
 
-`oi-kit-agent` 0.1.0-alpha.16 は `goose-acp-types` を通して crates.io の `agent-client-protocol-schema` を `=1.9.1` に固定し、`plugins/agent` は同じクレートを `=1.22.0` に固定しているので、二つは一つの lockfile に入らない。ランタイムは Horizon のワークスペースの外に、自分のワークスペース(`agent/`、自分の `Cargo.lock`)として置く。ビルドの出力はルートの `target/` に置くので、バイナリは `target/<profile>/horizon-agent` にできる。
+`oi-kit-agent` 0.1.0-alpha.16 は `goose-acp-types` を通して crates.io の `agent-client-protocol-schema` を `=1.9.1` に固定している。この固定があるかぎり、同じビルドに crates.io の後の schema も、それを固定する ACP の SDK も入らない。そこでランタイムは oi-kit のクレートと `goose-acp-types` を、crates.io からでなく `rail44/goose` の `acp-schema-1.22` ブランチのコミットから取る(`agent/Cargo.toml`)。このブランチは alpha.16 のリリースに、ACP のクレートを schema 1.22.0・SDK 5.6.1 に上げる変更だけを足したもので、goose 本体(`goose`・`goose-cli`)は通していない。ランタイムは `goose-acp-types` の型のうち、スキルの一覧(`SourceEntry`・`SourceType`)しか使わない。
 
-ランタイムの ACP の型は、`plugins/agent` と同じ schema 1.22.0 の v2 である。1.22.0 は crates.io からでなく、そのリリースのコミットを ACP のリポジトリから取る(`agent/Cargo.toml`)。一つの lockfile に同じクレートの 1.x が二つ入るのは取得元が違うときだけで、crates.io の 1.9.1 は `goose-acp-types` が自分のために引くだけになる。ランタイムは `goose-acp-types` の型のうち、スキルの一覧(`SourceEntry`・`SourceType`)しか使わない。
+ランタイムは Horizon のワークスペースの外に、自分のワークスペース(`agent/`、自分の `Cargo.lock`)として置く。ビルドの出力はルートの `target/` に置くので、バイナリは `target/<profile>/horizon-agent` にできる。
 
+ACP は SDK(`agent-client-protocol` 5.6.1)の上に書く。行の読み書き、要求の id、要求の型ごとの振り分け、クライアントへの要求とその取り下げ(`$/cancel_request`)は SDK が受け持ち、ランタイムは要求の型ごとに答えを登録する(`agent/src/acp/mod.rs` の `connection`)。型は SDK が固定する schema 1.22.0 の v2 で、`plugins/agent` と同じ版である。
+
+- SDK は `initialize` が済むまで、ほかの要求を `-32600` で断る。
+- クライアントが去ると、SDK は答えを待っている要求をエラーで終わらせる。承認の要求がそうして終わったときは答えとして扱わず、ターンが止められるまで待つ(`agent/src/acp/turns.rs` の `ask`)。記録には承認待ちのまま残り、resume で尋ね直す。
 - `systemPrompt` は `session/new` の要求から読み(`agent/src/acp/system_prompt.rs`)、`append` の文面を `instructions` という prompt の節にする。それ以外の mode と、テキスト以外の中身は、セッションを作らずにエラーで返す。initialize は `session.systemPrompt` を広告する。
 - 失敗で終わったターンは `stopReason` を `error` として送り、理由は `Notice` で伝える。
 - `session/new` で最初の値を渡す config option は読まない。読み取りだけのセッションは、作った後の `session/set_config_option` で `mode` を `read-only` にする(「judge と承認の方針」)。

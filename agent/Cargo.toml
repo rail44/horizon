@@ -39,8 +39,9 @@ oi-kit-provider-types = { git = "https://github.com/rail44/goose", rev = "03da05
 oi-kit-context-management = { git = "https://github.com/rail44/goose", rev = "03da0599a53d7dfff0b9d409ac4ae0b50c4faf43" }
 # The skill entries oi-kit's skill operation reads.
 goose-acp-types = { git = "https://github.com/rail44/goose", rev = "03da0599a53d7dfff0b9d409ac4ae0b50c4faf43" }
-# ACP v2's types, at the release the agent extension speaks.
-agent-client-protocol-schema = { version = "=1.22.0", default-features = false, features = ["unstable_protocol_v2"] }
+# ACP's SDK: the connection to the client, and ACP v2's types at the schema
+# release the agent extension speaks (1.22.0, which this SDK release pins).
+agent-client-protocol = { version = "=5.6.1", features = ["unstable_protocol_v2", "stdio"] }
 horizon-config = { path = "../crates/horizon-config" }
 # The seam between `bash` and the runtime that contains it, and Fence.
 horizon-sandbox = { path = "../crates/horizon-sandbox" }

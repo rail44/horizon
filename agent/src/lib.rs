@@ -101,10 +101,5 @@ fn fence_on_path(var: impl Fn(&str) -> Option<String>) -> PathBuf {
 /// Serves the client on the process's standard input and output until it
 /// closes them.
 pub async fn serve_stdio(start: Start) -> anyhow::Result<()> {
-    acp::serve(
-        tokio::io::BufReader::new(tokio::io::stdin()),
-        tokio::io::stdout(),
-        start,
-    )
-    .await
+    acp::serve(start).await
 }

@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use agent_client_protocol_schema::v2;
+use agent_client_protocol::v2::schema as v2;
 use oi_kit_provider_types::conversation::message::{ToolRequest, ToolResponse};
 use serde_json::Value;
 
