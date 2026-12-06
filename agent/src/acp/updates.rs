@@ -2,11 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-use agent_client_protocol_schema::v2;
+use agent_client_protocol_schema::{MaybeUndefined, v2};
 use oi_kit_agent::events::AgentEvent;
 use oi_kit_provider_types::conversation::message::{Message, MessageContent};
 use oi_kit_provider_types::conversation::{Conversation, EffectiveRole, effective_role};
-use serde_json::{Value, json};
 
 use crate::parts::{Calls, Item, Severity, Shown, Terminal};
 
@@ -223,51 +222,60 @@ fn is_assistant(message: &Message) -> bool {
     effective_role(message) == EffectiveRole::Assistant
 }
 
-/// What the client is told of what a part shows: ACP v2's own update for
-/// each, given as JSON where the runtime's ACP types do not have it (a
-/// display-only terminal, a child session).
-pub(crate) fn shown(shown: &Shown) -> Value {
-    match shown {
-        Shown::Terminal(Terminal::Started { id, command, cwd }) => json!({
-            "sessionUpdate": "terminal_update",
-            "terminalId": id,
-            "command": command,
-            "cwd": cwd,
-            "capabilities": { "cancel": {} },
-        }),
+/// What the client is told of what a part shows; nothing for a change of
+/// the background list, which is told with the state it belongs to.
+pub(crate) fn shown(shown: &Shown) -> Option<v2::SessionUpdate> {
+    Some(match shown {
+        Shown::Terminal(Terminal::Started { id, command, cwd }) => {
+            v2::SessionUpdate::TerminalUpdate(
+                v2::TerminalUpdate::new(id.as_str())
+                    .command(command.as_str())
+                    .cwd(v2::AbsolutePath::new(cwd.clone()))
+                    .capabilities(
+                        v2::TerminalCapabilities::new()
+                            .cancel(v2::TerminalCancelCapabilities::new()),
+                    ),
+            )
+        }
         Shown::Terminal(Terminal::Ended {
             id,
             exit_code,
             signal,
-        }) => json!({
-            "sessionUpdate": "terminal_update",
-            "terminalId": id,
-            "exitStatus": { "exitCode": exit_code, "signal": signal },
-            "capabilities": null,
-        }),
+        }) => v2::SessionUpdate::TerminalUpdate(
+            v2::TerminalUpdate::new(id.as_str())
+                .exit_status(
+                    v2::TerminalExitStatus::new()
+                        .exit_code(exit_code.map(i64::from))
+                        .signal(signal.clone()),
+                )
+                .capabilities(MaybeUndefined::Null),
+        ),
         Shown::Subagent { id, title, running } => {
-            let state = match running {
-                true => {
-                    serde_json::to_value(v2::StateUpdate::Running(v2::RunningStateUpdate::new()))
-                }
-                false => serde_json::to_value(v2::StateUpdate::Idle(v2::IdleStateUpdate::new())),
-            }
-            .unwrap_or(Value::Null);
-            let mut update = json!({
-                "sessionUpdate": "subagent_update",
-                "sessionId": id,
-                "state": state,
-                "capabilities": running.then(|| json!({ "cancel": {} })),
-            });
+            let (state, capabilities) = match running {
+                true => (
+                    v2::StateUpdate::Running(v2::RunningStateUpdate::new()),
+                    MaybeUndefined::Value(
+                        v2::SubagentSessionCapabilities::new()
+                            .cancel(v2::SessionCancelCapabilities::new()),
+                    ),
+                ),
+                false => (
+                    v2::StateUpdate::Idle(v2::IdleStateUpdate::new()),
+                    MaybeUndefined::Null,
+                ),
+            };
+            let mut update = v2::SubagentUpdate::new(id.as_str())
+                .state(state)
+                .capabilities(capabilities);
             if let Some(title) = title {
-                update["title"] = Value::from(title.as_str());
+                update = update.title(title.as_str());
             }
-            update
+            v2::SessionUpdate::SubagentUpdate(update)
         }
-        Shown::Title(title) => typed(v2::SessionUpdate::SessionInfoUpdate(
-            v2::SessionInfoUpdate::new().title(title.clone()),
-        )),
-        Shown::Moved => typed(moved()),
+        Shown::Title(title) => {
+            v2::SessionUpdate::SessionInfoUpdate(v2::SessionInfoUpdate::new().title(title.clone()))
+        }
+        Shown::Moved => moved(),
         Shown::Notice {
             severity,
             title,
@@ -277,23 +285,65 @@ pub(crate) fn shown(shown: &Shown) -> Value {
                 Severity::Info => v2::NoticeSeverity::Info,
                 Severity::Warning => v2::NoticeSeverity::Warning,
             };
-            typed(v2::SessionUpdate::Notice(
+            v2::SessionUpdate::Notice(
                 v2::Notice::new(severity, title.clone()).description(description.clone()),
-            ))
+            )
         }
-        // The list is told with the state it belongs to.
-        Shown::Background => Value::Null,
-    }
+        Shown::Background => return None,
+    })
 }
 
 /// One entry of a state's background list.
-pub(crate) fn item(item: &Item) -> Value {
+pub(crate) fn item(item: &Item) -> v2::BackgroundWork {
     match item {
-        Item::Terminal(id) => json!({ "type": "terminal", "terminalId": id }),
-        Item::Subagent(id) => json!({ "type": "subagent", "sessionId": id }),
+        Item::Terminal(id) => {
+            v2::BackgroundWork::Terminal(v2::BackgroundTerminal::new(id.as_str()))
+        }
+        Item::Subagent(id) => {
+            v2::BackgroundWork::Subagent(v2::BackgroundSubagent::new(id.as_str()))
+        }
     }
 }
 
-fn typed(update: v2::SessionUpdate) -> Value {
-    serde_json::to_value(update).unwrap_or(Value::Null)
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn told(shown: Shown) -> serde_json::Value {
+        serde_json::to_value(super::shown(&shown).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_terminal_that_ended_and_a_child_at_rest_say_they_cannot_be_stopped() {
+        let ended = told(Shown::Terminal(Terminal::Ended {
+            id: "t".into(),
+            exit_code: Some(4),
+            signal: None,
+        }));
+        assert_eq!(
+            ended,
+            json!({ "sessionUpdate": "terminal_update", "terminalId": "t",
+                    "exitStatus": { "exitCode": 4 }, "capabilities": null })
+        );
+        let child = |running| {
+            told(Shown::Subagent {
+                id: "s".into(),
+                title: None,
+                running,
+            })
+        };
+        assert_eq!(
+            child(false),
+            json!({ "sessionUpdate": "subagent_update", "sessionId": "s",
+                    "state": { "state": "idle" }, "capabilities": null })
+        );
+        assert_eq!(child(true)["capabilities"], json!({ "cancel": {} }));
+    }
+
+    #[test]
+    fn a_change_of_the_background_list_is_no_update_of_its_own() {
+        assert_eq!(shown(&Shown::Background), None);
+    }
 }
