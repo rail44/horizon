@@ -229,25 +229,26 @@ impl Workspace {
     /// view: same `activate` semantics, but there is no session id to
     /// return, so this returns the new pane's id.
     pub fn open_tab_with_view_activated(&mut self, plugin: PluginPane, activate: bool) -> PaneId {
-        let mut pane_id = None;
         self.keeping_focus_unless(activate, |workspace| {
-            pane_id = Some(workspace.open_tab(Content::View(plugin)));
-        });
-        pane_id.expect("a pane was made")
+            workspace.open_tab(Content::View(plugin))
+        })
     }
 
-    /// Runs `change`, then, unless `activate`, puts back what each group
-    /// showed and where focus was.
-    fn keeping_focus_unless(&mut self, activate: bool, change: impl FnOnce(&mut Self)) {
+    /// Runs `change` and answers what it answers, then, unless `activate`,
+    /// puts back what each group showed and where focus was.
+    fn keeping_focus_unless<T>(
+        &mut self,
+        activate: bool,
+        change: impl FnOnce(&mut Self) -> T,
+    ) -> T {
         if activate {
-            change(self);
-            return;
+            return change(self);
         }
         let shown: Vec<(TabGroupId, TabId)> = (self.root.groups().into_iter())
             .map(|group| (group.id, group.shown))
             .collect();
         let (focus, last_group) = (self.focus, self.last_group);
-        change(self);
+        let changed = change(self);
         for (group, tab) in shown {
             if let Some(group) = self.root.group_mut(group)
                 && group.tabs.iter().any(|kept| kept.id == tab)
@@ -259,6 +260,7 @@ impl Workspace {
             self.focus = focus;
             self.last_group = last_group;
         }
+        changed
     }
 
     /// Test-only fixture: splits the focused pane with an explicit
@@ -286,11 +288,7 @@ impl Workspace {
     ) -> PaneId {
         let target = target.filter(|key| self.root.contains(*key));
         let Some(target) = target else {
-            let mut pane_id = None;
-            self.keeping_focus_unless(activate, |workspace| {
-                pane_id = Some(workspace.open_tab(content));
-            });
-            return pane_id.expect("a pane was made");
+            return self.keeping_focus_unless(activate, |workspace| workspace.open_tab(content));
         };
         let pane = self.new_pane(content);
         let pane_id = pane.id;
