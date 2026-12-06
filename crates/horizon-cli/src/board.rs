@@ -133,13 +133,9 @@ async fn dispatch(
                 .await
                 .map_err(|e| e.to_string())?;
             if json {
-                let _ = writeln!(
-                    stdout,
-                    "{}",
-                    serde_json::to_string(&item_json(&item)).unwrap()
-                );
+                print_item_json(stdout, &item);
             } else {
-                print_item_brief(stdout, &item);
+                print_item_line(stdout, &item, 0);
             }
             Ok(())
         }
@@ -164,11 +160,7 @@ async fn dispatch(
             match store.show(id).map_err(|e| e.to_string())? {
                 Some(item) => {
                     if json {
-                        let _ = writeln!(
-                            stdout,
-                            "{}",
-                            serde_json::to_string(&item_json(&item)).unwrap()
-                        );
+                        print_item_json(stdout, &item);
                     } else {
                         print_item_full(stdout, &item);
                     }
@@ -362,48 +354,42 @@ fn resolve_position(
 
 // -- output formatting ------------------------------------------------
 
-fn print_item_brief(stdout: &mut impl Write, item: &Item) {
-    let status_display = if item.status.is_empty() {
+/// A status as an item's lines show it: its word, or a dash when it has
+/// none.
+fn status_display(item: &Item) -> &str {
+    if item.status.is_empty() {
         "—"
     } else {
         &item.status
-    };
-    let _ = writeln!(
-        stdout,
-        "#{:<3} [{:<12}] {}",
-        item.id, status_display, item.title
-    );
+    }
 }
 
-/// Like [`print_item_brief`] but indented by `depth` levels (two spaces per
-/// level) for the tree view. At depth 0 the output is identical to
-/// `print_item_brief`.
-fn print_item_at_depth(stdout: &mut impl Write, item: &Item, depth: usize) {
+/// An item on one line: its id, status and title, indented by `depth` levels
+/// (two spaces each) for the tree view.
+fn print_item_line(stdout: &mut impl Write, item: &Item, depth: usize) {
     let indent = "  ".repeat(depth);
-    let status_display = if item.status.is_empty() {
-        "—"
-    } else {
-        &item.status
-    };
     let _ = writeln!(
         stdout,
         "{indent}#{:<3} [{:<12}] {}",
-        item.id, status_display, item.title
+        item.id,
+        status_display(item),
+        item.title
+    );
+}
+
+/// An item as one line of JSON.
+fn print_item_json(stdout: &mut impl Write, item: &Item) {
+    let _ = writeln!(
+        stdout,
+        "{}",
+        serde_json::to_string(&item_json(item)).unwrap()
     );
 }
 
 fn print_item_full(stdout: &mut impl Write, item: &Item) {
     let _ = writeln!(stdout, "Item #{}", item.id);
     let _ = writeln!(stdout, "  title:    {}", item.title);
-    let _ = writeln!(
-        stdout,
-        "  status:   {}",
-        if item.status.is_empty() {
-            "—"
-        } else {
-            &item.status
-        }
-    );
+    let _ = writeln!(stdout, "  status:   {}", status_display(item));
     let _ = writeln!(stdout, "  rank:     {}", item.rank);
     let _ = writeln!(stdout, "  is_closed: {}", item.is_closed);
     if let Some(p) = item.parent {
@@ -438,7 +424,7 @@ fn print_list_human(stdout: &mut impl Write, result: &ListResult, top: bool) {
         let _ = writeln!(stdout, "(no items)");
     } else {
         for (item, depth) in tree_order(&result.items, top) {
-            print_item_at_depth(stdout, item, depth);
+            print_item_line(stdout, item, depth);
         }
     }
     if !result.statuses.is_empty() {
@@ -461,4 +447,29 @@ fn print_list_json(stdout: &mut impl Write, result: &ListResult) {
 
 fn item_json(item: &Item) -> serde_json::Value {
     serde_json::to_value(item).expect("item serialization")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(id: u64, status: &str, title: &str) -> Item {
+        Item {
+            id,
+            status: status.to_string(),
+            title: title.to_string(),
+            ..Item::default()
+        }
+    }
+
+    #[test]
+    fn an_item_line_says_its_id_status_and_title_indented_by_its_depth() {
+        let mut stdout = Vec::new();
+        print_item_line(&mut stdout, &item(7, "", "a task"), 0);
+        print_item_line(&mut stdout, &item(7, "ready", "a task"), 1);
+        assert_eq!(
+            String::from_utf8(stdout).unwrap(),
+            "#7   [—           ] a task\n  #7   [ready       ] a task\n"
+        );
+    }
 }
