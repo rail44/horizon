@@ -21,7 +21,7 @@ duckdb = { version = "=1.20001.0", default-features = false }
 # statvfs (the spill file system's free space).
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
-toml = "0.8"
+toml = "1"
 # Display width of a cell, as the DuckDB CLI's markdown mode pads it.
 unicode-width = "0.2"
 
