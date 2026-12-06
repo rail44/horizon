@@ -107,8 +107,6 @@ pub enum FinderEnd {
     Incomplete,
 }
 
-/// A view a plugin has over the workspace, for as long as the plugin
-/// holds this.
 /// A job of a plugin's, held while it runs.
 pub struct JobHeld {
     pub(super) id: u64,
