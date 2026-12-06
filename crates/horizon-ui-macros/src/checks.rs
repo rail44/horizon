@@ -66,6 +66,14 @@ struct Checks {
 }
 
 impl Checks {
+    /// Refuses `property` for being a number of pixels: the type scale has
+    /// what `has` names.
+    fn pixels_refused(&mut self, property: &str, has: &str) {
+        self.faults.push(format!(
+            "`{property}` is a number of pixels: the type scale has the {has}"
+        ));
+    }
+
     /// Takes in `color`: a color is one of the theme's variables, unless the
     /// sheet may write colors out or the theme has no part in it.
     fn color(&mut self, color: &CssColor) {
@@ -132,18 +140,10 @@ impl<'i> Visitor<'i> for Checks {
                 CustomPropertyName::Unknown(_) => {}
             },
             Property::FontSize(FontSize::Length(length)) if in_pixels(length) => {
-                self.faults.push(
-                    "`font-size` is a number of pixels: the type scale has the sizes \
-                     (`var(--body-size)`)"
-                        .to_string(),
-                );
+                self.pixels_refused("font-size", "sizes (`var(--body-size)`)");
             }
             Property::LineHeight(LineHeight::Length(length)) if in_pixels(length) => {
-                self.faults.push(
-                    "`line-height` is a number of pixels: the type scale has the line heights \
-                     (`var(--body-line)`)"
-                        .to_string(),
-                );
+                self.pixels_refused("line-height", "line heights (`var(--body-line)`)");
             }
             _ => {}
         }
