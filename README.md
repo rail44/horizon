@@ -68,119 +68,18 @@ about before the session first reaches it; `web_fetch` has no vendor key and
 asks before contacting each exact destination host.
 
 After `cargo run`, press `ctrl+'` to enter workspace mode, then `:` to open
-the control surface (see `docs/workspace-mode-design.md`) — a Commands-only
-palette now that session management has its own modal (see below). With
-zero tabs open (e.g. after `terminate active session` closes the last one),
-`:` opens the palette directly with no `ctrl+'` first — an empty workspace
-is an implicit command surface, since there is no pane input left to
-protect; `ctrl+'` is a harmless no-op in that state. It shows the views a
-new tab can show: what is typed searches them, and `Enter` (or a click)
-opens the chosen one. It supports these
-manual smoke checks:
+the command palette (`docs/workspace-mode-design.md`); with no tab open, `:`
+opens it directly. Every operation is a command there, and the bar at the
+bottom of the window says the keys that work where the focus is. Closing a
+pane or a tab only detaches its sessions; terminating one is an explicit
+command (`docs/ux-principles.md`).
 
-- `new tab`: opens the view chooser (`Enter` on `Terminal` opens another
-  terminal tab; `Enter` on `Agent` opens an agent tab) for a tab in the tab
-  group the cursor is in.
-- `split right`, `split left`, `split down`, `split up`: open the same view
-  chooser, but the chosen view goes beside what the cursor is on instead of
-  in a new tab. In workspace mode, `k` from a group's top pane puts the
-  cursor on the group's tab strip: a split from there goes beside the whole
-  group, and stays on screen whatever tab the group shows
-  (`docs/workspace-layout-design.md`).
-- `close active pane`: closes the active pane and leaves its session detached
-  when another pane remains; `close active tab` closes the tab and detaches
-  its sessions.
-- In workspace mode, `H` `J` `K` `L` (Shift and a direction, or Shift and an
-  arrow) swap the pane the cursor is on -- or, on a tab strip, the whole tab
-  group -- with its neighbor in that direction. `move to tab` (`m` in the
-  mode) moves the pane the cursor is on to a new tab of its tab group, or
-  into any other tab, beside its active pane, chosen from a list. With the
-  pointer, a view is dragged by its tab's label, or by the tag with its name
-  that shows in the pane's top right corner while the pointer is over it:
-  dropped on the middle of another view the two swap, on its edge it goes
-  beside it, on another tab's label into that tab (a tab's label shows its
-  tab as the view comes over it), on the rest of a tab strip it is a new
-  tab there.
-- In workspace mode, `<` `>` narrow and widen the part of a split the cursor
-  is on, `-` `+` make it shorter and taller, and `=` makes the split's parts
-  even; a boundary dragged with the pointer does the same.
-- `apply layout`: puts the workspace in one of the layouts `config.toml`
-  names (`[layouts.<name>]`, see `config.example.toml`): the list of
-  sessions kept on the left of everything else, for one. `startup_layout`
-  puts the workspace in one when Horizon starts.
-- `reset extensions`: lets go of the extensions `horizon extension use
-  <extension.wasm>` put in from their files (one still being written, tried
-  in place of the one of its name); the configuration's and Horizon's own
-  are loaded again.
-- `manage sessions`: opens the list of sessions over the workspace (see
-  below). It is a command of the sessions extension, and is not there
-  when the extension is not built.
-- `open board`: opens the board of the project the active session works in,
-  in a new tab. It is a command of the board extension (`plugins/board`),
-  whose instance is the board's one writer
-  (`docs/board-as-extension-design.md`).
-- `terminate active session`, `terminate all detached sessions`: terminate
-  sessions. Closing a pane or tab only detaches them; termination is the
-  explicit, destructive step (`docs/ux-principles.md`).
-- `open terminal in session directory`: opens a terminal whose working
-  directory is the active session's.
-- `reload terminal runtime`: hands every terminal to a rebuilt
-  `horizon-terminald`; the terminal sessions, and what runs in them, go
-  on. The agent's child, `horizon-agent`, is started again whenever it
-  ends, from the binary as it is then.
-- `reload config`: re-reads `config.toml` and applies theme and keybindings
-  live.
-
-Running the `manage sessions` command opens the list of sessions over
-the workspace; `horizon new sessions` (or the view chooser) puts the same
-list in a pane, where it stays. It is an extension (`plugins/sessions`,
-built by `./scripts/extensions.sh build`). The sessions are under the
-project each works in, a session under the one it was derived from; within
-a project, what waits on you is first, then what finished and was not
-looked at, then what works, then what rests. The keys are in the band
-under the rows: `j`/`k` or the arrows move the selection, `n` goes to the
-next session that waits, `/` searches, `Enter` goes to the session's pane
-(a detached session is put in a split), `t` opens a terminal in the
-session's directory, `x` terminates the session and `X` terminates it with
-everything derived from it (each asks first, and `y` answers). In a pane
-`Esc` takes a search back; over the workspace it closes the list, as going
-to a session or opening a terminal does.
-
-The same command model is also reachable from outside the GUI: `horizon
-<subcommand>` (no arguments launches the GUI itself) is a thin client over a
-Unix-socket control plane, useful for scripting or driving Horizon from an
-agent. Panes get `HORIZON_SOCKET`/`HORIZON_SESSION_ID` in their environment,
-so a subcommand run from inside a pane targets the enclosing instance and
-`--split` (bare) resolves to "here" by default. Subcommands:
-`new <plugin> [<argument>...]` (a new pane of a plugin, made from what the
-plugin takes: `new terminal`, `new agent [--agent <name>] [--prompt <text>]`,
-`new markdown <path>`, `new wiki [<page>]`, `new board.list`,
-`new board.thread <task>`, `new theme-settings`, `new sessions`,
-`new preview <extension.wasm> [<argument>...]` for an extension still being
-written (`docs/preview-pane-design.md`), `new <extension's name> [<argument>...]`),
-`<command>` (a command of the shell, of the plugin the cursor's pane shows,
-or of an extension, by the name the palette lists it under),
-`attach <session-id>`,
-`terminate-session <session-id>`, `terminate-all-detached`,
-`approve`/`deny <session-id> <occurrence-id>` (`deny` takes `--reason <text>`),
-`cancel-turn <session-id>`, `send <session-id> [<text>]` (the text is read
-from standard input when it is left out), `set-model <session-id> <provider>
-<model>`, `set-effort <session-id> <level>`,
-`open-terminal-in-session-directory`, `reload-terminal-runtime`,
-`reload-config`, `sessions`, `state`, `extension use <extension.wasm>`,
-`extension reset [<name>]`, `extension list` (each takes
-`--split`/`--active` where placement/focus applies, and `--socket <path>`,
-`--json` and `--yes` are global, the last confirming a destructive
-command). See `docs/cli-control-plane-design.md` for the full contract.
-
-Beyond the control plane, `horizon board <command>` reads and writes a
-project's task board (`add`, `list`, `show`, `comment`, `set-status`,
-`close`, `reopen`, `dependencies`, `parent`, `edit`, `move`, `watch`): reads
-fold the project's event log in the process, and writes go to the board
-extension's instance in the running Horizon, the file's one writer
-(`docs/board-as-extension-design.md`). `horizon mcp board --dir <dir>` and
-`horizon mcp wiki --dir <dir>` serve a project's board or wiki to an agent
-session as an MCP server over standard input and output.
+The same commands are reachable from outside the window: `horizon
+<subcommand>` is a client over a Unix-socket control plane (with no
+arguments, `horizon` opens the window). Panes get `HORIZON_SOCKET` and
+`HORIZON_SESSION_ID` in their environment, so a subcommand run inside a
+pane reaches the Horizon around it. `horizon <subcommand> --help` says
+what each takes; the contract is `docs/cli-control-plane-design.md`.
 
 The views are checked without a window, in tests (`cargo nextest run
 --workspace`); see the `gui-verify` skill
