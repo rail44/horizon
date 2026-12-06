@@ -207,12 +207,7 @@ impl RawAgentConfig {
         if program.is_empty() {
             return None;
         }
-        let program = match program.strip_prefix("~/") {
-            Some(rest) => horizon_sandbox::home_dir()
-                .map_or_else(|| PathBuf::from(program), |home| home.join(rest)),
-            None => PathBuf::from(program),
-        };
-        Some((program, args.to_vec()))
+        Some((expand_home(program), args.to_vec()))
     }
 }
 
@@ -254,11 +249,7 @@ impl RawSandboxConfig {
         if fence.is_empty() {
             return None;
         }
-        Some(match fence.strip_prefix("~/") {
-            Some(rest) => horizon_sandbox::home_dir()
-                .map_or_else(|| PathBuf::from(fence), |home| home.join(rest)),
-            None => PathBuf::from(fence),
-        })
+        Some(expand_home(fence))
     }
 }
 
@@ -745,15 +736,24 @@ fn non_empty(value: Option<String>) -> Option<String> {
     value.filter(|value| !value.is_empty())
 }
 
-/// This process's `$HOME`, for `[grants]`' `~` expansion. Borrowed from
-/// `horizon_sandbox` rather than re-read here so the expansion and the
-/// "is this tree `$HOME` itself?" refusal always agree about what `$HOME`
-/// is. Unlike [`resolve_config_path`] this is *not* `#[cfg(test)]`-gated:
-/// it never resolves the developer's real config file, and the pure
-/// `grants::resolve` (which every expansion test drives directly) takes
-/// `home` as an argument anyway.
+/// This process's `$HOME`, for the `~` expansions in this file (`[grants]`'
+/// and [`expand_home`]'s). Borrowed from `horizon_sandbox` rather than
+/// re-read here so the expansions and the "is this tree `$HOME` itself?"
+/// refusal always agree about what `$HOME` is. Unlike [`resolve_config_path`]
+/// this is *not* `#[cfg(test)]`-gated: it never resolves the developer's real
+/// config file, and the pure `grants::resolve` (which every expansion test
+/// drives directly) takes `home` as an argument anyway.
 fn home_dir() -> Option<PathBuf> {
     horizon_sandbox::home_dir()
+}
+
+/// `value` with a leading `~/` expanded against `$HOME`: as written when it
+/// has no `~/`, or when there is no `$HOME` to expand it against.
+fn expand_home(value: &str) -> PathBuf {
+    match value.strip_prefix("~/") {
+        Some(rest) => home_dir().map_or_else(|| PathBuf::from(value), |home| home.join(rest)),
+        None => PathBuf::from(value),
+    }
 }
 
 /// Every validated `[[grants.project]]` entry -- what decides which trees
