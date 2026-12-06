@@ -23,6 +23,44 @@ pub struct Transcript {
     pub composer: ComposerMode,
     /// The commands the agent offers, for the composer to complete.
     pub commands: Vec<SlashCommand>,
+    /// The plan the agent changed last, when it has one with something in
+    /// it.
+    pub plan: Option<PlanView>,
+    /// How much of its context the session uses, and its cost.
+    pub usage: Option<UsageView>,
+}
+
+/// A plan as the footer shows it: a line, and what opens under it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlanView {
+    /// What the line says: the entry under way, or how far the plan is.
+    pub summary: String,
+    /// What is left, beside the line (`3 left`).
+    pub left: Option<String>,
+    pub body: PlanViewBody,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlanViewBody {
+    Items(Vec<(String, PlanMark)>),
+    /// Markdown.
+    Markdown(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlanMark {
+    Pending,
+    InProgress,
+    Completed,
+    Cancelled,
+}
+
+/// The session's context and cost, as the composer's line says them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UsageView {
+    pub text: String,
+    /// The context is nearly full.
+    pub warning: bool,
 }
 
 /// One unit of the conversation, in order.

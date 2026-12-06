@@ -244,6 +244,66 @@ pub struct BackgroundTerminal {
     pub seen_at_epoch_ms: u64,
 }
 
+/// A plan the agent keeps for the session (`plan_update`), by its id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plan {
+    pub id: String,
+    pub body: PlanBody,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlanBody {
+    /// A list of entries, each with its state (`type: items`).
+    Items(Vec<PlanItem>),
+    /// A plan written as Markdown, and the file it is in, if any
+    /// (`type: markdown`).
+    Markdown {
+        content: String,
+        path: Option<String>,
+    },
+    /// A plan of a type this client does not know.
+    Other,
+}
+
+impl PlanBody {
+    /// Whether there is nothing in it to show.
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::Items(items) => items.is_empty(),
+            Self::Markdown { content, .. } => content.trim().is_empty(),
+            Self::Other => true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlanItem {
+    pub content: String,
+    pub status: PlanItemStatus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlanItemStatus {
+    Pending,
+    InProgress,
+    Completed,
+    Cancelled,
+    /// A state this client does not know.
+    Other,
+}
+
+/// How much of its context the session uses, and what it has cost, as the
+/// agent last reported it (`usage_update`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Usage {
+    /// Tokens in the context now.
+    pub used: u64,
+    /// The context's size in tokens.
+    pub size: u64,
+    /// The session's cost so far, and its unit (`USD`, `credits`, ...).
+    pub cost: Option<(f64, String)>,
+}
+
 /// A context compaction (`compaction_update`), where it first appeared.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Compaction {

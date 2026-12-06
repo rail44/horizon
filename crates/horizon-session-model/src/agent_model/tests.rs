@@ -974,3 +974,115 @@ fn a_request_says_of_its_tool_call_what_an_update_would() {
         AgentFrameItem::Permission(_)
     ));
 }
+
+fn adapted(model: &AgentModel) -> crate::agent_display::Transcript {
+    crate::agent_view::adapter::adapt(
+        model,
+        false,
+        0,
+        &mut crate::agent_view::adapter::SettledUnits::default(),
+    )
+    .transcript
+}
+
+fn items_plan(id: &str, statuses: &[&str]) -> v2::SessionUpdate {
+    let entries: Vec<serde_json::Value> = (statuses.iter().enumerate())
+        .map(|(index, status)| {
+            json!({ "content": format!("step {}", index + 1), "priority": "medium", "status": status })
+        })
+        .collect();
+    wire(json!({
+        "sessionUpdate": "plan_update",
+        "plan": { "type": "items", "planId": id, "entries": entries },
+    }))
+}
+
+#[test]
+fn the_plan_shown_is_the_one_changed_last_with_something_in_it() {
+    let mut model = AgentModel::default();
+    apply(
+        &mut model,
+        items_plan("todo", &["completed", "in_progress", "pending"]),
+    );
+    let plan = adapted(&model).plan.expect("a plan");
+    assert_eq!(plan.summary, "Plan · step 2");
+    assert_eq!(plan.left.as_deref(), Some("2 left"));
+
+    // Another plan, as Markdown, is named by its first heading.
+    apply(
+        &mut model,
+        wire(json!({
+            "sessionUpdate": "plan_update",
+            "plan": { "type": "markdown", "planId": "mode", "content": "# Do it\n\nThen more." },
+        })),
+    );
+    let plan = adapted(&model).plan.expect("a plan");
+    assert_eq!(plan.summary, "Plan · Do it");
+    assert_eq!(
+        plan.body,
+        crate::agent_display::PlanViewBody::Markdown("# Do it\n\nThen more.".to_string())
+    );
+
+    // Removed, the one before is shown again; emptied, none.
+    apply(
+        &mut model,
+        wire(json!({ "sessionUpdate": "plan_removed", "planId": "mode" })),
+    );
+    assert_eq!(
+        adapted(&model).plan.expect("a plan").summary,
+        "Plan · step 2"
+    );
+    apply(&mut model, items_plan("todo", &[]));
+    assert_eq!(adapted(&model).plan, None);
+
+    // A plan with no entry under way says how far it is.
+    apply(&mut model, items_plan("todo", &["completed", "pending"]));
+    assert_eq!(adapted(&model).plan.expect("a plan").summary, "Plan · 1/2");
+    apply(&mut model, items_plan("todo", &["completed", "cancelled"]));
+    assert_eq!(
+        adapted(&model).plan.expect("a plan").summary,
+        "Plan · All done"
+    );
+
+    // One removed that was never told of is let be.
+    apply(
+        &mut model,
+        wire(json!({ "sessionUpdate": "plan_removed", "planId": "unknown" })),
+    );
+    assert!(adapted(&model).plan.is_some());
+}
+
+#[test]
+fn the_usage_says_the_context_and_the_cost_and_warns_near_the_end() {
+    let mut model = AgentModel::default();
+    assert_eq!(adapted(&model).usage, None);
+    let usage = |used: u64, cost: serde_json::Value| {
+        let mut update = json!({ "sessionUpdate": "usage_update", "used": used, "size": 200_000 });
+        if !cost.is_null() || used == 0 {
+            update["cost"] = cost;
+        }
+        wire(update)
+    };
+    apply(
+        &mut model,
+        usage(84_250, json!({ "amount": 0.42, "currency": "USD" })),
+    );
+    let shown = adapted(&model).usage.expect("usage");
+    assert_eq!(shown.text, "84.2k/200k (42%) · $0.42");
+    assert!(!shown.warning);
+
+    // An update without a cost keeps the last one.
+    apply(&mut model, usage(172_000, serde_json::Value::Null));
+    let shown = adapted(&model).usage.expect("usage");
+    assert_eq!(shown.text, "172k/200k (86%) · $0.42");
+    assert!(shown.warning);
+
+    // A cost cleared is gone.
+    apply(
+        &mut model,
+        wire(
+            json!({ "sessionUpdate": "usage_update", "used": 950, "size": 200_000, "cost": null }),
+        ),
+    );
+    assert_eq!(adapted(&model).usage.expect("usage").text, "950/200k (0%)");
+}

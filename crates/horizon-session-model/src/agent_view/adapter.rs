@@ -22,13 +22,14 @@ use super::turns::{
 use crate::agent_display::chrome;
 use crate::agent_display::{
     Approval, ApprovalKind, ApprovalOption, Call, CallBody, CallStatus, ComposerMode, DiffKind,
-    DiffLine, Live, Message, Notice, Receipt, Status, Stoppable, Task, Tone, Transcript, Turn,
-    TurnPart, TurnState, Unit,
+    DiffLine, Live, Message, Notice, PlanMark, PlanView, PlanViewBody, Receipt, Status, Stoppable,
+    Task, Tone, Transcript, Turn, TurnPart, TurnState, Unit, UsageView,
 };
 use crate::agent_model::{
-    AgentFrameItem, AgentModel, BackgroundTerminal, MessageRole, Permission, SessionMessage,
-    SessionState, Subagent, ToolCallIdentity, ToolCallStatus, ToolOutcome, TurnEnd, TurnEndReason,
-    TurnSpan, actionable_pending_approval_identities_in, state_indicates_turn_in_flight,
+    AgentFrameItem, AgentModel, BackgroundTerminal, MessageRole, Permission, PlanBody,
+    PlanItemStatus, SessionMessage, SessionState, Subagent, ToolCallIdentity, ToolCallStatus,
+    ToolOutcome, TurnEnd, TurnEndReason, TurnSpan, actionable_pending_approval_identities_in,
+    state_indicates_turn_in_flight,
 };
 
 /// The display model, and the identity behind each approval id it carries.
@@ -118,6 +119,8 @@ pub fn adapt(
             tasks: task_lines(model, &pending, now_ms),
             composer,
             commands: model.commands.clone(),
+            plan: plan_view(model),
+            usage: usage_view(model),
         },
         approvals,
     }
@@ -128,6 +131,93 @@ pub fn unix_epoch_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis() as u64)
         .unwrap_or_default()
+}
+
+/// The plan the footer shows: the one that changed last with something
+/// in it.
+fn plan_view(model: &AgentModel) -> Option<PlanView> {
+    let plan = (model.plans.iter()).rfind(|plan| !plan.body.is_empty())?;
+    Some(match &plan.body {
+        PlanBody::Items(items) => {
+            let done = (items.iter())
+                .filter(|item| item.status == PlanItemStatus::Completed)
+                .count();
+            let open = (items.iter())
+                .filter(|item| {
+                    matches!(
+                        item.status,
+                        PlanItemStatus::Pending | PlanItemStatus::InProgress
+                    )
+                })
+                .count();
+            let current = (items.iter()).find(|item| item.status == PlanItemStatus::InProgress);
+            let (summary, left) = match current {
+                Some(current) => (
+                    format!("{} · {}", chrome::PLAN, current.content),
+                    Some(chrome::left(open)),
+                ),
+                None if open == 0 => (format!("{} · {}", chrome::PLAN, chrome::ALL_DONE), None),
+                None => (format!("{} · {done}/{}", chrome::PLAN, items.len()), None),
+            };
+            PlanView {
+                summary,
+                left,
+                body: PlanViewBody::Items(
+                    (items.iter())
+                        .map(|item| {
+                            let mark = match item.status {
+                                PlanItemStatus::InProgress => PlanMark::InProgress,
+                                PlanItemStatus::Completed => PlanMark::Completed,
+                                PlanItemStatus::Cancelled => PlanMark::Cancelled,
+                                PlanItemStatus::Pending | PlanItemStatus::Other => {
+                                    PlanMark::Pending
+                                }
+                            };
+                            (item.content.clone(), mark)
+                        })
+                        .collect(),
+                ),
+            }
+        }
+        PlanBody::Markdown { content, .. } => {
+            // Named by its first heading, as a plan file is.
+            let heading = (content.lines())
+                .find_map(|line| line.trim_start().strip_prefix('#'))
+                .map(|heading| heading.trim_start_matches('#').trim().to_string());
+            PlanView {
+                summary: match heading {
+                    Some(heading) => format!("{} · {heading}", chrome::PLAN),
+                    None => chrome::PLAN.to_string(),
+                },
+                left: None,
+                body: PlanViewBody::Markdown(content.clone()),
+            }
+        }
+        PlanBody::Other => return None,
+    })
+}
+
+/// The session's context and cost, in a few words: `84k/200k (42%)`,
+/// then the cost when there is one.
+fn usage_view(model: &AgentModel) -> Option<UsageView> {
+    let usage = model.usage.as_ref()?;
+    let percent = match usage.size {
+        0 => 0,
+        size => (usage.used.saturating_mul(100) / size).min(100),
+    };
+    let mut text = format!(
+        "{}/{} ({percent}%)",
+        chrome::tokens(usage.used),
+        chrome::tokens(usage.size)
+    );
+    if let Some((amount, currency)) = &usage.cost {
+        text.push_str(" · ");
+        text.push_str(&chrome::cost(*amount, currency));
+    }
+    Some(UsageView {
+        text,
+        warning: percent >= 85,
+    })
 }
 
 /// The opaque id an approval carries through the view.

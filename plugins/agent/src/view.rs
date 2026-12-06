@@ -28,8 +28,8 @@ use keyboard_types::Key as Pressed;
 
 use horizon_session_model::agent_display::{
     Approval, ApprovalKind, Call, CallBody, CallStatus, ComposerMode, DiffKind, Live, Notice,
-    Receipt, SlashCommand, Status, Stoppable, Task, Tone, Transcript, Turn, TurnPart, TurnState,
-    Unit,
+    PlanMark, PlanView, PlanViewBody, Receipt, SlashCommand, Status, Stoppable, Task, Tone,
+    Transcript, Turn, TurnPart, TurnState, Unit, UsageView,
 };
 use horizon_session_model::agent_display::{chrome, slash};
 
@@ -52,6 +52,15 @@ pub(crate) mod styles {
         .task { padding: 0 var(--u8); font-size: var(--meta-size);
                 line-height: var(--meta-line); color: var(--text-muted); }
         .footer { display: flex; flex-direction: column; gap: var(--u8); }
+        .plan { padding: 0 var(--u8) var(--u8) var(--u8); display: flex; flex-direction: column; gap: var(--u4);
+                font-size: var(--meta-size); line-height: var(--meta-line); }
+        .plan-line { display: flex; align-items: center; gap: var(--u8); cursor: pointer;
+                     color: var(--text-muted); }
+        .plan-items { display: flex; flex-direction: column; gap: var(--u2);
+                      margin-left: var(--u8); padding-left: var(--u16);
+                      border-left: var(--line) solid var(--border); }
+        .plan-done { color: var(--text-muted); text-decoration: line-through; }
+        .usage.full { color: var(--warning); }
         .line { display: flex; align-items: center; gap: var(--u8); }
         .spacer { flex: 1; min-width: 0; }
         .receipt { display: flex; flex-direction: column; gap: var(--u4); }
@@ -114,6 +123,7 @@ pub(crate) mod styles {
                  font-size: var(--micro-size); line-height: var(--micro-line);
                  color: var(--text-muted); }
         .model { cursor: pointer; }
+        .usage { white-space: nowrap; }
     }
     @keyframes thinking { from { opacity: 1; } to { opacity: 0.25; } }
 "}
@@ -141,6 +151,12 @@ struct Agent {
     status: Accessor<Status>,
     model: Accessor<String>,
     tasks: Accessor<Vec<Task>>,
+    /// The plan the footer shows, and whether its entries are open.
+    plan: Accessor<Option<PlanView>>,
+    plan_open: Accessor<bool>,
+    set_plan_open: Setter<bool>,
+    /// The session's context and cost.
+    usage: Accessor<Option<UsageView>>,
     composer: Accessor<ComposerMode>,
     /// Receipts opened by a click, by their key.
     expanded: Accessor<HashSet<usize>>,
@@ -316,6 +332,7 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
     // What the view reads of the session: each tells its readers only of
     // a change of its own.
     let (expanded, set_expanded) = signal(HashSet::new());
+    let (plan_open, set_plan_open) = signal(false);
     let (open_bodies, set_open_bodies) = signal(HashSet::new());
     let (typed, set_typed) = signal(String::new());
     let (chosen, set_chosen) = signal(0usize);
@@ -347,6 +364,14 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
             shown
                 .with(|shown| (shown.as_ref()).map(|shown| shown.tasks.clone()))
                 .unwrap_or_default()
+        }),
+        plan: memo(move |_| {
+            shown.with(|shown| (shown.as_ref()).and_then(|shown| shown.plan.clone()))
+        }),
+        plan_open,
+        set_plan_open,
+        usage: memo(move |_| {
+            shown.with(|shown| (shown.as_ref()).and_then(|shown| shown.usage.clone()))
         }),
         composer: memo(move |_| {
             shown.with(|shown| {
@@ -501,7 +526,13 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
             ]
         });
 
-    let composer = el("div").class(styles::COMPOSER).child(
+    let composer = el("div").class(styles::COMPOSER);
+    // The plan the agent changed last, kept above the composer.
+    composer.children(built(
+        move || state.plan.get(),
+        move |plan| plan_block(plan, state),
+    ));
+    let composer = composer.child(
         el("div")
             .class(styles::BOX)
             .child(el("div").class(styles::FIELD).child(Field {
@@ -527,6 +558,14 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
                             .on("click", move |_| state.ask(Asked::SwitchModel)),
                     )
                     .child(el("span").class(styles::SPACER))
+                    .children(built(
+                        move || state.usage.get(),
+                        |usage| {
+                            el("span")
+                                .class((styles::USAGE, usage.warning.then_some(styles::FULL)))
+                                .text(format!("{} ·", usage.text))
+                        },
+                    ))
                     .child(el("span").class("chip").text("Enter"))
                     .child(el("span").text(chrome::SEND_HINT)),
             ),
@@ -813,6 +852,64 @@ fn turn_end_line((label, elapsed): Ended) -> El {
         end.child(el("span").text(elapsed));
     }
     end
+}
+
+/// A plan: a line that says where it is, and, once a click has opened it,
+/// its entries, each with a dot as a call's (done, under way, waiting), or
+/// its Markdown.
+fn plan_block(plan: PlanView, state: Agent) -> El {
+    let line = el("div")
+        .class(styles::PLAN_LINE)
+        .on("click", move |_| {
+            state.set_plan_open.update(|open| *open = !*open)
+        })
+        .child(el("span").class(styles::TARGET).text(&plan.summary));
+    if let Some(left) = &plan.left {
+        line.child(el("span").text(left));
+    }
+    let body = plan.body.clone();
+    el("div")
+        .class(styles::PLAN)
+        .child(line)
+        .when(move || state.plan_open.get(), move || plan_body(&body))
+}
+
+fn plan_body(body: &PlanViewBody) -> El {
+    match body {
+        PlanViewBody::Items(items) => {
+            el("div")
+                .class(styles::PLAN_ITEMS)
+                .children((items.iter()).map(|(text, mark)| {
+                    let (dot, done) = match mark {
+                        PlanMark::Completed => (None, true),
+                        PlanMark::Cancelled => (None, true),
+                        PlanMark::InProgress => (Some(styles::RUNNING), false),
+                        PlanMark::Pending => (Some(styles::UNFINISHED), false),
+                    };
+                    el("div")
+                        .class(styles::CALL_ROW)
+                        .child(
+                            el("span")
+                                .class(styles::DOT_CELL)
+                                .child(el("span").class((styles::DOT, dot))),
+                        )
+                        .child(
+                            el("span")
+                                .class((styles::TARGET, done.then_some(styles::PLAN_DONE)))
+                                .text(text),
+                        )
+                }))
+        }
+        PlanViewBody::Markdown(text) => {
+            el("div")
+                .class(styles::PLAN_ITEMS)
+                .child(horizon_components::markdown::render(
+                    text,
+                    horizon_components::markdown::Headings::Scaled,
+                    None,
+                ))
+        }
+    }
 }
 
 /// A receipt's line and, once a click has opened it, its calls.

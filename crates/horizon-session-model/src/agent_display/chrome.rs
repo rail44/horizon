@@ -13,6 +13,35 @@ pub const REFUSED: &str = "Refused";
 pub const UNKNOWN: &str = "Unknown";
 pub const BUSY: &str = "Busy";
 pub const PAUSED: &str = "Paused";
+pub const PLAN: &str = "Plan";
+pub const ALL_DONE: &str = "All done";
+
+/// How many of a plan's entries are not done yet.
+pub fn left(count: usize) -> String {
+    format!("{count} left")
+}
+
+/// A count of tokens, shortened: `950`, `12.3k`, `200k`, `1.2M`.
+pub fn tokens(count: u64) -> String {
+    let short = |value: f64, unit: &str| {
+        let text = format!("{value:.1}");
+        let text = text.strip_suffix(".0").unwrap_or(&text);
+        format!("{text}{unit}")
+    };
+    match count {
+        0..1_000 => count.to_string(),
+        1_000..1_000_000 => short(count as f64 / 1_000.0, "k"),
+        _ => short(count as f64 / 1_000_000.0, "M"),
+    }
+}
+
+/// A cost: dollars as `$0.42`, any other unit after its amount.
+pub fn cost(amount: f64, currency: &str) -> String {
+    match currency {
+        "USD" => format!("${amount:.2}"),
+        other => format!("{amount:.2} {other}"),
+    }
+}
 
 /// Where a command asked for would run.
 pub fn in_directory(cwd: &str) -> String {

@@ -60,6 +60,10 @@ pub struct AgentModel {
     pub title: Option<String>,
     /// The commands the agent offers, as it last listed them.
     pub commands: Vec<SlashCommand>,
+    /// The session's plans, the one that changed last at the end.
+    pub plans: Vec<Plan>,
+    /// The session's context and cost, once the agent has reported them.
+    pub usage: Option<Usage>,
     /// The id the agent gives the session, when the model was made for one.
     session_id: Option<String>,
     /// The titles of the sessions `subagent_update` told of, kept when
@@ -257,6 +261,64 @@ impl AgentModel {
                 // no effort comes without the option.
                 self.effort = effort_selection(&update.config_options);
                 self.options = other_options(&update.config_options);
+            }
+            // An update replaces the plan of its id, which becomes the
+            // one that changed last.
+            v2::SessionUpdate::PlanUpdate(update) => {
+                let (id, body) = match update.plan {
+                    v2::PlanUpdateContent::Items(items) => (
+                        items.plan_id.to_string(),
+                        PlanBody::Items(
+                            (items.entries.into_iter())
+                                .map(|entry| PlanItem {
+                                    content: entry.content,
+                                    status: match entry.status {
+                                        v2::PlanEntryStatus::Pending => PlanItemStatus::Pending,
+                                        v2::PlanEntryStatus::InProgress => {
+                                            PlanItemStatus::InProgress
+                                        }
+                                        v2::PlanEntryStatus::Completed => PlanItemStatus::Completed,
+                                        v2::PlanEntryStatus::Cancelled => PlanItemStatus::Cancelled,
+                                        _ => PlanItemStatus::Other,
+                                    },
+                                })
+                                .collect(),
+                        ),
+                    ),
+                    v2::PlanUpdateContent::Markdown(markdown) => (
+                        markdown.plan_id.to_string(),
+                        PlanBody::Markdown {
+                            content: markdown.content,
+                            path: markdown.path.map(|path| path.0.display().to_string()),
+                        },
+                    ),
+                    v2::PlanUpdateContent::Other(other) => {
+                        (other.plan_id.to_string(), PlanBody::Other)
+                    }
+                    // (A plan that names no id cannot replace one.)
+                    _ => return,
+                };
+                self.plans.retain(|plan| plan.id != id);
+                self.plans.push(Plan { id, body });
+            }
+            // (One for a plan not known is let be.)
+            v2::SessionUpdate::PlanRemoved(removed) => {
+                let id = removed.plan_id.to_string();
+                self.plans.retain(|plan| plan.id != id);
+            }
+            v2::SessionUpdate::UsageUpdate(update) => {
+                let cost = match update.cost {
+                    MaybeUndefined::Undefined => {
+                        (self.usage.as_ref()).and_then(|usage| usage.cost.clone())
+                    }
+                    MaybeUndefined::Null => None,
+                    MaybeUndefined::Value(cost) => Some((cost.amount, cost.currency)),
+                };
+                self.usage = Some(Usage {
+                    used: update.used,
+                    size: update.size,
+                    cost,
+                });
             }
             // Every update carries the whole list.
             v2::SessionUpdate::AvailableCommandsUpdate(update) => {

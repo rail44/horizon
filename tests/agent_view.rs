@@ -1434,6 +1434,57 @@ fn paint_the_conversation() {
     horizon_ui::testing::paint(&opened.app).write_ppm(out.join("beside.ppm"));
 }
 
+/// The plan the agent keeps is a line above the composer, opened by a
+/// click; the context and cost it reports are said at the composer's
+/// right.
+#[test]
+fn the_plan_is_kept_above_the_composer_and_the_usage_at_its_right() {
+    let opened = open(0);
+    opened.send("plan");
+    opened.until("the plan", || !opened.all("plan-line").is_empty());
+    let line = opened.text_of(opened.all("plan-line")[0]);
+    assert!(
+        line.contains("Keep the rows the cursor did not touch"),
+        "{line}"
+    );
+    assert!(line.contains("3 left"), "{line}");
+    assert!(opened.all("plan-items").is_empty());
+    let usage = opened.text_of(opened.all("usage")[0]);
+    assert!(usage.contains("84.2k/200k (42%) · $0.42"), "{usage}");
+
+    opened.click(opened.all("plan-line")[0]);
+    opened.until("its steps", || !opened.all("plan-items").is_empty());
+    let steps = opened.text_of(opened.all("plan-items")[0]);
+    assert!(steps.contains("Measure a full screen's frame"), "{steps}");
+}
+
+/// Paints the plan an agent keeps, and the context and cost it reports,
+/// below a conversation in this machine's theme, to the directory
+/// `HORIZON_AGENT_OUT` names: `plan-closed.ppm` with the plan's line alone,
+/// `plan-open.ppm` with its steps open, and `plan-text-open.ppm` with a
+/// Markdown plan open. Pictures for a person to look at; run by hand.
+#[test]
+#[ignore = "writes pictures for a person: set HORIZON_AGENT_OUT"]
+fn paint_the_plan() {
+    let out = PathBuf::from(std::env::var("HORIZON_AGENT_OUT").expect("HORIZON_AGENT_OUT"));
+    std::fs::create_dir_all(&out).unwrap();
+    let opened = a_conversation(painted_config("HORIZON_AGENT_BUILT_IN"));
+    opened.send("plan");
+    opened.until("the plan", || !opened.all("plan-line").is_empty());
+    opened.settle();
+    horizon_ui::testing::paint(&opened.app).write_ppm(out.join("plan-closed.ppm"));
+    opened.click(opened.all("plan-line")[0]);
+    opened.until("its steps", || !opened.all("plan-items").is_empty());
+    opened.settle();
+    horizon_ui::testing::paint(&opened.app).write_ppm(out.join("plan-open.ppm"));
+    opened.send("plan text");
+    opened.until("the Markdown plan", || {
+        opened.text().contains("Paint only the rows that changed")
+    });
+    opened.settle();
+    horizon_ui::testing::paint(&opened.app).write_ppm(out.join("plan-text-open.ppm"));
+}
+
 /// The config a picture is painted in: this machine's, or the built-in one
 /// when the variable `built_in` is set.
 fn painted_config(built_in: &str) -> horizon_config::RawConfig {

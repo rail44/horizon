@@ -24,6 +24,8 @@
 //!   `thought it over`;
 //! - `tools <n>`: it calls a tool n times, each after a thought, the
 //!   call running for 40 ms, then says `read <n> files`;
+//! - `plan`, `plan text`: it makes a plan, a list of five steps or a
+//!   Markdown one, tells the context and cost so far, and says `planned`;
 //! - `job`: it starts background work, `sleep 600` in a terminal
 //!   (`job-1`) that the client can stop (`terminal/cancel`), and says
 //!   `stopped job-1` once it is stopped;
@@ -458,6 +460,42 @@ fn main() {
                         std::thread::sleep(std::time::Duration::from_millis(10));
                     }
                     agent(&session, &format!("read {count} files"));
+                    idle(&session);
+                } else if text == "plan" || text == "plan text" {
+                    // A plan, as a list or as Markdown, and the context and
+                    // cost so far.
+                    user(&session, &text);
+                    running(&session);
+                    let plan = match text.as_str() {
+                        "plan" => json!({
+                            "type": "items", "planId": "plan",
+                            "entries": [
+                                { "content": "Read the terminal's frame code", "priority": "high", "status": "completed" },
+                                { "content": "Find what decides the rows painted again", "priority": "high", "status": "completed" },
+                                { "content": "Keep the rows the cursor did not touch", "priority": "medium", "status": "in_progress" },
+                                { "content": "Paint again only the rows it left and entered", "priority": "medium", "status": "pending" },
+                                { "content": "Measure a full screen's frame", "priority": "low", "status": "pending" },
+                            ],
+                        }),
+                        _ => json!({
+                            "type": "markdown", "planId": "plan-mode",
+                            "content": "# Paint only the rows that changed\n\n1. Keep each row's last frame.\n2. Compare the rows the cursor left and entered.\n3. Paint those again, and leave the scrollback where it is.\n",
+                        }),
+                    };
+                    let plan = json!({ "sessionUpdate": "plan_update", "plan": plan });
+                    update(
+                        &session,
+                        serde_json::from_value(plan).expect("a plan reads"),
+                    );
+                    let usage = json!({
+                        "sessionUpdate": "usage_update", "used": 84_250, "size": 200_000,
+                        "cost": { "amount": 0.42, "currency": "USD" },
+                    });
+                    update(
+                        &session,
+                        serde_json::from_value(usage).expect("usage reads"),
+                    );
+                    agent(&session, "planned");
                     idle(&session);
                 } else if text == "job" {
                     user(&session, &text);
