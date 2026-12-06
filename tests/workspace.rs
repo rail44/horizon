@@ -498,6 +498,36 @@ fn a_label_clicked_with_a_move_while_pressed_shows_its_tab() {
 }
 
 #[test]
+fn the_new_tab_button_opens_a_tab_in_its_group() {
+    let opened = open();
+    let right_group = opened.model(|model| model.current_group().unwrap());
+    left_of_the_group(&opened);
+    opened.chord();
+    opened.character("t");
+    assert_ne!(opened.model(Workspace::current_group), Some(right_group));
+
+    let buttons = opened.all("new-tab");
+    assert_eq!(buttons.len(), 2);
+    let right = buttons[1];
+    let (x, y) = opened.middle(right);
+    click_at(&opened.app, x, y);
+    opened.settle();
+
+    assert_eq!(opened.model(Workspace::current_group), Some(right_group));
+    assert_eq!(opened.model(Workspace::active_tab_index), 1);
+    let counts = opened.model(|model| {
+        model
+            .tab_groups()
+            .iter()
+            .map(|group| group.tabs.len())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(counts, [2, 2]);
+    let (x, _, width, _) = opened.bounds(opened.all("tab-label")[3]);
+    assert!(opened.bounds(right).0 >= x + width);
+}
+
+#[test]
 fn a_tab_dragged_onto_another_groups_strip_goes_into_it() {
     let opened = open();
     let first = opened.panes()[0];
@@ -860,6 +890,16 @@ fn a_workspace_with_no_tab_shows_the_views_a_tab_can_show_to_pick_from() {
     assert!(every.iter().any(|name| name == "Terminal"), "{every:?}");
     let picker = horizon_ui::testing::find_one(&opened.app, opened.all("choices")[0], "picker");
     assert_eq!(opened.bounds(picker).2, 560.);
+}
+
+#[test]
+fn the_new_tab_button_works_in_an_empty_workspace() {
+    let opened = an_empty_workspace();
+    let (x, y) = opened.middle(opened.all("new-tab")[0]);
+    click_at(&opened.app, x, y);
+    opened.settle();
+    assert_eq!(opened.model(Workspace::tab_count), 1);
+    assert!(!opened.mode());
 }
 
 /// Over the views of an empty workspace, `:` is still the commands', and

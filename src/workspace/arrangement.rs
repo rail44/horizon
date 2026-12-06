@@ -7,11 +7,14 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use horizon_components::{Button, ButtonSize};
 use horizon_ui::blitz_traits::events::{DomEvent, DomEventData};
 use horizon_ui::{
-    Accessor, El, capture_pointer, dispatched, el, prevent_default, stop_propagation,
+    Accessor, Callback, Component, El, capture_pointer, dispatched, el, prevent_default,
+    stop_propagation,
 };
 use horizon_ui::{Owner, effect, memo, on_cleanup};
+use horizon_workspace::commands::CommandId;
 use horizon_workspace::types::{LayoutNode, NodeKey, TabGroupId, TabId, TabSummary};
 use horizon_workspace::{Cursor, PaneId, SplitAxis, Workspace};
 
@@ -382,6 +385,8 @@ fn arrange(
 fn strip(shell: Shell, group: TabGroupId) -> El {
     let tabs = memo(move |_| shell.model.with(|model| model.group_tab_summaries(group)));
     let tab = move |index: usize| tabs.with(|tabs: &Vec<TabSummary>| tabs.get(index).cloned());
+    let new_tab = CommandId::NewTab;
+    let new_tab_title = new_tab.spec().title;
     el("div")
         .class(styles::TABS)
         .class(move || {
@@ -483,6 +488,20 @@ fn strip(shell: Shell, group: TabGroupId) -> El {
                         })
                 },
             ),
+        )
+        .child(
+            Button {
+                label: "+".into(),
+                size: ButtonSize::Small,
+                on_press: Some(Callback::new(move |()| {
+                    shell.execute_with_tab_group(new_tab, Some(group));
+                })),
+                ..Button::default()
+            }
+            .view()
+            .class(styles::NEW_TAB)
+            .attr("title", new_tab_title)
+            .attr("aria-label", new_tab_title),
         )
 }
 

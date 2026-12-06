@@ -387,15 +387,17 @@ fn a_file_gone_is_said_and_one_written_in_its_place_is_shown() {
     assert_eq!(opened.model(Workspace::tab_count), tabs);
 }
 
-/// A new pane of the extension: chosen among the views, then the file it
-/// is made on found by typing among the files under the directory the
-/// shell works in.
+/// A new pane of the extension: the new tab button opens the view
+/// chooser, and typing finds the file under the shell's working directory.
 #[test]
 fn a_pane_is_made_on_a_file_found_by_typing_once_the_view_is_chosen() {
     let directory = pages();
     let opened = open();
     std::env::set_current_dir(&directory).unwrap();
-    opened.shell.execute(CommandId::NewTab);
+    let root = opened.app.document().borrow().root_element().id;
+    let button = horizon_ui::testing::find_one(&opened.app, root, "new-tab");
+    let (x, y) = opened.middle(button);
+    click_at(&opened.app, x, y);
     opened.settle();
     opened.type_text("markdown");
     opened.key(Key::Named(NamedKey::Enter));

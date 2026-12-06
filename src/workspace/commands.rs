@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use horizon_workspace::commands::{CommandCategory, CommandId, CommandState, command_entries};
+use horizon_workspace::types::TabGroupId;
 use horizon_workspace::{CloseCursorOutcome, Side, Workspace};
 
 use super::{Modal, Placement, Shell};
@@ -199,9 +200,13 @@ impl Shell {
     }
 
     pub fn execute(&self, command: CommandId) {
+        self.execute_with_tab_group(command, None);
+    }
+
+    pub(super) fn execute_with_tab_group(&self, command: CommandId, group: Option<TabGroupId>) {
         let kept = self.kept();
         match command {
-            CommandId::NewTab => self.place(Placement::NewTab),
+            CommandId::NewTab => self.place(group.map_or(Placement::NewTab, Placement::NewTabIn)),
             CommandId::SplitRight => self.place(Placement::Split(Side::Right)),
             CommandId::SplitDown => self.place(Placement::Split(Side::Down)),
             CommandId::SplitLeft => self.place(Placement::Split(Side::Left)),

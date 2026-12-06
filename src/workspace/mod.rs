@@ -31,6 +31,7 @@ use horizon_theme_css::{Theme, themed};
 use horizon_ui::{El, each_layout, el, relayout};
 use horizon_ui::{Owner, Setter, Stored, effect, memo, signal};
 use horizon_workspace::title::derive_session_title;
+use horizon_workspace::types::TabGroupId;
 use horizon_workspace::{PaneId, SessionId, SessionKind, Side, SplitAxis, Workspace};
 
 use crate::plugin::Plugin;
@@ -102,6 +103,9 @@ pub(crate) mod styles {
                             opacity: 0; }
         .tab-label:hover .close { opacity: 1; }
         .tab-label .close:hover { background: var(--hover); }
+        .tabs > .new-tab { width: var(--u28); margin-left: auto; padding: 0;
+                          min-height: calc(var(--u4) * 6 + var(--line) * 2);
+                          font-size: var(--body-size); }
         .tabs.cursor .tab-label.active { background: var(--selection); border-color: var(--accent); }
         .tabs.drop { border-radius: var(--radius); background: var(--selected); }
         .tab-label.cursor { background: var(--selection); }
@@ -371,6 +375,7 @@ impl Start {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Placement {
     NewTab,
+    NewTabIn(TabGroupId),
     Split(Side),
 }
 
@@ -950,12 +955,15 @@ impl Shell {
         let kept = self.kept();
         self.change(|model| {
             let from = model.active_session_id();
-            let made = Some(match placement {
-                Placement::NewTab => model.new_tab_at_cursor_with_new_session(kind),
-                Placement::Split(side) => model.split_cursor_with_new_session(kind, side, true),
-            });
-            model.exit_workspace_mode();
+            let made = match placement {
+                Placement::NewTab => Some(model.new_tab_at_cursor_with_new_session(kind)),
+                Placement::NewTabIn(group) => model.new_tab_in_group_with_new_session(group, kind),
+                Placement::Split(side) => {
+                    Some(model.split_cursor_with_new_session(kind, side, true))
+                }
+            };
             if let Some(made) = made {
+                model.exit_workspace_mode();
                 let start = Start {
                     from,
                     ..Start::default()
@@ -1105,11 +1113,14 @@ impl Shell {
     /// A new pane at `placement` showing the plugin `plugin`.
     pub fn create_plugin(&self, plugin: horizon_workspace::PluginPane, placement: Placement) {
         self.change(|model| {
-            match placement {
-                Placement::NewTab => _ = model.new_tab_at_cursor_with_view(plugin),
-                Placement::Split(side) => _ = model.split_cursor_with_view(plugin, side),
+            let made = match placement {
+                Placement::NewTab => Some(model.new_tab_at_cursor_with_view(plugin)),
+                Placement::NewTabIn(group) => model.new_tab_in_group_with_view(group, plugin),
+                Placement::Split(side) => Some(model.split_cursor_with_view(plugin, side)),
+            };
+            if made.is_some() {
+                model.exit_workspace_mode();
             }
-            model.exit_workspace_mode();
         });
     }
 

@@ -150,6 +150,12 @@ impl Workspace {
 
     fn open_tab_in(&mut self, content: Content, at_cursor: bool) -> PaneId {
         let group_id = self.group_for_new_tab(at_cursor);
+        self.add_tab_to(group_id, content)
+            .expect("the selected tab group exists")
+    }
+
+    fn add_tab_to(&mut self, group: TabGroupId, content: Content) -> Option<PaneId> {
+        self.root.group(group)?;
         let pane = self.new_pane(content);
         let pane_id = pane.id;
         self.panes.push(pane);
@@ -158,12 +164,13 @@ impl Workspace {
             root: LayoutNode::Pane(pane_id),
             active: pane_id,
         };
-        if let Some(group) = self.root.group_mut(group_id) {
-            group.shown = tab.id;
-            group.tabs.push(tab);
-        }
-        self.note_focus(pane_id);
-        pane_id
+        let group = self
+            .root
+            .group_mut(group)
+            .expect("the selected tab group exists");
+        group.tabs.push(tab);
+        self.reveal_pane(pane_id);
+        Some(pane_id)
     }
 
     /// `activate` controls whether the new tab is shown and takes focus
@@ -198,6 +205,24 @@ impl Workspace {
     /// view.
     pub fn new_tab_at_cursor_with_view(&mut self, plugin: PluginPane) -> PaneId {
         self.open_tab_in(Content::View(plugin), true)
+    }
+
+    pub fn new_tab_in_group_with_new_session(
+        &mut self,
+        group: TabGroupId,
+        kind: SessionKind,
+    ) -> Option<SessionId> {
+        let session = SessionId::new();
+        self.add_tab_to(group, Content::Session(kind, session))?;
+        Some(session)
+    }
+
+    pub fn new_tab_in_group_with_view(
+        &mut self,
+        group: TabGroupId,
+        plugin: PluginPane,
+    ) -> Option<PaneId> {
+        self.add_tab_to(group, Content::View(plugin))
     }
 
     /// [`Self::open_tab_with_new_session_activated`] for a session-less
