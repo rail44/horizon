@@ -789,87 +789,129 @@ fn pane_of(module: ItemMod, title: Option<String>) -> syn::Result<Pane> {
     })
 }
 
-fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
-    let name = about
-        .name
-        .ok_or_else(|| error(Span::call_site(), "`name = \"..\"`"))?;
-    let title = about
-        .title
-        .ok_or_else(|| error(Span::call_site(), "`title = \"..\"`"))?;
-    let (_, items) = module
-        .content
-        .ok_or_else(|| error(module.ident.span(), "a module with its items in it"))?;
+/// What the module's items make of the plugin: what is written out as it
+/// is, and each thing the plugin has.
+struct Parts {
+    /// The module's items, as they are written out.
+    kept: Vec<Item>,
+    panes: Vec<Pane>,
+    commands: Commands,
+    opener: Option<Opener>,
+    /// The module and the component of the view the status bar shows.
+    status_bar: Option<(syn::Ident, syn::Ident)>,
+}
 
-    let mut kept = Vec::new();
-    let mut panes = Vec::<Pane>::new();
-    let mut commands = Commands::default();
-    let mut opener = None::<Opener>;
-    let mut status_bar = None::<(syn::Ident, syn::Ident)>;
-    for item in items {
-        match item {
-            Item::Mod(mut inner) => match view_of(&mut inner)? {
-                Some((Place::Pane, title)) => panes.push(pane_of(inner, title)?),
-                Some((Place::StatusBar, _)) => {
-                    if status_bar.is_some() {
-                        return Err(error(inner.ident.span(), "one view of the status bar"));
-                    }
-                    let items = (inner.content.as_ref()).map_or(&[][..], |(_, items)| items);
-                    let component = component_of(items, inner.ident.span())?;
-                    status_bar = Some((inner.ident.clone(), component));
-                    kept.push(Item::Mod(inner));
-                }
-                None => kept.push(Item::Mod(inner)),
-            },
-            Item::Fn(mut function) => {
-                let of_a_view =
-                    (function.attrs.iter()).any(|attribute| attribute.path().is_ident("create"));
-                if of_a_view {
-                    return Err(error(
-                        function.sig.ident.span(),
-                        "in the `#[view(pane)]` module whose state it makes",
-                    ));
-                }
-                if let Some(found) = opener_of(&mut function)? {
-                    if opener.is_some() {
-                        return Err(error(function.sig.ident.span(), "one `#[open(..)]`"));
-                    }
-                    opener = Some(found);
-                } else if take(&mut function.attrs, "call").is_some() {
-                    return Err(error(
-                        function.sig.ident.span(),
-                        "no `#[call]`: a view starts what goes on apart from it as a job \
-                         (`horizon_ui::guest::job`)",
-                    ));
-                } else {
-                    commands.take(&mut function)?;
-                }
-                kept.push(Item::Fn(function));
+impl Parts {
+    /// Reads the module's items, taking in each thing the plugin has.
+    fn of(items: Vec<Item>) -> syn::Result<Self> {
+        let mut parts = Self {
+            kept: Vec::new(),
+            panes: Vec::new(),
+            commands: Commands::default(),
+            opener: None,
+            status_bar: None,
+        };
+        for item in items {
+            match item {
+                Item::Mod(module) => parts.view(module)?,
+                Item::Fn(function) => parts.function(function)?,
+                other => parts.kept.push(other),
             }
-            other => kept.push(other),
         }
-    }
-    if panes.is_empty()
-        && commands.said.is_empty()
-        && opener.is_none()
-        && status_bar.is_none()
-        && about.provides.is_empty()
-    {
-        return Err(error(
-            module.ident.span(),
-            "a module marked `#[view(..)]`, a function marked `#[command(..)]` or \
-             `#[open(..)]`, or `provides = [..]`",
-        ));
+        Ok(parts)
     }
 
-    // The world, as a plugin's own WIT would say it. (Its package is not
-    // the plugin's `horizon-ext:<name>`, which the plugin's own `wit`
-    // directory declares when it provides interfaces.)
-    let package = kebab(&name);
+    /// Takes in a module: a view of a pane, of the status bar, or one
+    /// written out as it is.
+    fn view(&mut self, mut module: ItemMod) -> syn::Result<()> {
+        match view_of(&mut module)? {
+            Some((Place::Pane, title)) => self.panes.push(pane_of(module, title)?),
+            Some((Place::StatusBar, _)) => {
+                if self.status_bar.is_some() {
+                    return Err(error(module.ident.span(), "one view of the status bar"));
+                }
+                let items = (module.content.as_ref()).map_or(&[][..], |(_, items)| items);
+                let component = component_of(items, module.ident.span())?;
+                self.status_bar = Some((module.ident.clone(), component));
+                self.kept.push(Item::Mod(module));
+            }
+            None => self.kept.push(Item::Mod(module)),
+        }
+        Ok(())
+    }
+
+    /// Takes in a function: the `open`, a command, or one written out as it
+    /// is.
+    fn function(&mut self, mut function: ItemFn) -> syn::Result<()> {
+        let of_a_view =
+            (function.attrs.iter()).any(|attribute| attribute.path().is_ident("create"));
+        if of_a_view {
+            return Err(error(
+                function.sig.ident.span(),
+                "in the `#[view(pane)]` module whose state it makes",
+            ));
+        }
+        if let Some(found) = opener_of(&mut function)? {
+            if self.opener.is_some() {
+                return Err(error(function.sig.ident.span(), "one `#[open(..)]`"));
+            }
+            self.opener = Some(found);
+        } else if take(&mut function.attrs, "call").is_some() {
+            return Err(error(
+                function.sig.ident.span(),
+                "no `#[call]`: a view starts what goes on apart from it as a job \
+                 (`horizon_ui::guest::job`)",
+            ));
+        } else {
+            self.commands.take(&mut function)?;
+        }
+        self.kept.push(Item::Fn(function));
+        Ok(())
+    }
+
+    /// Whether the plugin has no view, command or `open` at all.
+    fn is_empty(&self) -> bool {
+        self.panes.is_empty()
+            && self.commands.said.is_empty()
+            && self.opener.is_none()
+            && self.status_bar.is_none()
+    }
+}
+
+/// The plugin's world, as a plugin's own WIT would say it, and the
+/// directories its WIT is read from.
+fn world(about: &About, parts: &Parts, package: &str) -> syn::Result<(String, Vec<String>)> {
     let crate_directory = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
     let mut wit = vec![concat!(env!("CARGO_MANIFEST_DIR"), "/../horizon-ui/wit").to_string()];
     let mut text = format!(
         "package horizon-plugin:{package};\n\nworld plugin {{\n    include horizon:ui/imports;\n    include horizon:ui/finder-imports;\n"
     );
+    let (interfaces, directories) = extensions(about, package, &crate_directory)?;
+    text.push_str(&interfaces);
+    wit.extend(directories);
+    for pane in &parts.panes {
+        text.push_str(&pane.interface);
+    }
+    text.push_str(&parts.commands.interface("commands"));
+    if parts.opener.is_some() {
+        text.push_str("\n    export horizon:ui/opener;\n");
+    }
+    if parts.status_bar.is_some() {
+        text.push_str("\n    export horizon:ui/status-bar;\n");
+    }
+    text.push_str("}\n");
+    Ok((text, distinct(wit)))
+}
+
+/// What the world says of other extensions: the interfaces `uses` imports
+/// and `provides` exports, and the directories their WIT is read from.
+fn extensions(
+    about: &About,
+    package: &str,
+    crate_directory: &str,
+) -> syn::Result<(String, Vec<String>)> {
+    let mut text = String::new();
+    let mut wit = Vec::new();
     for used in &about.uses {
         let Some(interface) = used.strip_prefix(PROVIDED) else {
             continue;
@@ -900,38 +942,44 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
     {
         wit.push(format!("{crate_directory}/wit"));
     }
-    // (A plugin that uses what it provides names its own directory twice.)
-    let mut read = Vec::new();
-    wit.retain(|directory| {
-        let same = std::fs::canonicalize(directory).unwrap_or_else(|_| directory.into());
-        let new = !read.contains(&same);
-        read.push(same);
-        new
-    });
-    for pane in &panes {
-        text.push_str(&pane.interface);
-    }
-    text.push_str(&commands.interface("commands"));
-    if opener.is_some() {
-        text.push_str("\n    export horizon:ui/opener;\n");
-    }
-    if status_bar.is_some() {
-        text.push_str("\n    export horizon:ui/status-bar;\n");
-    }
-    text.push_str("}\n");
+    Ok((text, wit))
+}
 
-    // The manifest: what the component's type does not carry, as JSON.
+/// The directories, each once, as they really are: a plugin that uses what
+/// it provides names its own twice.
+fn distinct(directories: Vec<String>) -> Vec<String> {
+    let mut read = Vec::new();
+    let mut distinct = Vec::new();
+    for directory in directories {
+        let same = std::fs::canonicalize(&directory).unwrap_or_else(|_| directory.clone().into());
+        if !read.contains(&same) {
+            read.push(same);
+            distinct.push(directory);
+        }
+    }
+    distinct
+}
+
+/// The manifest: what the component's type does not carry, as JSON.
+fn manifest(about: &About, parts: &Parts, name: &str, title: &str) -> String {
     let mut manifest = serde_json::json!({
         "plugin": { "name": name, "title": title },
-        "commands": commands.described(),
+        "commands": parts.commands.described(),
         "access": { "read": about.read, "write": about.write },
         "uses": about.uses,
         "provides": about.provides,
     });
-    if let Some(opener) = &opener {
+    if let Some(opener) = &parts.opener {
         manifest["opens"] = serde_json::json!(opener.types);
     }
-    let views: serde_json::Map<String, serde_json::Value> = (panes.iter())
+    manifest["views"] = serde_json::Value::Object(views(&parts.panes));
+    manifest.to_string()
+}
+
+/// Each view of a pane, as the manifest says it: its title, and how each
+/// parameter of its `create` is asked for.
+fn views(panes: &[Pane]) -> serde_json::Map<String, serde_json::Value> {
+    (panes.iter())
         .map(|pane| {
             let created: serde_json::Map<String, serde_json::Value> = (pane.asked.iter())
                 .map(|asked| {
@@ -942,27 +990,27 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
             let said = serde_json::json!({ "title": pane.title, "create": created });
             (pane.name.clone(), said)
         })
-        .collect();
-    manifest["views"] = serde_json::Value::Object(views);
-    let manifest = manifest.to_string();
-    let length = manifest.len();
-    let manifest = LitByteStr::new(manifest.as_bytes(), Span::call_site());
+        .collect()
+}
 
-    // Another extension's interface has its bindings made here.
-    let generated: Vec<&String> = (about.uses.iter())
-        .filter(|used| used.starts_with(PROVIDED))
-        .collect();
-    // (The boundary's own WIT is the SDK's, beside this crate.)
-    let world_name = format!("horizon-plugin:{package}/plugin");
-    let commands_export = (!commands.functions.is_empty()).then(|| {
-        let functions = &commands.functions;
+/// What the plugin exports beside its views: its commands, its `open`, and
+/// its status bar, each where it has one.
+struct Exports {
+    commands: Option<Tokens>,
+    opener: Option<Tokens>,
+    status_bar: Option<Tokens>,
+}
+
+fn exports(parts: &Parts) -> Exports {
+    let commands = (!parts.commands.functions.is_empty()).then(|| {
+        let functions = &parts.commands.functions;
         quote! {
             impl exports::commands::Guest for HorizonPlugin {
                 #(#functions)*
             }
         }
     });
-    let opener_export = opener.as_ref().map(|opener| {
+    let opener = parts.opener.as_ref().map(|opener| {
         let function = &opener.function;
         quote! {
             impl exports::horizon::ui::opener::Guest for HorizonPlugin {
@@ -972,7 +1020,7 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
             }
         }
     });
-    let status_bar_export = status_bar.as_ref().map(|(module, component)| {
+    let status_bar = parts.status_bar.as_ref().map(|(module, component)| {
         quote! {
             impl exports::horizon::ui::status_bar::Guest for HorizonPlugin {
                 fn mount() -> u64 {
@@ -983,8 +1031,16 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
             }
         }
     });
-    // (Derived for every record of the bindings': once each.)
-    let mut derives = Vec::<&syn::Path>::new();
+    Exports {
+        commands,
+        opener,
+        status_bar,
+    }
+}
+
+/// What is derived for every record of the bindings': once each.
+fn derived(panes: &[Pane]) -> Vec<&syn::Path> {
+    let mut derives = Vec::new();
     for derive in panes.iter().flat_map(|pane| &pane.derives) {
         let said = quote!(#derive).to_string();
         if !derives
@@ -994,7 +1050,53 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
             derives.push(derive);
         }
     }
-    let pane = panes.iter().map(|pane| &pane.module);
+    derives
+}
+
+fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
+    let name = about
+        .name
+        .as_deref()
+        .ok_or_else(|| error(Span::call_site(), "`name = \"..\"`"))?;
+    let title = about
+        .title
+        .as_deref()
+        .ok_or_else(|| error(Span::call_site(), "`title = \"..\"`"))?;
+    let (_, items) = module
+        .content
+        .ok_or_else(|| error(module.ident.span(), "a module with its items in it"))?;
+    let parts = Parts::of(items)?;
+    if parts.is_empty() && about.provides.is_empty() {
+        return Err(error(
+            module.ident.span(),
+            "a module marked `#[view(..)]`, a function marked `#[command(..)]` or \
+             `#[open(..)]`, or `provides = [..]`",
+        ));
+    }
+
+    // (The world's package is not the plugin's `horizon-ext:<name>`, which
+    // the plugin's own `wit` directory declares when it provides
+    // interfaces.)
+    let package = kebab(name);
+    let (text, wit) = world(&about, &parts, &package)?;
+    let manifest = manifest(&about, &parts, name, title);
+    let length = manifest.len();
+    let manifest = LitByteStr::new(manifest.as_bytes(), Span::call_site());
+
+    // Another extension's interface has its bindings made here.
+    let generated: Vec<&String> = (about.uses.iter())
+        .filter(|used| used.starts_with(PROVIDED))
+        .collect();
+    // (The boundary's own WIT is the SDK's, beside this crate.)
+    let world_name = format!("horizon-plugin:{package}/plugin");
+    let Exports {
+        commands: commands_export,
+        opener: opener_export,
+        status_bar: status_bar_export,
+    } = exports(&parts);
+    let derives = derived(&parts.panes);
+    let kept = &parts.kept;
+    let pane = parts.panes.iter().map(|pane| &pane.module);
     let (visibility, ident, attributes) = (&module.vis, &module.ident, &module.attrs);
     Ok(quote! {
         #(#attributes)*
