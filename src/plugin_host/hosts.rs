@@ -429,8 +429,7 @@ impl<T: Send> super::finder_imports::horizon::ui::finder::HostWithStore<T> for H
         accessor.with(|mut access| -> wasmtime::Result<()> {
             let state = access.get();
             state.may("finder", "read-file")?;
-            (state.left.lock().unwrap().asked)
-                .push(Asked::ReadFile(session_id, path, most, answer));
+            state.ask(Asked::ReadFile(session_id, path, most, answer));
             Ok(())
         })?;
         Ok(match answered.await {
