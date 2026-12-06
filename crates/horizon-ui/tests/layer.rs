@@ -514,6 +514,32 @@ fn an_element_taken_out_and_put_back_is_scrolled_where_it_was() {
 }
 
 #[test]
+fn an_element_taken_out_of_the_page_is_not_scrolled_to_once_the_box_around_it_is_gone() {
+    const SCROLLING: &str = "
+        .list { height: 100px; overflow-y: scroll; }
+        .row { height: 20px; }
+    ";
+    let mut parts = None;
+    let app = App::new(400, 300, "Test", SCROLLING, || {
+        let kept = el("div").class("row");
+        let list = el("div").class("list").child(kept);
+        let around = el("div").class("column").child(list);
+        parts = Some((kept, list, around));
+        el("div").class("column").child(around)
+    });
+    let (kept, list, around) = parts.unwrap();
+    app.resolve();
+
+    // As a tab switched away from does: the pane is kept, the boxes of
+    // its split are freed. A view in it goes on asking for a row in view.
+    list.detach();
+    around.remove();
+    kept.scroll_into_view();
+    app.run_effects();
+    app.resolve();
+}
+
+#[test]
 fn what_is_added_to_an_element_while_it_is_out_of_the_page_is_laid_out_when_it_is_back() {
     let (shown, set_shown) = signal(false);
     let mut parts = None;

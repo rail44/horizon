@@ -7,6 +7,7 @@ use any_spawner::Executor;
 use blitz_dom::{BaseDocument, NodeId};
 
 use crate::display_scale::{restyle_on_a_new_scale, round_to_device_pixels};
+use crate::el::El;
 use crate::input_method::place_input_method;
 use crate::shared::{Focus, Shared, current, enter, shared};
 
@@ -191,10 +192,10 @@ fn reveal(document: &mut BaseDocument, element: NodeId) {
         // (Blitz takes a box's own scroll off where it puts the box, as it
         // does that of the boxes around: put back, it is where the view is.)
         let scrolled = node.scroll_offset();
-        let (Some(target), Some(mut view)) = (
-            document.get_client_bounding_rect(element),
-            document.get_client_bounding_rect(id),
-        ) else {
+        // (Asked of the page, which has no box for an element taken out
+        // of it: the row of a pane in a tab not shown.)
+        let page = crate::page::Page(document);
+        let (Some(target), Some(mut view)) = (page.bounds(El(element)), page.bounds(El(id))) else {
             return;
         };
         view.x += scrolled.x;
