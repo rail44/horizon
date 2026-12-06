@@ -54,6 +54,7 @@ pub mod test_support {
             id: format!("user:{text}"),
             role: MessageRole::User,
             text: text.to_string(),
+            attachments: Vec::new(),
         })
     }
 
@@ -62,6 +63,7 @@ pub mod test_support {
             id: "assistant".to_string(),
             role: MessageRole::Assistant,
             text: text.to_string(),
+            attachments: Vec::new(),
         })
     }
 

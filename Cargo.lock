@@ -2532,6 +2532,7 @@ dependencies = [
  "any_spawner",
  "anyrender",
  "anyrender_vello_cpu",
+ "base64 0.23.1",
  "blitz-dom",
  "blitz-paint",
  "blitz-traits",

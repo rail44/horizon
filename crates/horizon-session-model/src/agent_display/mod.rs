@@ -7,7 +7,7 @@ pub mod slash;
 
 use std::rc::Rc;
 
-pub use crate::agent_model::SlashCommand;
+pub use crate::agent_model::{Attachment, SlashCommand};
 
 /// One agent session, as the pane shows it.
 #[derive(Clone, Debug, PartialEq)]
@@ -75,6 +75,8 @@ pub enum Unit {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Message {
     pub text: String,
+    /// The files and images it carries, in its order.
+    pub attachments: Vec<Attachment>,
 }
 
 /// One agent turn.

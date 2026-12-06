@@ -29,6 +29,7 @@ mod tests {
             id: text.to_string(),
             role,
             text: text.to_string(),
+            attachments: Vec::new(),
         })
     }
 

@@ -29,6 +29,8 @@ taffy = { workspace = true }
 # decodes with `image` and turns none of its formats on itself
 # (`src/files.rs`).
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+# The bytes a `data:` URL holds (`src/files.rs`).
+base64 = "0.23"
 # The page painted into pixels for a test (`testing::paint`, the `paint`
 # feature): what tests turn on, and nothing that ships takes.
 anyrender = { version = "0.15", optional = true }

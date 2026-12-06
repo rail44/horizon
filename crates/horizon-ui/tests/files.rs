@@ -52,6 +52,19 @@ fn an_image_named_by_a_file_url_is_drawn_at_its_own_size() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
+/// An image a view holds the bytes of is drawn from a `data:` URL of
+/// them; one that is not base64 is drawn as nothing.
+#[test]
+fn an_image_held_in_a_data_url_is_drawn_at_its_own_size() {
+    use base64::Engine;
+
+    let held = base64::engine::general_purpose::STANDARD.encode(PNG);
+    let url = format!("data:image/png;base64,{held}");
+    assert_eq!(laid_out(&url, (3., 2.), WHILE), (3., 2.));
+    let within = Duration::from_millis(300);
+    assert_eq!(laid_out("data:image/png,xyz", (3., 2.), within), (0., 0.));
+}
+
 #[test]
 fn a_file_that_is_not_there_is_drawn_as_nothing() {
     let missing = std::env::temp_dir().join("hz-ui-files-missing/none.png");

@@ -32,6 +32,20 @@ pub struct Message {
     pub id: String,
     pub role: MessageRole,
     pub text: String,
+    /// What a user's message carries besides its text, in its order: an
+    /// agent's has none.
+    pub attachments: Vec<Attachment>,
+}
+
+/// A file or an image a user's message carries (a `resource_link`, an
+/// embedded resource or an image among its content).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attachment {
+    /// What it is shown by: a file's name, or what the block calls it.
+    pub name: String,
+    /// The image it is, as a URL an `img` draws (a `data:` URL of its
+    /// bytes); none for a file.
+    pub image: Option<std::sync::Arc<str>>,
 }
 
 /// A message between this session and another (`session_message`,

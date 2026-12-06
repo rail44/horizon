@@ -172,8 +172,17 @@ impl AgentModel {
     fn apply_update(&mut self, update: v2::SessionUpdate) {
         match update {
             v2::SessionUpdate::UserMessageChunk(chunk) => {
-                let text = block_text(&chunk.content);
-                self.append_message(chunk.message_id.to_string(), MessageRole::User, &text);
+                let id = chunk.message_id.to_string();
+                match attachment(&chunk.content) {
+                    Some(attached) => {
+                        self.append_message(id.clone(), MessageRole::User, "");
+                        (self.message_mut(id, MessageRole::User).attachments).push(attached);
+                    }
+                    None => {
+                        let text = block_text(&chunk.content);
+                        self.append_message(id, MessageRole::User, &text);
+                    }
+                }
             }
             v2::SessionUpdate::UserMessage(message) => {
                 self.patch_message(
@@ -353,7 +362,17 @@ impl AgentModel {
         let message = self.message_mut(id, role);
         match content {
             MaybeUndefined::Undefined => {}
-            MaybeUndefined::Null => message.text.clear(),
+            MaybeUndefined::Null => {
+                message.text.clear();
+                message.attachments.clear();
+            }
+            MaybeUndefined::Value(blocks) if role == MessageRole::User => {
+                message.attachments = blocks.iter().filter_map(attachment).collect();
+                message.text = (blocks.iter())
+                    .filter(|block| attachment(block).is_none())
+                    .map(block_text)
+                    .collect();
+            }
             MaybeUndefined::Value(blocks) => message.text = blocks_text(&blocks),
         }
     }
@@ -388,6 +407,7 @@ impl AgentModel {
                     id,
                     role,
                     text: String::new(),
+                    attachments: Vec::new(),
                 }));
                 self.frame.items.len() - 1
             }
@@ -900,6 +920,50 @@ fn placeholder(block: &v2::ContentBlock) -> String {
         },
         v2::ContentBlock::Other(other) => format!("[{}]", other.type_),
         _ => "[content]".to_string(),
+    }
+}
+
+/// What a block of a user's message attaches: a file it links to or
+/// embeds, by its name, or an image, by its bytes. None for text, and for
+/// what this client does not draw (which a placeholder stands for).
+fn attachment(block: &v2::ContentBlock) -> Option<Attachment> {
+    let named = |uri: &str| {
+        let path = uri.split(['?', '#']).next().unwrap_or(uri);
+        let name = path
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or(path);
+        if name.is_empty() {
+            uri.to_string()
+        } else {
+            name.to_string()
+        }
+    };
+    match block {
+        v2::ContentBlock::ResourceLink(link) => Some(Attachment {
+            name: link.title.clone().unwrap_or_else(|| link.name.clone()),
+            image: None,
+        }),
+        v2::ContentBlock::Resource(resource) => match &resource.resource {
+            v2::EmbeddedResourceResource::TextResourceContents(contents) => Some(Attachment {
+                name: named(&contents.uri),
+                image: None,
+            }),
+            v2::EmbeddedResourceResource::BlobResourceContents(contents) => Some(Attachment {
+                name: named(&contents.uri),
+                image: None,
+            }),
+            _ => None,
+        },
+        v2::ContentBlock::Image(image) => Some(Attachment {
+            name: image
+                .uri
+                .as_deref()
+                .map_or_else(|| "image".to_string(), named),
+            image: Some(format!("data:{};base64,{}", image.mime_type.0, image.data).into()),
+        }),
+        _ => None,
     }
 }
 

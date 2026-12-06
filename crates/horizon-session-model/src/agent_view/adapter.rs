@@ -471,6 +471,7 @@ fn span_units(
                     }
                     before.push(Unit::User(Message {
                         text: message.text.clone(),
+                        attachments: message.attachments.clone(),
                     }));
                 }
             },
@@ -892,7 +893,8 @@ mod tests {
         assert_eq!(
             *transcript.units[0],
             Unit::User(Message {
-                text: "fix it".to_string()
+                text: "fix it".to_string(),
+                attachments: Vec::new(),
             })
         );
         let turns = turns(transcript);
@@ -937,6 +939,7 @@ mod tests {
                 }),
                 Unit::User(Message {
                     text: "q".to_string(),
+                    attachments: Vec::new(),
                 }),
                 Unit::Turn(Turn {
                     state: TurnState::Done,
