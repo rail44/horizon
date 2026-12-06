@@ -41,6 +41,54 @@ pub(crate) fn error_exit(stderr: &mut impl Write, message: impl std::fmt::Displa
     1
 }
 
+/// Fills in `send`'s text when the caller left it out: an explicit
+/// positional argument wins, otherwise stdin is read to EOF (the
+/// multi-line-brief pasting use case). Empty input -- an empty explicit
+/// argument or an empty stdin -- is a usage error, as `parse`'s argv
+/// problems are. After this, `text` is `Some(non_empty)`. The error is the
+/// exit code the failure ends with.
+fn resolve_send_text(
+    subcommand: &mut cli::Subcommand,
+    stdin: &mut impl Read,
+    stderr: &mut impl Write,
+) -> Result<(), u8> {
+    let cli::Subcommand::Send { text, .. } = subcommand else {
+        return Ok(());
+    };
+    if text.is_none() {
+        let mut buf = String::new();
+        if let Err(err) = stdin.read_to_string(&mut buf) {
+            return Err(error_exit(stderr, format!("failed to read stdin: {err}")));
+        }
+        *text = Some(buf);
+    }
+    if text.as_ref().is_none_or(|t| t.is_empty()) {
+        let _ = writeln!(
+            stderr,
+            "{}",
+            cli::UsageError("send requires non-empty text".to_string())
+        );
+        return Err(2);
+    }
+    Ok(())
+}
+
+/// Fills in the paths a subcommand takes from where the caller is: `new`'s
+/// files, and so the project a wiki's page is of, and `extension use`'s
+/// component.
+fn resolve_caller_paths(subcommand: &mut cli::Subcommand) {
+    match subcommand {
+        cli::Subcommand::New { directory, .. } => {
+            *directory = std::env::current_dir().unwrap_or_default();
+        }
+        cli::Subcommand::ExtensionUse { file } => {
+            let from = std::env::current_dir().unwrap_or_default();
+            *file = from.join(&*file).to_string_lossy().into_owned();
+        }
+        _ => {}
+    }
+}
+
 /// Runs one `horizon-cli` invocation end to end and returns the process
 /// exit code:
 ///
@@ -96,39 +144,10 @@ pub fn run(
         }
     };
 
-    // `send`'s text resolution: an explicit positional argument wins;
-    // otherwise read stdin to EOF (the multi-line-brief pasting use case).
-    // Empty input -- whether an empty explicit argument or an empty stdin
-    // -- is a usage error (exit 2), matching the convention `parse` already
-    // uses for argv problems. After this block `text` is `Some(non_empty)`.
-    if let cli::Subcommand::Send { text, .. } = &mut parsed.subcommand {
-        if text.is_none() {
-            let mut buf = String::new();
-            if let Err(err) = stdin.read_to_string(&mut buf) {
-                return error_exit(stderr, format!("failed to read stdin: {err}"));
-            }
-            *text = Some(buf);
-        }
-        if text.as_ref().is_none_or(|t| t.is_empty()) {
-            let _ = writeln!(
-                stderr,
-                "{}",
-                cli::UsageError("send requires non-empty text".to_string())
-            );
-            return 2;
-        }
+    if let Err(code) = resolve_send_text(&mut parsed.subcommand, stdin, stderr) {
+        return code;
     }
-
-    // `new`: a file among the arguments is a path from where the caller
-    // is, and so is the project a wiki's page is of.
-    if let cli::Subcommand::New { directory, .. } = &mut parsed.subcommand {
-        *directory = std::env::current_dir().unwrap_or_default();
-    }
-    // `extension use`: the file is a path from where the caller is.
-    if let cli::Subcommand::ExtensionUse { file } = &mut parsed.subcommand {
-        let from = std::env::current_dir().unwrap_or_default();
-        *file = from.join(&*file).to_string_lossy().into_owned();
-    }
+    resolve_caller_paths(&mut parsed.subcommand);
 
     let resolved_split = match cli::resolved_split_for(&parsed.subcommand, env_session_id.clone()) {
         Ok(resolved) => resolved,
