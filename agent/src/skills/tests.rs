@@ -96,6 +96,59 @@ fn outside_a_repository_only_the_directory_itself_is_looked_in() {
     assert_eq!(names(&found), [("here".into(), "reached".into())]);
 }
 
+#[test]
+fn a_repository_and_a_worktree_of_it_list_their_skills_the_same() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    let tree = dir.path().join("tree");
+    let home = dir.path().join("home");
+    let gitdir = repo.join(".git/worktrees/tree");
+    fs::create_dir_all(&gitdir).unwrap();
+    fs::write(gitdir.join("commondir"), "../..\n").unwrap();
+    fs::create_dir_all(tree.join("app")).unwrap();
+    fs::create_dir_all(repo.join("app")).unwrap();
+    fs::write(tree.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
+    for top in [&repo, &tree] {
+        skill(&top.join(".agents/skills"), "deploy", "the top's", "");
+        skill(
+            &top.join("app/.horizon/skills"),
+            "review",
+            "the level's",
+            "",
+        );
+    }
+    skill(&home.join(".agents/skills"), "notes", "the user's", "");
+    let prompting = Prompting::new(Some(home.clone()), vec![repo.clone()]);
+    let listed = |root: &Path| section(&find(&prompting, root), root, None).unwrap();
+
+    let at_top = listed(&repo);
+    assert_eq!(listed(&tree), at_top);
+    assert!(
+        at_top.contains("the top's (.agents/skills/deploy)"),
+        "{at_top}"
+    );
+    // A level below where the session works is not looked in.
+    assert!(!at_top.contains("the level's"), "{at_top}");
+    // The user's is outside the project: its whole path.
+    let notes = home.canonicalize().unwrap().join(".agents/skills/notes");
+    assert!(
+        at_top.contains(&format!("the user's ({})", notes.display())),
+        "{at_top}"
+    );
+
+    // From a level below, the top's skill is a level up.
+    let below = listed(&repo.join("app"));
+    assert_eq!(listed(&tree.join("app")), below);
+    assert!(
+        below.contains("the level's (.horizon/skills/review)"),
+        "{below}"
+    );
+    assert!(
+        below.contains("the top's (../.agents/skills/deploy)"),
+        "{below}"
+    );
+}
+
 fn entry(name: &str, description: &str) -> SourceEntry {
     serde_json::from_value(serde_json::json!({
         "type": "skill",
@@ -110,23 +163,23 @@ fn entry(name: &str, description: &str) -> SourceEntry {
 
 #[test]
 fn the_listing_cuts_descriptions_then_leaves_skills_out_to_fit_the_window() {
-    assert_eq!(section(&[], Some(100_000)), None);
+    assert_eq!(section(&[], Path::new("/work"), Some(100_000)), None);
     let skills: Vec<_> = (0..40)
         .map(|at| entry(&format!("skill-{at:02}"), &"long words ".repeat(30)))
         .collect();
-    let roomy = section(&skills, Some(1_000_000)).unwrap();
+    let roomy = section(&skills, Path::new("/work"), Some(1_000_000)).unwrap();
     assert!(roomy.contains(&"long words ".repeat(29)), "{roomy}");
     assert!(roomy.contains("skill-39"));
     // 2% of 100,000 tokens: 8,000 characters.
-    let cut = section(&skills, Some(100_000)).unwrap();
+    let cut = section(&skills, Path::new("/work"), Some(100_000)).unwrap();
     assert!(cut.len() <= 8_000, "{}", cut.len());
     assert!(cut.contains("skill-39") && cut.contains('…'), "{cut}");
-    let tight = section(&skills, Some(40_000)).unwrap();
+    let tight = section(&skills, Path::new("/work"), Some(40_000)).unwrap();
     assert!(tight.len() <= 3_200, "{}", tight.len());
     assert!(tight.contains("skill-00") && !tight.contains("skill-39"));
     assert!(tight.contains("more skills are not listed"), "{tight}");
     // An unknown window: 8,000 characters.
-    assert!(section(&skills, None).unwrap().len() <= 8_000);
+    assert!(section(&skills, Path::new("/work"), None).unwrap().len() <= 8_000);
 }
 
 /// Writes `text` as the `SKILL.md` of `dir`.

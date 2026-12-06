@@ -324,8 +324,15 @@ fn entry(path: &Path, at: &Path, root: &Path) -> Entry {
 }
 
 /// The system prompt's section listing `skills`, within the budget a
-/// window of `window` tokens gives; `None` when there are none.
-pub(crate) fn section(skills: &[SourceEntry], window: Option<usize>) -> Option<String> {
+/// window of `window` tokens gives; `None` when there are none. A
+/// project's skill is listed by its directory from `root`, where the
+/// session works, so a repository and a worktree of it list theirs the
+/// same; the user's by its whole path.
+pub(crate) fn section(
+    skills: &[SourceEntry],
+    root: &Path,
+    window: Option<usize>,
+) -> Option<String> {
     if skills.is_empty() {
         return None;
     }
@@ -336,6 +343,7 @@ pub(crate) fn section(skills: &[SourceEntry], window: Option<usize>) -> Option<S
                   one fits the task, or the user names it, load it with `load_skill` before \
                   acting, and follow it. Read a file a skill refers to with \
                   `load_skill(\"<skill>/<path>\")`; run its scripts from the directory given.";
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let line = |skill: &SourceEntry, cap: usize| {
         let description: String = skill.description.trim().chars().take(cap).collect();
         let cut = if description.chars().count() < skill.description.trim().chars().count() {
@@ -343,7 +351,8 @@ pub(crate) fn section(skills: &[SourceEntry], window: Option<usize>) -> Option<S
         } else {
             ""
         };
-        format!("\n- {}: {description}{cut} ({})", skill.name, skill.path)
+        let dir = directory(skill, &root);
+        format!("\n- {}: {description}{cut} ({dir})", skill.name)
     };
     let size = |lines: &[String]| header.len() + lines.iter().map(String::len).sum::<usize>();
     let longest = (skills.iter())
@@ -366,6 +375,25 @@ pub(crate) fn section(skills: &[SourceEntry], window: Option<usize>) -> Option<S
         text.push_str(&format!("\n\n({left_out} more skills are not listed.)"));
     }
     Some(text)
+}
+
+/// The directory of `skill` as the listing gives it: a project's from
+/// `root` (`..` for each level above it), the user's and any that is
+/// not at or above `root` by its whole path.
+fn directory(skill: &SourceEntry, root: &Path) -> String {
+    let path = Path::new(&skill.path);
+    if skill.global {
+        return skill.path.clone();
+    }
+    (root.ancestors().enumerate())
+        .find_map(|(above, level)| {
+            let below = path.strip_prefix(level).ok()?;
+            let from_root: PathBuf = (std::iter::repeat_n(Path::new(".."), above))
+                .chain([below])
+                .collect();
+            Some(from_root.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| skill.path.clone())
 }
 
 /// The skills of the place a session works in, for `load_skill`: found
@@ -398,7 +426,8 @@ impl<S: HasPlace + Send + Sync> SkillSource<S> for Found {
 /// a session.
 pub(crate) fn step<'a>(turn: &crate::assembly::Turn<'a>) -> Option<crate::assembly::TurnStep<'a>> {
     let prompting = &turn.run.services.prompting;
-    let scan = scan(prompting, turn.store.place().root());
+    let place = turn.store.place();
+    let scan = scan(prompting, place.root());
     let told = turn.store.data.get_or_default::<Told>();
     for unread in told.first(scan.unread) {
         eprintln!(
@@ -412,7 +441,7 @@ pub(crate) fn step<'a>(turn: &crate::assembly::Turn<'a>) -> Option<crate::assemb
             description: format!("{}: {}", unread.path.display(), unread.why),
         });
     }
-    let skills = Skills::new(&scan.skills, prompting.clone(), turn.window)?;
+    let skills = Skills::new(&scan.skills, place.root(), prompting.clone(), turn.window)?;
     Some(oi_kit_agent::machine::Step::Operation(Arc::new(skills)))
 }
 
@@ -428,16 +457,17 @@ pub(crate) struct Skills<S: 'static> {
 }
 
 impl<S: HasPlace + Send + Sync + 'static> Skills<S> {
-    /// The step for `skills`, listed within a window of `window` tokens,
+    /// The step for `skills`, listed from `root` within a window of `window` tokens,
     /// loaded again as `prompting` finds them; `None` when there are none.
     pub(crate) fn new(
         skills: &[SourceEntry],
+        root: &Path,
         prompting: Arc<Prompting>,
         window: Option<usize>,
     ) -> Option<Self> {
         Some(Self {
             loading: SkillOperation::new(Arc::new(Found { prompting })),
-            section: section(skills, window)?,
+            section: section(skills, root, window)?,
         })
     }
 }
