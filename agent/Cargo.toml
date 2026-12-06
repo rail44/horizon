@@ -1,9 +1,7 @@
 # The agent runtime: an ACP agent over its standard input and output, its
 # loop goose's oi-kit (docs/agent-oikit-runtime-design.md). A workspace of
-# its own because oi-kit-agent pins agent-client-protocol-schema to 1.9.1
-# (through goose-acp-types) while the agent extension pins 1.22.0 from the
-# same registry, and the two do not fit one lockfile. `scripts/agent.sh`
-# runs cargo here, building into the repository's `target/`.
+# its own: `scripts/agent.sh` runs cargo here, building into the
+# repository's `target/`.
 [workspace]
 members = ["."]
 resolver = "3"
@@ -31,18 +29,18 @@ path = "tests/fixtures/mcp_server.rs"
 test = false
 
 [dependencies]
-# oi-kit moves as one release; every crate of it is pinned to the same one.
-oi-kit-agent = "=0.1.0-alpha.16"
-oi-kit-providers = "=0.1.0-alpha.16"
-oi-kit-provider-types = "=0.1.0-alpha.16"
-oi-kit-context-management = "=0.1.0-alpha.16"
+# oi-kit moves as one release; every crate of it is taken at the same
+# commit: release 0.1.0-alpha.16 with its ACP crates moved to schema 1.22.0
+# (the release pins 1.9.1 through goose-acp-types, which no build with a
+# later schema from the registry can hold).
+oi-kit-agent = { git = "https://github.com/rail44/goose", rev = "03da0599a53d7dfff0b9d409ac4ae0b50c4faf43" }
+oi-kit-providers = { git = "https://github.com/rail44/goose", rev = "03da0599a53d7dfff0b9d409ac4ae0b50c4faf43" }
+oi-kit-provider-types = { git = "https://github.com/rail44/goose", rev = "03da0599a53d7dfff0b9d409ac4ae0b50c4faf43" }
+oi-kit-context-management = { git = "https://github.com/rail44/goose", rev = "03da0599a53d7dfff0b9d409ac4ae0b50c4faf43" }
 # The skill entries oi-kit's skill operation reads.
-goose-acp-types = "=0.1.0-alpha.16"
-# ACP v2's types, at the release the agent extension speaks (1.22.0). Taken
-# from the release's commit rather than the registry: goose-acp-types pins
-# the registry's crate to 1.9.1 for its own use, and one lockfile holds two
-# 1.x versions of a crate only from two sources.
-agent-client-protocol-schema = { git = "https://github.com/agentclientprotocol/agent-client-protocol", rev = "065b57951b6b2a91ac5eddd249e145d1f6d54545", default-features = false, features = ["unstable_protocol_v2"] }
+goose-acp-types = { git = "https://github.com/rail44/goose", rev = "03da0599a53d7dfff0b9d409ac4ae0b50c4faf43" }
+# ACP v2's types, at the release the agent extension speaks.
+agent-client-protocol-schema = { version = "=1.22.0", default-features = false, features = ["unstable_protocol_v2"] }
 horizon-config = { path = "../crates/horizon-config" }
 # The seam between `bash` and the runtime that contains it, and Fence.
 horizon-sandbox = { path = "../crates/horizon-sandbox" }
