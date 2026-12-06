@@ -159,13 +159,12 @@ impl Workspace {
         if let (NodeKey::Pane(moved), Some(instead)) = (b, first.representative()) {
             took_place.insert(moved, instead);
         }
-        let held = NodeKey::Pane(PaneId::new());
-        let NodeKey::Pane(holder) = held else {
-            unreachable!("a pane's key");
-        };
+        // (A pane no tree holds, to keep one view while the other takes
+        // its place.)
+        let holder = PaneId::new();
         self.root.put(a, LayoutNode::Pane(holder));
         self.root.put(b, first);
-        self.root.put(held, second);
+        self.root.put(NodeKey::Pane(holder), second);
         self.root.each_tab_mut(&mut |tab| {
             if let Some(instead) = took_place.get(&tab.active) {
                 tab.active = *instead;
