@@ -66,27 +66,30 @@ struct Checks {
 }
 
 impl Checks {
+    /// Takes in `color`: a color is one of the theme's variables, unless the
+    /// sheet may write colors out or the theme has no part in it.
     fn color(&mut self, color: &CssColor) {
         if self.written_colors {
             return;
         }
-        let given = match color {
-            CssColor::CurrentColor => true,
-            CssColor::RGBA(color) => color.alpha == 0,
+        match color {
+            // (Not the theme's to give.)
+            CssColor::CurrentColor => {}
+            // (Nothing is drawn.)
+            CssColor::RGBA(color) if color.alpha == 0 => {}
+            // (Each side of it is a color of its own.)
             CssColor::LightDark(light, dark) => {
                 self.color(light);
                 self.color(dark);
-                true
             }
-            _ => false,
-        };
-        if !given {
-            let written = (color.to_css_string(PrinterOptions::default())).unwrap_or_default();
-            self.faults.push(format!(
-                "`{}` has the color {written} written out: a color is one of the theme's \
-                 variables",
-                self.property
-            ));
+            other => {
+                let written = (other.to_css_string(PrinterOptions::default())).unwrap_or_default();
+                self.faults.push(format!(
+                    "`{}` has the color {written} written out: a color is one of the theme's \
+                     variables",
+                    self.property
+                ));
+            }
         }
     }
 }
