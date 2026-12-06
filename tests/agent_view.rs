@@ -9,7 +9,9 @@
 //! `cargo build --workspace`.
 
 use horizon_ui::testing::Driven;
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -32,6 +34,7 @@ struct Opened {
     app: App,
     shell: Shell,
     session: String,
+    opened_urls: Rc<RefCell<Vec<String>>>,
 }
 
 /// The scripted agent, where cargo builds it.
@@ -54,10 +57,8 @@ fn open(history: usize) -> Opened {
 
 /// [`open`], the shell read from `config`.
 fn open_in(history: usize, config: horizon_config::RawConfig) -> Opened {
-    // The agent reads the script from the environment it inherits; this
-    // test is the only one in its process.
-    unsafe { std::env::set_var("HORIZON_SCRIPTED_HISTORY", history.to_string()) };
-    let agents = horizon::agent_program::AgentProgram::own(scripted());
+    let mut agents = horizon::agent_program::AgentProgram::own(scripted());
+    agents.agents[0].args = vec!["--history".into(), history.to_string()];
     let mut opened = open_shell_in(agents, Workspace::mvp(), config);
     let answer = opened.answered(
         "new",
@@ -109,6 +110,8 @@ fn open_shell_in(
         built.join("horizon_agent_plugin.wasm"),
         built.join("horizon_status_bar_plugin.wasm"),
     ];
+    let opened_urls = Rc::new(RefCell::new(Vec::new()));
+    let log = opened_urls.clone();
     let (app, shell, _) = support::open_shell(
         900,
         700,
@@ -116,6 +119,7 @@ fn open_shell_in(
             model,
             extensions,
             agent_program: Some(Arc::new(agents)),
+            open_url: Some(Rc::new(move |url| log.borrow_mut().push(url.to_owned()))),
             config,
             ..Opening::default()
         },
@@ -124,6 +128,7 @@ fn open_shell_in(
         app,
         shell,
         session: String::new(),
+        opened_urls,
     };
     opened.until("the extensions", || opened.shell.extensions_read());
     opened
@@ -253,6 +258,58 @@ impl Opened {
     fn last_bottom(&self) -> f64 {
         self.span(*self.all("unit").last().unwrap()).1
     }
+}
+
+#[test]
+fn a_plain_click_opens_only_http_links_from_the_conversation() {
+    let opened = open(0);
+    opened.send("links (https://example.test/user). file:///tmp/not-a-link");
+    opened.until("the reply", || opened.text().contains("Local file"));
+    opened.click(opened.all("receipt-line")[0]);
+    opened.until("the expandable tool call", || {
+        !opened.all("opens").is_empty()
+    });
+    opened.click(opened.all("opens")[0]);
+    opened.until("the tool output", || opened.text().contains("Printed"));
+    assert!(opened.opened_urls.borrow().is_empty());
+
+    let links = opened.all("link");
+    let labels = {
+        let doc = opened.app.document();
+        let doc = doc.borrow();
+        links
+            .iter()
+            .map(|id| doc.get_node(*id).unwrap().text_content())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        labels,
+        [
+            "https://example.test/user",
+            "https://example.test/output",
+            "https://example.test/label",
+            "https://example.test/reply?a=1&b=2",
+            "http://example.test/inline",
+            "HTTPS://example.test/code",
+        ]
+    );
+    for (index, link) in links.into_iter().enumerate() {
+        opened.click(link);
+        opened.until("the URL handed to the desktop", || {
+            opened.opened_urls.borrow().len() > index
+        });
+    }
+    assert_eq!(
+        *opened.opened_urls.borrow(),
+        [
+            "https://example.test/user",
+            "https://example.test/output",
+            "https://example.test/target",
+            "https://example.test/reply?a=1&b=2",
+            "http://example.test/inline",
+            "HTTPS://example.test/code",
+        ]
+    );
 }
 
 #[test]

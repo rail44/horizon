@@ -4,6 +4,7 @@
 use std::ops::Range;
 
 use horizon_ui::{Callback, Class, El, el};
+use pulldown_cmark::utils::TextMergeWithOffset;
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 mod styles {
@@ -110,6 +111,91 @@ pub fn render_highlighted(
     on_link: Option<Callback<String>>,
     highlights: &[Highlight],
 ) -> El {
+    draw(source, headings, on_link, highlights, false)
+}
+
+/// Markdown with explicit HTTP(S) links and bare HTTP(S) URLs both clickable.
+pub fn render_with_bare_urls(source: &str, headings: Headings, on_link: Callback<String>) -> El {
+    draw(source, headings, Some(on_link), &[], true)
+}
+
+/// Append plain text, turning bare HTTP(S) URLs into clickable spans.
+pub fn linkify_text(into: El, mut text: &str, on_link: Callback<String>) -> El {
+    let mut start = 0;
+    let mut previous = None;
+    while let Some(c) = text[start..].chars().next() {
+        let at_boundary = previous.is_none_or(|c: char| {
+            !c.is_ascii_alphanumeric() && !matches!(c, '_' | '/' | '+' | '-' | '.')
+        });
+        if matches!(c, 'h' | 'H')
+            && at_boundary
+            && let Some(prefix) = http_prefix_len(&text[start..])
+        {
+            let after_prefix = start + prefix;
+            let end = after_prefix + url_tail_len(&text[after_prefix..]);
+            if end > after_prefix {
+                if start > 0 {
+                    into.text(&text[..start]);
+                }
+                let url = &text[start..end];
+                into.child(link(url.to_owned(), Some(on_link)).text(url));
+                text = &text[end..];
+                start = 0;
+                previous = url.chars().next_back();
+                continue;
+            }
+        }
+        start += c.len_utf8();
+        previous = Some(c);
+    }
+    if !text.is_empty() {
+        into.text(text);
+    }
+    into
+}
+
+fn http_prefix_len(text: &str) -> Option<usize> {
+    ["https://", "http://"].into_iter().find_map(|prefix| {
+        text.get(..prefix.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+            .then_some(prefix.len())
+    })
+}
+
+fn url_tail_len(text: &str) -> usize {
+    let mut brackets = Vec::new();
+    let mut end = 0;
+    for (at, c) in text.char_indices() {
+        match c {
+            '"' | '\'' | '<' | '>' | '`' | '“' | '”' | '‘' | '’' | '。' | '、' => break,
+            c if c.is_whitespace() || c.is_control() => break,
+            '(' => brackets.push(')'),
+            '[' => brackets.push(']'),
+            '{' => brackets.push('}'),
+            ')' | ']' | '}' if brackets.pop() != Some(c) => break,
+            '.' | ',' | ';' | ':' | '!' | '?' => continue,
+            _ => {}
+        }
+        end = at + c.len_utf8();
+    }
+    end
+}
+
+fn link(target: String, on_link: Option<Callback<String>>) -> El {
+    el("span").class(crate::LINK).on("click", move |_| {
+        if let Some(on_link) = on_link {
+            on_link.run(target.clone());
+        }
+    })
+}
+
+fn draw(
+    source: &str,
+    headings: Headings,
+    on_link: Option<Callback<String>>,
+    highlights: &[Highlight],
+    bare_urls: bool,
+) -> El {
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let body = el("div").class(styles::BODY);
@@ -126,9 +212,15 @@ pub fn render_highlighted(
         aligned: Vec::new(),
         in_head: false,
         column: 0,
+        bare_urls: if bare_urls { on_link } else { None },
+        in_link: false,
     };
-    for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
-        drawing.event(event, range, on_link);
+    let events = Parser::new_ext(source, options).into_offset_iter();
+    let event = |(value, range)| drawing.event(value, range, on_link);
+    if bare_urls {
+        TextMergeWithOffset::new(events).for_each(event);
+    } else {
+        events.for_each(event);
     }
     body
 }
@@ -155,6 +247,8 @@ struct Drawing<'a> {
     aligned: Vec<Alignment>,
     in_head: bool,
     column: usize,
+    bare_urls: Option<Callback<String>>,
+    in_link: bool,
 }
 
 impl Drawing<'_> {
@@ -178,7 +272,7 @@ impl Drawing<'_> {
                         range.end -= 1;
                     }
                     for (value, range) in text {
-                        self.text(code, &value, range);
+                        self.inline_text(code, &value, range);
                     }
                     self.open.pop();
                     return;
@@ -264,12 +358,12 @@ impl Drawing<'_> {
                     Tag::Strong => el("strong"),
                     Tag::Strikethrough => el("s"),
                     Tag::Link { dest_url, .. } => {
-                        let target = dest_url.to_string();
-                        el("span").class(crate::LINK).on("click", move |_| {
-                            if let Some(on_link) = on_link {
-                                on_link.run(target.clone());
-                            }
-                        })
+                        self.in_link = true;
+                        if self.bare_urls.is_some() && http_prefix_len(&dest_url).is_none() {
+                            el("span")
+                        } else {
+                            link(dest_url.to_string(), on_link)
+                        }
                     }
                     Tag::Table(alignments) => {
                         self.aligned = alignments;
@@ -307,6 +401,9 @@ impl Drawing<'_> {
             }
             Event::End(TagEnd::Paragraph | TagEnd::Item) if self.open.len() == 1 => {}
             Event::End(end) => {
+                if end == TagEnd::Link {
+                    self.in_link = false;
+                }
                 if end == TagEnd::TableHead {
                     self.in_head = false;
                 }
@@ -317,11 +414,11 @@ impl Drawing<'_> {
                     self.open.pop();
                 }
             }
-            Event::Text(text) => self.text(top, &text, range),
+            Event::Text(text) => self.inline_text(top, &text, range),
             Event::Code(code) => {
                 let element = el("code");
                 top.child(element);
-                self.text(element, &code, range);
+                self.inline_text(element, &code, range);
             }
             Event::SoftBreak => self.text(top, " ", range),
             Event::HardBreak => {
@@ -343,8 +440,16 @@ impl Drawing<'_> {
                 }
                 top.child(task);
             }
-            Event::Html(html) | Event::InlineHtml(html) => self.text(top, &html, range),
+            Event::Html(html) | Event::InlineHtml(html) => self.inline_text(top, &html, range),
             _ => {}
+        }
+    }
+
+    fn inline_text(&self, into: El, value: &str, range: Range<usize>) {
+        if let Some(on_link) = self.bare_urls.filter(|_| !self.in_link) {
+            linkify_text(into, value, on_link);
+        } else {
+            self.text(into, value, range);
         }
     }
 

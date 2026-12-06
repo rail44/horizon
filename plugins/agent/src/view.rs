@@ -21,7 +21,7 @@ use horizon_ui::{Setter, memo, signal};
 
 use horizon_components::{
     self as components, Button, ButtonKind, ButtonSize, Chip, FLOATING, Field,
-    Notice as NoticeView, NoticeTone, PickerList, PickerRow, Prompt, stepped,
+    Notice as NoticeView, NoticeTone, PickerList, PickerRow, Prompt, markdown, stepped,
 };
 use horizon_ui::keys::Key;
 use keyboard_types::Key as Pressed;
@@ -419,9 +419,10 @@ fn build(shown: Shown, ask: Callback<Asked>) -> El {
         el("div").class(styles::UNIT).children(built(
             move || Some(shape()),
             move |shape| match shape {
-                Shape::User(text) => el("div")
-                    .class((styles::USER, components::CARD, components::CARD_SENT))
-                    .text(text),
+                Shape::User(text) => with_urls(
+                    el("div").class((styles::USER, components::CARD, components::CARD_SENT)),
+                    &text,
+                ),
                 Shape::Notice(notice) => notice_line(&notice),
                 Shape::Turn => {
                     let turn = memo(turn);
@@ -748,6 +749,14 @@ impl horizon_ui::Keyed for Part {
     }
 }
 
+fn open_link() -> Callback<String> {
+    Callback::new(|url: String| horizon_ui::guest::open_url(&url))
+}
+
+fn with_urls(into: El, text: &str) -> El {
+    markdown::linkify_text(into, text, open_link())
+}
+
 /// One whole turn, following it as it goes on: its text and its receipt
 /// lines in order; while it runs, the line that says what it does now,
 /// with `Stop`; once it has ended, how, and how long it took, at the right.
@@ -770,10 +779,10 @@ fn turn_card(turn: Accessor<Turn>, state: Agent) -> El {
                         TurnPart::Receipt(_) => None,
                     },
                     |text| {
-                        horizon_components::markdown::render(
+                        markdown::render_with_bare_urls(
                             &text,
-                            horizon_components::markdown::Headings::Scaled,
-                            None,
+                            markdown::Headings::Scaled,
+                            open_link(),
                         )
                     },
                 )),
@@ -1074,7 +1083,7 @@ fn call_body(body: &CallBody) -> El {
                     el("div")
                         .class((styles::DIFF_LINE, kind))
                         .child(el("span").class((styles::MONO, styles::MARK)).text(mark))
-                        .child(el("span").class(styles::MONO).text(&line.text)),
+                        .child(with_urls(el("span").class(styles::MONO), &line.text)),
                 );
             }
             diff
@@ -1083,7 +1092,7 @@ fn call_body(body: &CallBody) -> El {
             let output = el("div").class(styles::OUTPUT).children(
                 lines
                     .iter()
-                    .map(|line| el("div").class(styles::MONO).text(line)),
+                    .map(|line| with_urls(el("div").class(styles::MONO), line)),
             );
             let block = el("div").child(output);
             if *omitted > 0 {
@@ -1095,10 +1104,13 @@ fn call_body(body: &CallBody) -> El {
             }
             block
         }
-        CallBody::Text(text) => NoticeView {
-            tone: NoticeTone::Muted,
-            text: text.as_str().into(),
-        }
-        .class(styles::NOTICE),
+        CallBody::Text(text) => with_urls(
+            NoticeView {
+                tone: NoticeTone::Muted,
+                text: "".into(),
+            }
+            .class(styles::NOTICE),
+            text,
+        ),
     }
 }

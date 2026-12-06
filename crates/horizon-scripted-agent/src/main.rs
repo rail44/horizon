@@ -24,6 +24,7 @@
 //!   `thought it over`;
 //! - `tools <n>`: it calls a tool n times, each after a thought, the
 //!   call running for 40 ms, then says `read <n> files`;
+//! - `links <text>`: it sends tool output and a Markdown reply with URLs;
 //! - `plan`, `plan text`: it makes a plan, a list of five steps or a
 //!   Markdown one, tells the context and cost so far, and says `planned`;
 //! - `job`: it starts background work, `sleep 600` in a terminal
@@ -463,6 +464,28 @@ fn main() {
                         std::thread::sleep(std::time::Duration::from_millis(10));
                     }
                     agent(&session, &format!("read {count} files"));
+                    idle(&session);
+                } else if text.starts_with("links ") {
+                    user(&session, &text);
+                    running(&session);
+                    let call = v2::ToolCallUpdate::new("links-tool")
+                        .title("Print URLs")
+                        .kind(v2::ToolKind::Execute)
+                        .content(vec![v2::ToolCallContent::Content(Box::new(
+                            v2::Content::new(v2::ContentBlock::from(
+                                "Printed (https://example.test/output).",
+                            )),
+                        ))])
+                        .status(v2::ToolCallStatus::Completed);
+                    update(&session, v2::SessionUpdate::ToolCallUpdate(call));
+                    agent(
+                        &session,
+                        "[https://example.test/label](https://example.test/target) and \
+                         (https://example.test/reply?a=1&amp;b=2).\n\n\
+                         `http://example.test/inline`\n\n\
+                         ```text\nHTTPS://example.test/code\n```\n\n\
+                         [Local file](file:///tmp/document) and [https://example.test/inert](mailto:test@example.test).",
+                    );
                     idle(&session);
                 } else if text == "plan" || text == "plan text" {
                     // A plan, as a list or as Markdown, and the context and
