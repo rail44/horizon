@@ -554,6 +554,71 @@ fn the_commands_offered_are_the_last_list_the_agent_gave() {
     assert!(model.commands.is_empty());
 }
 
+/// What a user's message carries besides its text is kept apart from
+/// the text, in its order: a file linked or embedded by its name, an
+/// image by its bytes; whether the message comes whole or in chunks. What
+/// this client does not draw stays a line of what it is.
+#[test]
+fn a_users_message_keeps_the_files_and_images_it_carries_apart_from_its_text() {
+    let carried = |model: &AgentModel| {
+        let AgentFrameItem::Message(message) = &model.frame.items[0] else {
+            panic!("a message");
+        };
+        let names: Vec<_> = (message.attachments.iter())
+            .map(|attached| {
+                (
+                    attached.name.clone(),
+                    attached.image.as_deref().map(str::to_string),
+                )
+            })
+            .collect();
+        (message.text.clone(), names)
+    };
+    let blocks = json!([
+        { "type": "text", "text": "Look: " },
+        { "type": "resource_link", "name": "plan.md", "uri": "file:///w/plan.md" },
+        { "type": "resource", "resource": { "uri": "file:///w/src/notes%20a.txt", "text": "N" } },
+        { "type": "image", "data": "AAAA", "mimeType": "image/png" },
+        { "type": "audio", "data": "", "mimeType": "audio/wav" },
+    ]);
+    let expected = (
+        "Look: \n[audio: audio/wav]\n".to_string(),
+        vec![
+            ("plan.md".to_string(), None),
+            ("notes a.txt".to_string(), None),
+            (
+                "image".to_string(),
+                Some("data:image/png;base64,AAAA".to_string()),
+            ),
+        ],
+    );
+    let mut whole = AgentModel::default();
+    apply(
+        &mut whole,
+        wire(json!({ "sessionUpdate": "user_message", "messageId": "m", "content": blocks })),
+    );
+    assert_eq!(carried(&whole), expected);
+    let mut chunked = AgentModel::default();
+    for block in blocks.as_array().unwrap() {
+        apply(
+            &mut chunked,
+            wire(json!({
+                "sessionUpdate": "user_message_chunk", "messageId": "m", "content": block,
+            })),
+        );
+    }
+    assert_eq!(carried(&chunked), expected);
+    // Sent again without them, it carries none.
+    apply(
+        &mut whole,
+        wire(json!({
+            "sessionUpdate": "user_message", "messageId": "m",
+            "content": [{ "type": "text", "text": "Look" }],
+        })),
+    );
+    assert_eq!(carried(&whole), ("Look".to_string(), Vec::new()));
+}
+
 #[test]
 fn a_block_that_is_not_text_is_said_in_a_line_of_what_it_is() {
     let mut model = AgentModel::default();

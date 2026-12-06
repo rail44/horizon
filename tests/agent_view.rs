@@ -320,6 +320,18 @@ fn a_plain_click_opens_only_http_links_from_the_conversation() {
             "HTTPS://example.test/code",
         ]
     );
+    // The pointer on the link whose text is another URL than its target:
+    // the target is said over the composer, until the pointer leaves.
+    let label = opened.all("link")[2];
+    let (x, y) = horizon_ui::testing::middle(&opened.app, label);
+    horizon_ui::testing::move_to(&opened.app, x, y);
+    opened.until("the link's target", || {
+        (opened.all("link-target").first())
+            .is_some_and(|said| opened.text_of(*said) == "https://example.test/target")
+    });
+    let (x, y) = horizon_ui::testing::middle(&opened.app, opened.field());
+    horizon_ui::testing::move_to(&opened.app, x, y);
+    opened.until("the target gone", || opened.all("link-target").is_empty());
     // A second turn's call is its own: the first turn's is not patched.
     opened.send("links (https://example.test/again).");
     opened.until("the second turn's receipt", || {
@@ -1754,6 +1766,63 @@ fn paint_the_plan() {
     });
     opened.settle();
     horizon_ui::testing::paint(&opened.app).write_ppm(out.join("plan-text-open.ppm"));
+}
+
+/// What is attached to a prompt and to a message sent, the files after an
+/// `@`, and where a link goes, in this machine's theme. Pictures for a
+/// person to look at; run by hand.
+#[test]
+#[ignore = "writes pictures for a person: set HORIZON_AGENT_OUT"]
+fn paint_what_a_prompt_carries() {
+    let out = PathBuf::from(std::env::var("HORIZON_AGENT_OUT").expect("HORIZON_AGENT_OUT"));
+    std::fs::create_dir_all(&out).unwrap();
+    let shot = std::fs::read(std::env::var("HORIZON_AGENT_SHOT").expect("HORIZON_AGENT_SHOT"))
+        .expect("the picture to paste");
+    let paste = |opened: &Opened| {
+        let field = focused(opened).expect("the focus");
+        assert!(horizon_ui::image_paste::paste(
+            field,
+            "image/png",
+            shot.clone()
+        ));
+        opened.app.resolve();
+    };
+    let opened = open_given(0, painted_config("HORIZON_AGENT_BUILT_IN"), &["--images"]);
+    let session = SessionId::from_uuid(opened.session.parse().unwrap());
+    let here = std::env::current_dir().unwrap();
+    (opened.shell.set_model).update(|model| model.set_session_start_directory(session, here));
+    let composer = opened.all("composer")[0];
+    opened.click(opened.field());
+    for name in ["hosted.rs", "plugin.wit"] {
+        opened.commit(&format!("@{name}"));
+        opened.until("the file", || !commands_offered(&opened).is_empty());
+        opened.press(NamedKey::Enter, Code::Enter, false);
+        opened.until("the files put away", || {
+            commands_offered(&opened).is_empty()
+        });
+    }
+    paste(&opened);
+    opened.until("three attached", || attached(&opened, composer).len() == 3);
+    opened.commit("why does a new tab start here?");
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the answer", || opened.text().contains("answer to:"));
+    opened.send("links x");
+    opened.until("the reply", || opened.text().contains("Local file"));
+    opened.commit("compare with @work");
+    opened.until("the files", || !commands_offered(&opened).is_empty());
+    paste(&opened);
+    opened.settle();
+    opened.settle();
+    horizon_ui::testing::paint(&opened.app).write_ppm(out.join("1-attached.ppm"));
+    opened.press(NamedKey::Escape, Code::Escape, false);
+    let label = opened.all("link")[0];
+    let (x, y) = horizon_ui::testing::middle(&opened.app, label);
+    horizon_ui::testing::move_to(&opened.app, x, y);
+    opened.until("the link's target", || {
+        !opened.all("link-target").is_empty()
+    });
+    opened.settle();
+    horizon_ui::testing::paint(&opened.app).write_ppm(out.join("2-link-target.ppm"));
 }
 
 /// The config a picture is painted in: this machine's, or the built-in one

@@ -937,7 +937,7 @@ fn attachment(block: &v2::ContentBlock) -> Option<Attachment> {
         if name.is_empty() {
             uri.to_string()
         } else {
-            name.to_string()
+            unescaped(name)
         }
     };
     match block {
@@ -965,6 +965,30 @@ fn attachment(block: &v2::ContentBlock) -> Option<Attachment> {
         }),
         _ => None,
     }
+}
+
+/// `name`, a part of a URI's path, with each `%XX` as the byte it stands
+/// for; as it is, where that is not UTF-8.
+fn unescaped(name: &str) -> String {
+    let mut bytes = Vec::with_capacity(name.len());
+    let mut rest = name.as_bytes();
+    while let Some((&byte, after)) = rest.split_first() {
+        let escaped = (byte == b'%' && after.len() >= 2)
+            .then(|| std::str::from_utf8(&after[..2]).ok())
+            .flatten()
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match escaped {
+            Some(byte) => {
+                bytes.push(byte);
+                rest = &after[2..];
+            }
+            None => {
+                bytes.push(byte);
+                rest = after;
+            }
+        }
+    }
+    String::from_utf8(bytes).unwrap_or_else(|_| name.to_string())
 }
 
 fn blocks_text(blocks: &[v2::ContentBlock]) -> String {

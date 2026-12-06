@@ -114,12 +114,23 @@ pub fn render_highlighted(
     draw(source, headings, on_link, highlights, None)
 }
 
+/// What the links of Markdown drawn with [`render_with_bare_urls`] tell.
+#[derive(Clone, Copy)]
+pub struct Links {
+    /// A link clicked: its target.
+    pub open: Callback<String>,
+    /// The target of the link the pointer is on, where the link's text is
+    /// not its target, and none as the pointer leaves it: what a click on
+    /// it would open, for a person to see first.
+    pub target: Callback<Option<String>>,
+}
+
 /// Markdown whose links are clickable: the explicit ones, and the HTTP(S)
-/// URLs written out in its text, which `on_link` is told of. A URL written
+/// URLs written out in its text, which `links` is told of. A URL written
 /// out is a URL whole: Markdown's own syntax within it is its text, not an
 /// element.
-pub fn render_with_bare_urls(source: &str, headings: Headings, on_link: Callback<String>) -> El {
-    draw(source, headings, Some(on_link), &[], Some(on_link))
+pub fn render_with_bare_urls(source: &str, headings: Headings, links: Links) -> El {
+    draw(source, headings, Some(links.open), &[], Some(links))
 }
 
 /// `text`, plain, into `into`: each HTTP(S) URL written out in it a link
@@ -259,8 +270,9 @@ fn draw(
     headings: Headings,
     on_link: Option<Callback<String>>,
     highlights: &[Highlight],
-    bare_urls: Option<Callback<String>>,
+    links: Option<Links>,
 ) -> El {
+    let bare_urls = links.map(|links| links.open);
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let body = el("div").class(styles::BODY);
@@ -287,6 +299,8 @@ fn draw(
         next_url: 0,
         url: None,
         in_link: false,
+        on_target: links.map(|links| links.target),
+        link: None,
     };
     let events = Parser::new_ext(source, options).into_offset_iter();
     let event = |(value, range)| drawing.event(value, range);
@@ -332,6 +346,10 @@ struct Drawing<'a> {
     /// The URL being drawn: Markdown's syntax may part it over events.
     url: Option<OpenUrl>,
     in_link: bool,
+    /// What is told of the target the pointer is on.
+    on_target: Option<Callback<Option<String>>>,
+    /// The explicit link being drawn: its target, and its text so far.
+    link: Option<(String, String)>,
 }
 
 /// A URL of the source being drawn, and its text so far: the bytes it is,
@@ -468,6 +486,7 @@ impl Drawing<'_> {
                     Tag::Strikethrough => el("s"),
                     Tag::Link { dest_url, .. } => {
                         self.in_link = true;
+                        self.link = Some((dest_url.to_string(), String::new()));
                         // (Only HTTP(S) is opened; a link that goes
                         // elsewhere is drawn as the text it shows.)
                         if self.bare_urls.is_some() && http_prefix_len(&dest_url).is_none() {
@@ -514,6 +533,17 @@ impl Drawing<'_> {
             Event::End(end) => {
                 if end == TagEnd::Link {
                     self.in_link = false;
+                    // A link whose text is not where it goes tells where,
+                    // while the pointer is on it.
+                    if let (Some((target, text)), Some(on_target)) =
+                        (self.link.take(), self.on_target)
+                        && text.trim() != target
+                        && http_prefix_len(&target).is_some()
+                    {
+                        (self.top())
+                            .on("pointerenter", move |_| on_target.run(Some(target.clone())))
+                            .on("pointerleave", move |_| on_target.run(None));
+                    }
                 }
                 if end == TagEnd::TableHead {
                     self.in_head = false;
@@ -525,8 +555,16 @@ impl Drawing<'_> {
                     self.open.pop();
                 }
             }
-            Event::Text(text) => self.text_with_urls(top, &text, range),
+            Event::Text(text) => {
+                if let Some((_, shown)) = &mut self.link {
+                    shown.push_str(&text);
+                }
+                self.text_with_urls(top, &text, range)
+            }
             Event::Code(code) => {
+                if let Some((_, shown)) = &mut self.link {
+                    shown.push_str(&code);
+                }
                 let element = el("code");
                 top.child(element);
                 self.code_text(element, &code, range);

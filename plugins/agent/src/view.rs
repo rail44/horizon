@@ -138,6 +138,12 @@ pub(crate) mod styles {
                          padding: 0 var(--u4); border-radius: var(--radius);
                          background: var(--background); color: var(--text-muted);
                          cursor: pointer; }
+        .link-target { position: absolute; z-index: 50; left: var(--u8); bottom: 100%;
+                       max-width: 90%; padding: 0 var(--u8); font-size: var(--micro-size);
+                       line-height: var(--micro-line); color: var(--text-muted);
+                       background: var(--background); border: var(--line) solid var(--border);
+                       border-radius: var(--radius); overflow: hidden;
+                       text-overflow: ellipsis; white-space: nowrap; }
         .refused { padding: 0 var(--u12); font-size: var(--meta-size);
                    line-height: var(--meta-line); color: var(--warning); }
         .usage { white-space: nowrap; }
@@ -246,6 +252,9 @@ struct Agent {
     /// The session's files that match the path being typed after an `@`,
     /// until Escape puts them away.
     files: Accessor<Vec<String>>,
+    /// The target of the link the pointer is on, where the link's text is
+    /// not its target.
+    set_link_target: Setter<Option<String>>,
     /// An image was pasted that the agent does not take, and nothing has
     /// been typed since.
     set_refused: Setter<bool>,
@@ -457,6 +466,7 @@ fn build(view: AgentView) -> El {
     let (dismissed, set_dismissed) = signal(false);
     let (attached, set_attached) = signal(Vec::<Attached>::new());
     let (refused, set_refused) = signal(false);
+    let (link_target, set_link_target) = signal(None::<String>);
     let commands = memo(move |_| {
         shown
             .with(|shown| (shown.as_ref()).map(|shown| shown.commands.clone()))
@@ -515,6 +525,7 @@ fn build(view: AgentView) -> El {
                 None => Vec::new(),
             }),
         }),
+        set_link_target,
         set_refused,
         offered: memo(move |_| match dismissed.get() {
             true => Vec::new(),
@@ -673,6 +684,12 @@ fn build(view: AgentView) -> El {
     composer.children(built(
         move || state.plan.get(),
         move |plan| plan_block(plan, state),
+    ));
+    // Where the link under the pointer goes, said over the composer's left
+    // end while its text does not say it.
+    let composer = composer.children(built(
+        move || link_target.get(),
+        |target| el("div").class(styles::LINK_TARGET).text(target),
     ));
     // An image pasted is attached, where the agent takes one; where it
     // takes none, that is said until something is typed.
@@ -1027,11 +1044,16 @@ fn turn_card(turn: Accessor<Turn>, state: Agent) -> El {
                         TurnPart::Text(text) => Some(text),
                         TurnPart::Receipt(_) => None,
                     },
-                    |text| {
+                    move |text| {
                         markdown::render_with_bare_urls(
                             &text,
                             markdown::Headings::Scaled,
-                            open_link(),
+                            markdown::Links {
+                                open: open_link(),
+                                target: Callback::new(move |target| {
+                                    state.set_link_target.set(target);
+                                }),
+                            },
                         )
                     },
                 )),

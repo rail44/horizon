@@ -41,7 +41,10 @@ pub(super) fn read(blocks: &[v2::ContentBlock]) -> Result<Prompt, RpcError> {
             _ => {}
         }
     }
-    if blocks.iter().any(|block| !matches!(block, v2::ContentBlock::Text(_))) {
+    if blocks
+        .iter()
+        .any(|block| !matches!(block, v2::ContentBlock::Text(_)))
+    {
         prompt.sent = serde_json::to_value(blocks).ok();
     }
     Ok(prompt)

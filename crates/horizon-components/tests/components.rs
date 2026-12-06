@@ -1145,25 +1145,34 @@ fn markdown_text_keeps_where_in_the_source_it_is() {
 
 /// Markdown asked for its bare URLs tells the URLs written out in it,
 /// whole: the emphasis inside one is its text, the emphasis round one is
-/// not, an apostrophe within a word is its own, and its code has them too. An explicit link is the
-/// author's, and only HTTP(S) is a link.
+/// not, an apostrophe within a word is its own, and its code has them too.
+/// An explicit link is the author's, and only HTTP(S) is a link; one whose
+/// text is not its target tells its target while the pointer is on it.
 #[test]
 fn markdown_bare_urls_are_links_where_they_are_written_out() {
-    use horizon_components::markdown::{Headings, render_with_bare_urls};
+    use horizon_components::markdown::{Headings, Links, render_with_bare_urls};
 
     const TEXT: &str = "See https://a.test/_draft_/report and https://a.test/O'Reilly.\n\n\
                         **https://a.test/strong** and *https://a.test/em*.\n\n\
                         `https://a.test/inline`\n\n\
                         ```\nhttps://a.test/code\n```\n\n\
                         [https://a.test/label](https://a.test/target) and \
-                        [file](file:///tmp/one).\n";
+                        [file](file:///tmp/one).\n\n\
+                        [https://a.test/same](https://a.test/same)\n";
     let told = Rc::new(RefCell::new(Vec::new()));
     let heard = told.clone();
+    let targets = Rc::new(RefCell::new(Vec::new()));
+    let over = targets.clone();
     let app = open(move || {
         render_with_bare_urls(
             TEXT,
             Headings::Scaled,
-            Callback::new(move |url: String| heard.borrow_mut().push(url)),
+            Links {
+                open: Callback::new(move |url: String| heard.borrow_mut().push(url)),
+                target: Callback::new(move |target: Option<String>| {
+                    over.borrow_mut().push(target);
+                }),
+            },
         )
     });
     let links = all(&app, "link");
@@ -1184,7 +1193,19 @@ fn markdown_bare_urls_are_links_where_they_are_written_out() {
             "https://a.test/inline",
             "https://a.test/code",
             "https://a.test/label",
+            "https://a.test/same",
         ]
+    );
+    // The pointer on each link in turn, then off them all: only the link
+    // whose text is another URL than its target tells where it goes.
+    for link in &links {
+        let (x, y) = horizon_ui::testing::middle(&app, *link);
+        horizon_ui::testing::move_to(&app, x, y);
+    }
+    horizon_ui::testing::move_to(&app, 1., 599.);
+    assert_eq!(
+        *targets.borrow(),
+        [Some("https://a.test/target".to_string()), None]
     );
     for (index, link) in links.iter().enumerate() {
         click(&app, *link, 0.5, 0.5);
@@ -1200,6 +1221,7 @@ fn markdown_bare_urls_are_links_where_they_are_written_out() {
             "https://a.test/inline",
             "https://a.test/code",
             "https://a.test/target",
+            "https://a.test/same",
         ]
     );
 }
