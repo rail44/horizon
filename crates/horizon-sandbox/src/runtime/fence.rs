@@ -124,18 +124,14 @@ pub(super) fn settings(containment: &Containment) -> Value {
     }
     let mut writable = paths(&containment.writable);
     writable.extend(paths(containment.temp_dir.as_slice()));
-    let mut settings = json!({
+    json!({
         "network": network,
         "filesystem": {
             "allowWrite": writable,
             "denyWrite": paths(&containment.read_only),
         },
         "command": { "useDefaults": false },
-    });
-    if !containment.mach_services.is_empty() {
-        settings["macos"] = json!({ "mach": { "lookup": containment.mach_services } });
-    }
-    settings
+    })
 }
 
 /// The host of one of Fence's monitor lines for a refused connection:

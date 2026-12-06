@@ -393,8 +393,6 @@ cyan = "#56b6c2"
 #               approved for that call only. web_fetch reaches these
 #               hosts without asking, and a host a person lets it reach
 #               stays open for the session, for bash too.
-#   mach_services — macOS only: services a contained call may look up
-#           (Fence's `macos.mach.lookup`).
 #
 # Refused with a warning on stderr (and ignored): a tree that is $HOME
 # itself, "/", or a system directory such as /usr, /etc, /var, /tmp; a

@@ -50,7 +50,7 @@ const SECTIONS: &[Section] = &[
 /// Keys a single `[[grants.project]]` entry recognizes. Checked separately
 /// from [`SECTIONS`], which only walks a top-level table's own keys and so
 /// can't see inside an array of tables.
-const PROJECT_GRANT_KEYS: &[&str] = &["root", "trees", "network", "mach_services"];
+const PROJECT_GRANT_KEYS: &[&str] = &["root", "trees", "network"];
 
 /// Keys a single `[agents.<name>]` entry recognizes: checked apart, as
 /// `SECTIONS` walks only a section's own keys, here the agents' names.

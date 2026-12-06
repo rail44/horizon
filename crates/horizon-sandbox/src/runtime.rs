@@ -32,8 +32,6 @@ pub struct Containment {
     pub domains: Vec<String>,
     /// Ports on the host's `127.0.0.1` the command may connect to.
     pub loopback_ports: Vec<u16>,
-    /// macOS services the command may look up.
-    pub mach_services: Vec<String>,
     /// The command's temporary directory: writable, and its `TMPDIR`. A
     /// directory the caller keeps across calls keeps their files; `None`
     /// leaves the runtime's own, which may not outlive the call.

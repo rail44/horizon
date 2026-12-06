@@ -94,9 +94,6 @@ pub struct RawProjectGrant {
     /// the session's network-proxy allowlist. Replaces the short-lived
     /// `loopback_connect` key with no compatibility alias.
     pub network: Vec<String>,
-    /// macOS services a contained call of this project may look up
-    /// (Fence's `macos.mach.lookup`).
-    pub mach_services: Vec<String>,
 }
 
 /// A validated `[[grants.project]]` entry: absolute paths, `~` already
@@ -112,8 +109,6 @@ pub struct ProjectGrant {
     /// Validated domain names dispatched from `network`, pre-seeded into a
     /// spawned session's `SessionDomainPolicy`.
     pub domains: Vec<String>,
-    /// Validated macOS security services dispatched from `mach_services`.
-    pub mach_services: Vec<String>,
 }
 
 /// The trees granted to a session whose project root is `project_root`.
@@ -134,16 +129,6 @@ pub fn loopback_connect_for_project(
     project_root: &Path,
 ) -> Vec<SocketAddr> {
     collect_for_project(entries, project_root, |entry| &entry.loopback_connect)
-}
-
-/// The macOS security services granted to a session whose project root is
-/// `project_root`,
-/// dispatched from `mach_services` entries. Same exact-root matching as
-/// [`trees_for_project`]/[`loopback_connect_for_project`]/
-/// [`domains_for_project`]; several entries naming the same root
-/// contribute all of their services.
-pub fn mach_services_for_project(entries: &[ProjectGrant], project_root: &Path) -> Vec<String> {
-    collect_for_project(entries, project_root, |entry| &entry.mach_services)
 }
 
 /// The domain names granted to a session whose project root is
@@ -264,7 +249,6 @@ mod tests {
             root: root.to_string(),
             trees: trees.iter().map(|tree| tree.to_string()).collect(),
             network: Vec::new(),
-            mach_services: Vec::new(),
         }
     }
 
@@ -281,7 +265,6 @@ mod tests {
                 trees: vec![PathBuf::from("/home/someone/.cargo")],
                 loopback_connect: Vec::new(),
                 domains: Vec::new(),
-                mach_services: Vec::new(),
             }]
         );
     }
@@ -414,7 +397,6 @@ mod tests {
             root: root.to_string(),
             trees: Vec::new(),
             network: network.iter().map(|s| s.to_string()).collect(),
-            mach_services: Vec::new(),
         }
     }
 
@@ -619,7 +601,6 @@ mod tests {
             root: "relative".into(),
             trees: vec!["relative".into()],
             network: vec!["https://bad".into()],
-            mach_services: vec!["not a service".into()],
         };
         let (resolved, warnings) = resolve(std::slice::from_ref(&invalid), None);
         assert!(resolved.is_empty());
@@ -632,10 +613,9 @@ mod tests {
             }],
             None,
         );
-        assert_eq!(warnings.len(), 3);
+        assert_eq!(warnings.len(), 2);
         assert!(warnings[0].contains("tree"));
         assert!(warnings[1].contains("network entry"));
-        assert!(warnings[2].contains("mach_services entry"));
     }
 
     #[test]
@@ -645,7 +625,6 @@ mod tests {
             trees: vec![format!("/cache/{number}").into()],
             loopback_connect: vec![format!("127.0.0.1:{number}").parse().unwrap()],
             domains: vec![format!("{number}.example")],
-            mach_services: vec![format!("service.{number}")],
         };
         let entries = [
             grant("/project", 2),
@@ -668,10 +647,6 @@ mod tests {
         assert_eq!(
             domains_for_project(&entries, root),
             ["2.example", "1.example"]
-        );
-        assert_eq!(
-            mach_services_for_project(&entries, root),
-            ["service.2", "service.1"]
         );
     }
 }

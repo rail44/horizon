@@ -32,13 +32,11 @@ pub fn resolve(
         };
         let trees = resolve_trees(entry, home, &mut warnings);
         let (loopback_connect, domains) = resolve_network(entry, &mut warnings);
-        let mach_services = resolve_mach_services(entry, &mut warnings);
         resolved.push(ProjectGrant {
             root,
             trees,
             loopback_connect,
             domains,
-            mach_services,
         });
     }
 
@@ -119,22 +117,4 @@ fn resolve_network(
         }
     }
     (loopback_connect, domains)
-}
-
-fn resolve_mach_services(entry: &RawProjectGrant, warnings: &mut Vec<String>) -> Vec<String> {
-    let mut mach_services = Vec::new();
-    for service in &entry.mach_services {
-        if service.is_empty() || service.chars().any(char::is_whitespace) {
-            warnings.push(format!(
-                "[[grants.project]] root {:?}: mach_services entry {service:?} is not a \
-                 service name, ignoring it",
-                entry.root
-            ));
-            continue;
-        }
-        if !mach_services.contains(service) {
-            mach_services.push(service.clone());
-        }
-    }
-    mach_services
 }
