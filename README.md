@@ -78,8 +78,9 @@ The same commands are reachable from outside the window: `horizon
 <subcommand>` is a client over a Unix-socket control plane (with no
 arguments, `horizon` opens the window). Panes get `HORIZON_SOCKET` and
 `HORIZON_SESSION_ID` in their environment, so a subcommand run inside a
-pane reaches the Horizon around it. `horizon <subcommand> --help` says
-what each takes; the contract is `docs/cli-control-plane-design.md`.
+pane reaches the Horizon around it. An argument the client does not take
+(`horizon sessions --help`) prints the subcommands and what each takes;
+the contract is `docs/cli-control-plane-design.md`.
 
 The views are checked without a window, in tests (`cargo nextest run
 --workspace`); see the `gui-verify` skill
