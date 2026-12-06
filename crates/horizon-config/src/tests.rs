@@ -2,6 +2,15 @@ use std::path::PathBuf;
 
 use super::*;
 
+/// A config file path in the temp directory that no other test's file has,
+/// named for what the test is about.
+fn temp_config_path(about: &str) -> PathBuf {
+    std::env::temp_dir().join(format!(
+        "horizon-config-test-{about}-{}.toml",
+        uuid::Uuid::new_v4()
+    ))
+}
+
 // --- config path resolution ------------------------------------------------
 //
 // Tested against `resolve_config_path_from` (not `resolve_config_path`
@@ -60,10 +69,7 @@ fn no_path_can_be_resolved_without_any_of_the_three_vars() {
 
 #[test]
 fn load_from_path_returns_defaults_when_file_is_missing() {
-    let missing = std::env::temp_dir().join(format!(
-        "horizon-config-test-missing-{}.toml",
-        uuid::Uuid::new_v4()
-    ));
+    let missing = temp_config_path("missing");
     assert_eq!(load_from_path(Some(&missing)), RawConfig::default());
 }
 
@@ -74,10 +80,7 @@ fn load_from_path_returns_defaults_without_a_path_at_all() {
 
 #[test]
 fn load_from_path_falls_back_to_defaults_on_unparsable_toml() {
-    let path = std::env::temp_dir().join(format!(
-        "horizon-config-test-invalid-{}.toml",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_config_path("invalid");
     std::fs::write(&path, "this is not [ valid toml").unwrap();
 
     let loaded = load_from_path(Some(&path));
@@ -92,10 +95,7 @@ fn load_from_path_falls_back_to_defaults_on_unparsable_toml() {
 
 #[test]
 fn load_from_path_parses_a_well_formed_file() {
-    let path = std::env::temp_dir().join(format!(
-        "horizon-config-test-valid-{}.toml",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_config_path("valid");
     std::fs::write(
         &path,
         r##"
@@ -153,10 +153,7 @@ fn theme_colors_accepts_arbitrary_role_keys_with_no_schema_change() {
     // agent-pane roles `src/theme/scheme.rs` resolves (`danger`, `warning`,
     // `diff_added_text`, ...) -- never needs a loader change here; this
     // guards that assumption stays true.
-    let path = std::env::temp_dir().join(format!(
-        "horizon-config-test-theme-roles-{}.toml",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_config_path("theme-roles");
     std::fs::write(
         &path,
         r##"
@@ -205,10 +202,7 @@ fn theme_colors_accepts_arbitrary_role_keys_with_no_schema_change() {
 
 #[test]
 fn reload_from_path_returns_ok_defaults_when_file_is_missing() {
-    let missing = std::env::temp_dir().join(format!(
-        "horizon-config-test-reload-missing-{}.toml",
-        uuid::Uuid::new_v4()
-    ));
+    let missing = temp_config_path("reload-missing");
     assert_eq!(reload_from_path(Some(&missing)), Ok(RawConfig::default()));
 }
 
@@ -219,10 +213,7 @@ fn reload_from_path_returns_ok_defaults_without_a_path_at_all() {
 
 #[test]
 fn reload_from_path_errs_on_unparsable_toml_instead_of_falling_back_to_defaults() {
-    let path = std::env::temp_dir().join(format!(
-        "horizon-config-test-reload-invalid-{}.toml",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_config_path("reload-invalid");
     std::fs::write(&path, "this is not [ valid toml").unwrap();
 
     let reloaded = reload_from_path(Some(&path));
@@ -236,10 +227,7 @@ fn reload_from_path_errs_on_unparsable_toml_instead_of_falling_back_to_defaults(
 
 #[test]
 fn reload_from_path_parses_a_well_formed_file() {
-    let path = std::env::temp_dir().join(format!(
-        "horizon-config-test-reload-valid-{}.toml",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_config_path("reload-valid");
     std::fs::write(
         &path,
         r##"
@@ -268,10 +256,7 @@ fn reload_from_path_parses_a_well_formed_file() {
 
 #[test]
 fn a_file_with_only_some_knobs_set_leaves_the_rest_none() {
-    let path = std::env::temp_dir().join(format!(
-        "horizon-config-test-partial-{}.toml",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_config_path("partial");
     std::fs::write(&path, "[terminal]\nfont_size = 14.0\n").unwrap();
 
     let loaded = load_from_path(Some(&path));
@@ -289,10 +274,7 @@ fn a_file_with_only_some_knobs_set_leaves_the_rest_none() {
 
 #[test]
 fn load_from_path_parses_project_grants() {
-    let path = std::env::temp_dir().join(format!(
-        "horizon-config-test-grants-{}.toml",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_config_path("grants");
     std::fs::write(
         &path,
         r##"
@@ -331,10 +313,7 @@ fn load_from_path_parses_project_grants() {
 
 #[test]
 fn an_overbroad_tree_is_dropped_at_load_rather_than_failing_the_file() {
-    let path = std::env::temp_dir().join(format!(
-        "horizon-config-test-grants-overbroad-{}.toml",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_config_path("grants-overbroad");
     std::fs::write(
         &path,
         r##"
@@ -437,10 +416,7 @@ fn trusted_projects_is_empty_by_default() {
 
 #[test]
 fn trusted_projects_parses_from_a_config_file() {
-    let path = std::env::temp_dir().join(format!(
-        "horizon-config-test-trusted-{}.toml",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_config_path("trusted");
     std::fs::write(
         &path,
         "trusted_projects = [\"/src/project\", \"/src/other\"]\n",
