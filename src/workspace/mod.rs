@@ -86,10 +86,8 @@ pub(crate) mod styles {
            width, a little apart; those not shown are their words, a faint
            line between two of them, and the one shown is outlined. The
            line where a tab or a view moving would go is drawn between
-           two of them, clear of the outline. The strip is the ground over
-           the card, so the glow round a focused pane stops at it. */
-        .tabs { position: relative; z-index: 2; flex: none; display: flex; gap: var(--u4);
-                padding: 0 0 var(--u4); background: var(--background); }
+           two of them, clear of the outline. */
+        .tabs { flex: none; display: flex; gap: var(--u4); padding: 0 0 var(--u4); }
         .tab-label { position: relative; flex: 1; min-width: 0; display: flex;
                      padding: 0 var(--u4) 0 var(--u8);
                      border: var(--line) solid transparent; border-radius: var(--radius);

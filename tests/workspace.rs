@@ -1726,6 +1726,11 @@ fn distance(pixel: [u8; 3], ground: [u8; 3]) -> u32 {
         .sum()
 }
 
+/// Whether `pixel` is `color` on every channel, give or take `tolerance`.
+fn near(pixel: [u8; 3], color: [u8; 3], tolerance: u8) -> bool {
+    (pixel.iter().zip(color)).all(|(a, b)| a.abs_diff(b) <= tolerance)
+}
+
 /// `across`, as [`across_sides`] reads the `side`, read outward from the
 /// pane's ground: across the left and the top sides runs inward.
 fn outward(side: &str, across: &[[u8; 3]]) -> Vec<[u8; 3]> {
@@ -1760,8 +1765,7 @@ fn focus_line(side: &str, across: &[[u8; 3]]) -> Result<[u8; 3], String> {
 
 /// A pane alone in its tab draws the focus as one in a split does: its line
 /// in the accent, one display pixel wide, and beyond it the glow out from
-/// the line, fading to the ground. (Read on the sides and the bottom: the
-/// tab strip is above the card.)
+/// the line, fading to the ground.
 #[test]
 fn a_pane_alone_in_a_tab_glows_out_from_its_line_as_one_in_a_split_does() {
     for scale in [1.0f32, 1.5] {
@@ -1770,10 +1774,8 @@ fn a_pane_alone_in_a_tab_glows_out_from_its_line_as_one_in_a_split_does() {
         let picture = opened.paint();
         let pane = opened.all("pane")[0];
         assert!(opened.all("focused").contains(&pane));
-        for (side, across) in across_sides(&opened, &picture, pane, 0.5, 4) {
-            if side == "top" {
-                continue;
-            }
+        // (Read close to the line: the tab's outline lies beyond the glow.)
+        for (side, across) in across_sides(&opened, &picture, pane, 0.5, 3) {
             // The ground, the line, and the glow just beyond it: the
             // ground there is a pane whose glow is cut off at its card.
             let runs = runs(&outward(side, &across));
@@ -1882,30 +1884,33 @@ fn a_tabs_outline_is_one_display_pixel_on_every_side_at_a_fractional_scale() {
         let at = |x: i64, y: i64| picture.at(x as usize, y as usize);
         let label = opened.all("tab-label")[0];
         let (x, y, _, tall) = opened.bounds(label);
-        let background = at(
+        let ground = at(
             (x * scale).round() as i64 - 4,
             ((y + tall / 2.) * scale).round() as i64,
         );
-        // Each side, from a few pixels outside the box to a few inside it:
-        // what is not the page's ground there is the side's line.
+        // Each side, from a few pixels outside the box to a few inside it.
         let sides = across_sides(&opened, &picture, label, 0.5, 3);
-        let lines: Vec<(&str, Vec<[u8; 3]>)> = (sides.into_iter())
-            .map(|(side, run)| {
-                (
-                    side,
-                    run.into_iter()
-                        .filter(|pixel| *pixel != background)
-                        .collect(),
-                )
-            })
-            .collect();
-        for (side, line) in &lines {
-            assert_eq!(line.len(), 1, "the {side} side at {scale}: {line:?}");
+        // The line's color, read where the focused pane's glow does not
+        // reach the tab (the top side): the one pixel there that is not the
+        // page's ground.
+        let line = (sides.iter())
+            .find(|(side, _)| *side == "top")
+            .and_then(|(_, across)| across.iter().copied().find(|pixel| *pixel != ground))
+            .unwrap_or_else(|| panic!("the top side at {scale}: {sides:?}"));
+        for (side, across) in &sides {
+            // One display pixel of the line on every side. The bottom side
+            // lies in the focused pane's glow, which tints it a little, so
+            // its line is read by its color; the others, nothing but the
+            // line is off the ground.
+            let inked = (across.iter())
+                .filter(|pixel| near(**pixel, line, 2))
+                .count();
+            assert_eq!(inked, 1, "the {side} side at {scale}: {across:?}");
+            if *side != "bottom" {
+                let off = (across.iter()).filter(|pixel| **pixel != ground).count();
+                assert_eq!(off, 1, "the {side} side at {scale}: {across:?}");
+            }
         }
-        assert!(
-            lines.iter().all(|(_, line)| line == &lines[0].1),
-            "the sides at {scale} are not drawn alike: {lines:?}"
-        );
     }
 }
 
