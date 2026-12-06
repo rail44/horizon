@@ -25,16 +25,6 @@
 # entries, the built-in OpenAI-compatible endpoint entry "default" is used;
 # there is no built-in model.
 #
-# Everything
-# this file used to also cover -- the whole former [agent] section (bash/fs
-# tool caps, turn-loop guard thresholds, event/state DB paths, stream-flush
-# cadence, history/instructions budgets), [provider] temperature/max_tokens,
-# [terminal] line_height/term/shell/shell_args/scrollback_lines, [ui]
-# window_width/window_height -- is now a fixed built-in default or constant;
-# there is no file key for any of it any more. A handful of those retired
-# knobs still have an environment-variable-only override (no file key at
-# all) -- see "Environment-only overrides" near the bottom.
-#
 # Reload Config applies theme and keybindings live. The agent
 # (horizon-agent) reads this file when its process starts; Horizon starts
 # it again when it ends. [terminal]/[ui] need a restart, except the
@@ -44,12 +34,10 @@
 # [[providers]] entry's api_key_env records the environment variable's
 # *name* only, never a value.
 #
-# Setting a key this file used to support (a "retired" key) gets the same
-# "probable typo" treatment as any other unrecognized key at the top level or in a known
-# section: warned about on stderr, naming the key, and ignored -- it never
-# crashes startup. The same "never fail startup" policy applies to this
-# whole file: if it fails to parse, Horizon logs a warning and falls back
-# to built-in defaults everywhere.
+# An unrecognized key at the top level or in a known section is warned
+# about on stderr, naming the key, and ignored -- it never crashes
+# startup. The same holds for the whole file: if it fails to parse,
+# Horizon logs a warning and falls back to built-in defaults everywhere.
 
 # ---------------------------------------------------------------------------
 # default_model / small_model / decision_model — which model runs when
@@ -122,8 +110,8 @@
 # ---------------------------------------------------------------------------
 # [terminal] — cell rendering metrics for the spawned shell.
 #
-# Everything this section used to also cover is fixed now: line height is
-# always font_size * 18/13 (not independently settable), TERM is always
+# What is not a key here is fixed: line height is
+# always font_size * 18/13, TERM is always
 # "xterm-256color" (paired with a COLORTERM=truecolor injection so truecolor
 # detection works), the spawned shell is always the user's login shell in
 # the password database (falling back to /bin/sh), not Horizon's own
@@ -232,17 +220,15 @@ font_size = 13.0
 # "alt+=" = "increase-font-size"
 
 # ---------------------------------------------------------------------------
-# [theme] — the app's one color scheme. Since 2026-07-16
-# (docs/theme-design.md's "config surface narrowed to the seed" decision)
-# this section is EXACTLY the seed: three keys here plus the six normal
+# [theme] — the app's one color scheme (docs/theme-design.md).
+# This section is exactly the seed: three keys here plus the six normal
 # [theme.ansi] hue slots below. Every other role -- text colors, semantic
 # colors, surfaces, borders, diff colors, the terminal's own
 # foreground/background/cursor, the ANSI black/white/bright_* slots -- is
-# derived from the seed; none of them are independently settable any more.
-# If you don't like a derived value, tune the seed (or the derivation
-# itself, in `src/theme/scheme.rs`) rather than looking for a per-role override --
-# that escape hatch is gone by design (an interactive settings view is the
-# planned way to explore this without editing files by hand).
+# derived from the seed; none of them is settable by itself. To change a
+# derived value, tune the seed (the theme settings view, `horizon new
+# theme-settings`, shows the result as you do), or the derivation itself
+# in `crates/horizon-theme/src/scheme.rs`.
 #
 #   surface_base — the seed's anchor, a hex color. Its own lightness
 #     decides the scheme's polarity (dark vs. light) automatically; no
@@ -259,15 +245,10 @@ font_size = 13.0
 #     Unparsable values (including a non-numeric TOML type) fall back to
 #     the default silently.
 #
-# Setting any of the ~20 role keys this section used to document directly
-# (text_primary, text_muted, text_subtle, danger, warning, success, info,
-# surface_panel, surface_raised, surface_chrome, surface_selected,
-# border_default, border_subtle, diff_added_surface, diff_added_text,
-# diff_removed_surface, diff_removed_text, terminal_foreground,
-# terminal_background, terminal_cursor, cursor_accent) is warned about on
-# stderr as an unrecognized key and ignored -- same for any other
-# unrecognized name or an unparsable hex value, which fall back to the
-# built-in/derived default as before.
+# A role's own name (text_primary, surface_panel, ...) set here is warned
+# about on stderr as an unrecognized key and ignored, as any other
+# unrecognized name is; an unparsable hex value falls back to the
+# built-in/derived default.
 # ---------------------------------------------------------------------------
 [theme]
 # surface_base = "#f6f6f6"
@@ -289,13 +270,11 @@ font_size = 13.0
 # about on stderr and skipped, leaving that one slot at its built-in
 # default.
 #
-# black, white, and the eight bright_* slots are no longer independently
-# configurable (2026-07-16, docs/theme-design.md) -- they derive from the
-# seed too (`black`/`white` track the resolved background/foreground;
+# black, white, and the eight bright_* slots are not settable: they
+# derive from the seed too (`black`/`white` track the resolved background/foreground;
 # `bright_black` tracks text_subtle; the six colored `bright_*` hues and
 # `bright_white` are a fixed lightness push off their normal counterpart).
-# Setting any of them here is warned about on stderr as no longer
-# configurable and ignored.
+# Setting any of them here is warned about on stderr and ignored.
 # ---------------------------------------------------------------------------
 [theme.ansi]
 red = "#e06c75"
@@ -420,7 +399,7 @@ cyan = "#56b6c2"
 # network = ["127.0.0.1:4226"]
 
 # ---------------------------------------------------------------------------
-# trusted_projects — repository trust gate (owner decision 2026-08-05).
+# trusted_projects — repository trust gate.
 #
 # A top-level array of absolute repository toplevels. An agent session whose
 # project root is NOT listed here gets only the user's skills (~/.agents/skills)
@@ -440,12 +419,7 @@ cyan = "#56b6c2"
 # This lives here, in YOUR config file, for the same reason [grants] does: a
 # tracked project file would let a cloned repository inject its own
 # instructions and skills into the prompt the moment an agent session opened
-# it — the classic prompt-injection surface. The unconditional acceptance of
-# that surface (recorded 2026-07-07) is replaced by this explicit, user-owned,
-# per-project decision.
-#
-# Not read by the agent on oi-kit until the part of it that uses this is
-# carried over (docs/agent-oikit-runtime-design.md, "移植").
+# it — the classic prompt-injection surface.
 #
 # Commented out: an empty list (the default) means every project is untrusted,
 # including this one — no AGENTS.md or repository skills load until you add an
@@ -482,7 +456,7 @@ cyan = "#56b6c2"
 #   HORIZON_DATA_HOME         names the data home for Horizon's own data
 #                             alone, ahead of $XDG_DATA_HOME (falling back
 #                             to ~/.local/share): the agent's records, the
-#                             board's log, the knowledge store and the wiki
+#                             board's log and the wiki
 #
 # ---------------------------------------------------------------------------
 

@@ -186,7 +186,6 @@ The views are checked without a window, in tests (`cargo nextest run
 --workspace`); see the `gui-verify` skill
 (`.agents/skills/gui-verify`).
 
-## Next Integration Points
+## Roadmap
 
-`docs/roadmap.md` is the source of truth for the current phase plan; this
-section does not duplicate it.
+`docs/roadmap.md` lists the open work and the design documents.
