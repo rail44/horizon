@@ -501,19 +501,7 @@ impl Workspace {
         };
         let tab_id = tab.id;
         let pane_ids = tab.root.pane_ids();
-        let mut session_ids = Vec::new();
-        self.panes.retain(|pane| {
-            if pane_ids.contains(&pane.id) {
-                if let Some(session_id) = pane.session_id
-                    && !session_ids.contains(&session_id)
-                {
-                    session_ids.push(session_id);
-                }
-                false
-            } else {
-                true
-            }
-        });
+        let session_ids = self.remove_panes(&pane_ids);
         self.root = match self.root.without_tab(tab_id) {
             Some(mut root) => {
                 root.flatten();
@@ -661,6 +649,25 @@ impl Workspace {
         }
         pane.plugin = plugin;
         true
+    }
+
+    /// Removes the panes `gone` names from the workspace, and answers the
+    /// sessions they showed -- left detached, not ended -- each once, in
+    /// the order the panes are in.
+    pub(crate) fn remove_panes(&mut self, gone: &[PaneId]) -> Vec<SessionId> {
+        let mut closed = Vec::new();
+        self.panes.retain(|pane| {
+            if !gone.contains(&pane.id) {
+                return true;
+            }
+            if let Some(session) = pane.session_id
+                && !closed.contains(&session)
+            {
+                closed.push(session);
+            }
+            false
+        });
+        closed
     }
 
     pub(crate) fn detach_pane(&mut self, pane_id: PaneId) -> Option<SessionId> {

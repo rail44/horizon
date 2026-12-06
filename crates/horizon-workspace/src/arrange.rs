@@ -37,9 +37,11 @@ impl Workspace {
         let rest =
             rest.filter(|rest| !matches!(rest, LayoutNode::Tabs(group) if group.tabs.is_empty()));
         let slot = arrangement.has_slot();
-        let closed = match slot {
-            true => Vec::new(),
-            false => self.close_panes_of(rest.as_ref()),
+        // (With no place for it, the workspace as it was closes, and the
+        // sessions its panes showed come back.)
+        let closed = match (slot, rest.as_ref()) {
+            (false, Some(rest)) => self.remove_panes(&rest.pane_ids()),
+            _ => Vec::new(),
         };
         let mut views = views.into_iter();
         let mut rest = match slot {
@@ -84,29 +86,6 @@ impl Workspace {
             }
         }
         (taken, rest)
-    }
-
-    /// Closes the panes of `rest` -- the workspace as it was, where the
-    /// arrangement has no place for it -- and the sessions they showed:
-    /// those, left detached, in the order the panes are in.
-    fn close_panes_of(&mut self, rest: Option<&LayoutNode>) -> Vec<SessionId> {
-        let Some(rest) = rest else {
-            return Vec::new();
-        };
-        let gone = rest.pane_ids();
-        let mut closed = Vec::new();
-        self.panes.retain(|pane| {
-            if !gone.contains(&pane.id) {
-                return true;
-            }
-            if let Some(session) = pane.session_id
-                && !closed.contains(&session)
-            {
-                closed.push(session);
-            }
-            false
-        });
-        closed
     }
 
     /// Focus stays on the pane it was on while that is on screen, and goes
