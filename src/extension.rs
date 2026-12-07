@@ -862,53 +862,48 @@ impl Extension {
         handed: Vec<Handed>,
     ) -> Result<String, String> {
         let interface = view.interface();
-        {
-            {
-                let state = running.loaded.call(|plugin, accessor| {
-                    Box::pin(async move {
-                        let create = function(plugin, accessor, Some(&interface), "create")?;
-                        let mut values = Vec::new();
-                        for handed in handed {
-                            values.push(match handed {
-                                Handed::Text(text) => Val::String(text),
-                                Handed::OptionalText(text) => {
-                                    Val::Option(text.map(|text| Box::new(Val::String(text))))
-                                }
-                                Handed::File(path) => accessor.with(|mut access| {
-                                    let file = access.data_mut().file(path)?;
-                                    ResourceAny::try_from_resource(file, &mut access)
-                                        .map(Val::Resource)
-                                })?,
-                                Handed::WorkingDirectory(path) => accessor.with(|mut access| {
-                                    let directory = access.data_mut().working_directory(path)?;
-                                    ResourceAny::try_from_resource(directory, &mut access)
-                                        .map(Val::Resource)
-                                })?,
-                            });
+        let state = running.loaded.call(|plugin, accessor| {
+            Box::pin(async move {
+                let create = function(plugin, accessor, Some(&interface), "create")?;
+                let mut values = Vec::new();
+                for handed in handed {
+                    values.push(match handed {
+                        Handed::Text(text) => Val::String(text),
+                        Handed::OptionalText(text) => {
+                            Val::Option(text.map(|text| Box::new(Val::String(text))))
                         }
-                        let mut answer = [Val::Bool(false)];
-                        create
-                            .call_concurrent(accessor, &values, &mut answer)
-                            .await?;
-                        Ok(answer[0].clone())
-                    })
+                        Handed::File(path) => accessor.with(|mut access| {
+                            let file = access.data_mut().file(path)?;
+                            ResourceAny::try_from_resource(file, &mut access).map(Val::Resource)
+                        })?,
+                        Handed::WorkingDirectory(path) => accessor.with(|mut access| {
+                            let directory = access.data_mut().working_directory(path)?;
+                            ResourceAny::try_from_resource(directory, &mut access)
+                                .map(Val::Resource)
+                        })?,
+                    });
+                }
+                let mut answer = [Val::Bool(false)];
+                create
+                    .call_concurrent(accessor, &values, &mut answer)
+                    .await?;
+                Ok(answer[0].clone())
+            })
+        });
+        // (A `create` that may refuse says why in words.)
+        let state = match state {
+            Some(Val::Result(Ok(made))) => made.map(|made| *made),
+            Some(Val::Result(Err(refused))) => {
+                return Err(match refused.as_deref() {
+                    Some(Val::String(why)) => why.clone(),
+                    _ => "`create` refused".to_string(),
                 });
-                // (A `create` that may refuse says why in words.)
-                let state = match state {
-                    Some(Val::Result(Ok(made))) => made.map(|made| *made),
-                    Some(Val::Result(Err(refused))) => {
-                        return Err(match refused.as_deref() {
-                            Some(Val::String(why)) => why.clone(),
-                            _ => "`create` refused".to_string(),
-                        });
-                    }
-                    other => other,
-                };
-                state
-                    .and_then(|state| state.to_wave().ok())
-                    .ok_or_else(|| "`create` gave no state".to_string())
             }
-        }
+            other => other,
+        };
+        state
+            .and_then(|state| state.to_wave().ok())
+            .ok_or_else(|| "`create` gave no state".to_string())
     }
 }
 
