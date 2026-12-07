@@ -642,17 +642,22 @@ impl Drawing<'_> {
     /// Draws the URL being drawn, its text complete: the source's own bytes
     /// it has not had drawn yet are its own too.
     fn close_url(&mut self) {
-        let Some(mut url) = self.url.take() else {
+        let Some(url) = self.url.take() else {
             return;
         };
         if let Some(on_link) = self.bare_urls {
-            if url.drawn_to < url.source.end {
-                url.text
-                    .push_str(&self.source[url.drawn_to..url.source.end]);
-            }
-            let shown = url.text;
-            link_url(url.into, &shown, on_link);
+            self.finish_url(url, on_link);
         }
+    }
+
+    /// Draws the URL being drawn, its text complete: the source's own bytes
+    /// it has not had drawn yet are its own too.
+    fn finish_url(&self, mut url: OpenUrl, on_link: Callback<String>) {
+        if url.drawn_to < url.source.end {
+            url.text
+                .push_str(&self.source[url.drawn_to..url.source.end]);
+        }
+        link_url(url.into, &url.text, on_link);
     }
 
     /// `value`, the text of the source's `range`, into `into`: the URLs
@@ -681,13 +686,9 @@ impl Drawing<'_> {
                 self.url = Some(url);
                 return;
             }
-            if url.drawn_to < url.source.end {
-                url.text
-                    .push_str(&self.source[url.drawn_to..url.source.end]);
-            }
-            link_url(url.into, &url.text, on_link);
-            value = &value[split..];
             from = url.source.end;
+            self.finish_url(url, on_link);
+            value = &value[split..];
         }
         loop {
             while self
