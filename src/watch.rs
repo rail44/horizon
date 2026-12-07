@@ -25,6 +25,11 @@ const SETTLE: Duration = Duration::from_millis(300);
 #[derive(Clone, Default)]
 pub(crate) struct Changed(Arc<Mutex<Option<Instant>>>);
 
+/// Whether the change noted at `at` has sat still long enough to take in.
+fn sat_still(at: Instant) -> bool {
+    at.elapsed() >= SETTLE
+}
+
 impl Changed {
     /// Notes a change now. Whether none was waiting to be taken in: the
     /// one that starts a wait for the file to sit still (one wait serves
@@ -35,14 +40,14 @@ impl Changed {
 
     /// Whether a change waits that has sat still long enough to take in.
     fn still(&self) -> bool {
-        (self.0.lock().unwrap()).is_some_and(|at| at.elapsed() >= SETTLE)
+        (self.0.lock().unwrap()).is_some_and(sat_still)
     }
 
     /// Whether a change has sat still long enough to take in; it is then
     /// taken.
     pub(crate) fn settled(&self) -> bool {
         let mut changed = self.0.lock().unwrap();
-        let settled = changed.is_some_and(|at| at.elapsed() >= SETTLE);
+        let settled = changed.is_some_and(sat_still);
         if settled {
             *changed = None;
         }
@@ -183,6 +188,23 @@ fn watch(file: &Path, told: Told) -> Option<Watched> {
     Some(Watched(id))
 }
 
+/// Has `then` run, on a thread of its own, once the change noted in
+/// `changed` has sat still: taken in by `settled` where that wait takes it
+/// in, and left for the page's own look where not.
+fn once_settled(
+    changed: Changed,
+    settled: impl Fn(&Changed) -> bool + Send + 'static,
+    then: impl FnOnce() + Send + 'static,
+) {
+    std::thread::spawn(move || {
+        // (Until a little past the moment it has settled.)
+        while !settled(&changed) {
+            std::thread::sleep(SETTLE + Duration::from_millis(20));
+        }
+        then();
+    });
+}
+
 /// Watches `file`, noting its changes in `changed` and waking the page
 /// once each has had time to settle. `None` when it cannot be watched;
 /// the view then shows the file as it was read.
@@ -191,14 +213,8 @@ pub(crate) fn on(file: PathBuf, changed: Changed, wake: Wake) -> Option<Watched>
         if !changed.note() {
             return;
         }
-        let (changed, wake) = (changed.clone(), wake.clone());
-        std::thread::spawn(move || {
-            // Until a little past the moment it has settled.
-            while !changed.still() {
-                std::thread::sleep(SETTLE + Duration::from_millis(20));
-            }
-            wake.wake();
-        });
+        let wake = wake.clone();
+        once_settled(changed.clone(), Changed::still, move || wake.wake());
     };
     watch(&file, Arc::new(told))
 }
@@ -216,13 +232,8 @@ pub(crate) fn settles(
         if !changed.note() {
             return;
         }
-        let (changed, settled) = (changed.clone(), settled.clone());
-        std::thread::spawn(move || {
-            while !changed.settled() {
-                std::thread::sleep(SETTLE + Duration::from_millis(20));
-            }
-            settled();
-        });
+        let settled = settled.clone();
+        once_settled(changed.clone(), Changed::settled, move || settled());
     };
     watch(&file, Arc::new(told))
 }
