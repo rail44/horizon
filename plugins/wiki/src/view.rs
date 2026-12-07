@@ -40,7 +40,7 @@ use horizon_ui::{
 use horizon_ui::{effect, memo, untrack};
 
 use horizon_components::markdown::{self, Headings, Highlight};
-use horizon_components::{Button, ButtonSize, Chip, Notice, NoticeTone, Press, Tone};
+use horizon_components::{Button, ButtonSize, Chip, Notice, NoticeTone, Press, Tone, scroll_by};
 use horizon_ui::keys::Key;
 use horizon_wiki::view_model::{PlacedThread, WikiPage};
 
@@ -410,15 +410,6 @@ fn place(
             }
         }
     });
-}
-
-/// A key that scrolls the page by `lines` of the body's, or `pages` of the
-/// box's.
-fn scroll_by(scroll: El, size: Accessor<Option<(f64, f64)>>, lines: f64, pages: f64) -> impl Fn() {
-    move || {
-        let height = size.get_untracked().map_or(0., |(_, height)| height);
-        scroll.scroll_by(0., lines * 26. * 3. + pages * height * 0.8);
-    }
 }
 
 /// A key that goes to the next thread, or the one before, around the

@@ -16,7 +16,7 @@ use horizon_ui::{Callback, Component, El, Resource, el};
 use horizon_ui::{Setter, effect, memo, signal, untrack};
 
 use horizon_components::markdown::{Headings, render};
-use horizon_components::{Button, ButtonSize, Chip, Notice, NoticeTone, Tone};
+use horizon_components::{Button, ButtonSize, Chip, Notice, NoticeTone, Tone, scroll_by};
 use horizon_markdown::{LinkTarget, parse, resolve_link};
 use horizon_ui::keys::Key;
 
@@ -213,15 +213,6 @@ fn header(state: State, can_go_back: Accessor<bool>, on_back: Callback<()>) -> E
                 )
             },
         )
-}
-
-/// A key that scrolls the page by `lines` of the body's, or `pages` of the
-/// box's.
-fn scroll_by(scroll: El, size: Accessor<Option<(f64, f64)>>, lines: f64, pages: f64) -> impl Fn() {
-    move || {
-        let height = size.get_untracked().map_or(0., |(_, height)| height);
-        scroll.scroll_by(0., lines * 26. * 3. + pages * height * 0.8);
-    }
 }
 
 /// The view's keys, in the order they are wanted.

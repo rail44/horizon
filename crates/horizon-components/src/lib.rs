@@ -24,7 +24,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::{El, capture_pointer, effect};
+use horizon_ui::{Accessor, El, capture_pointer, effect};
 
 mod alert;
 mod button;
@@ -82,6 +82,23 @@ pub(crate) fn when_keys_leave(element: El, left: impl Fn() + 'static) {
         }
         now
     });
+}
+
+/// A key's effect that scrolls `scroll` by `lines` of the body's text, or
+/// `pages` of its box's.
+pub fn scroll_by(
+    scroll: El,
+    size: Accessor<Option<(f64, f64)>>,
+    lines: f64,
+    pages: f64,
+) -> impl Fn() {
+    // A line is three lines of the body's text, and a page most of the box.
+    const A_LINE: f64 = 26. * 3.;
+    const A_PAGE: f64 = 0.8;
+    move || {
+        let height = size.get_untracked().map_or(0., |(_, height)| height);
+        scroll.scroll_by(0., lines * A_LINE + pages * height * A_PAGE);
+    }
 }
 
 /// What follows the pointer while a button pressed on an element is held:
