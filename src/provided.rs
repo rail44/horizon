@@ -495,6 +495,25 @@ impl Serving {
         self.interfaces.contains_key(interface)
     }
 
+    /// Counts the resource held under `id` as lent by one more call.
+    fn lend(&self, id: u32) {
+        *self.lent.borrow_mut().entry(id).or_default() += 1;
+    }
+
+    /// Counts the resource held under `id` as lent by one call fewer, and
+    /// tells whoever waits for it to be lent no longer.
+    fn lent_back(&self, id: u32) {
+        let mut lent = self.lent.borrow_mut();
+        if let Some(count) = lent.get_mut(&id) {
+            *count -= 1;
+            if *count == 0 {
+                lent.remove(&id);
+            }
+        }
+        drop(lent);
+        self.returned.notify_waiters();
+    }
+
     /// The work that makes `call` in the provider's instance, and answers
     /// it; it counts as under way from now until it is answered, or its
     /// caller has gone.
@@ -521,7 +540,7 @@ impl Serving {
                     })
                     .collect();
                 for id in &lent {
-                    *serving.lent.borrow_mut().entry(*id).or_default() += 1;
+                    serving.lend(*id);
                 }
                 let answered = Cell::new(false);
                 let made = serving
@@ -534,15 +553,8 @@ impl Serving {
                     )
                     .await;
                 for id in &lent {
-                    let mut lending = serving.lent.borrow_mut();
-                    if let Some(count) = lending.get_mut(id) {
-                        *count -= 1;
-                        if *count == 0 {
-                            lending.remove(id);
-                        }
-                    }
+                    serving.lent_back(*id);
                 }
-                serving.returned.notify_waiters();
                 if !answered.replace(true) {
                     serving.pending.set(serving.pending.get() - 1);
                 }
@@ -688,17 +700,9 @@ impl Serving {
                 let held = serving.held.borrow().get(&id).copied();
                 let made = match held {
                     Some(any) => {
-                        *serving.lent.borrow_mut().entry(id).or_default() += 1;
+                        serving.lend(id);
                         let made = work(any, plugin, accessor).await;
-                        let mut lending = serving.lent.borrow_mut();
-                        if let Some(count) = lending.get_mut(&id) {
-                            *count -= 1;
-                            if *count == 0 {
-                                lending.remove(&id);
-                            }
-                        }
-                        drop(lending);
-                        serving.returned.notify_waiters();
+                        serving.lent_back(id);
                         made
                     }
                     None => Ok(()),
