@@ -202,14 +202,8 @@ impl Store {
 
     /// Every page, by name.
     pub fn list_pages(&self) -> Result<Vec<PageInfo>> {
-        let entries = match std::fs::read_dir(self.dir()) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(error.into()),
-        };
         let mut pages = Vec::new();
-        for entry in entries {
-            let file_name = entry?.file_name().to_string_lossy().into_owned();
+        for file_name in crate::store::file_names(self.dir())? {
             let Some(name) = file_name.strip_suffix(".md") else {
                 continue;
             };

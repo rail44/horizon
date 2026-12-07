@@ -93,6 +93,19 @@ impl Store {
     }
 }
 
+/// The names of the files in `dir`, in no particular order; a directory
+/// that does not exist has none.
+pub(crate) fn file_names(dir: &Path) -> Result<Vec<String>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    entries
+        .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
+        .collect()
+}
+
 /// A page name is a slug, and `concepts` is the concept file's.
 pub fn validate_page_name(name: &str) -> Result<()> {
     let slug = !name.is_empty()

@@ -241,21 +241,11 @@ impl Store {
 
     /// Every page id that has a comment log.
     pub fn commented_pages(&self) -> Result<Vec<Uuid>> {
-        let entries = match std::fs::read_dir(self.threads_dir()) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(error.into()),
-        };
-        let mut pages = Vec::new();
-        for entry in entries {
-            let name = entry?.file_name().to_string_lossy().into_owned();
-            if let Some(id) = name
-                .strip_suffix(".jsonl")
-                .and_then(|stem| Uuid::parse_str(stem).ok())
-            {
-                pages.push(id);
-            }
-        }
+        let mut pages: Vec<Uuid> = crate::store::file_names(&self.threads_dir())?
+            .iter()
+            .filter_map(|file_name| file_name.strip_suffix(".jsonl"))
+            .filter_map(|stem| Uuid::parse_str(stem).ok())
+            .collect();
         pages.sort();
         Ok(pages)
     }
