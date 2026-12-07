@@ -149,6 +149,28 @@ fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The threads' passages in `block`, as bytes of its own: the one in focus
+/// last, over the others.
+fn marks(page: &WikiPage, block: &Range<usize>, focused: Option<&str>) -> Vec<Highlight> {
+    let mut marks: Vec<(bool, Highlight)> = (page.threads.iter())
+        .filter_map(|placed| {
+            let source = placed.source.as_ref()?;
+            let (start, end) = (source.start.max(block.start), source.end.min(block.end));
+            let lit = focused == Some(placed.thread.root.id.as_str());
+            let classes = match lit {
+                true => vec![styles::MARK, styles::FOCUSED],
+                false => vec![styles::MARK],
+            };
+            (start < end).then(|| {
+                let source = start - block.start..end - block.start;
+                (lit, Highlight { source, classes })
+            })
+        })
+        .collect();
+    marks.sort_by_key(|(lit, _)| *lit);
+    marks.into_iter().map(|(_, mark)| mark).collect()
+}
+
 /// Builds the view on the page whoever placed it shows: a page's file in a
 /// project's wiki.
 fn build(given: Wiki) -> El {
@@ -287,27 +309,7 @@ fn build(given: Wiki) -> El {
                 let Some(range) = page.blocks.get(*index).cloned() else {
                     return el("div");
                 };
-                // The threads' passages in the block, as bytes of its
-                // own: the one in focus last, over the others.
-                let focused = state.focused.get_untracked();
-                let mut marks: Vec<(bool, Highlight)> = (page.threads.iter())
-                    .filter_map(|placed| {
-                        let source = placed.source.as_ref()?;
-                        let (start, end) =
-                            (source.start.max(range.start), source.end.min(range.end));
-                        let lit = focused.as_ref() == Some(&placed.thread.root.id);
-                        let classes = match lit {
-                            true => vec![styles::MARK, styles::FOCUSED],
-                            false => vec![styles::MARK],
-                        };
-                        (start < end).then(|| {
-                            let source = start - range.start..end - range.start;
-                            (lit, Highlight { source, classes })
-                        })
-                    })
-                    .collect();
-                marks.sort_by_key(|(lit, _)| *lit);
-                let marks: Vec<Highlight> = marks.into_iter().map(|(_, mark)| mark).collect();
+                let marks = marks(&page, &range, state.focused.get_untracked().as_deref());
                 let on_link = Callback::new(move |target: String| state.follow_link(&target));
                 let element = markdown::render_highlighted(
                     &page.document.body[range],
