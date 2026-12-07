@@ -142,7 +142,7 @@ pub fn linkify_text(into: El, text: &str, on_link: Callback<String>) -> El {
             into.text(&text[drawn..url.start]);
         }
         let shown = &text[url.clone()];
-        into.child(link(shown.to_owned(), Some(on_link)).text(shown));
+        link_url(into, shown, on_link);
         drawn = url.end;
     }
     if drawn < text.len() {
@@ -263,6 +263,12 @@ fn link(target: String, on_link: Option<Callback<String>>) -> El {
             on_link.run(target.clone());
         }
     })
+}
+
+/// Adds `text`, a URL written out in the source, to `into`: a link that
+/// tells `on_link` the URL.
+fn link_url(into: El, text: &str, on_link: Callback<String>) {
+    into.child(link(text.to_owned(), Some(on_link)).text(text));
 }
 
 fn draw(
@@ -645,8 +651,7 @@ impl Drawing<'_> {
                     .push_str(&self.source[url.drawn_to..url.source.end]);
             }
             let shown = url.text;
-            url.into
-                .child(link(shown.clone(), Some(on_link)).text(shown));
+            link_url(url.into, &shown, on_link);
         }
     }
 
@@ -680,8 +685,7 @@ impl Drawing<'_> {
                 url.text
                     .push_str(&self.source[url.drawn_to..url.source.end]);
             }
-            url.into
-                .child(link(url.text.clone(), Some(on_link)).text(url.text));
+            link_url(url.into, &url.text, on_link);
             value = &value[split..];
             from = url.source.end;
         }
@@ -716,8 +720,8 @@ impl Drawing<'_> {
                 return;
             }
             let end = value_index(self.source, url.start..to, rest, url.end);
-            let shown = rest[..end].to_owned();
-            into.child(link(shown.clone(), Some(on_link)).text(shown));
+            let shown = &rest[..end];
+            link_url(into, shown, on_link);
             value = &rest[end..];
             from = url.end;
             if value.is_empty() {
