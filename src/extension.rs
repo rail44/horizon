@@ -908,12 +908,16 @@ impl Extension {
 }
 
 impl Extension {
+    /// Its own command `name`, or why there is none.
+    fn command(&self, name: &str) -> Result<&ExtensionCommand, String> {
+        (self.commands.iter())
+            .find(|command| command.name == name)
+            .ok_or_else(|| format!("`{}` has no command `{name}`", self.name))
+    }
+
     /// Whether `args`, WAVE text, are what its own command `name` takes.
     pub fn check_command(&self, name: &str, args: &[String]) -> Result<(), String> {
-        let command = (self.commands.iter())
-            .find(|command| command.name == name)
-            .ok_or_else(|| format!("`{}` has no command `{name}`", self.name))?;
-        given(name, &command.parameters, args).map(drop)
+        given(name, &self.command(name)?.parameters, args).map(drop)
     }
 
     /// Carries out the extension's own command `name` in its instance
@@ -927,15 +931,15 @@ impl Extension {
         args: &[String],
         answered: impl FnOnce(Result<String, String>) + 'static,
     ) {
-        let command = (self.commands.iter())
-            .find(|command| command.name == name)
-            .ok_or_else(|| format!("`{}` has no command `{name}`", self.name));
-        let given = command
-            .and_then(|command| Ok((given(name, &command.parameters, args)?, command.answers)));
-        let (given, answers) = match given {
+        let command = match self.command(name) {
+            Ok(command) => command,
+            Err(error) => return answered(Err(error)),
+        };
+        let given = match given(name, &command.parameters, args) {
             Ok(given) => given,
             Err(error) => return answered(Err(error)),
         };
+        let answers = command.answers;
         let answer = Answer {
             name: name.to_string(),
             told: Some(Box::new(answered)),
