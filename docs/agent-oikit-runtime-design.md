@@ -101,7 +101,7 @@ ACP の側は、セッションの時機ごとに部品を呼ぶ(`Part`): 見せ
 
 ### ワークスペースと ACP の版
 
-`oi-kit-agent` 0.1.0-alpha.16 は `goose-acp-types` を通して crates.io の `agent-client-protocol-schema` を `=1.9.1` に固定している。この固定があるかぎり、同じビルドに crates.io の後の schema も、それを固定する ACP の SDK も入らない。そこでランタイムは oi-kit のクレートと `goose-acp-types` を、crates.io からでなく `rail44/goose` の `acp-schema-1.22` ブランチのコミットから取る(`agent/Cargo.toml`)。このブランチは alpha.16 のリリースに、ACP のクレートを schema 1.22.0・SDK 5.6.1 に上げる変更だけを足したもので、goose 本体(`goose`・`goose-cli`)は通していない。ランタイムは `goose-acp-types` の型のうち、スキルの一覧(`SourceEntry`・`SourceType`)しか使わない。
+`oi-kit-agent` 0.1.0-alpha.16 は `goose-acp-types` を通して crates.io の `agent-client-protocol-schema` を `=1.9.1` に固定している。この固定があるかぎり、同じビルドに crates.io の後の schema も、それを固定する ACP の SDK も入らない。そこでランタイムは `goose-acp-types` だけを、`[patch.crates-io]` で `rail44/goose` の `acp-schema-1.22` ブランチのコミットに差し替える(`agent/Cargo.toml`)。oi-kit のクレートは crates.io のリリースのままである。このブランチは alpha.16 のリリースに、ACP のクレートを schema 1.22.0・SDK 5.6.1 に上げる変更だけを足したもので、そこから使うのは `goose-acp-types` だけである。ランタイムは `goose-acp-types` の型のうち、スキルの一覧(`SourceEntry`・`SourceType`)しか使わない。
 
 ランタイムは Horizon のワークスペースの外に、自分のワークスペース(`agent/`、自分の `Cargo.lock`)として置く。ビルドの出力はルートの `target/` に置くので、バイナリは `target/<profile>/horizon-agent` にできる。
 
