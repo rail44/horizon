@@ -537,6 +537,59 @@ fn a_turn_without_a_model_to_run_on_fails_and_says_why() {
 }
 
 #[test]
+fn a_request_this_agent_cannot_take_is_refused_with_acps_code_for_why() {
+    let dir = tempfile::tempdir().unwrap();
+    configure(dir.path(), "http://127.0.0.1:9/v1");
+    let mut agent = Agent::start(dir.path(), None);
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut Vec::new(),
+    );
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+
+    // A session that is not held here, or not recorded: not found, naming it.
+    let prompted = agent.ask_refused(
+        "session/prompt",
+        json!({ "sessionId": "nowhere", "prompt": [{ "type": "text", "text": "hi" }] }),
+    );
+    assert_eq!(prompted["code"], json!(-32002), "{prompted}");
+    assert_eq!(
+        prompted["data"]["sessionId"],
+        json!("nowhere"),
+        "{prompted}"
+    );
+    let resumed = agent.ask_refused(
+        "session/resume",
+        json!({ "sessionId": "nowhere", "cwd": work, "mcpServers": [] }),
+    );
+    assert_eq!(resumed["code"], json!(-32002), "{resumed}");
+    assert_eq!(resumed["data"]["sessionId"], json!("nowhere"), "{resumed}");
+
+    // What a session cannot be made with: no session is made.
+    let relative = agent.ask_refused(
+        "session/new",
+        json!({ "cwd": "work/here", "mcpServers": [] }),
+    );
+    assert_eq!(relative["code"], json!(-32602), "{relative}");
+    let far = agent.ask_refused(
+        "session/new",
+        json!({ "cwd": work, "mcpServers": [
+            { "type": "http", "name": "far", "url": "http://127.0.0.1:9/mcp", "headers": [] },
+        ] }),
+    );
+    assert_eq!(far["code"], json!(-32602), "{far}");
+    let listed = agent.ask("session/list", json!({}), &mut Vec::new());
+    assert_eq!(listed["sessions"], json!([]), "{listed}");
+
+    // A cursor no answer gave.
+    let cursor = agent.ask_refused("session/list", json!({ "cursor": "elsewhere" }));
+    assert_eq!(cursor["code"], json!(-32602), "{cursor}");
+    assert!(agent.end().success());
+}
+
+#[test]
 fn a_method_this_agent_does_not_have_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     configure(dir.path(), "http://127.0.0.1:9/v1");

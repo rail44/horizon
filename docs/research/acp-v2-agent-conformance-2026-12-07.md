@@ -21,6 +21,7 @@ ACP v2 がエージェントに求めることと、`horizon-agent`(`agent/`)が
   - [実行]: ビルドした `horizon-agent` に要求を 1 件ずつ送って、答えを見た。
   - [検証]: コードを読んで確かめた。動かしてはいない。
   - [未確認]: 確かめていない。
+- 表の「Horizon の現状」は 8dee006d のもの。その後に直した行には、太字で「直した」と書き足す。
 - 「強さ」の欄は仕様の語のまま。「明記なし」は、キーワードのない記述。
 
 パスの略: `requests.rs` = `agent/src/acp/requests.rs`、`turns.rs` = `agent/src/acp/turns.rs`、
@@ -35,15 +36,15 @@ ACP v2 がエージェントに求めることと、`horizon-agent`(`agent/`)が
 | 1 | "The Agent **MUST** respond successfully once the message is inserted … and **MUST NOT** do so before insertion."(prompt-lifecycle:346)。挿入の前に断るなら "**MUST** return a JSON-RPC error response"(:428) | [検証] `session/prompt` は依頼を仕事の列に入れた時点で `messageId` を返す(`requests.rs` の `Answers<PromptRequest>`)。会話への記録はその後、ターンの番が来てから(`turns.rs` の `input`)。記録に失敗しても、応答はもう成功で返っている |
 | 2 | `session/cancel` で、まだ挿入していない依頼は "The Agent **MUST** answer the covered prompts with `-32800`"(prompt-lifecycle:1263)。`session/close` でも同じ(session-setup:468) | [検証] 待っている依頼は列から捨てる(`mod.rs` の `Session::cancel`)。応答は 1 のとおり成功で返した後なので、クライアントには「受け付けられたが現れない依頼」になる |
 | 3 | "Agents that advertise `capabilities.session` **MUST** support the key."(prompt-lifecycle:454)。記録した key の依頼を二度挿入しない(:472)、不正な値は `-32602`(:456)、保持する間は再起動をまたいで覚える(:480) | [検証] `idempotencyKey` を読んでいない(`agent/src` に該当なし)。同じ key の依頼は二度挿入される |
-| 4 | "Agents **MUST** reject a prompt containing a content type that is neither baseline (`text`, `resource_link`) nor advertised, or that they don't understand with `-32602`, without inserting it."(prompt-lifecycle:328、content:36) | [検証] `image` と `audio` は `-32602` で断る。知らない種類の block は黙って落として、残りを受け付ける(`prompt.rs` の `_ => {}`) |
-| 5 | "If a session-scoped request names a session that does not exist or is not active on the connection, the Agent **MUST** respond with `-32002` and set `data.sessionId` to the requested ID."(error:56) | [実行] `session/prompt` は `-32602`「no session nope here」、`session/resume` は `-32602`「no session nope」。`data` はない。`session/set_config_option` と `terminal/cancel` も同じ経路(`requests.rs` の `holding`) |
-| 6 | "Agents **MUST** reject a request with a transport they don't support with `-32602`, including a transport they did not advertise"(session-setup:620) | [実行] `http` の MCP サーバーを渡した `session/new` は成功し、notice で「受け取らない」と知らせる(`given.rs`) |
+| 4 | "Agents **MUST** reject a prompt containing a content type that is neither baseline (`text`, `resource_link`) nor advertised, or that they don't understand with `-32602`, without inserting it."(prompt-lifecycle:328、content:36) | [検証] `image` と `audio` は `-32602` で断る。知らない種類の block は黙って落として、残りを受け付ける(`prompt.rs` の `_ => {}`)。**直した(作業 1): 知らない種類の block は `-32602` で断る** |
+| 5 | "If a session-scoped request names a session that does not exist or is not active on the connection, the Agent **MUST** respond with `-32002` and set `data.sessionId` to the requested ID."(error:56) | [実行] `session/prompt` は `-32602`「no session nope here」、`session/resume` は `-32602`「no session nope」。`data` はない。`session/set_config_option` と `terminal/cancel` も同じ経路(`requests.rs` の `holding`)。**直した(作業 1): `-32002` と `data.sessionId` を返す** |
+| 6 | "Agents **MUST** reject a request with a transport they don't support with `-32602`, including a transport they did not advertise"(session-setup:620) | [実行] `http` の MCP サーバーを渡した `session/new` は成功し、notice で「受け取らない」と知らせる(`given.rs`)。**直した(作業 1): `-32602` で断り、セッションを作らない** |
 | 7 | "For every successful resume, the Agent **MUST** send a current `state_update` after any requested history replay and before the resume response."(session-setup:415、prompt-lifecycle:1129) | [検証] 状態を送るのは、ターンが動いておらず承認待ちもないときだけ(`idle`)。ターンが動いているとき、承認待ちの呼び出しを尋ね直すときは、応答の前に状態を送らない(`requests.rs` の `Answers<ResumeSessionRequest>`) |
 | 8 | "From the time the Agent receives the replay request until it sends `replay_complete`, each `session/update` it sends for that session **MUST** be replayed history."(session-setup:373) | [検証] resume は、履歴の前に `config_option_update` を送る。モデルの一覧を読み終えたときの `config_option_update` も、この間に届きうる |
 | 9 | `session/close`: "the Agent **MUST** send the final updates for that work and the idle `state_update` with `stopReason: "cancelled"` before responding successfully"(session-setup:466)、"Before responding to `session/close`, the Agent **MUST** cancel every pending permission request … with `$/cancel_request`"(:464) | [検証] close はターンに止めるよう伝えて、すぐに応答する。最後の更新、`idle(cancelled)`、`$/cancel_request` は応答の後に出る |
 | 10 | "A notice **MUST NOT** carry information required for … fatal-error reporting."(prompt-lifecycle:704)。失敗は "`error` field beside `stopReason`, which the Agent **SHOULD** include"(:1041) | [検証] ターンが失敗した理由は notice(「The turn failed」)だけに載る。`idle` の `stopReason` は `error` だが、`error` の欄は付けていない(`updates.rs` の `failure`・`idle`) |
 | 11 | "When foreground work ends, the Agent **MUST** report `idle`"(prompt-lifecycle:164)。子も自分の状態を報告する(subagents:331 は親への写しを SHOULD とする) | [検証] `task` の子のセッションには `running` を送るが、終わったときの `idle` は送らない。親の `subagent_update` には `idle` を載せる(`tasks.rs` の `run_task`) |
-| 12 | "Agents **MUST** return `-32602` if the cursor is invalid"(session-list:157) | [実行] `cursor` を読まない。でたらめな値でも一覧を返す |
+| 12 | "Agents **MUST** return `-32602` if the cursor is invalid"(session-list:157) | [実行] `cursor` を読まない。でたらめな値でも一覧を返す。**直した(作業 1): cursor の付いた要求は `-32602` で断る(一覧は一度に全部返すので、渡した cursor はない)** |
 | 13 | "if the Agent cannot apply a supplied `systemPrompt`, it **MUST** return an error and **MUST NOT** create or resume the session."(session-setup:556)。resume では "When it differs, the Agent **SHOULD** apply it"(:555) | [検証] `session/resume` の `systemPrompt` は読まずに捨てる(適用もしないし、エラーにもしない)。エージェントの拡張は resume でも送っている。`session/new` は読んで適用する |
 | 14 | "When foreground work starts, the Agent **MUST** report `running`"(prompt-lifecycle:162) | [検証] モデルが設定されていないなど、machine を回す前に失敗したターンは、`running` を送らずに `idle(error)` になる(`turns.rs` の `settle`) |
 
@@ -51,8 +52,8 @@ ACP v2 がエージェントに求めることと、`horizon-agent`(`agent/`)が
 
 | # | 仕様の要求(ページ:行) | 強さ | Horizon の現状 |
 |---|---|---|---|
-| 15 | 相対パスの `cwd`: "Agents reject a request with a relative `cwd` with `-32602`."(session-setup:599) | 明記なし | [実行] `cwd: "rel/dir"` の `session/new` が成功し、一覧にも相対パスで出る |
-| 16 | "Each server `name` **MUST** be unique within `mcpServers`. Agents reject duplicates with `-32602`."(session-setup:622)。相対パスの `command` も `-32602`(:644) | 明記なし | [実行] 同じ名前のサーバーは、セッションを作ったうえで notice になる。相対パスの `command` は [未確認] |
+| 15 | 相対パスの `cwd`: "Agents reject a request with a relative `cwd` with `-32602`."(session-setup:599) | 明記なし | [実行] `cwd: "rel/dir"` の `session/new` が成功し、一覧にも相対パスで出る。**直した(作業 1): `session/new`・`session/resume` とも `-32602` で断る** |
+| 16 | "Each server `name` **MUST** be unique within `mcpServers`. Agents reject duplicates with `-32602`."(session-setup:622)。相対パスの `command` も `-32602`(:644) | 明記なし | [実行] 同じ名前のサーバーは、セッションを作ったうえで notice になる。相対パスの `command` は [未確認]。**直した(作業 1): 同じ名前、相対パスの `command` とも `-32602` で断る** |
 | 17 | 子を名指す要求: "Agents **SHOULD** reject any other request that names a child with `-32602`."(error:60、session-setup:485、subagents:381) | SHOULD | [検証] 動いている子は親と同じ表に入っているので、子の id への `session/prompt`・`session/close`・`session/set_config_option` は普通のセッションとして通る。記録が残っていれば `session/resume` も通る |
 | 18 | "Agents **SHOULD** return the sessions with the most recent activity first."(session-list:112) | SHOULD | [検証] 作った時刻の新しい順(`record::sessions`)。動きのあった順ではない |
 | 19 | `session/list` の `cwd`: "Only sessions whose `cwd` is this same directory are returned."(session-list)。相対パスは `-32602` | 明記なし | [検証] 要求の中身を読まず、全部を返す |

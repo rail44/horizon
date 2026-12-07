@@ -39,9 +39,11 @@ pub(super) fn read(takes: &[Take], blocks: &[v2::ContentBlock]) -> Result<Prompt
             v2::ContentBlock::Resource(_) => return Err(not_taken("embeddedContext")),
             v2::ContentBlock::Image(_) => return Err(not_taken("image")),
             v2::ContentBlock::Audio(_) => return Err(not_taken("audio")),
-            // A block this agent does not know is left out, as ACP's content
-            // says a receiver may do with one.
-            _ => {}
+            _ => {
+                return Err(RpcError::invalid_params(
+                    "this agent does not take a prompt with a content type it does not know",
+                ));
+            }
         }
     }
     if blocks
@@ -156,6 +158,14 @@ mod tests {
             "{:?}",
             prompt.content
         );
+    }
+
+    #[test]
+    fn a_block_of_a_type_this_agent_does_not_know_refuses_the_prompt() {
+        let unknown: v2::ContentBlock =
+            serde_json::from_value(serde_json::json!({ "type": "hologram", "data": "" })).unwrap();
+        let refused = read(&[Take::Files], &[text("see this"), unknown]).unwrap_err();
+        assert_eq!(refused.code, -32602);
     }
 
     #[test]

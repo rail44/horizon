@@ -88,8 +88,7 @@ impl Agent {
 
     /// Session `id` as the agent holds it; or that it holds none.
     fn holding(self: &Arc<Self>, id: &str) -> Result<Held, RpcError> {
-        let session = (self.held(id))
-            .ok_or_else(|| RpcError::invalid_params(format!("no session {id} here")))?;
+        let session = self.held(id).ok_or_else(|| RpcError::no_session(id))?;
         Ok(Held {
             agent: self.clone(),
             id: id.to_string(),
@@ -130,6 +129,7 @@ impl Answers<v2::NewSessionRequest> for Arc<Agent> {
     /// A new session in `request`'s directory, its system prompt the agent's
     /// own sections and then, when the client gave them, its instructions.
     fn answer(&self, request: v2::NewSessionRequest) -> Result<v2::NewSessionResponse, RpcError> {
+        given::absolute(&request.cwd.0)?;
         let given = given::read(
             &self.takes,
             request.system_prompt.as_ref(),
@@ -144,7 +144,7 @@ impl Answers<v2::NewSessionRequest> for Arc<Agent> {
             text: Some(text),
         }));
         (record.append([Entry::Prompt { sections }])).map_err(internal)?;
-        self.hold(&id, record, &cwd, given.servers, given.not_taken);
+        self.hold(&id, record, &cwd, given.servers);
         let options = self.config_options(&id);
         self.list_models_for(&id);
         Ok(v2::NewSessionResponse::new(v2::SessionId::new(id)).config_options(options))
@@ -156,8 +156,14 @@ impl Answers<v2::ListSessionsRequest> for Arc<Agent> {
     /// held here that entered a worktree, in the worktree.
     fn answer(
         &self,
-        _request: v2::ListSessionsRequest,
+        request: v2::ListSessionsRequest,
     ) -> Result<v2::ListSessionsResponse, RpcError> {
+        // The list comes whole, so no answer gave a cursor to come back with.
+        if request.cursor.is_some() {
+            return Err(RpcError::invalid_params(
+                "this cursor is not one a `session/list` answer gave",
+            ));
+        }
         let sessions = (record::sessions(&self.dir).into_iter())
             .filter_map(|header| {
                 let listed = assembly::listed(&Record::at(&self.dir, &header.id))?;
@@ -177,6 +183,7 @@ impl Answers<v2::ResumeSessionRequest> for Arc<Agent> {
         request: v2::ResumeSessionRequest,
     ) -> Result<v2::ResumeSessionResponse, RpcError> {
         let id = request.session_id.0.to_string();
+        given::absolute(&request.cwd.0)?;
         // Whether the client asked for the conversation again; from its
         // start is the one place this agent replays from.
         let replays = match &request.replay_from {
@@ -193,12 +200,12 @@ impl Answers<v2::ResumeSessionRequest> for Arc<Agent> {
             None => {
                 let record = Record::at(&self.dir, &id);
                 if !record.exists() {
-                    return Err(RpcError::invalid_params(format!("no session {id}")));
+                    return Err(RpcError::no_session(&id));
                 }
                 let header = record.header().map_err(internal)?;
                 // A session already held here keeps the servers it has.
                 let given = given::read(&self.takes, None, request.mcp_servers)?;
-                self.hold(&id, record, &header.cwd, given.servers, given.not_taken)
+                self.hold(&id, record, &header.cwd, given.servers)
             }
         };
         let loaded = session.store.load().map_err(internal)?;
