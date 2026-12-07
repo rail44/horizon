@@ -579,6 +579,44 @@ fn step(order: Accessor<Vec<Row>>, state: State, by: isize, waiting: bool) {
     }
 }
 
+/// The search's field: what a search is typed into, and the keys that leave
+/// it. The list, `root`, has the keys again once it is left.
+fn search_field(state: State, root: El, takes_back: bool) -> El {
+    let input = el("input")
+        .attr("type", "text")
+        .attr("placeholder", "Search")
+        .keys(vec![
+            Key::new("enter", "done", move || {
+                state.set_searching.set(false);
+                root.focus();
+            }),
+            Key::when(
+                "esc",
+                if takes_back { "clear" } else { "close" },
+                move || {
+                    if takes_back {
+                        state.set_query.set(String::new());
+                        state.set_searching.set(false);
+                        root.focus();
+                    }
+                    takes_back
+                },
+            ),
+        ])
+        .on("input", move |event| {
+            if let DomEventData::Input(input) = &event.data {
+                state.set_query.set(input.value.clone());
+            }
+        })
+        .set_value(&state.query.get_untracked());
+    el("div")
+        .class(styles::SEARCH)
+        .child(match state.searching.get_untracked() {
+            true => input.focus(),
+            false => input,
+        })
+}
+
 fn list(shown: Shown) -> El {
     let workspace = guest::state(workspace::workspace());
     let sessions = memo(move |_| workspace.with(|at| at.sessions.clone()));
@@ -646,41 +684,6 @@ fn list(shown: Shown) -> El {
     // does, while the focus is in the list.
     effect(move |_| guest::set_cursor(root, state.chosen.get().as_deref()));
     let takes_back = shown.escape_takes_a_search_back;
-    let field = move || {
-        let input = el("input")
-            .attr("type", "text")
-            .attr("placeholder", "Search")
-            .keys(vec![
-                Key::new("enter", "done", move || {
-                    state.set_searching.set(false);
-                    root.focus();
-                }),
-                Key::when(
-                    "esc",
-                    if takes_back { "clear" } else { "close" },
-                    move || {
-                        if takes_back {
-                            state.set_query.set(String::new());
-                            state.set_searching.set(false);
-                            root.focus();
-                        }
-                        takes_back
-                    },
-                ),
-            ])
-            .on("input", move |event| {
-                if let DomEventData::Input(input) = &event.data {
-                    state.set_query.set(input.value.clone());
-                }
-            })
-            .set_value(&state.query.get_untracked());
-        el("div")
-            .class(styles::SEARCH)
-            .child(match state.searching.get_untracked() {
-                true => input.focus(),
-                false => input,
-            })
-    };
 
     // Asked whether to end a session: over the whole workspace, or over
     // the list. The keys come back to the list once it is answered.
@@ -736,7 +739,7 @@ fn list(shown: Shown) -> El {
     let root = root
         .when(
             move || state.searching.get() || !state.query.get().is_empty(),
-            field,
+            move || search_field(state, root, takes_back),
         )
         .child(list)
         .children(Accessor::from(asking_over_the_list).map_keyed(over_the_list));
