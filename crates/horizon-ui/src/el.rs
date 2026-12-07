@@ -11,7 +11,9 @@ use crate::image_paste::PastedImage;
 use crate::input_method::InputPurpose;
 use crate::list::Children;
 use crate::reactive::Accessor;
-use crate::shared::{Focus, Handler, Handlers, drop_node, name, shared, with_document, write};
+use crate::shared::{
+    Focus, Handler, Handlers, drop_node, inside, name, shared, with_document, write,
+};
 use crate::value::{ClassList, Given, Value};
 
 /// An element being built: a node of the document already.
@@ -315,17 +317,12 @@ impl El {
             let Some(focused) = document.get_focussed_node_id() else {
                 return;
             };
-            let mut at = Some(focused);
-            while let Some(id) = at {
-                if id == self.0 {
-                    shared.focus.set(Some(Focus {
-                        element: focused,
-                        within: false,
-                        asked: None,
-                    }));
-                    return;
-                }
-                at = document.get_node(id).and_then(|node| node.parent);
+            if inside(document, self.0, Some(focused)) {
+                shared.focus.set(Some(Focus {
+                    element: focused,
+                    within: false,
+                    asked: None,
+                }));
             }
         });
         self
@@ -497,14 +494,7 @@ impl El {
     /// press or from code.
     pub fn has_focus_within(self) -> Accessor<bool> {
         let (within, set_within) = crate::reactive::signal(with_document(|document| {
-            let mut at = document.get_focussed_node_id();
-            while let Some(id) = at {
-                if id == self.0 {
-                    return true;
-                }
-                at = document.get_node(id).and_then(|node| node.parent);
-            }
-            false
+            inside(document, self.0, document.get_focussed_node_id())
         }));
         // (Moved inside, the focus leaves and comes back in turn.)
         self.on("focusout", move |_| set_within.set(false))

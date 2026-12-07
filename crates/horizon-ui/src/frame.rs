@@ -10,7 +10,7 @@ use blitz_dom::{BaseDocument, NodeId};
 use crate::display_scale::{restyle_on_a_new_scale, round_to_device_pixels};
 use crate::el::El;
 use crate::input_method::place_input_method;
-use crate::shared::{Focus, Shared, current, enter, shared};
+use crate::shared::{Focus, Shared, current, enter, inside, shared};
 
 /// How many times a frame lays out before it is painted as it is.
 const LAYOUTS_A_FRAME: usize = 8;
@@ -228,17 +228,10 @@ fn before_paint(shared: &Shared, document: &mut BaseDocument) {
         asked,
     }) = shared.focus.take()
     {
-        let inside = |mut at: Option<NodeId>| {
-            while let Some(id) = at {
-                if id == element {
-                    return true;
-                }
-                at = document.get_node(id).and_then(|node| node.parent);
-            }
-            false
-        };
         let (element, within) = match asked {
-            Some(asked) if within && asked != element && inside(Some(asked)) => (asked, false),
+            Some(asked) if within && asked != element && inside(document, element, Some(asked)) => {
+                (asked, false)
+            }
             _ => (element, within),
         };
         let mut pending = vec![element];

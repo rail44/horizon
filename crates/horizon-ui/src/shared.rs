@@ -267,6 +267,17 @@ pub(crate) fn name(local: &str) -> QualName {
     QualName::new(None, ns!(), LocalName::from(local))
 }
 
+/// Whether `node` is `element` or inside it, by the parents it is under.
+pub(crate) fn inside(document: &BaseDocument, element: NodeId, mut node: Option<NodeId>) -> bool {
+    while let Some(id) = node {
+        if id == element {
+            return true;
+        }
+        node = document.get_node(id).and_then(|node| node.parent);
+    }
+    false
+}
+
 /// Takes a node out of the document for good with everything inside it,
 /// and with it what the layer kept for those nodes.
 pub(crate) fn drop_node(shared: &Shared, document: &mut BaseDocument, node: NodeId) {

@@ -6,7 +6,7 @@ use blitz_traits::node_id::NodeId;
 use reactive_graph::owner::{Owner, on_cleanup};
 
 use crate::el::El;
-use crate::shared::{current, fresh_id, shared};
+use crate::shared::{current, fresh_id, inside, shared};
 
 /// A box on the page, in CSS pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -148,14 +148,7 @@ impl Page<'_> {
 
     /// Whether `element` is `ancestor` or inside it.
     pub fn contains(&self, ancestor: El, element: El) -> bool {
-        let mut at = Some(element.0);
-        while let Some(id) = at {
-            if id == ancestor.0 {
-                return true;
-            }
-            at = self.0.get_node(id).and_then(|node| node.parent);
-        }
-        false
+        inside(self.0, ancestor.0, Some(element.0))
     }
 
     /// What the elements the focus is in keep of their keys
@@ -252,14 +245,7 @@ impl Page<'_> {
 
     /// Whether the keys go to this element or to something inside it.
     pub fn has_focus_within(&self, element: El) -> bool {
-        let mut node = self.0.get_focussed_node_id();
-        while let Some(id) = node {
-            if id == element.0 {
-                return true;
-            }
-            node = self.0.get_node(id).and_then(|node| node.parent);
-        }
-        false
+        inside(self.0, element.0, self.0.get_focussed_node_id())
     }
 }
 
