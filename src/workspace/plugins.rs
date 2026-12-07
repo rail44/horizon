@@ -338,6 +338,22 @@ pub(super) fn preview_of(target: Option<Target>) -> PluginPane {
     pane::<PreviewPlugin>(target)
 }
 
+/// The pane of `extension`'s view `view` on `state`, as the model keeps
+/// it: named as the extension names it, and titled as the view titles it,
+/// else as the extension does.
+pub(super) fn extension_pane(
+    extension: &Extension,
+    view: &str,
+    state: Option<String>,
+) -> PluginPane {
+    PluginPane {
+        name: extension.view_name(view).to_string(),
+        title: (extension.view(Some(view)))
+            .map_or_else(|| extension.title.clone(), |view| view.title.clone()),
+        state: state.map_or(serde_json::Value::Null, serde_json::Value::String),
+    }
+}
+
 /// What a preview pane shows, as the model keeps it.
 pub(super) fn previewed(plugin: &PluginPane) -> Option<Option<Target>> {
     (plugin.name == PREVIEW).then(|| serde_json::from_value(plugin.state.clone()).ok().flatten())

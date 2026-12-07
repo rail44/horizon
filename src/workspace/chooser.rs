@@ -6,9 +6,9 @@
 
 use horizon_components::PickerRow;
 use horizon_ui::El;
-use horizon_workspace::{PluginPane, SessionKind};
+use horizon_workspace::SessionKind;
 
-use super::{Modal, Placement, Shell, picker};
+use super::{Modal, Placement, Shell, picker, plugins};
 use crate::extension::Extension;
 use std::sync::Arc;
 
@@ -73,15 +73,8 @@ pub(super) fn view(shell: Shell, placement: Placement) -> El {
             // asked for, and what may be left out.)
             Choice::Extension(extension, view) => {
                 match shell.created_on(&extension, view, None, &shell.working_directory()) {
-                    Ok(state) => shell.create_plugin(
-                        PluginPane {
-                            name: extension.view_name(view).to_string(),
-                            title: (extension.view(Some(view)))
-                                .map_or_else(|| extension.title.clone(), |view| view.title.clone()),
-                            state: state.map_or(serde_json::Value::Null, serde_json::Value::String),
-                        },
-                        placement,
-                    ),
+                    Ok(state) => shell
+                        .create_plugin(plugins::extension_pane(&extension, view, state), placement),
                     Err(error) => {
                         eprintln!("horizon: {}: {error}", extension.name);
                         shell.focus_active();

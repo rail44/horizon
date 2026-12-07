@@ -264,17 +264,9 @@ impl Shell {
             }
             format!("unknown plugin `{name}` (there are: {})", known.join(", "))
         })?;
-        let state = match self.created_from(&extension, view, &mut given)? {
-            Some(state) => serde_json::Value::String(state),
-            None => serde_json::Value::Null,
-        };
+        let state = self.created_from(&extension, view, &mut given)?;
         given.done()?;
-        Ok(PluginPane {
-            name: extension.view_name(view).to_string(),
-            title: (extension.view(Some(view)))
-                .map_or_else(|| extension.title.clone(), |view| view.title.clone()),
-            state,
-        })
+        Ok(plugins::extension_pane(&extension, view, state))
     }
 
     /// A new session of `kind` in a pane, as `begins` says it begins.

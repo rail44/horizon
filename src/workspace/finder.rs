@@ -4,10 +4,9 @@
 //! pane), and handed to the extension, whose answer is the pane's state.
 
 use horizon_ui::{Callback, Component, El, el};
-use horizon_workspace::PluginPane;
 use std::path::{Path, PathBuf};
 
-use super::{Placement, Shell};
+use super::{Placement, Shell, plugins};
 use crate::finder::{Finder, Source};
 
 impl Shell {
@@ -43,15 +42,9 @@ pub(super) fn view(
         picked: Callback::new(move |path: String| {
             shell.set_modal.set(None);
             match shell.created_on(&extension, view, Some(root.join(path)), &root) {
-                Ok(state) => shell.create_plugin(
-                    PluginPane {
-                        name: extension.view_name(view).to_string(),
-                        title: (extension.view(Some(view)))
-                            .map_or_else(|| extension.title.clone(), |view| view.title.clone()),
-                        state: state.map_or(serde_json::Value::Null, serde_json::Value::String),
-                    },
-                    placement,
-                ),
+                Ok(state) => {
+                    shell.create_plugin(plugins::extension_pane(&extension, view, state), placement)
+                }
                 Err(error) => {
                     eprintln!("horizon: {}: {error}", extension.name);
                     shell.focus_active();
