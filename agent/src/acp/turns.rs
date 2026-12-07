@@ -124,9 +124,6 @@ impl Agent {
                     self.settle(&id, &session, last, &cancel).await
                 }
             };
-            if let Stop::Failed(why) = &stop {
-                self.update(&id, updates::failure(why));
-            }
             self.update(&id, updates::idle(Some(&stop)));
             // A job that ended while the model was asked last is told in a
             // turn of its own; after a turn that was cancelled or failed, at
@@ -147,6 +144,8 @@ impl Agent {
         after: Option<String>,
         cancel: &CancellationToken,
     ) -> Stop {
+        // (Before anything that can fail: a turn that fails was at work.)
+        self.at_work(id, session);
         loop {
             // (Read again each time round: the mode and the model switched
             // while a call waited to be confirmed are the next run's.)
@@ -162,7 +161,7 @@ impl Agent {
             if let Err(stop) = self.confirm(id, session, pending, cancel).await {
                 return stop;
             }
-            self.update(id, updates::running());
+            self.at_work(id, session);
             let (events, forwarding) = updates::forward(
                 self.out.clone(),
                 id.to_string(),
@@ -189,6 +188,17 @@ impl Agent {
             if unanswered(&loaded.folded.conversation).is_empty() {
                 return self.ended(id, &loaded.folded.conversation, after.as_deref());
             }
+        }
+    }
+
+    /// Tells session `id`'s client that it is at work, when that is not
+    /// what it was told last.
+    fn at_work(&self, id: &str, session: &Session) {
+        let told = (session.state.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+        let running = matches!(&*told, Some(v2::StateUpdate::Running(_)));
+        drop(told);
+        if !running {
+            self.update(id, updates::running());
         }
     }
 

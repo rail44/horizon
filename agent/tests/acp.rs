@@ -555,13 +555,21 @@ fn a_turn_without_a_model_to_run_on_fails_and_says_why() {
     if !heard.iter().any(is_idle) {
         agent.updates_until(&mut heard, is_idle);
     }
-    let notice = heard
-        .iter()
-        .find(|message| kind(message) == "notice")
-        .expect("a notice");
-    let why = update(notice)["description"].as_str().unwrap();
+    // The state that ends the turn says why, after one that said it was at
+    // work; no notice does.
+    let ended = update(heard.last().unwrap());
+    assert_eq!(ended["stopReason"], json!("error"), "{ended}");
+    let why = ended["error"]["message"].as_str().unwrap();
     assert!(why.contains("HORIZON_TEST_AGENT_KEY"), "{why}");
-    assert_eq!(update(heard.last().unwrap())["stopReason"], json!("error"));
+    let states: Vec<&Value> = (heard.iter())
+        .filter(|message| kind(message) == "state_update")
+        .map(|message| &update(message)["state"])
+        .collect();
+    assert_eq!(states, [&json!("running"), &json!("idle")], "{heard:?}");
+    assert!(
+        !heard.iter().any(|message| kind(message) == "notice"),
+        "{heard:?}"
+    );
     // What was sent is kept, as the person sent it.
     assert_eq!(kind(&heard[0]), "user_message");
     assert!(agent.end().success());
@@ -2307,6 +2315,11 @@ fn a_task_runs_in_the_background_and_its_reply_wakes_the_parent() {
     agent.updates_until(&mut heard, |message| says(message, "noted"));
     agent.updates_until(&mut heard, is_idle);
     assert_eq!(update(heard.last().unwrap())["background"], json!([]));
+    // The child's own session was told how its work ended.
+    let ended = (heard.iter())
+        .find(|message| is_idle(message) && message["params"]["sessionId"] == json!(child))
+        .expect("the child's idle state");
+    assert_eq!(update(ended)["stopReason"], json!("end_turn"), "{ended}");
     let last_told = (heard.iter())
         .rfind(|message| kind(message) == "subagent_update")
         .unwrap();
