@@ -339,67 +339,79 @@ pub struct Answered {
 /// user message that carries the comment's marker.
 pub fn answered(messages: &[Value], id: &str) -> Answered {
     let marker = comment_marker(id);
-    let mut users: Vec<(String, String, usize)> = Vec::new();
     let updates: Vec<&Value> = (messages.iter())
         .filter(|message| message["method"] == "session/update")
         .map(|message| &message["params"]["update"])
         .collect();
-    // Each user message's text by its id, and where it began.
-    for (at, update) in updates.iter().enumerate() {
-        let kind = update["sessionUpdate"].as_str().unwrap_or_default();
-        let message_id = update["messageId"].as_str().unwrap_or_default().to_string();
-        match kind {
-            "user_message_chunk" => match users.iter_mut().find(|(id, ..)| *id == message_id) {
-                Some((_, text, _)) => text.push_str(&chunk_text(&update["content"])),
-                None => users.push((message_id, chunk_text(&update["content"]), at)),
-            },
-            "user_message" => {
-                let text = blocks_text(&update["content"]);
-                match users.iter_mut().find(|(id, ..)| *id == message_id) {
-                    Some((_, held, _)) => *held = text,
-                    None => users.push((message_id, text, at)),
-                }
-            }
-            _ => {}
-        }
-    }
-    let Some(&(_, _, asked_at)) = (users.iter().rev()).find(|(_, text, _)| text.contains(&marker))
+    let mut users = Vec::new();
+    read_messages(&mut users, &updates, "user");
+    let Some(asked_at) = users
+        .iter()
+        .rev()
+        .find(|message| message.text.contains(&marker))
+        .map(|message| message.at)
     else {
         return Answered::default();
     };
-    let mut agent: Vec<(String, String)> = Vec::new();
-    for update in &updates[asked_at..] {
-        let kind = update["sessionUpdate"].as_str().unwrap_or_default();
-        let message_id = update["messageId"].as_str().unwrap_or_default().to_string();
-        match kind {
-            "agent_message_chunk" => match agent.iter_mut().find(|(id, _)| *id == message_id) {
-                Some((_, text)) => text.push_str(&chunk_text(&update["content"])),
-                None => agent.push((message_id, chunk_text(&update["content"]))),
-            },
-            "agent_message" => {
-                let text = blocks_text(&update["content"]);
-                match agent.iter_mut().find(|(id, _)| *id == message_id) {
-                    Some((_, held)) => *held = text,
-                    None => agent.push((message_id, text)),
-                }
-            }
-            "state_update" if update["state"] == "idle" => {
-                let answer = agent
-                    .last()
-                    .map(|(_, text)| text.clone())
-                    .unwrap_or_default();
-                return Answered {
-                    asked: true,
-                    answer: Some(answer),
-                };
-            }
-            _ => {}
-        }
-    }
+    let turn = &updates[asked_at..];
+    let ended = turn.iter().position(|update| is_idle(update));
+    let mut answers = Vec::new();
+    read_messages(&mut answers, &turn[..ended.unwrap_or(turn.len())], "agent");
     Answered {
         asked: true,
-        answer: None,
+        answer: ended.map(|_| {
+            answers
+                .last()
+                .map(|message| message.text.clone())
+                .unwrap_or_default()
+        }),
     }
+}
+
+/// One of a session's messages, as its updates build it.
+struct Message {
+    /// The message's id in the session.
+    id: String,
+    /// The message's text so far.
+    text: String,
+    /// The index of the update that first carried the message.
+    at: usize,
+}
+
+/// Folds into `messages` the `role` ("user" or "agent") messages among
+/// `updates`: a chunk appends to the message of its id, and a whole message
+/// replaces that message's text. A message joins `messages` where it first
+/// appears.
+fn read_messages(messages: &mut Vec<Message>, updates: &[&Value], role: &str) {
+    for (at, update) in updates.iter().enumerate() {
+        let Some(part) = update["sessionUpdate"]
+            .as_str()
+            .and_then(|kind| kind.strip_prefix(role))
+        else {
+            continue;
+        };
+        let text = match part {
+            "_message_chunk" => chunk_text(&update["content"]),
+            "_message" => blocks_text(&update["content"]),
+            _ => continue,
+        };
+        let id = update["messageId"].as_str().unwrap_or_default();
+        let append = part == "_message_chunk";
+        match messages.iter_mut().find(|message| message.id == id) {
+            Some(message) if append => message.text.push_str(&text),
+            Some(message) => message.text = text,
+            None => messages.push(Message {
+                id: id.to_string(),
+                text,
+                at,
+            }),
+        }
+    }
+}
+
+/// Whether `update` ends the session's turn.
+fn is_idle(update: &Value) -> bool {
+    update["sessionUpdate"] == "state_update" && update["state"] == "idle"
 }
 
 /// A content block's text; nothing for one that is not text.
