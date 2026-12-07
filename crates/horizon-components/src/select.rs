@@ -3,8 +3,8 @@
 
 use horizon_ui::Accessor;
 use horizon_ui::keys::Key;
-use horizon_ui::{Callback, Component, El, el};
 use horizon_ui::signal;
+use horizon_ui::{Callback, Component, El, el};
 
 use super::when_keys_leave;
 
@@ -70,6 +70,12 @@ impl Component for Select {
         };
         let is_open = move || open.get_untracked();
         let at = move || active.get_untracked();
+        // Enter or Space: shut, the list opens; open, the option the keys
+        // are on is chosen.
+        let open_or_choose = move || match is_open() {
+            true => choose(at()),
+            false => opens(),
+        };
         root.keys(vec![
             Key::group("↑/↓", "choose")
                 .bind("down", move || match is_open() {
@@ -83,14 +89,8 @@ impl Component for Select {
                     }
                 }),
             Key::group("enter", "open or choose")
-                .bind("enter", move || match is_open() {
-                    true => choose(at()),
-                    false => opens(),
-                })
-                .bind("space", move || match is_open() {
-                    true => choose(at()),
-                    false => opens(),
-                })
+                .bind("enter", open_or_choose)
+                .bind("space", open_or_choose)
                 .hidden(),
             Key::group("home/end", "the first or the last")
                 .bind_when("home", move || {
