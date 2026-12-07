@@ -66,7 +66,7 @@ toml = "1"
 tokio = { version = "1.52", features = ["io-std", "io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
 tokio-util = "0.7"
 unicode-normalization = "0.1"
-uuid = { version = "1.18", features = ["v4"] }
+uuid = { version = "1.18", features = ["v4", "v5"] }
 
 [dev-dependencies]
 tempfile = "3"
