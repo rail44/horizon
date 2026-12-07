@@ -745,29 +745,6 @@ fn start_session(
     ))
 }
 
-/// Pumps the PTY master's output into the session core, emitting
-/// [`TerminalUpdate::Exited`] on every exit path so
-/// [`TerminalHost::forward_updates`] can tear the session down, and reaping
-/// the program (`child`) so it does not stay a zombie child of the daemon.
-/// Every end except [`Reading::Stopped`] reaps -- a stop is the handover,
-/// where the program goes on and is reaped by the image that takes the
-/// terminal over (the handover is an `execve`, so the program stays this
-/// daemon's child across it). The reap runs *after* `Exited` (and the
-/// `Error`) is sent: a program that ignores its end signal can keep the
-/// blocking `waitpid` waiting, and the session must not wait on it.
-///
-/// All three `read` outcomes must deliver `Exited`: the clean EOF (`Ok(0)`)
-/// and the error arm already do, and the `Ok(n > 0)` arm must too. When the
-/// core loop owning `pty_rx` tears down first — a `Shutdown` reached
-/// `run_writer`, which killed the child and dropped the `CoreSenders`,
-/// ending `run_terminal_core` and thus `pty_rx` — the next read can still
-/// return bytes buffered in the PTY, so `pty_tx.send` fails. Without an
-/// `Exited` here that path returns silently; `update_rx` then closes with
-/// no `Exited` ever sent, leaving the subscriber on a live-but-silent
-/// channel forever (the pane never learns the session ended).
-/// [`TerminalHost::forward_updates`] mirrors the same teardown on its
-/// channel-close arm, so even a missed `Exited` still reaps the session
-/// and subscriber — hence both fixes.
 /// What [`read_pty`] reads: a PTY, or a test's bytes.
 trait Source {
     fn next(&mut self, buf: &mut [u8]) -> io::Result<Reading>;
@@ -779,6 +756,21 @@ impl Source for PtyReader {
     }
 }
 
+/// Pumps the PTY master's output into the session core until the reading
+/// ends, then emits [`TerminalUpdate::Exited`] and reaps the program
+/// (`child`) so it does not stay a zombie child of the daemon.
+///
+/// Every end but [`Reading::Stopped`] delivers `Exited` and reaps:
+/// [`TerminalHost::forward_updates`] tears the session down on it, and
+/// without it `update_rx` would close with no exit ever sent, leaving the
+/// subscriber on a live-but-silent channel. A stop is the handover: the
+/// program goes on, and is reaped by the image that takes the terminal over
+/// (the handover is an `execve`, so the program stays this daemon's child
+/// across it).
+///
+/// The reap runs after `Exited` (and the `Error`) is sent: a program that
+/// ignores its end signal can keep the blocking `waitpid` waiting, and the
+/// session must not wait on it.
 fn read_pty(
     reader: &mut impl Source,
     child: Option<u32>,
@@ -789,42 +781,28 @@ fn read_pty(
     let mut buffer = [0_u8; 64 * 1024];
     loop {
         match reader.next(&mut buffer) {
-            Ok(Reading::End) => {
-                let _ = update_tx.send(TerminalUpdate::Exited);
-                if let Some(pid) = child {
-                    pty::reap(pid);
+            Ok(Reading::Bytes(read)) => {
+                if pty_tx.send(buffer[..read].to_vec()).is_ok() {
+                    let _ = activity_tx.try_send(());
+                    continue;
                 }
-                return;
+                // The core loop, which owns `pty_rx`, is gone: the session
+                // is tearing down. The end is delivered as on every other
+                // path; the reap that follows blocks until the program is
+                // gone, and nothing is left to do after it.
             }
             // Handed to the next image: the session goes on there.
             Ok(Reading::Stopped) => return,
-            Ok(Reading::Bytes(read)) => {
-                if pty_tx.send(buffer[..read].to_vec()).is_err() {
-                    // The core loop (which owns `pty_rx`) is gone — the
-                    // session is tearing down. Emit `Exited` like the EOF
-                    // and error arms so `forward_updates` learns the
-                    // session ended instead of waiting on a half-closed
-                    // channel forever. The program is being shut down, not
-                    // ended yet: the reap after it blocks the reader until
-                    // the program is gone, which is fine -- nothing after
-                    // `Exited` is left to do.
-                    let _ = update_tx.send(TerminalUpdate::Exited);
-                    if let Some(pid) = child {
-                        pty::reap(pid);
-                    }
-                    return;
-                }
-                let _ = activity_tx.try_send(());
-            }
+            Ok(Reading::End) => {}
             Err(error) => {
                 let _ = update_tx.send(TerminalUpdate::Error(error.to_string()));
-                let _ = update_tx.send(TerminalUpdate::Exited);
-                if let Some(pid) = child {
-                    pty::reap(pid);
-                }
-                return;
             }
         }
+        let _ = update_tx.send(TerminalUpdate::Exited);
+        if let Some(pid) = child {
+            pty::reap(pid);
+        }
+        return;
     }
 }
 
