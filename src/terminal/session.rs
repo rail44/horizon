@@ -270,33 +270,29 @@ impl Session {
             held.push(input);
             return;
         };
-        let to_the_pty = |bytes: Vec<u8>| {
-            if !bytes.is_empty() {
-                let _ = self.commands.send(TerminalCommand::Input(bytes));
-            }
-        };
-        match input {
-            Input::Key { input, code, made } => {
-                to_the_pty(terminal.key_stroke(&KeyStroke {
-                    code: &code,
-                    key: input.key,
-                    modifiers: input.modifiers,
-                    kind: input.kind,
-                    made: made.as_deref(),
-                }));
-            }
-            Input::Text(text) => to_the_pty(terminal.text_input(&text)),
-            Input::Paste(text) => to_the_pty(terminal.paste_input(&text)),
-            Input::Mouse(report) => {
-                to_the_pty(terminal.handle_mouse_report(report).unwrap_or_default());
-            }
-            Input::Focus(focused) => {
-                to_the_pty(terminal.focus_input(focused).unwrap_or_default());
-            }
+        let written = match input {
+            Input::Key { input, code, made } => terminal.key_stroke(&KeyStroke {
+                code: &code,
+                key: input.key,
+                modifiers: input.modifiers,
+                kind: input.kind,
+                made: made.as_deref(),
+            }),
+            Input::Text(text) => terminal.text_input(&text),
+            Input::Paste(text) => terminal.paste_input(&text),
+            Input::Mouse(report) => terminal.handle_mouse_report(report).unwrap_or_default(),
+            Input::Focus(focused) => terminal.focus_input(focused).unwrap_or_default(),
             Input::Scroll(scroll) => match terminal.handle_scroll(scroll) {
-                Some(bytes) => to_the_pty(bytes),
-                None => self.changed.set(true),
+                Some(bytes) => bytes,
+                // The history is the terminal's own: nothing is written.
+                None => {
+                    self.changed.set(true);
+                    Vec::new()
+                }
             },
+        };
+        if !written.is_empty() {
+            let _ = self.commands.send(TerminalCommand::Input(written));
         }
         // What was done here is drawn from here: nothing arrives for it.
         drop(mirror);
