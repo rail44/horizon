@@ -14,6 +14,7 @@ use crate::model::{
 };
 use horizon_board::{Item, Position};
 use horizon_ui::blitz_traits::events::DomEventData;
+use horizon_ui::guest::Page;
 use horizon_ui::keys::Key;
 use horizon_ui::{Callback, Component, El, OneOf, dispatched, el, stop_propagation};
 use horizon_ui::{Resource, Setter, Stored, effect, memo, signal, untrack};
@@ -429,6 +430,33 @@ fn row(
     element
 }
 
+/// Where a drag of `id` let go at `(x, y)` would land: the row under the
+/// pointer and the half of it the drop is in, when a task may land there at
+/// all.
+fn landing(
+    page: &Page,
+    rows: &Elements<u64>,
+    items: Accessor<Vec<Item>>,
+    id: u64,
+    (x, y): (f32, f32),
+) -> Option<(u64, DropHalf)> {
+    let rows = rows.entries();
+    let over = page.under(x, y).into_iter().find_map(|element| {
+        let (target, _) = rows.iter().find(|(_, row)| *row == element)?;
+        Some((element, *target))
+    });
+    let (row, target) = over?;
+    let bounds = page.bounds(row)?;
+    let half = match (y as f64) < bounds.y + bounds.height / 2. {
+        true => DropHalf::Above,
+        false => DropHalf::Below,
+    };
+    // A row lands among its own siblings only.
+    (items)
+        .with_untracked(|items| drop_position_from_half(id, items, target, half))
+        .map(|_| (target, half))
+}
+
 impl BoardList {
     /// The list over `source`'s store, read at once and again whenever
     /// its log takes a write; `ask` hears what the list asks for.
@@ -606,28 +634,13 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
                 set_carried.set(Some(id));
             }
             let dragged = dragged.clone();
-            // What is under the pointer and where its box is, asked of the
-            // page once the event is done with.
+            // Where the dragged row would land, and where its copy is, asked
+            // of the page once the event is done with.
             dispatched(move |page| {
                 if let Some(origin) = page.bounds(root) {
                     set_ghost_at.set((x - origin.x as f32 + 12., y - origin.y as f32 + 12.));
                 }
-                let rows = dragged.entries();
-                let over = page.under(x, y).into_iter().find_map(|element| {
-                    let (target, _) = rows.iter().find(|(_, row)| *row == element)?;
-                    Some((element, *target))
-                });
-                // A row lands among its own siblings only.
-                let next = over.and_then(|(row, target)| {
-                    let bounds = page.bounds(row)?;
-                    let half = match (y as f64) < bounds.y + bounds.height / 2. {
-                        true => DropHalf::Above,
-                        false => DropHalf::Below,
-                    };
-                    (state.items)
-                        .with_untracked(|items| drop_position_from_half(id, items, target, half))
-                        .map(|_| (target, half))
-                });
+                let next = landing(page, &dragged, state.items, id, (x, y));
                 if indicator.get_untracked() != next {
                     set_indicator.set(next);
                 }
