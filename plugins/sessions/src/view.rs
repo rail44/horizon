@@ -433,6 +433,81 @@ fn followed(at: &workspace::State) -> Option<String> {
     }
 }
 
+/// The chosen row, and what follows the workspace to move it: the one
+/// picked while the list shows it, and where it has gone, what took its
+/// place. Rows that change while the list does not have the keys are the
+/// workspace's to choose among, where it is on one of them: where it is is
+/// of the same moment as the rows (`workspace::State`).
+///
+/// Where the workspace is, and whether the list has the keys, are read when
+/// the rows change, not followed: where only the workspace moves, `follow`
+/// moves the choice.
+fn choice(
+    at: Accessor<workspace::State>,
+    order: Accessor<Vec<Row>>,
+    picked: Accessor<Option<String>>,
+    set_picked: Setter<Option<String>>,
+    has_keys: Accessor<bool>,
+) -> Accessor<Option<String>> {
+    // The choice, with the sessions it was made among.
+    let choice = memo(move |before: Option<&(Option<String>, Vec<String>)>| {
+        let rows: Vec<String> =
+            order.with(|order| order.iter().map(|row| row.session.id.clone()).collect());
+        let mut wanted = picked.get();
+        let changed = before.is_none_or(|(_, was)| *was != rows);
+        if changed
+            && !has_keys.get_untracked()
+            && let Some(followed) =
+                (at.with_untracked(followed)).filter(|followed| rows.contains(followed))
+        {
+            wanted = Some(followed);
+        }
+        let chosen = match wanted {
+            Some(wanted) if rows.contains(&wanted) => Some(wanted),
+            wanted => {
+                let was = (before.zip(wanted)).and_then(|((_, was), wanted)| {
+                    was.iter().position(|session| *session == wanted)
+                });
+                rows.get(was.unwrap_or(0).min(rows.len().saturating_sub(1)))
+                    .cloned()
+            }
+        };
+        (chosen, rows)
+    });
+    let chosen = memo(move |_| choice.with(|(chosen, _)| chosen.clone()));
+    // The cursor follows the workspace's cursor and focus to a session the
+    // list shows, but while the focus is in the list: its own cursor is the
+    // one shown then, and what the workspace says of it may be behind it.
+    // (In workspace mode the keys are the shell's, not the list's.)
+    // The focus is looked at after each layout, so the list follows again
+    // once it has left the list too.
+    let follow = move || {
+        let Some(followed) = at.with_untracked(followed) else {
+            return;
+        };
+        let shown =
+            order.with_untracked(|order| order.iter().any(|row| row.session.id == followed));
+        if shown && chosen.get_untracked().as_ref() != Some(&followed) {
+            set_picked.set(Some(followed));
+        }
+    };
+    effect(move |_| {
+        at.track();
+        if !has_keys.get_untracked() {
+            follow();
+        }
+    });
+    // The keys gone, the list follows the workspace again.
+    effect(move |was: Option<bool>| {
+        let now = has_keys.get();
+        if was == Some(true) && !now {
+            follow();
+        }
+        now
+    });
+    chosen
+}
+
 fn list(shown: Shown) -> El {
     let workspace = guest::state(workspace::workspace());
     let sessions = memo(move |_| workspace.with(|at| at.sessions.clone()));
@@ -453,39 +528,6 @@ fn list(shown: Shown) -> El {
     let root = el("div").class(styles::SESSIONS).attr("tabindex", "0");
     // Whether the list has the keys.
     let has_keys = root.has_focus_within();
-    // The choice, with the sessions it was made among: it stays on a
-    // session there is -- where the chosen one has gone, on what took its
-    // place. Rows that change while the list does not have the keys are
-    // the workspace's to choose among, where it is on one of them: where
-    // it is is of the same moment as the rows (`workspace::State`).
-    //
-    // Where the workspace is, and whether the list has the keys, are read
-    // when the rows change, not followed: where only the workspace moves,
-    // `follow` moves the choice.
-    let choice = memo(move |before: Option<&(Option<String>, Vec<String>)>| {
-        let rows: Vec<String> =
-            order.with(|order| order.iter().map(|row| row.session.id.clone()).collect());
-        let mut wanted = picked.get();
-        let changed = before.is_none_or(|(_, was)| *was != rows);
-        if changed
-            && !has_keys.get_untracked()
-            && let Some(followed) =
-                (workspace.with_untracked(followed)).filter(|followed| rows.contains(followed))
-        {
-            wanted = Some(followed);
-        }
-        let chosen = match wanted {
-            Some(wanted) if rows.contains(&wanted) => Some(wanted),
-            wanted => {
-                let was = (before.zip(wanted)).and_then(|((_, was), wanted)| {
-                    was.iter().position(|session| *session == wanted)
-                });
-                rows.get(was.unwrap_or(0).min(rows.len().saturating_sub(1)))
-                    .cloned()
-            }
-        };
-        (chosen, rows)
-    });
     let state = State {
         sessions,
         query,
@@ -493,34 +535,12 @@ fn list(shown: Shown) -> El {
         searching,
         set_searching,
         set_picked,
-        chosen: memo(move |_| choice.with(|(chosen, _)| chosen.clone())),
+        chosen: choice(workspace, order, picked, set_picked, has_keys),
         asked,
         set_asked,
         now,
         set_pressed,
     };
-    // The cursor follows the workspace's cursor and focus to a session the
-    // list shows, but while the focus is in the list: its own cursor is the
-    // one shown then, and what the workspace says of it may be behind it.
-    // (In workspace mode the keys are the shell's, not the list's.)
-    // The focus is looked at after each layout, so the list follows again
-    // once it has left the list too.
-    let follow = move || {
-        let Some(followed) = workspace.with_untracked(followed) else {
-            return;
-        };
-        let shown =
-            order.with_untracked(|order| order.iter().any(|row| row.session.id == followed));
-        if shown && state.chosen.get_untracked().as_ref() != Some(&followed) {
-            state.set_picked.set(Some(followed));
-        }
-    };
-    effect(move |_| {
-        workspace.track();
-        if !has_keys.get_untracked() {
-            follow();
-        }
-    });
 
     let step = move |by: isize, waiting: bool| {
         let rows = order.get_untracked();
@@ -615,14 +635,6 @@ fn list(shown: Shown) -> El {
     // Where the chosen session is, the workspace shows as workspace mode
     // does, while the focus is in the list.
     effect(move |_| guest::set_cursor(root, state.chosen.get().as_deref()));
-    // The keys gone, the list follows the workspace again.
-    effect(move |was: Option<bool>| {
-        let now = has_keys.get();
-        if was == Some(true) && !now {
-            follow();
-        }
-        now
-    });
     let takes_back = shown.escape_takes_a_search_back;
     let field = move || {
         let input = el("input")
