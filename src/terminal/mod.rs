@@ -15,29 +15,23 @@ use std::rc::Rc;
 
 use anyrender::{AntiAliasing, PaintScene};
 use horizon_terminal_core::{
-    ClipboardDestination, KeyEventKind, NamedColor, TerminalColor, TerminalColorScheme,
-    TerminalCommand, TerminalCursorShape, TerminalFrame, TerminalKeyInput, TerminalLine,
-    TerminalMouseButton, TerminalMouseKind, TerminalMouseModifiers, TerminalMouseReport,
-    TerminalScroll, TerminalSelection, TerminalSelectionKind, TerminalSelectionPoint, TerminalSize,
-    TerminalStyle, TerminalUnderline, TerminalUpdate, fixed_palette_rgb,
+    ClipboardDestination, NamedColor, TerminalColor, TerminalColorScheme, TerminalCommand,
+    TerminalCursorShape, TerminalFrame, TerminalLine, TerminalMouseButton, TerminalSelection,
+    TerminalSelectionPoint, TerminalSize, TerminalStyle, TerminalUnderline, TerminalUpdate,
+    fixed_palette_rgb,
 };
 use horizon_ui::Accessor;
-use horizon_ui::blitz_traits::events::{
-    BlitzImeEvent, BlitzKeyEvent, BlitzWheelDelta, DomEventData, MouseEventButton,
-};
-use keyboard_types::{Key, NamedKey};
 use kurbo::{Affine, Rect, Stroke};
 use parley::{Layout, PositionedLayoutItem};
 use peniko::{Color, Fill};
-use termwiz::input::{KeyCode, Modifiers};
 
 use horizon_components::Drag;
 use horizon_shell_runtime::terminal_glyphs::{self as drawn_glyphs, GlyphShape};
-use horizon_shell_runtime::terminal_links::url_from_lines;
 use horizon_theme_css::TerminalLook;
 use horizon_ui::effect;
-use horizon_ui::{Component, El, InputPurpose, copy, each_layout, el, prevent_default};
+use horizon_ui::{Component, El, InputPurpose, copy, each_layout, el};
 
+mod input;
 pub mod plugin;
 mod rows;
 mod session;
@@ -282,10 +276,7 @@ impl Terminal {
     /// How far into its top row the view is scrolled, as a part of a row,
     /// while it is scrolled back.
     pub fn scrolled_into(&self) -> Option<f32> {
-        let frame = self.state.frame.borrow();
-        (frame.as_ref())
-            .filter(|frame| frame.back > 0)
-            .map(|_| self.state.into.get())
+        self.state.back_in_history().then(|| self.state.into.get())
     }
 
     pub fn frame(&self) -> Option<TerminalFrame> {
@@ -347,6 +338,29 @@ impl State {
             }
         }
     }
+
+    /// What the frame on screen says of the terminal, `false` before one
+    /// has come.
+    fn frame_says(&self, says: impl FnOnce(&TerminalFrame) -> bool) -> bool {
+        (self.frame.borrow().as_ref()).is_some_and(says)
+    }
+
+    /// Whether a program in the terminal asked for the mouse.
+    fn mouse_reporting(&self) -> bool {
+        self.frame_says(|frame| frame.mouse_reporting)
+    }
+
+    /// Whether the terminal has history above the live screen to scroll
+    /// back into.
+    fn has_history(&self) -> bool {
+        self.frame_says(|frame| frame.scrollback_available)
+    }
+
+    /// Whether the view is back in the history: the rows it shows are not
+    /// the terminal's live ones.
+    fn back_in_history(&self) -> bool {
+        self.frame_says(|frame| frame.back > 0)
+    }
 }
 
 fn pump(state: &State) -> bool {
@@ -381,73 +395,6 @@ fn pump(state: &State) -> bool {
     came
 }
 
-fn modifiers(key: &BlitzKeyEvent) -> Modifiers {
-    let mut modifiers = Modifiers::NONE;
-    if key.modifiers.shift() {
-        modifiers |= Modifiers::SHIFT;
-    }
-    if key.modifiers.ctrl() {
-        modifiers |= Modifiers::CTRL;
-    }
-    if key.modifiers.alt() {
-        modifiers |= Modifiers::ALT;
-    }
-    if key.modifiers.meta() {
-        modifiers |= Modifiers::SUPER;
-    }
-    modifiers
-}
-
-/// The key a key event is, in the core's vocabulary, and the text it made.
-fn key_code(key: &BlitzKeyEvent) -> Option<(KeyCode, Option<String>)> {
-    let named = |code| Some((code, None));
-    match &key.key {
-        Key::Character(text) => {
-            let mut characters = text.chars();
-            let character = characters.next()?;
-            if characters.next().is_some() {
-                return None;
-            }
-            // A chord's key is the letter, not what Shift made of it.
-            let chord = key.modifiers.ctrl() || key.modifiers.alt();
-            let character = match chord {
-                true => character.to_ascii_lowercase(),
-                false => character,
-            };
-            Some((KeyCode::Char(character), (!chord).then(|| text.to_string())))
-        }
-        Key::Named(key) => match key {
-            NamedKey::Enter => named(KeyCode::Enter),
-            NamedKey::Tab => named(KeyCode::Tab),
-            NamedKey::Backspace => named(KeyCode::Backspace),
-            NamedKey::Escape => named(KeyCode::Escape),
-            NamedKey::Delete => named(KeyCode::Delete),
-            NamedKey::Insert => named(KeyCode::Insert),
-            NamedKey::ArrowLeft => named(KeyCode::LeftArrow),
-            NamedKey::ArrowRight => named(KeyCode::RightArrow),
-            NamedKey::ArrowUp => named(KeyCode::UpArrow),
-            NamedKey::ArrowDown => named(KeyCode::DownArrow),
-            NamedKey::Home => named(KeyCode::Home),
-            NamedKey::End => named(KeyCode::End),
-            NamedKey::PageUp => named(KeyCode::PageUp),
-            NamedKey::PageDown => named(KeyCode::PageDown),
-            NamedKey::F1 => named(KeyCode::Function(1)),
-            NamedKey::F2 => named(KeyCode::Function(2)),
-            NamedKey::F3 => named(KeyCode::Function(3)),
-            NamedKey::F4 => named(KeyCode::Function(4)),
-            NamedKey::F5 => named(KeyCode::Function(5)),
-            NamedKey::F6 => named(KeyCode::Function(6)),
-            NamedKey::F7 => named(KeyCode::Function(7)),
-            NamedKey::F8 => named(KeyCode::Function(8)),
-            NamedKey::F9 => named(KeyCode::Function(9)),
-            NamedKey::F10 => named(KeyCode::Function(10)),
-            NamedKey::F11 => named(KeyCode::Function(11)),
-            NamedKey::F12 => named(KeyCode::Function(12)),
-            _ => None,
-        },
-    }
-}
-
 /// Builds the view, with the way into it.
 pub fn build(given: TerminalView) -> (El, Terminal) {
     let TerminalView { look, .. } = given;
@@ -471,205 +418,21 @@ pub fn build(given: TerminalView) -> (El, Terminal) {
         restyled.restyled.set(restyled.restyled.get() + 1);
     });
 
-    // The cell under a point of the element's box.
-    let cell_at = {
-        let state = state.clone();
-        move |x: f32, y: f32| {
-            let (width, columns, rows) = state.cells.get();
-            TerminalSelectionPoint {
-                row: (row_at(&state, y as f64).max(0.) as usize).min(rows.saturating_sub(1)),
-                col: ((x as f64 / width).max(0.) as usize).min(columns.saturating_sub(1)),
-            }
-        }
-    };
-    let reports = {
-        let state = state.clone();
-        move || (state.frame.borrow().as_ref()).is_some_and(|frame| frame.mouse_reporting)
-    };
-
     let (keyed, released, composed, pasted) =
         (state.clone(), state.clone(), state.clone(), state.clone());
     let (pressed, wheeled) = (state.clone(), state.clone());
-    let (cell_down, cell_wheel) = (cell_at.clone(), cell_at);
-    let reports_down = reports;
     let area = state.clone();
     element
-        .on("keydown", move |event| {
-            let DomEventData::KeyDown(key) = &event.data else {
-                return;
-            };
-            // While the input method composes, the keys are its own.
-            if key.is_composing || !keyed.preedit.borrow().is_empty() {
-                return;
-            }
-            let Some((code, text)) = key_code(key) else {
-                return;
-            };
-            let made = match &key.key {
-                Key::Character(made) => Some(made.to_string()),
-                Key::Named(_) => None,
-            };
-            keyed.session.key(
-                TerminalKeyInput {
-                    key: code,
-                    modifiers: modifiers(key),
-                    kind: match key.is_auto_repeating {
-                        true => KeyEventKind::Repeat,
-                        false => KeyEventKind::Press,
-                    },
-                    text,
-                },
-                key.code.to_string(),
-                made,
-            );
-            // Not the document's Tab to the next element, nor its scroll.
-            prevent_default();
-        })
-        .on("keyup", move |event| {
-            let DomEventData::KeyUp(key) = &event.data else {
-                return;
-            };
-            if let Some((code, _)) = key_code(key) {
-                released.session.key(
-                    TerminalKeyInput {
-                        key: code,
-                        modifiers: modifiers(key),
-                        kind: KeyEventKind::Release,
-                        text: None,
-                    },
-                    key.code.to_string(),
-                    None,
-                );
-            }
-        })
+        .on("keydown", move |event| input::key_down(&keyed, &event.data))
+        .on("keyup", move |event| input::key_up(&released, &event.data))
         .on("composition", move |event| {
-            let DomEventData::Ime(ime) = &event.data else {
-                return;
-            };
-            match ime {
-                BlitzImeEvent::Preedit(text, _) => *composed.preedit.borrow_mut() = text.clone(),
-                BlitzImeEvent::Commit(text) => {
-                    composed.preedit.borrow_mut().clear();
-                    composed.session.input(Input::Text(text.clone()));
-                }
-                _ => composed.preedit.borrow_mut().clear(),
-            }
-            // What is being composed is drawn by the view, from its own
-            // state.
-            composed.session.redraw();
+            input::composed(&composed, &event.data)
         })
-        .on_paste(move |text| pasted.session.input(Input::Paste(text.to_string())))
+        .on_paste(move |text| input::pasted(&pasted, text))
         .on("pointerdown", move |event| {
-            let DomEventData::PointerDown(pointer) = &event.data else {
-                return;
-            };
-            // (A right-click is the pane's context menu's, not the
-            // program's.)
-            if pointer.button == MouseEventButton::Secondary {
-                return;
-            }
-            let point = cell_down(pointer.element.x, pointer.element.y);
-            let button = button(pointer.button);
-            // A link clicked with Ctrl held (Cmd on macOS) is followed, and
-            // the press goes no further: not to the program, not into a
-            // selection.
-            if button == TerminalMouseButton::Left && follows_link(&pointer.mods) {
-                let link = link_at(&pressed, pointer.element.x, pointer.element.y);
-                if let (Some(link), Some(open)) = (link, pressed.open_link.clone()) {
-                    open(&link);
-                    return;
-                }
-            }
-            // A program that asked for the mouse gets it, unless Shift
-            // keeps the press for a selection.
-            let selects = !reports_down() || pointer.mods.shift();
-            if !selects {
-                pressed.dragging.set(Some(false));
-                pressed.reporting.set(Some(button));
-                (pressed.session).input(Input::Mouse(TerminalMouseReport {
-                    kind: TerminalMouseKind::Press,
-                    button,
-                    point,
-                    modifiers: mouse_modifiers(&pointer.mods),
-                }));
-                drag(&pressed, mouse_modifiers(&pointer.mods));
-                return;
-            }
-            // The middle button pastes the primary selection.
-            if button == TerminalMouseButton::Middle {
-                crate::primary::request_paste();
-            }
-            if button != TerminalMouseButton::Left {
-                return;
-            }
-            pressed.dragging.set(Some(true));
-            // A second press at the same cell soon after the first selects
-            // by word, and a third by line.
-            let now = std::time::Instant::now();
-            let presses = match pressed.clicked.get() {
-                Some((at, cell, presses))
-                    if cell == point && now.duration_since(at) < MULTI_CLICK_WITHIN =>
-                {
-                    presses.saturating_add(1)
-                }
-                _ => 1,
-            };
-            pressed.clicked.set(Some((now, point, presses)));
-            pressed.session.select(
-                point,
-                match presses {
-                    1 => TerminalSelectionKind::Simple,
-                    2 => TerminalSelectionKind::Word,
-                    _ => TerminalSelectionKind::Line,
-                },
-            );
-            drag(&pressed, mouse_modifiers(&pointer.mods));
+            input::pointer_down(&pressed, &event.data)
         })
-        .on("wheel", move |event| {
-            let DomEventData::Wheel(wheel) = &event.data else {
-                return;
-            };
-            let line_height = wheeled.row.get();
-            let local =
-                (wheeled.frame.borrow().as_ref()).is_some_and(|frame| frame.scrollback_available);
-            if local {
-                // The history is the terminal's own to scroll: by the
-                // distance the wheel turned, a part of a row too.
-                wheeled.wheel.set(0.);
-                let rows = match wheel.delta {
-                    BlitzWheelDelta::Lines(_, lines) => lines * WHEEL_LINE / line_height,
-                    BlitzWheelDelta::Pixels(_, pixels) => pixels / line_height,
-                };
-                scroll_back(&wheeled, rows as f32);
-                prevent_default();
-                return;
-            }
-            // The wheel is the program's (or the peer's): whole rows, told
-            // to it.
-            // A program that asked for the mouse is told of each notch
-            // once, and moves by what it chooses to; one that is sent arrow
-            // keys for the wheel moves a row for each, three to the notch.
-            let reported =
-                (wheeled.frame.borrow().as_ref()).is_some_and(|frame| frame.mouse_reporting);
-            let to_a_notch = match reported {
-                true => 1.,
-                false => 3.,
-            };
-            let turned = match wheel.delta {
-                BlitzWheelDelta::Lines(_, lines) => lines * to_a_notch,
-                BlitzWheelDelta::Pixels(_, pixels) => pixels / line_height,
-            };
-            let turned = wheeled.wheel.get() + turned;
-            let lines = turned.trunc();
-            wheeled.wheel.set(turned - lines);
-            if lines != 0. {
-                wheeled.session.input(Input::Scroll(TerminalScroll {
-                    lines: lines as i32,
-                    point: cell_wheel(wheel.element.x, wheel.element.y),
-                }));
-            }
-            prevent_default();
-        })
+        .on("wheel", move |event| input::wheel(&wheeled, &event.data))
         // The input method's candidates go by the cursor's cell.
         .takes_text(InputPurpose::Terminal, move || {
             let (width, ..) = area.cells.get();
@@ -751,140 +514,10 @@ pub fn build(given: TerminalView) -> (El, Terminal) {
     (element, Terminal { state, element })
 }
 
-/// The cell under a point of the page, the nearest of the screen's for a
-/// point outside the view's box.
-fn cell_on_page(state: &State, x: f32, y: f32) -> TerminalSelectionPoint {
-    let (width, columns, rows) = state.cells.get();
-    let (left, top) = state.origin.get();
-    let (x, y) = (x as f64 - left, y as f64 - top);
-    TerminalSelectionPoint {
-        row: (row_at(state, y).max(0.) as usize).min(rows.saturating_sub(1)),
-        col: ((x / width).max(0.) as usize).min(columns.saturating_sub(1)),
-    }
-}
-
-/// The row of the frame a point `y` CSS pixels down the box is in, as a
-/// part of a row: the view back in the history is into its top row
-/// (`docs/terminal-scrollback-design.md` §3.4).
-fn row_at(state: &State, y: f64) -> f64 {
-    let back = (state.frame.borrow().as_ref()).is_some_and(|frame| frame.back > 0);
-    let into = if back { state.into.get() as f64 } else { 0. };
-    y / state.row.get() + into
-}
-
-/// Moves the view `rows` rows further back into the history, or fewer for
-/// a negative count, part of a row too: the session's terminal's viewport
-/// goes back the whole rows, and the part of a row is kept here
-/// (`docs/terminal-scrollback-design.md` §3.1).
-fn scroll_back(state: &State, rows: f32) {
-    let now = state.session.back() as f32 - state.into.get();
-    let wanted = (now + rows).max(0.);
-    let whole = wanted.ceil();
-    let reached = state.session.scroll_back_to(whole as usize) as f32;
-    // At the top of the history there is no part of a row further.
-    state.into.set(match reached < whole {
-        true => 0.,
-        false => whole - wanted,
-    });
-    // The view moved: nothing comes from the daemon for it.
-    state.session.redraw();
-}
-
-/// Follows the pointer from a press in the view until its button comes
-/// up, wherever on the page it goes: the selection's other end, or for a
-/// press that was the program's the drag and the release reported to it
-/// with `modifiers`, the press's.
-fn drag(state: &Rc<State>, modifiers: TerminalMouseModifiers) {
-    let (moved, lifted) = (state.clone(), state.clone());
-    state.drag.begin_until(
-        move |x, y| {
-            let point = cell_on_page(&moved, x, y);
-            match moved.dragging.get() {
-                Some(true) => {
-                    moved.session.extend_selection(point);
-                }
-                Some(false) => {
-                    let Some(button) = moved.reporting.get() else {
-                        return;
-                    };
-                    (moved.session).input(Input::Mouse(TerminalMouseReport {
-                        kind: TerminalMouseKind::Drag,
-                        button,
-                        point,
-                        modifiers,
-                    }));
-                }
-                None => {}
-            }
-        },
-        move |x, y| {
-            let (dragged, held) = (lifted.dragging.take(), lifted.reporting.take());
-            if let (Some(false), Some(button)) = (dragged, held) {
-                (lifted.session).input(Input::Mouse(TerminalMouseReport {
-                    kind: TerminalMouseKind::Release,
-                    button,
-                    point: cell_on_page(&lifted, x, y),
-                    modifiers,
-                }));
-            }
-        },
-    );
-}
-
 /// The colors a program in the terminal is answered with when it asks:
 /// those of `look`.
 pub fn color_scheme(look: &TerminalLook) -> TerminalColorScheme {
     TerminalColorScheme::from_rgb(look.foreground, look.background, look.cursor, look.ansi)
-}
-
-/// The link at a point of the view's box, in the rows it is showing: the
-/// live screen's, or the history's while it is scrolled back.
-fn link_at(state: &State, x: f32, y: f32) -> Option<String> {
-    let (cell_width, ..) = state.cells.get();
-    let column = (x as f64 / cell_width).max(0.) as usize;
-    let row = row_at(state, y as f64).max(0.) as usize;
-    let frame = state.frame.borrow();
-    let frame = frame.as_ref()?;
-    match (row.checked_sub(frame.lines.len()), &frame.below) {
-        // The row under the viewport, part of which shows at the bottom.
-        (Some(0), Some(below)) => url_from_lines(std::slice::from_ref(below), 0, column),
-        _ => url_from_lines(&frame.lines, row, column),
-    }
-}
-
-/// How far one line of a wheel that turns in lines moves the history, in
-/// CSS pixels (`src/terminal/input.rs`'s unit).
-const WHEEL_LINE: f64 = 20.;
-
-/// How soon after a press another at the same cell is the same gesture.
-const MULTI_CLICK_WITHIN: std::time::Duration = std::time::Duration::from_millis(400);
-
-fn button(button: MouseEventButton) -> TerminalMouseButton {
-    match button {
-        MouseEventButton::Auxiliary => TerminalMouseButton::Middle,
-        MouseEventButton::Secondary => TerminalMouseButton::Right,
-        _ => TerminalMouseButton::Left,
-    }
-}
-
-/// Whether a press with `modifiers` held follows the link under it: Cmd
-/// on macOS, Ctrl elsewhere, the split the built-in chords make
-/// (`src/workspace/keymap.rs`). Not Super off macOS: the desktop takes
-/// Super with the pointer for itself (GNOME moves the window with it).
-fn follows_link(modifiers: &keyboard_types::Modifiers) -> bool {
-    if cfg!(target_os = "macos") {
-        modifiers.meta()
-    } else {
-        modifiers.ctrl()
-    }
-}
-
-fn mouse_modifiers(modifiers: &keyboard_types::Modifiers) -> TerminalMouseModifiers {
-    TerminalMouseModifiers {
-        shift: modifiers.shift(),
-        alt: modifiers.alt(),
-        control: modifiers.ctrl(),
-    }
 }
 
 /// One row as drawn: the line it was shaped from, and for each character
