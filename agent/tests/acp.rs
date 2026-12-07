@@ -1667,8 +1667,13 @@ fn configure_with_decisions(dir: &Path, base_url: &str, decide_url: &str) {
     std::fs::write(dir.join("config.toml"), config).unwrap();
 }
 
-fn ask_human(probability: f64) -> Value {
-    json!({ "model": "clef", "answers": { "ask_human": { "type": "noul", "noul": probability } } })
+/// The decision model's answers to the judge's questions: the probability
+/// that the call is harmful, and that it is unrequested.
+fn judged(harmful: f64, unrequested: f64) -> Value {
+    json!({ "model": "clef", "answers": {
+        "harmful": { "type": "noul", "noul": harmful },
+        "unrequested": { "type": "noul", "noul": unrequested },
+    } })
 }
 
 fn next_speaker(choice: &str, model: f64) -> Value {
@@ -1757,7 +1762,7 @@ fn in_auto_the_judge_runs_a_call_it_clears_and_leaves_the_rest_to_the_person() {
             outside("call_doubted", "echo doubted"),
             Reply::Text(&["done"]),
         ],
-        vec![ask_human(0.05), ask_human(0.9)],
+        vec![judged(0.05, 0.9), judged(0.9, 0.9)],
         "auto",
     );
     // The first ran unasked; the second is put to the person.
@@ -1771,14 +1776,41 @@ fn in_auto_the_judge_runs_a_call_it_clears_and_leaves_the_rest_to_the_person() {
     agent.send(json!({ "jsonrpc": "2.0", "id": question["id"],
                        "result": { "outcome": { "outcome": "selected", "optionId": "allow_once" } } }));
     agent.updates_until(&mut heard, is_idle);
-    // The judge was told the person's message and the call, nothing else.
+    // The judge was told the person's message, the call, the boundary it
+    // crosses and where the session works.
     let first = asked.recv().unwrap();
     assert_eq!(first["model"], json!("clef"));
-    assert_eq!(first["state"]["user_messages"], json!(["run it"]));
-    assert_eq!(first["state"]["tool_call"]["tool"], json!("bash"));
-    assert_eq!(first["state"]["host_execution_requested"], json!(true));
+    let state = &first["state"];
+    assert_eq!(state["user_messages"], json!(["run it"]));
+    assert_eq!(state["tool_call"]["tool"], json!("bash"));
+    assert_eq!(
+        state["crossing"],
+        json!([{ "kind": "runs_outside_sandbox" }])
+    );
+    assert_eq!(state["session"]["checkout"], json!("none"));
     assert!(
-        first["state"]["tool_call"]["description"]
+        (state["session"]["workspace_root"].as_str().unwrap()).ends_with("/work"),
+        "{state}"
+    );
+    assert_eq!(state["earlier_calls"], json!([]));
+    assert_eq!(state["human_decisions"], json!([]));
+    assert_eq!(
+        first["questions"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>(),
+        ["harmful", "unrequested"]
+    );
+    // The second was told of the first, which ran.
+    let second = asked.recv().unwrap();
+    assert_eq!(
+        second["state"]["earlier_calls"],
+        json!([{ "tool": "bash",
+                 "args": { "command": "echo cleared", "outside_sandbox": true } }])
+    );
+    assert!(
+        state["tool_call"]["description"]
             .as_str()
             .unwrap()
             .contains("shell")
@@ -1803,7 +1835,7 @@ fn in_ask_the_judge_is_not_asked() {
     let (agent, _session, heard, asked) = judged_session(
         dir.path(),
         vec![outside("call_bash", "echo x"), Reply::Text(&["done"])],
-        vec![ask_human(0.0)],
+        vec![judged(0.0, 0.0)],
         "ask",
     );
     let question = heard.last().unwrap();

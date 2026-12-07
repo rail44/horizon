@@ -8,6 +8,7 @@
 //! repository ignores are not in it, except those `.worktreeinclude` (in
 //! `.gitignore`'s syntax, at the top level) names, which are copied.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -93,6 +94,68 @@ pub(crate) fn git_dirs(dir: &Path) -> Option<GitDirs> {
         dot_git,
         common: common.canonicalize().ok()?,
     })
+}
+
+/// The repository a directory is in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Repository {
+    /// The top level of its primary checkout; `None` for a worktree of a
+    /// repository that has none.
+    pub(crate) primary: Option<PathBuf>,
+    /// The branch checked out in the directory; `None` on a detached
+    /// `HEAD`.
+    pub(crate) branch: Option<String>,
+    /// Its remotes and their URLs, without the user a URL names.
+    pub(crate) remotes: BTreeMap<String, String>,
+}
+
+impl Repository {
+    /// The repository `dir` is in, as its git directories and git say it;
+    /// `None` outside one.
+    pub(crate) fn of(dir: &Path) -> Option<Self> {
+        let common = match git_dirs(dir)? {
+            GitDirs::Primary { dot_git } => dot_git,
+            GitDirs::Linked { common, .. } => common,
+        };
+        let primary = (common.file_name().is_some_and(|name| name == ".git"))
+            .then(|| common.parent().map(Path::to_path_buf))
+            .flatten();
+        let branch = (git(dir, &["symbolic-ref", "--short", "-q", "HEAD"]).ok())
+            .filter(|branch| !branch.is_empty());
+        // Git fails when the repository has no remote.
+        let urls = git(dir, &["config", "--get-regexp", r"^remote\..*\.url$"]).unwrap_or_default();
+        let remotes = (urls.lines())
+            .filter_map(|line| {
+                let (key, url) = line.split_once(' ')?;
+                let name = key.strip_prefix("remote.")?.strip_suffix(".url")?;
+                Some((name.to_string(), without_user(url)))
+            })
+            .collect();
+        Some(Self {
+            primary,
+            branch,
+            remotes,
+        })
+    }
+}
+
+/// `url` without the user, and the password, before its host: a token kept
+/// in a remote's URL is not said further.
+fn without_user(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_string();
+    };
+    let (authority, path) = match rest.split_once('/') {
+        Some((authority, path)) => (authority, Some(path)),
+        None => (rest, None),
+    };
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    match path {
+        Some(path) => format!("{scheme}://{host}/{path}"),
+        None => format!("{scheme}://{host}"),
+    }
 }
 
 /// A worktree a session entered, as its call's result says it.
@@ -543,6 +606,40 @@ mod tests {
         std::fs::create_dir_all(&elsewhere).unwrap();
         assert_eq!(checkout(&elsewhere), Checkout::None);
         assert!(enter(&elsewhere).unwrap_err().contains("no Git repository"));
+    }
+
+    #[test]
+    fn a_checkout_and_a_worktree_of_it_name_the_same_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repository(dir.path());
+        run(
+            &repo,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://someone@example.com/owner/repo.git",
+            ],
+        );
+        let primary = Repository::of(&repo.join("src")).unwrap();
+        assert_eq!(primary.primary.as_deref(), Some(repo.as_path()));
+        assert_eq!(primary.branch.as_deref(), Some("main"));
+        assert_eq!(
+            primary.remotes["origin"],
+            "https://example.com/owner/repo.git"
+        );
+
+        let entered = enter(&repo).unwrap();
+        let linked = Repository::of(&entered.root).unwrap();
+        assert_eq!(linked.primary, primary.primary);
+        assert_eq!(linked.branch.as_deref(), Some(entered.branch.as_str()));
+        assert_eq!(linked.remotes, primary.remotes);
+
+        assert_eq!(Repository::of(dir.path()), None);
+        assert_eq!(
+            without_user("git@example.com:owner/repo.git"),
+            "git@example.com:owner/repo.git"
+        );
     }
 
     #[test]

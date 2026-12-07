@@ -13,12 +13,12 @@ use oi_kit_provider_types::permission::Permission;
 use serde_json::Value;
 
 use std::collections::BTreeSet;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use rmcp::model::Role;
-
-use crate::judge::{self, Judge};
+use crate::instructions;
+use crate::judge::{self, Definition, Judge};
 use crate::parts::{Pick, Set, Setting, SettingValue, Settings};
 use crate::record::{Folded, Record, State};
 use crate::tools::{Group, HasPlace, Reach};
@@ -133,6 +133,9 @@ pub(crate) struct Tiers {
     judge: Option<Arc<Judge>>,
     record: Record,
     groups: Vec<Arc<dyn Group>>,
+    /// The instructions the project's files give, as the judge is told
+    /// them.
+    instructions: Option<String>,
 }
 
 impl Tiers {
@@ -140,11 +143,13 @@ impl Tiers {
         judge: Option<Arc<Judge>>,
         record: Record,
         groups: Vec<Arc<dyn Group>>,
+        instructions: Option<String>,
     ) -> Self {
         Self {
             judge,
             record,
             groups,
+            instructions,
         }
     }
 
@@ -153,6 +158,7 @@ impl Tiers {
     async fn judged(
         &self,
         judge: &Judge,
+        root: &Path,
         conversation: &Conversation,
         request: &ToolRequest,
         reach: &Reach,
@@ -165,13 +171,21 @@ impl Tiers {
             Some(handed) => handed.description.clone(),
             None => (self.groups.iter()).find_map(|group| group.description(&call.name)),
         };
+        // Where the session works is read from git.
+        let root = root.to_path_buf();
+        let session = tokio::task::spawn_blocking(move || judge::Session::of(&root));
         let call = judge::Call {
-            user_messages: user_messages(conversation),
-            tool: call.name.to_string(),
-            description,
-            args: Value::Object(call.arguments.clone().unwrap_or_default()),
-            requested_domains: reach.hosts.clone(),
-            host_execution: reach.runs_on_host,
+            user_messages: judge::user_messages(conversation),
+            tool_call: judge::ToolCall {
+                tool: call.name.to_string(),
+                description,
+                args: Value::Object(call.arguments.clone().unwrap_or_default()),
+            },
+            crossing: judge::Crossing::of(reach),
+            session: session.await.unwrap_or_default(),
+            earlier_calls: judge::Earlier::before(conversation, &request.id),
+            human_decisions: judge::Decided::of(conversation),
+            project_instructions: self.instructions.clone(),
         };
         let verdict = judge.review(&request.id, &call).await;
         let allowed = verdict.allowed;
@@ -183,17 +197,6 @@ impl Tiers {
             asked
         }
     }
-}
-
-/// The person's own messages in `conversation`, oldest first.
-fn user_messages(conversation: &Conversation) -> Vec<String> {
-    (conversation.iter())
-        .filter(|message| {
-            message.role == Role::User && message.is_user_visible() && !message.is_tool_response()
-        })
-        .map(|message| message.as_concat_text())
-        .filter(|text| !text.trim().is_empty())
-        .collect()
 }
 
 #[async_trait]
@@ -215,7 +218,8 @@ impl<S: HasPlace + Send + Sync + 'static> ToolApproval<S> for Tiers {
                         match (refused, verdict(&call.name, &reach), &self.judge) {
                             (Some(reason), _, _) => ApprovalDecision::Deny { reason },
                             (None, asked @ ApprovalDecision::Ask { .. }, Some(judge)) => {
-                                self.judged(judge, conversation, request, &reach, asked)
+                                let root = session.place().root();
+                                self.judged(judge, root, conversation, request, &reach, asked)
                                     .await
                             }
                             (None, decided, _) => decided,
@@ -407,7 +411,8 @@ pub(crate) fn verdict(tool: &str, reach: &Reach) -> ApprovalDecision {
 /// The judge of `turn`: in `auto`, with its decision model.
 pub(crate) fn judge(turn: &crate::assembly::Turn<'_>) -> Option<Arc<Judge>> {
     let decisions = turn.run.decisions.clone()?;
-    (mode(&turn.folded, true) == Mode::Auto).then(|| Arc::new(Judge::new(decisions)))
+    (mode(&turn.folded, true) == Mode::Auto)
+        .then(|| Arc::new(Judge::new(decisions, Definition::bundled())))
 }
 
 /// Its step for `turn`, over the calls of `groups`: the session's mode
@@ -418,7 +423,13 @@ pub(crate) fn step<'a>(
     groups: Vec<Arc<dyn Group>>,
 ) -> crate::assembly::TurnStep<'a> {
     turn.store.data.insert(mode(&turn.folded, turn.judging()));
-    let tiers = Tiers::new(judge(turn), turn.store.record.clone(), groups);
+    let judge = judge(turn);
+    // Read for the judge alone, within the size a window not known gives.
+    let instructions = (judge.as_ref()).and_then(|_| {
+        let place = turn.store.place();
+        instructions::section(&turn.run.services.prompting, place.root(), None)
+    });
+    let tiers = Tiers::new(judge, turn.store.record.clone(), groups, instructions);
     oi_kit_agent::machine::Step::Operation(Arc::new(
         oi_kit_agent::tool_approval::ToolApprovalOperation::new(Arc::new(tiers)),
     ))
