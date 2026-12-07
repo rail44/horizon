@@ -248,6 +248,13 @@ impl Response {
     }
 }
 
+/// What a call the turn's cancel closed before it ran answers.
+pub(crate) const CANCELLED: &str = "The call was cancelled before it ran.";
+
+/// What oi-kit's machine answers for a call the turn's cancel stopped while
+/// it ran.
+pub(crate) const INTERRUPTED: &str = "Tool call was interrupted before completing";
+
 pub(crate) fn error(message: impl Into<String>) -> Response {
     Response::failed(ToolError {
         message: message.into(),

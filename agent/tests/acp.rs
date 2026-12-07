@@ -1072,8 +1072,76 @@ fn a_turn_cancelled_while_it_waits_for_a_person_ends_and_closes_the_call() {
         update(heard.last().unwrap())["stopReason"],
         json!("cancelled")
     );
-    let closed = tool_call(&heard, "call_bash", "failed").expect("the call was closed");
+    let closed = tool_call(&heard, "call_bash", "cancelled").expect("the call was closed");
     assert!(!closed.to_string().contains("resumed-run"), "{closed}");
+    assert!(agent.end().success());
+}
+
+#[test]
+fn a_call_stopped_while_it_runs_is_told_as_cancelled_and_again_when_replayed() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let (url, _bodies) = serve_script(vec![
+        Reply::Call(
+            "call_bash",
+            "bash",
+            json!({ "command": "sleep 30", "outside_sandbox": true }),
+        ),
+        Reply::Text(&["done"]),
+    ]);
+    configure(dir.path(), &url);
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": work, "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "go" }] }),
+        &mut heard,
+    );
+    agent.updates_until(&mut heard, |message| {
+        message["method"] == json!("session/request_permission")
+    });
+    let asked = heard.last().unwrap().clone();
+    agent.send(json!({ "jsonrpc": "2.0", "id": asked["id"],
+                       "result": { "outcome": { "outcome": "selected", "optionId": "allow_once" } } }));
+    // It runs, and the turn is cancelled.
+    agent.updates_until(&mut heard, |message| {
+        kind(message) == "state_update" && update(message)["state"] == json!("running")
+    });
+    agent.send(json!({ "jsonrpc": "2.0", "method": "session/cancel",
+                       "params": { "sessionId": session } }));
+    agent.updates_until(&mut heard, is_idle);
+    assert!(
+        tool_call(&heard, "call_bash", "cancelled").is_some(),
+        "{heard:?}"
+    );
+    assert!(
+        tool_call(&heard, "call_bash", "failed").is_none(),
+        "{heard:?}"
+    );
+
+    let mut replayed = Vec::new();
+    agent.ask(
+        "session/resume",
+        json!({ "sessionId": session, "cwd": work, "mcpServers": [],
+                "replayFrom": { "type": "start" } }),
+        &mut replayed,
+    );
+    assert!(
+        tool_call(&replayed, "call_bash", "cancelled").is_some(),
+        "{replayed:?}"
+    );
     assert!(agent.end().success());
 }
 
@@ -1128,7 +1196,7 @@ fn a_session_closed_while_it_waits_for_a_person_ends_its_turn_before_the_answer(
         "{heard:?}"
     );
     assert!(
-        tool_call(&heard, "call_bash", "failed").is_some(),
+        tool_call(&heard, "call_bash", "cancelled").is_some(),
         "{heard:?}"
     );
     let ended = heard.iter().rfind(|message| is_idle(message));

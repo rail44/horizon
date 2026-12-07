@@ -8,7 +8,7 @@ use oi_kit_provider_types::conversation::message::{ToolRequest, ToolResponse};
 use serde_json::Value;
 
 use crate::parts::{Calls, Kind};
-use crate::tools::output::PATCH_META;
+use crate::tools::output::{CANCELLED, INTERRUPTED, PATCH_META};
 
 /// A call the model asked for, waiting to run, shown as `calls` say.
 pub(crate) fn requested(request: &ToolRequest, root: &Path, calls: &Calls) -> v2::SessionUpdate {
@@ -49,10 +49,17 @@ pub(crate) fn answered(response: &ToolResponse) -> v2::SessionUpdate {
                 .and_then(|meta| meta.0.get(PATCH_META))
                 .and_then(Value::as_str);
             let failed = result.is_error == Some(true);
+            // A call the turn's cancel closed did not fail: it was stopped,
+            // before it ran or while it did.
+            let stopped = failed
+                && (result.content.iter())
+                    .filter_map(|block| block.as_text())
+                    .any(|text| text.text.contains(CANCELLED) || text.text == INTERRUPTED);
             update
-                .status(match failed {
-                    true => v2::ToolCallStatus::Failed,
-                    false => v2::ToolCallStatus::Completed,
+                .status(match (stopped, failed) {
+                    (true, _) => v2::ToolCallStatus::Cancelled,
+                    (false, true) => v2::ToolCallStatus::Failed,
+                    (false, false) => v2::ToolCallStatus::Completed,
                 })
                 .content(content(&output, patch))
                 .raw_output(output)

@@ -61,7 +61,7 @@ ACP v2 がエージェントに求めることと、`horizon-agent`(`agent/`)が
 | 21 | "While it is listed, the Agent **SHOULD** keep its output current whenever it can read the process output."(prompt-lifecycle:190)、"Agents **SHOULD** send all output before a concrete `exitStatus`"(tool-calls:582) | SHOULD | [検証] バックグラウンドの terminal の出力(`terminal_output_chunk`、`terminal_update.output`)を送らない。クライアントの側では、この表示は進めないと決めてある(#125) |
 | 22 | "Agents **SHOULD** report a child's configuration, when it is available, with `config_option_update` on the child session."(subagents:249) | SHOULD | [検証] 子の設定は送らない |
 | 23 | 再開のときの子: "The Agent **SHOULD** also replay the associations and child history it still has."(subagents:471) | SHOULD | [検証] 親の replay に子の履歴は入らない。動いている子の `subagent_update` は送る(`tools/jobs.rs` の `resumed`) |
-| 24 | "the Agent **SHOULD** give each of that work's unfinished tool calls a final status."(tool-calls:429、prompt-lifecycle:1070) | SHOULD | [検証] 承認待ちのまま止まった呼び出しは `failed` にする(`turns.rs` の `close_unanswered`)。実行の途中で止められた呼び出しは [未確認]。**確かめた(2026-12-08、[実行]): 実行の途中で止めた `bash` の呼び出しは、`idle(cancelled)` の前に `failed`(「Tool call was interrupted before completing」)を受け取る。仕様には `cancelled` の status もあるが、使っていない** |
+| 24 | "the Agent **SHOULD** give each of that work's unfinished tool calls a final status."(tool-calls:429、prompt-lifecycle:1070) | SHOULD | [検証] 承認待ちのまま止まった呼び出しは `failed` にする(`turns.rs` の `close_unanswered`)。実行の途中で止められた呼び出しは [未確認]。**確かめた(2026-12-08、[実行]): 実行の途中で止めた `bash` の呼び出しは、`idle(cancelled)` の前に `failed`(「Tool call was interrupted before completing」)を受け取る。その後、取り消しで閉じた呼び出しの status を `cancelled` に変えた** |
 
 ## 3. 満たしているもの(確かめたもの)
 

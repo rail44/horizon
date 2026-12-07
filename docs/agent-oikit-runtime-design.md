@@ -114,6 +114,7 @@ ACP は SDK(`agent-client-protocol` 5.6.1)の上に書く。行の読み書き�
 - SDK は `initialize` が済むまで、ほかの要求を `-32600` で断る。
 - クライアントが去ると、SDK は答えを待っている要求をエラーで終わらせる。承認の要求がそうして終わったときは答えとして扱わず、ターンが止められるまで待つ(`agent/src/acp/turns.rs` の `ask`)。記録には承認待ちのまま残り、resume で尋ね直す。
 - `systemPrompt` は `session/new` の要求から読み(`agent/src/acp/given.rs`)、`append` の文面を `instructions` という prompt の節にする。それ以外の mode と、テキスト以外の中身は、セッションを作らずにエラーで返す。initialize は `session.systemPrompt` を広告する。
+- ターンの取り消しで閉じた呼び出し(人の答えを待っていて実行されなかったもの、実行の途中で止められたもの)の最後の状態は `cancelled` で、`failed` ではない。記録には結果の文だけが残るので、送り直しでも同じになるよう、結果の文で見分ける(`tools/output.rs` の `CANCELLED` と、oi-kit の machine が入れる `INTERRUPTED`。`acp/tool_calls.rs` の `answered`)。人が断った呼び出しは `failed` のまま。
 - 失敗で終わったターンは `stopReason` を `error` として送り、理由はその `idle` の `error` の欄(code `-32603` と理由の文)に載せる。`Notice` では伝えない。ターンは、失敗しうることを始める前に `running` を送る(モデルが設定されていないターンも `running` の後に `idle` で終わる)。
 - `task` の子のセッションにも、終わったときに子自身の `idle` を送る(終われば `end_turn`、止められれば `cancelled`、失敗なら `error`)。親には今までどおり `subagent_update` で伝える。
 - `session/new` で最初の値を渡す config option は読まない。読み取りだけのセッションは、作った後の `session/set_config_option` で `mode` を `read-only` にする(「judge と承認の方針」)。

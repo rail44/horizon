@@ -328,7 +328,7 @@ impl Agent {
             if let MessageContent::ToolRequest(request) = content
                 && !answered.contains(&request.id.as_str())
             {
-                let result = output::error("The call was cancelled before it ran.").into_result();
+                let result = output::error(output::CANCELLED).into_result();
                 responses = responses.with_tool_response(request.id.clone(), Ok(result.clone()));
                 self.update(
                     id,
