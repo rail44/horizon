@@ -2,24 +2,22 @@
 //! run with Enter. The commands of the plugin the cursor's pane shows
 //! come first, then the shell's own.
 
-use horizon_components::{Picker, PickerRow};
-use horizon_ui::{Callback, Component, El};
+use horizon_components::PickerRow;
+use horizon_ui::El;
 use horizon_workspace::Workspace;
 
 use super::commands::Listed;
-use super::{Shell, styles};
+use super::{Shell, picker};
 
 /// The commands that match `query`, in the palette's order: by a
 /// command's title, its description, or what the shell sorts it under.
 fn matching(shell: Shell, query: &str) -> Vec<Listed> {
-    let query = query.trim().to_ascii_lowercase();
-    let holds = |text: &str| text.to_ascii_lowercase().contains(&query);
     (shell.commands().into_iter())
         .filter(|command| {
-            query.is_empty()
-                || holds(&command.title)
-                || holds(&command.description)
-                || (command.category).is_some_and(|category| holds(&format!("{category:?}")))
+            picker::holds(query, &command.title)
+                || picker::holds(query, &command.description)
+                || (command.category)
+                    .is_some_and(|category| picker::holds(query, &format!("{category:?}")))
         })
         .collect()
 }
@@ -47,14 +45,5 @@ pub(super) fn view(shell: Shell) -> El {
             shell.change(Workspace::exit_workspace_mode);
         }
     };
-    Picker {
-        rows: Callback::new(rows),
-        on_pick: Callback::new(picked),
-        enter: "run".to_string(),
-        prompt: "Search...".into(),
-        nothing: None,
-        escape: ("close".to_string(), None),
-    }
-    .view()
-    .class(styles::PICKER)
+    picker::view(rows, picked, "run")
 }

@@ -3,12 +3,12 @@
 //! putting the workspace in one -- by the `Apply Layout…` command, and in
 //! `startup_layout` once the extensions are read.
 
-use horizon_components::{Picker, PickerRow};
+use horizon_components::PickerRow;
 use horizon_config::{Layout, LayoutAxis};
-use horizon_ui::{Callback, Component, El};
+use horizon_ui::El;
 use horizon_workspace::{Arrangement, SplitAxis};
 
-use super::{Shell, styles};
+use super::{Shell, picker};
 use crate::plugin::{Given, Plugin};
 use crate::terminal::plugin::TerminalPlugin;
 
@@ -106,9 +106,8 @@ impl Shell {
 /// workspace in.
 pub(super) fn view(shell: Shell) -> El {
     let rows = move |query: String| {
-        let query = query.trim().to_ascii_lowercase();
         (shell.layout_names().into_iter())
-            .filter(|name| query.is_empty() || name.to_ascii_lowercase().contains(&query))
+            .filter(|name| picker::holds(&query, name))
             .map(|name| PickerRow {
                 value: name.clone(),
                 name,
@@ -122,14 +121,5 @@ pub(super) fn view(shell: Shell) -> El {
         shell.set_modal.set(None);
         shell.apply_layout(&name);
     };
-    Picker {
-        rows: Callback::new(rows),
-        on_pick: Callback::new(picked),
-        enter: "apply".to_string(),
-        prompt: "Search...".into(),
-        nothing: None,
-        escape: ("close".to_string(), None),
-    }
-    .view()
-    .class(styles::PICKER)
+    picker::view(rows, picked, "apply")
 }

@@ -66,6 +66,7 @@ mod moving;
 mod naming;
 mod over;
 mod palette;
+mod picker;
 mod plugins;
 mod reload;
 mod session_feed;

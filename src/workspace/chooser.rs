@@ -4,11 +4,11 @@
 //! settings are extensions the shell comes with); an extension that
 //! makes its pane on a file has the file found next.
 
-use horizon_components::{Picker, PickerRow};
-use horizon_ui::{Callback, Component, El};
+use horizon_components::PickerRow;
+use horizon_ui::El;
 use horizon_workspace::{PluginPane, SessionKind};
 
-use super::{Modal, Placement, Shell, styles};
+use super::{Modal, Placement, Shell, picker};
 use crate::extension::Extension;
 use std::sync::Arc;
 
@@ -44,8 +44,7 @@ fn matching(shell: Shell, query: &str) -> Vec<(String, Choice)> {
             choices.push((view.title.clone(), choice));
         }
     }
-    let query = query.trim().to_ascii_lowercase();
-    choices.retain(|(title, ..)| query.is_empty() || title.to_ascii_lowercase().contains(&query));
+    choices.retain(|(title, ..)| picker::holds(query, title));
     choices
 }
 
@@ -64,46 +63,32 @@ pub(super) fn view(shell: Shell, placement: Placement) -> El {
             .collect()
     };
     let picked = move |choice: Choice| {
-        {
-            shell.set_modal.set(None);
-            match choice {
-                Choice::Session(kind) => shell.create(kind, placement),
-                Choice::Extension(extension, view) if extension.file_asked_for(view).is_some() => {
-                    shell.open(Modal::Finder(extension.name, view, placement));
-                }
-                // (Made from nothing a person is asked for: where the
-                // pane was asked for, and what may be left out.)
-                Choice::Extension(extension, view) => {
-                    match shell.created_on(&extension, view, None, &shell.working_directory()) {
-                        Ok(state) => shell.create_plugin(
-                            PluginPane {
-                                name: extension.view_name(view).to_string(),
-                                title: (extension.view(Some(view))).map_or_else(
-                                    || extension.title.clone(),
-                                    |view| view.title.clone(),
-                                ),
-                                state: state
-                                    .map_or(serde_json::Value::Null, serde_json::Value::String),
-                            },
-                            placement,
-                        ),
-                        Err(error) => {
-                            eprintln!("horizon: {}: {error}", extension.name);
-                            shell.focus_active();
-                        }
+        shell.set_modal.set(None);
+        match choice {
+            Choice::Session(kind) => shell.create(kind, placement),
+            Choice::Extension(extension, view) if extension.file_asked_for(view).is_some() => {
+                shell.open(Modal::Finder(extension.name, view, placement));
+            }
+            // (Made from nothing a person is asked for: where the pane was
+            // asked for, and what may be left out.)
+            Choice::Extension(extension, view) => {
+                match shell.created_on(&extension, view, None, &shell.working_directory()) {
+                    Ok(state) => shell.create_plugin(
+                        PluginPane {
+                            name: extension.view_name(view).to_string(),
+                            title: (extension.view(Some(view)))
+                                .map_or_else(|| extension.title.clone(), |view| view.title.clone()),
+                            state: state.map_or(serde_json::Value::Null, serde_json::Value::String),
+                        },
+                        placement,
+                    ),
+                    Err(error) => {
+                        eprintln!("horizon: {}: {error}", extension.name);
+                        shell.focus_active();
                     }
                 }
             }
         }
     };
-    Picker {
-        rows: Callback::new(rows),
-        on_pick: Callback::new(picked),
-        enter: "open".to_string(),
-        prompt: "Search...".into(),
-        nothing: None,
-        escape: ("close".to_string(), None),
-    }
-    .view()
-    .class(styles::PICKER)
+    picker::view(rows, picked, "open")
 }
