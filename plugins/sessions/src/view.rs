@@ -648,6 +648,39 @@ fn asking_over_the_workspace(state: State) {
     });
 }
 
+/// The list's keys, in the order they are wanted.
+fn keys(state: State, run: Run, order: Accessor<Vec<Row>>, takes_back: bool) -> Vec<Key> {
+    let mut keys = vec![
+        Key::group("j/k", "move")
+            .bind("j", move || step(order, state, 1, false))
+            .bind("down", move || step(order, state, 1, false))
+            .bind("k", move || step(order, state, -1, false))
+            .bind("up", move || step(order, state, -1, false)),
+    ];
+    for (spelled, chord, label, act) in [
+        ("enter", "enter", "go to", Act::GoTo),
+        ("t", "t", "terminal", Act::Terminal),
+        ("x", "x", "terminate", Act::Terminate),
+        ("X", "shift+x", "with derived", Act::TerminateDerived),
+        ("n", "n", "next waiting", Act::NextWaiting),
+        ("/", "/", "search", Act::Search),
+    ] {
+        keys.push(Key::group(spelled, label).bind(chord, move || run.run(act)));
+    }
+    // A search that stands is taken back. (Over the workspace, Escape is
+    // the sheet's, which leaves the list.)
+    keys.push(match takes_back {
+        true => Key::when("esc", "clear the search", move || {
+            !state.query.get_untracked().is_empty() && {
+                state.set_query.set(String::new());
+                true
+            }
+        }),
+        false => Key::when("esc", "close", || false),
+    });
+    keys
+}
+
 fn list(shown: Shown) -> El {
     let workspace = guest::state(workspace::workspace());
     let sessions = memo(move |_| workspace.with(|at| at.sessions.clone()));
@@ -751,37 +784,8 @@ fn list(shown: Shown) -> El {
         .child(list)
         .children(Accessor::from(asking_over_the_list).map_keyed(over_the_list));
 
-    // The list's keys, in the order they are wanted.
-    let mut keys = vec![
-        Key::group("j/k", "move")
-            .bind("j", move || step(order, state, 1, false))
-            .bind("down", move || step(order, state, 1, false))
-            .bind("k", move || step(order, state, -1, false))
-            .bind("up", move || step(order, state, -1, false)),
-    ];
-    for (spelled, chord, label, act) in [
-        ("enter", "enter", "go to", Act::GoTo),
-        ("t", "t", "terminal", Act::Terminal),
-        ("x", "x", "terminate", Act::Terminate),
-        ("X", "shift+x", "with derived", Act::TerminateDerived),
-        ("n", "n", "next waiting", Act::NextWaiting),
-        ("/", "/", "search", Act::Search),
-    ] {
-        keys.push(Key::group(spelled, label).bind(chord, move || run.run(act)));
-    }
-    // A search that stands is taken back. (Over the workspace, Escape is
-    // the sheet's, which leaves the list.)
-    keys.push(match takes_back {
-        true => Key::when("esc", "clear the search", move || {
-            !state.query.get_untracked().is_empty() && {
-                state.set_query.set(String::new());
-                true
-            }
-        }),
-        false => Key::when("esc", "close", || false),
-    });
     // Any key reads the clock again, for what is said of when.
-    root.keys(keys)
+    root.keys(keys(state, run, order, takes_back))
         .on("keydown", move |_| state.set_pressed.set(now_ms()));
     root.focus()
 }
