@@ -50,6 +50,7 @@ mod one_of;
 #[cfg(not(target_family = "wasm"))]
 mod page;
 mod reactive;
+mod records;
 #[cfg(not(target_family = "wasm"))]
 mod shared;
 #[cfg(not(target_family = "wasm"))]

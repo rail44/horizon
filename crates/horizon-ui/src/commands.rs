@@ -13,6 +13,7 @@ use std::rc::Rc;
 use blitz_traits::node_id::NodeId;
 
 use crate::El;
+use crate::records;
 
 /// The attribute an element keeps its commands in: a line a command, its
 /// name, its title, what it does and whether it is destructive (`1`) or
@@ -74,27 +75,23 @@ pub struct Declared {
 
 /// `commands` as [`ATTRIBUTE`] keeps them.
 pub fn written(commands: &[Declared]) -> String {
-    (commands.iter())
-        .map(|command| {
-            let destructive = if command.destructive { "1" } else { "0" };
-            // (A tab or a line in what is said would be read as the next.)
-            let said = |text: &str| text.replace(['\t', '\n'], " ");
-            format!(
-                "{}\t{}\t{}\t{destructive}",
-                said(&command.name),
-                said(&command.title),
-                said(&command.description)
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    records::written(commands.iter().map(|command| {
+        // (A tab or a line in what is said would be read as the next.)
+        let said = |text: &str| text.replace(['\t', '\n'], " ");
+        let destructive = if command.destructive { "1" } else { "0" };
+        vec![
+            said(&command.name),
+            said(&command.title),
+            said(&command.description),
+            destructive.to_string(),
+        ]
+    }))
 }
 
 /// The commands an element keeps in [`ATTRIBUTE`], in their order.
 pub fn declared(attribute: &str) -> Vec<Declared> {
-    (attribute.lines())
-        .filter_map(|line| {
-            let mut fields = line.split('\t');
+    records::read(attribute)
+        .filter_map(|mut fields| {
             Some(Declared {
                 name: fields.next()?.to_string(),
                 title: fields.next()?.to_string(),

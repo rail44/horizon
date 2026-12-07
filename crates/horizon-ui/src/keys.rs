@@ -18,6 +18,7 @@ use std::rc::Rc;
 use blitz_traits::events::{DomEvent, DomEventData};
 use reactive_graph::effect::Effect;
 
+use crate::records;
 use crate::value::{Given, Value};
 use crate::{Chord, El, prevent_default, stop_propagation};
 
@@ -157,20 +158,16 @@ pub fn said(focused: &[(String, bool)], typing: bool) -> Vec<Kept> {
 /// Keys as an element keeps them in [`ATTRIBUTE`]: for one that hears
 /// them some other way and says them all the same.
 pub fn written(keys: &[Kept]) -> String {
-    (keys.iter())
-        .map(|key| {
-            let typed = if key.typed { "1" } else { "0" };
-            format!("{}\t{}\t{typed}", key.spelled, key.label)
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    records::written(keys.iter().map(|key| {
+        let typed = if key.typed { "1" } else { "0" };
+        vec![key.spelled.clone(), key.label.clone(), typed.to_string()]
+    }))
 }
 
 /// The keys an element keeps in [`ATTRIBUTE`], in their order.
 pub fn kept(attribute: &str) -> Vec<Kept> {
-    (attribute.lines())
-        .filter_map(|line| {
-            let mut fields = line.split('\t');
+    records::read(attribute)
+        .filter_map(|mut fields| {
             Some(Kept {
                 spelled: fields.next()?.to_string(),
                 label: fields.next()?.to_string(),
