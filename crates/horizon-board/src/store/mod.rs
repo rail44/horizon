@@ -99,10 +99,7 @@ impl Store {
                 position,
             })
             .await?;
-        match reply {
-            Reply::Item(item) => Ok(item),
-            _ => Err(Self::type_mismatch()),
-        }
+        Self::item(reply)
     }
 
     /// Appends a comment to item `id`.
@@ -136,11 +133,7 @@ impl Store {
 
     /// Re-ranks item `id` to a new position in the queue.
     pub async fn move_item(&self, id: u64, position: Position) -> Result<String, StoreError> {
-        let reply = self.ingest(Request::MoveItem { id, position }).await?;
-        match reply {
-            Reply::Rank(rank) => Ok(rank),
-            _ => Err(Self::type_mismatch()),
-        }
+        Self::rank(self.ingest(Request::MoveItem { id, position }).await?)
     }
 
     /// Updates an item's title and/or body. Pass `None` for either field to
@@ -220,17 +213,14 @@ impl Store {
     }
 
     async fn bind(&self, id: u64, session_id: &str, review: bool) -> Result<Item, StoreError> {
-        match self
-            .ingest(Request::BindSession {
+        Self::item(
+            self.ingest(Request::BindSession {
                 id,
                 session_id: session_id.into(),
                 review,
             })
-            .await?
-        {
-            Reply::Item(item) => Ok(item),
-            _ => Err(Self::type_mismatch()),
-        }
+            .await?,
+        )
     }
 
     // -- internals ------------------------------------------------------
@@ -238,6 +228,22 @@ impl Store {
     async fn done(&self, request: Request) -> Result<(), StoreError> {
         match self.ingest(request).await? {
             Reply::Done => Ok(()),
+            _ => Err(Self::type_mismatch()),
+        }
+    }
+
+    /// What a reply that answers the item it made is read as.
+    fn item(reply: Reply) -> Result<Item, StoreError> {
+        match reply {
+            Reply::Item(item) => Ok(item),
+            _ => Err(Self::type_mismatch()),
+        }
+    }
+
+    /// What a reply that answers a new rank is read as.
+    fn rank(reply: Reply) -> Result<String, StoreError> {
+        match reply {
+            Reply::Rank(rank) => Ok(rank),
             _ => Err(Self::type_mismatch()),
         }
     }
