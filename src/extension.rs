@@ -991,18 +991,8 @@ impl Extension {
         if !self.status_bar {
             return Err(format!("`{}` shows no status bar", self.name));
         }
-        let root = running.loaded.call(|plugin, accessor| {
-            Box::pin(async move {
-                let mount = function(plugin, accessor, Some(STATUS_BAR), "mount")?;
-                let mut answer = [Val::U64(0)];
-                (mount.call_concurrent(accessor, &[], &mut answer)).await?;
-                Ok(answer[0].clone())
-            })
-        });
-        match root {
-            Some(Val::U64(root)) => Ok(root),
-            _ => Err("the status bar was not built".to_string()),
-        }
+        root_of(&running.loaded, STATUS_BAR, Vec::new())
+            .ok_or_else(|| "the status bar was not built".to_string())
     }
 }
 
@@ -1029,18 +1019,7 @@ impl Running {
             }
             (Some(_), None) => vec![Val::Option(None)],
         };
-        let root = self.loaded.call(|plugin, accessor| {
-            Box::pin(async move {
-                let mount = function(plugin, accessor, Some(&interface), "mount")?;
-                let mut answer = [Val::U64(0)];
-                (mount.call_concurrent(accessor, &given, &mut answer)).await?;
-                Ok(answer[0].clone())
-            })
-        });
-        match root {
-            Some(Val::U64(root)) => Ok(root),
-            _ => Err("the view was not built".to_string()),
-        }
+        root_of(&self.loaded, &interface, given).ok_or_else(|| "the view was not built".to_string())
     }
 
     /// Lets go of its view whose root is `root`.
@@ -1131,6 +1110,23 @@ fn function(
             .get_func(&mut access, index)
             .ok_or_else(|| wasmtime::Error::msg(format!("`{name}` is not a function")))
     })
+}
+
+/// The root node the interface `within` mounts with `given`.
+fn root_of(loaded: &Rc<Loaded>, within: &str, given: Vec<Val>) -> Option<u64> {
+    let within = within.to_string();
+    let root = loaded.call(move |plugin, accessor| {
+        Box::pin(async move {
+            let mount = function(plugin, accessor, Some(&within), "mount")?;
+            let mut answer = [Val::U64(0)];
+            (mount.call_concurrent(accessor, &given, &mut answer)).await?;
+            Ok(answer[0].clone())
+        })
+    });
+    match root {
+        Some(Val::U64(root)) => Some(root),
+        _ => None,
+    }
 }
 
 /// The components of the extensions that come with the shell, by their
