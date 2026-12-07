@@ -228,20 +228,26 @@ impl Shell {
             }
             return Ok(EnvelopeBody::Ok { session_id: None });
         }
-        let mut opened = None;
-        self.model_changed(|model| {
-            opened = match split {
-                Some((target, axis)) => model.split_session_with_view(target, made, axis, activate),
-                None => Some(model.open_tab_with_view_activated(made, activate)),
-            };
-        });
-        // (The model has the pane's state before its view is made.)
-        self.reconcile();
-        opened.ok_or("unknown split target session")?;
+        self.opened(|model| match split {
+            Some((target, axis)) => model.split_session_with_view(target, made, axis, activate),
+            None => Some(model.open_tab_with_view_activated(made, activate)),
+        })
+        .ok_or("unknown split target session")?;
         if activate {
             self.focus_active();
         }
         Ok(EnvelopeBody::Ok { session_id: None })
+    }
+
+    /// Runs `open` on the model and brings the panes' views to it: what it
+    /// opened, and the session with it, exist from here. `None` where the
+    /// split's session is not one.
+    fn opened<T>(&self, open: impl FnOnce(&mut Workspace) -> Option<T>) -> Option<T> {
+        let mut opened = None;
+        self.model_changed(|model| opened = open(model));
+        // (The model has the pane's state before its view is made.)
+        self.reconcile();
+        opened
     }
 
     /// The pane the extension `name` makes from what was `given`.
@@ -283,9 +289,8 @@ impl Shell {
             return Err(NOT_YET.to_string());
         }
         let Begins { prompt, variant } = begins;
-        let mut made = None;
-        self.model_changed(|model| {
-            made = match split {
+        let made = self.opened(|model| {
+            let made = match split {
                 Some((target, axis)) => {
                     model.split_session_with_new_session(target, kind, axis, activate)
                 }
@@ -302,9 +307,8 @@ impl Shell {
                 };
                 kept.starting.borrow_mut().insert(made, start);
             }
+            made
         });
-        // (The pane, and the session with it, exist from here.)
-        self.reconcile();
         let made = made.ok_or("unknown split target session")?;
         if activate {
             self.focus_active();
@@ -351,16 +355,12 @@ impl Shell {
                 pane
             }
             None => {
-                let mut opened = None;
-                self.model_changed(|model| {
-                    opened = match split {
-                        Some((session, axis)) => {
-                            model.split_session_with_view(session, shown, axis, activate)
-                        }
-                        None => Some(model.open_tab_with_view_activated(shown, activate)),
-                    };
+                let opened = self.opened(|model| match split {
+                    Some((session, axis)) => {
+                        model.split_session_with_view(session, shown, axis, activate)
+                    }
+                    None => Some(model.open_tab_with_view_activated(shown, activate)),
                 });
-                self.reconcile();
                 opened.ok_or("unknown split target session")?
             }
         };
