@@ -110,13 +110,7 @@ fn exec(executable: &Path, args: &[std::ffi::OsString]) -> std::io::Error {
 /// starts later must not inherit them.
 fn restore(kept: &[RawFd]) {
     for fd in kept {
-        // SAFETY: `fcntl` with these commands takes no pointers.
-        unsafe {
-            let flags = libc::fcntl(*fd, libc::F_GETFD);
-            if flags != -1 {
-                libc::fcntl(*fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
-            }
-        }
+        let _ = pty::close_on_exec(*fd);
     }
 }
 

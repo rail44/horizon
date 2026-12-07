@@ -317,18 +317,29 @@ fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
 
 /// Clears close-on-exec, so `exec` leaves the descriptor open.
 pub(crate) fn keep_across_exec(fd: RawFd) -> io::Result<()> {
-    // SAFETY: `fcntl` with these commands takes no pointers.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
-    if flags == -1 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) } == -1 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
+    set_close_on_exec(fd, false)
 }
 
-fn close_on_exec(fd: RawFd) -> io::Result<()> {
+/// Marks the descriptor closed on `exec`, so a program started later does
+/// not inherit it.
+pub(crate) fn close_on_exec(fd: RawFd) -> io::Result<()> {
+    set_close_on_exec(fd, true)
+}
+
+/// Sets or clears the descriptor's close-on-exec bit.
+fn set_close_on_exec(fd: RawFd, close: bool) -> io::Result<()> {
     // SAFETY: `fcntl` with these commands takes no pointers.
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
-    if flags == -1 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } == -1 {
+    if flags == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    let flags = if close {
+        flags | libc::FD_CLOEXEC
+    } else {
+        flags & !libc::FD_CLOEXEC
+    };
+    // SAFETY: `fcntl` with these commands takes no pointers.
+    if unsafe { libc::fcntl(fd, libc::F_SETFD, flags) } == -1 {
         return Err(io::Error::last_os_error());
     }
     Ok(())
