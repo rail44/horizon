@@ -15,6 +15,7 @@ use horizon_workspace::types::TabGroupId;
 use horizon_workspace::{Cursor, PaneId, SessionId, Workspace};
 
 use super::Shell;
+use super::styles;
 use crate::plugin_host::{CursorTarget, WorkspaceAsks, WorkspaceState};
 
 /// A view that moved the cursor, and the session it moved it to.
@@ -143,6 +144,24 @@ impl Shell {
                 }
             }
         });
+    }
+
+    /// The class a pane's line is drawn with: the cursor's in workspace
+    /// mode, else the focus's. While a view's cursor is shown, the pane
+    /// that view is in keeps the focus's line -- the keys are its -- and
+    /// the cursor's is on the pane it was moved to.
+    pub(super) fn pane_focus(&self, pane: PaneId) -> Option<horizon_ui::Class> {
+        if self.lent_shown() {
+            return match self.lent_cursor_on(pane) {
+                true => Some(styles::CURSOR),
+                false => self.lent_from(pane).then_some(styles::FOCUSED),
+            };
+        }
+        match (self.cursor.get() == Some(pane), self.mode.get()) {
+            (true, true) => Some(styles::CURSOR),
+            (true, false) => Some(styles::FOCUSED),
+            (false, _) => None,
+        }
     }
 
     /// Whether `pane` is veiled: in workspace mode, or while a view's

@@ -745,21 +745,7 @@ impl Shell {
                 .class(move || (place.get().filter(|at| at.right)).map(|_| styles::EDGE_RIGHT))
                 .class(move || (place.get().filter(|at| at.bottom)).map(|_| styles::EDGE_BOTTOM))
                 .class(move || place.get().filter(|at| at.left).map(|_| styles::EDGE_LEFT))
-                .class(move || {
-                    // (While a view's cursor is shown, the pane the view
-                    // is in keeps the focus's line: the keys are its.)
-                    if shell.lent_shown() {
-                        return match shell.lent_cursor_on(id) {
-                            true => Some(styles::CURSOR),
-                            false => shell.lent_from(id).then_some(styles::FOCUSED),
-                        };
-                    }
-                    match (shell.cursor.get() == Some(id), shell.mode.get()) {
-                        (true, true) => Some(styles::CURSOR),
-                        (true, false) => Some(styles::FOCUSED),
-                        (false, _) => None,
-                    }
-                })
+                .class(move || shell.pane_focus(id))
                 .on("pointerdown", move |event| {
                     let DomEventData::PointerDown(pointer) = &event.data else {
                         return;
