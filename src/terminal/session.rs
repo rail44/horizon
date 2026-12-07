@@ -204,14 +204,23 @@ impl Session {
 
     /// Copies the selection to the clipboard.
     pub fn copy_selection(&self) {
-        let text = (self.mirror.borrow().as_ref()).and_then(TerminalCore::selected_text);
-        if let Some(text) = text {
-            self.for_view.borrow_mut().push(TerminalUpdate::Clipboard {
-                text,
-                destination: ClipboardDestination::Clipboard,
-            });
+        if let Some(text) = self.selected_text() {
+            self.copied(text, ClipboardDestination::Clipboard);
             self.redraw();
         }
+    }
+
+    /// The text of the session's terminal's selection.
+    fn selected_text(&self) -> Option<String> {
+        (self.mirror.borrow().as_ref()).and_then(TerminalCore::selected_text)
+    }
+
+    /// Tells the view what the terminal copied: to the clipboard, or to
+    /// the primary selection as a selection is made.
+    fn copied(&self, text: String, destination: ClipboardDestination) {
+        self.for_view
+            .borrow_mut()
+            .push(TerminalUpdate::Clipboard { text, destination });
     }
 
     /// Puts the session's terminal's viewport `rows` rows above the live
@@ -243,12 +252,8 @@ impl Session {
     }
 
     fn selected(&self) {
-        let text = (self.mirror.borrow().as_ref()).and_then(TerminalCore::selected_text);
-        if let Some(text) = text.filter(|text| !text.is_empty()) {
-            self.for_view.borrow_mut().push(TerminalUpdate::Clipboard {
-                text,
-                destination: ClipboardDestination::Primary,
-            });
+        if let Some(text) = self.selected_text().filter(|text| !text.is_empty()) {
+            self.copied(text, ClipboardDestination::Primary);
         }
     }
 
