@@ -194,16 +194,18 @@ impl Asked {
     /// The dialog that asks it: `answered` hears whether the session is
     /// to end, once it is answered.
     fn dialog(&self, answered: Callback<bool>) -> El {
-        let title = match self.derived {
-            Some(derived) => format!(
-                "Terminate “{}” and the {derived} derived from it?",
-                self.title
+        let (title, description) = match self.derived {
+            Some(derived) => (
+                format!(
+                    "Terminate “{}” and the {derived} derived from it?",
+                    self.title
+                ),
+                "It ends what runs in them.",
             ),
-            None => format!("Terminate “{}”?", self.title),
-        };
-        let description = match self.derived {
-            Some(_) => "It ends what runs in them.",
-            None => "It ends what runs in it.",
+            None => (
+                format!("Terminate “{}”?", self.title),
+                "It ends what runs in it.",
+            ),
         };
         AlertDialog {
             title: title.into(),
