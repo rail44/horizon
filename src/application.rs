@@ -184,6 +184,15 @@ impl Application {
             .retain(|_, (_, _, asked)| now.duration_since(*asked) < READ_LIMIT);
     }
 
+    /// Draws `window_id`'s page again, and has it polled: what was handed
+    /// to it is laid out.
+    fn draw_again(&mut self, window_id: WindowId) {
+        if let Some(view) = self.inner.windows.get_mut(&window_id) {
+            view.request_redraw();
+            (self.inner.proxy).send_event(BlitzShellEvent::Poll { window_id });
+        }
+    }
+
     /// The clipboard's image asked for has arrived: it is handed to the
     /// field the paste was made in, if it is still the focus and still
     /// there. False if it was not asked for here.
@@ -202,10 +211,8 @@ impl Application {
         self.image_reads.remove(serial);
         if let Ok(bytes) = bytes
             && horizon_ui::image_paste::paste(field, mime(value.type_().hint()), bytes)
-            && let Some(view) = self.inner.windows.get_mut(&window_id)
         {
-            view.request_redraw();
-            (self.inner.proxy).send_event(BlitzShellEvent::Poll { window_id });
+            self.draw_again(window_id);
         }
         true
     }
@@ -228,8 +235,7 @@ impl Application {
             && let Some(view) = self.inner.windows.get_mut(&window_id)
         {
             view.doc.handle_ui_event(UiEvent::Paste(text));
-            view.request_redraw();
-            (self.inner.proxy).send_event(BlitzShellEvent::Poll { window_id });
+            self.draw_again(window_id);
         }
         true
     }
