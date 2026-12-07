@@ -83,6 +83,24 @@ fn build(path: &std::path::Path) -> Result<Built, String> {
 /// as or why it could not be.
 type Read = (Target, u32, Result<Built, String>);
 
+/// The extension at each target's path, read off the UI thread: each read
+/// counted, so that a file read again is shown again.
+fn reading(target: Accessor<Option<Target>>, background: Background) -> Resource<Option<Read>> {
+    let reads = Rc::new(Cell::new(0u32));
+    target.load(move |target| {
+        let compiled = target.clone().map(|target| {
+            let path = target.path.clone();
+            (target, background.run(move || build(&path)))
+        });
+        let read = reads.get() + 1;
+        reads.set(read);
+        async move {
+            let (target, compiled) = compiled?;
+            Some((target, read, compiled.await))
+        }
+    })
+}
+
 /// What a preview pane keeps: what it was given to show, and that as
 /// last read. Its commands change it; the view ([`PreviewView`]) is given
 /// it and follows it.
@@ -104,27 +122,17 @@ impl Preview {
         background: Background,
         wake: Wake,
     ) -> Self {
-        // Each read counted, so that a file read again is shown again.
-        let reads = Rc::new(Cell::new(0u32));
-        let read = target.load(move |target| {
-            let compiled = target.clone().map(|target| {
-                let path = target.path.clone();
-                (target, background.run(move || build(&path)))
-            });
-            let read = reads.get() + 1;
-            reads.set(read);
-            async move {
-                let (target, compiled) = compiled?;
-                Some((target, read, compiled.await))
-            }
-        });
-        let preview = Preview { target, read };
+        let preview = Preview {
+            target,
+            read: reading(target, background),
+        };
         // The file is watched.
         let changed = watch::Changed::default();
         let noted = changed.clone();
         effect(move |_| {
-            let path = target.get().map(|target| target.path);
-            path.and_then(|path| watch::on(path, noted.clone(), wake.clone()))
+            target
+                .get()
+                .and_then(|target| watch::on(target.path, noted.clone(), wake.clone()))
         });
         // (A change is taken as the file settles, with each layout.)
         each_layout(move |_| {
