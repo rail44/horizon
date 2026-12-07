@@ -770,13 +770,18 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
                 .map_or_else(String::new, |item| item.title.clone())
         })
     });
-    top.child(title)
-        .children(Accessor::from(slot(false)).map_keyed(move |item| {
+    // The actions as the band places them, built again as the task's state
+    // changes; each build is measured, as the band's stacking is decided on
+    // the width they take.
+    let actions_placed = move |in_the_line: bool| {
+        Accessor::from(slot(in_the_line)).map_keyed(move |item| {
             let (closed, has_session) = &item.get();
             let built = actions(on_command, *closed, *has_session);
             set_actions_size.set(Some(built.size()));
             built
-        }));
+        })
+    };
+    top.child(title).children(actions_placed(false));
     let status_field = el("div").class(styles::STATUS).child(Field {
         // The field's keys are its own.
         input: status.keys_alone(vec![
@@ -805,12 +810,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
         )
         .child(el("div").class(styles::SPACER))
         .child(status_field)
-        .children(Accessor::from(slot(true)).map_keyed(move |item| {
-            let (closed, has_session) = &item.get();
-            let built = actions(on_command, *closed, *has_session);
-            set_actions_size.set(Some(built.size()));
-            built
-        }));
+        .children(actions_placed(true));
     let task_band = el("div")
         .class(styles::BAND)
         .child(top)
