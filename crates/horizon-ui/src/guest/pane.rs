@@ -97,7 +97,7 @@ impl<T: Wave> Wave for Vec<T> {
 
 /// Mounts the view a pane's `mount` makes on the state the pane kept (the
 /// plugin macro's): the state as a signal, which goes back to the host as
-/// it is written, and the title the view says, to the host as it changes.
+/// it is written.
 #[doc(hidden)]
 pub fn mount_pane<S>(
     kept: Option<S>,
