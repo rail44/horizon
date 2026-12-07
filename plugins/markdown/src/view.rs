@@ -94,6 +94,8 @@ fn read(path: &std::path::Path) -> Read {
 struct State {
     path: Accessor<Option<PathBuf>>,
     on_follow: Callback<PathBuf>,
+    /// Hands a URL to the desktop.
+    open_url: Callback<String>,
     /// The file as last read.
     file: Resource<Read>,
     read: Accessor<Read>,
@@ -110,7 +112,7 @@ impl State {
         self.file.refetch();
     }
 
-    fn follow_link(&self, target: &str, open_url: Callback<String>) {
+    fn follow_link(&self, target: &str) {
         let Some(current) = self.path.get_untracked() else {
             return;
         };
@@ -120,7 +122,7 @@ impl State {
                     self.on_follow.run(path);
                 }
             }
-            LinkTarget::External(url) => open_url.run(url),
+            LinkTarget::External(url) => self.open_url.run(url),
             LinkTarget::Unsupported => {
                 self.set_notice.set(Some((
                     Some(current),
@@ -159,21 +161,17 @@ impl Component for Markdown {
         let state = State {
             path,
             on_follow,
+            open_url,
             file,
             read,
             notice,
             set_notice,
         };
-        build(state, can_go_back, on_back, open_url)
+        build(state, can_go_back, on_back)
     }
 }
 
-fn build(
-    state: State,
-    can_go_back: Accessor<bool>,
-    on_back: Callback<()>,
-    open_url: Callback<String>,
-) -> El {
+fn build(state: State, can_go_back: Accessor<bool>, on_back: Callback<()>) -> El {
     let back = move || on_back.run(());
     let title = move || state.read.with(|read| read.title.clone());
     let error = move || state.read.with(|read| read.error.clone());
@@ -218,7 +216,6 @@ fn build(
             },
         );
 
-    let link_state = state;
     let scroll = el("div").class(styles::SCROLL).children(
         Accessor::from(
             // The whole body again when the text changes: Markdown has no
@@ -231,7 +228,7 @@ fn build(
                 body,
                 Headings::Scaled,
                 Some(Callback::new(move |target: String| {
-                    link_state.follow_link(&target, open_url)
+                    state.follow_link(&target)
                 })),
             )
         }),
