@@ -25,8 +25,8 @@ use kurbo::{Affine, Rect};
 use peniko::{Fill, ImageBrush, ImageQuality, ImageSampler};
 use vello::wgpu;
 
+use super::paint::{Pen, Shaped, paint_row};
 use super::slots::{Layout, Placed, Slots, hash_of};
-use super::{Pen, Shaped, paint_row};
 
 /// What a slot holds a row's pixels from: its content and the columns of
 /// the selection on it, and the shaping of the row it was drawn from.
