@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::annotation::{AgentType, Annotation, Target};
+use crate::anchor::{Anchor, anchor};
+use crate::annotation::{AgentType, Annotation, Quote, Target};
+use crate::logical::LogicalText;
 use crate::page::{Edit, body};
 use crate::thread::Thread;
 use crate::{Store, WikiError};
@@ -444,22 +446,30 @@ pub fn thread_input(store: &Store, page: &str, thread: &Thread, annotation: &Ann
             quote.exact.replace('\n', "\n> ")
         )
     });
+    let moved = quote
+        .as_ref()
+        .map_or("", |quote| passage_note(store, page, quote));
+    format!("The owner commented on wiki page `{page}`.\n{passage}{moved}\n{question}")
+}
+
+/// What to tell the session about where the quoted passage is in the page as
+/// it reads now: nothing while it is there as quoted, else that the page has
+/// changed.
+fn passage_note(store: &Store, page: &str, quote: &Quote) -> &'static str {
     let current = store
         .read_page(page)
         .ok()
-        .map(|text| crate::logical::LogicalText::of_markdown(body(&text)))
-        .zip(quote.as_ref())
-        .map(|(logical, quote)| crate::anchor::anchor(&logical, quote));
-    let moved = match current {
-        Some(crate::anchor::Anchor::Orphaned) => {
+        .map(|text| LogicalText::of_markdown(body(&text)))
+        .map(|logical| anchor(&logical, quote));
+    match current {
+        Some(Anchor::Orphaned) => {
             "\nThe page has changed since, and the passage is no longer in it.\n"
         }
-        Some(crate::anchor::Anchor::Moved { exact: false, .. }) => {
+        Some(Anchor::Moved { exact: false, .. }) => {
             "\nThe page has changed since; the passage reads differently now.\n"
         }
         _ => "",
-    };
-    format!("The owner commented on wiki page `{page}`.\n{passage}{moved}\n{question}")
+    }
 }
 
 #[cfg(test)]
