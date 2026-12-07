@@ -3,6 +3,7 @@
 //! each is put to the client (`session/request_permission`), its answer
 //! recorded, and the machine run again.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use agent_client_protocol::v2::schema as v2;
@@ -20,6 +21,7 @@ use super::rpc::{self, RpcError};
 use super::tasks::Tasks;
 use super::updates::{self, Stop};
 use super::{Agent, Input, Session, Work, tool_calls};
+use crate::judge;
 use crate::provider;
 use crate::record::{Entry, Folded};
 use crate::tools::output;
@@ -158,7 +160,8 @@ impl Agent {
                 Err(why) => return Stop::Failed(why),
             };
             let pending = unanswered(&loaded.folded.conversation);
-            if let Err(stop) = self.confirm(id, session, pending, cancel).await {
+            let judged = judge::kept(&loaded.folded);
+            if let Err(stop) = self.confirm(id, session, pending, &judged, cancel).await {
                 return stop;
             }
             self.at_work(id, session);
@@ -225,12 +228,14 @@ impl Agent {
     }
 
     /// Puts each of `pending` to the client and records its answer; how
-    /// the turn ended when one was not answered or not recorded.
+    /// the turn ended when one was not answered or not recorded. `judged`
+    /// is what the judge answered of the calls, by their id.
     async fn confirm(
         &self,
         id: &str,
         session: &Session,
         pending: Vec<Confirmation>,
+        judged: &BTreeMap<String, judge::Verdict>,
         cancel: &CancellationToken,
     ) -> Result<(), Stop> {
         if pending.is_empty() {
@@ -238,7 +243,10 @@ impl Agent {
         }
         self.update(id, updates::requires_action());
         for confirmation in pending {
-            let Some(permission) = self.ask(id, &confirmation, cancel).await else {
+            let Some(permission) = self
+                .ask(id, &confirmation, judged.get(&confirmation.id), cancel)
+                .await
+            else {
                 if !self.ending.load(std::sync::atomic::Ordering::SeqCst) {
                     self.close_unanswered(id, session);
                 }
@@ -255,13 +263,15 @@ impl Agent {
         Ok(())
     }
 
-    /// Puts `confirmation` to the client; its answer, or `None` when the turn
-    /// was cancelled, the request withdrawn from the client, or the client
+    /// Puts `confirmation` to the client, with what the judge answered of
+    /// its call when `judged`; its answer, or `None` when the turn was
+    /// cancelled, the request withdrawn from the client, or the client
     /// cancelled the request.
     async fn ask(
         &self,
         id: &str,
         confirmation: &Confirmation,
+        judged: Option<&judge::Verdict>,
         cancel: &CancellationToken,
     ) -> Option<Permission> {
         let input = Value::Object(confirmation.arguments.clone());
@@ -278,6 +288,10 @@ impl Agent {
                 v2::PermissionOption::new(REJECT, "Reject", v2::PermissionOptionKind::RejectOnce),
             ],
         );
+        // What the judge answered about the call, beside why it is asked.
+        if let Some(verdict) = judged {
+            request = request.description(verdict.escalation());
+        }
         request.subject = Some(v2::RequestPermissionSubject::ToolCall(Box::new(
             v2::ToolCallPermissionSubject::new(call),
         )));

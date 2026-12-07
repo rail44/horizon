@@ -9,6 +9,7 @@ use oi_kit_provider_types::conversation::message::{Message, MessageContent};
 use oi_kit_provider_types::conversation::{Conversation, EffectiveRole, effective_role};
 
 use crate::parts::{Calls, Item, Severity, Shown, Terminal};
+use crate::record::Folded;
 
 use super::rpc::Out;
 
@@ -111,30 +112,32 @@ pub(crate) fn whole(message: &Message) -> Option<v2::SessionUpdate> {
 }
 
 /// The conversation again, for a client that resumes the session: each
-/// message whole, the calls it asked for and answered, and where it was
-/// compacted. A message only the model is sent (a cleared result's
-/// placeholder) says nothing of its calls.
-pub(crate) fn replay(
-    conversation: &Conversation,
-    root: &Path,
-    calls: &Calls,
-) -> Vec<v2::SessionUpdate> {
-    (conversation.iter())
+/// message whole, the calls it asked for and answered, what the judge
+/// decided of each call, and where it was compacted. A message only the
+/// model is sent (a cleared result's placeholder) says nothing of its
+/// calls.
+pub(crate) fn replay(folded: &Folded, root: &Path, calls: &Calls) -> Vec<v2::SessionUpdate> {
+    let judged = crate::judge::kept(folded);
+    (folded.conversation.iter())
         .flat_map(|message| {
             if message.is_compaction_summary() {
                 return vec![compacted(message)];
             }
-            let shown = message.is_user_visible();
+            let visible = message.is_user_visible();
             let calls = (message.content.iter())
-                .filter(|_| shown)
-                .filter_map(|content| match content {
+                .filter(|_| visible)
+                .flat_map(|content| match content {
                     MessageContent::ToolRequest(request) => {
-                        Some(super::tool_calls::requested(request, root, calls))
+                        let mut updates = vec![super::tool_calls::requested(request, root, calls)];
+                        if let Some(verdict) = judged.get(&request.id) {
+                            updates.extend(shown(&verdict.shown()));
+                        }
+                        updates
                     }
                     MessageContent::ToolResponse(response) => {
-                        Some(super::tool_calls::answered(response))
+                        vec![super::tool_calls::answered(response)]
                     }
-                    _ => None,
+                    _ => Vec::new(),
                 });
             whole(message).into_iter().chain(calls).collect::<Vec<_>>()
         })

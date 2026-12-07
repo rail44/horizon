@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::instructions;
 use crate::judge::{self, Definition, Judge};
-use crate::parts::{Pick, Set, Setting, SettingValue, Settings};
+use crate::parts::{Pick, Set, Setting, SettingValue, Settings, Show};
 use crate::record::{Folded, Record, State};
 use crate::tools::{Group, HasPlace, Reach};
 
@@ -136,6 +136,8 @@ pub(crate) struct Tiers {
     /// The instructions the project's files give, as the judge is told
     /// them.
     instructions: Option<String>,
+    /// What shows the session's client what the judge decided.
+    show: Show,
 }
 
 impl Tiers {
@@ -144,12 +146,14 @@ impl Tiers {
         record: Record,
         groups: Vec<Arc<dyn Group>>,
         instructions: Option<String>,
+        show: Show,
     ) -> Self {
         Self {
             judge,
             record,
             groups,
             instructions,
+            show,
         }
     }
 
@@ -191,6 +195,9 @@ impl Tiers {
         let allowed = verdict.allowed;
         // A verdict that is not kept still decides the call.
         let _ = self.record.keep(State::of(judge::PART, &verdict));
+        // The person is told the judge looked at the call, and what it
+        // answered, whether the call runs or is put to them.
+        (self.show)(verdict.shown());
         if allowed {
             ApprovalDecision::Allow
         } else {
@@ -429,7 +436,13 @@ pub(crate) fn step<'a>(
         let place = turn.store.place();
         instructions::section(&turn.run.services.prompting, place.root(), None)
     });
-    let tiers = Tiers::new(judge, turn.store.record.clone(), groups, instructions);
+    let tiers = Tiers::new(
+        judge,
+        turn.store.record.clone(),
+        groups,
+        instructions,
+        turn.run.show.clone(),
+    );
     oi_kit_agent::machine::Step::Operation(Arc::new(
         oi_kit_agent::tool_approval::ToolApprovalOperation::new(Arc::new(tiers)),
     ))

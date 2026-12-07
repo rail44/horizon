@@ -2153,7 +2153,7 @@ fn outside(id: &'static str, command: &str) -> Reply {
 #[test]
 fn in_auto_the_judge_runs_a_call_it_clears_and_leaves_the_rest_to_the_person() {
     let dir = tempfile::tempdir().unwrap();
-    let (mut agent, _session, mut heard, asked) = judged_session(
+    let (mut agent, session, mut heard, asked) = judged_session(
         dir.path(),
         vec![
             outside("call_cleared", "echo cleared"),
@@ -2166,10 +2166,43 @@ fn in_auto_the_judge_runs_a_call_it_clears_and_leaves_the_rest_to_the_person() {
     // The first ran unasked; the second is put to the person.
     let cleared = tool_call(&heard, "call_cleared", "completed").expect("the judge cleared it");
     assert!(cleared.to_string().contains("cleared"), "{cleared}");
+    // The person was told the judge looked at each call, and what it
+    // answered.
+    let told = |title: &str| {
+        (heard.iter())
+            .find(|message| kind(message) == "notice" && update(message)["title"] == json!(title))
+            .unwrap_or_else(|| panic!("no notice `{title}`: {heard:?}"))
+    };
+    let notice = told("The judge let this call run");
+    assert_eq!(update(notice)["severity"], json!("info"));
+    assert!(
+        update(notice)["description"]
+            .as_str()
+            .unwrap()
+            .contains("`bash`: harmful 0.05, unrequested 0.90"),
+        "{notice}"
+    );
+    let notice = told("The judge did not clear this call; a person is asked");
+    assert_eq!(update(notice)["severity"], json!("info"));
+    assert!(
+        update(notice)["description"]
+            .as_str()
+            .unwrap()
+            .contains("`bash`: harmful 0.90, unrequested 0.90"),
+        "{notice}"
+    );
     let question = heard.last().unwrap().clone();
     assert_eq!(
         question["params"]["subject"]["toolCall"]["toolCallId"],
         json!("call_doubted")
+    );
+    // Why it is asked: the judge did not clear it, and what it answered.
+    assert!(
+        question["params"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("The judge did not clear this call: harmful 0.90, unrequested 0.90"),
+        "{question}"
     );
     agent.send(json!({ "jsonrpc": "2.0", "id": question["id"],
                        "result": { "outcome": { "outcome": "selected", "optionId": "allow_once" } } }));
@@ -2225,6 +2258,35 @@ fn in_auto_the_judge_runs_a_call_it_clears_and_leaves_the_rest_to_the_person() {
         2,
         "{record}"
     );
+    // Another process resumes it: the judge's verdicts are told again,
+    // after the calls they decided.
+    let work = dir.path().join("work");
+    let mut again = Agent::start(dir.path(), Some("key"));
+    let mut replayed = Vec::new();
+    again.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut replayed,
+    );
+    again.ask(
+        "session/resume",
+        json!({ "sessionId": session, "cwd": work, "mcpServers": [],
+                "replayFrom": { "type": "start" } }),
+        &mut replayed,
+    );
+    let titles: Vec<&str> = (replayed.iter())
+        .filter(|message| kind(message) == "notice")
+        .filter_map(|message| update(message)["title"].as_str())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "The judge let this call run",
+            "The judge did not clear this call; a person is asked"
+        ],
+        "{replayed:?}"
+    );
+    assert!(again.end().success());
 }
 
 #[test]
@@ -2250,6 +2312,29 @@ fn a_judge_that_does_not_answer_leaves_the_call_to_the_person() {
         vec![outside("call_bash", "echo x"), Reply::Text(&["done"])],
         vec![json!({ "model": "clef", "answers": {} })],
         "auto",
+    );
+    let notice = (heard.iter())
+        .find(|message| kind(message) == "notice")
+        .expect("the judge's failure is told");
+    assert_eq!(update(notice)["severity"], json!("warning"));
+    assert_eq!(
+        update(notice)["title"],
+        json!("The judge could not decide; a person is asked")
+    );
+    assert!(
+        update(notice)["description"]
+            .as_str()
+            .unwrap()
+            .contains("the answer has no probability for `harmful`"),
+        "{notice}"
+    );
+    let question = heard.last().unwrap();
+    assert!(
+        question["params"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("The judge could not decide: the answer has no probability for `harmful`"),
+        "{question}"
     );
     assert_eq!(
         heard.last().unwrap()["method"],

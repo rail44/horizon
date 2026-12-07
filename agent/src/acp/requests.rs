@@ -291,7 +291,7 @@ impl Answers<v2::ResumeSessionRequest> for Arc<Agent> {
         // Its history, and nothing else of the session until it is whole.
         if replays {
             let root = session.store.place().root().to_path_buf();
-            let history = updates::replay(&loaded.folded.conversation, &root, &self.calls);
+            let history = updates::replay(&loaded.folded, &root, &self.calls);
             (self.out).replay(&id, history.into_iter().chain([updates::replayed()]));
         }
         // What it is now: its options, which the client reads from the

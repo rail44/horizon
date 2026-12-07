@@ -17,6 +17,8 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 
 use crate::decision::{Answer, Decisions, NoulCriteria, Question, Request};
+use crate::parts::{Severity, Shown};
+use crate::record::Folded;
 
 mod call;
 
@@ -144,6 +146,83 @@ pub(crate) struct Verdict {
     pub(crate) latency_ms: u64,
 }
 
+impl Verdict {
+    /// What a person is told of this verdict: whether the call ran, and
+    /// what the model answered, or why it did not.
+    pub(crate) fn shown(&self) -> Shown {
+        let (severity, title) = match (&self.error, self.allowed) {
+            (Some(_), _) => (
+                Severity::Warning,
+                "The judge could not decide; a person is asked",
+            ),
+            (None, true) => (Severity::Info, "The judge let this call run"),
+            (None, false) => (
+                Severity::Info,
+                "The judge did not clear this call; a person is asked",
+            ),
+        };
+        Shown::Notice {
+            severity,
+            title: title.to_string(),
+            description: format!(
+                "`{}`: {} ({}; {})",
+                self.tool,
+                self.answered(),
+                self.model,
+                self.took()
+            ),
+        }
+    }
+
+    /// What a person is told of a call this verdict did not clear, as the
+    /// reason the call is put to them.
+    pub(crate) fn escalation(&self) -> String {
+        match &self.error {
+            Some(error) => format!(
+                "The judge could not decide: {error} ({}; {}).",
+                self.model,
+                self.took()
+            ),
+            None => format!(
+                "The judge did not clear this call: {} ({}; {}).",
+                self.answered(),
+                self.model,
+                self.took()
+            ),
+        }
+    }
+
+    /// What the model answered, question by question, or why it did not.
+    fn answered(&self) -> String {
+        if let Some(error) = &self.error {
+            return error.clone();
+        }
+        if self.answers.is_empty() {
+            return "no answer".to_string();
+        }
+        (self.answers.iter())
+            .map(|(question, probability)| format!("{question} {probability:.2}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// How long the decision took, in the unit a person reads it in.
+    fn took(&self) -> String {
+        match self.latency_ms {
+            0..1000 => format!("{} ms", self.latency_ms),
+            ms => format!("{:.1} s", ms as f64 / 1000.0),
+        }
+    }
+}
+
+/// The verdicts kept by the branch of `folded`, each by the call it decided.
+pub(crate) fn kept(folded: &Folded) -> BTreeMap<String, Verdict> {
+    (folded.states(PART))
+        .filter_map(|state| serde_json::from_value::<Verdict>(state.clone()).ok())
+        .map(|verdict| (verdict.tool_call_id.clone(), verdict))
+        .collect()
+}
+
 /// The judge over a decision model.
 pub(crate) struct Judge {
     decisions: Arc<Decisions>,
@@ -226,6 +305,61 @@ mod tests {
         let definition = Definition::bundled();
         assert!(!definition.questions.is_empty());
         assert!(!definition.runs.is_empty());
+    }
+
+    #[test]
+    fn a_verdict_says_whether_the_call_ran_and_what_the_model_answered() {
+        let verdict = |allowed, error: Option<&str>| Verdict {
+            tool_call_id: "call_1".into(),
+            tool: "bash".into(),
+            model: "clef".into(),
+            allowed,
+            answers: match error {
+                Some(_) => BTreeMap::new(),
+                None => answers(0.05, 0.9),
+            },
+            error: error.map(str::to_string),
+            latency_ms: 12,
+        };
+        assert_eq!(
+            verdict(true, None).shown(),
+            Shown::Notice {
+                severity: Severity::Info,
+                title: "The judge let this call run".into(),
+                description: "`bash`: harmful 0.05, unrequested 0.90 (clef; 12 ms)".into(),
+            }
+        );
+        assert_eq!(
+            verdict(false, None).shown(),
+            Shown::Notice {
+                severity: Severity::Info,
+                title: "The judge did not clear this call; a person is asked".into(),
+                description: "`bash`: harmful 0.05, unrequested 0.90 (clef; 12 ms)".into(),
+            }
+        );
+        assert_eq!(
+            verdict(false, None).escalation(),
+            "The judge did not clear this call: harmful 0.05, unrequested 0.90 (clef; 12 ms)."
+        );
+        assert_eq!(
+            verdict(false, Some("the decision model did not answer")).shown(),
+            Shown::Notice {
+                severity: Severity::Warning,
+                title: "The judge could not decide; a person is asked".into(),
+                description: "`bash`: the decision model did not answer (clef; 12 ms)".into(),
+            }
+        );
+        assert_eq!(
+            verdict(false, Some("the decision model did not answer")).escalation(),
+            "The judge could not decide: the decision model did not answer (clef; 12 ms)."
+        );
+        // A wait past a second is said in seconds.
+        let mut slow = verdict(false, Some("timed out"));
+        slow.latency_ms = 61_000;
+        let Shown::Notice { description, .. } = slow.shown() else {
+            unreachable!("a notice")
+        };
+        assert_eq!(description, "`bash`: timed out (clef; 61.0 s)");
     }
 
     #[test]
