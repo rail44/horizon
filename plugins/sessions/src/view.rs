@@ -617,6 +617,37 @@ fn search_field(state: State, root: El, takes_back: bool) -> El {
         })
 }
 
+/// Asks whether to end a session over the whole workspace, as a pane shows
+/// the list: a question is a dialog of its own, and the keys come back to
+/// the list once it is answered.
+fn asking_over_the_workspace(state: State) {
+    let opened: Rc<RefCell<Option<Asked>>> = Rc::default();
+    effect(move |_| {
+        let Some(asked) = state.asked.get() else {
+            *opened.borrow_mut() = None;
+            return;
+        };
+        if opened.borrow().as_ref() == Some(&asked) {
+            return;
+        }
+        *opened.borrow_mut() = Some(asked.clone());
+        modal(move |close| {
+            // (Taken away without an answer -- a press outside it -- it is
+            // as if it were kept.)
+            let left = asked.clone();
+            on_cleanup(move || {
+                if state.asked.get_untracked().as_ref() == Some(&left) {
+                    state.set_asked.set(None);
+                }
+            });
+            asked.dialog(Callback::new(move |end| {
+                answer(state, end);
+                close.close();
+            }))
+        });
+    });
+}
+
 fn list(shown: Shown) -> El {
     let workspace = guest::state(workspace::workspace());
     let sessions = memo(move |_| workspace.with(|at| at.sessions.clone()));
@@ -689,31 +720,7 @@ fn list(shown: Shown) -> El {
     // the list. The keys come back to the list once it is answered.
     let over_the_workspace = shown.asks_over_the_workspace;
     if over_the_workspace {
-        let opened: Rc<RefCell<Option<Asked>>> = Rc::default();
-        effect(move |_| {
-            let Some(asked) = state.asked.get() else {
-                *opened.borrow_mut() = None;
-                return;
-            };
-            if opened.borrow().as_ref() == Some(&asked) {
-                return;
-            }
-            *opened.borrow_mut() = Some(asked.clone());
-            modal(move |close| {
-                // (Taken away without an answer -- a press outside it --
-                // it is as if it were kept.)
-                let left = asked.clone();
-                on_cleanup(move || {
-                    if state.asked.get_untracked().as_ref() == Some(&left) {
-                        state.set_asked.set(None);
-                    }
-                });
-                asked.dialog(Callback::new(move |end| {
-                    answer(state, end);
-                    close.close();
-                }))
-            });
-        });
+        asking_over_the_workspace(state);
     }
     let asking_over_the_list = move || {
         (state.asked.get().into_iter())
