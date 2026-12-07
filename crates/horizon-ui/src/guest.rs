@@ -210,14 +210,7 @@ fn drop_node(dropped: NodeId) {
 impl El {
     /// An attribute, as it is or following what gives it.
     pub fn attr(self, attribute: &str, value: impl Value<String>) -> Self {
-        match value.value() {
-            Given::Fixed(value) => host::set_attribute(id(self), attribute, &value),
-            Given::Read(read) => {
-                let attribute = attribute.to_string();
-                Effect::new(move |_| host::set_attribute(id(self), &attribute, &read()));
-            }
-        }
-        self
+        self.following(attribute, value, host::set_attribute)
     }
 
     /// Adds classes to the element's: a CSS module's (whose sheet comes
@@ -242,11 +235,23 @@ impl El {
     /// One property of the element's own style, as it is or following
     /// what gives it.
     pub fn style(self, property: &str, value: impl Value<String>) -> Self {
+        self.following(property, value, host::set_style)
+    }
+
+    /// Sets the string the host keeps under `name` on the element -- an
+    /// attribute or a style property -- as it is or following what gives
+    /// it.
+    fn following(
+        self,
+        name: &str,
+        value: impl Value<String>,
+        set: impl Fn(u64, &str, &str) + 'static,
+    ) -> Self {
         match value.value() {
-            Given::Fixed(value) => host::set_style(id(self), property, &value),
+            Given::Fixed(value) => set(id(self), name, &value),
             Given::Read(read) => {
-                let property = property.to_string();
-                Effect::new(move |_| host::set_style(id(self), &property, &read()));
+                let name = name.to_string();
+                Effect::new(move |_| set(id(self), &name, &read()));
             }
         }
         self
