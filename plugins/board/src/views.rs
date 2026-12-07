@@ -17,7 +17,7 @@ use horizon_ui::{Accessor, Callback, Component, El, memo};
 use crate::activity::BoardSessionActivity;
 use crate::chrome;
 use crate::list::{self, BoardList, BoardListView};
-use crate::model::{ListCommand, ThreadCommand};
+use crate::model::{Keyed, ListCommand, ThreadCommand};
 use crate::thread::{self, BoardThread, BoardThreadView};
 
 /// The project `directory` is in, by its main root.
@@ -155,6 +155,23 @@ pub fn write_refusal(error: &StoreError) -> String {
         StoreError::ReadOnly => chrome::READ_ONLY_REFUSAL.to_string(),
         other => other.to_string(),
     }
+}
+
+/// A view's key table as the keys its element takes, each telling its
+/// command to `run`.
+pub fn keyed<C: Clone + 'static>(
+    table: &[Keyed<C>],
+    run: Callback<C>,
+) -> Vec<horizon_ui::keys::Key> {
+    (table.iter())
+        .map(|keyed| {
+            let group = horizon_ui::keys::Key::group(keyed.spelled, keyed.label);
+            (keyed.bound.iter()).fold(group, |key, bound| {
+                let (name, command) = bound.clone();
+                key.bind(name, move || run.run(command.clone()))
+            })
+        })
+        .collect()
 }
 
 /// The task list of `project`'s board, with its commands.

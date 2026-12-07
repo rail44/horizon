@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use crate::chrome;
 use crate::model::{
-    self, DropHalf, Keyed, LIST_KEYS, ListCommand, Row, drop_position_from_half, finished_summary,
+    self, DropHalf, LIST_KEYS, ListCommand, Row, drop_position_from_half, finished_summary,
     parse_new_task, sibling_move, status_text, step_selection, tree_rows, visible_rows,
 };
 use horizon_board::{Item, Position};
@@ -20,7 +20,7 @@ use horizon_ui::{Callback, Component, El, OneOf, dispatched, el, stop_propagatio
 use horizon_ui::{Resource, Setter, Stored, effect, memo, signal, untrack};
 
 use crate::activity::task_session_state;
-use crate::views::{Activity, Job, Source, activity_chip, follow, run, tone, write_refusal};
+use crate::views::{Activity, Job, Source, activity_chip, follow, keyed, run, tone, write_refusal};
 use horizon_components::{Chip, Field, LIST_ROW, Notice, NoticeTone, Prompt, ROW_SELECTED, Tone};
 
 // The measurements are in the theme's scaled lengths (`--u8` is 8 px at
@@ -294,24 +294,6 @@ impl BoardList {
             Box::pin(async move { store.move_item(id, position).await.map(|_| ()) })
         });
     }
-}
-
-/// A key as the board's key maps name it.
-/// A view's key table as the keys its element takes, each telling its
-/// command to `run`.
-pub(super) fn keyed<C: Clone + 'static>(
-    table: &[Keyed<C>],
-    run: Callback<C>,
-) -> Vec<horizon_ui::keys::Key> {
-    (table.iter())
-        .map(|keyed| {
-            let group = horizon_ui::keys::Key::group(keyed.spelled, keyed.label);
-            (keyed.bound.iter()).fold(group, |key, bound| {
-                let (name, command) = bound.clone();
-                key.bind(name, move || run.run(command.clone()))
-            })
-        })
-        .collect()
 }
 
 /// Which row each of a list's marks is on. A row asks whether it is the

@@ -19,7 +19,7 @@ use horizon_ui::{Resource, Setter, Stored, effect, on_cleanup, signal};
 use crate::activity::task_session_state;
 use horizon_ui::keys::Key;
 
-use crate::views::{Activity, Job, Source, activity_chip, follow, run, tone, write_refusal};
+use crate::views::{Activity, Job, Source, activity_chip, follow, keyed, run, tone, write_refusal};
 use horizon_components::markdown::{Headings, render};
 use horizon_components::{Button, ButtonKind, Chip, Field, Notice, NoticeTone, Prompt, Tone};
 
@@ -956,7 +956,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
         }
     });
 
-    root.keys(super::list::keyed(THREAD_KEYS, on_command))
+    root.keys(keyed(THREAD_KEYS, on_command))
         // The band, the column and the field are built once and stay: with no
         // task to show they are only not drawn.
         .class(styles::BOARD_THREAD)
