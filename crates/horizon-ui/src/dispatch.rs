@@ -89,31 +89,38 @@ impl EventHandler for Dispatch {
         // In from the outermost element to the target, whose own capturing
         // handlers run as the DOM's do.
         for node in chain.iter().rev() {
-            for handler in named(&self.0.captures, node, event.name()) {
-                handler(event);
-            }
-            captured(event, document);
-            if PREVENTED.replace(false) {
-                state.prevent_default();
-                self.0.prevented.set(true);
-            }
-            if STOPPED.replace(false) {
+            let handlers = named(&self.0.captures, node, event.name());
+            if self.hear(handlers, event, document, state) {
                 return;
             }
         }
         for node in chain {
             let handlers = named(&self.0.handlers, node, event.name());
-            for handler in handlers {
-                handler(event);
-            }
-            captured(event, document);
-            if PREVENTED.replace(false) {
-                state.prevent_default();
-                self.0.prevented.set(true);
-            }
-            if STOPPED.replace(false) || !event.bubbles {
+            if self.hear(handlers, event, document, state) || !event.bubbles {
                 break;
             }
         }
+    }
+}
+
+impl Dispatch {
+    /// Runs `handlers` for `event` on one element of its path, and takes
+    /// what they asked of it: whether it goes no further.
+    fn hear(
+        &mut self,
+        handlers: Vec<Handler>,
+        event: &mut DomEvent,
+        document: &mut dyn Document,
+        state: &mut EventState,
+    ) -> bool {
+        for handler in handlers {
+            handler(event);
+        }
+        captured(event, document);
+        if PREVENTED.replace(false) {
+            state.prevent_default();
+            self.0.prevented.set(true);
+        }
+        STOPPED.replace(false)
     }
 }
