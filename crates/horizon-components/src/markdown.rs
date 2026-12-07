@@ -362,6 +362,32 @@ struct OpenUrl {
     drawn_to: usize,
 }
 
+/// Whether `event` is a part of a line of text: what an item's own text
+/// holds in an element of its own.
+fn is_inline(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Text(_)
+            | Event::Code(_)
+            | Event::SoftBreak
+            | Event::HardBreak
+            | Event::TaskListMarker(_)
+            | Event::InlineHtml(_)
+            | Event::Start(
+                Tag::Emphasis
+                    | Tag::Strong
+                    | Tag::Strikethrough
+                    | Tag::Link { .. }
+                    | Tag::Image { .. }
+            )
+    )
+}
+
+/// The source's `range` as an element keeps it in [`SOURCE`].
+fn source_range(range: &Range<usize>) -> String {
+    format!("{}-{}", range.start, range.end)
+}
+
 impl Drawing<'_> {
     fn top(&self) -> El {
         *self.open.last().expect("the body")
@@ -384,187 +410,24 @@ impl Drawing<'_> {
                     return;
                 }
                 Event::End(TagEnd::CodeBlock) => {
-                    let (code, mut text) = self.code.take().expect("a code block");
-                    if let Some((last, range)) = text.last_mut()
-                        && last.ends_with('\n')
-                    {
-                        last.pop();
-                        range.end -= 1;
-                    }
-                    for (value, range) in text {
-                        self.code_text(code, &value, range);
-                    }
-                    self.open.pop();
+                    self.end_code_block();
                     return;
                 }
                 _ => {}
             }
         }
-        // An item's own text is in an element of its own, which lays it
-        // out in lines as a paragraph does.
-        let inline = matches!(
-            event,
-            Event::Text(_)
-                | Event::Code(_)
-                | Event::SoftBreak
-                | Event::HardBreak
-                | Event::TaskListMarker(_)
-                | Event::InlineHtml(_)
-                | Event::Start(
-                    Tag::Emphasis
-                        | Tag::Strong
-                        | Tag::Strikethrough
-                        | Tag::Link { .. }
-                        | Tag::Image { .. }
-                )
-        );
-        if inline && self.loose.is_none() && self.items.last() == Some(&self.top()) {
-            let text = el("div");
-            self.top().child(text);
-            self.open.push(text);
-            self.loose = Some((text, range.start..range.end));
-        } else if let Some((text, held)) = self.loose.clone() {
-            if self.top() == text && !inline {
-                text.attr(SOURCE, format!("{}-{}", held.start, held.end));
-                self.loose = None;
-                self.open.pop();
-            } else {
-                self.loose = Some((text, held.start..held.end.max(range.end)));
-            }
-        }
+        self.item_text(is_inline(&event), &range);
         let top = self.top();
         match event {
-            Event::Start(tag) => {
-                // Markdown's syntax within a URL is that URL's own text: no
-                // element is made for it, and the one it would be is open
-                // twice, so that its end closes the same.
-                if self.in_url(range.start) {
-                    self.open.push(top);
-                    return;
-                }
-                let lines = matches!(tag, Tag::Paragraph | Tag::Heading { .. } | Tag::TableCell);
-                let element = match tag {
-                    Tag::Paragraph => el("p"),
-                    Tag::Heading { level, .. } => el(match level {
-                        HeadingLevel::H1 => "h1",
-                        HeadingLevel::H2 => "h2",
-                        _ => "h3",
-                    }),
-                    Tag::BlockQuote(_) => el("blockquote"),
-                    Tag::CodeBlock(kind) => {
-                        let (code, pre) = (el("code"), el("pre"));
-                        // A fenced block names its language above its code,
-                        // as gpui-component's Markdown does.
-                        if let CodeBlockKind::Fenced(language) = kind
-                            && !language.is_empty()
-                        {
-                            pre.child(el("div").class(styles::LANGUAGE).text(&*language));
-                        }
-                        pre.child(code);
-                        top.child(pre);
-                        code.attr(SOURCE, format!("{}-{}", range.start, range.end));
-                        // Text goes into the `code`; the `pre` is its box.
-                        self.open.push(code);
-                        self.code = Some((code, Vec::new()));
-                        return;
-                    }
-                    Tag::List(Some(start)) => {
-                        let list = el("ol");
-                        if start != 1 {
-                            list.attr("start", start.to_string());
-                        }
-                        list
-                    }
-                    Tag::List(None) => el("ul"),
-                    Tag::Item => {
-                        let item = el("li");
-                        self.items.push(item);
-                        item
-                    }
-                    Tag::Emphasis => el("em"),
-                    Tag::Strong => el("strong"),
-                    Tag::Strikethrough => el("s"),
-                    Tag::Link { dest_url, .. } => {
-                        self.in_link = true;
-                        self.link = Some((dest_url.to_string(), String::new()));
-                        // (Only HTTP(S) is opened; a link that goes
-                        // elsewhere is drawn as the text it shows.)
-                        if self.bare_urls.is_some() && http_prefix_len(&dest_url).is_none() {
-                            el("span")
-                        } else {
-                            link(dest_url.to_string(), self.on_link)
-                        }
-                    }
-                    Tag::Table(alignments) => {
-                        self.aligned = alignments;
-                        el("table")
-                    }
-                    Tag::TableHead => {
-                        (self.in_head, self.column) = (true, 0);
-                        el("tr")
-                    }
-                    Tag::TableRow => {
-                        self.column = 0;
-                        el("tr")
-                    }
-                    Tag::TableCell => {
-                        let cell = el(if self.in_head { "th" } else { "td" });
-                        let align = match self.aligned.get(self.column) {
-                            Some(Alignment::Center) => Some("center"),
-                            Some(Alignment::Right) => Some("right"),
-                            Some(Alignment::Left) => Some("left"),
-                            _ => None,
-                        };
-                        if let Some(align) = align {
-                            cell.attr("style", format!("text-align: {align}"));
-                        }
-                        self.column += 1;
-                        cell
-                    }
-                    _ => el("span"),
-                };
-                if lines {
-                    element.attr(SOURCE, format!("{}-{}", range.start, range.end));
-                }
-                top.child(element);
-                self.open.push(element);
-            }
+            Event::Start(tag) => self.start(tag, range),
             Event::End(TagEnd::Paragraph | TagEnd::Item) if self.open.len() == 1 => {}
-            Event::End(end) => {
-                if end == TagEnd::Link {
-                    self.in_link = false;
-                    // A link whose text is not where it goes tells where,
-                    // while the pointer is on it.
-                    if let (Some((target, text)), Some(on_target)) =
-                        (self.link.take(), self.on_target)
-                        && text.trim() != target
-                        && http_prefix_len(&target).is_some()
-                    {
-                        (self.top())
-                            .on("pointerenter", move |_| on_target.run(Some(target.clone())))
-                            .on("pointerleave", move |_| on_target.run(None));
-                    }
-                }
-                if end == TagEnd::TableHead {
-                    self.in_head = false;
-                }
-                if end == TagEnd::Item {
-                    self.items.pop();
-                }
-                if self.open.len() > 1 {
-                    self.open.pop();
-                }
-            }
+            Event::End(end) => self.end(end),
             Event::Text(text) => {
-                if let Some((_, shown)) = &mut self.link {
-                    shown.push_str(&text);
-                }
+                self.link_text(&text);
                 self.text_with_urls(top, &text, range)
             }
             Event::Code(code) => {
-                if let Some((_, shown)) = &mut self.link {
-                    shown.push_str(&code);
-                }
+                self.link_text(&code);
                 let element = el("code");
                 top.child(element);
                 self.code_text(element, &code, range);
@@ -591,6 +454,175 @@ impl Drawing<'_> {
             }
             Event::Html(html) | Event::InlineHtml(html) => self.text_with_urls(top, &html, range),
             _ => {}
+        }
+    }
+
+    /// Makes the element a tag starts, and opens it: the source's `range`
+    /// is what it draws.
+    fn start(&mut self, tag: Tag, range: Range<usize>) {
+        let top = self.top();
+        // Markdown's syntax within a URL is that URL's own text: no element
+        // is made for it, and the one it would be is open twice, so that
+        // its end closes the same.
+        if self.in_url(range.start) {
+            self.open.push(top);
+            return;
+        }
+        let lines = matches!(tag, Tag::Paragraph | Tag::Heading { .. } | Tag::TableCell);
+        let element = match tag {
+            Tag::Paragraph => el("p"),
+            Tag::Heading { level, .. } => el(match level {
+                HeadingLevel::H1 => "h1",
+                HeadingLevel::H2 => "h2",
+                _ => "h3",
+            }),
+            Tag::BlockQuote(_) => el("blockquote"),
+            Tag::CodeBlock(kind) => {
+                let (code, pre) = (el("code"), el("pre"));
+                // A fenced block names its language above its code, as
+                // gpui-component's Markdown does.
+                if let CodeBlockKind::Fenced(language) = kind
+                    && !language.is_empty()
+                {
+                    pre.child(el("div").class(styles::LANGUAGE).text(&*language));
+                }
+                pre.child(code);
+                top.child(pre);
+                code.attr(SOURCE, source_range(&range));
+                // Text goes into the `code`; the `pre` is its box.
+                self.open.push(code);
+                self.code = Some((code, Vec::new()));
+                return;
+            }
+            Tag::List(Some(start)) => {
+                let list = el("ol");
+                if start != 1 {
+                    list.attr("start", start.to_string());
+                }
+                list
+            }
+            Tag::List(None) => el("ul"),
+            Tag::Item => {
+                let item = el("li");
+                self.items.push(item);
+                item
+            }
+            Tag::Emphasis => el("em"),
+            Tag::Strong => el("strong"),
+            Tag::Strikethrough => el("s"),
+            Tag::Link { dest_url, .. } => {
+                self.in_link = true;
+                self.link = Some((dest_url.to_string(), String::new()));
+                // (Only HTTP(S) is opened; a link that goes elsewhere is
+                // drawn as the text it shows.)
+                if self.bare_urls.is_some() && http_prefix_len(&dest_url).is_none() {
+                    el("span")
+                } else {
+                    link(dest_url.to_string(), self.on_link)
+                }
+            }
+            Tag::Table(alignments) => {
+                self.aligned = alignments;
+                el("table")
+            }
+            Tag::TableHead => {
+                (self.in_head, self.column) = (true, 0);
+                el("tr")
+            }
+            Tag::TableRow => {
+                self.column = 0;
+                el("tr")
+            }
+            Tag::TableCell => {
+                let cell = el(if self.in_head { "th" } else { "td" });
+                let align = match self.aligned.get(self.column) {
+                    Some(Alignment::Center) => Some("center"),
+                    Some(Alignment::Right) => Some("right"),
+                    Some(Alignment::Left) => Some("left"),
+                    _ => None,
+                };
+                if let Some(align) = align {
+                    cell.attr("style", format!("text-align: {align}"));
+                }
+                self.column += 1;
+                cell
+            }
+            _ => el("span"),
+        };
+        if lines {
+            element.attr(SOURCE, source_range(&range));
+        }
+        top.child(element);
+        self.open.push(element);
+    }
+
+    /// Closes what an end tag closes, saying where a link goes as its text
+    /// is complete.
+    fn end(&mut self, end: TagEnd) {
+        match end {
+            TagEnd::Link => {
+                self.in_link = false;
+                // A link whose text is not where it goes tells where, while
+                // the pointer is on it.
+                if let (Some((target, text)), Some(on_target)) = (self.link.take(), self.on_target)
+                    && text.trim() != target
+                    && http_prefix_len(&target).is_some()
+                {
+                    self.top()
+                        .on("pointerenter", move |_| on_target.run(Some(target.clone())))
+                        .on("pointerleave", move |_| on_target.run(None));
+                }
+            }
+            TagEnd::TableHead => self.in_head = false,
+            TagEnd::Item => {
+                self.items.pop();
+            }
+            _ => {}
+        }
+        if self.open.len() > 1 {
+            self.open.pop();
+        }
+    }
+
+    /// Draws the code block that ends: its text, the line ending before its
+    /// fence left out.
+    fn end_code_block(&mut self) {
+        let (code, mut text) = self.code.take().expect("a code block");
+        if let Some((last, range)) = text.last_mut()
+            && last.ends_with('\n')
+        {
+            last.pop();
+            range.end -= 1;
+        }
+        for (value, range) in text {
+            self.code_text(code, &value, range);
+        }
+        self.open.pop();
+    }
+
+    /// An item's own text is in an element of its own, which lays it out in
+    /// lines as a paragraph does.
+    fn item_text(&mut self, inline: bool, range: &Range<usize>) {
+        if inline && self.loose.is_none() && self.items.last() == Some(&self.top()) {
+            let text = el("div");
+            self.top().child(text);
+            self.open.push(text);
+            self.loose = Some((text, range.clone()));
+        } else if let Some((text, held)) = self.loose.clone() {
+            if self.top() == text && !inline {
+                text.attr(SOURCE, source_range(&held));
+                self.loose = None;
+                self.open.pop();
+            } else {
+                self.loose = Some((text, held.start..held.end.max(range.end)));
+            }
+        }
+    }
+
+    /// Adds `text` to the text of the link being drawn, where one is.
+    fn link_text(&mut self, text: &str) {
+        if let Some((_, shown)) = &mut self.link {
+            shown.push_str(text);
         }
     }
 
