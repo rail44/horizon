@@ -1,7 +1,7 @@
 //! Git worktrees (docs/agent-oikit-runtime-design.md, "worktree と主チェック
 //! アウト"): what kind of checkout a session works in, `worktree_enter`, which
-//! moves a session into a worktree of its own, and the removal of one that
-//! holds no work.
+//! moves a session into a worktree of its own, and what is removed of one
+//! when its session is terminated.
 //!
 //! A worktree is made at `<toplevel>/.horizon/worktrees/<name>`, on a new
 //! branch `horizon/<name>` at the session's `HEAD`. The files the
@@ -171,13 +171,25 @@ pub(crate) fn enter(root: &Path) -> Result<Entered, String> {
     })
 }
 
-/// Removes `entered`'s worktree and its branch when they hold no work: no
-/// change in the worktree, and no commit beyond the one it was made at.
-/// Whether it was removed; why not, when it was kept.
-pub(crate) fn remove_if_unused(entered: &Entered) -> Result<(), String> {
+/// What removing a terminated session's worktree left of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Cleanup {
+    /// Nothing was removed: the worktree was gone already.
+    Nothing,
+    /// The worktree and its branch: the worktree had no change, and the
+    /// branch no commit beyond the one it was made at.
+    WorktreeAndBranch,
+    /// The worktree alone: its branch stays, holding the commits it has.
+    WorktreeOnly,
+}
+
+/// Removes `entered`'s worktree when it has no changes, and its branch when
+/// the branch has no commit beyond the one the worktree was made at. What
+/// was removed; why the worktree was kept, when it was.
+pub(crate) fn remove_if_clean(entered: &Entered) -> Result<Cleanup, String> {
     let worktree = &entered.worktree;
     if !worktree.is_dir() {
-        return Ok(());
+        return Ok(Cleanup::Nothing);
     }
     let changes = git(worktree, &["status", "--porcelain"])?;
     if !changes.is_empty() {
@@ -186,21 +198,17 @@ pub(crate) fn remove_if_unused(entered: &Entered) -> Result<(), String> {
             worktree.display()
         ));
     }
-    let head = git(worktree, &["rev-parse", "HEAD"])?;
-    if head != entered.base {
-        return Err(format!(
-            "the branch `{}` has commits of its own, and the worktree `{}` is kept",
-            entered.branch,
-            worktree.display()
-        ));
-    }
     let toplevel = (worktree.ancestors())
         .find(|ancestor| ancestor.join(".git").is_dir())
         .ok_or_else(|| "the repository of the worktree is gone".to_string())?;
+    let head = git(worktree, &["rev-parse", "HEAD"])?;
     let path = worktree.to_string_lossy();
     git(toplevel, &["worktree", "remove", &path])?;
+    if head != entered.base {
+        return Ok(Cleanup::WorktreeOnly);
+    }
     git(toplevel, &["branch", "-D", &entered.branch])?;
-    Ok(())
+    Ok(Cleanup::WorktreeAndBranch)
 }
 
 /// Keeps the worktrees out of the repository's status, unless something
@@ -335,7 +343,8 @@ fn git_status(dir: &Path, args: &[&str]) -> Result<bool, String> {
 
 /// The worktree a session entered, as a part of it: the client reads where
 /// the session works when it resumes there, and the worktree goes with the
-/// session unless it holds work.
+/// session unless it has changes, its branch staying when it has commits of
+/// its own.
 pub(crate) struct WorktreePart {
     record: Record,
 }
@@ -359,8 +368,16 @@ impl Part for WorktreePart {
         let Some(entered) = self.entered() else {
             return Vec::new();
         };
-        match remove_if_unused(&entered) {
-            Ok(()) => Vec::new(),
+        match remove_if_clean(&entered) {
+            Ok(Cleanup::Nothing | Cleanup::WorktreeAndBranch) => Vec::new(),
+            Ok(Cleanup::WorktreeOnly) => vec![Shown::Notice {
+                severity: Severity::Info,
+                title: "The session's worktree is removed".to_string(),
+                description: format!(
+                    "the branch `{}` holds the session's commits",
+                    entered.branch
+                ),
+            }],
             Err(why) => vec![Shown::Notice {
                 severity: Severity::Info,
                 title: "The session's worktree is kept".to_string(),
@@ -399,8 +416,8 @@ impl Group for Worktree {
              allows it. From the next call on, every tool works there and relative paths \
              resolve there. Uncommitted changes are not carried over; files the repository \
              ignores are copied only when `.worktreeinclude` names them. The worktree is \
-             removed when the session is terminated, unless it holds changes or commits of \
-             its own. Takes no arguments."
+             removed when the session is terminated, unless it holds changes; its branch is \
+             kept when it has commits of its own. Takes no arguments."
                 .to_string(),
             schema::<input::NoArguments>(),
         )]
@@ -555,7 +572,10 @@ mod tests {
 
         let unused = enter(&repo).unwrap();
         // What `.worktreeinclude` copied is ignored: it is no work.
-        remove_if_unused(&unused).unwrap();
+        assert_eq!(
+            remove_if_clean(&unused).unwrap(),
+            Cleanup::WorktreeAndBranch
+        );
         assert!(!unused.worktree.exists());
         let branches = run(&repo, &["branch", "--list", &unused.branch]);
         assert!(branches.is_empty(), "{branches}");
@@ -563,21 +583,32 @@ mod tests {
         let changed = enter(&repo).unwrap();
         std::fs::write(changed.worktree.join("new.txt"), "x").unwrap();
         assert!(
-            remove_if_unused(&changed)
+            remove_if_clean(&changed)
                 .unwrap_err()
                 .contains("has changes")
         );
         assert!(changed.worktree.is_dir());
+    }
+
+    #[test]
+    fn a_clean_worktree_with_commits_is_removed_and_its_branch_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repository(dir.path());
 
         let committed = enter(&repo).unwrap();
         std::fs::write(committed.worktree.join("new.txt"), "x").unwrap();
         run(&committed.worktree, &["add", "new.txt"]);
         run(&committed.worktree, &["commit", "-q", "-m", "work"]);
-        assert!(
-            remove_if_unused(&committed)
-                .unwrap_err()
-                .contains("commits of its own")
+        let commit = run(&committed.worktree, &["rev-parse", "HEAD"]);
+        assert_ne!(commit, committed.base);
+
+        assert_eq!(remove_if_clean(&committed).unwrap(), Cleanup::WorktreeOnly);
+        assert!(!committed.worktree.exists());
+        // The branch stays, with the commit the worktree made.
+        assert_eq!(run(&repo, &["rev-parse", &committed.branch]), commit);
+        assert_eq!(
+            run(&repo, &["log", "-1", "--format=%s", &committed.branch]),
+            "work"
         );
-        assert!(committed.worktree.is_dir());
     }
 }

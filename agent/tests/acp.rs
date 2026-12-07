@@ -1377,6 +1377,57 @@ fn a_worktree_that_holds_no_work_goes_with_its_session() {
 }
 
 #[test]
+fn a_clean_worktree_goes_with_its_session_and_its_branch_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = repository(dir.path());
+    let (mut agent, session, heard) = prompted_in(
+        dir.path(),
+        &repo,
+        vec![
+            Reply::Call("call_enter", "worktree_enter", json!({})),
+            Reply::Text(&["done"]),
+        ],
+    );
+    let entered = tool_call(&heard, "call_enter", "completed").expect("the worktree was entered");
+    let root = PathBuf::from(entered["rawOutput"]["root"].as_str().unwrap());
+    let branch = entered["rawOutput"]["branch"].as_str().unwrap().to_string();
+    // The session's work is committed, so the worktree has no changes.
+    std::fs::write(root.join("b.txt"), "b\n").unwrap();
+    git(&root, &["add", "b.txt"]);
+    git(
+        &root,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "work",
+        ],
+    );
+
+    // Terminated, the session leaves its worktree, which has no changes, and
+    // is told the branch that holds its commit.
+    let mut closing = Vec::new();
+    agent.ask(
+        "session/close",
+        json!({ "sessionId": session }),
+        &mut closing,
+    );
+    assert!(!root.exists());
+    let notice = (closing.iter())
+        .find(|message| kind(message) == "notice")
+        .expect("a notice");
+    assert!(notice.to_string().contains(&branch), "{notice}");
+    git(&repo, &["rev-parse", "--verify", &branch]);
+    assert!(agent.end().success());
+}
+
+#[test]
 fn once_a_person_allows_a_write_in_the_primary_checkout_the_session_writes_it_unasked() {
     let dir = tempfile::tempdir().unwrap();
     let repo = repository(dir.path());

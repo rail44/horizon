@@ -252,7 +252,7 @@ ACP は SDK(`agent-client-protocol` 5.6.1)の上に書く。行の読み書き�
 - **移ったことの記録と伝え方**: 呼び出しの結果(`root`・`worktree`・`branch`・`base`・`copied`)が記録に残り、セッションの作業場所は記録の最後の `worktree_enter` の結果から決まる(resume しても worktree に戻る)。モデルには道具の結果で伝え、system prompt の先頭部分は変えない。クライアントには `session_info_update` を送り、`session/list` はその session の今の作業場所を返す(ビューは `session_info_update` で一覧を読み直す)。grants は、セッションを始めた場所のものを使う。
 - **主チェックアウトの守り方**: 作業場所がリポジトリの主チェックアウトの中で、人がまだ書くことを許していないセッションは、sandbox の書き込み先から主チェックアウトを(`.git` ごと)外し、grants の trees だけを書ける。`fs_write`・`fs_edit` は書く前に聞く。そのような書き込みや、sandbox の外での `bash` を人が許すと、そのセッションの間(このプロセスで持っている間)は主チェックアウトを書ける。記録には残さない。sandbox の中の `bash` の結果には、書けないことと `worktree_enter` を伝える一文を添える。主チェックアウトでもリンクされた worktree でもない場所は対象外。
 - **worktree の中の git**: リンクされた worktree の git の情報はリポジトリの共通のディレクトリ(主チェックアウトの `.git`)にあるので、sandbox の書き込み先にそれを足し、`hooks` と `config`、worktree の `.git` ファイルは読み取り専用のままにする。主チェックアウトのセッションが自分の `.git` に書けるのと同じ扱い。
-- **後片付け**: `session/close`(Horizon の terminate)で、worktree に変更がなく、ブランチにもとのコミットより先のコミットがなければ、worktree とブランチを消す。あれば残し、`Notice` で知らせる。取り込みは普通の git の操作(ブランチを `merge --ff-only` など)で、専用の操作は作らない。
+- **後片付け**: `session/close`(Horizon の terminate)で、worktree に変更(`git status --porcelain` が空。無視されたファイルは変更とみなさない)がなければ、worktree を素の `git worktree remove`(`--force` は使わない)で消す。ブランチにもとのコミットより先のコミットがなければブランチも消し、あればブランチを残して、そのブランチを名指す `Notice` で知らせる。worktree に変更があれば worktree もブランチも残し、`Notice` で知らせる。worktree を消せなかったときはそのまま残し、理由を `Notice` で知らせる。取り込みは普通の git の操作(ブランチを `merge --ff-only` など)で、専用の操作は作らない。
 
 #### クライアントが渡すツール
 
