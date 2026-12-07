@@ -224,6 +224,23 @@ fn starting(state: State, page: &WikiPage) -> Option<(usize, Line)> {
     }
 }
 
+/// Keeps the block of the thread worked on in view: the passage of one
+/// being opened, built again for its marks.
+fn keep_in_view(state: State, element: El, index: usize) {
+    effect(move |_| {
+        let worked_on = state.target.with(|target| match target {
+            Some(Target::Thread(root)) => Some(root.clone()),
+            _ => None,
+        });
+        let block = worked_on
+            .and_then(|root| untrack(|| state.placed(&root)))
+            .and_then(|placed| placed.block);
+        if block == Some(index) {
+            element.scroll_into_view();
+        }
+    });
+}
+
 /// The page's header: the way back and the way to the other layout, the
 /// page's title, and its fields.
 fn header(state: State, can_go_back: Accessor<bool>) -> El {
@@ -464,21 +481,7 @@ fn build(given: Wiki) -> El {
                 )
                 .class(styles::BLOCK);
                 drawing.blocks.borrow_mut().insert(*index, element);
-                // The block of the thread worked on is kept in view: the
-                // passage of one being opened, built again for its marks.
-                let index = *index;
-                effect(move |_| {
-                    let worked_on = state.target.with(|target| match target {
-                        Some(Target::Thread(root)) => Some(root.clone()),
-                        _ => None,
-                    });
-                    let block = worked_on
-                        .and_then(|root| untrack(|| state.placed(&root)))
-                        .and_then(|placed| placed.block);
-                    if block == Some(index) {
-                        element.scroll_into_view();
-                    }
-                });
+                keep_in_view(state, element, *index);
                 element
             }
             // (Pressed, not clicked: the press itself would take the
