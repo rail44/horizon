@@ -349,11 +349,21 @@ impl State {
     /// Opens a thread, with the field for a reply in it and its passage
     /// in view.
     pub fn focus_thread(&self, root: String) {
-        self.set_expanded.update(|expanded| {
-            expanded.insert(root.clone());
-        });
-        self.set_focused.set(Some(root.clone()));
+        self.open(root.clone());
         self.set_target.set(Some(Target::Thread(root)));
+    }
+
+    /// Opens `root` and puts it in focus.
+    fn open(&self, root: String) {
+        self.expand(root.clone());
+        self.set_focused.set(Some(root));
+    }
+
+    /// Opens `root` in the page, without putting it in focus.
+    fn expand(&self, root: String) {
+        self.set_expanded.update(|expanded| {
+            expanded.insert(root);
+        });
     }
 
     /// Goes to the other layout. A thread or form being worked on carries
@@ -366,9 +376,7 @@ impl State {
             }
         });
         match self.target.get_untracked() {
-            Some(Target::Thread(root)) => self.set_expanded.update(|expanded| {
-                expanded.insert(root);
-            }),
+            Some(Target::Thread(root)) => self.expand(root),
             Some(Target::Selection(_)) => {}
             None => {
                 self.element.focus();
@@ -458,10 +466,7 @@ impl State {
                 // A new thread is open and in focus; the keys go back to
                 // the page. A reply leaves the field where it was.
                 if let Some(root) = new_root {
-                    self.set_expanded.update(|expanded| {
-                        expanded.insert(root.clone());
-                    });
-                    self.set_focused.set(Some(root.clone()));
+                    self.open(root.clone());
                     if self.in_dialog() {
                         // The dialog stays open on the thread just made.
                         self.set_target.set(Some(Target::Thread(root)));
