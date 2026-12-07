@@ -19,7 +19,8 @@ use crate::activity::task_session_state;
 use horizon_ui::keys::Key;
 
 use crate::views::{
-    Activity, Elements, Job, Source, activity_chip, follow, keyed, run, tone, write_refusal,
+    Activity, Elements, Job, Source, activity_chip, follow, keyed, run, tone, unread_chip,
+    write_refusal,
 };
 use horizon_components::markdown::{Headings, render};
 use horizon_components::{Button, ButtonKind, Chip, Field, Notice, NoticeTone, Prompt, Tone};
@@ -431,14 +432,8 @@ fn chips(state: BoardThread) -> El {
             activity.with(|states| task_session_state(item, states))
         })
     });
+    unread_chip(line, unread);
     line.when(
-        move || unread() > 0,
-        move || Chip {
-            tone: Tone::Accent.into(),
-            text: (move || chrome::unread_count(unread())).into(),
-        },
-    )
-    .when(
         move || updated().is_some(),
         move || {
             el("span")

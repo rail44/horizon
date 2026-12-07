@@ -152,6 +152,22 @@ pub fn activity_chip(
     );
 }
 
+/// A chip in `into` saying how much of it is unread (`unread`), there while
+/// there is any.
+pub fn unread_chip(into: El, unread: impl Fn() -> usize + Clone + 'static) {
+    let shown = unread.clone();
+    into.when(
+        move || shown() > 0,
+        move || {
+            let unread = unread.clone();
+            Chip {
+                tone: Tone::Accent.into(),
+                text: (move || chrome::unread_count(unread())).into(),
+            }
+        },
+    );
+}
+
 /// A refused write, as the notice line says it.
 pub fn write_refusal(error: &StoreError) -> String {
     match error {

@@ -20,7 +20,8 @@ use horizon_ui::{Resource, Setter, Stored, effect, memo, signal, untrack};
 
 use crate::activity::task_session_state;
 use crate::views::{
-    Activity, Elements, Job, Source, activity_chip, follow, keyed, run, tone, write_refusal,
+    Activity, Elements, Job, Source, activity_chip, follow, keyed, run, tone, unread_chip,
+    write_refusal,
 };
 use horizon_components::{Chip, Field, LIST_ROW, Notice, NoticeTone, Prompt, ROW_SELECTED, Tone};
 
@@ -340,13 +341,8 @@ fn row(
     // The unread posts folded away under the row, beside its own.
     let folded_unread =
         move || row.with(|row| (row.subtree_unread > row.unread).then_some(row.subtree_unread));
-    let tail = el("div").class(styles::TAIL).when(
-        move || folded_unread().is_some(),
-        move || Chip {
-            tone: Tone::Accent.into(),
-            text: (move || chrome::unread_count(folded_unread().unwrap_or_default())).into(),
-        },
-    );
+    let tail = el("div").class(styles::TAIL);
+    unread_chip(tail, move || folded_unread().unwrap_or_default());
     let activity = state.activity;
     activity_chip(tail, move || {
         row.with(|row| activity.with(|states| task_session_state(&row.item, states)))
@@ -578,8 +574,7 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
         .when(
             move || summary().0 > 0,
             move || {
-                let unread = move || summary().1;
-                el("div")
+                let band = el("div")
                     .class(styles::BAND)
                     .child(el("span").text(move || {
                         let expanded = state.finished_expanded.get();
@@ -588,14 +583,9 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
                     .child(el("span").text(move || chrome::done_band(summary().0)))
                     .on("click", move |_| {
                         on_command.run(ListCommand::ToggleFinished)
-                    })
-                    .when(
-                        move || unread() > 0,
-                        move || Chip {
-                            tone: Tone::Accent.into(),
-                            text: (move || chrome::unread_count(unread())).into(),
-                        },
-                    )
+                    });
+                unread_chip(band, move || summary().1);
+                band
             },
         )
         .children(rows_of(true).map_keyed(task_row(known_in_band, marks)));
