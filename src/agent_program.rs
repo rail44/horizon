@@ -53,6 +53,22 @@ impl AgentProgram {
             _ => log.with_file_name(format!("agent-{name}.log")),
         })
     }
+
+    /// The agent at `place`'s standard error, appended to its log: nowhere
+    /// when there is no log, or it cannot be opened.
+    fn stderr(&self, place: usize, name: &str) -> Stdio {
+        use std::os::unix::fs::OpenOptionsExt;
+        (self.log_of(place, name))
+            .and_then(|log| {
+                (std::fs::OpenOptions::new())
+                    .create(true)
+                    .append(true)
+                    .mode(0o600)
+                    .open(log)
+                    .ok()
+            })
+            .map_or_else(Stdio::null, Stdio::from)
+    }
 }
 
 /// `program` as a path to its file: one named without a directory is
@@ -102,28 +118,17 @@ impl Stamp {
 impl AgentProgram {
     /// A process of the agent `name`'s program as its file is now.
     pub fn start(&self, name: &str) -> Result<AgentProcess, String> {
-        use std::os::unix::fs::OpenOptionsExt;
         let (place, agent) = (self.agents.iter().enumerate())
             .find(|(_, agent)| agent.name == name)
             .ok_or_else(|| format!("no agent is named `{name}`"))?;
         let program = located(&agent.program);
         let stamp = Stamp::of(&program);
-        let stderr = (self.log_of(place, name))
-            .and_then(|log| {
-                (std::fs::OpenOptions::new())
-                    .create(true)
-                    .append(true)
-                    .mode(0o600)
-                    .open(log)
-                    .ok()
-            })
-            .map_or_else(Stdio::null, Stdio::from);
         let mut command = std::process::Command::new(&agent.program);
         command
             .args(&agent.args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(stderr)
+            .stderr(self.stderr(place, name))
             .env_remove("HORIZON_SESSION_ID");
         if let Some(socket) = &self.control_socket {
             command.env("HORIZON_SOCKET", socket);
