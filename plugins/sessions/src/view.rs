@@ -681,6 +681,32 @@ fn keys(state: State, run: Run, order: Accessor<Vec<Row>>, takes_back: bool) -> 
     keys
 }
 
+/// Asks whether to end a session over the list itself, where the list is
+/// over the workspace: the dialog in it, and the list has the keys again
+/// once it is answered.
+fn asked_over_the_list(state: State, root: El, over_the_workspace: bool) -> Accessor<Vec<El>> {
+    let asking = move || {
+        (state.asked.get().into_iter())
+            .filter(|_| !over_the_workspace)
+            .collect::<Vec<_>>()
+    };
+    Accessor::from(asking).map_keyed(move |asked: Accessor<Asked>| {
+        let asked = asked.get();
+        let dialog = asked.dialog(Callback::new(move |end| {
+            answer(state, end);
+            root.focus();
+        }));
+        Dialog {
+            content: dialog,
+            on_dismiss: Callback::new(move |()| {
+                answer(state, false);
+                root.focus();
+            }),
+        }
+        .view()
+    })
+}
+
 fn list(shown: Shown) -> El {
     let workspace = guest::state(workspace::workspace());
     let sessions = memo(move |_| workspace.with(|at| at.sessions.clone()));
@@ -755,26 +781,6 @@ fn list(shown: Shown) -> El {
     if over_the_workspace {
         asking_over_the_workspace(state);
     }
-    let asking_over_the_list = move || {
-        (state.asked.get().into_iter())
-            .filter(|_| !over_the_workspace)
-            .collect::<Vec<_>>()
-    };
-    let over_the_list = move |asked: Accessor<Asked>| {
-        let asked = asked.get();
-        let dialog = asked.dialog(Callback::new(move |end| {
-            answer(state, end);
-            root.focus();
-        }));
-        Dialog {
-            content: dialog,
-            on_dismiss: Callback::new(move |()| {
-                answer(state, false);
-                root.focus();
-            }),
-        }
-        .view()
-    };
 
     let root = root
         .when(
@@ -782,7 +788,7 @@ fn list(shown: Shown) -> El {
             move || search_field(state, root, takes_back),
         )
         .child(list)
-        .children(Accessor::from(asking_over_the_list).map_keyed(over_the_list));
+        .children(asked_over_the_list(state, root, over_the_workspace));
 
     // Any key reads the clock again, for what is said of when.
     root.keys(keys(state, run, order, takes_back))
