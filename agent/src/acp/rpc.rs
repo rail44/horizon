@@ -69,6 +69,13 @@ pub(crate) fn answer<T: JsonRpcResponse>(
     }
 }
 
+/// Whether `error` ended a request to the client because the client went,
+/// and not because it answered so.
+pub(crate) fn client_gone(error: &Error) -> bool {
+    agent_client_protocol::is_incoming_transport_closed(error)
+        || agent_client_protocol::is_connection_terminated(error)
+}
+
 /// Where messages to the client go: the connection, from the first message
 /// the client sends on it.
 #[derive(Clone, Default)]
@@ -90,11 +97,6 @@ impl Out {
                 update,
             ));
         }
-    }
-
-    /// Whether the client has gone: nothing more comes from it.
-    pub(crate) fn closed(&self) -> bool {
-        (self.connection.get()).is_none_or(ConnectionTo::is_incoming_closed)
     }
 
     /// Sends a request to the client; `None` before a client is there.
