@@ -1,6 +1,6 @@
 //! The shell a new terminal runs: the user's login shell.
 
-use std::ffi::CStr;
+use nix::unistd::{User, getuid};
 
 /// The user's shell in the password database, else `/bin/sh`.
 ///
@@ -12,29 +12,11 @@ pub fn login_shell() -> String {
     password_shell().unwrap_or_else(|| "/bin/sh".to_string())
 }
 
+/// The shell this user's entry in the password database names, where the
+/// entry exists, names one, and the name is UTF-8.
 fn password_shell() -> Option<String> {
-    let mut buffer = vec![0 as libc::c_char; 4096];
-    // SAFETY: an all-zero `passwd` is a valid value of the plain C struct.
-    let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
-    let mut found: *mut libc::passwd = std::ptr::null_mut();
-    // SAFETY: `getpwuid_r` writes the entry and the strings it points to
-    // into `entry` and `buffer`, both alive for the call and after it, and
-    // sets `found` to `&entry` or to null.
-    let result = unsafe {
-        libc::getpwuid_r(
-            libc::getuid(),
-            &mut entry,
-            buffer.as_mut_ptr(),
-            buffer.len(),
-            &mut found,
-        )
-    };
-    if result != 0 || found.is_null() || entry.pw_shell.is_null() {
-        return None;
-    }
-    // SAFETY: `pw_shell` points into `buffer`, at a NUL-terminated string.
-    let shell = unsafe { CStr::from_ptr(entry.pw_shell) };
-    let shell = shell.to_str().ok()?;
+    let entry = User::from_uid(getuid()).ok().flatten()?;
+    let shell = entry.shell.to_str()?;
     (!shell.is_empty()).then(|| shell.to_string())
 }
 

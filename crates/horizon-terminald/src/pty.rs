@@ -3,11 +3,10 @@
 //! A session holds the PTY as its master side's file descriptor and the
 //! program as its process id; nothing else of either is kept.
 
-use std::ffi::{CStr, OsStr, OsString};
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -15,6 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use horizon_terminal_core::TerminalSize;
+use nix::unistd::{User, getuid};
 
 /// What is started in a new PTY.
 pub(crate) struct Program<'a> {
@@ -440,38 +440,15 @@ fn directory_or_home(cwd: &Path) -> PathBuf {
         return cwd.to_path_buf();
     }
     std::env::var_os("HOME")
-        .or_else(|| password_entry(|entry| entry.pw_dir))
+        .or_else(password_home)
         .map_or_else(|| PathBuf::from("/"), PathBuf::from)
 }
 
-/// One text field of this user's entry in the password database.
-fn password_entry(field: fn(&libc::passwd) -> *mut libc::c_char) -> Option<OsString> {
-    let mut buffer = vec![0 as libc::c_char; 4096];
-    // SAFETY: an all-zero `passwd` is a valid value of the plain C struct.
-    let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
-    let mut found: *mut libc::passwd = std::ptr::null_mut();
-    // SAFETY: `getpwuid_r` writes the entry and the strings it points to
-    // into `entry` and `buffer`, both alive for the call and after it, and
-    // sets `found` to `&entry` or to null.
-    let result = unsafe {
-        libc::getpwuid_r(
-            libc::getuid(),
-            &mut entry,
-            buffer.as_mut_ptr(),
-            buffer.len(),
-            &mut found,
-        )
-    };
-    if result != 0 || found.is_null() {
-        return None;
-    }
-    let text = field(&entry);
-    if text.is_null() {
-        return None;
-    }
-    // SAFETY: the field points into `buffer`, at a NUL-terminated string.
-    let text = unsafe { CStr::from_ptr(text) };
-    Some(OsStr::from_bytes(text.to_bytes()).to_os_string())
+/// The home directory this user's entry in the password database names,
+/// where the entry exists.
+fn password_home() -> Option<OsString> {
+    let entry = User::from_uid(getuid()).ok().flatten()?;
+    Some(entry.dir.into_os_string())
 }
 
 #[cfg(test)]

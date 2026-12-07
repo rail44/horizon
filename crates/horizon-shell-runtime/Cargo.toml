@@ -15,7 +15,7 @@ horizon-terminal-core = { path = "../horizon-terminal-core" }
 horizon-wire = { path = "../horizon-wire" }
 horizon-workspace = { path = "../horizon-workspace" }
 # The login shell, from the password database (`login_shell`).
-libc = "0.2"
+nix = { version = "0.32", default-features = false, features = ["user"] }
 log = "0.4"
 remoc = { workspace = true }
 serde = { version = "1.0", features = ["derive"] }
@@ -27,6 +27,8 @@ uuid = { version = "1.18", features = ["v4", "v5", "serde"] }
 [dev-dependencies]
 anyhow = "1.0"
 ephyra = "0.0.1"
+# The login shell's test asks the kernel for the user's id.
+libc = "0.2"
 # The tests run the clients on a multi-thread runtime.
 tokio = { version = "1.52", features = ["rt-multi-thread"] }
 
