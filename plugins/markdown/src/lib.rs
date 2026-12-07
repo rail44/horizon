@@ -7,7 +7,6 @@
 //! (`horizon_ui::plugin`).
 #![cfg(target_family = "wasm")]
 
-mod navigation;
 mod view;
 
 #[horizon_ui::plugin(name = "markdown", title = "Markdown", access(read = ["/"]))]
@@ -17,10 +16,10 @@ mod markdown {
     pub mod document {
         use std::path::PathBuf;
 
+        use horizon_components::Navigation;
         use horizon_ui::commands::Command;
         use horizon_ui::{Accessor, Callback, Component, El};
 
-        use crate::navigation::Navigation;
         use crate::view::Markdown;
 
         /// What a pane keeps: the file it shows.

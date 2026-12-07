@@ -1,6 +1,7 @@
 //! What views are made of: a chip, an icon, a button and a menu button, a
-//! card, an alert dialog, a field's box, and the controls a view places (a
-//! slider, a select, a color picker). A control is built over a signal of
+//! card, an alert dialog, a field's box, the controls a view places (a
+//! slider, a select, a color picker), and the way back through the links a
+//! pane followed. A control is built over a signal of
 //! the value it edits, and tells whoever placed it when a person changed
 //! it.
 //!
@@ -39,6 +40,7 @@ mod link;
 mod list_row;
 pub mod markdown;
 mod menu;
+mod navigation;
 mod notice;
 mod picker;
 mod select;
@@ -57,6 +59,7 @@ pub use icon::Icon;
 pub use link::LINK;
 pub use list_row::{LIST_ROW, ROW_SELECTED};
 pub use menu::{ContextMenu, MenuButton, MenuItem, MenuLabel};
+pub use navigation::Navigation;
 pub use notice::{Notice, NoticeTone};
 pub use picker::{Picker, PickerList, PickerRow, stepped};
 pub use select::Select;

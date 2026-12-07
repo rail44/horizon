@@ -1,4 +1,4 @@
-//! Which page a pane shows, and the pages left by following links to it:
+//! Which path a pane shows, and the paths left by following links to it:
 //! the pane's, which it hands the view to show and changes as the view
 //! tells it a link was followed or the way back taken.
 
@@ -6,13 +6,15 @@ use std::path::PathBuf;
 
 use horizon_ui::{Accessor, Callback, Setter, signal};
 
+/// Where a pane has been: the path it shows, and the paths left by
+/// following links to it, most recent last.
 #[derive(Clone, Copy)]
 pub struct Navigation {
-    /// The page shown: the pane's state.
+    /// The path shown: the pane's state.
     pub path: Accessor<Option<PathBuf>>,
-    /// Told the page to show.
+    /// Told the path to show.
     go: Callback<PathBuf>,
-    /// The files left by following links, most recent last.
+    /// The paths left by following links, most recent last.
     history: Accessor<Vec<PathBuf>>,
     set_history: Setter<Vec<PathBuf>>,
 }
@@ -29,12 +31,12 @@ impl Navigation {
         }
     }
 
-    /// Whether there is a page to go back to.
+    /// Whether there is a path to go back to.
     pub fn can_go_back(&self) -> bool {
         self.history.with(|history| !history.is_empty())
     }
 
-    /// Goes to `path` from the page shown, which is the way back.
+    /// Goes to `path` from the one shown, which is the way back.
     pub fn follow(&self, path: PathBuf) {
         if let Some(current) = self.path.get_untracked() {
             self.set_history.update(|history| history.push(current));
@@ -42,7 +44,7 @@ impl Navigation {
         self.go.run(path);
     }
 
-    /// Goes back to the page a link was followed from, if there is one.
+    /// Goes back to the path a link was followed from, if there is one.
     pub fn back(&self) {
         let mut previous = None;
         self.set_history.update(|history| previous = history.pop());

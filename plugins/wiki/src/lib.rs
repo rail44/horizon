@@ -11,7 +11,6 @@
 #![cfg(target_family = "wasm")]
 
 mod answer;
-mod navigation;
 mod view;
 
 #[horizon_ui::plugin(
@@ -26,9 +25,9 @@ mod wiki {
     pub mod page {
         use std::path::PathBuf;
 
+        use horizon_components::Navigation;
         use horizon_ui::{Accessor, Callback, Component, El};
 
-        use crate::navigation::Navigation;
         use crate::view::Wiki;
 
         /// What a pane keeps: the file of the page it shows.
