@@ -1,7 +1,8 @@
 //! What the agent says to the client over ACP's connection, and the errors
 //! it answers requests with.
 
-use std::sync::{Arc, OnceLock};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use agent_client_protocol::v2::{ConnectionTo, Responder, SentRequest, schema as v2};
 use agent_client_protocol::{Client, Error, JsonRpcRequest, JsonRpcResponse};
@@ -96,6 +97,9 @@ pub(crate) fn client_gone(error: &Error) -> bool {
 #[derive(Clone, Default)]
 pub(crate) struct Out {
     connection: Arc<OnceLock<ConnectionTo<Client>>>,
+    /// The updates kept back for the sessions whose history is being told
+    /// again, by session: told once it is.
+    kept: Arc<Mutex<HashMap<String, Vec<v2::SessionUpdate>>>>,
 }
 
 impl Out {
@@ -104,8 +108,33 @@ impl Out {
         let _ = self.connection.set(connection.clone());
     }
 
-    /// Tells session `id`'s client `update`.
+    /// Tells session `id`'s client `update`: after its history, while that
+    /// is being told again.
     pub(crate) fn update(&self, id: &str, update: v2::SessionUpdate) {
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        match kept.get_mut(id) {
+            Some(kept) => kept.push(update),
+            None => self.send(id, update),
+        }
+    }
+
+    /// Tells session `id`'s client its history again, `replay` and then
+    /// that it is whole, with nothing else told of the session between.
+    pub(crate) fn replay(&self, id: &str, replay: impl IntoIterator<Item = v2::SessionUpdate>) {
+        (self.kept.lock().unwrap_or_else(PoisonError::into_inner))
+            .insert(id.to_string(), Vec::new());
+        for update in replay {
+            self.send(id, update);
+        }
+        // (Held while what was kept is told, so that an update told
+        // meanwhile comes after it.)
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        for update in kept.remove(id).unwrap_or_default() {
+            self.send(id, update);
+        }
+    }
+
+    fn send(&self, id: &str, update: v2::SessionUpdate) {
         if let Some(connection) = self.connection.get() {
             let _ = connection.send_notification(v2::UpdateSessionNotification::new(
                 v2::SessionId::new(id),

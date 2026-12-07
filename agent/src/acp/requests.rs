@@ -24,12 +24,13 @@ struct Held {
 
 /// The connection that answers the requests listed: those `of_agent` by
 /// `$agent` itself, those `of_session` by the session each names, which
-/// the agent holds; those `of_session_later` by that session too, when it
-/// has done what they ask.
+/// the agent holds; those `of_agent_later` and `of_session_later` by the
+/// same, when what they ask is done.
 macro_rules! answers {
     (
         $agent:expr,
         of_agent: [$($of_agent:ty),* $(,)?],
+        of_agent_later: [$($of_agent_later:ty),* $(,)?],
         of_session: [$($of_session:ty),* $(,)?],
         of_session_later: [$($of_session_later:ty),* $(,)?] $(,)?
     ) => {{
@@ -40,6 +41,19 @@ macro_rules! answers {
                 async move |request: $of_agent, responder, connection: ConnectionTo<Client>| {
                     agent.out.bind(&connection);
                     rpc::answer(responder, agent.answer(request))
+                },
+                agent_client_protocol::on_receive_request!(),
+            );
+        )*
+        $(
+            let agent = $agent.clone();
+            let builder = builder.on_receive_request(
+                async move |request: $of_agent_later,
+                            responder,
+                            connection: ConnectionTo<Client>| {
+                    agent.out.bind(&connection);
+                    agent.answer_later(request, responder);
+                    Ok(())
                 },
                 agent_client_protocol::on_receive_request!(),
             );
@@ -88,8 +102,8 @@ impl Agent {
                 v2::NewSessionRequest,
                 v2::ListSessionsRequest,
                 v2::ResumeSessionRequest,
-                v2::CloseSessionRequest,
             ],
+            of_agent_later: [v2::CloseSessionRequest],
             of_session: [
                 v2::SetSessionConfigOptionRequest,
                 v2::CancelTerminalRequest,
@@ -160,7 +174,7 @@ impl Answers<v2::NewSessionRequest> for Arc<Agent> {
         let cwd = request.cwd.0.clone();
         let mut sections = first_sections(&request.cwd.0);
         sections.extend(given.instructions.map(|text| Section {
-            name: "instructions".to_string(),
+            name: given::INSTRUCTIONS.to_string(),
             text: Some(text),
         }));
         (record.append([Entry::Prompt { sections }])).map_err(internal)?;
@@ -215,7 +229,13 @@ impl Answers<v2::ResumeSessionRequest> for Arc<Agent> {
                 ));
             }
         };
+        let given = given::read(
+            &self.takes,
+            request.system_prompt.as_ref(),
+            request.mcp_servers,
+        )?;
         let session = match self.held(&id) {
+            // (A session already held here keeps the servers it has.)
             Some(session) => session,
             None => {
                 let record = Record::at(&self.dir, &id);
@@ -223,65 +243,86 @@ impl Answers<v2::ResumeSessionRequest> for Arc<Agent> {
                     return Err(RpcError::no_session(&id));
                 }
                 let header = record.header().map_err(internal)?;
-                // A session already held here keeps the servers it has.
-                let given = given::read(&self.takes, None, request.mcp_servers)?;
                 self.hold(&id, record, &header.cwd, given.servers)
             }
         };
-        let loaded = session.store.load().map_err(internal)?;
-        // Its options, before its history: the client reads them from the
-        // update.
+        let mut loaded = session.store.load().map_err(internal)?;
+        // The client's instructions, when they are not those the session
+        // has: the session's from its next turn.
+        if let Some(text) = given.instructions {
+            let has = (loaded.folded.sections.iter())
+                .any(|(name, has)| name == given::INSTRUCTIONS && *has == text);
+            if !has {
+                let sections = vec![Section {
+                    name: given::INSTRUCTIONS.to_string(),
+                    text: Some(text),
+                }];
+                (session.store.record.append([Entry::Prompt { sections }])).map_err(internal)?;
+                loaded = session.store.load().map_err(internal)?;
+            }
+        }
+        // Its history, and nothing else of the session until it is whole.
+        if replays {
+            let root = session.store.place().root().to_path_buf();
+            let history = updates::replay(&loaded.folded.conversation, &root, &self.calls);
+            (self.out).replay(&id, history.into_iter().chain([updates::replayed()]));
+        }
+        // What it is now: its options, which the client reads from the
+        // update, what its parts show, and then its state, which lists what
+        // runs.
         let options = self.config_options(&id);
         self.update(&id, updates::options(options.clone()));
         self.list_models_for(&id);
-        if replays {
-            let root = session.store.place().root().to_path_buf();
-            for update in updates::replay(&loaded.folded.conversation, &root, &self.calls) {
-                self.update(&id, update);
-            }
-            self.update(&id, updates::replayed());
-        }
-        // What its parts show, before a state lists what runs.
         for part in &session.parts {
             for shown in part.resumed() {
                 self.show(&id, shown);
             }
         }
-        // Calls that waited for a person when the session stopped are put to
-        // the client again.
-        if session.busy() {
-            return Ok(v2::ResumeSessionResponse::new().config_options(options.clone()));
-        }
         let waits = (loaded.folded.conversation.iter()).any(|message| {
             (message.content.iter())
                 .any(|content| matches!(content, MessageContent::ActionRequired(_)))
         });
-        if waits && self.start(&id, &session, Work::Settle) {
-            return Ok(v2::ResumeSessionResponse::new().config_options(options.clone()));
+        if session.busy() {
+            self.repeat_state(&id);
+        } else if waits {
+            // Calls that waited for a person when the session stopped are
+            // put to the client again.
+            self.update(&id, updates::running());
+            self.start(&id, &session, Work::Settle);
+        } else {
+            self.update(&id, updates::idle(None));
         }
-        self.update(&id, updates::idle(None));
-        Ok(v2::ResumeSessionResponse::new().config_options(options.clone()))
+        Ok(v2::ResumeSessionResponse::new().config_options(options))
     }
 }
 
-impl Answers<v2::CloseSessionRequest> for Arc<Agent> {
-    fn answer(
+impl AnswersLater<v2::CloseSessionRequest> for Arc<Agent> {
+    /// Stops what the session does and lets it go; answered once the turn
+    /// that ran has ended, and the client is told how. A session not held
+    /// here is closed already.
+    fn answer_later(
         &self,
         request: v2::CloseSessionRequest,
-    ) -> Result<v2::CloseSessionResponse, RpcError> {
+        responder: Responder<v2::CloseSessionResponse>,
+    ) {
         let removed = (self.sessions.lock().unwrap_or_else(PoisonError::into_inner))
             .remove(request.session_id.0.as_ref());
-        if let Some(session) = removed {
-            session.cancel();
-            let (servers, id) = (self.servers.clone(), request.session_id.0.to_string());
-            for part in &session.parts {
-                for shown in part.closed() {
-                    self.tell(&id, &shown);
-                }
+        let Some(session) = removed else {
+            let _ = responder.respond(v2::CloseSessionResponse::new());
+            return;
+        };
+        session.cancel();
+        let (servers, id) = (self.servers.clone(), request.session_id.0.to_string());
+        for part in &session.parts {
+            for shown in part.closed() {
+                self.tell(&id, &shown);
             }
-            tokio::spawn(async move { servers.release(&id).await });
         }
-        Ok(v2::CloseSessionResponse::new())
+        tokio::spawn(async move {
+            session.rests().await;
+            servers.release(&id).await;
+            let _ = responder.respond(v2::CloseSessionResponse::new());
+        });
     }
 }
 
