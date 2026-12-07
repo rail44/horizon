@@ -369,32 +369,11 @@ impl TerminalHost {
         const MAX_SPAWN_ATTEMPTS: u32 = 3;
         for attempt in 1..=MAX_SPAWN_ATTEMPTS {
             let host = self.clone();
-            let spec_for_thread = spec.clone();
-            let cwd_for_thread = cwd.clone();
+            let attempt_spec = spec.clone();
+            let attempt_cwd = cwd.clone();
             let (result_tx, result_rx) = crossbeam_channel::bounded(1);
             thread::spawn(move || {
-                match spawn_terminal(session_id, &spec_for_thread, &cwd_for_thread) {
-                    Ok((session, activity_rx, update_rx)) => {
-                        let pid = session.pid;
-                        if host.install_if_vacant(session_id, session) {
-                            let _ = result_tx.send(Ok(()));
-                            host.publish_cwd(
-                                session_id,
-                                pid.and_then(sample_cwd).unwrap_or(cwd_for_thread),
-                            );
-                            host.forward_updates(session_id, activity_rx, update_rx);
-                        }
-                        // Occupied: a different attempt (an earlier one that
-                        // timed out here but finished late, or a fresh
-                        // `create` for the same id that raced this one) has
-                        // already won -- `install_if_vacant` already killed
-                        // and discarded this duplicate, so there is nothing
-                        // left to do with `update_rx` but let it drop.
-                    }
-                    Err(error) => {
-                        let _ = result_tx.send(Err(error.to_string()));
-                    }
-                }
+                host.spawn_attempt(session_id, &attempt_spec, &attempt_cwd, result_tx)
             });
 
             match result_rx.recv_timeout(TERMINAL_SPAWN_TIMEOUT) {
@@ -418,6 +397,42 @@ impl TerminalHost {
             "terminal failed to start after {MAX_SPAWN_ATTEMPTS} attempts (this is rare; \
              retrying the command usually works)"
         ))
+    }
+
+    /// One of [`Self::create`]'s spawn attempts, run on its own thread: starts
+    /// the session, installs it unless a duplicate has already won, and
+    /// publishes its first cwd. The outcome goes to `result_tx`, and an
+    /// attempt whose session a duplicate already occupies reports nothing --
+    /// see the note on the occupied case below.
+    fn spawn_attempt(
+        &self,
+        session_id: Uuid,
+        spec: &TerminalSpawnSpec,
+        cwd: &Path,
+        result_tx: Sender<Result<(), String>>,
+    ) {
+        let (session, activity_rx, update_rx) = match spawn_terminal(session_id, spec, cwd) {
+            Ok(spawned) => spawned,
+            Err(error) => {
+                let _ = result_tx.send(Err(error.to_string()));
+                return;
+            }
+        };
+        let pid = session.pid;
+        if self.install_if_vacant(session_id, session) {
+            let _ = result_tx.send(Ok(()));
+            self.publish_cwd(
+                session_id,
+                pid.and_then(sample_cwd)
+                    .unwrap_or_else(|| cwd.to_path_buf()),
+            );
+            self.forward_updates(session_id, activity_rx, update_rx);
+        }
+        // Occupied: a different attempt (an earlier one that timed out here
+        // but finished late, or a fresh `create` for the same id that raced
+        // this one) has already won -- `install_if_vacant` already killed and
+        // discarded this duplicate, so there is nothing left to do with
+        // `update_rx` but let it drop.
     }
 
     /// The first-wins decision [`Self::create`]'s spawn threads share: installs
