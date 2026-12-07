@@ -85,6 +85,44 @@ pub(crate) struct Batch {
     pub bytes: usize,
 }
 
+/// The paths a walk has not handed over yet, and how many bytes of them.
+struct Pending {
+    /// How many paths one batch holds, and how many bytes.
+    batch: Batch,
+    paths: Vec<String>,
+    bytes: usize,
+}
+
+impl Pending {
+    fn new(batch: Batch) -> Self {
+        Self {
+            batch,
+            paths: Vec::new(),
+            bytes: 0,
+        }
+    }
+
+    /// Takes `name` in, and the batch it filled, if it filled one.
+    fn push(&mut self, name: String) -> Option<Vec<String>> {
+        let full = !self.paths.is_empty()
+            && (self.paths.len() >= self.batch.paths || self.bytes + name.len() > self.batch.bytes);
+        let filled = if full {
+            self.bytes = 0;
+            Some(std::mem::take(&mut self.paths))
+        } else {
+            None
+        };
+        self.bytes += name.len();
+        self.paths.push(name);
+        filled
+    }
+
+    /// The paths left to hand over, if any.
+    fn take(&mut self) -> Option<Vec<String>> {
+        (!self.paths.is_empty()).then(|| std::mem::take(&mut self.paths))
+    }
+}
+
 /// How a walk ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum End {
@@ -151,8 +189,7 @@ pub(crate) fn walk_with(
             (entry.path().canonicalize()).is_ok_and(|target| target.starts_with(root.as_path()))
         })
         .sort_by_file_name(Ord::cmp);
-    let mut batch = Vec::new();
-    let mut batch_bytes = 0usize;
+    let mut pending = Pending::new(rules.batch);
     let mut visited = 0usize;
     let mut emitted = 0usize;
     let mut incomplete = false;
@@ -203,20 +240,15 @@ pub(crate) fn walk_with(
             break;
         }
         emitted += name.len();
-        if !batch.is_empty()
-            && (batch.len() >= rules.batch.paths || batch_bytes + name.len() > rules.batch.bytes)
-        {
-            found(std::mem::take(&mut batch));
-            batch_bytes = 0;
+        if let Some(paths) = pending.push(name) {
+            found(paths);
         }
-        batch_bytes += name.len();
-        batch.push(name);
     }
     if stopped.load(Ordering::Relaxed) {
         return None;
     }
-    if !batch.is_empty() {
-        found(batch);
+    if let Some(paths) = pending.take() {
+        found(paths);
     }
     Some(match (incomplete, limited) {
         (true, _) => End::Incomplete,
