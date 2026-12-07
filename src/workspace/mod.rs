@@ -32,7 +32,7 @@ use horizon_ui::blitz_traits::events::{DomEventData, MouseEventButton};
 use horizon_ui::{El, each_layout, el, prevent_default, relayout};
 use horizon_ui::{Owner, Setter, Stored, effect, memo, signal};
 use horizon_workspace::title::derive_session_title;
-use horizon_workspace::types::TabGroupId;
+use horizon_workspace::types::{Doing, TabGroupId};
 use horizon_workspace::{PaneId, SessionId, SessionKind, Side, SplitAxis, Workspace};
 
 use crate::plugin::Plugin;
@@ -608,6 +608,26 @@ pub struct Shell {
     root: El,
 }
 
+/// What the sessions reported since the last layout (`take_in_sessions`).
+#[derive(Default)]
+struct Reports {
+    titles: Vec<(SessionId, Option<String>)>,
+    directories: Vec<(SessionId, PathBuf)>,
+    exited: Vec<SessionId>,
+    activities: Vec<(SessionId, Option<Doing>, Option<String>)>,
+    notifications: Vec<(SessionId, TerminalNotification)>,
+}
+
+impl Reports {
+    /// Whether nothing of a session is to be taken in.
+    fn is_empty(&self) -> bool {
+        self.titles.is_empty()
+            && self.directories.is_empty()
+            && self.exited.is_empty()
+            && self.activities.is_empty()
+    }
+}
+
 impl Shell {
     fn kept(&self) -> Rc<Kept> {
         self.kept.with(Rc::clone)
@@ -898,8 +918,61 @@ impl Shell {
             }
             relayout();
         }
-        let (mut titles, mut directories, mut exited) = (Vec::new(), Vec::new(), Vec::new());
-        let (mut notifications, mut activities) = (Vec::new(), Vec::new());
+        let kept = self.kept();
+        let mut reports = self.reports();
+        // The session the owner is looking at: the active pane's, and
+        // none while the window is away.
+        let looked_at = (self.model)
+            .with_untracked(Workspace::active_session_id)
+            .filter(|_| crate::window::active());
+        // A notification is for a session the owner is not looking at.
+        if let Some(notify) = kept.notify.as_ref() {
+            for (session, notification) in std::mem::take(&mut reports.notifications) {
+                if looked_at != Some(session) {
+                    notify(session, notification);
+                }
+            }
+        }
+        // What a session came to be doing is news until the session is
+        // looked at, which may be now, or at a layout long after.
+        let news = looked_at.filter(|looked_at| {
+            (reports.activities.iter()).any(|(session, ..)| session == looked_at)
+                || self.model.with_untracked(|model| {
+                    (model.session_activity(*looked_at)).is_some_and(|activity| !activity.seen)
+                })
+        });
+        if reports.is_empty() && news.is_none() {
+            return;
+        }
+        let ended = !reports.exited.is_empty();
+        let now_ms = activity::now_ms();
+        self.set_model.update(|model| {
+            for (session, title) in reports.titles {
+                model.set_session_derived_title(session, title.as_deref());
+            }
+            for (session, directory) in reports.directories {
+                model.set_session_directory(session, directory);
+            }
+            for (session, doing, detail) in reports.activities {
+                model.set_session_activity(session, doing, detail, now_ms);
+            }
+            if let Some(session) = news {
+                model.mark_session_seen(session);
+            }
+            for session in reports.exited {
+                model.terminate_session(session);
+            }
+        });
+        if ended && self.modal.get_untracked().is_none() {
+            self.focus_active();
+        }
+        // What follows the model is on the page before it is painted.
+        relayout();
+    }
+
+    /// What the sessions reported since the last layout.
+    fn reports(&self) -> Reports {
+        let mut reports = Reports::default();
         // What a session says of itself is read from the session, whether a
         // pane shows it or not.
         let kept = self.kept();
@@ -912,21 +985,23 @@ impl Shell {
         for (id, session) in kept.sessions.borrow().iter() {
             for report in session.take_reports() {
                 match report {
-                    TerminalUpdate::Exited => exited.push(*id),
+                    TerminalUpdate::Exited => reports.exited.push(*id),
                     TerminalUpdate::Notification(notification) => {
-                        notifications.push((*id, notification));
+                        reports.notifications.push((*id, notification));
                     }
                     // A program's title is shaped as any title is; one
                     // that shapes to nothing is no title.
                     TerminalUpdate::Title(title) => {
-                        titles.push((*id, title.as_deref().and_then(derive_session_title)));
+                        reports
+                            .titles
+                            .push((*id, title.as_deref().and_then(derive_session_title)));
                     }
                     TerminalUpdate::WorkingDirectory(directory) => {
-                        directories.push((*id, directory));
+                        reports.directories.push((*id, directory));
                     }
                     TerminalUpdate::ProgramStatus(status) => {
                         let (doing, detail) = status.map(activity::reported).unzip();
-                        activities.push((*id, doing, detail.flatten()));
+                        reports.activities.push((*id, doing, detail.flatten()));
                     }
                     _ => {}
                 }
@@ -936,59 +1011,7 @@ impl Shell {
                 session.take_updates();
             }
         }
-        // The session the owner is looking at: the active pane's, and
-        // none while the window is away.
-        let looked_at = (self.model)
-            .with_untracked(Workspace::active_session_id)
-            .filter(|_| crate::window::active());
-        // A notification is for a session the owner is not looking at.
-        if let Some(notify) = kept.notify.as_ref() {
-            for (session, notification) in notifications {
-                if looked_at != Some(session) {
-                    notify(session, notification);
-                }
-            }
-        }
-        // What a session came to be doing is news until the session is
-        // looked at, which may be now, or at a layout long after.
-        let news = looked_at.filter(|looked_at| {
-            activities.iter().any(|(session, ..)| session == looked_at)
-                || self.model.with_untracked(|model| {
-                    (model.session_activity(*looked_at)).is_some_and(|activity| !activity.seen)
-                })
-        });
-        if titles.is_empty()
-            && directories.is_empty()
-            && exited.is_empty()
-            && activities.is_empty()
-            && news.is_none()
-        {
-            return;
-        }
-        let ended = !exited.is_empty();
-        let now_ms = activity::now_ms();
-        self.set_model.update(|model| {
-            for (session, title) in titles {
-                model.set_session_derived_title(session, title.as_deref());
-            }
-            for (session, directory) in directories {
-                model.set_session_directory(session, directory);
-            }
-            for (session, doing, detail) in activities {
-                model.set_session_activity(session, doing, detail, now_ms);
-            }
-            if let Some(session) = news {
-                model.mark_session_seen(session);
-            }
-            for session in exited {
-                model.terminate_session(session);
-            }
-        });
-        if ended && self.modal.get_untracked().is_none() {
-            self.focus_active();
-        }
-        // What follows the model is on the page before it is painted.
-        relayout();
+        reports
     }
 
     /// Brings the pane a session is in to the front: the answer to a
