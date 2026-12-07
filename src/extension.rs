@@ -556,6 +556,74 @@ fn match_commands(
     Ok(())
 }
 
+/// The views a component declares, each matched with what the manifest
+/// says of it: its title, and the media types of `create`'s file. A view
+/// the manifest names and the component does not export is said.
+fn matched_views(
+    views: Vec<DeclaredView>,
+    said: &mut BTreeMap<String, ManifestView>,
+    plugin: &ManifestPlugin,
+) -> Result<Vec<View>, String> {
+    let several = views.len() > 1;
+    let mut matched = Vec::new();
+    for (name, state, mut creates) in views {
+        let mut of_view = (said.remove(&name)).unwrap_or_default();
+        for parameter in creates.iter_mut().flatten() {
+            if let Parameter::File { name, types } = parameter {
+                *types = (of_view.create.remove(name.as_str()))
+                    .unwrap_or_default()
+                    .types;
+            }
+        }
+        if let Some(parameter) = of_view.create.keys().next() {
+            return Err(format!(
+                "the view `{name}`'s `create` has no file parameter `{parameter}`"
+            ));
+        }
+        let named = match several {
+            true => kept(format!("{}.{name}", plugin.name)),
+            false => kept(plugin.name.clone()),
+        };
+        matched.push(View {
+            named,
+            name: kept(name),
+            title: of_view.title.unwrap_or_else(|| plugin.title.clone()),
+            state,
+            creates,
+        });
+    }
+    if let Some(name) = said.keys().next() {
+        return Err(format!(
+            "the manifest says of a view `{name}` it does not export"
+        ));
+    }
+    Ok(matched)
+}
+
+/// The commands the manifest names, each with the parameters the
+/// component's `commands` interface takes and whether it answers.
+fn listed_commands(
+    commands: BTreeMap<String, ManifestCommand>,
+    declared: &[DeclaredCommand],
+) -> Vec<ExtensionCommand> {
+    (commands.into_iter())
+        .map(|(name, command)| {
+            let (parameters, answers) = (declared.iter())
+                .find(|(taking, ..)| *taking == name)
+                .map(|(_, parameters, answers)| (parameters.clone(), *answers))
+                .unwrap_or_default();
+            ExtensionCommand {
+                name: kept(name),
+                title: kept(command.title),
+                description: kept(command.description),
+                destructive: command.destructive,
+                parameters,
+                answers,
+            }
+        })
+        .collect()
+}
+
 impl Extension {
     /// The extension whose component is at `file`.
     pub fn load(file: &Path) -> Result<Self, String> {
@@ -608,62 +676,12 @@ impl Extension {
             .map(|(name, ..)| name.clone())
             .collect();
         match_commands(&named, &manifest.commands)?;
-        // (What the manifest says of each view: its title, and how
-        // `create`'s file is asked for.)
-        let mut matched = Vec::new();
-        let several = views.len() > 1;
-        for (name, state, mut creates) in views {
-            let mut said = (manifest.views.remove(&name)).unwrap_or_default();
-            for parameter in creates.iter_mut().flatten() {
-                if let Parameter::File { name, types } = parameter {
-                    *types = (said.create.remove(name.as_str()))
-                        .unwrap_or_default()
-                        .types;
-                }
-            }
-            if let Some(parameter) = said.create.keys().next() {
-                return Err(format!(
-                    "the view `{name}`'s `create` has no file parameter `{parameter}`"
-                ));
-            }
-            let named = match several {
-                true => kept(format!("{}.{name}", manifest.plugin.name)),
-                false => kept(manifest.plugin.name.clone()),
-            };
-            matched.push(View {
-                named,
-                name: kept(name),
-                title: said.title.unwrap_or_else(|| manifest.plugin.title.clone()),
-                state,
-                creates,
-            });
-        }
-        if let Some(name) = manifest.views.keys().next() {
-            return Err(format!(
-                "the manifest says of a view `{name}` it does not export"
-            ));
-        }
-        let listed = |commands: BTreeMap<String, ManifestCommand>| {
-            (commands.into_iter())
-                .map(|(name, command)| ExtensionCommand {
-                    parameters: (commands_taking.iter())
-                        .find(|(taking, ..)| *taking == name)
-                        .map(|(_, parameters, _)| parameters.clone())
-                        .unwrap_or_default(),
-                    answers: (commands_taking.iter())
-                        .any(|(taking, _, answers)| *taking == name && *answers),
-                    name: kept(name),
-                    title: kept(command.title),
-                    description: kept(command.description),
-                    destructive: command.destructive,
-                })
-                .collect()
-        };
+        let matched = matched_views(views, &mut manifest.views, &manifest.plugin)?;
         Ok(Self {
             name: kept(manifest.plugin.name),
             title: manifest.plugin.title,
             views: matched,
-            commands: listed(manifest.commands),
+            commands: listed_commands(manifest.commands, &commands_taking),
             opens: manifest.opens,
             status_bar,
             file: file.to_path_buf(),
