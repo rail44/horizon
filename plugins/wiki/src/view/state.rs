@@ -522,13 +522,7 @@ impl State {
             else {
                 continue;
             };
-            let drawn_from = (page.attribute(root, markdown::SOURCE))
-                .and_then(|at| {
-                    let (start, end) = at.split_once('-')?;
-                    Some(start.parse::<usize>().ok()?..end.parse::<usize>().ok()?)
-                })
-                .map(|bytes| block.start + bytes.start..block.start + bytes.end);
-            let Some(source) = drawn_from else {
+            let Some(source) = drawn_from(page, root, block) else {
                 continue;
             };
             let Some(logical) = wiki.logical_range(source) else {
@@ -545,6 +539,14 @@ impl State {
         }
         covered
     }
+}
+
+/// The bytes of the page's body `element` was drawn from, where the page
+/// says: from `block`'s start, the bytes of it the element was drawn of.
+fn drawn_from(page: &Page, element: El, block: &Range<usize>) -> Option<Range<usize>> {
+    let bytes = page.attribute(element, markdown::SOURCE)?;
+    let (start, end) = bytes.split_once('-')?;
+    Some(block.start + start.parse::<usize>().ok()?..block.start + end.parse::<usize>().ok()?)
 }
 
 /// For drawn text and the logical text it shows, the logical character a
