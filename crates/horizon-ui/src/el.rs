@@ -11,7 +11,7 @@ use crate::image_paste::PastedImage;
 use crate::input_method::InputPurpose;
 use crate::list::Children;
 use crate::reactive::Accessor;
-use crate::shared::{Focus, drop_node, name, shared, with_document, write};
+use crate::shared::{Focus, Handler, Handlers, drop_node, name, shared, with_document, write};
 use crate::value::{ClassList, Given, Value};
 
 /// An element being built: a node of the document already.
@@ -395,9 +395,7 @@ impl El {
     /// that reaches this element.
     pub fn on(self, event: &'static str, handler: impl Fn(&DomEvent) + 'static) -> Self {
         let shared = shared();
-        let mut handlers = shared.handlers.borrow_mut();
-        (handlers.entry(self.0).or_default()).push((event, Rc::new(handler)));
-        self
+        self.hearing(&shared.handlers, event, handler)
     }
 
     /// Runs `handler` for the DOM event `event` on its way in to an
@@ -410,8 +408,18 @@ impl El {
     /// whole path over at once, and this layer walks it inwards first.
     pub fn on_capture(self, event: &'static str, handler: impl Fn(&DomEvent) + 'static) -> Self {
         let shared = shared();
-        let mut captures = shared.captures.borrow_mut();
-        (captures.entry(self.0).or_default()).push((event, Rc::new(handler)));
+        self.hearing(&shared.captures, event, handler)
+    }
+
+    /// Keeps `handler` for `event` among the handlers `kept` holds by node.
+    fn hearing(
+        self,
+        kept: &Handlers,
+        event: &'static str,
+        handler: impl Fn(&DomEvent) + 'static,
+    ) -> Self {
+        let handler: Handler = Rc::new(handler);
+        (kept.borrow_mut().entry(self.0).or_default()).push((event, handler));
         self
     }
 
