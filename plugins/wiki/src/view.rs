@@ -188,6 +188,42 @@ fn block_key(page: &WikiPage, index: usize, block: &Range<usize>, focused: Optio
     format!("{index} {} {marks:?}", &page.document.body[block.clone()])
 }
 
+/// A thread's card as a line. What the card shows is read as it is made.
+fn card(state: State, page: &WikiPage, placed: &PlacedThread) -> Line {
+    let root = &placed.thread.root.id;
+    let in_page = state.layout.get() == CommentLayout::Margin;
+    let key = thread_key(
+        placed,
+        in_page && state.expanded.with(|expanded| expanded.contains(root)),
+        state.focused.with(|focused| focused.as_ref() == Some(root)),
+        state
+            .target
+            .with(|target| *target == Some(Target::Thread(root.clone()))),
+        placed.replying(&page.replying),
+    );
+    Line::Thread {
+        placed: Box::new(placed.clone()),
+        key,
+    }
+}
+
+/// What starts a comment, as a line: the passage it is on, or the offer to
+/// comment on what is selected, and the block it starts in. Read as it is
+/// made.
+fn starting(state: State, page: &WikiPage) -> Option<(usize, Line)> {
+    match state.target.get() {
+        // (In the dialog, when that is where comments are written.)
+        Some(Target::Selection(_)) if state.layout.get() == CommentLayout::Dialog => None,
+        Some(Target::Selection(chars)) => {
+            (page.block_of(chars.clone())).map(|block| (block, Line::New(chars)))
+        }
+        Some(Target::Thread(_)) => None,
+        None => (state.selection.get())
+            .and_then(|chars| page.block_of(chars))
+            .map(|block| (block, Line::Offer)),
+    }
+}
+
 /// The page's header: the way back and the way to the other layout, the
 /// page's title, and its fields.
 fn header(state: State, can_go_back: Accessor<bool>) -> El {
@@ -395,35 +431,6 @@ fn build(given: Wiki) -> El {
 
     let header = header(state, can_go_back);
 
-    // A thread's card as a line, and what starts a comment: both tracked.
-    let card = move |page: &WikiPage, placed: &PlacedThread| {
-        let root = &placed.thread.root.id;
-        let in_page = state.layout.get() == CommentLayout::Margin;
-        let key = thread_key(
-            placed,
-            in_page && state.expanded.with(|expanded| expanded.contains(root)),
-            state.focused.with(|focused| focused.as_ref() == Some(root)),
-            state
-                .target
-                .with(|target| *target == Some(Target::Thread(root.clone()))),
-            placed.replying(&page.replying),
-        );
-        Line::Thread {
-            placed: Box::new(placed.clone()),
-            key,
-        }
-    };
-    let starting = move |page: &WikiPage| match state.target.get() {
-        // (In the dialog, when that is where comments are written.)
-        Some(Target::Selection(_)) if state.layout.get() == CommentLayout::Dialog => None,
-        Some(Target::Selection(chars)) => {
-            (page.block_of(chars.clone())).map(|block| (block, Line::New(chars)))
-        }
-        Some(Target::Thread(_)) => None,
-        None => (state.selection.get())
-            .and_then(|chars| page.block_of(chars))
-            .map(|block| (block, Line::Offer)),
-    };
     // A unit of the text's size, and the row the text and the margin
     // share: the margin's width, on a pane wide enough for one, from the
     // width they share.
@@ -516,7 +523,7 @@ fn build(given: Wiki) -> El {
             return Vec::new();
         };
         let focused = state.focused.get();
-        let starting = (!wide.get()).then(|| starting(&page)).flatten();
+        let beginning = (!wide.get()).then(|| starting(state, &page)).flatten();
         let mut lines = Vec::new();
         for (index, block) in page.blocks.iter().enumerate() {
             // The block is drawn again when its text is another, or
@@ -528,12 +535,12 @@ fn build(given: Wiki) -> El {
             if wide.get() {
                 continue;
             }
-            if let Some((_, line)) = starting.as_ref().filter(|(at, _)| *at == index) {
+            if let Some((_, line)) = beginning.as_ref().filter(|(at, _)| *at == index) {
                 lines.push(line.clone());
             }
             for placed in &page.threads {
                 if placed.block == Some(index) {
-                    lines.push(card(&page, placed));
+                    lines.push(card(state, &page, placed));
                 }
             }
         }
@@ -568,10 +575,10 @@ fn build(given: Wiki) -> El {
                 let mut lines: Vec<(usize, Line)> = (page.iter())
                     .flat_map(|page| {
                         (page.threads.iter())
-                            .filter_map(|placed| Some((placed.block?, card(page, placed))))
+                            .filter_map(|placed| Some((placed.block?, card(state, page, placed))))
                     })
                     .collect();
-                if let Some((block, line)) = page.as_ref().and_then(|page| starting(page)) {
+                if let Some((block, line)) = page.as_ref().and_then(|page| starting(state, page)) {
                     let at = (lines.iter())
                         .position(|(other, _)| *other >= block)
                         .unwrap_or(lines.len());
@@ -615,7 +622,7 @@ fn build(given: Wiki) -> El {
                 return Vec::new();
             };
             let orphans: Vec<Line> = (page.orphans())
-                .map(|(_, placed)| card(&page, placed))
+                .map(|(_, placed)| card(state, &page, placed))
                 .collect();
             let heading = (!orphans.is_empty()).then_some(Line::Orphans);
             heading.into_iter().chain(orphans).collect::<Vec<_>>()
