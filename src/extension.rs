@@ -22,7 +22,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use wasmtime::component::types::{ComponentItem, Type};
+use wasmtime::Engine;
+use wasmtime::component::types::{
+    Component as ComponentType, ComponentFunc, ComponentInstance, ComponentItem, ResourceType, Type,
+};
 use wasmtime::component::{Accessor, ResourceAny, Val};
 use wasmtime_wasi::{FsPerms, WasiCtxBuilder};
 
@@ -310,16 +313,21 @@ fn kept(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
 }
 
+/// What a component declares of a view: its name, the type its `mount`
+/// takes an `option` of, and what its `create` takes.
+type DeclaredView = (String, Option<Type>, Option<Vec<Parameter>>);
+
+/// What a component declares of a command: its name, its parameters'
+/// types, and whether it answers.
+type DeclaredCommand = (String, Vec<Type>, bool);
+
 /// What a component declares of itself, read from its type.
 #[derive(Default)]
 struct Shape {
-    /// Its views of a pane (`pane-<view>`, each with a `mount`): each
-    /// one's name, the type its `mount` takes an `option` of, and what its
-    /// `create` takes.
-    views: Vec<(String, Option<Type>, Option<Vec<Parameter>>)>,
-    /// Those of its `commands` interface, with their parameters' types
-    /// and whether each answers.
-    commands: Vec<(String, Vec<Type>, bool)>,
+    /// Its views of a pane (`pane-<view>`, each with a `mount`).
+    views: Vec<DeclaredView>,
+    /// Those of its `commands` interface.
+    commands: Vec<DeclaredCommand>,
     /// Whether it exports `horizon:ui/opener` with an `open` in it.
     opener: bool,
     /// Whether it exports `horizon:ui/status-bar` with a `mount` in it.
@@ -331,141 +339,32 @@ struct Shape {
 fn shape_of(compiled: &Compiled, provides: bool) -> Result<Shape, String> {
     let engine = &compiled.engine;
     let exported = compiled.component.component_type();
-    // The host's resources, as the component names them.
-    let resource = |wanted: &str| {
-        (exported.imports(engine))
-            .filter(|(name, _)| name.starts_with("horizon:ui/files"))
-            .find_map(|(_, item)| match item.ty {
-                ComponentItem::ComponentInstance(instance) => {
-                    (instance.exports(engine)).find_map(|(name, item)| match item.ty {
-                        ComponentItem::Resource(resource) if name == wanted => Some(resource),
-                        _ => None,
-                    })
-                }
-                _ => None,
-            })
-    };
-    let (file, working_directory) = (resource("file"), resource("working-directory"));
-    // What `create` takes, as the host asks for each.
-    let created = |function: &wasmtime::component::types::ComponentFunc| {
-        let mut taken = Vec::new();
-        for (name, ty) in function.params() {
-            let name = name.to_string();
-            taken.push(match ty {
-                Type::Own(resource) if Some(&resource) == file.as_ref() => Parameter::File {
-                    name,
-                    types: Vec::new(),
-                },
-                Type::Own(resource) if Some(&resource) == working_directory.as_ref() => {
-                    Parameter::WorkingDirectory
-                }
-                Type::String => Parameter::Text {
-                    name,
-                    optional: false,
-                },
-                Type::Option(inner) if inner.ty() == Type::String => Parameter::Text {
-                    name,
-                    optional: true,
-                },
-                _ => {
-                    return Err(format!(
-                        "`create` takes `{name}`, which the host has no way to ask for: a \
-                         file, a text or where the pane was asked for"
-                    ));
-                }
-            });
-        }
-        let files = (taken.iter())
-            .filter(|parameter| matches!(parameter, Parameter::File { .. }))
-            .count();
-        if files > 1 {
-            return Err("`create` takes more than one file".to_string());
-        }
-        Ok(taken)
-    };
-    // The commands an interface exports.
-    // (A pane's take none: the palette carries them out. An extension's
-    // own may take some, given as WAVE text by whoever asks for one.)
-    let commands_of = |instance: &wasmtime::component::types::ComponentInstance,
-                       parameters: bool| {
-        let mut commands = Vec::new();
-        for (command, item) in instance.exports(engine) {
-            let ComponentItem::ComponentFunc(function) = item.ty else {
-                continue;
-            };
-            let taken: Vec<Type> = function.params().map(|(_, ty)| ty).collect();
-            if !parameters && !taken.is_empty() {
-                return Err(format!(
-                    "the pane's command `{command}` takes parameters, which the palette cannot \
-                     give"
-                ));
-            }
-            let results: Vec<Type> = function.results().collect();
-            let answers = match results.as_slice() {
-                [] => false,
-                [Type::Result(result)]
-                    if matches!(result.ok(), Some(Type::String))
-                        && matches!(result.err(), Some(Type::String)) =>
-                {
-                    true
-                }
-                _ => {
-                    return Err(format!(
-                        "the command `{command}` answers with other than \
-                         `result<string, string>`"
-                    ));
-                }
-            };
-            commands.push((command.to_string(), taken, answers));
-        }
-        Ok(commands)
-    };
+    let file = host_resource(&exported, engine, "file");
+    let working_directory = host_resource(&exported, engine, "working-directory");
     let mut shape = Shape::default();
     let mut events = false;
     for (name, item) in exported.exports(engine) {
         match (name, item.ty) {
-            (exported, ComponentItem::ComponentInstance(instance))
-                if exported.starts_with("pane-") =>
-            {
-                let (mut mounted, mut state, mut creates) = (false, None, None);
-                for (name, item) in instance.exports(engine) {
-                    match (name, item.ty) {
-                        // (Given the state kept, an `option` of it, where its
-                        // panes keep one.)
-                        ("mount", ComponentItem::ComponentFunc(function)) => {
-                            mounted = true;
-                            state = (function.params().next()).and_then(|(_, ty)| match ty {
-                                Type::Option(kept) => Some(kept.ty()),
-                                _ => None,
-                            });
-                        }
-                        ("create", ComponentItem::ComponentFunc(function)) => {
-                            creates = Some(created(&function)?);
-                        }
-                        _ => {}
-                    }
-                }
-                if !mounted {
-                    return Err(format!("the component's `{exported}` exports no `mount`"));
-                }
-                let view = exported.trim_start_matches("pane-").to_string();
-                shape.views.push((view, state, creates));
+            (name, ComponentItem::ComponentInstance(instance)) if name.starts_with("pane-") => {
+                shape.views.push(view_shape(
+                    name,
+                    &instance,
+                    engine,
+                    file.as_ref(),
+                    working_directory.as_ref(),
+                )?);
             }
             ("commands", ComponentItem::ComponentInstance(instance)) => {
-                shape.commands = commands_of(&instance, true)?;
+                shape.commands = interface_commands(&instance, engine)?;
             }
             (OPENER, ComponentItem::ComponentInstance(instance)) => {
-                shape.opener = (instance.exports(engine)).any(|(name, item)| {
-                    name == "open" && matches!(item.ty, ComponentItem::ComponentFunc(_))
-                });
+                shape.opener = exports_function(&instance, engine, "open");
                 if !shape.opener {
                     return Err(format!("the component's `{OPENER}` exports no `open`"));
                 }
             }
             (STATUS_BAR, ComponentItem::ComponentInstance(instance)) => {
-                shape.status_bar = (instance.exports(engine)).any(|(name, item)| {
-                    name == "mount" && matches!(item.ty, ComponentItem::ComponentFunc(_))
-                });
+                shape.status_bar = exports_function(&instance, engine, "mount");
                 if !shape.status_bar {
                     return Err(format!("the component's `{STATUS_BAR}` exports no `mount`"));
                 }
@@ -494,6 +393,140 @@ fn shape_of(compiled: &Compiled, provides: bool) -> Result<Shape, String> {
         return Err("the component does not export `horizon:ui/events`".to_string());
     }
     Ok(shape)
+}
+
+/// The host's resource `wanted`, as the component imports it.
+fn host_resource(exported: &ComponentType, engine: &Engine, wanted: &str) -> Option<ResourceType> {
+    (exported.imports(engine))
+        .filter(|(name, _)| name.starts_with("horizon:ui/files"))
+        .find_map(|(_, item)| match item.ty {
+            ComponentItem::ComponentInstance(instance) => {
+                (instance.exports(engine)).find_map(|(name, item)| match item.ty {
+                    ComponentItem::Resource(resource) if name == wanted => Some(resource),
+                    _ => None,
+                })
+            }
+            _ => None,
+        })
+}
+
+/// What the `pane-<view>` interface `exported` declares: the view's name,
+/// the type its `mount` takes an `option` of, and what its `create` takes.
+fn view_shape(
+    exported: &str,
+    instance: &ComponentInstance,
+    engine: &Engine,
+    file: Option<&ResourceType>,
+    working_directory: Option<&ResourceType>,
+) -> Result<DeclaredView, String> {
+    let (mut mounted, mut state, mut creates) = (false, None, None);
+    for (name, item) in instance.exports(engine) {
+        match (name, item.ty) {
+            // (Given the state kept, an `option` of it, where its panes
+            // keep one.)
+            ("mount", ComponentItem::ComponentFunc(function)) => {
+                mounted = true;
+                state = (function.params().next()).and_then(|(_, ty)| match ty {
+                    Type::Option(kept) => Some(kept.ty()),
+                    _ => None,
+                });
+            }
+            ("create", ComponentItem::ComponentFunc(function)) => {
+                creates = Some(create_parameters(&function, file, working_directory)?);
+            }
+            _ => {}
+        }
+    }
+    if !mounted {
+        return Err(format!("the component's `{exported}` exports no `mount`"));
+    }
+    Ok((
+        exported.trim_start_matches("pane-").to_string(),
+        state,
+        creates,
+    ))
+}
+
+/// What `create` takes, as the host asks for each.
+fn create_parameters(
+    function: &ComponentFunc,
+    file: Option<&ResourceType>,
+    working_directory: Option<&ResourceType>,
+) -> Result<Vec<Parameter>, String> {
+    let mut taken = Vec::new();
+    for (name, ty) in function.params() {
+        let name = name.to_string();
+        taken.push(match ty {
+            Type::Own(resource) if file == Some(&resource) => Parameter::File {
+                name,
+                types: Vec::new(),
+            },
+            Type::Own(resource) if working_directory == Some(&resource) => {
+                Parameter::WorkingDirectory
+            }
+            Type::String => Parameter::Text {
+                name,
+                optional: false,
+            },
+            Type::Option(inner) if inner.ty() == Type::String => Parameter::Text {
+                name,
+                optional: true,
+            },
+            _ => {
+                return Err(format!(
+                    "`create` takes `{name}`, which the host has no way to ask for: a \
+                     file, a text or where the pane was asked for"
+                ));
+            }
+        });
+    }
+    let files = (taken.iter())
+        .filter(|parameter| matches!(parameter, Parameter::File { .. }))
+        .count();
+    if files > 1 {
+        return Err("`create` takes more than one file".to_string());
+    }
+    Ok(taken)
+}
+
+/// What the interface `instance` exports as commands: each one's name, its
+/// parameters' types, and whether it answers.
+fn interface_commands(
+    instance: &ComponentInstance,
+    engine: &Engine,
+) -> Result<Vec<DeclaredCommand>, String> {
+    let mut commands = Vec::new();
+    for (command, item) in instance.exports(engine) {
+        let ComponentItem::ComponentFunc(function) = item.ty else {
+            continue;
+        };
+        let taken: Vec<Type> = function.params().map(|(_, ty)| ty).collect();
+        let results: Vec<Type> = function.results().collect();
+        let answers = match results.as_slice() {
+            [] => false,
+            [Type::Result(result)]
+                if matches!(result.ok(), Some(Type::String))
+                    && matches!(result.err(), Some(Type::String)) =>
+            {
+                true
+            }
+            _ => {
+                return Err(format!(
+                    "the command `{command}` answers with other than \
+                     `result<string, string>`"
+                ));
+            }
+        };
+        commands.push((command.to_string(), taken, answers));
+    }
+    Ok(commands)
+}
+
+/// Whether the interface `instance` exports `name` as a function.
+fn exports_function(instance: &ComponentInstance, engine: &Engine, name: &str) -> bool {
+    (instance.exports(engine)).any(|(exported, item)| {
+        exported == name && matches!(item.ty, ComponentItem::ComponentFunc(_))
+    })
 }
 
 /// The interface a component that opens files exports.
