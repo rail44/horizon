@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use horizon_ui::on_cleanup;
 use nucleo::pattern::{CaseMatching, Normalization};
-use nucleo::{Config, Matcher, Nucleo};
+use nucleo::{Config, Injector, Matcher, Nucleo};
 
 use super::listing::walk;
 use crate::wake::Wake;
@@ -63,6 +63,11 @@ pub struct Source {
     matching: Cell<bool>,
 }
 
+/// Hands `file` to the matcher, matched on its whole path.
+fn handed(injector: &Injector<String>, file: String) {
+    injector.push(file, |file, columns| columns[0] = file.as_str().into());
+}
+
 impl Source {
     fn new(wake: Wake, listing: bool) -> Self {
         let config = Config::DEFAULT.match_paths();
@@ -81,7 +86,7 @@ impl Source {
         let source = Self::new(wake, false);
         let injector = source.nucleo.borrow().injector();
         for file in files {
-            injector.push(file, |file, columns| columns[0] = file.as_str().into());
+            handed(&injector, file);
         }
         Rc::new(source)
     }
@@ -100,7 +105,7 @@ impl Source {
         std::thread::spawn(move || {
             walk(&root, &types, &stopped, |batch| {
                 for file in batch {
-                    injector.push(file, |file, columns| columns[0] = file.as_str().into());
+                    handed(&injector, file);
                 }
                 wake.wake();
             });
