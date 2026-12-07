@@ -20,6 +20,23 @@ fn wanted(path: &Path, types: &[String]) -> bool {
     types.is_empty() || crate::media_type::is_of(path, types)
 }
 
+/// The name `path` is handed over as, by `names`: a part that is not
+/// UTF-8 has its characters replaced, or leaves the path unnamed.
+fn named(path: &Path, names: Names) -> Option<String> {
+    match names {
+        Names::Lossy => Some(
+            (path.components())
+                .map(|part| part.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/"),
+        ),
+        Names::Utf8Only => (path.components())
+            .map(|part| part.as_os_str().to_str())
+            .collect::<Option<Vec<_>>>()
+            .map(|parts| parts.join("/")),
+    }
+}
+
 /// How a walk of a directory goes.
 pub(crate) struct Rules<'a> {
     /// The types of the files wanted: any file when empty.
@@ -169,24 +186,10 @@ pub(crate) fn walk_with(
         if !wanted(path, rules.types) {
             continue;
         }
-        let name = match rules.names {
-            Names::Lossy => (path.components())
-                .map(|part| part.as_os_str().to_string_lossy())
-                .collect::<Vec<_>>()
-                .join("/"),
-            Names::Utf8Only => {
-                let parts: Option<Vec<&str>> = (path.components())
-                    .map(|part| part.as_os_str().to_str())
-                    .collect();
-                match parts {
-                    Some(parts) => parts.join("/"),
-                    // (A name that is not UTF-8 is no path to hand on.)
-                    None => {
-                        incomplete = true;
-                        continue;
-                    }
-                }
-            }
+        // (A name that is not UTF-8 is no path to hand on.)
+        let Some(name) = named(path, rules.names) else {
+            incomplete = true;
+            continue;
         };
         if name.len() > rules.batch.bytes {
             // (A name that cannot fit in a batch is left out.)
