@@ -188,22 +188,9 @@ fn block_key(page: &WikiPage, index: usize, block: &Range<usize>, focused: Optio
     format!("{index} {} {marks:?}", &page.document.body[block.clone()])
 }
 
-/// Builds the view on the page whoever placed it shows: a page's file in a
-/// project's wiki.
-fn build(given: Wiki) -> El {
-    let can_go_back = given.can_go_back;
-    let state = State::new(given);
-    state.follow_reads();
-    let (root, scroll) = (state.element, state.scroll);
-    let held = state.held();
-    // Each page shown is read and watched from when it is.
-    effect(move |_| {
-        let path = state.path.get();
-        if let Some(path) = path {
-            untrack(|| state.show(path));
-        }
-    });
-
+/// The page's header: the way back and the way to the other layout, the
+/// page's title, and its fields.
+fn header(state: State, can_go_back: Accessor<bool>) -> El {
     let bar = el("div")
         .class(styles::BAR)
         .when(
@@ -234,7 +221,7 @@ fn build(given: Wiki) -> El {
             }
             .class(styles::LAYOUT),
         );
-    let header = el("div")
+    el("div")
         .class(styles::HEADER)
         .child(bar)
         .children(
@@ -272,7 +259,26 @@ fn build(given: Wiki) -> El {
                 }
                 row
             }),
-        );
+        )
+}
+
+/// Builds the view on the page whoever placed it shows: a page's file in a
+/// project's wiki.
+fn build(given: Wiki) -> El {
+    let can_go_back = given.can_go_back;
+    let state = State::new(given);
+    state.follow_reads();
+    let (root, scroll) = (state.element, state.scroll);
+    let held = state.held();
+    // Each page shown is read and watched from when it is.
+    effect(move |_| {
+        let path = state.path.get();
+        if let Some(path) = path {
+            untrack(|| state.show(path));
+        }
+    });
+
+    let header = header(state, can_go_back);
 
     // A thread's card as a line, and what starts a comment: both tracked.
     let card = move |page: &WikiPage, placed: &PlacedThread| {
