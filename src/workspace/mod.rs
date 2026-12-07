@@ -446,6 +446,29 @@ struct PaneView {
     set_place: Setter<Option<arrangement::Edges>>,
 }
 
+/// What a pane shows: its view, and what the shell keeps of it.
+struct Content {
+    root: El,
+    /// The terminal, and the session it is of, where the pane shows one.
+    terminal: Option<(SessionId, Terminal)>,
+    /// The plugin the view shows.
+    plugin: Option<plugins::Shown>,
+}
+
+impl Content {
+    /// A pane with nothing to show, saying `why`.
+    fn unshown(why: &'static str) -> Self {
+        Self {
+            root: el("div")
+                .class(styles::EMPTY)
+                .attr("tabindex", "0")
+                .text(why),
+            terminal: None,
+            plugin: None,
+        }
+    }
+}
+
 /// A pane of the model, and how many times its view was made again: what
 /// a pane's view is made for (`PaneView`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -658,84 +681,17 @@ impl Shell {
 
     fn pane_for(&self, id: PaneId, session: Option<(SessionKind, SessionId)>) -> PaneView {
         let (shell, kept) = (*self, self.kept());
-        let mut terminal = None;
-        let mut shown_plugin = None;
         let (place, set_place) = signal(None::<arrangement::Edges>);
-        let start = |session| {
-            kept.starting
-                .borrow_mut()
-                .remove(&session)
-                .unwrap_or_default()
-        };
         // (Made under what `map_keyed` made it under, and not followed.)
-        let element = horizon_ui::untrack(|| {
+        let (element, content) = horizon_ui::untrack(|| {
             let content = match session {
-                Some((SessionKind::Terminal, session_id)) => {
-                    let running = kept.sessions.borrow().get(&session_id).cloned();
-                    let session = running.unwrap_or_else(|| {
-                        let start = start(session_id);
-                        // The terminal runtime knows its own sessions only.
-                        let from =
-                            (start.from).filter(|from| kept.sessions.borrow().contains_key(from));
-                        let session = Rc::new((kept.spawn)(Starting {
-                            session: session_id,
-                            from,
-                            directory: start.directory,
-                            instructions: None,
-                            read_only_tools: false,
-                        }));
-                        (kept.sessions.borrow_mut()).insert(session_id, session.clone());
-                        session
-                    });
-                    if let Some(waker) = kept.waker.borrow().clone() {
-                        session.set_waker(waker);
-                    }
-                    let (root, view) = TerminalPlugin {
-                        session,
-                        look: Accessor::from(move || shell.theme.with(Theme::terminal)),
-                        open_link: Some(Rc::new(move |link: &str| shell.follow_link(link))),
-                    }
-                    .view_keeping();
-                    terminal = Some((session_id, view));
-                    let (plugin, _) = plugins::Shown::built_in(TerminalPlugin::NAME, root);
-                    shown_plugin = Some(plugin);
-                    root
+                Some((SessionKind::Terminal, session)) => self.terminal_view(session, &kept),
+                Some((kind @ SessionKind::Hosted(_), session)) => {
+                    self.hosted_view(id, kind, session, &kept)
                 }
-                Some((kind @ SessionKind::Hosted(_), session_id)) => {
-                    let begins = kept.starting.borrow_mut().remove(&session_id);
-                    match self.hosted_pane(id, kind, session_id, begins) {
-                        Some((root, plugin)) => {
-                            shown_plugin = Some(plugin);
-                            root
-                        }
-                        None => el("div").class(styles::EMPTY).attr("tabindex", "0").text(
-                            match self.extensions_read() {
-                                true => "Starting the session.",
-                                false => "Reading the agent's extension.",
-                            },
-                        ),
-                    }
-                }
-                None => {
-                    let shown = (self.model).with_untracked(|model| model.pane_plugin(id).cloned());
-                    let mounted = shown.and_then(|shown| self.mount_plugin(id, &shown));
-                    match mounted {
-                        Some((root, plugin)) => {
-                            shown_plugin = Some(plugin);
-                            root
-                        }
-                        // (An extension's pane kept from the last run is
-                        // made again when the extensions have been read.)
-                        None => el("div").class(styles::EMPTY).attr("tabindex", "0").text(
-                            match self.extensions_read() {
-                                true => "This view's plugin is not here.",
-                                false => "Reading this view's plugin.",
-                            },
-                        ),
-                    }
-                }
+                None => self.plugin_view(id),
             };
-            el("div")
+            let element = el("div")
                 // The focused pane's border is the theme's quiet line; in
                 // workspace mode the cursor's is the accent, and every
                 // pane is veiled.
@@ -770,7 +726,7 @@ impl Shell {
                         prevent_default();
                     }
                 })
-                .child(content)
+                .child(content.root)
                 .when(move || shell.veiled(id), || el("div").class(styles::VEIL))
                 // Where a view moving would go beside it: a line on that side.
                 .when(
@@ -792,16 +748,99 @@ impl Shell {
                     move || shell.is_moving(id),
                     || el("div").class(styles::LIFTED),
                 )
-                .child(moving::tag(shell, id))
+                .child(moving::tag(shell, id));
+            (element, content)
         });
         // (Placed where the panes are arranged, it is taken out with it.)
         horizon_ui::on_cleanup(move || element.remove());
         PaneView {
             id,
             element,
-            terminal,
-            plugin: shown_plugin,
+            terminal: content.terminal,
+            plugin: content.plugin,
             set_place,
+        }
+    }
+
+    /// The view of the terminal session `session_id`, which is started
+    /// where it is not running.
+    fn terminal_view(&self, session_id: SessionId, kept: &Kept) -> Content {
+        let shell = *self;
+        let running = kept.sessions.borrow().get(&session_id).cloned();
+        let session = running.unwrap_or_else(|| {
+            let start = kept
+                .starting
+                .borrow_mut()
+                .remove(&session_id)
+                .unwrap_or_default();
+            // The terminal runtime knows its own sessions only.
+            let from = (start.from).filter(|from| kept.sessions.borrow().contains_key(from));
+            let session = Rc::new((kept.spawn)(Starting {
+                session: session_id,
+                from,
+                directory: start.directory,
+                instructions: None,
+                read_only_tools: false,
+            }));
+            (kept.sessions.borrow_mut()).insert(session_id, session.clone());
+            session
+        });
+        if let Some(waker) = kept.waker.borrow().clone() {
+            session.set_waker(waker);
+        }
+        let (root, view) = TerminalPlugin {
+            session,
+            look: Accessor::from(move || shell.theme.with(Theme::terminal)),
+            open_link: Some(Rc::new(move |link: &str| shell.follow_link(link))),
+        }
+        .view_keeping();
+        let (plugin, _) = plugins::Shown::built_in(TerminalPlugin::NAME, root);
+        Content {
+            root,
+            terminal: Some((session_id, view)),
+            plugin: Some(plugin),
+        }
+    }
+
+    /// The view of the session `session` of `kind`, which an extension
+    /// hosts: none until it has the id its extension names it with.
+    fn hosted_view(
+        &self,
+        id: PaneId,
+        kind: SessionKind,
+        session: SessionId,
+        kept: &Kept,
+    ) -> Content {
+        let begins = kept.starting.borrow_mut().remove(&session);
+        match self.hosted_pane(id, kind, session, begins) {
+            Some((root, plugin)) => Content {
+                root,
+                terminal: None,
+                plugin: Some(plugin),
+            },
+            None => Content::unshown(match self.extensions_read() {
+                true => "Starting the session.",
+                false => "Reading the agent's extension.",
+            }),
+        }
+    }
+
+    /// The view of the plugin the model has for `id`.
+    fn plugin_view(&self, id: PaneId) -> Content {
+        let shown = (self.model).with_untracked(|model| model.pane_plugin(id).cloned());
+        let mounted = shown.and_then(|shown| self.mount_plugin(id, &shown));
+        match mounted {
+            Some((root, plugin)) => Content {
+                root,
+                terminal: None,
+                plugin: Some(plugin),
+            },
+            // (An extension's pane kept from the last run is made again
+            // when the extensions have been read.)
+            None => Content::unshown(match self.extensions_read() {
+                true => "This view's plugin is not here.",
+                false => "Reading this view's plugin.",
+            }),
         }
     }
 
@@ -1196,114 +1235,13 @@ impl Shell {
 /// Builds the shell over `opening`, in its configuration's theme; `spawn`
 /// starts the session of each terminal pane that has none running.
 pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
+    let mut opening = opening;
     // (The extensions are read once the shell is drawn, off the UI
     // thread: reading one is compiling it.)
     let configured = opening.config.extensions.clone();
-    let (model, set_model) = signal(opening.model);
-    let theme = Theme::from_config(&opening.config);
-    crate::window::set_animation_every_nth_refresh(opening.config.ui.animation_every_nth_refresh);
-    let configured_size = Cell::new(theme.font_size);
-    let sessions = Held::default();
-    (sessions.borrow_mut())
-        .extend((opening.sessions.into_iter()).map(|(id, session)| (id, Rc::new(session))));
-    let (theme, set_theme) = signal(theme);
-    let (modal, set_modal) = signal(None);
-    let (context_menu, set_context_menu) = signal(None);
-    let (held, set_held) = signal(Vec::new());
-    let (lent, set_lent) = signal(None);
-    let (resizing, set_resizing) = signal(None);
-    let (moving, set_moving) = signal(None);
-    let (remade, set_remade) = signal(HashMap::new());
-    let (status_asked, set_status_asked) = signal(0);
-    let shell = Shell {
-        model,
-        set_model,
-        theme,
-        set_theme,
-        mode: memo(move |_| model.with(Workspace::is_workspace_mode_active)),
-        cursor: memo(move |_| model.with(Workspace::cursor_pane_id)),
-        modal,
-        set_modal,
-        context_menu,
-        set_context_menu,
-        held,
-        set_held,
-        lent,
-        set_lent,
-        resizing,
-        set_resizing,
-        moving,
-        set_moving,
-        set_remade,
-        status_asked,
-        set_status_asked,
-        kept: Stored::new(Rc::new(Kept {
-            views: std::cell::OnceCell::new(),
-            made: RefCell::default(),
-            strip_elements: RefCell::default(),
-            tab_labels: RefCell::default(),
-            sessions,
-            starting: RefCell::default(),
-            keymap: RefCell::new(Keymap::from_config(&opening.config)),
-            spawn,
-            reload: opening.reload,
-            configured_size,
-            waker: RefCell::default(),
-            wake: Wake::default(),
-            open_url: opening.open_url.unwrap_or_else(|| Rc::new(|_| {})),
-            notify: opening.notify,
-            agent_program: opening.agent_program,
-            reload_terminals: opening.reload_terminals,
-            reloading: Cell::new(None),
-            unnamed: RefCell::default(),
-            extensions: extensions::Extensions::new(
-                opening.extensions,
-                (opening.read_extensions).unwrap_or_else(|| Arc::new(crate::extension::load_all)),
-            ),
-            workspace_feed: Arc::default(),
-            theme_feed: Arc::default(),
-            status_place: Cell::new(None),
-            status_bar: RefCell::new(None),
-            over: RefCell::default(),
-            over_asked: Cell::new(0),
-            context_menu_asked: Cell::new(0),
-            choices: Cell::new(None),
-            instances: instances::Instances::default(),
-            said_unknown: RefCell::default(),
-            providers: extension_calls::Providers::default(),
-            hosting: hosted::Hosting::default(),
-            finder_walks: Arc::default(),
-            config: RefCell::new(opening.config.clone()),
-            startup_layout_applied: Cell::new(false),
-            save_theme: opening.save_theme,
-            arrived: Arc::default(),
-            owner: Owner::current().expect("an owner"),
-        })),
-        root: el("div"),
-    };
+    let save = opening.save.take();
+    let shell = open(spawn, opening);
     let root = shell.root;
-    // The panes' views: one for each pane, made as the model first has it
-    // (and again as it is asked to be), let go of as it lets it go.
-    // (A set: the order the model has the panes in says nothing of their
-    // views.)
-    let entries = memo(move |_| {
-        let panes = model.with(Workspace::all_pane_ids);
-        remade.with(|remade| {
-            (panes.into_iter())
-                .map(|pane| PaneEntry {
-                    pane,
-                    made: remade.get(&pane).copied().unwrap_or_default(),
-                })
-                .collect::<HashSet<_>>()
-        })
-    });
-    let entries = Accessor::from(move || entries.with(|entries| entries.iter().copied().collect()));
-    let views = entries.map_keyed(move |entry| {
-        let PaneEntry { pane, .. } = entry.get_untracked();
-        shell.pane(pane)
-    });
-    _ = shell.kept().views.set(views);
-    shell.reconcile();
 
     // A change of the model that no handler made (a shell that has gone)
     // reaches the panes and the sessions too.
@@ -1317,7 +1255,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
     shell.follow_status_bar();
     // The model is kept as it changes, though not at every step of a
     // boundary being dragged.
-    if let Some(mut save) = opening.save {
+    if let Some(mut save) = save {
         effect(move |_| {
             let dragging = shell.resizing.with(Option::is_some);
             shell.model.with(|model| {
@@ -1407,4 +1345,114 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
         .child(shell.say_own_keys(root))
         .child(place);
     (themed(move || shell.theme.get(), window), shell)
+}
+
+/// The shell `opening` describes, with a view made of each pane its model
+/// has.
+fn open(spawn: Spawn, opening: Opening) -> Shell {
+    let (model, set_model) = signal(opening.model);
+    let theme = Theme::from_config(&opening.config);
+    crate::window::set_animation_every_nth_refresh(opening.config.ui.animation_every_nth_refresh);
+    let configured_size = Cell::new(theme.font_size);
+    let sessions = Held::default();
+    (sessions.borrow_mut())
+        .extend((opening.sessions.into_iter()).map(|(id, session)| (id, Rc::new(session))));
+    let (theme, set_theme) = signal(theme);
+    let (modal, set_modal) = signal(None);
+    let (context_menu, set_context_menu) = signal(None);
+    let (held, set_held) = signal(Vec::new());
+    let (lent, set_lent) = signal(None);
+    let (resizing, set_resizing) = signal(None);
+    let (moving, set_moving) = signal(None);
+    let (remade, set_remade) = signal(HashMap::new());
+    let (status_asked, set_status_asked) = signal(0);
+    let shell = Shell {
+        model,
+        set_model,
+        theme,
+        set_theme,
+        mode: memo(move |_| model.with(Workspace::is_workspace_mode_active)),
+        cursor: memo(move |_| model.with(Workspace::cursor_pane_id)),
+        modal,
+        set_modal,
+        context_menu,
+        set_context_menu,
+        held,
+        set_held,
+        lent,
+        set_lent,
+        resizing,
+        set_resizing,
+        moving,
+        set_moving,
+        set_remade,
+        status_asked,
+        set_status_asked,
+        kept: Stored::new(Rc::new(Kept {
+            views: std::cell::OnceCell::new(),
+            made: RefCell::default(),
+            strip_elements: RefCell::default(),
+            tab_labels: RefCell::default(),
+            sessions,
+            starting: RefCell::default(),
+            keymap: RefCell::new(Keymap::from_config(&opening.config)),
+            spawn,
+            reload: opening.reload,
+            configured_size,
+            waker: RefCell::default(),
+            wake: Wake::default(),
+            open_url: opening.open_url.unwrap_or_else(|| Rc::new(|_| {})),
+            notify: opening.notify,
+            agent_program: opening.agent_program,
+            reload_terminals: opening.reload_terminals,
+            reloading: Cell::new(None),
+            unnamed: RefCell::default(),
+            extensions: extensions::Extensions::new(
+                opening.extensions,
+                (opening.read_extensions).unwrap_or_else(|| Arc::new(crate::extension::load_all)),
+            ),
+            workspace_feed: Arc::default(),
+            theme_feed: Arc::default(),
+            status_place: Cell::new(None),
+            status_bar: RefCell::new(None),
+            over: RefCell::default(),
+            over_asked: Cell::new(0),
+            context_menu_asked: Cell::new(0),
+            choices: Cell::new(None),
+            instances: instances::Instances::default(),
+            said_unknown: RefCell::default(),
+            providers: extension_calls::Providers::default(),
+            hosting: hosted::Hosting::default(),
+            finder_walks: Arc::default(),
+            config: RefCell::new(opening.config.clone()),
+            startup_layout_applied: Cell::new(false),
+            save_theme: opening.save_theme,
+            arrived: Arc::default(),
+            owner: Owner::current().expect("an owner"),
+        })),
+        root: el("div"),
+    };
+    // The panes' views: one for each pane, made as the model first has it
+    // (and again as it is asked to be), let go of as it lets it go.
+    // (A set: the order the model has the panes in says nothing of their
+    // views.)
+    let entries = memo(move |_| {
+        let panes = shell.model.with(Workspace::all_pane_ids);
+        remade.with(|remade| {
+            (panes.into_iter())
+                .map(|pane| PaneEntry {
+                    pane,
+                    made: remade.get(&pane).copied().unwrap_or_default(),
+                })
+                .collect::<HashSet<_>>()
+        })
+    });
+    let entries = Accessor::from(move || entries.with(|entries| entries.iter().copied().collect()));
+    let views = entries.map_keyed(move |entry| {
+        let PaneEntry { pane, .. } = entry.get_untracked();
+        shell.pane(pane)
+    });
+    _ = shell.kept().views.set(views);
+    shell.reconcile();
+    shell
 }
