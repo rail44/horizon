@@ -171,12 +171,10 @@ impl Component for Markdown {
     }
 }
 
-fn build(state: State, can_go_back: Accessor<bool>, on_back: Callback<()>) -> El {
-    let back = move || on_back.run(());
+/// The file's header: the way back, the file's title, and its fields.
+fn header(state: State, can_go_back: Accessor<bool>, on_back: Callback<()>) -> El {
     let title = move || state.read.with(|read| read.title.clone());
-    let error = move || state.read.with(|read| read.error.clone());
-
-    let header = el("div")
+    el("div")
         .class(styles::HEADER)
         .when(
             move || can_go_back.get(),
@@ -184,7 +182,7 @@ fn build(state: State, can_go_back: Accessor<bool>, on_back: Callback<()>) -> El
                 Button {
                     label: BACK.into(),
                     size: ButtonSize::Small,
-                    on_press: Some(Callback::new(move |()| back())),
+                    on_press: Some(Callback::new(move |()| on_back.run(()))),
                     ..Default::default()
                 }
                 .class(styles::BACK)
@@ -214,7 +212,14 @@ fn build(state: State, can_go_back: Accessor<bool>, on_back: Callback<()>) -> El
                     ),
                 )
             },
-        );
+        )
+}
+
+fn build(state: State, can_go_back: Accessor<bool>, on_back: Callback<()>) -> El {
+    let back = move || on_back.run(());
+    let error = move || state.read.with(|read| read.error.clone());
+
+    let header = header(state, can_go_back, on_back);
 
     let scroll = el("div").class(styles::SCROLL).children(
         Accessor::from(
