@@ -152,19 +152,20 @@ pub fn placement(arcs: &[Arc], concepts: &[Concept]) -> String {
         .iter()
         .flat_map(|arc| [arc.src.as_str(), arc.dst.as_str()])
         .collect();
-    let mut out = String::new();
+    let mut out = unplaced(arcs, &of, &present);
+    out.push_str(&vanished(&of, &present));
+    out
+}
 
+/// The namespaces the graph has that the concept file does not, each with
+/// the concept it is most strongly tied to.
+fn unplaced(arcs: &[Arc], of: &HashMap<&str, &str>, present: &BTreeSet<&str>) -> String {
     let missing: Vec<&str> = present
         .iter()
         .copied()
         .filter(|name| !of.contains_key(name))
         .collect();
-    writeln!(
-        out,
-        "## namespaces not in the concept file: {}",
-        missing.len()
-    )
-    .unwrap();
+    let mut out = format!("## namespaces not in the concept file: {}\n", missing.len());
     for name in &missing {
         let mut ties: BTreeMap<&str, f64> = BTreeMap::new();
         for arc in arcs {
@@ -187,19 +188,22 @@ pub fn placement(arcs: &[Arc], concepts: &[Concept]) -> String {
             None => writeln!(out, "{name} -> (no tie to a named namespace)").unwrap(),
         }
     }
+    out
+}
 
+/// The names in the concept file that the graph no longer has, each with
+/// its concept.
+fn vanished(of: &HashMap<&str, &str>, present: &BTreeSet<&str>) -> String {
     let mut gone: Vec<&str> = of
         .keys()
         .copied()
         .filter(|name| !present.contains(name))
         .collect();
     gone.sort_unstable();
-    writeln!(
-        out,
-        "\n## namespaces in the concept file the graph no longer has: {}",
+    let mut out = format!(
+        "\n## namespaces in the concept file the graph no longer has: {}\n",
         gone.len()
-    )
-    .unwrap();
+    );
     for name in gone {
         writeln!(out, "{name} (in {})", of[name]).unwrap();
     }
