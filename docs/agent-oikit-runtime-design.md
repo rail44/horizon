@@ -116,7 +116,10 @@ ACP は SDK(`agent-client-protocol` 5.6.1)の上に書く。行の読み書き�
 - `systemPrompt` は `session/new` の要求から読み(`agent/src/acp/given.rs`)、`append` の文面を `instructions` という prompt の節にする。それ以外の mode と、テキスト以外の中身は、セッションを作らずにエラーで返す。initialize は `session.systemPrompt` を広告する。
 - 失敗で終わったターンは `stopReason` を `error` として送り、理由は `Notice` で伝える。
 - `session/new` で最初の値を渡す config option は読まない。読み取りだけのセッションは、作った後の `session/set_config_option` で `mode` を `read-only` にする(「judge と承認の方針」)。
-- `session/resume` は、`replayFrom` が `{"type":"start"}` のときだけ会話を送り直し、送り直しの最後に `replay_complete` を一度送る(会話が空でも送る)。`replayFrom` が無ければ会話は送らず、option と状態だけを送る。知らない種類の `replayFrom` は `-32602` で断る。
+- `session/resume` は、`replayFrom` が `{"type":"start"}` のときだけ会話を送り直し、送り直しの最後に `replay_complete` を一度送る(会話が空でも送る)。`replayFrom` が無ければ会話は送らない。知らない種類の `replayFrom` は `-32602` で断る。
+- 送り直しの間は、そのセッションのほかの更新(動いているターンの出力を含む)を取り置き、`replay_complete` の後に送る(`rpc.rs` の `Out::replay`)。その後に、いまのセッションを送る: option(`config_option_update`)、部品が見せるもの(タイトル、バックグラウンドのジョブと子)、最後に状態。状態は応答の前に必ず送る。ターンが動いていれば最後に伝えた状態をもう一度、人を待っていた呼び出しを尋ね直すなら `running`(尋ね直しのターンをそこで始める)、どちらでもなければ `idle`。
+- `session/resume` の `systemPrompt` は `session/new` と同じに読み(受け取れない形は `-32602` で、セッションを持たない)、記録にある指示文と違えば、指示文の節だけを差し替える `prompt` の行を記録に足す。次のターンから効く。無ければ記録のままにする。
+- `session/close` の応答は、動いていたターンが止まった後に返す(`AnswersLater`、`Session::rests`)。その前に、承認の要求の取り下げ(`$/cancel_request`)、その呼び出しの最後の `tool_call_update`、`idle`(`cancelled`)、部品が閉じるときに見せるものを送る。応答の後は、そのセッションの更新を送らない。
 
 `cargo build --workspace` はランタイムを作らないので、ビルドの手順とゲート(`scripts/gate.sh`)は、ランタイムのワークスペースの build・clippy・テストを別に持つ。
 
@@ -244,7 +247,7 @@ ACP は SDK(`agent-client-protocol` 5.6.1)の上に書く。行の読み書き�
 - **モデル**: id `model`、分類 `model`。プロバイダの項目ごとのグループ(group の id と名前はプロバイダの名前。ビューの `horizon set-model` はこの名前で探す)で、値は `プロバイダ/モデル`(最初の `/` で分ける)。一覧は、鍵があって届く項目ごとの `/models` の `data[].id`(または配列そのもの)を、プロセスごとに一度、最初の `session/new` か `session/resume` の後で要求とは別に読み、読めたらそのセッションに `config_option_update` を送る。読めない項目は空。セッションの今のモデルは、一覧になくても足す。届く項目のモデルなら、一覧になくても選べる。
 - **effort**: id `effort`、分類 `thought_level`、値は oi-kit の段階 `off`・`low`・`medium`・`high`・`max`。カタログ(項目の名前、vendor の順に引く)が推論しないとするモデルには出さず、知らないモデルにはすべての段階を出す。既定は `default_model` の `effort`(`none` は `off`、`minimal` は `low`、`xhigh` は `high` に寄せる)、なければ `medium`。送り方は届く先で分ける。OpenAI 自身(vendor `openai` で `base_url` がないか `https://api.openai.com/v1`)には oi-kit の OpenAI の provider(`OpenAiProviderBuilder`、`native_openai`)で届き、effort は oi-kit の effort として渡す(その provider はモデルを Responses API に送り、そこの形で effort を付ける。chat completions は `gpt-6.2-sol` などでツールと `reasoning_effort` を同時に受けない)。ほかの届く先には、要求の `reasoning_effort` として渡し、言葉はカタログがそのモデルについて挙げる言葉から oi-kit の好みの順で選ぶ(挙げていなければ段階の最初の言葉)。oi-kit の OpenAI 互換の形は、OpenAI の推論モデルと認めたものにしか effort を送らず、その判定は system の役割なども変えるので、それには頼らない。
 - **変えたとき**: `session/set_config_option`(値は `type: "id"` の形)で、記録に `model_change` か `thinking_level_change` を書き、`config_option_update` を送ってから、その時点の option を返す。知らない id、届かない項目のモデル、そのモデルが取らない effort は `-32602` で断る。効くのは次のターンから(ターンの始めに、記録の最後の選択でモデルを組む)。窓の大きさはモデルごとに調べる。
-- **始めと resume**: `session/new` と `session/resume` の返事に option を入れる。resume では返事の前に `config_option_update` も送る(ビューは resume の返事の option を読まず、更新を読む)。記録の最後の選択から戻し、届かなくなった項目のモデルは既定に、取らない effort は既定の effort に戻す。
+- **始めと resume**: `session/new` と `session/resume` の返事に option を入れる。resume では返事の前、会話の送り直しの後に `config_option_update` も送る(ビューは resume の返事の option を読まず、更新を読む)。記録の最後の選択から戻し、届かなくなった項目のモデルは既定に、取らない effort は既定の effort に戻す。
 - **option にしないもの**: clearing・圧縮・worktree の始め方はセッションの option にしない(調べた実装も ACP の仕様も option にしていない)。clearing と圧縮は `config.toml` の `[context]` で切る(「文脈の管理」)。作るときに値を渡す `session/options` と `session/new` の `configOptions` は v2 の草案にしかないので、クライアントは `session/new` の後に `session/set_config_option` で変える。
 
 #### worktree と主チェックアウト

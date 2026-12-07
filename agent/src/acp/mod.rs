@@ -96,6 +96,8 @@ struct Session {
     /// What the session's parts show its client, and when.
     parts: Vec<Arc<dyn Part>>,
     turns: Mutex<Turns>,
+    /// Told when no task runs its turns any more.
+    rested: tokio::sync::Notify,
     /// The state the client was told last, without its background list:
     /// told again when the list changes.
     state: Mutex<Option<v2::StateUpdate>>,
@@ -266,6 +268,7 @@ impl Agent {
             store: Arc::new(store),
             parts,
             turns: Mutex::default(),
+            rested: tokio::sync::Notify::new(),
             state: Mutex::default(),
         });
         (self.sessions.lock().unwrap_or_else(PoisonError::into_inner))
@@ -288,6 +291,7 @@ impl Agent {
             store: Arc::new(store),
             parts: Vec::new(),
             turns: Mutex::default(),
+            rested: tokio::sync::Notify::new(),
             state: Mutex::default(),
         });
         (self.sessions.lock().unwrap_or_else(PoisonError::into_inner))
@@ -378,6 +382,19 @@ impl Session {
 
     fn busy(&self) -> bool {
         self.turns().running
+    }
+
+    /// Waits until no task runs the session's turns.
+    async fn rests(&self) {
+        loop {
+            let rested = self.rested.notified();
+            tokio::pin!(rested);
+            rested.as_mut().enable();
+            if !self.busy() {
+                return;
+            }
+            rested.await;
+        }
     }
 
     /// Whether what one of its parts has for the model starts a turn.

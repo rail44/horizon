@@ -88,6 +88,7 @@ impl Agent {
                 let Some(work) = turns.waiting.pop_front() else {
                     turns.running = false;
                     turns.cancel = None;
+                    session.rested.notify_waiters();
                     return;
                 };
                 let turn = match work {

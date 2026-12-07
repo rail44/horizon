@@ -24,6 +24,9 @@ pub(super) fn advertised(takes: &[Take]) -> v2::SessionCapabilities {
     })
 }
 
+/// The name of the system prompt's section the client's instructions are.
+pub(super) const INSTRUCTIONS: &str = "instructions";
+
 /// What a client gave with `system_prompt` and `servers`, the agent's parts
 /// taking `takes`; or why the session is refused. A system prompt is taken
 /// in the `append` mode and of text blocks; a server, over stdio, under a

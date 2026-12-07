@@ -445,6 +445,26 @@ fn a_session_is_started_prompted_listed_and_resumed_by_another_process() {
     let last = (replayed.iter())
         .rposition(|message| matches!(kind(message), "user_message" | "agent_message"));
     assert!(last < Some(ends[0]), "{replayed:?}");
+    // Until then nothing but the conversation is told; what the session is
+    // now comes after, its state last and before the answer.
+    let (history, now) = replayed.split_at(ends[0]);
+    let not_history = |message: &&Value| {
+        matches!(
+            kind(message),
+            "config_option_update" | "state_update" | "session_info_update" | "notice"
+        )
+    };
+    assert!(
+        !history.iter().any(|message| not_history(&message)),
+        "{history:?}"
+    );
+    assert!(
+        now.iter()
+            .any(|message| kind(message) == "config_option_update"),
+        "{now:?}"
+    );
+    assert!(now.iter().any(is_idle), "{now:?}");
+    assert!(unasked.iter().any(is_idle), "{unasked:?}");
     // A session with nothing said in it is replayed too, and says so.
     let mut empty = Vec::new();
     let fresh = again.ask(
@@ -671,6 +691,28 @@ fn a_clients_system_prompt_is_appended_to_the_agents_and_reaches_the_model() {
         system.find("You are a coding agent.") < system.find("Answer in Japanese."),
         "{system}"
     );
+
+    // Resumed with other instructions, the session has those from its next
+    // turn; with a mode this agent does not take, it is not resumed.
+    let resume = |mode: &str, text: &str| {
+        json!({ "sessionId": session, "cwd": "/tmp", "mcpServers": [],
+                "systemPrompt": { "mode": mode, "content": [{ "type": "text", "text": text }] } })
+    };
+    let refused = agent.ask_refused("session/resume", resume("override", "x"));
+    assert_eq!(refused["code"], json!(-32602), "{refused}");
+    agent.ask(
+        "session/resume",
+        resume("append", "Answer in French."),
+        &mut heard,
+    );
+    prompt(&mut agent, &session, "again", &mut heard);
+    let body = bodies.recv_timeout(Duration::from_secs(20)).unwrap();
+    let system = (body["messages"].as_array().unwrap().iter())
+        .find(|message| message["role"] == "system" || message["role"] == "developer")
+        .expect("a system message")
+        .to_string();
+    assert!(system.contains("Answer in French."), "{system}");
+    assert!(!system.contains("Answer in Japanese."), "{system}");
 
     // A mode this agent does not take is refused, and no session is made.
     agent.send(
@@ -1001,6 +1043,55 @@ fn a_permission_request_a_cancelled_turn_stops_waiting_for_is_withdrawn() {
 }
 
 #[test]
+fn a_session_resumed_while_it_waits_for_a_person_says_so_before_the_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, session, _heard) = asked_about_bash(dir.path());
+    let mut heard = Vec::new();
+    agent.ask(
+        "session/resume",
+        json!({ "sessionId": session, "cwd": dir.path().join("work"), "mcpServers": [] }),
+        &mut heard,
+    );
+    let state = (heard.iter()).rfind(|message| kind(message) == "state_update");
+    assert_eq!(
+        update(state.expect("a state"))["state"],
+        json!("requires_action"),
+        "{heard:?}"
+    );
+    assert!(agent.end().success());
+}
+
+#[test]
+fn a_session_closed_while_it_waits_for_a_person_ends_its_turn_before_the_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, session, _heard) = asked_about_bash(dir.path());
+    let mut heard = Vec::new();
+    agent.ask("session/close", json!({ "sessionId": session }), &mut heard);
+    // All of it came before the answer: the question withdrawn, the call
+    // closed, and the turn ended as cancelled.
+    assert!(
+        (heard.iter()).any(|message| message["method"] == json!("$/cancel_request")),
+        "{heard:?}"
+    );
+    assert!(
+        tool_call(&heard, "call_bash", "failed").is_some(),
+        "{heard:?}"
+    );
+    let ended = heard.iter().rfind(|message| is_idle(message));
+    assert_eq!(
+        update(ended.expect("an idle state"))["stopReason"],
+        json!("cancelled"),
+        "{heard:?}"
+    );
+    // And nothing of the session after it.
+    let listed = agent.ask("session/list", json!({}), &mut heard);
+    assert!(listed["sessions"].is_array());
+    let after: Vec<Value> = agent.said.try_iter().collect();
+    assert!(after.is_empty(), "{after:?}");
+    assert!(agent.end().success());
+}
+
+#[test]
 fn a_permission_request_the_client_answers_is_not_withdrawn() {
     let (heard, _bodies, _dir) = run_with_an_approval("allow_once");
     assert!(
@@ -1027,6 +1118,13 @@ fn a_call_left_waiting_for_a_person_is_asked_again_when_the_session_is_resumed()
         "session/resume",
         json!({ "sessionId": session, "cwd": dir.path().join("work"), "mcpServers": [] }),
         &mut heard,
+    );
+    // Before its answer, the session is said to be at work.
+    let state = (heard.iter()).rfind(|message| kind(message) == "state_update");
+    assert_eq!(
+        update(state.unwrap())["state"],
+        json!("running"),
+        "{heard:?}"
     );
     again.updates_until(&mut heard, |message| {
         message["method"] == json!("session/request_permission")
