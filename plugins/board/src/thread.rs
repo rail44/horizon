@@ -2,7 +2,6 @@
 //! body and posts in a column that marks what has been shown as read,
 //! and a field to reply in.
 
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -19,7 +18,9 @@ use horizon_ui::{Resource, Setter, Stored, effect, on_cleanup, signal};
 use crate::activity::task_session_state;
 use horizon_ui::keys::Key;
 
-use crate::views::{Activity, Job, Source, activity_chip, follow, keyed, run, tone, write_refusal};
+use crate::views::{
+    Activity, Elements, Job, Source, activity_chip, follow, keyed, run, tone, write_refusal,
+};
 use horizon_components::markdown::{Headings, render};
 use horizon_components::{Button, ButtonKind, Chip, Field, Notice, NoticeTone, Prompt, Tone};
 
@@ -710,7 +711,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
     let status = el("input").attr("type", "text");
     let column = el("div").class(styles::COLUMN);
     // Each post's element on the page, by the post's id.
-    let elements: Rc<RefCell<HashMap<String, El>>> = Rc::default();
+    let elements = Elements::default();
     // The band's row of the title, and as wide as the title is let get
     // before the band stacks, with the gap to the actions.
     let (top, floor) = (el("div").class(styles::TOP), el("div").class(styles::FLOOR));
@@ -863,17 +864,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
             })
             .map_keyed(move |shown| {
                 let element = post(on_command, &current, shown);
-                let id = shown.with_untracked(Keyed::key);
-                known.borrow_mut().insert(id.clone(), element);
-                // (Gone with its row, unless a row of the same post took
-                // its place.)
-                let known = known.clone();
-                on_cleanup(move || {
-                    let mut known = known.borrow_mut();
-                    if known.get(&id) == Some(&element) {
-                        known.remove(&id);
-                    }
-                });
+                known.keep(shown.with_untracked(Keyed::key), element);
                 element
             }),
         );
@@ -929,8 +920,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
         };
         let posts: Vec<(String, El)> = state.item.with_untracked(|item| {
             let ids = item.iter().flat_map(|item| &item.comments);
-            let known = laid.borrow();
-            ids.filter_map(|comment| Some((comment.id.clone(), *known.get(&comment.id)?)))
+            ids.filter_map(|comment| Some((comment.id.clone(), laid.get(&comment.id)?)))
                 .collect()
         });
         let read = state.item.with_untracked(|item| {

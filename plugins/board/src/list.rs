@@ -4,7 +4,6 @@
 //! keyboard, and reordered among their siblings by dragging.
 
 use horizon_ui::Accessor;
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -20,7 +19,9 @@ use horizon_ui::{Callback, Component, El, OneOf, dispatched, el, stop_propagatio
 use horizon_ui::{Resource, Setter, Stored, effect, memo, signal, untrack};
 
 use crate::activity::task_session_state;
-use crate::views::{Activity, Job, Source, activity_chip, follow, keyed, run, tone, write_refusal};
+use crate::views::{
+    Activity, Elements, Job, Source, activity_chip, follow, keyed, run, tone, write_refusal,
+};
 use horizon_components::{Chip, Field, LIST_ROW, Notice, NoticeTone, Prompt, ROW_SELECTED, Tone};
 
 // The measurements are in the theme's scaled lengths (`--u8` is 8 px at
@@ -532,7 +533,7 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
     let (carried, set_carried) = signal(None::<u64>);
     let (indicator, set_indicator) = signal(None::<(u64, DropHalf)>);
     // Each task's row on the page.
-    let elements: Rc<RefCell<HashMap<u64, El>>> = Rc::default();
+    let elements = Elements::default();
 
     // The row pressed and where, until the button comes up.
     let (pressed, set_pressed) = signal(None::<(u64, f32, f32)>);
@@ -559,7 +560,7 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
         })
     };
     let (known, known_in_band) = (elements.clone(), elements.clone());
-    let task_row = move |known: Rc<RefCell<HashMap<u64, El>>>, marks: Marks| {
+    let task_row = move |known: Elements<u64>, marks: Marks| {
         move |task: Accessor<Row>| {
             let id = task.with_untracked(|task| task.item.id);
             let element = row(state, on_command, &marks, task).on("pointerdown", move |event| {
@@ -567,16 +568,7 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
                     set_pressed.set(Some((id, pointer.page_x(), pointer.page_y())));
                 }
             });
-            known.borrow_mut().insert(id, element);
-            // (Gone with its row, unless a row of the same task took its
-            // place.)
-            let known = known.clone();
-            horizon_ui::on_cleanup(move || {
-                let mut known = known.borrow_mut();
-                if known.get(&id) == Some(&element) {
-                    known.remove(&id);
-                }
-            });
+            known.keep(id, element);
             element
         }
     };
@@ -631,9 +623,9 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
                 if let Some(origin) = page.bounds(root) {
                     set_ghost_at.set((x - origin.x as f32 + 12., y - origin.y as f32 + 12.));
                 }
-                let rows = dragged.borrow();
+                let rows = dragged.entries();
                 let over = page.under(x, y).into_iter().find_map(|element| {
-                    let (target, _) = rows.iter().find(|(_, row)| **row == element)?;
+                    let (target, _) = rows.iter().find(|(_, row)| *row == element)?;
                     Some((element, *target))
                 });
                 // A row lands among its own siblings only.

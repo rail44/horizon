@@ -2,17 +2,20 @@
 //! it, what the sessions its tasks are bound to are doing -- and each view
 //! as a pane shows it, with its commands.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::future::Future;
+use std::hash::Hash;
 use std::path::Path;
 use std::pin::Pin;
+use std::rc::Rc;
 
 use horizon_board::{Item, Store, StoreError};
 use horizon_components::{Chip, Tone};
 use horizon_ui::commands::Command;
 use horizon_ui::guest::bindings::horizon::ui::workspace;
 use horizon_ui::guest::{self, Place};
-use horizon_ui::{Accessor, Callback, Component, El, memo};
+use horizon_ui::{Accessor, Callback, Component, El, memo, on_cleanup};
 
 use crate::activity::BoardSessionActivity;
 use crate::chrome;
@@ -172,6 +175,49 @@ pub fn keyed<C: Clone + 'static>(
             })
         })
         .collect()
+}
+
+/// The elements a view has built, by the key of what each shows, as last
+/// built: a key built again takes its new element's place, and an element
+/// gone from the page is forgotten with it.
+pub struct Elements<K>(Rc<RefCell<HashMap<K, El>>>);
+
+impl<K> Clone for Elements<K> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<K> Default for Elements<K> {
+    fn default() -> Self {
+        Self(Rc::default())
+    }
+}
+
+impl<K: Clone + Eq + Hash + 'static> Elements<K> {
+    /// Keeps `element` as `key`'s until what it was built in goes.
+    pub fn keep(&self, key: K, element: El) {
+        self.0.borrow_mut().insert(key.clone(), element);
+        let kept = self.clone();
+        on_cleanup(move || {
+            let mut known = kept.0.borrow_mut();
+            if known.get(&key) == Some(&element) {
+                known.remove(&key);
+            }
+        });
+    }
+
+    /// The element kept as `key`'s, if it is still on the page.
+    pub fn get(&self, key: &K) -> Option<El> {
+        self.0.borrow().get(key).copied()
+    }
+
+    /// Every element kept, with its key.
+    pub fn entries(&self) -> Vec<(K, El)> {
+        (self.0.borrow().iter())
+            .map(|(key, element)| (key.clone(), *element))
+            .collect()
+    }
 }
 
 /// The task list of `project`'s board, with its commands.
