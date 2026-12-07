@@ -160,9 +160,8 @@ impl Quote {
     }
 }
 
-pub fn urn(id: Uuid) -> String {
-    crate::page::urn(id)
-}
+/// Every identifier an annotation carries is a `urn:uuid:` IRI.
+pub use crate::page::urn;
 
 pub fn markdown_body(value: impl Into<String>) -> TextualBody {
     TextualBody {
