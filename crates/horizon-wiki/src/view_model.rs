@@ -117,9 +117,7 @@ impl WikiPage {
     /// comment on them is drawn.
     pub fn block_of(&self, chars: Range<usize>) -> Option<usize> {
         let source = self.logical.source_range(chars)?;
-        self.blocks
-            .iter()
-            .rposition(|block| block.start <= source.start)
+        block_at(&self.blocks, &source)
     }
 
     /// The logical text of `chars`, for showing what a new comment quotes.
@@ -144,17 +142,20 @@ impl PlacedThread {
     }
 }
 
+/// The block whose start is the last at or before `source`'s: the one a
+/// source range starts in, or the last one before it when it starts in the
+/// gap between blocks.
+fn block_at(blocks: &[Range<usize>], source: &Range<usize>) -> Option<usize> {
+    blocks.iter().rposition(|block| block.start <= source.start)
+}
+
 fn place(logical: &LogicalText, blocks: &[Range<usize>], thread: Thread) -> PlacedThread {
     let anchor = thread
         .root
         .quote()
         .map_or(Anchor::Orphaned, |quote| anchor::anchor(logical, &quote));
     let source = anchor.range().and_then(|chars| logical.source_range(chars));
-    // The block holding the anchor's start, or failing that (the start
-    // sits in the gap between blocks) the last block before it.
-    let block = source
-        .as_ref()
-        .and_then(|source| blocks.iter().rposition(|block| block.start <= source.start));
+    let block = source.as_ref().and_then(|source| block_at(blocks, source));
     PlacedThread {
         thread,
         anchor,
