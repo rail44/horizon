@@ -96,6 +96,9 @@ struct Session {
     /// What the session's parts show its client, and when.
     parts: Vec<Arc<dyn Part>>,
     turns: Mutex<Turns>,
+    /// Whether another session started it, as a task: the client neither
+    /// made nor resumed it.
+    child: bool,
     /// Told when no task runs its turns any more.
     rested: tokio::sync::Notify,
     /// The state the client was told last, without its background list:
@@ -268,6 +271,7 @@ impl Agent {
             store: Arc::new(store),
             parts,
             turns: Mutex::default(),
+            child: false,
             rested: tokio::sync::Notify::new(),
             state: Mutex::default(),
         });
@@ -291,6 +295,7 @@ impl Agent {
             store: Arc::new(store),
             parts: Vec::new(),
             turns: Mutex::default(),
+            child: true,
             rested: tokio::sync::Notify::new(),
             state: Mutex::default(),
         });

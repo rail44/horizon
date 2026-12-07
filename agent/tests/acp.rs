@@ -642,6 +642,52 @@ fn a_request_this_agent_cannot_take_is_refused_with_acps_code_for_why() {
 }
 
 #[test]
+fn sessions_are_listed_by_what_was_written_last_and_by_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = serve_completions(&["ok"]);
+    configure(dir.path(), &url);
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let mut started = |cwd: &Path| {
+        std::fs::create_dir_all(cwd).unwrap();
+        let started = agent.ask(
+            "session/new",
+            json!({ "cwd": cwd, "mcpServers": [] }),
+            &mut Vec::new(),
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        started["sessionId"].as_str().unwrap().to_string()
+    };
+    let (here, there) = (dir.path().join("here"), dir.path().join("there"));
+    let first = started(&here);
+    let second = started(&there);
+    let ids = |listed: &Value| -> Vec<String> {
+        (listed["sessions"].as_array().unwrap().iter())
+            .map(|session| session["sessionId"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let listed = agent.ask("session/list", json!({}), &mut heard);
+    assert_eq!(ids(&listed), [second.clone(), first.clone()]);
+    // The one that is prompted is the one written to last.
+    prompt(&mut agent, &first, "hello", &mut heard);
+    let listed = agent.ask("session/list", json!({}), &mut heard);
+    assert_eq!(ids(&listed), [first.clone(), second.clone()]);
+    // A directory lists the sessions that work in it, and not below it.
+    let listed = agent.ask("session/list", json!({ "cwd": there }), &mut heard);
+    assert_eq!(ids(&listed), [second]);
+    let listed = agent.ask("session/list", json!({ "cwd": dir.path() }), &mut heard);
+    assert_eq!(ids(&listed), Vec::<String>::new());
+    let relative = agent.ask_refused("session/list", json!({ "cwd": "there" }));
+    assert_eq!(relative["code"], json!(-32602), "{relative}");
+    assert!(agent.end().success());
+}
+
+#[test]
 fn a_method_this_agent_does_not_have_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     configure(dir.path(), "http://127.0.0.1:9/v1");
@@ -2273,7 +2319,7 @@ fn split(bodies: &mpsc::Receiver<Value>) -> (Vec<Value>, Vec<Value>) {
 #[test]
 fn a_task_runs_in_the_background_and_its_reply_wakes_the_parent() {
     let dir = tempfile::tempdir().unwrap();
-    let (agent, session, mut heard, bodies) = tasking(
+    let (mut agent, session, mut heard, bodies) = tasking(
         dir.path(),
         vec![
             Reply::Call(
@@ -2315,6 +2361,22 @@ fn a_task_runs_in_the_background_and_its_reply_wakes_the_parent() {
     agent.updates_until(&mut heard, |message| says(message, "noted"));
     agent.updates_until(&mut heard, is_idle);
     assert_eq!(update(heard.last().unwrap())["background"], json!([]));
+    // The client asks nothing of a child but to stop: not while it runs,
+    // and not once it has ended.
+    for (method, params) in [
+        (
+            "session/prompt",
+            json!({ "sessionId": child, "prompt": [{ "type": "text", "text": "hi" }] }),
+        ),
+        (
+            "session/resume",
+            json!({ "sessionId": child, "cwd": "/tmp", "mcpServers": [] }),
+        ),
+        ("session/close", json!({ "sessionId": child })),
+    ] {
+        let refused = agent.ask_refused(method, params);
+        assert_eq!(refused["code"], json!(-32602), "{method}: {refused}");
+    }
     // The child's own session was told how its work ended.
     let ended = (heard.iter())
         .find(|message| is_idle(message) && message["params"]["sessionId"] == json!(child))

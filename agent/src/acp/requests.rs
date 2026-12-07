@@ -120,9 +120,28 @@ impl Agent {
         )
     }
 
+    /// Refuses a request that names `id` when that is a task's child, held
+    /// here or recorded: the client stops a child and what runs in it, and
+    /// asks nothing else of it.
+    fn not_a_child(&self, id: &str) -> Result<(), RpcError> {
+        let child = match self.held(id) {
+            Some(session) => session.child,
+            None => crate::task::of(&Record::at(&self.dir, id)).is_some(),
+        };
+        match child {
+            true => Err(RpcError::invalid_params(format!(
+                "session {id} is a task another session started: it takes no such request"
+            ))),
+            false => Ok(()),
+        }
+    }
+
     /// Session `id` as the agent holds it; or that it holds none.
     fn holding(self: &Arc<Self>, id: &str) -> Result<Held, RpcError> {
-        let session = self.held(id).ok_or_else(|| RpcError::no_session(id))?;
+        // (A child that ended is not held, and is still no unknown session.)
+        let session = (self.held(id)).ok_or_else(|| {
+            (self.not_a_child(id).err()).unwrap_or_else(|| RpcError::no_session(id))
+        })?;
         Ok(Held {
             agent: self.clone(),
             id: id.to_string(),
@@ -198,12 +217,19 @@ impl Answers<v2::ListSessionsRequest> for Arc<Agent> {
                 "this cursor is not one a `session/list` answer gave",
             ));
         }
+        let within = request.cwd.as_ref();
+        if let Some(within) = within {
+            given::absolute(&within.0)?;
+        }
         let sessions = (record::sessions(&self.dir).into_iter())
             .filter_map(|header| {
                 let listed = assembly::listed(&Record::at(&self.dir, &header.id))?;
                 let cwd = (self.held(&header.id)).map_or(header.cwd, |session| {
                     session.store.place().root().to_path_buf()
                 });
+                if within.is_some_and(|within| within.0 != cwd) {
+                    return None;
+                }
                 Some(v2::SessionInfo::new(v2::SessionId::new(header.id), cwd).title(listed.title))
             })
             .collect();
@@ -217,6 +243,7 @@ impl Answers<v2::ResumeSessionRequest> for Arc<Agent> {
         request: v2::ResumeSessionRequest,
     ) -> Result<v2::ResumeSessionResponse, RpcError> {
         let id = request.session_id.0.to_string();
+        self.not_a_child(&id)?;
         given::absolute(&request.cwd.0)?;
         // Whether the client asked for the conversation again; from its
         // start is the one place this agent replays from.
@@ -305,6 +332,10 @@ impl AnswersLater<v2::CloseSessionRequest> for Arc<Agent> {
         request: v2::CloseSessionRequest,
         responder: Responder<v2::CloseSessionResponse>,
     ) {
+        if let Err(refusal) = self.not_a_child(&request.session_id.0) {
+            let _ = responder.respond_with_error(refusal.into());
+            return;
+        }
         let removed = (self.sessions.lock().unwrap_or_else(PoisonError::into_inner))
             .remove(request.session_id.0.as_ref());
         let Some(session) = removed else {
@@ -332,7 +363,9 @@ impl AnswersLater<v2::PromptRequest> for Held {
     /// request is answered with the first one's message.
     fn answer_later(&self, request: v2::PromptRequest, responder: Responder<v2::PromptResponse>) {
         let Held { agent, id, session } = self;
-        let prompt = match prompt::read(&agent.takes, &request.prompt) {
+        let prompt =
+            (agent.not_a_child(id)).and_then(|()| prompt::read(&agent.takes, &request.prompt));
+        let prompt = match prompt {
             Ok(prompt) => prompt,
             Err(error) => {
                 let _ = responder.respond_with_error(error.into());
@@ -381,6 +414,7 @@ impl Answers<v2::SetSessionConfigOptionRequest> for Held {
         request: v2::SetSessionConfigOptionRequest,
     ) -> Result<v2::SetSessionConfigOptionResponse, RpcError> {
         let Held { agent, id, session } = self;
+        agent.not_a_child(id)?;
         let config_id = request.config_id.0.to_string();
         let set = options::set_of(&request.value);
         let entry = match (agent.settings.iter()).find_map(|part| part.set(&config_id, set)) {

@@ -54,14 +54,14 @@ ACP v2 がエージェントに求めることと、`horizon-agent`(`agent/`)が
 |---|---|---|---|
 | 15 | 相対パスの `cwd`: "Agents reject a request with a relative `cwd` with `-32602`."(session-setup:599) | 明記なし | [実行] `cwd: "rel/dir"` の `session/new` が成功し、一覧にも相対パスで出る。**直した(作業 1): `session/new`・`session/resume` とも `-32602` で断る** |
 | 16 | "Each server `name` **MUST** be unique within `mcpServers`. Agents reject duplicates with `-32602`."(session-setup:622)。相対パスの `command` も `-32602`(:644) | 明記なし | [実行] 同じ名前のサーバーは、セッションを作ったうえで notice になる。相対パスの `command` は [未確認]。**直した(作業 1): 同じ名前、相対パスの `command` とも `-32602` で断る** |
-| 17 | 子を名指す要求: "Agents **SHOULD** reject any other request that names a child with `-32602`."(error:60、session-setup:485、subagents:381) | SHOULD | [検証] 動いている子は親と同じ表に入っているので、子の id への `session/prompt`・`session/close`・`session/set_config_option` は普通のセッションとして通る。記録が残っていれば `session/resume` も通る |
-| 18 | "Agents **SHOULD** return the sessions with the most recent activity first."(session-list:112) | SHOULD | [検証] 作った時刻の新しい順(`record::sessions`)。動きのあった順ではない |
-| 19 | `session/list` の `cwd`: "Only sessions whose `cwd` is this same directory are returned."(session-list)。相対パスは `-32602` | 明記なし | [検証] 要求の中身を読まず、全部を返す |
+| 17 | 子を名指す要求: "Agents **SHOULD** reject any other request that names a child with `-32602`."(error:60、session-setup:485、subagents:381) | SHOULD | [検証] 動いている子は親と同じ表に入っているので、子の id への `session/prompt`・`session/close`・`session/set_config_option` は普通のセッションとして通る。記録が残っていれば `session/resume` も通る。**直した(2026-12-08): 子を名指す `session/prompt`・`session/set_config_option`・`session/resume`・`session/close` を `-32602` で断る** |
+| 18 | "Agents **SHOULD** return the sessions with the most recent activity first."(session-list:112) | SHOULD | [検証] 作った時刻の新しい順(`record::sessions`)。動きのあった順ではない。**直した(2026-12-08): 最後に書き込まれた記録の順に並べる** |
+| 19 | `session/list` の `cwd`: "Only sessions whose `cwd` is this same directory are returned."(session-list)。相対パスは `-32602` | 明記なし | [検証] 要求の中身を読まず、全部を返す。**直した(2026-12-08): `cwd` が同じセッションだけを返し、相対パスは `-32602` で断る** |
 | 20 | 親から子へのメッセージ: "Agents **SHOULD** report it as an incoming `session_message` in the child's transcript … and **SHOULD NOT** report it as a `user_message`."(prompt-lifecycle:142、subagents:263) | SHOULD | [検証] 子の最初の依頼は、子の会話に user のメッセージとして記録し、クライアントには送らない |
 | 21 | "While it is listed, the Agent **SHOULD** keep its output current whenever it can read the process output."(prompt-lifecycle:190)、"Agents **SHOULD** send all output before a concrete `exitStatus`"(tool-calls:582) | SHOULD | [検証] バックグラウンドの terminal の出力(`terminal_output_chunk`、`terminal_update.output`)を送らない。クライアントの側では、この表示は進めないと決めてある(#125) |
 | 22 | "Agents **SHOULD** report a child's configuration, when it is available, with `config_option_update` on the child session."(subagents:249) | SHOULD | [検証] 子の設定は送らない |
 | 23 | 再開のときの子: "The Agent **SHOULD** also replay the associations and child history it still has."(subagents:471) | SHOULD | [検証] 親の replay に子の履歴は入らない。動いている子の `subagent_update` は送る(`tools/jobs.rs` の `resumed`) |
-| 24 | "the Agent **SHOULD** give each of that work's unfinished tool calls a final status."(tool-calls:429、prompt-lifecycle:1070) | SHOULD | [検証] 承認待ちのまま止まった呼び出しは `failed` にする(`turns.rs` の `close_unanswered`)。実行の途中で止められた呼び出しは [未確認] |
+| 24 | "the Agent **SHOULD** give each of that work's unfinished tool calls a final status."(tool-calls:429、prompt-lifecycle:1070) | SHOULD | [検証] 承認待ちのまま止まった呼び出しは `failed` にする(`turns.rs` の `close_unanswered`)。実行の途中で止められた呼び出しは [未確認]。**確かめた(2026-12-08、[実行]): 実行の途中で止めた `bash` の呼び出しは、`idle(cancelled)` の前に `failed`(「Tool call was interrupted before completing」)を受け取る。仕様には `cancelled` の status もあるが、使っていない** |
 
 ## 3. 満たしているもの(確かめたもの)
 
