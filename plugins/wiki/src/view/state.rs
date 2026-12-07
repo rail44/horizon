@@ -426,34 +426,14 @@ impl State {
     /// the thread.
     pub(super) fn send(&self) {
         let text = self.typed.get_untracked().trim().to_string();
-        let (Some(target), Some(store), Some(path), Some(owner)) = (
-            self.target.get_untracked(),
-            self.store(),
-            self.path.get_untracked(),
-            self.held().owner.get(),
-        ) else {
+        let Some(target) = self.target.get_untracked() else {
             return;
         };
-        let Some(name) = Self::page_name(&path).filter(|_| !text.is_empty()) else {
+        let Some(written) = self.write(&target, &text) else {
             return;
-        };
-        let creator = Agent::person(owner, "owner");
-        let written = match &target {
-            Target::Selection(chars) => store
-                .ask(&name, chars.clone(), creator, markdown_body(text))
-                .map(|(page, root)| (page, root.id.clone(), Some(root.id))),
-            Target::Thread(root) => {
-                let id = self.page.get_untracked().and_then(|page| page.id);
-                match (id, self.placed(root)) {
-                    (Some(id), Some(placed)) => store
-                        .reply(id, &placed.thread.last().id, creator, markdown_body(text))
-                        .map(|_| (id, root.clone(), None)),
-                    _ => return,
-                }
-            }
         };
         match written {
-            Ok((page, root, new_root)) => {
+            Ok((store, page, root, new_root)) => {
                 // The thread's session is handed the comment apart from the
                 // view, which may go before the answer comes.
                 horizon_ui::guest::job(crate::answer::answer_thread(
@@ -482,6 +462,37 @@ impl State {
             }
             Err(error) => self.set_notice.set(Some(error.to_string())),
         }
+    }
+
+    /// Writes `text` as the owner's comment on `target`, where there is
+    /// something to write it to: the store written to, the page, the thread
+    /// the comment is in, and the thread it started where it started one.
+    fn write(
+        &self,
+        target: &Target,
+        text: &str,
+    ) -> Option<Result<(Store, uuid::Uuid, String, Option<String>), String>> {
+        let (store, path, owner) = (
+            self.store()?,
+            self.path.get_untracked()?,
+            self.held().owner.get()?,
+        );
+        let name = Self::page_name(&path).filter(|_| !text.is_empty())?;
+        let creator = Agent::person(owner, "owner");
+        Some(match target {
+            Target::Selection(chars) => store
+                .ask(&name, chars.clone(), creator, markdown_body(text))
+                .map(|(page, root)| (store.clone(), page, root.id.clone(), Some(root.id)))
+                .map_err(|error| error.to_string()),
+            Target::Thread(root) => {
+                let id = self.page.get_untracked().and_then(|page| page.id)?;
+                let placed = self.placed(root)?;
+                store
+                    .reply(id, &placed.thread.last().id, creator, markdown_body(text))
+                    .map(|_| (store.clone(), id, root.clone(), None))
+                    .map_err(|error| error.to_string())
+            }
+        })
     }
 
     pub(super) fn follow_link(&self, target: &str) {
