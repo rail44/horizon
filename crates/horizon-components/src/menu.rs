@@ -15,10 +15,10 @@ use horizon_ui::Accessor;
 use horizon_ui::Chord;
 use horizon_ui::blitz_traits::events::{DomEventData, MouseEventButton};
 use horizon_ui::keys::Key;
+use horizon_ui::signal;
 use horizon_ui::{
     Callback, Component, El, each_layout, el, prevent_default, relayout, stop_propagation,
 };
-use horizon_ui::signal;
 
 use super::{Icon, when_keys_leave};
 
@@ -267,6 +267,12 @@ impl Component for MenuButton {
             .class(styles::MENU)
             .class(move || open.get().then_some(styles::OPEN))
             .attr("tabindex", "0");
+        // The list is done, either way: shut, with the keys back on the
+        // button.
+        let shut = Callback::new(move |()| {
+            set_open(false);
+            root.focus();
+        });
         // Shut, the keys open the list; open, the list has them.
         root.keys(move || match open.get() {
             true => Vec::new(),
@@ -298,14 +304,10 @@ impl Component for MenuButton {
                 align: Align::End,
                 within,
                 on_select: Callback::new(move |index| {
-                    set_open(false);
-                    root.focus();
+                    shut.run(());
                     on_select.run(index);
                 }),
-                on_close: Callback::new(move |()| {
-                    set_open(false);
-                    root.focus();
-                }),
+                on_close: shut,
             },
         )
     }
