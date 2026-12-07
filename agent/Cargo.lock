@@ -1913,7 +1913,8 @@ dependencies = [
 [[package]]
 name = "oi-kit-agent"
 version = "0.1.0-alpha.16"
-source = "git+https://github.com/rail44/goose?rev=03da0599a53d7dfff0b9d409ac4ae0b50c4faf43#03da0599a53d7dfff0b9d409ac4ae0b50c4faf43"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0daa5b6bdf15dd57e2cbe2a78f25efb4fe650a2907b15950244a8e5f71d93eea"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1946,7 +1947,8 @@ dependencies = [
 [[package]]
 name = "oi-kit-context-management"
 version = "0.1.0-alpha.16"
-source = "git+https://github.com/rail44/goose?rev=03da0599a53d7dfff0b9d409ac4ae0b50c4faf43#03da0599a53d7dfff0b9d409ac4ae0b50c4faf43"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9770404912a088ab7b725976d561bce0ca5dfdaaf0bb3513770ec5fd2d32387d"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1962,7 +1964,8 @@ dependencies = [
 [[package]]
 name = "oi-kit-provider-types"
 version = "0.1.0-alpha.16"
-source = "git+https://github.com/rail44/goose?rev=03da0599a53d7dfff0b9d409ac4ae0b50c4faf43#03da0599a53d7dfff0b9d409ac4ae0b50c4faf43"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be8d4d3db9865f431d8723fd95861a51f886c68bf164bed0fc158fc21b6e7cee"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -1991,7 +1994,8 @@ dependencies = [
 [[package]]
 name = "oi-kit-providers"
 version = "0.1.0-alpha.16"
-source = "git+https://github.com/rail44/goose?rev=03da0599a53d7dfff0b9d409ac4ae0b50c4faf43#03da0599a53d7dfff0b9d409ac4ae0b50c4faf43"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "82fc987ba0b25c5ea832e7f556f1154914a6083bae36f2d3ef6b5a4ce710c4a3"
 dependencies = [
  "anyhow",
  "async-stream",
