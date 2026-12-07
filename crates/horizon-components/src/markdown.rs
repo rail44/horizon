@@ -753,11 +753,7 @@ impl Drawing<'_> {
             into.text(value);
             return;
         }
-        // Each character at the next equal one of the source, so the
-        // syntax around it is passed over; one with none (a decoded
-        // entity, a line ending drawn as a space) where the last left off.
-        let source = &self.source[range.clone()];
-        let mut cursor = 0;
+        // The text in runs, each drawn as its class changes.
         let mut run: (Option<usize>, String) = (None, String::new());
         let flush = |run: &mut (Option<usize>, String)| {
             let text = std::mem::take(&mut run.1);
@@ -777,15 +773,7 @@ impl Drawing<'_> {
                 }
             }
         };
-        for character in value.chars() {
-            let at = match source[cursor..].find(character) {
-                Some(found) => {
-                    let at = range.start + cursor + found;
-                    cursor += found + character.len_utf8();
-                    at
-                }
-                None => range.start + cursor,
-            };
+        for (at, character) in source_bytes(self.source, &range, value) {
             let index = covering(at);
             if index != run.0 {
                 flush(&mut run);
@@ -797,21 +785,40 @@ impl Drawing<'_> {
     }
 }
 
-/// Where the source's `at` falls in `value`, the text of the source's
-/// `range`: each character at the next equal one of the source, as
-/// [`Drawing::text`] finds them.
-fn value_index(source: &str, range: Range<usize>, value: &str, at: usize) -> usize {
+/// Each character of `value`, the text of the source's `range`, with the
+/// byte of the source it is at: the next equal one, so the syntax around it
+/// is passed over, or where the last left off for one with none (a decoded
+/// entity, a line ending drawn as a space).
+fn source_bytes<'a>(
+    source: &'a str,
+    range: &'a Range<usize>,
+    value: &'a str,
+) -> impl Iterator<Item = (usize, char)> + 'a {
     let held = &source[range.clone()];
     let mut cursor = 0;
-    for (index, character) in value.char_indices() {
-        let found = held[cursor..].find(character);
-        let position = range.start + cursor + found.unwrap_or(0);
+    value.chars().map(move |character| {
+        let at = match held[cursor..].find(character) {
+            Some(found) => {
+                let at = range.start + cursor + found;
+                cursor += found + character.len_utf8();
+                at
+            }
+            None => range.start + cursor,
+        };
+        (at, character)
+    })
+}
+
+/// Where the source's `at` falls in `value`, the text of the source's
+/// `range`: each character at the next equal one of the source, as
+/// [`source_bytes`] finds them.
+fn value_index(source: &str, range: Range<usize>, value: &str, at: usize) -> usize {
+    let mut bytes = 0;
+    for (position, character) in source_bytes(source, &range, value) {
         if position >= at {
-            return index;
+            return bytes;
         }
-        if let Some(found) = found {
-            cursor += found + character.len_utf8();
-        }
+        bytes += character.len_utf8();
     }
     value.len()
 }
