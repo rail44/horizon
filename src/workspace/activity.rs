@@ -8,6 +8,13 @@ use horizon_workspace::types::{
     Attention, BlockedOn, Doing, ProgramState, ProgramStatus, SessionActivity,
 };
 
+/// The time an activity is taken in at, in milliseconds since the epoch.
+pub(super) fn now_ms() -> u64 {
+    (std::time::SystemTime::now())
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64)
+}
+
 /// A program's report as the terminal runtime sends it, as the model
 /// keeps it: what it is doing, and its words about it.
 pub(super) fn reported(status: TerminalProgramStatus) -> (Doing, Option<String>) {

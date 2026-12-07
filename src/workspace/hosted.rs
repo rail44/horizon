@@ -19,7 +19,7 @@ use horizon_workspace::lineage::worktree_repository;
 use horizon_workspace::types::{Attention, Doing, HostedActivity};
 use horizon_workspace::{PaneId, PluginPane, SessionId, SessionKind};
 
-use super::{Shell, Start, plugins};
+use super::{Shell, Start, activity, plugins};
 use crate::provided::{Carried, ProvidedCall};
 use crate::wake::Wake;
 
@@ -82,6 +82,18 @@ struct Hosted {
     /// Its summary as the extension last gave it, which the extension
     /// gives for as long as this is held.
     summary: Option<tokio::sync::watch::Receiver<Summary>>,
+}
+
+impl Hosted {
+    /// `extension`'s session held under `held`, whose summary is followed
+    /// from here.
+    fn new(extension: &'static str, held: u32) -> Self {
+        Self {
+            extension,
+            held,
+            summary: None,
+        }
+    }
 }
 
 /// What the session list shows of a session, as its extension says it.
@@ -254,9 +266,7 @@ impl Shell {
                         .unreachable
                         .borrow_mut()
                         .insert(session);
-                    let now_ms = (std::time::SystemTime::now())
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_or(0, |since| since.as_millis() as u64);
+                    let now_ms = activity::now_ms();
                     let doing = Some(Doing::Hosted(HostedActivity::unavailable()));
                     shell.set_model.update(|model| {
                         model.set_session_activity(session, doing, Some(error), now_ms);
@@ -265,14 +275,11 @@ impl Shell {
                 }
             };
             let kept = shell.kept();
-            let replaced = kept.hosting.hosted.borrow_mut().insert(
-                session,
-                Hosted {
-                    extension,
-                    held,
-                    summary: None,
-                },
-            );
+            let replaced = kept
+                .hosting
+                .hosted
+                .borrow_mut()
+                .insert(session, Hosted::new(extension, held));
             if let Some(replaced) = replaced {
                 shell.release_held(replaced.extension, replaced.held);
             }
@@ -325,14 +332,12 @@ impl Shell {
                             return shell.start_refused(was, &error);
                         }
                     };
-                    shell.kept().hosting.hosted.borrow_mut().insert(
-                        is,
-                        Hosted {
-                            extension,
-                            held,
-                            summary: None,
-                        },
-                    );
+                    shell
+                        .kept()
+                        .hosting
+                        .hosted
+                        .borrow_mut()
+                        .insert(is, Hosted::new(extension, held));
                     shell.rename_agent_session(was, is);
                     shell.follow_summary(is);
                     shell.remake_session_panes(is);
@@ -399,9 +404,7 @@ impl Shell {
 
     /// What the session list shows of `session`, into the model.
     fn take_in_summary(&self, session: SessionId, summary: Summary) {
-        let now_ms = (std::time::SystemTime::now())
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |since| since.as_millis() as u64);
+        let now_ms = activity::now_ms();
         let doing = Some(Doing::Hosted(HostedActivity {
             state: summary.doing.clone(),
             app: summary.app,

@@ -927,9 +927,7 @@ impl Shell {
             return;
         }
         let ended = !exited.is_empty();
-        let now_ms = (std::time::SystemTime::now())
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |since| since.as_millis() as u64);
+        let now_ms = activity::now_ms();
         self.set_model.update(|model| {
             for (session, title) in titles {
                 model.set_session_derived_title(session, title.as_deref());
