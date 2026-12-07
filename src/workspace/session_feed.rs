@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use horizon_workspace::lineage::{abbreviate_directory, project_root};
 use horizon_workspace::types::{Attention, Doing, SessionActivity, SessionSummary};
-use horizon_workspace::{SessionId, Workspace};
+use horizon_workspace::{Workspace, parse_session_id};
 
 use super::Shell;
 use crate::plugin_host::{
@@ -99,25 +99,24 @@ impl Shell {
     /// Does to a session what a plugin asked. A session the workspace
     /// does not have is left alone.
     fn asked_of_session(&self, ask: SessionAsk) {
-        let named = |id: &str| id.parse::<uuid::Uuid>().ok().map(SessionId::from_uuid);
         match ask {
             SessionAsk::Show(id) => {
-                if let Some(session) = named(&id) {
+                if let Some(session) = parse_session_id(&id) {
                     self.show_session(session);
                 }
             }
             SessionAsk::Terminate(id) => {
-                if let Some(session) = named(&id) {
+                if let Some(session) = parse_session_id(&id) {
                     self.terminate_session(session);
                 }
             }
             SessionAsk::TerminateWithDerived(id) => {
-                if let Some(session) = named(&id) {
+                if let Some(session) = parse_session_id(&id) {
                     self.terminate_session_with_derived(session);
                 }
             }
             SessionAsk::OpenTerminal(id) => {
-                let directory = named(&id).and_then(|session| {
+                let directory = parse_session_id(&id).and_then(|session| {
                     (self.model).with_untracked(|model| {
                         model.session_directory(session).map(Path::to_path_buf)
                     })

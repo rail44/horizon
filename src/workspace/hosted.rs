@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use horizon_ui::El;
 use horizon_workspace::lineage::worktree_repository;
 use horizon_workspace::types::{Attention, Doing, HostedActivity};
-use horizon_workspace::{PaneId, PluginPane, SessionId, SessionKind};
+use horizon_workspace::{PaneId, PluginPane, SessionId, SessionKind, parse_session_id};
 
 use super::{Shell, Start, activity, plugins};
 use crate::provided::{Carried, ProvidedCall};
@@ -319,8 +319,7 @@ impl Shell {
                 vec![lent(held)],
                 move |shell, answer| {
                     let named = match answer.as_deref() {
-                        Ok([Carried::String(id)]) => (uuid::Uuid::parse_str(id).ok())
-                            .map(SessionId::from_uuid)
+                        Ok([Carried::String(id)]) => parse_session_id(id)
                             .ok_or_else(|| format!("{id:?} is not a session id")),
                         Ok(_) => Err("the session gave no id".to_string()),
                         Err(error) => Err(error.clone()),

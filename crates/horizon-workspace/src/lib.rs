@@ -32,7 +32,7 @@ pub use persistence::{
 };
 pub use reorder::Destination;
 pub use resize::RESIZE_STEP;
-pub use session_id::SessionId;
+pub use session_id::{SessionId, parse_session_id};
 pub use types::{PaneId, PluginPane, SessionKind, SplitAxis, Workspace};
 
 #[cfg(test)]

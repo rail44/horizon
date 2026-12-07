@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use horizon_workspace::SessionId;
+use horizon_workspace::{SessionId, parse_session_id};
 
 use super::Shell;
 use crate::finder::{Batch, Budget, End, Links, Names, Rules, walk_with};
@@ -131,8 +131,7 @@ impl Shell {
         most: u64,
         answer: FileAnswer,
     ) {
-        let root = (uuid::Uuid::parse_str(session_id).ok())
-            .map(SessionId::from_uuid)
+        let root = parse_session_id(session_id)
             .ok_or_else(|| format!("{session_id:?} is not a session id"))
             .and_then(|session| self.listing_root(extension, session));
         let root = match root {
@@ -158,8 +157,7 @@ impl Shell {
         session_id: &str,
         under_way: Arc<AtomicUsize>,
     ) -> Result<FinderListing, String> {
-        let session = (uuid::Uuid::parse_str(session_id).ok())
-            .map(SessionId::from_uuid)
+        let session = parse_session_id(session_id)
             .ok_or_else(|| format!("{session_id:?} is not a session id"))?;
         let root = self.listing_root(extension, session)?;
         let kept = self.kept();

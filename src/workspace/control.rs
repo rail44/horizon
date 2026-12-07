@@ -8,7 +8,7 @@ use horizon_control::contract::{
 use horizon_control::host::executor::{ControlRequest, error_body};
 use horizon_shell_runtime::control_invoke::{self, Command};
 use horizon_workspace::commands::{CommandId, core_commands};
-use horizon_workspace::{PaneId, PluginPane, SessionId, SessionKind, Workspace};
+use horizon_workspace::{PaneId, PluginPane, SessionId, SessionKind, Workspace, parse_session_id};
 
 use super::{Shell, Start, plugins};
 use crate::plugin::{Begins, Given, Plugin as _, SessionPlugin as _};
@@ -100,7 +100,7 @@ impl Shell {
                 let started = match &body {
                     EnvelopeBody::Ok {
                         session_id: Some(id),
-                    } => id.parse().ok().map(SessionId::from_uuid),
+                    } => parse_session_id(id),
                     _ => None,
                 };
                 let reply: super::naming::Awaiting = Box::new(reply);

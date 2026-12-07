@@ -12,7 +12,7 @@
 use horizon_ui::effect;
 use horizon_ui::{El, each_layout};
 use horizon_workspace::types::TabGroupId;
-use horizon_workspace::{Cursor, PaneId, SessionId, Workspace};
+use horizon_workspace::{Cursor, PaneId, SessionId, Workspace, parse_session_id};
 
 use super::Shell;
 use super::styles;
@@ -39,12 +39,11 @@ impl Shell {
     /// extension.
     pub(super) fn workspace_asks(&self) -> WorkspaceAsks {
         let shell = *self;
-        let named = |id: &str| id.parse::<uuid::Uuid>().ok().map(SessionId::from_uuid);
         WorkspaceAsks {
             feed: self.kept().workspace_feed.clone(),
             set_cursor: std::rc::Rc::new(move |node, session| {
                 let view = El(node);
-                let session = session.as_deref().and_then(named);
+                let session = session.as_deref().and_then(parse_session_id);
                 shell.set_held.update(|held| {
                     held.retain(|held| held.view != view);
                     if let Some(session) = session {

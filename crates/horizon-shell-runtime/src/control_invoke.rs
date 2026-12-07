@@ -3,7 +3,7 @@
 
 use horizon_control::contract::Invoke;
 use horizon_workspace::commands::CommandId;
-use horizon_workspace::{SessionId, SplitAxis};
+use horizon_workspace::{SessionId, SplitAxis, parse_session_id};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -110,10 +110,9 @@ fn nonempty_string_arg(args: &serde_json::Value, key: &str) -> Result<String, St
 
 fn session_id_arg(args: &serde_json::Value, key: &str) -> Result<SessionId, String> {
     match args.get(key) {
-        Some(serde_json::Value::String(raw)) => raw
-            .parse::<uuid::Uuid>()
-            .map(SessionId::from_uuid)
-            .map_err(|_| format!("`{key}` must be a UUID string")),
+        Some(serde_json::Value::String(raw)) => {
+            parse_session_id(raw).ok_or_else(|| format!("`{key}` must be a UUID string"))
+        }
         Some(_) => Err(format!("`{key}` must be a string")),
         None => Err(format!("`{key}` is required")),
     }
@@ -136,10 +135,9 @@ fn optional_plain_session_id_arg(
 ) -> Result<Option<SessionId>, String> {
     match args.get(key) {
         None | Some(serde_json::Value::Null) => Ok(None),
-        Some(serde_json::Value::String(raw)) => raw
-            .parse::<uuid::Uuid>()
-            .map(|uuid| Some(SessionId::from_uuid(uuid)))
-            .map_err(|_| format!("`{key}` must be a UUID string")),
+        Some(serde_json::Value::String(raw)) => parse_session_id(raw)
+            .map(Some)
+            .ok_or_else(|| format!("`{key}` must be a UUID string")),
         Some(_) => Err(format!("`{key}` must be a string")),
     }
 }
