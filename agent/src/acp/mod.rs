@@ -194,15 +194,14 @@ impl Agent {
         record: Record,
         cwd: &std::path::Path,
         servers: Vec<Server>,
-        not_taken: Vec<String>,
     ) -> Arc<Session> {
-        let (client_tools, refused) = match self.servers.session(id, cwd, servers) {
-            Ok(client_tools) => (client_tools, None),
-            Err(why) => (None, Some(why)),
+        let client_tools = match self.servers.session(id, cwd, servers) {
+            Ok(client_tools) => client_tools,
+            Err(why) => {
+                self.update(id, updates::server_not_started(&why));
+                None
+            }
         };
-        for why in not_taken.into_iter().chain(refused) {
-            self.update(id, updates::server_not_started(&why));
-        }
         if let Some(client_tools) = client_tools.clone() {
             let (out, id) = (self.out.clone(), id.to_string());
             tokio::spawn(async move {

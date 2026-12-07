@@ -51,7 +51,7 @@ ACP の側は、セッションの時機ごとに部品を呼ぶ(`Part`): 見せ
 
 子を動かす `task` の実装(`agent/src/acp/tasks.rs`)は、ターンを回す ACP の側の仕組みで子を動かすので、ACP の側にある。`session/list` の一行(タイトルと、子を出さないこと)は、セッションを持たずに記録だけから `assembly.rs` の `listed` が作り、ACP の側はそれを写す。
 
-クライアントから受け取るものも、部品の言葉で言う。エージェントが受け取るものの種類(`parts::Take`: 依頼に添えたファイル、ツールのサーバー、追加の指示文)は `assembly.rs` の `takes` が並べ、クライアントが渡したものは ACP の型を使わない値(`parts::Given`・`parts::Server`)で部品に届く。ACP の側(`agent/src/acp/given.rs`)は両向きに写すだけで、`initialize` の `capabilities.session` を `takes` から作り、`session/new`・`session/resume` の要求を `Given` に直す。ACP のどの形を受けるか(サーバーは stdio、system prompt は `append` で text の block)はここにある。受け取らない種類のものは広告せず、渡されたら system prompt は断り、サーバーは受け取らない旨を知らせる。
+クライアントから受け取るものも、部品の言葉で言う。エージェントが受け取るものの種類(`parts::Take`: 依頼に添えたファイル、ツールのサーバー、追加の指示文)は `assembly.rs` の `takes` が並べ、クライアントが渡したものは ACP の型を使わない値(`parts::Given`・`parts::Server`)で部品に届く。ACP の側(`agent/src/acp/given.rs`)は両向きに写すだけで、`initialize` の `capabilities.session` を `takes` から作り、`session/new`・`session/resume` の要求を `Given` に直す。ACP のどの形を受けるか(サーバーは stdio、system prompt は `append` で text の block)はここにある。受け取らない種類のものは広告せず、渡されたら `-32602` で断ってセッションを作らない。サーバーは、stdio でないもの、同じ名前が二つあるもの、`command` が絶対パスでないものも同じく断る。
 
 部品はセッションに設定を出せる(`parts::Settings`): 承認の mode(`approval::Modes`)と、判定のモデルがあるときの継続の判断(`continuation::Toggle`)。設定の値は記録の `option_change` に残り、部品が自分の値を記録から読む(`approval::mode`・`continuation::on`)。ACP の側は、設定を ACP の config option に写し(`acp/options.rs` の `of_settings`)、`session/set_config_option` を設定を持つ部品に回すだけで、設定の名前を知らない。モデルと effort の選び方はコア(`provider::selection`)で、その config option は ACP の側が出す。`task` の子は親の設定を写して始まり、継続の判断は子では動かない(ターンの組み立てが決める)。
 
@@ -261,7 +261,7 @@ ACP は SDK(`agent-client-protocol` 5.6.1)の上に書く。行の読み書き�
 
 三つ目に載せたまとまり(`agent/src/client_tools.rs`)。
 
-- **受け取るもの**: `session/new` と `session/resume` の `mcpServers` のうち stdio のもの(`initialize` で stdio の MCP を受けると広告する)。Horizon は、どのセッションにも `horizon mcp board --dir <dir>` と `horizon mcp wiki --dir <dir>` を渡す(`src/main.rs`)。そのディレクトリにボードや wiki がなければ、サーバーはツールを出さない。stdio でないものは、受け取らない旨を知らせて外す。
+- **受け取るもの**: `session/new` と `session/resume` の `mcpServers` のうち stdio のもの(`initialize` で stdio の MCP を受けると広告する)。Horizon は、どのセッションにも `horizon mcp board --dir <dir>` と `horizon mcp wiki --dir <dir>` を渡す(`src/main.rs`)。そのディレクトリにボードや wiki がなければ、サーバーはツールを出さない。stdio でないものが入っていれば、要求を `-32602` で断る。
 - **起動と寿命**: oi-kit の `ExtensionManager` がセッションごとにサーバーのプロセスを持ち、使い回す。`session/new` と、そのプロセスでまだ動いていないセッションの `session/resume` で、要求とは別に起こす(すでに動いているセッションは、持っているサーバーのまま)。作業場所はセッションのディレクトリ、環境は ACP の `env` と `HORIZON_SESSION_ID`(ボードが書き手の名前に使う)。sandbox には入れない。`session/close` で止め、エージェントのプロセスが終われば一緒に終わる。
 - **起動できなかったとき**: セッションは止めず、ACP の `Notice`(警告)で「サーバー X のツールはない」と知らせ、そのサーバーのツールなしで続ける。
 - **名前**: oi-kit の `<server>__<tool>`(`board__board_read`)。ビューは名前の形を前提にしていない。

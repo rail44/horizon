@@ -11,6 +11,8 @@ use agent_client_protocol::{Client, Error, JsonRpcRequest, JsonRpcResponse};
 pub(crate) struct RpcError {
     pub(crate) code: i32,
     pub(crate) message: String,
+    /// What the code has the error carry beside its message.
+    pub(crate) data: Option<serde_json::Value>,
 }
 
 impl RpcError {
@@ -18,6 +20,7 @@ impl RpcError {
         Self {
             code: -32602,
             message: message.into(),
+            data: None,
         }
     }
 
@@ -25,13 +28,28 @@ impl RpcError {
         Self {
             code: -32603,
             message: message.into(),
+            data: None,
+        }
+    }
+
+    /// A request names session `id`, which is not one the client has
+    /// started or resumed here, or is not recorded.
+    pub(crate) fn no_session(id: &str) -> Self {
+        Self {
+            code: -32002,
+            message: "Resource not found".to_string(),
+            data: Some(serde_json::json!({ "sessionId": id })),
         }
     }
 }
 
 impl From<RpcError> for Error {
     fn from(error: RpcError) -> Self {
-        Error::new(error.code, error.message)
+        let sent = Error::new(error.code, error.message);
+        match error.data {
+            Some(data) => sent.data(data),
+            None => sent,
+        }
     }
 }
 

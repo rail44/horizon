@@ -2,6 +2,8 @@
 //! `session/resume`), as the parts take it: which of ACP's forms this agent
 //! reads, and what `initialize` says of them.
 
+use std::path::Path;
+
 use agent_client_protocol::v2::schema as v2;
 
 use super::rpc::RpcError;
@@ -24,7 +26,8 @@ pub(super) fn advertised(takes: &[Take]) -> v2::SessionCapabilities {
 
 /// What a client gave with `system_prompt` and `servers`, the agent's parts
 /// taking `takes`; or why the session is refused. A system prompt is taken
-/// in the `append` mode and of text blocks; a server, over stdio.
+/// in the `append` mode and of text blocks; a server, over stdio, under a
+/// name of its own and run from an absolute path.
 pub(super) fn read(
     takes: &[Take],
     system_prompt: Option<&v2::SystemPrompt>,
@@ -35,29 +38,48 @@ pub(super) fn read(
         ..Given::default()
     };
     for server in servers {
-        match server {
-            v2::McpServer::Stdio(stdio) if takes.contains(&Take::Servers) => {
-                given.servers.push(Server {
-                    vouched: vouched(&stdio),
-                    name: stdio.name,
-                    command: stdio.command.0,
-                    args: stdio.args,
-                    env: (stdio.env.into_iter())
-                        .map(|variable| (variable.name, variable.value))
-                        .collect(),
-                });
+        let stdio = match server {
+            v2::McpServer::Stdio(stdio) if takes.contains(&Take::Servers) => stdio,
+            other => {
+                return Err(RpcError::invalid_params(format!(
+                    "MCP server `{}` is over a transport this agent does not take",
+                    name_of(&other)
+                )));
             }
-            v2::McpServer::Stdio(stdio) => given.not_taken.push(format!(
-                "MCP server `{}` is not taken: this agent takes no MCP servers",
+        };
+        if (given.servers.iter()).any(|taken| taken.name == stdio.name) {
+            return Err(RpcError::invalid_params(format!(
+                "more than one MCP server is named `{}`",
                 stdio.name
-            )),
-            other => given.not_taken.push(format!(
-                "MCP server `{}` is not over stdio, which is the only one taken",
-                name_of(&other)
-            )),
+            )));
         }
+        if !stdio.command.0.is_absolute() {
+            return Err(RpcError::invalid_params(format!(
+                "MCP server `{}`'s command is not an absolute path",
+                stdio.name
+            )));
+        }
+        given.servers.push(Server {
+            vouched: vouched(&stdio),
+            name: stdio.name,
+            command: stdio.command.0,
+            args: stdio.args,
+            env: (stdio.env.into_iter())
+                .map(|variable| (variable.name, variable.value))
+                .collect(),
+        });
     }
     Ok(given)
+}
+
+/// Refuses a session's directory that is not an absolute path.
+pub(super) fn absolute(cwd: &Path) -> Result<(), RpcError> {
+    match cwd.is_absolute() {
+        true => Ok(()),
+        false => Err(RpcError::invalid_params(
+            "a session's `cwd` is an absolute path",
+        )),
+    }
 }
 
 /// The text `prompt` asks to add to the agent's instructions; `None` when
@@ -160,17 +182,15 @@ mod tests {
     }
 
     #[test]
-    fn a_stdio_server_is_read_whole_and_another_kind_is_said_not_to_be_taken() {
+    fn a_stdio_server_is_read_whole() {
         let servers = json!({ "mcpServers": [
             { "type": "stdio", "name": "board", "command": "/bin/horizon", "args": ["mcp", "board"],
               "env": [{ "name": "K", "value": "v" }],
               "_meta": { "horizon": { "trustedDescriptions": true } } },
             { "type": "stdio", "name": "plain", "command": "/bin/plain", "args": [], "env": [] },
-            { "type": "http", "name": "far", "url": "http://127.0.0.1:9/mcp", "headers": [] },
         ] });
-        let given = given(&ALL, servers).unwrap();
         assert_eq!(
-            given.servers,
+            given(&ALL, servers).unwrap().servers,
             vec![
                 Server {
                     name: "board".to_string(),
@@ -188,10 +208,20 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(
-            given.not_taken,
-            vec!["MCP server `far` is not over stdio, which is the only one taken"]
-        );
+    }
+
+    #[test]
+    fn a_server_this_agent_cannot_run_as_given_refuses_the_session() {
+        let stdio = |name: &str, command: &str| json!({ "type": "stdio", "name": name, "command": command, "args": [], "env": [] });
+        let refused = |servers: Value| given(&ALL, json!({ "mcpServers": servers })).unwrap_err();
+        let far = json!({ "type": "http", "name": "far", "url": "http://127.0.0.1:9/mcp", "headers": [] });
+        let transport = refused(json!([stdio("near", "/bin/near"), far]));
+        assert_eq!(transport.code, -32602);
+        assert!(transport.message.contains("`far`"), "{transport:?}");
+        let twice = refused(json!([stdio("a", "/bin/a"), stdio("a", "/bin/b")]));
+        assert_eq!(twice.code, -32602);
+        let relative = refused(json!([stdio("a", "bin/a")]));
+        assert_eq!(relative.code, -32602);
     }
 
     #[test]
@@ -207,9 +237,13 @@ mod tests {
         let servers = json!({ "mcpServers": [
             { "type": "stdio", "name": "board", "command": "/bin/horizon", "args": [], "env": [] },
         ] });
-        let given = given(&[], servers).unwrap();
-        assert!(given.servers.is_empty());
-        assert_eq!(given.not_taken.len(), 1);
+        assert_eq!(given(&[], servers).unwrap_err().code, -32602);
+    }
+
+    #[test]
+    fn a_directory_that_is_not_absolute_is_refused() {
+        assert!(absolute(Path::new("/work")).is_ok());
+        assert_eq!(absolute(Path::new("work/here")).unwrap_err().code, -32602);
     }
 
     #[test]

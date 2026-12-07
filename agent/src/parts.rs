@@ -236,8 +236,6 @@ pub(crate) struct Given {
     pub(crate) instructions: Option<String>,
     /// The servers of tools it hands the session.
     pub(crate) servers: Vec<Server>,
-    /// Why each thing it gave that is not taken is not, for the person.
-    pub(crate) not_taken: Vec<String>,
 }
 
 /// A server of tools a client hands a session: a program the session runs
