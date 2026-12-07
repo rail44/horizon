@@ -12,14 +12,14 @@
 //! Snapshots (`snapshots/<uuid>.md`) keep the page as it was when a comment
 //! was made; an annotation's `TimeState.cached` names one.
 
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 #[cfg(unix)]
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 
-use std::collections::BTreeSet;
-
+use serde::Serialize;
 use uuid::Uuid;
 
 /// The progress hint's file name in `threads/`; not a page log.
@@ -68,13 +68,14 @@ impl Store {
         self.threads_dir().join(REPLYING_FILE)
     }
 
+    fn sessions_path(&self) -> PathBuf {
+        self.threads_dir().join(SESSIONS_FILE)
+    }
+
     /// The ids of the comments a session is answering now. Missing or
     /// unreadable reads as none: the file is only a progress hint.
     pub fn replying(&self) -> BTreeSet<String> {
-        std::fs::read_to_string(self.replying_path())
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+        read_json(&self.replying_path())
     }
 
     /// Puts comment `id` on the list of those being answered, or takes it
@@ -88,7 +89,6 @@ impl Store {
         if !changed {
             return Ok(());
         }
-        std::fs::create_dir_all(self.threads_dir())?;
         self.write_replying(&ids)
     }
 
@@ -102,24 +102,16 @@ impl Store {
     pub fn record_thread_session(&self, root: &str, session: &str) -> Result<()> {
         let mut sessions = self.thread_sessions();
         sessions.insert(root.to_string(), session.to_string());
-        let text = serde_json::to_string(&sessions)
-            .map_err(|error| WikiError::Invalid(error.to_string()))?;
-        std::fs::create_dir_all(self.threads_dir())?;
-        crate::page::write_atomically(&self.threads_dir().join(SESSIONS_FILE), &text)
+        write_json(&self.sessions_path(), &sessions)
     }
 
-    fn thread_sessions(&self) -> std::collections::BTreeMap<String, String> {
-        std::fs::read_to_string(self.threads_dir().join(SESSIONS_FILE))
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+    fn thread_sessions(&self) -> BTreeMap<String, String> {
+        read_json(&self.sessions_path())
     }
 
     /// Replaces the list of comments being answered, whole.
     pub fn write_replying(&self, ids: &BTreeSet<String>) -> Result<()> {
-        let text =
-            serde_json::to_string(ids).map_err(|error| WikiError::Invalid(error.to_string()))?;
-        crate::page::write_atomically(&self.replying_path(), &text)
+        write_json(&self.replying_path(), ids)
     }
 
     /// Every annotation on page `page`, in log order. A line that does not
@@ -274,7 +266,7 @@ impl Store {
 /// reply whose parent is unknown is dropped.
 pub fn assemble(annotations: Vec<Annotation>) -> Vec<Thread> {
     let mut threads: Vec<Thread> = Vec::new();
-    let mut thread_of: std::collections::HashMap<String, usize> = Default::default();
+    let mut thread_of: HashMap<String, usize> = Default::default();
     for annotation in annotations {
         match &annotation.target {
             Target::Range(_) => {
@@ -358,6 +350,22 @@ fn parse_log(raw: &[u8]) -> Vec<Annotation> {
         .lines()
         .filter_map(|line| serde_json::from_str(line).ok())
         .collect()
+}
+
+/// The JSON at `path`, or the type's default when the file is missing or
+/// unreadable: these files are hints about work in progress.
+fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Writes `value` as the JSON at `path`, atomically.
+fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    let text =
+        serde_json::to_string(value).map_err(|error| WikiError::Invalid(error.to_string()))?;
+    crate::page::write_atomically(path, &text)
 }
 
 #[cfg(test)]
