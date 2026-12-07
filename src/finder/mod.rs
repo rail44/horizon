@@ -12,7 +12,7 @@ use std::rc::Rc;
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::keys::Key;
 use horizon_ui::signal;
-use horizon_ui::{Callback, Component, El, dispatched, el, memo};
+use horizon_ui::{Callback, Component, El, Page, dispatched, el, memo};
 
 use horizon_components::{Field, LIST_ROW, Prompt, ROW_SELECTED, stepped};
 
@@ -113,6 +113,19 @@ fn row(found: &Found) -> El {
         )))
 }
 
+/// Scrolls `items` the least it takes to have the row `index` in sight.
+fn keep_in_sight(page: &Page, items: El, index: usize) {
+    let (Some((scrolled, _)), Some((_, height))) = (page.scrolled(items), page.size(items)) else {
+        return;
+    };
+    let top = index as f64 * ROW;
+    if top < scrolled {
+        items.scroll_to(0., top);
+    } else if top + ROW > scrolled + height {
+        items.scroll_to(0., top + ROW - height);
+    }
+}
+
 impl Component for Finder {
     fn view(self) -> El {
         let Finder { source, picked } = self;
@@ -171,19 +184,7 @@ impl Component for Finder {
         // The row chosen with a key is kept in sight.
         let choose = move |index: usize| {
             set_chosen.set(index);
-            dispatched(move |page| {
-                let (Some((scrolled, _)), Some((_, height))) =
-                    (page.scrolled(items), page.size(items))
-                else {
-                    return;
-                };
-                let top = index as f64 * ROW;
-                if top < scrolled {
-                    items.scroll_to(0., top);
-                } else if top + ROW > scrolled + height {
-                    items.scroll_to(0., top + ROW - height);
-                }
-            });
+            dispatched(move |page| keep_in_sight(page, items, index));
         };
         let count = move || {
             results.with(|results| {
