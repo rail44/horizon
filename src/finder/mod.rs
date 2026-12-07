@@ -14,7 +14,7 @@ use horizon_ui::keys::Key;
 use horizon_ui::signal;
 use horizon_ui::{Callback, Component, El, dispatched, el, memo};
 
-use horizon_components::{Field, LIST_ROW, Prompt, ROW_SELECTED};
+use horizon_components::{Field, LIST_ROW, Prompt, ROW_SELECTED, stepped};
 
 mod listing;
 mod source;
@@ -191,16 +191,15 @@ impl Component for Finder {
                 format!("{}/{}{more}", results.matched, results.all)
             })
         };
-        // The choice, among the files found now.
+        // The choice, among the files found now, and how many there are.
         let now = move || {
             let count = results.with_untracked(|results| results.found.len());
-            chosen.get_untracked().min(count.saturating_sub(1))
+            (chosen.get_untracked().min(count.saturating_sub(1)), count)
         };
         let step = move |by: isize| {
             move || {
-                let count = results.with_untracked(|results| results.found.len());
-                let to = (now() as isize + by).clamp(0, count.saturating_sub(1) as isize);
-                choose(to as usize);
+                let (at, count) = now();
+                choose(stepped(at, count, by));
             }
         };
         el("div")
@@ -212,7 +211,7 @@ impl Component for Finder {
                     .bind("up", step(-1))
                     .bind("tab", step(1))
                     .bind("shift+tab", step(-1)),
-                Key::new("enter", "open", move || take(now())),
+                Key::new("enter", "open", move || take(now().0)),
                 Key::when("esc", "close", || false),
             ])
             .child(
