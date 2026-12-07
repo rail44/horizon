@@ -21,6 +21,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use horizon_components::{
     AlertDialog, Dialog, Icon, LIST_ROW, MenuButton, MenuItem, MenuLabel, ROW_SELECTED,
+    when_keys_leave,
 };
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::guest::bindings::horizon::ui::session_control as control;
@@ -498,13 +499,7 @@ fn choice(
         }
     });
     // The keys gone, the list follows the workspace again.
-    effect(move |was: Option<bool>| {
-        let now = has_keys.get();
-        if was == Some(true) && !now {
-            follow();
-        }
-        now
-    });
+    when_keys_leave(has_keys, follow);
     chosen
 }
 

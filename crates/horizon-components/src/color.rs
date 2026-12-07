@@ -133,7 +133,7 @@ impl Component for ColorPicker {
         let set_open = move |to: bool| set_opened.set(to.then_some(Opened::ByPointer));
         let root = el("div").class(styles::COLOR).attr("tabindex", "0");
         // The panel shuts when the keys leave it: a press outside it.
-        when_keys_leave(root, move || {
+        when_keys_leave(root.has_focus_within(), move || {
             if open_untracked() {
                 set_open(false);
             }

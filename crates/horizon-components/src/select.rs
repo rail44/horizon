@@ -56,7 +56,7 @@ impl Component for Select {
             }
         };
         // The list shuts when the keys leave it: a press outside it.
-        when_keys_leave(root, move || {
+        when_keys_leave(root.has_focus_within(), move || {
             if open.get_untracked() {
                 set_open.set(false);
             }

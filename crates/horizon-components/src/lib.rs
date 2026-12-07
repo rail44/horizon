@@ -71,10 +71,9 @@ type Moved = Rc<dyn Fn(f32, f32)>;
 /// button came up.
 type Held = (Moved, Option<Moved>);
 
-/// Does `left` as the keys leave `element`: a press outside it, or the keys
-/// moved on.
-pub(crate) fn when_keys_leave(element: El, left: impl Fn() + 'static) {
-    let has_keys = element.has_focus_within();
+/// Does `left` as the keys leave: `has_keys` (an element's
+/// [`El::has_focus_within`]) was true and is now false.
+pub fn when_keys_leave(has_keys: Accessor<bool>, left: impl Fn() + 'static) {
     effect(move |was: Option<bool>| {
         let now = has_keys.get();
         if was == Some(true) && !now {

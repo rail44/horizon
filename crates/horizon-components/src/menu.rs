@@ -131,7 +131,7 @@ impl Component for MenuList {
             .class(move || above.get().then_some(styles::ABOVE))
             .attr("tabindex", "0");
         // Shut when the keys leave it: a press outside it.
-        when_keys_leave(root, close);
+        when_keys_leave(root.has_focus_within(), close);
         // Turned upward where it would pass the end of what it is in.
         each_layout(move |page| {
             let bounds = page
