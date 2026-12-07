@@ -57,6 +57,8 @@ pub const PLACEHOLDER: &str = "Write a message";
 /// Said above the composer when an image is pasted for an agent that takes
 /// none.
 pub const NO_IMAGES: &str = "This agent takes no images";
+/// Said above the composer when an image pasted is too large to attach.
+pub const IMAGE_TOO_LARGE: &str = "This image is too large to attach";
 /// Said in place of the files after an `@` while they are being listed.
 pub const LISTING_FILES: &str = "Listing files";
 /// Said in place of the files after an `@` when none matches.
@@ -100,6 +102,7 @@ pub fn all(count: usize, task: &Task) -> Vec<String> {
         THINKING,
         PLACEHOLDER,
         NO_IMAGES,
+        IMAGE_TOO_LARGE,
         LISTING_FILES,
         NO_FILES,
         PLACEHOLDER_ENDED,

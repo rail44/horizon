@@ -165,15 +165,15 @@ pub enum Attached {
 }
 
 impl Attached {
-    /// The image `pasted`.
-    fn pasted(pasted: &horizon_ui::PastedImage) -> Self {
+    /// The image `pasted`: none where it was too large to be handed over.
+    fn pasted(pasted: &horizon_ui::PastedImage) -> Option<Self> {
         use base64::Engine;
 
-        let held = base64::engine::general_purpose::STANDARD.encode(&pasted.bytes);
-        Self::Image {
+        let held = base64::engine::general_purpose::STANDARD.encode(pasted.bytes.as_ref()?);
+        Some(Self::Image {
             url: format!("data:{};base64,{held}", pasted.mime_type).into(),
             mime_type: pasted.mime_type.clone(),
-        }
+        })
     }
 
     /// What it is shown by: a file's name, an image's bytes, or its
@@ -253,9 +253,8 @@ struct Agent {
     /// The target of the link the pointer is on, where the link's text is
     /// not its target.
     set_link_target: Setter<Option<String>>,
-    /// An image was pasted that the agent does not take, and nothing has
-    /// been typed since.
-    set_refused: Setter<bool>,
+    /// Why an image pasted was not attached, until something is typed.
+    set_refused: Setter<Option<&'static str>>,
     /// The agent's commands whose names hold the one being typed after a
     /// leading `/`, until Escape puts them away (`docs/agent-pane-design.md`).
     offered: Accessor<Vec<SlashCommand>>,
@@ -289,7 +288,7 @@ impl Agent {
         }
         self.set_typed.set(String::new());
         self.set_attached.set(Vec::new());
-        self.set_refused.set(false);
+        self.set_refused.set(None);
         self.ask(Asked::Send(text, attached));
     }
 
@@ -463,7 +462,7 @@ fn build(view: AgentView) -> El {
     let (chosen, set_chosen) = signal(0usize);
     let (dismissed, set_dismissed) = signal(false);
     let (attached, set_attached) = signal(Vec::<Attached>::new());
-    let (refused, set_refused) = signal(false);
+    let (refused, set_refused) = signal(None::<&'static str>);
     let (link_target, set_link_target) = signal(None::<String>);
     let commands = memo(move |_| {
         shown
@@ -690,12 +689,16 @@ fn build(view: AgentView) -> El {
         |target| el("div").class(styles::LINK_TARGET).text(target),
     ));
     // An image pasted is attached, where the agent takes one; where it
-    // takes none, that is said until something is typed.
+    // takes none, or the image is too large, that is said until something
+    // is typed.
     state.field.on_paste_image(move |pasted| {
         if takes_images.get_untracked() {
-            state.attach(Attached::pasted(pasted));
+            match Attached::pasted(pasted) {
+                Some(image) => state.attach(image),
+                None => set_refused.set(Some(chrome::IMAGE_TOO_LARGE)),
+            }
         } else {
-            set_refused.set(true);
+            set_refused.set(Some(chrome::NO_IMAGES));
         }
     });
     let composer = composer.child(
@@ -721,8 +724,8 @@ fn build(view: AgentView) -> El {
                 },
             ))
             .children(built(
-                move || refused.get().then_some(()),
-                |()| el("div").class(styles::REFUSED).text(chrome::NO_IMAGES),
+                move || refused.get(),
+                |refused| el("div").class(styles::REFUSED).text(refused),
             ))
             .child(el("div").class(styles::FIELD).child(Field {
                 input: state.field,
@@ -739,7 +742,7 @@ fn build(view: AgentView) -> El {
                     if began {
                         state.ask(Asked::ListFiles);
                     }
-                    state.set_refused.set(false);
+                    state.set_refused.set(None);
                     state.set_typed.set(typed);
                     state.set_dismissed.set(false);
                     state.set_chosen.set(0);

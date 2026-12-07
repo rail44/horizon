@@ -981,6 +981,22 @@ fn an_image_pasted_in_a_format_not_drawn_is_attached_by_its_formats_name() {
     assert_eq!(attached(&opened, sent), ["image/tiff"]);
 }
 
+/// An image pasted that is too large to be handed over is not attached:
+/// the composer says so.
+#[test]
+fn an_image_pasted_that_is_too_large_is_refused() {
+    let (opened, _) = among_files("large", &["--images"]);
+    let composer = opened.all("composer")[0];
+    let field = focused(&opened).expect("the focus");
+    let large = vec![0; horizon_ui::image_paste::LIMIT + 1];
+    assert!(horizon_ui::image_paste::paste(field, "image/png", large));
+    opened.app.resolve();
+    opened.until("the refusal", || {
+        opened.text().contains("This image is too large to attach")
+    });
+    assert!(attached(&opened, composer).is_empty());
+}
+
 /// An image pasted for an agent that takes none is not attached: the
 /// composer says so until something is typed.
 #[test]

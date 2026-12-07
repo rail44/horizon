@@ -1,6 +1,6 @@
 //! An image pasted from the clipboard: handed to the field the paste was
-//! made in, and to no other, while the focus is still there and it is no
-//! larger than [`horizon_ui::image_paste::LIMIT`].
+//! made in, and to no other, while the focus is still there; without its
+//! bytes where it is larger than [`horizon_ui::image_paste::LIMIT`].
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -73,7 +73,7 @@ fn an_image_pasted_is_handed_to_the_field_it_was_pasted_into_with_its_type_and_b
         *page.heard.borrow(),
         [PastedImage {
             mime_type: "image/png".to_string(),
-            bytes: PNG.to_vec(),
+            bytes: Some(PNG.to_vec()),
         }]
     );
     // A second paste is handed over again.
@@ -115,13 +115,14 @@ fn an_image_pasted_is_not_handed_over_once_the_field_is_gone() {
 }
 
 #[test]
-fn an_image_larger_than_the_limit_is_dropped() {
+fn an_image_larger_than_the_limit_is_handed_over_without_its_bytes() {
     let page = open(false);
-    assert!(!page.pasted(vec![0; LIMIT + 1]));
-    assert!(page.heard.borrow().is_empty());
-    // (The largest that is taken is.)
+    assert!(page.pasted(vec![0; LIMIT + 1]));
     assert!(page.pasted(vec![0; LIMIT]));
-    assert_eq!(page.heard.borrow().len(), 1);
+    let held: Vec<_> = (page.heard.borrow().iter())
+        .map(|image| image.bytes.as_ref().map(Vec::len))
+        .collect();
+    assert_eq!(held, [None, Some(LIMIT)]);
 }
 
 #[test]

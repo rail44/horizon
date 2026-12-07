@@ -92,9 +92,7 @@ fn pasted() -> El {
         .attr("tabindex", "0")
         .text(move || said.get())
         .on_paste_image(move |image| {
-            let hex: String = image
-                .bytes
-                .iter()
+            let hex: String = (image.bytes.iter().flatten())
                 .map(|byte| format!("{byte:02x}"))
                 .collect();
             set_said.set(format!("{} {hex}", image.mime_type));

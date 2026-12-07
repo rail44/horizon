@@ -282,10 +282,11 @@ interface events {
     }
 
     /// An image pasted from the clipboard into a field that takes one:
-    /// its MIME type, and its bytes as the clipboard held them.
+    /// its MIME type, and its bytes as the clipboard held them, which
+    /// one too large to be handed over comes without.
     record pasted-image {
         mime-type: string,
-        bytes: list<u8>,
+        bytes: option<list<u8>>,
     }
 
     /// All of what happened, by the kind of event.

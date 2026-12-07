@@ -4,14 +4,14 @@
 //! A view takes images with [`El::on_paste_image`](crate::El::on_paste_image).
 //! Where the focus is in such a field, the shell asks the clipboard for an
 //! image in place of its text, and hands it to that field alone: not once
-//! the focus has moved from it, and not one larger than [`LIMIT`] (board
-//! #140).
+//! the focus has moved from it. One larger than [`LIMIT`] is handed over
+//! without its bytes (board #140).
 
 /// The name of the event a view hears a pasted image as.
 pub const EVENT: &str = "paste-image";
 
-/// The most an image pasted may be, as a view is handed it: a larger one
-/// is dropped (board #140).
+/// The most an image pasted may be, as a view is handed it: of a larger
+/// one it is told only that it was pasted (board #140).
 pub const LIMIT: usize = 16 << 20;
 
 /// An image pasted, as a view that takes one is handed it.
@@ -20,8 +20,9 @@ pub struct PastedImage {
     /// The MIME type of the bytes, as the clipboard named the format
     /// they were read in.
     pub mime_type: String,
-    /// The bytes, as the clipboard held them.
-    pub bytes: Vec<u8>,
+    /// The bytes, as the clipboard held them: none where they are more
+    /// than [`LIMIT`].
+    pub bytes: Option<Vec<u8>>,
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -63,9 +64,6 @@ mod host {
     /// nearest element at it or around it that takes one hears it.
     /// Whether it was handed over.
     pub fn paste(field: NodeId, mime_type: &str, bytes: Vec<u8>) -> bool {
-        if bytes.len() > LIMIT {
-            return false;
-        }
         let shared = shared();
         let still_the_field = {
             let document = shared.document.borrow();
@@ -80,7 +78,7 @@ mod host {
         enter(&shared);
         taker(&PastedImage {
             mime_type: mime_type.to_string(),
-            bytes,
+            bytes: (bytes.len() <= LIMIT).then_some(bytes),
         });
         // What the handler wrote, as a paste of text's handler's is.
         crate::frame::run_effects(&shared);
