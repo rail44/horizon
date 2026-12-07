@@ -42,6 +42,7 @@ mod handover;
 mod hub;
 mod next_image;
 mod pty;
+mod session;
 mod terminal;
 
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
