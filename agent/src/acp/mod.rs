@@ -5,6 +5,7 @@
 mod given;
 mod options;
 mod prompt;
+mod requests;
 mod rpc;
 mod tasks;
 mod tool_calls;
@@ -16,19 +17,17 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use agent_client_protocol::schema::ProtocolVersion;
-use agent_client_protocol::v2::{ConnectionTo, schema as v2};
-use agent_client_protocol::{Agent as AcpAgent, Client, ConnectTo, Stdio};
-use oi_kit_provider_types::conversation::message::MessageContent;
+use agent_client_protocol::v2::schema as v2;
+use agent_client_protocol::{ConnectTo, Stdio};
 use tokio_util::sync::CancellationToken;
 
 use crate::client_tools::Servers;
 use crate::decision::Decisions;
-use crate::parts::{Calls, Item, Part, Server, Settings, Show, Shown, Take};
+use crate::parts::{Calls, Part, Server, Settings, Show, Shown, Take};
 use crate::provider::Models;
-use crate::record::{self, Entry, Record, Section};
+use crate::record::Record;
 use crate::tools::place::Places;
-use crate::turn::{Store, first_sections};
+use crate::turn::Store;
 use crate::{DecisionModel, ModelChoice, Services, Start};
 use crate::{assembly, provider};
 use rpc::{Out, RpcError};
@@ -64,22 +63,6 @@ pub async fn serve(start: Start) -> anyhow::Result<()> {
     let served = agent.clone().connection().connect_to(Stdio::new()).await;
     agent.end();
     served.map_err(|error| anyhow::anyhow!("{}: {}", error.code, error.message))
-}
-
-/// Registers one request of the client's: `$answer` is what the agent
-/// `$agent` answers `$request` with.
-macro_rules! on_request {
-    ($builder:expr, $agent:expr, |$this:ident, $request:ident: $type:ty| $answer:expr) => {{
-        let agent = $agent.clone();
-        $builder.on_receive_request(
-            async move |$request: $type, responder, connection: ConnectionTo<Client>| {
-                agent.out.bind(&connection);
-                let $this = &agent;
-                rpc::answer(responder, $answer)
-            },
-            agent_client_protocol::on_receive_request!(),
-        )
-    }};
 }
 
 struct Agent {
@@ -146,217 +129,6 @@ enum Work {
 }
 
 impl Agent {
-    /// The connection a client is served on: what the agent answers each of
-    /// its requests with, and what it does at each of its notifications.
-    fn connection(self: Arc<Self>) -> impl ConnectTo<Client> {
-        let builder = AcpAgent.v2().name("horizon-agent");
-        let builder = on_request!(builder, self, |agent, request: v2::InitializeRequest| Ok(
-            agent.initialize(request)
-        ));
-        let builder = on_request!(builder, self, |agent, request: v2::NewSessionRequest| agent
-            .new_session(request));
-        let builder = on_request!(
-            builder,
-            self,
-            |agent, _request: v2::ListSessionsRequest| Ok(agent.list())
-        );
-        let builder = on_request!(builder, self, |agent, request: v2::ResumeSessionRequest| {
-            agent.resume(request)
-        });
-        let builder = on_request!(builder, self, |agent, request: v2::PromptRequest| agent
-            .prompt(request));
-        let builder = on_request!(
-            builder,
-            self,
-            |agent, request: v2::SetSessionConfigOptionRequest| agent.set_config_option(request)
-        );
-        let builder = on_request!(builder, self, |agent, request: v2::CloseSessionRequest| Ok(
-            agent.close(request)
-        ));
-        let builder = on_request!(
-            builder,
-            self,
-            |agent, request: v2::CancelTerminalRequest| { agent.cancel_terminal(request) }
-        );
-        builder.on_receive_notification(
-            async move |cancel: v2::CancelSessionNotification,
-                        _connection: ConnectionTo<Client>| {
-                self.cancelled(&cancel);
-                Ok(())
-            },
-            agent_client_protocol::on_receive_notification!(),
-        )
-    }
-
-    /// The client stops what session `cancel` names does.
-    fn cancelled(&self, cancel: &v2::CancelSessionNotification) {
-        // A session another one runs in its background is stopped by the
-        // part that runs it.
-        let child = Item::Subagent(cancel.session_id.0.to_string());
-        let sessions: Vec<Arc<Session>> =
-            (self.sessions.lock().unwrap_or_else(PoisonError::into_inner))
-                .values()
-                .cloned()
-                .collect();
-        if (sessions.iter()).any(|session| session.parts.iter().any(|part| part.cancel(&child))) {
-            return;
-        }
-        if let Some(session) = self.held(&cancel.session_id.0) {
-            session.cancel();
-        }
-    }
-
-    fn initialize(&self, request: v2::InitializeRequest) -> v2::InitializeResponse {
-        let _ = request;
-        v2::InitializeResponse::new(
-            ProtocolVersion::V2,
-            v2::Implementation::new("horizon-agent", env!("CARGO_PKG_VERSION")),
-        )
-        .capabilities(v2::AgentCapabilities::new().session(given::advertised(&self.takes)))
-    }
-
-    /// A new session in `request`'s directory, its system prompt the agent's
-    /// own sections and then, when the client gave them, its instructions.
-    fn new_session(
-        self: &Arc<Self>,
-        request: v2::NewSessionRequest,
-    ) -> Result<v2::NewSessionResponse, RpcError> {
-        let given = given::read(
-            &self.takes,
-            request.system_prompt.as_ref(),
-            request.mcp_servers,
-        )?;
-        let id = uuid::Uuid::new_v4().to_string();
-        let record = Record::create(&self.dir, &id, &request.cwd.0).map_err(internal)?;
-        let cwd = request.cwd.0.clone();
-        let mut sections = first_sections(&request.cwd.0);
-        sections.extend(given.instructions.map(|text| Section {
-            name: "instructions".to_string(),
-            text: Some(text),
-        }));
-        (record.append([Entry::Prompt { sections }])).map_err(internal)?;
-        self.hold(&id, record, &cwd, given.servers, given.not_taken);
-        let options = self.config_options(&id);
-        self.list_models_for(&id);
-        Ok(v2::NewSessionResponse::new(v2::SessionId::new(id)).config_options(options))
-    }
-
-    /// The sessions recorded here, each in the directory it works in: one
-    /// held here that entered a worktree, in the worktree.
-    fn list(&self) -> v2::ListSessionsResponse {
-        let sessions = (record::sessions(&self.dir).into_iter())
-            .filter_map(|header| {
-                let listed = assembly::listed(&Record::at(&self.dir, &header.id))?;
-                let cwd = (self.held(&header.id)).map_or(header.cwd, |session| {
-                    session.store.place().root().to_path_buf()
-                });
-                Some(v2::SessionInfo::new(v2::SessionId::new(header.id), cwd).title(listed.title))
-            })
-            .collect();
-        v2::ListSessionsResponse::new(sessions)
-    }
-
-    fn resume(
-        self: &Arc<Self>,
-        request: v2::ResumeSessionRequest,
-    ) -> Result<v2::ResumeSessionResponse, RpcError> {
-        let id = request.session_id.0.to_string();
-        // Whether the client asked for the conversation again; from its
-        // start is the one place this agent replays from.
-        let replays = match &request.replay_from {
-            None => false,
-            Some(v2::ReplayFrom::Start(_)) => true,
-            Some(_) => {
-                return Err(RpcError::invalid_params(
-                    "this agent replays a session only from its start",
-                ));
-            }
-        };
-        let session = match self.held(&id) {
-            Some(session) => session,
-            None => {
-                let record = Record::at(&self.dir, &id);
-                if !record.exists() {
-                    return Err(RpcError::invalid_params(format!("no session {id}")));
-                }
-                let header = record.header().map_err(internal)?;
-                // A session already held here keeps the servers it has.
-                let given = given::read(&self.takes, None, request.mcp_servers)?;
-                self.hold(&id, record, &header.cwd, given.servers, given.not_taken)
-            }
-        };
-        let loaded = session.store.load().map_err(internal)?;
-        // Its options, before its history: the client reads them from the
-        // update.
-        let options = self.config_options(&id);
-        self.update(&id, updates::options(options.clone()));
-        self.list_models_for(&id);
-        if replays {
-            let root = session.store.place().root().to_path_buf();
-            for update in updates::replay(&loaded.folded.conversation, &root, &self.calls) {
-                self.update(&id, update);
-            }
-            self.update(&id, updates::replayed());
-        }
-        // What its parts show, before a state lists what runs.
-        for part in &session.parts {
-            for shown in part.resumed() {
-                self.show(&id, shown);
-            }
-        }
-        // Calls that waited for a person when the session stopped are put to
-        // the client again.
-        if session.busy() {
-            return Ok(v2::ResumeSessionResponse::new().config_options(options.clone()));
-        }
-        let waits = (loaded.folded.conversation.iter()).any(|message| {
-            (message.content.iter())
-                .any(|content| matches!(content, MessageContent::ActionRequired(_)))
-        });
-        if waits && self.start(&id, &session, Work::Settle) {
-            return Ok(v2::ResumeSessionResponse::new().config_options(options.clone()));
-        }
-        self.update(&id, updates::idle(None));
-        Ok(v2::ResumeSessionResponse::new().config_options(options.clone()))
-    }
-
-    fn prompt(
-        self: &Arc<Self>,
-        request: v2::PromptRequest,
-    ) -> Result<v2::PromptResponse, RpcError> {
-        let id = request.session_id.0.to_string();
-        let session = (self.held(&id))
-            .ok_or_else(|| RpcError::invalid_params(format!("no session {id} here")))?;
-        let prompt = prompt::read(&self.takes, &request.prompt)?;
-        let message_id = format!("msg_{}", uuid::Uuid::new_v4().simple());
-        for part in &session.parts {
-            part.prompted(&prompt.text);
-        }
-        let work = Work::Input {
-            message_id: message_id.clone(),
-            content: prompt.content,
-            sent: prompt.sent,
-        };
-        self.start(&id, &session, work);
-        Ok(v2::PromptResponse::new(v2::MessageId::new(message_id)))
-    }
-
-    fn close(&self, request: v2::CloseSessionRequest) -> v2::CloseSessionResponse {
-        let removed = (self.sessions.lock().unwrap_or_else(PoisonError::into_inner))
-            .remove(request.session_id.0.as_ref());
-        if let Some(session) = removed {
-            session.cancel();
-            let (servers, id) = (self.servers.clone(), request.session_id.0.to_string());
-            for part in &session.parts {
-                for shown in part.closed() {
-                    self.tell(&id, &shown);
-                }
-            }
-            tokio::spawn(async move { servers.release(&id).await });
-        }
-        v2::CloseSessionResponse::new()
-    }
-
     /// Session `id`'s config options: its mechanisms' alone when there is
     /// no model to run on; none when there is no such session here.
     fn config_options(&self, id: &str) -> Vec<v2::SessionConfigOption> {
@@ -396,36 +168,6 @@ impl Agent {
                 agent.update(&id, updates::options(options));
             }
         });
-    }
-
-    /// Records the change `request` asks for, from the session's next turn
-    /// on; the options as they are then, told first as an update.
-    fn set_config_option(
-        &self,
-        request: v2::SetSessionConfigOptionRequest,
-    ) -> Result<v2::SetSessionConfigOptionResponse, RpcError> {
-        let id = request.session_id.0.to_string();
-        let session = (self.held(&id))
-            .ok_or_else(|| RpcError::invalid_params(format!("no session {id} here")))?;
-        let config_id = request.config_id.0.to_string();
-        let set = options::set_of(&request.value);
-        let entry = match (self.settings.iter()).find_map(|part| part.set(&config_id, set)) {
-            Some(value) => Entry::OptionChange {
-                config_id,
-                value: value.map_err(RpcError::invalid_params)?,
-            },
-            None => {
-                let models = (self.models.as_ref())
-                    .map_err(|why| RpcError::invalid_params(format!("no option to set: {why}")))?;
-                let loaded = session.store.load().map_err(internal)?;
-                let selection = provider::selection(models, &loaded.folded);
-                options::change(models, &selection, &config_id, &request.value)?
-            }
-        };
-        (session.store.record.append([entry])).map_err(internal)?;
-        let options = self.config_options(&id);
-        self.update(&id, updates::options(options.clone()));
-        Ok(v2::SetSessionConfigOptionResponse::new(options))
     }
 
     /// Queues `work` for `session`; whether this started the task that
@@ -585,23 +327,6 @@ impl Agent {
         {
             self.start(id, &session, Work::Reports);
         }
-    }
-
-    /// Stops the background terminal a `terminal/cancel` request names.
-    fn cancel_terminal(
-        &self,
-        request: v2::CancelTerminalRequest,
-    ) -> Result<v2::CancelTerminalResponse, RpcError> {
-        let (session_id, terminal) = (&*request.session_id.0, &*request.terminal_id.0);
-        let session = (self.held(session_id))
-            .ok_or_else(|| RpcError::invalid_params(format!("no session {session_id} here")))?;
-        let item = Item::Terminal(terminal.to_string());
-        if !(session.parts.iter()).any(|part| part.cancel(&item)) {
-            return Err(RpcError::invalid_params(format!(
-                "no running terminal {terminal}"
-            )));
-        }
-        Ok(v2::CancelTerminalResponse::new())
     }
 
     /// The client is gone: every turn stops, and every background job ends.

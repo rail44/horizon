@@ -107,7 +107,7 @@ ACP の側は、セッションの時機ごとに部品を呼ぶ(`Part`): 見せ
 
 ランタイムは Horizon のワークスペースの外に、自分のワークスペース(`agent/`、自分の `Cargo.lock`)として置く。ビルドの出力はルートの `target/` に置くので、バイナリは `target/<profile>/horizon-agent` にできる。
 
-ACP は SDK(`agent-client-protocol` 5.6.1)の上に書く。行の読み書き、要求の id、要求の型ごとの振り分け、クライアントへの要求とその取り下げ(`$/cancel_request`)は SDK が受け持ち、ランタイムは要求の型ごとに答えを登録する(`agent/src/acp/mod.rs` の `connection`)。型は SDK が固定する schema 1.22.0 の v2 で、`plugins/agent` と同じ版である。
+ACP は SDK(`agent-client-protocol` 5.6.1)の上に書く。行の読み書き、要求の id、要求の型ごとの振り分け、クライアントへの要求とその取り下げ(`$/cancel_request`)は SDK が受け持ち、ランタイムは要求の型ごとに、答えるものを実装する(`agent/src/acp/requests.rs` の `Answers<要求>`)。答えるのは、エージェント自身(`initialize`・`session/new`・`session/list`・`session/resume`・`session/close`)か、要求が名指すセッション(`session/prompt`・`session/set_config_option`・`terminal/cancel`)で、後者は持っているセッションを一か所で引いてから渡す。答える要求の一覧は `connection` にあり、ACP の要求を足すときは実装を一つ書いて一覧に型を足す。型は SDK が固定する schema 1.22.0 の v2 で、`plugins/agent` と同じ版である。
 
 - SDK は `initialize` が済むまで、ほかの要求を `-32600` で断る。
 - クライアントが去ると、SDK は答えを待っている要求をエラーで終わらせる。承認の要求がそうして終わったときは答えとして扱わず、ターンが止められるまで待つ(`agent/src/acp/turns.rs` の `ask`)。記録には承認待ちのまま残り、resume で尋ね直す。

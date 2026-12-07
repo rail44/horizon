@@ -1,0 +1,325 @@
+//! The client's requests: what answers each, the agent itself or a session
+//! it holds, and the connection that brings them.
+
+use std::sync::{Arc, PoisonError};
+
+use agent_client_protocol::schema::ProtocolVersion;
+use agent_client_protocol::v2::{ConnectionTo, schema as v2};
+use agent_client_protocol::{Agent as AcpAgent, Client, ConnectTo};
+use oi_kit_provider_types::conversation::message::MessageContent;
+
+use super::rpc::{self, Answers, RpcError};
+use super::{Agent, Session, Work, given, internal, options, prompt, updates};
+use crate::parts::Item;
+use crate::record::{self, Entry, Record, Section};
+use crate::turn::first_sections;
+use crate::{assembly, provider};
+
+/// A session the agent holds, as a request that names it reaches it.
+struct Held {
+    agent: Arc<Agent>,
+    id: String,
+    session: Arc<Session>,
+}
+
+/// The connection that answers the requests listed: those `of_agent` by
+/// `$agent` itself, those `of_session` by the session each names, which
+/// the agent holds.
+macro_rules! answers {
+    (
+        $agent:expr,
+        of_agent: [$($of_agent:ty),* $(,)?],
+        of_session: [$($of_session:ty),* $(,)?] $(,)?
+    ) => {{
+        let builder = AcpAgent.v2().name("horizon-agent");
+        $(
+            let agent = $agent.clone();
+            let builder = builder.on_receive_request(
+                async move |request: $of_agent, responder, connection: ConnectionTo<Client>| {
+                    agent.out.bind(&connection);
+                    rpc::answer(responder, agent.answer(request))
+                },
+                agent_client_protocol::on_receive_request!(),
+            );
+        )*
+        $(
+            let agent = $agent.clone();
+            let builder = builder.on_receive_request(
+                async move |request: $of_session, responder, connection: ConnectionTo<Client>| {
+                    agent.out.bind(&connection);
+                    let held = agent.holding(&request.session_id.0);
+                    rpc::answer(responder, held.and_then(|held| held.answer(request)))
+                },
+                agent_client_protocol::on_receive_request!(),
+            );
+        )*
+        builder
+    }};
+}
+
+impl Agent {
+    /// The connection a client is served on: what answers each of its
+    /// requests, and what the agent does at each of its notifications.
+    pub(super) fn connection(self: Arc<Self>) -> impl ConnectTo<Client> {
+        let builder = answers!(
+            self,
+            of_agent: [
+                v2::InitializeRequest,
+                v2::NewSessionRequest,
+                v2::ListSessionsRequest,
+                v2::ResumeSessionRequest,
+                v2::CloseSessionRequest,
+            ],
+            of_session: [
+                v2::PromptRequest,
+                v2::SetSessionConfigOptionRequest,
+                v2::CancelTerminalRequest,
+            ],
+        );
+        builder.on_receive_notification(
+            async move |cancel: v2::CancelSessionNotification,
+                        _connection: ConnectionTo<Client>| {
+                self.cancelled(&cancel);
+                Ok(())
+            },
+            agent_client_protocol::on_receive_notification!(),
+        )
+    }
+
+    /// Session `id` as the agent holds it; or that it holds none.
+    fn holding(self: &Arc<Self>, id: &str) -> Result<Held, RpcError> {
+        let session = (self.held(id))
+            .ok_or_else(|| RpcError::invalid_params(format!("no session {id} here")))?;
+        Ok(Held {
+            agent: self.clone(),
+            id: id.to_string(),
+            session,
+        })
+    }
+
+    /// The client stops what session `cancel` names does.
+    fn cancelled(&self, cancel: &v2::CancelSessionNotification) {
+        // A session another one runs in its background is stopped by the
+        // part that runs it.
+        let child = Item::Subagent(cancel.session_id.0.to_string());
+        let sessions: Vec<Arc<Session>> =
+            (self.sessions.lock().unwrap_or_else(PoisonError::into_inner))
+                .values()
+                .cloned()
+                .collect();
+        if (sessions.iter()).any(|session| session.parts.iter().any(|part| part.cancel(&child))) {
+            return;
+        }
+        if let Some(session) = self.held(&cancel.session_id.0) {
+            session.cancel();
+        }
+    }
+}
+
+impl Answers<v2::InitializeRequest> for Arc<Agent> {
+    fn answer(&self, _request: v2::InitializeRequest) -> Result<v2::InitializeResponse, RpcError> {
+        Ok(v2::InitializeResponse::new(
+            ProtocolVersion::V2,
+            v2::Implementation::new("horizon-agent", env!("CARGO_PKG_VERSION")),
+        )
+        .capabilities(v2::AgentCapabilities::new().session(given::advertised(&self.takes))))
+    }
+}
+
+impl Answers<v2::NewSessionRequest> for Arc<Agent> {
+    /// A new session in `request`'s directory, its system prompt the agent's
+    /// own sections and then, when the client gave them, its instructions.
+    fn answer(&self, request: v2::NewSessionRequest) -> Result<v2::NewSessionResponse, RpcError> {
+        let given = given::read(
+            &self.takes,
+            request.system_prompt.as_ref(),
+            request.mcp_servers,
+        )?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let record = Record::create(&self.dir, &id, &request.cwd.0).map_err(internal)?;
+        let cwd = request.cwd.0.clone();
+        let mut sections = first_sections(&request.cwd.0);
+        sections.extend(given.instructions.map(|text| Section {
+            name: "instructions".to_string(),
+            text: Some(text),
+        }));
+        (record.append([Entry::Prompt { sections }])).map_err(internal)?;
+        self.hold(&id, record, &cwd, given.servers, given.not_taken);
+        let options = self.config_options(&id);
+        self.list_models_for(&id);
+        Ok(v2::NewSessionResponse::new(v2::SessionId::new(id)).config_options(options))
+    }
+}
+
+impl Answers<v2::ListSessionsRequest> for Arc<Agent> {
+    /// The sessions recorded here, each in the directory it works in: one
+    /// held here that entered a worktree, in the worktree.
+    fn answer(
+        &self,
+        _request: v2::ListSessionsRequest,
+    ) -> Result<v2::ListSessionsResponse, RpcError> {
+        let sessions = (record::sessions(&self.dir).into_iter())
+            .filter_map(|header| {
+                let listed = assembly::listed(&Record::at(&self.dir, &header.id))?;
+                let cwd = (self.held(&header.id)).map_or(header.cwd, |session| {
+                    session.store.place().root().to_path_buf()
+                });
+                Some(v2::SessionInfo::new(v2::SessionId::new(header.id), cwd).title(listed.title))
+            })
+            .collect();
+        Ok(v2::ListSessionsResponse::new(sessions))
+    }
+}
+
+impl Answers<v2::ResumeSessionRequest> for Arc<Agent> {
+    fn answer(
+        &self,
+        request: v2::ResumeSessionRequest,
+    ) -> Result<v2::ResumeSessionResponse, RpcError> {
+        let id = request.session_id.0.to_string();
+        // Whether the client asked for the conversation again; from its
+        // start is the one place this agent replays from.
+        let replays = match &request.replay_from {
+            None => false,
+            Some(v2::ReplayFrom::Start(_)) => true,
+            Some(_) => {
+                return Err(RpcError::invalid_params(
+                    "this agent replays a session only from its start",
+                ));
+            }
+        };
+        let session = match self.held(&id) {
+            Some(session) => session,
+            None => {
+                let record = Record::at(&self.dir, &id);
+                if !record.exists() {
+                    return Err(RpcError::invalid_params(format!("no session {id}")));
+                }
+                let header = record.header().map_err(internal)?;
+                // A session already held here keeps the servers it has.
+                let given = given::read(&self.takes, None, request.mcp_servers)?;
+                self.hold(&id, record, &header.cwd, given.servers, given.not_taken)
+            }
+        };
+        let loaded = session.store.load().map_err(internal)?;
+        // Its options, before its history: the client reads them from the
+        // update.
+        let options = self.config_options(&id);
+        self.update(&id, updates::options(options.clone()));
+        self.list_models_for(&id);
+        if replays {
+            let root = session.store.place().root().to_path_buf();
+            for update in updates::replay(&loaded.folded.conversation, &root, &self.calls) {
+                self.update(&id, update);
+            }
+            self.update(&id, updates::replayed());
+        }
+        // What its parts show, before a state lists what runs.
+        for part in &session.parts {
+            for shown in part.resumed() {
+                self.show(&id, shown);
+            }
+        }
+        // Calls that waited for a person when the session stopped are put to
+        // the client again.
+        if session.busy() {
+            return Ok(v2::ResumeSessionResponse::new().config_options(options.clone()));
+        }
+        let waits = (loaded.folded.conversation.iter()).any(|message| {
+            (message.content.iter())
+                .any(|content| matches!(content, MessageContent::ActionRequired(_)))
+        });
+        if waits && self.start(&id, &session, Work::Settle) {
+            return Ok(v2::ResumeSessionResponse::new().config_options(options.clone()));
+        }
+        self.update(&id, updates::idle(None));
+        Ok(v2::ResumeSessionResponse::new().config_options(options.clone()))
+    }
+}
+
+impl Answers<v2::CloseSessionRequest> for Arc<Agent> {
+    fn answer(
+        &self,
+        request: v2::CloseSessionRequest,
+    ) -> Result<v2::CloseSessionResponse, RpcError> {
+        let removed = (self.sessions.lock().unwrap_or_else(PoisonError::into_inner))
+            .remove(request.session_id.0.as_ref());
+        if let Some(session) = removed {
+            session.cancel();
+            let (servers, id) = (self.servers.clone(), request.session_id.0.to_string());
+            for part in &session.parts {
+                for shown in part.closed() {
+                    self.tell(&id, &shown);
+                }
+            }
+            tokio::spawn(async move { servers.release(&id).await });
+        }
+        Ok(v2::CloseSessionResponse::new())
+    }
+}
+
+impl Answers<v2::PromptRequest> for Held {
+    /// Queues the prompt as the session's next input.
+    fn answer(&self, request: v2::PromptRequest) -> Result<v2::PromptResponse, RpcError> {
+        let Held { agent, id, session } = self;
+        let prompt = prompt::read(&agent.takes, &request.prompt)?;
+        let message_id = format!("msg_{}", uuid::Uuid::new_v4().simple());
+        for part in &session.parts {
+            part.prompted(&prompt.text);
+        }
+        let work = Work::Input {
+            message_id: message_id.clone(),
+            content: prompt.content,
+            sent: prompt.sent,
+        };
+        agent.start(id, session, work);
+        Ok(v2::PromptResponse::new(v2::MessageId::new(message_id)))
+    }
+}
+
+impl Answers<v2::SetSessionConfigOptionRequest> for Held {
+    /// Records the change `request` asks for, from the session's next turn
+    /// on; the options as they are then, told first as an update.
+    fn answer(
+        &self,
+        request: v2::SetSessionConfigOptionRequest,
+    ) -> Result<v2::SetSessionConfigOptionResponse, RpcError> {
+        let Held { agent, id, session } = self;
+        let config_id = request.config_id.0.to_string();
+        let set = options::set_of(&request.value);
+        let entry = match (agent.settings.iter()).find_map(|part| part.set(&config_id, set)) {
+            Some(value) => Entry::OptionChange {
+                config_id,
+                value: value.map_err(RpcError::invalid_params)?,
+            },
+            None => {
+                let models = (agent.models.as_ref())
+                    .map_err(|why| RpcError::invalid_params(format!("no option to set: {why}")))?;
+                let loaded = session.store.load().map_err(internal)?;
+                let selection = provider::selection(models, &loaded.folded);
+                options::change(models, &selection, &config_id, &request.value)?
+            }
+        };
+        (session.store.record.append([entry])).map_err(internal)?;
+        let options = agent.config_options(id);
+        agent.update(id, updates::options(options.clone()));
+        Ok(v2::SetSessionConfigOptionResponse::new(options))
+    }
+}
+
+impl Answers<v2::CancelTerminalRequest> for Held {
+    /// Stops the background terminal the request names.
+    fn answer(
+        &self,
+        request: v2::CancelTerminalRequest,
+    ) -> Result<v2::CancelTerminalResponse, RpcError> {
+        let terminal = &*request.terminal_id.0;
+        let item = Item::Terminal(terminal.to_string());
+        if !(self.session.parts.iter()).any(|part| part.cancel(&item)) {
+            return Err(RpcError::invalid_params(format!(
+                "no running terminal {terminal}"
+            )));
+        }
+        Ok(v2::CancelTerminalResponse::new())
+    }
+}

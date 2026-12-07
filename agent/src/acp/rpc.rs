@@ -35,6 +35,11 @@ impl From<RpcError> for Error {
     }
 }
 
+/// What answers a request of the client's.
+pub(crate) trait Answers<Request: JsonRpcRequest> {
+    fn answer(&self, request: Request) -> Result<Request::Response, RpcError>;
+}
+
 /// Answers the request `responder` stands for with `result`.
 pub(crate) fn answer<T: JsonRpcResponse>(
     responder: Responder<T>,
