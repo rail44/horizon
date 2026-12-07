@@ -381,11 +381,7 @@ impl State {
     }
 
     pub(super) fn toggle_thread(&self, root: String) {
-        if self.in_dialog() {
-            self.focus_thread(root);
-            return;
-        }
-        if !self.expanded.with(|expanded| expanded.contains(&root)) {
+        if self.in_dialog() || !self.expanded.with(|expanded| expanded.contains(&root)) {
             self.focus_thread(root);
             return;
         }
