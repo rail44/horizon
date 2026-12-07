@@ -41,6 +41,28 @@ fn take_item(items: &mut HashMap<u64, Item>, id: u64) -> Result<Item, StoreError
     items.remove(&id).ok_or(StoreError::ItemNotFound(id))
 }
 
+/// Takes `id` from the board, lets `change` make of it what the write
+/// makes, and stores it, answering [`Reply::Done`].
+fn change_item(
+    items: &mut HashMap<u64, Item>,
+    id: u64,
+    change: impl FnOnce(&HashMap<u64, Item>, &mut Item) -> Result<(), StoreError>,
+) -> Result<Prepared, StoreError> {
+    let mut item = take_item(items, id)?;
+    change(items, &mut item)?;
+    Ok(Prepared::store(item, Reply::Done))
+}
+
+/// The number the next task is given: one past the highest the board has
+/// seen, whatever became of the task that had it.
+fn next_id(report: &ReadReport) -> Result<u64, StoreError> {
+    report
+        .max_id
+        .unwrap_or(0)
+        .checked_add(1)
+        .ok_or_else(|| invalid("Task IDs exhausted"))
+}
+
 /// What `request` makes of the board `report` was read from.
 pub fn prepare(report: &ReadReport, request: Request) -> Result<Prepared, StoreError> {
     let mut items = fold(&report.envelopes);
@@ -56,13 +78,8 @@ pub fn prepare(report: &ReadReport, request: Request) -> Result<Prepared, StoreE
             {
                 return Err(StoreError::ItemNotFound(parent));
             }
-            let id = report
-                .max_id
-                .unwrap_or(0)
-                .checked_add(1)
-                .ok_or_else(|| invalid("Task IDs exhausted"))?;
             let item = Item {
-                id,
+                id: next_id(report)?,
                 title,
                 body,
                 parent,
@@ -101,50 +118,44 @@ pub fn prepare(report: &ReadReport, request: Request) -> Result<Prepared, StoreE
             id,
             parent,
             position,
-        } => {
-            let mut item = take_item(&mut items, id)?;
-            set_parent(&items, &mut item, parent, &position)?;
-            Ok(Prepared::store(item, Reply::Done))
-        }
-        Request::SetStatus { id, status } => {
-            let mut item = take_item(&mut items, id)?;
+        } => change_item(&mut items, id, |items, item| {
+            set_parent(items, item, parent, &position)
+        }),
+        Request::SetStatus { id, status } => change_item(&mut items, id, |_, item| {
             item.status = status;
-            Ok(Prepared::store(item, Reply::Done))
-        }
+            Ok(())
+        }),
         Request::SetClosed {
             id,
             is_closed,
             status,
-        } => {
-            let mut item = take_item(&mut items, id)?;
+        } => change_item(&mut items, id, |_, item| {
             item.is_closed = is_closed;
             if let Some(status) = status {
                 item.status = status;
             }
-            Ok(Prepared::store(item, Reply::Done))
-        }
-        Request::SetDependencies { id, depends_on } => {
-            let mut item = take_item(&mut items, id)?;
-            validate_dependencies(&items, id, &depends_on)?;
+            Ok(())
+        }),
+        Request::SetDependencies { id, depends_on } => change_item(&mut items, id, |items, item| {
+            validate_dependencies(items, id, &depends_on)?;
             item.depends_on = depends_on;
-            Ok(Prepared::store(item, Reply::Done))
-        }
+            Ok(())
+        }),
         Request::MoveItem { id, position } => {
             let mut item = take_item(&mut items, id)?;
             item.rank = compute_rank(&items, item.parent, &position)?;
             let reply = Reply::Rank(item.rank.clone());
             Ok(Prepared::store(item, reply))
         }
-        Request::Edit { id, title, body } => {
-            let mut item = take_item(&mut items, id)?;
+        Request::Edit { id, title, body } => change_item(&mut items, id, |_, item| {
             if let Some(title) = title {
                 item.title = title;
             }
             if let Some(body) = body {
                 item.body = body;
             }
-            Ok(Prepared::store(item, Reply::Done))
-        }
+            Ok(())
+        }),
         Request::BindSession {
             id,
             session_id,
