@@ -44,6 +44,11 @@ impl Thread {
     pub fn last(&self) -> &Annotation {
         self.replies.last().unwrap_or(&self.root)
     }
+
+    /// Every annotation in the thread, its root first, in log order.
+    pub(crate) fn annotations(&self) -> impl Iterator<Item = &Annotation> {
+        std::iter::once(&self.root).chain(&self.replies)
+    }
 }
 
 impl Store {

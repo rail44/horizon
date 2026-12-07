@@ -136,8 +136,8 @@ impl WikiPage {
 impl PlacedThread {
     /// Whether a session is writing an answer in this thread now.
     pub fn replying(&self, replying: &BTreeSet<String>) -> bool {
-        std::iter::once(&self.thread.root)
-            .chain(&self.thread.replies)
+        self.thread
+            .annotations()
             .any(|annotation| replying.contains(&annotation.id))
     }
 }

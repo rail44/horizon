@@ -274,17 +274,17 @@ fn message(error: WikiError) -> String {
 /// The annotations in `thread` the owner made that no session has replied
 /// to yet, in thread order.
 pub fn unanswered(thread: &Thread) -> Vec<&Annotation> {
-    let all: Vec<&Annotation> = std::iter::once(&thread.root)
-        .chain(&thread.replies)
+    let replies: Vec<&Annotation> = thread
+        .annotations()
+        .filter(|annotation| annotation.creator.kind == AgentType::Software)
         .collect();
-    all.iter()
-        .copied()
+    thread
+        .annotations()
         .filter(|annotation| annotation.creator.kind == AgentType::Person)
         .filter(|asked| {
-            !all.iter().any(|reply| {
-                reply.creator.kind == AgentType::Software
-                    && matches!(&reply.target, Target::Annotation(parent) if *parent == asked.id)
-            })
+            !replies.iter().any(
+                |reply| matches!(&reply.target, Target::Annotation(parent) if *parent == asked.id),
+            )
         })
         .collect()
 }
