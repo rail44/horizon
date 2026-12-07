@@ -957,6 +957,30 @@ fn an_image_pasted_is_attached_and_goes_with_the_prompt() {
     assert_eq!(attached(&opened, sent), ["image"]);
 }
 
+/// An image pasted in a format no view draws is attached by its format's
+/// name, and goes with the prompt as the format it is.
+#[test]
+fn an_image_pasted_in_a_format_not_drawn_is_attached_by_its_formats_name() {
+    let (opened, _) = among_files("tiff", &["--images"]);
+    let composer = opened.all("composer")[0];
+    let field = focused(&opened).expect("the focus");
+    assert!(horizon_ui::image_paste::paste(
+        field,
+        "image/tiff",
+        b"II*\0".to_vec()
+    ));
+    opened.app.resolve();
+    opened.until("the image attached", || {
+        attached(&opened, composer) == ["image/tiff"]
+    });
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the answer", || {
+        opened.text().contains("(with an image, image/tiff)")
+    });
+    let sent = opened.all("user")[0];
+    assert_eq!(attached(&opened, sent), ["image/tiff"]);
+}
+
 /// An image pasted for an agent that takes none is not attached: the
 /// composer says so until something is typed.
 #[test]

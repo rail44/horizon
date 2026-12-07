@@ -48,6 +48,32 @@ pub struct Attachment {
     pub image: Option<std::sync::Arc<str>>,
 }
 
+impl Attachment {
+    /// The image of `mime_type` called `name`: shown by the `data:` URL
+    /// `url` makes of it where an `img` draws that format, and by the
+    /// format's name where none does.
+    pub fn image(
+        name: impl Into<String>,
+        mime_type: &str,
+        url: impl FnOnce() -> std::sync::Arc<str>,
+    ) -> Self {
+        if matches!(
+            mime_type,
+            "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+        ) {
+            Self {
+                name: name.into(),
+                image: Some(url()),
+            }
+        } else {
+            Self {
+                name: mime_type.to_string(),
+                image: None,
+            }
+        }
+    }
+}
+
 /// A message between this session and another (`session_message`,
 /// `session_message_chunk`), folded by `messageId`: a parent's to its
 /// subagent, or a subagent's to its parent.

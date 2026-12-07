@@ -176,17 +176,15 @@ impl Attached {
         }
     }
 
-    /// What it is shown by: a file's name, an image's bytes.
+    /// What it is shown by: a file's name, an image's bytes, or its
+    /// format's name where that is one not drawn.
     fn shown(&self) -> Attachment {
         match self {
             Self::File(path) => Attachment {
                 name: path.rsplit('/').next().unwrap_or(path).to_string(),
                 image: None,
             },
-            Self::Image { url, .. } => Attachment {
-                name: String::new(),
-                image: Some(url.clone()),
-            },
+            Self::Image { mime_type, url } => Attachment::image("", mime_type, || url.clone()),
         }
     }
 }

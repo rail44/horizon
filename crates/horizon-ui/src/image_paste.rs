@@ -17,7 +17,8 @@ pub const LIMIT: usize = 16 << 20;
 /// An image pasted, as a view that takes one is handed it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PastedImage {
-    /// The MIME type of the bytes: `image/png`, so far.
+    /// The MIME type of the bytes, as the clipboard named the format
+    /// they were read in.
     pub mime_type: String,
     /// The bytes, as the clipboard held them.
     pub bytes: Vec<u8>,

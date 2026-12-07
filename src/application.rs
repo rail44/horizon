@@ -43,7 +43,7 @@ use blitz_traits::events::UiEvent;
 use blitz_traits::shell::{ClipboardError, FileDialogFilter, ShellProvider};
 use winit::application::ApplicationHandler;
 use winit::cursor::CursorIcon;
-use winit::data_transfer::{DataTransferSendBuilder, TypeHint};
+use winit::data_transfer::{DataTransferSendBuilder, TransferType, TypeHint};
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, AsyncRequestSerial, ControlFlow};
@@ -108,16 +108,24 @@ struct Application {
     primary_reads: HashMap<AsyncRequestSerial, WindowId>,
     /// The clipboard's image asked for, by the window it is pasted into and
     /// the field the paste was made in, and when it was asked for.
-    image_reads: HashMap<AsyncRequestSerial, (WindowId, NodeId, Instant)>,
+    image_reads: HashMap<AsyncRequestSerial, ImageRead>,
     /// When each window whose page is animating draws its next frame for
     /// the animation, if nothing has it drawn before then.
     animation_frames: HashMap<WindowId, Instant>,
 }
 
-/// The clipboard's image, as it is asked for: PNG, unchanged.
-const PNG: TypeHint = TypeHint::Image {
-    extension_hint: Some("png"),
-};
+/// An image asked of the clipboard: the window and the field it was
+/// pasted in, the MIME type it was asked for as, and when.
+struct ImageRead {
+    window_id: WindowId,
+    field: NodeId,
+    mime_type: String,
+    asked: Instant,
+}
+
+/// The formats an image is asked for in before any other the clipboard
+/// offers, the first first: the ones a view draws.
+const PREFERRED: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
 /// How long an image asked for waits for its answer before it is forgotten:
 /// the clipboard may never answer one, and the request it was asked for is
@@ -162,11 +170,17 @@ impl Application {
         let field = horizon_ui::image_paste::field();
         let clipboard = event_loop.clipboard().ok().flatten();
         if let (Some(field), Some(id)) = (field, clipboard)
-            && (event_loop.data_transfer(id)).is_ok_and(|transfer| transfer.has_type(&PNG))
-            && let Ok(serial) = event_loop.fetch_data_transfer(id, &PNG)
+            && let Ok(transfer) = event_loop.data_transfer(id)
+            && let Some((type_, mime_type)) = offered_image(&transfer.available_types())
+            && let Ok(serial) = event_loop.fetch_data_transfer(id, type_)
         {
-            self.image_reads
-                .insert(serial, (window_id, field, Instant::now()));
+            let read = ImageRead {
+                window_id,
+                field,
+                mime_type,
+                asked: Instant::now(),
+            };
+            self.image_reads.insert(serial, read);
             return;
         }
         // (The text's paste is blitz-shell's, unchanged.)
@@ -181,7 +195,7 @@ impl Application {
     fn forget_stale_reads(&mut self) {
         let now = Instant::now();
         self.image_reads
-            .retain(|_, (_, _, asked)| now.duration_since(*asked) < READ_LIMIT);
+            .retain(|_, read| now.duration_since(read.asked) < READ_LIMIT);
     }
 
     /// Draws `window_id`'s page again, and has it polled: what was handed
@@ -201,18 +215,20 @@ impl Application {
             return false;
         };
         self.forget_stale_reads();
-        let Some(&(window_id, field, _)) = self.image_reads.get(serial) else {
+        if !self.image_reads.contains_key(serial) {
             return false;
-        };
+        }
         let bytes = value.try_as_bytes();
         if (bytes.as_ref()).is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock) {
             return true;
         }
-        self.image_reads.remove(serial);
+        let Some(read) = self.image_reads.remove(serial) else {
+            return true;
+        };
         if let Ok(bytes) = bytes
-            && horizon_ui::image_paste::paste(field, mime(value.type_().hint()), bytes)
+            && horizon_ui::image_paste::paste(read.field, &read.mime_type, bytes)
         {
-            self.draw_again(window_id);
+            self.draw_again(read.window_id);
         }
         true
     }
@@ -508,25 +524,56 @@ fn every_nth_refresh(millihertz: Option<u32>, every: u32) -> Duration {
     Duration::from_secs_f64(f64::from(every.max(1)) * 1000. / f64::from(millihertz))
 }
 
-/// The MIME type of the image `hint` names, for a view to be told what it
-/// was handed: PNG, the one the clipboard is asked for.
-fn mime(hint: Option<TypeHint>) -> &'static str {
-    match hint {
-        Some(TypeHint::Image {
-            extension_hint: Some(extension),
-        }) => match extension {
-            "bmp" => "image/bmp",
-            "gif" => "image/gif",
-            "jpg" => "image/jpeg",
-            "raw" => "image/x-raw",
-            "svg" => "image/svg+xml",
-            "tiff" => "image/tiff",
-            "webp" => "image/webp",
-            "ico" => "image/x-icon",
-            _ => "image/png",
-        },
-        _ => "image/png",
+/// The image to ask the clipboard for among the `types` it offers, with
+/// the MIME type it is. None where it offers no image.
+fn offered_image<'a>(types: &[&'a dyn TransferType]) -> Option<(&'a dyn TransferType, String)> {
+    let mut named: Vec<_> = types.iter().map(|type_| image_type(*type_)).collect();
+    let asked = asked_image(&named)?;
+    Some((types[asked], named.swap_remove(asked)?))
+}
+
+/// Which of the types a clipboard offers is asked for as its image, each
+/// given as the image `named` says it is: one of the [`PREFERRED`] where
+/// there is one, the first image otherwise.
+fn asked_image(named: &[Option<String>]) -> Option<usize> {
+    let at = |wanted: &str| {
+        named
+            .iter()
+            .position(|named| named.as_deref() == Some(wanted))
+    };
+    (PREFERRED.iter().find_map(|preferred| at(preferred)))
+        .or_else(|| named.iter().position(Option::is_some))
+}
+
+/// The MIME type of the image `type_` is, as the clipboard names it: none
+/// for what is not an image, and for one whose format is not told.
+fn image_type(type_: &dyn TransferType) -> Option<String> {
+    // Wayland names every type it offers; a hint names only the formats
+    // winit knows.
+    #[cfg(target_os = "linux")]
+    if let Some(named) = type_.cast_ref::<winit::platform::wayland::MimeType>() {
+        let named = named.to_string();
+        return named.starts_with("image/").then_some(named);
     }
+    let TypeHint::Image {
+        extension_hint: Some(extension),
+    } = type_.hint()?
+    else {
+        return None;
+    };
+    let named = match extension {
+        "bmp" => "image/bmp",
+        "gif" => "image/gif",
+        "jpg" => "image/jpeg",
+        "png" => "image/png",
+        "raw" => "image/x-raw",
+        "svg" => "image/svg+xml",
+        "tiff" => "image/tiff",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        _ => return None,
+    };
+    Some(named.to_string())
 }
 
 /// blitz-shell's shell for a window, but for the input method: enabled
@@ -682,29 +729,49 @@ mod tests {
         assert!(told.news(((18., 20., 8., 16.), ImePurpose::Normal)));
     }
 
+    /// Of the images a clipboard offers, the one asked for is one a view
+    /// draws where there is one, and the first otherwise: never one taken
+    /// for another format.
     #[test]
-    fn an_image_pasted_is_told_by_the_mime_type_of_the_bytes_it_is() {
-        use super::{PNG, mime};
+    fn the_image_asked_of_the_clipboard_is_one_drawn_where_it_offers_one() {
+        use super::{asked_image, image_type, offered_image};
 
-        use winit::data_transfer::TypeHint;
+        use winit::data_transfer::{TransferType, TypeHint};
 
-        assert_eq!(mime(Some(PNG)), "image/png");
+        let asked = |offered: &[&'static str]| {
+            let named: Vec<_> = (offered.iter())
+                .map(|named| named.starts_with("image/").then(|| named.to_string()))
+                .collect();
+            asked_image(&named).map(|at| offered[at])
+        };
+        // What a browser offers a copied image as: PNG after other
+        // formats.
+        let offered = ["audio/x-riff", "image/webp", "image/jxl", "image/png"];
+        assert_eq!(asked(&offered), Some("image/png"));
+        assert_eq!(asked(&offered[..3]), Some("image/webp"));
         assert_eq!(
-            mime(Some(TypeHint::Image {
-                extension_hint: Some("jpg")
-            })),
-            "image/jpeg"
+            asked(&["text/html", "image/jxl", "image/tiff"]),
+            Some("image/jxl")
         );
-        // An image that does not say how it is encoded, or one that is
-        // not an image: what the clipboard is asked for.
+        assert_eq!(asked(&offered[..1]), None);
+
+        // A type tells its format by its name, or by a hint that names
+        // one.
+        let image = |extension| TypeHint::Image {
+            extension_hint: Some(extension),
+        };
+        let unnamed = TypeHint::Image {
+            extension_hint: None,
+        };
+        assert_eq!(image_type(&image("jpg")).as_deref(), Some("image/jpeg"));
+        assert_eq!(image_type(&unnamed), None);
+        assert_eq!(image_type(&TypeHint::Plaintext), None);
+        let types: [&dyn TransferType; 3] = [&TypeHint::Plaintext, &image("tiff"), &image("png")];
+        let (type_, named) = offered_image(&types).expect("an image");
         assert_eq!(
-            mime(Some(TypeHint::Image {
-                extension_hint: None
-            })),
-            "image/png"
+            (type_.hint(), named.as_str()),
+            (Some(image("png")), "image/png")
         );
-        assert_eq!(mime(Some(TypeHint::Plaintext)), "image/png");
-        assert_eq!(mime(None), "image/png");
     }
 
     #[test]

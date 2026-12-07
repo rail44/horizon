@@ -956,13 +956,14 @@ fn attachment(block: &v2::ContentBlock) -> Option<Attachment> {
             }),
             _ => None,
         },
-        v2::ContentBlock::Image(image) => Some(Attachment {
-            name: image
+        v2::ContentBlock::Image(image) => Some(Attachment::image(
+            image
                 .uri
                 .as_deref()
                 .map_or_else(|| "image".to_string(), named),
-            image: Some(format!("data:{};base64,{}", image.mime_type.0, image.data).into()),
-        }),
+            &image.mime_type.0,
+            || format!("data:{};base64,{}", image.mime_type.0, image.data).into(),
+        )),
         _ => None,
     }
 }
