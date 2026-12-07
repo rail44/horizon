@@ -43,6 +43,16 @@ pub enum CommentLayout {
     Dialog,
 }
 
+/// A comment written to a page's thread log: the store it was written to,
+/// the page, the thread the comment is in, and the thread it started where
+/// it started one.
+struct Written {
+    store: Store,
+    page: uuid::Uuid,
+    thread: String,
+    started: Option<String>,
+}
+
 /// What the view keeps that is not a signal.
 pub(super) struct Held {
     /// The watches on the files drawn from: a change of one reads the
@@ -433,19 +443,24 @@ impl State {
             return;
         };
         match written {
-            Ok((store, page, root, new_root)) => {
+            Ok(Written {
+                store,
+                page,
+                thread,
+                started,
+            }) => {
                 // The thread's session is handed the comment apart from the
                 // view, which may go before the answer comes.
                 horizon_ui::guest::job(crate::answer::answer_thread(
                     store.dir().to_string_lossy().into_owned(),
                     page.to_string(),
-                    root.clone(),
+                    thread.clone(),
                 ));
                 self.set_notice.set(None);
                 self.set_typed.set(String::new());
                 // A new thread is open and in focus; the keys go back to
                 // the page. A reply leaves the field where it was.
-                if let Some(root) = new_root {
+                if let Some(root) = started {
                     self.open(root.clone());
                     if self.in_dialog() {
                         // The dialog stays open on the thread just made.
@@ -465,13 +480,8 @@ impl State {
     }
 
     /// Writes `text` as the owner's comment on `target`, where there is
-    /// something to write it to: the store written to, the page, the thread
-    /// the comment is in, and the thread it started where it started one.
-    fn write(
-        &self,
-        target: &Target,
-        text: &str,
-    ) -> Option<Result<(Store, uuid::Uuid, String, Option<String>), String>> {
+    /// something to write it to.
+    fn write(&self, target: &Target, text: &str) -> Option<Result<Written, String>> {
         let (store, path, owner) = (
             self.store()?,
             self.path.get_untracked()?,
@@ -482,14 +492,24 @@ impl State {
         Some(match target {
             Target::Selection(chars) => store
                 .ask(&name, chars.clone(), creator, markdown_body(text))
-                .map(|(page, root)| (store.clone(), page, root.id.clone(), Some(root.id)))
+                .map(|(page, root)| Written {
+                    store: store.clone(),
+                    page,
+                    thread: root.id.clone(),
+                    started: Some(root.id),
+                })
                 .map_err(|error| error.to_string()),
             Target::Thread(root) => {
                 let id = self.page.get_untracked().and_then(|page| page.id)?;
                 let placed = self.placed(root)?;
                 store
                     .reply(id, &placed.thread.last().id, creator, markdown_body(text))
-                    .map(|_| (store.clone(), id, root.clone(), None))
+                    .map(|_| Written {
+                        store: store.clone(),
+                        page: id,
+                        thread: root.clone(),
+                        started: None,
+                    })
                     .map_err(|error| error.to_string())
             }
         })
