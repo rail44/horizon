@@ -83,10 +83,15 @@ impl Shape {
         match self {
             Shape::Pane(id) => NodeKey::Pane(*id),
             Shape::Group { id, .. } => NodeKey::Group(*id),
-            Shape::Split { children, .. } => (children.first())
-                .map(Shape::first_key)
-                .unwrap_or(NodeKey::Pane(PaneId::default())),
+            Shape::Split { children, .. } => Self::first_key_of(children),
         }
+    }
+
+    /// The key the model knows the first of `children` by.
+    fn first_key_of(children: &[Shape]) -> NodeKey {
+        (children.first())
+            .map(Shape::first_key)
+            .unwrap_or(NodeKey::Pane(PaneId::default()))
     }
 }
 
@@ -273,53 +278,69 @@ fn arrange(
     strips: &Strips,
     in_tab: Option<Edges>,
 ) -> El {
-    let (axis, children) = match shape {
+    match shape {
         Shape::Pane(id) => {
             let view = shell.view_of(*id).expect("the pane's view");
             view.set_place.set(in_tab);
-            return view.element;
+            view.element
         }
-        Shape::Group { id, shown } => {
-            let alone = matches!(
-                shown.as_ref().map(|(_, shape)| &**shape),
-                Some(Shape::Pane(_))
-            );
-            let parted = matches!(
-                shown.as_ref().map(|(_, shape)| &**shape),
-                Some(Shape::Split { .. })
-            );
-            let content = match shown {
-                // (A path counts a split's children: the group is passed
-                // through.)
-                // (A tab that is one pane is that pane's card.)
-                Some((_, shape)) => {
-                    let parts = parted.then_some(Edges::ALL);
-                    arrange(shape, path, shell, strips, parts)
-                }
-                // With no tab, the views a tab can show, to pick one from.
-                None => {
-                    let choices = el("div")
-                        .class(styles::CHOICES)
-                        .child(chooser::view(shell, Placement::NewTab));
-                    shell.kept().choices.set(Some(choices));
-                    el("div").class(styles::EMPTY).child(choices)
-                }
-            };
-            return el("div")
-                .class(styles::GROUP)
-                .child(strips.of(shell, *id))
-                .child(
-                    el("div")
-                        .class(styles::SHOWN_TAB)
-                        .class((
-                            alone.then_some(styles::ALONE),
-                            parted.then_some(styles::PARTED),
-                        ))
-                        .child(content),
-                );
+        Shape::Group { id, shown } => group(*id, shown.as_ref(), path, shell, strips),
+        Shape::Split { axis, children } => split(*axis, children, path, shell, strips, in_tab),
+    }
+}
+
+/// A tab group's box: its strip above the card of the tab it shows.
+fn group(
+    id: TabGroupId,
+    shown: Option<&(TabId, Box<Shape>)>,
+    path: &[usize],
+    shell: Shell,
+    strips: &Strips,
+) -> El {
+    let tab = shown.map(|(_, shape)| &**shape);
+    let alone = matches!(tab, Some(Shape::Pane(_)));
+    let parted = matches!(tab, Some(Shape::Split { .. }));
+    let content = match tab {
+        // (A path counts a split's children: the group is passed
+        // through.)
+        // (A tab that is one pane is that pane's card.)
+        Some(shape) => {
+            let parts = parted.then_some(Edges::ALL);
+            arrange(shape, path, shell, strips, parts)
         }
-        Shape::Split { axis, children } => (*axis, children),
+        // With no tab, the views a tab can show, to pick one from.
+        None => {
+            let choices = el("div")
+                .class(styles::CHOICES)
+                .child(chooser::view(shell, Placement::NewTab));
+            shell.kept().choices.set(Some(choices));
+            el("div").class(styles::EMPTY).child(choices)
+        }
     };
+    el("div")
+        .class(styles::GROUP)
+        .child(strips.of(shell, id))
+        .child(
+            el("div")
+                .class(styles::SHOWN_TAB)
+                .class((
+                    alone.then_some(styles::ALONE),
+                    parted.then_some(styles::PARTED),
+                ))
+                .child(content),
+        )
+}
+
+/// A split's box: its cells, each built for its place, and a boundary to
+/// drag between two of them.
+fn split(
+    axis: SplitAxis,
+    children: &[Shape],
+    path: &[usize],
+    shell: Shell,
+    strips: &Strips,
+    in_tab: Option<Edges>,
+) -> El {
     let across = axis == SplitAxis::Horizontal;
     // (A split in a tab is told apart from one between cards.)
     let split = el("div")
@@ -349,7 +370,7 @@ fn arrange(
         cells: cells.clone(),
         before: 0,
         across,
-        anchor: shape.first_key(),
+        anchor: Shape::first_key_of(children),
         anchors: children.iter().map(Shape::first_key).collect(),
     };
     for (index, cell) in cells.into_iter().enumerate() {
