@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::tasks::Tasks;
 use super::updates::{self, Stop};
-use super::{Agent, Session, Work, tool_calls};
+use super::{Agent, Session, Work, rpc, tool_calls};
 use crate::provider;
 use crate::record::{Entry, Folded};
 use crate::tools::output;
@@ -263,7 +263,7 @@ impl Agent {
                 Ok(response) => response,
                 // The client went, which answers nothing: the call waits
                 // until the turn is stopped.
-                Err(_) if self.out.closed() => {
+                Err(error) if rpc::client_gone(&error) => {
                     cancel.cancelled().await;
                     return None;
                 }

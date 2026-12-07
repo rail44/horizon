@@ -195,9 +195,15 @@ fn serve_routed(
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut length = 0;
             let mut listed = false;
+            // (A request the agent gave up before it sent it whole, as when
+            // its turn is cancelled, is none to answer.)
+            let mut whole = true;
             loop {
                 let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
+                if !matches!(reader.read_line(&mut line), Ok(read) if read > 0) {
+                    whole = false;
+                    break;
+                }
                 if line.starts_with("GET ") {
                     listed = true;
                 }
@@ -207,6 +213,9 @@ fn serve_routed(
                 if line == "\r\n" {
                     break;
                 }
+            }
+            if !whole {
+                continue;
             }
             if listed {
                 let body = listing.to_string();
@@ -219,7 +228,9 @@ fn serve_routed(
                 continue;
             }
             let mut body = vec![0; length];
-            reader.read_exact(&mut body).unwrap();
+            if reader.read_exact(&mut body).is_err() {
+                continue;
+            }
             let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
             let text = body.to_string();
             // A session's title is asked for beside its turn: answered on
