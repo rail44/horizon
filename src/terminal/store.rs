@@ -80,6 +80,14 @@ pub(super) struct Wanted<'a> {
     pub top: f64,
 }
 
+/// How many cells of a row have something drawn in them: the glyphs that
+/// are not blank, and the characters drawn as shapes.
+fn drawn(row: &Wanted<'_>) -> usize {
+    let line = &row.shaped.line;
+    let glyphs = line.text.chars().filter(|c| !c.is_whitespace());
+    glyphs.count() + line.shapes.len()
+}
+
 pub(super) struct RowStore {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -170,6 +178,30 @@ impl RowStore {
             self.ground = Some(ground.clone());
         }
         self.slots.next_frame();
+        let (mut placed, missing) = self.held_slots(rows);
+        let in_the_frame = !store_all
+            && missing
+                .iter()
+                .map(|index| drawn(&rows[*index]))
+                .sum::<usize>()
+                <= PAINTED_IN_THE_FRAME;
+        if in_the_frame {
+            self.compose(scene, pen, rows, &placed, height);
+            self.paint_beside_the_kept(scene, pen, rows, &missing, height);
+            return Some(missing.len());
+        }
+        let fresh = self.take_slots(rows, &mut placed, missing)?;
+        if !fresh.is_empty() && !self.draw(pen, rows, &fresh) {
+            // What the slots were said to hold was not drawn.
+            self.slots.clear();
+            return None;
+        }
+        self.compose(scene, pen, rows, &placed, height);
+        Some(0)
+    }
+
+    /// The slot each of `rows` is held in, and the rows that are not held.
+    fn held_slots(&mut self, rows: &[Wanted<'_>]) -> (Vec<Option<usize>>, Vec<usize>) {
         let mut placed = Vec::with_capacity(rows.len());
         let mut missing = Vec::new();
         for (index, row) in rows.iter().enumerate() {
@@ -185,27 +217,18 @@ impl RowStore {
             }
             placed.push(slot);
         }
-        let drawn = |index: &usize| {
-            let line = &rows[*index].shaped.line;
-            let glyphs = line.text.chars().filter(|c| !c.is_whitespace());
-            glyphs.count() + line.shapes.len()
-        };
-        let in_the_frame =
-            !store_all && missing.iter().map(drawn).sum::<usize>() <= PAINTED_IN_THE_FRAME;
-        if in_the_frame {
-            self.compose(scene, pen, rows, &placed, height);
-            scene.push_clip_layer(
-                Fill::NonZero,
-                Affine::IDENTITY,
-                &Rect::new(0., 0., pen.width, height),
-            );
-            for index in &missing {
-                let row = &rows[*index];
-                paint_row(scene, pen, row.shaped, row.selected.clone(), row.top);
-            }
-            scene.pop_layer();
-            return Some(missing.len());
-        }
+        (placed, missing)
+    }
+
+    /// Puts the rows of `missing` into slots, `placed` too, and gives each
+    /// the slot it is to be drawn into with the row it is for. `None` when
+    /// a slot could not be had.
+    fn take_slots(
+        &mut self,
+        rows: &[Wanted<'_>],
+        placed: &mut [Option<usize>],
+        missing: Vec<usize>,
+    ) -> Option<Vec<(usize, usize)>> {
         let mut fresh = Vec::with_capacity(missing.len());
         for index in missing {
             let row = &rows[index];
@@ -225,13 +248,29 @@ impl RowStore {
                 None => return None,
             }
         }
-        if !fresh.is_empty() && !self.draw(pen, rows, &fresh) {
-            // What the slots were said to hold was not drawn.
-            self.slots.clear();
-            return None;
+        Some(fresh)
+    }
+
+    /// Draws the rows of `missing` into `scene` themselves, over the rows
+    /// composed from the store and clipped to the grid.
+    fn paint_beside_the_kept(
+        &self,
+        scene: &mut impl PaintScene,
+        pen: &Pen,
+        rows: &[Wanted<'_>],
+        missing: &[usize],
+        height: f64,
+    ) {
+        scene.push_clip_layer(
+            Fill::NonZero,
+            Affine::IDENTITY,
+            &Rect::new(0., 0., pen.width, height),
+        );
+        for index in missing {
+            let row = &rows[*index];
+            paint_row(scene, pen, row.shaped, row.selected.clone(), row.top);
         }
-        self.compose(scene, pen, rows, &placed, height);
-        Some(0)
+        scene.pop_layer();
     }
 
     /// Paints the rows of `rows` that `placed` gives a slot from it.
