@@ -315,6 +315,68 @@ fn place(
     });
 }
 
+/// A key that scrolls the page by `lines` of the body's, or `pages` of the
+/// box's.
+fn scroll_by(scroll: El, size: Accessor<Option<(f64, f64)>>, lines: f64, pages: f64) -> impl Fn() {
+    move || {
+        let height = size.get_untracked().map_or(0., |(_, height)| height);
+        scroll.scroll_by(0., lines * 26. * 3. + pages * height * 0.8);
+    }
+}
+
+/// A key that goes to the next thread, or the one before, around the
+/// page's.
+fn next_thread(state: State, forward: bool) -> impl Fn() {
+    move || {
+        let roots: Vec<String> = state.page.get_untracked().map_or_else(Vec::new, |page| {
+            (page.threads.iter())
+                .map(|placed| placed.thread.root.id.clone())
+                .collect()
+        });
+        if roots.is_empty() {
+            return;
+        }
+        let at = (state.focused.get_untracked())
+            .and_then(|root| roots.iter().position(|known| *known == root));
+        let next = match (at, forward) {
+            (None, true) => 0,
+            (None, false) => roots.len() - 1,
+            (Some(index), true) => (index + 1) % roots.len(),
+            (Some(index), false) => (index + roots.len() - 1) % roots.len(),
+        };
+        state.focus_thread(roots[next].clone());
+    }
+}
+
+/// The page's keys, in the order they are wanted.
+fn keys(state: State, scroll: El, size: Accessor<Option<(f64, f64)>>) -> Vec<Key> {
+    vec![
+        Key::when("esc", "cancel", move || {
+            state.target.get_untracked().is_some() && {
+                state.cancel();
+                true
+            }
+        }),
+        Key::new("c", "comment", move || state.comment_on_selection()),
+        Key::group("n/p", "next thread")
+            .bind("n", next_thread(state, true))
+            .bind("p", next_thread(state, false)),
+        Key::group("j/k", "scroll")
+            .bind("j", scroll_by(scroll, size, 1., 0.))
+            .bind("k", scroll_by(scroll, size, -1., 0.))
+            .bind("down", scroll_by(scroll, size, 1., 0.))
+            .bind("up", scroll_by(scroll, size, -1., 0.)),
+        Key::group("space", "a page")
+            .bind("space", scroll_by(scroll, size, 0., 1.))
+            .bind("pagedown", scroll_by(scroll, size, 0., 1.))
+            .bind("pageup", scroll_by(scroll, size, 0., -1.)),
+        Key::group("h", "back")
+            .bind("h", move || state.back())
+            .bind("backspace", move || state.back())
+            .bind("left", move || state.back()),
+    ]
+}
+
 /// Builds the view on the page whoever placed it shows: a page's file in a
 /// project's wiki.
 fn build(given: Wiki) -> El {
@@ -571,113 +633,60 @@ fn build(given: Wiki) -> El {
         held.blocks.borrow_mut().retain(|index, _| *index < count);
     });
 
-    // A line is three of the body's lines; a page most of the box.
-    let size = scroll.size();
-    let scroll_by = move |lines: f64, pages: f64| {
-        move || {
-            let height = size.get_untracked().map_or(0., |(_, height)| height);
-            scroll.scroll_by(0., lines * 26. * 3. + pages * height * 0.8);
-        }
-    };
-    // The next thread, or the one before, around the page's.
-    let step = move |forward: bool| {
-        move || {
-            let roots: Vec<String> = state.page.get_untracked().map_or_else(Vec::new, |page| {
-                (page.threads.iter())
-                    .map(|placed| placed.thread.root.id.clone())
-                    .collect()
-            });
-            if roots.is_empty() {
-                return;
-            }
-            let at = (state.focused.get_untracked())
-                .and_then(|root| roots.iter().position(|known| *known == root));
-            let next = match (at, forward) {
-                (None, true) => 0,
-                (None, false) => roots.len() - 1,
-                (Some(index), true) => (index + 1) % roots.len(),
-                (Some(index), false) => (index + roots.len() - 1) % roots.len(),
-            };
-            state.focus_thread(roots[next].clone());
-        }
-    };
-    root.keys(vec![
-        Key::when("esc", "cancel", move || {
-            state.target.get_untracked().is_some() && {
-                state.cancel();
-                true
-            }
-        }),
-        Key::new("c", "comment", move || state.comment_on_selection()),
-        Key::group("n/p", "next thread")
-            .bind("n", step(true))
-            .bind("p", step(false)),
-        Key::group("j/k", "scroll")
-            .bind("j", scroll_by(1., 0.))
-            .bind("k", scroll_by(-1., 0.))
-            .bind("down", scroll_by(1., 0.))
-            .bind("up", scroll_by(-1., 0.)),
-        Key::group("space", "a page")
-            .bind("space", scroll_by(0., 1.))
-            .bind("pagedown", scroll_by(0., 1.))
-            .bind("pageup", scroll_by(0., -1.)),
-        Key::group("h", "back")
-            .bind("h", move || state.back())
-            .bind("backspace", move || state.back())
-            .bind("left", move || state.back()),
-    ])
-    // The dialog, built again when what it shows is other.
-    .children(
-        Accessor::from(move || {
-            let shown = (state.layout.get() == CommentLayout::Dialog)
-                .then(|| state.target.get())
-                .flatten()
-                .zip(state.page.get());
-            let key = shown.map(|(target, page)| match target {
-                Target::Selection(chars) => format!("new {chars:?}"),
-                Target::Thread(root) => {
-                    let placed = (page.threads.iter()).find(|placed| placed.thread.root.id == root);
-                    let shows = placed.map(|placed| {
-                        (
-                            placed.thread.replies.len(),
-                            placed.thread.last().id.clone(),
-                            placed.replying(&page.replying),
-                        )
-                    });
-                    format!("thread {root} {shows:?}")
+    root.keys(keys(state, scroll, scroll.size()))
+        // The dialog, built again when what it shows is other.
+        .children(
+            Accessor::from(move || {
+                let shown = (state.layout.get() == CommentLayout::Dialog)
+                    .then(|| state.target.get())
+                    .flatten()
+                    .zip(state.page.get());
+                let key = shown.map(|(target, page)| match target {
+                    Target::Selection(chars) => format!("new {chars:?}"),
+                    Target::Thread(root) => {
+                        let placed =
+                            (page.threads.iter()).find(|placed| placed.thread.root.id == root);
+                        let shows = placed.map(|placed| {
+                            (
+                                placed.thread.replies.len(),
+                                placed.thread.last().id.clone(),
+                                placed.replying(&page.replying),
+                            )
+                        });
+                        format!("thread {root} {shows:?}")
+                    }
+                });
+                key.into_iter().collect::<Vec<_>>()
+            })
+            .map_keyed(move |_| dialog(state)),
+        )
+        .child(header)
+        .when(
+            move || state.notice.with(Option::is_some),
+            move || {
+                Notice {
+                    tone: NoticeTone::Muted,
+                    text: (move || state.notice.get().unwrap_or_default()).into(),
                 }
-            });
-            key.into_iter().collect::<Vec<_>>()
-        })
-        .map_keyed(move |_| dialog(state)),
-    )
-    .child(header)
-    .when(
-        move || state.notice.with(Option::is_some),
-        move || {
-            Notice {
-                tone: NoticeTone::Muted,
-                text: (move || state.notice.get().unwrap_or_default()).into(),
-            }
-            .class(styles::NOTICE)
-        },
-    )
-    .children(
-        Accessor::from(move || {
-            let stated = match (state.path.get(), state.error.get(), state.page.get()) {
-                (None, ..) => Some((NO_PAGE.to_string(), false)),
-                (_, Some(error), _) => Some((error, true)),
-                (_, _, None) => Some((LOADING.to_string(), false)),
-                _ => None,
-            };
-            stated.into_iter().collect::<Vec<_>>()
-        })
-        .map_keyed(|item| {
-            let (text, error) = &item.get();
-            el("div")
-                .class((styles::STATE, error.then_some(styles::ERROR)))
-                .text(text)
-        }),
-    )
-    .child(scroll)
+                .class(styles::NOTICE)
+            },
+        )
+        .children(
+            Accessor::from(move || {
+                let stated = match (state.path.get(), state.error.get(), state.page.get()) {
+                    (None, ..) => Some((NO_PAGE.to_string(), false)),
+                    (_, Some(error), _) => Some((error, true)),
+                    (_, _, None) => Some((LOADING.to_string(), false)),
+                    _ => None,
+                };
+                stated.into_iter().collect::<Vec<_>>()
+            })
+            .map_keyed(|item| {
+                let (text, error) = &item.get();
+                el("div")
+                    .class((styles::STATE, error.then_some(styles::ERROR)))
+                    .text(text)
+            }),
+        )
+        .child(scroll)
 }
