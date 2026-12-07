@@ -8,8 +8,10 @@
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::{Arc, Mutex};
+
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 pub use horizon_config::ConfiguredAgent as Agent;
 
@@ -132,41 +134,9 @@ impl AgentProgram {
         let stdin = child.stdin.take();
         let stdout = child.stdout.take();
         let (read, output) = tokio::sync::mpsc::unbounded_channel();
-        std::thread::spawn(move || {
-            if let Some(mut stdout) = stdout {
-                let mut buf = vec![0; 64 * 1024];
-                loop {
-                    match stdout.read(&mut buf) {
-                        Ok(0) => break,
-                        Ok(len) => {
-                            if read.send(buf[..len].to_vec()).is_err() {
-                                break;
-                            }
-                        }
-                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-                        Err(_) => break,
-                    }
-                }
-            }
-            // (Its output is over: it is reaped once it has ended.)
-            let _ = child.wait();
-        });
-        let (input, mut writing) = tokio::sync::mpsc::unbounded_channel::<Option<Vec<u8>>>();
-        std::thread::spawn(move || {
-            let Some(mut stdin) = stdin else {
-                return;
-            };
-            // (Ends -- closing the input -- once closed, or let go of.)
-            while let Some(Some(bytes)) = writing.blocking_recv() {
-                if stdin
-                    .write_all(&bytes)
-                    .and_then(|()| stdin.flush())
-                    .is_err()
-                {
-                    return;
-                }
-            }
-        });
+        std::thread::spawn(move || pump_output(child, stdout, read));
+        let (input, writing) = tokio::sync::mpsc::unbounded_channel::<Option<Vec<u8>>>();
+        std::thread::spawn(move || pump_input(stdin, writing));
         Ok(AgentProcess {
             input: Some(input),
             output: Arc::new(Mutex::new(Some(output))),
@@ -193,6 +163,45 @@ pub type Input = tokio::sync::mpsc::UnboundedSender<Option<Vec<u8>>>;
 
 /// A process's standard output, as it is read: none once it has ended.
 pub type Output = tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>;
+
+/// Reads what the process writes to its standard output into `read` until
+/// it ends, and then reaps the process.
+fn pump_output(mut child: Child, stdout: Option<ChildStdout>, read: UnboundedSender<Vec<u8>>) {
+    if let Some(mut stdout) = stdout {
+        let mut buf = vec![0; 64 * 1024];
+        loop {
+            match stdout.read(&mut buf) {
+                Ok(0) => break,
+                Ok(len) => {
+                    if read.send(buf[..len].to_vec()).is_err() {
+                        break;
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
+    }
+    // (Its output is over: it is reaped once it has ended.)
+    let _ = child.wait();
+}
+
+/// Writes what arrives on `writing` to the process's standard input, and
+/// closes it once it is closed, or let go of.
+fn pump_input(stdin: Option<ChildStdin>, mut writing: UnboundedReceiver<Option<Vec<u8>>>) {
+    let Some(mut stdin) = stdin else {
+        return;
+    };
+    while let Some(Some(bytes)) = writing.blocking_recv() {
+        if stdin
+            .write_all(&bytes)
+            .and_then(|()| stdin.flush())
+            .is_err()
+        {
+            return;
+        }
+    }
+}
 
 impl AgentProcess {
     /// What writes to its standard input, while it is open.
