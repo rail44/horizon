@@ -259,6 +259,32 @@ fn keep_in_view(state: State, element: El, index: usize) {
     });
 }
 
+/// What the dialog is told apart by: the thread or new comment it shows,
+/// and what that thread comes to be.
+fn dialog_key(state: State) -> Accessor<Vec<String>> {
+    Accessor::from(move || {
+        let shown = (state.layout.get() == CommentLayout::Dialog)
+            .then(|| state.target.get())
+            .flatten()
+            .zip(state.page.get());
+        let key = shown.map(|(target, page)| match target {
+            Target::Selection(chars) => format!("new {chars:?}"),
+            Target::Thread(root) => {
+                let placed = (page.threads.iter()).find(|placed| placed.thread.root.id == root);
+                let shows = placed.map(|placed| {
+                    (
+                        placed.thread.replies.len(),
+                        placed.thread.last().id.clone(),
+                        placed.replying(&page.replying),
+                    )
+                });
+                format!("thread {root} {shows:?}")
+            }
+        });
+        key.into_iter().collect::<Vec<_>>()
+    })
+}
+
 /// The page's header: the way back and the way to the other layout, the
 /// page's title, and its fields.
 fn header(state: State, can_go_back: Accessor<bool>) -> El {
@@ -652,31 +678,7 @@ fn build(given: Wiki) -> El {
 
     root.keys(keys(state, scroll, scroll.size()))
         // The dialog, built again when what it shows is other.
-        .children(
-            Accessor::from(move || {
-                let shown = (state.layout.get() == CommentLayout::Dialog)
-                    .then(|| state.target.get())
-                    .flatten()
-                    .zip(state.page.get());
-                let key = shown.map(|(target, page)| match target {
-                    Target::Selection(chars) => format!("new {chars:?}"),
-                    Target::Thread(root) => {
-                        let placed =
-                            (page.threads.iter()).find(|placed| placed.thread.root.id == root);
-                        let shows = placed.map(|placed| {
-                            (
-                                placed.thread.replies.len(),
-                                placed.thread.last().id.clone(),
-                                placed.replying(&page.replying),
-                            )
-                        });
-                        format!("thread {root} {shows:?}")
-                    }
-                });
-                key.into_iter().collect::<Vec<_>>()
-            })
-            .map_keyed(move |_| dialog(state)),
-        )
+        .children(dialog_key(state).map_keyed(move |_| dialog(state)))
         .child(header)
         .when(
             move || state.notice.with(Option::is_some),
