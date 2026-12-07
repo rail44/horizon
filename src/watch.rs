@@ -121,27 +121,23 @@ fn handle(event: notify::Result<notify::Event>) {
 /// A file watched, until this is dropped.
 pub(crate) struct Watched(u64);
 
+/// Takes the watch `id` out of `table`: the directory it leaves with
+/// nothing watched for, if it was the last file watched there.
+fn forgotten(table: &mut Table, id: u64) -> Option<PathBuf> {
+    let (file, _) = table.told.remove(&id)?;
+    let directory = file.parent()?.to_path_buf();
+    let left = table.directories.get_mut(&directory)?;
+    *left -= 1;
+    (*left == 0).then(|| {
+        table.directories.remove(&directory);
+        directory
+    })
+}
+
 impl Drop for Watched {
     fn drop(&mut self) {
         let mut watcher = hub().watcher.lock().unwrap();
-        // Whether its directory has nothing left to be watched for.
-        let emptied = {
-            let mut table = hub().table.lock().unwrap();
-            let Some((file, _)) = table.told.remove(&self.0) else {
-                return;
-            };
-            let Some(directory) = file.parent().map(Path::to_path_buf) else {
-                return;
-            };
-            let left = table.directories.get_mut(&directory).map(|watching| {
-                *watching -= 1;
-                *watching
-            });
-            (left == Some(0)).then(|| {
-                table.directories.remove(&directory);
-                directory
-            })
-        };
+        let emptied = forgotten(&mut hub().table.lock().unwrap(), self.0);
         if let (Some(directory), Some(watcher)) = (emptied, watcher.as_mut()) {
             let _ = watcher.unwatch(&directory);
         }
