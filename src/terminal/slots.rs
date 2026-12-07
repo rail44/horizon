@@ -84,13 +84,7 @@ impl<T> Slots<T> {
             return Some(Placed::Kept(slot));
         }
         let slot = self.free().or_else(|| self.least_recent())?;
-        if let Some(gone) = self.entries[slot].take() {
-            let slots = self.by_hash.entry(gone.hash).or_default();
-            slots.retain(|other| *other != slot);
-            if slots.is_empty() {
-                self.by_hash.remove(&gone.hash);
-            }
-        }
+        self.forget(slot);
         self.entries[slot] = Some(Entry {
             hash,
             row: make(),
@@ -98,6 +92,19 @@ impl<T> Slots<T> {
         });
         self.by_hash.entry(hash).or_default().push(slot);
         Some(Placed::Fresh(slot))
+    }
+
+    /// Forgets what `slot` held, and its place among the rows of that
+    /// hash.
+    fn forget(&mut self, slot: usize) {
+        let Some(gone) = self.entries[slot].take() else {
+            return;
+        };
+        let slots = self.by_hash.entry(gone.hash).or_default();
+        slots.retain(|other| *other != slot);
+        if slots.is_empty() {
+            self.by_hash.remove(&gone.hash);
+        }
     }
 
     fn free(&self) -> Option<usize> {
