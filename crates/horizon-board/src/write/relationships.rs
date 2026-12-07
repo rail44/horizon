@@ -12,12 +12,7 @@ pub(super) fn compute_rank(
     parent: Option<u64>,
     position: &Position,
 ) -> Result<String, StoreError> {
-    let siblings: HashMap<_, _> = items
-        .iter()
-        .filter(|(_, i)| i.parent == parent)
-        .map(|(id, i)| (*id, i.clone()))
-        .collect();
-    let sorted = sorted_by_rank(&siblings);
+    let sorted = sorted_by_rank(items.values().filter(|item| item.parent == parent));
     let (lo, hi) = match position {
         Position::Top => (None, sorted.first().map(|i| i.rank.as_str())),
         Position::Bottom => (sorted.last().map(|i| i.rank.as_str()), None),

@@ -136,11 +136,13 @@ pub fn prepare(report: &ReadReport, request: Request) -> Result<Prepared, StoreE
             }
             Ok(())
         }),
-        Request::SetDependencies { id, depends_on } => change_item(&mut items, id, |items, item| {
-            validate_dependencies(items, id, &depends_on)?;
-            item.depends_on = depends_on;
-            Ok(())
-        }),
+        Request::SetDependencies { id, depends_on } => {
+            change_item(&mut items, id, |items, item| {
+                validate_dependencies(items, id, &depends_on)?;
+                item.depends_on = depends_on;
+                Ok(())
+            })
+        }
         Request::MoveItem { id, position } => {
             let mut item = take_item(&mut items, id)?;
             item.rank = compute_rank(&items, item.parent, &position)?;

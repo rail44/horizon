@@ -56,8 +56,9 @@ pub fn fold(envelopes: &[Envelope]) -> HashMap<u64, Item> {
     }
     items
 }
-pub fn sorted_by_rank(items: &HashMap<u64, Item>) -> Vec<&Item> {
-    let mut result: Vec<_> = items.values().collect();
+/// The items in rank order, ties by id.
+pub fn sorted_by_rank<'a>(items: impl IntoIterator<Item = &'a Item>) -> Vec<&'a Item> {
+    let mut result: Vec<_> = items.into_iter().collect();
     result.sort_by(|a, b| a.rank.cmp(&b.rank).then(a.id.cmp(&b.id)));
     result
 }

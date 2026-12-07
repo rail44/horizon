@@ -19,7 +19,7 @@ pub(crate) fn list(
     include_closed: bool,
 ) -> ListResult {
     let items = fold(&report.envelopes);
-    let sorted = sorted_by_rank(&items);
+    let sorted = sorted_by_rank(items.values());
 
     let statuses: Vec<String> = {
         let mut s: Vec<String> = sorted
