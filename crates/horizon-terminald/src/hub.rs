@@ -141,17 +141,16 @@ impl TerminalHub for Hub {
         // off the async workers.
         let terminals = self.terminals.clone();
         let spawned = tokio::task::spawn_blocking(move || terminals.create(session_id, spec)).await;
-        match spawned {
-            Ok(Ok(())) => Ok(self.terminal_attachment(session_id, channels)),
-            Ok(Err(error)) => {
-                self.terminals.unsubscribe(session_id, &channels);
-                Err(HubError::TerminalSpawnFailed(error))
-            }
-            Err(join_error) => {
-                self.terminals.unsubscribe(session_id, &channels);
-                Err(HubError::TerminalSpawnFailed(join_error.to_string()))
-            }
-        }
+        // A task that panicked or was cancelled is as much a failed spawn as
+        // an error result is, and neither may keep the optimistic
+        // subscription.
+        let failure = match spawned {
+            Ok(Ok(())) => return Ok(self.terminal_attachment(session_id, channels)),
+            Ok(Err(error)) => error,
+            Err(join_error) => join_error.to_string(),
+        };
+        self.terminals.unsubscribe(session_id, &channels);
+        Err(HubError::TerminalSpawnFailed(failure))
     }
 
     async fn attach_terminal(&self, session_id: Uuid) -> Result<TerminalAttachment, HubError> {
