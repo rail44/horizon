@@ -262,6 +262,59 @@ fn header(state: State, can_go_back: Accessor<bool>) -> El {
         )
 }
 
+/// After each layout: the page's selected characters, and where each item
+/// of the margin goes, at the top of its block or below the item before it.
+fn place(
+    state: State,
+    held: Rc<state::Held>,
+    margin: El,
+    margin_width: Accessor<Option<f64>>,
+    unit_size: Accessor<Option<(f64, f64)>>,
+) {
+    let selection = horizon_ui::guest::selection();
+    each_layout(move |page| {
+        if state.page.get_untracked().is_none() {
+            return;
+        }
+        let selected = selection.with_untracked(|given| state.selected(page, given));
+        if selected != state.selection.get_untracked() {
+            state.set_selection.set(selected);
+            relayout();
+        }
+        let fits = margin_width.get_untracked();
+        let scale = unit_size
+            .get_untracked()
+            .map_or(1., |(width, _)| width / 16.);
+        if let Some(column) = fits.and_then(|_| page.bounds(margin)) {
+            let (blocks, asides) = (held.blocks.borrow(), held.asides.borrow());
+            let mut tops = HashMap::new();
+            let mut cursor = 0.;
+            for (block, slot) in held.beside.borrow().iter() {
+                let Some(item) = asides.get(slot).and_then(|item| page.bounds(*item)) else {
+                    continue;
+                };
+                let beside = (blocks.get(block))
+                    .and_then(|block| page.bounds(*block))
+                    .map_or(0., |block| (block.y - column.y).max(0.));
+                let top = beside.max(cursor);
+                cursor = top + item.height + 8. * scale;
+                tops.insert(slot.clone(), top);
+            }
+            let moved = state.tops.with_untracked(|placed| {
+                placed.len() != tops.len()
+                    || (tops.iter()).any(|(slot, top)| {
+                        placed.get(slot).is_none_or(|was| (was - top).abs() > 0.5)
+                    })
+            });
+            if moved || (state.reach.get_untracked() - cursor).abs() > 0.5 {
+                state.set_tops.set(tops);
+                state.set_reach.set(cursor);
+                relayout();
+            }
+        }
+    });
+}
+
 /// Builds the view on the page whoever placed it shows: a page's file in a
 /// project's wiki.
 fn build(given: Wiki) -> El {
@@ -511,54 +564,7 @@ fn build(given: Wiki) -> El {
         }),
     );
 
-    // After each layout: the selection, as the page's characters it
-    // covers (which elements it is in is read of the page), and the
-    // passage to bring into view.
-    let selection = horizon_ui::guest::selection();
-    let laid = held.clone();
-    each_layout(move |page| {
-        if state.page.get_untracked().is_none() {
-            return;
-        }
-        let selected = selection.with_untracked(|given| state.selected(page, given));
-        if selected != state.selection.get_untracked() {
-            state.set_selection.set(selected);
-            relayout();
-        }
-        let fits = margin_width.get_untracked();
-        let scale = unit_size
-            .get_untracked()
-            .map_or(1., |(width, _)| width / 16.);
-        // Each item of the margin at the top of its block, or below the
-        // item before it.
-        if let Some(column) = fits.and_then(|_| page.bounds(margin)) {
-            let (blocks, asides) = (laid.blocks.borrow(), laid.asides.borrow());
-            let mut tops = HashMap::new();
-            let mut cursor = 0.;
-            for (block, slot) in laid.beside.borrow().iter() {
-                let Some(item) = asides.get(slot).and_then(|item| page.bounds(*item)) else {
-                    continue;
-                };
-                let beside = (blocks.get(block))
-                    .and_then(|block| page.bounds(*block))
-                    .map_or(0., |block| (block.y - column.y).max(0.));
-                let top = beside.max(cursor);
-                cursor = top + item.height + 8. * scale;
-                tops.insert(slot.clone(), top);
-            }
-            let moved = state.tops.with_untracked(|placed| {
-                placed.len() != tops.len()
-                    || (tops.iter()).any(|(slot, top)| {
-                        placed.get(slot).is_none_or(|was| (was - top).abs() > 0.5)
-                    })
-            });
-            if moved || (state.reach.get_untracked() - cursor).abs() > 0.5 {
-                state.set_tops.set(tops);
-                state.set_reach.set(cursor);
-                relayout();
-            }
-        }
-    });
+    place(state, held.clone(), margin, margin_width, unit_size);
     // The elements of blocks that are gone are let go of.
     effect(move |_| {
         let count = state.page.get().map_or(0, |page| page.blocks.len());
