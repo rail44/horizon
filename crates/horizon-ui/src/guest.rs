@@ -72,7 +72,7 @@ pub use finder_bindings::horizon::ui::finder;
 
 use bindings::exports::horizon::ui::events::{
     Coords, DragEvent, EventData, Handled, ImeEvent, KeyEvent, KeyLocation, PointerEvent,
-    WheelDelta, WheelEvent, WheelPhase, WheelSource,
+    ResizeEvent, ScrollEvent, WheelDelta, WheelEvent, WheelPhase, WheelSource,
 };
 use bindings::horizon::ui::document as host;
 
@@ -684,6 +684,87 @@ fn drag_event(event: &DragEvent, drop: bool) -> BlitzDragEvent {
     made
 }
 
+fn scroll_event(scroll: &ScrollEvent) -> BlitzScrollEvent {
+    BlitzScrollEvent {
+        scroll_top: scroll.top,
+        scroll_left: scroll.left,
+        scroll_width: scroll.width,
+        scroll_height: scroll.height,
+        client_width: scroll.client_width,
+        client_height: scroll.client_height,
+    }
+}
+
+fn resize_event(resize: &ResizeEvent) -> BlitzResizeEvent {
+    BlitzResizeEvent {
+        border_box_width: resize.border_width,
+        border_box_height: resize.border_height,
+        content_box_width: resize.content_width,
+        content_box_height: resize.content_height,
+    }
+}
+
+fn ime_event(ime: &ImeEvent) -> BlitzImeEvent {
+    match ime {
+        ImeEvent::Enabled => BlitzImeEvent::Enabled,
+        ImeEvent::Preedit((text, cursor)) => BlitzImeEvent::Preedit(
+            text.clone(),
+            cursor.map(|(start, end)| (start as usize, end as usize)),
+        ),
+        ImeEvent::Commit(text) => BlitzImeEvent::Commit(text.clone()),
+        ImeEvent::DeleteSurrounding((before, after)) => BlitzImeEvent::DeleteSurrounding {
+            before_bytes: *before as usize,
+            after_bytes: *after as usize,
+        },
+        ImeEvent::Disabled => BlitzImeEvent::Disabled,
+    }
+}
+
+/// The data of the pointer or mouse event `name`, if the layer has that
+/// event here.
+fn pointer_data(name: &str, event: &PointerEvent) -> Option<DomEventData> {
+    let pointer = pointer_event(event);
+    Some(match name {
+        "pointermove" => DomEventData::PointerMove(pointer),
+        "pointerdown" => DomEventData::PointerDown(pointer),
+        "pointerup" => DomEventData::PointerUp(pointer),
+        "pointercancel" => DomEventData::PointerCancel(pointer),
+        "gotpointercapture" => DomEventData::GotPointerCapture(pointer),
+        "lostpointercapture" => DomEventData::LostPointerCapture(pointer),
+        "pointerenter" => DomEventData::PointerEnter(pointer),
+        "pointerleave" => DomEventData::PointerLeave(pointer),
+        "pointerover" => DomEventData::PointerOver(pointer),
+        "pointerout" => DomEventData::PointerOut(pointer),
+        "mousemove" => DomEventData::MouseMove(pointer),
+        "mousedown" => DomEventData::MouseDown(pointer),
+        "mouseup" => DomEventData::MouseUp(pointer),
+        "mouseenter" => DomEventData::MouseEnter(pointer),
+        "mouseleave" => DomEventData::MouseLeave(pointer),
+        "mouseover" => DomEventData::MouseOver(pointer),
+        "mouseout" => DomEventData::MouseOut(pointer),
+        "touchstart" => DomEventData::TouchStart(pointer),
+        "touchmove" => DomEventData::TouchMove(pointer),
+        "touchend" => DomEventData::TouchEnd(pointer),
+        "touchcancel" => DomEventData::TouchCancel(pointer),
+        "click" => DomEventData::Click(pointer),
+        "dblclick" => DomEventData::DoubleClick(pointer),
+        "contextmenu" => DomEventData::ContextMenu(pointer),
+        _ => return None,
+    })
+}
+
+/// The data of the drag event `name`, if the layer has that event here.
+fn drag_data(name: &str, event: &DragEvent) -> Option<DomEventData> {
+    let drag = drag_event(event, name == "drop");
+    Some(match name {
+        "dragenter" => DomEventData::DragEnter(drag),
+        "dragover" => DomEventData::DragOver(drag),
+        "dragleave" => DomEventData::DragLeave(drag),
+        "drop" => DomEventData::Drop(drag),
+        _ => return None,
+    })
+}
+
 /// The event `name` with all of its payload, if the layer has that event
 /// here.
 fn event(name: &str, target: NodeId, data: &EventData) -> Option<DomEvent> {
@@ -703,76 +784,14 @@ fn event(name: &str, target: NodeId, data: &EventData) -> Option<DomEvent> {
         ("focusin", EventData::Focus) => DomEventData::FocusIn(BlitzFocusEvent),
         ("focusout", EventData::Focus) => DomEventData::FocusOut(BlitzFocusEvent),
         ("wheel", EventData::Wheel(wheel)) => DomEventData::Wheel(wheel_event(wheel)),
-        ("scroll", EventData::Scroll(scroll)) => DomEventData::Scroll(BlitzScrollEvent {
-            scroll_top: scroll.top,
-            scroll_left: scroll.left,
-            scroll_width: scroll.width,
-            scroll_height: scroll.height,
-            client_width: scroll.client_width,
-            client_height: scroll.client_height,
-        }),
-        ("resize", EventData::Resize(resize)) => DomEventData::Resize(BlitzResizeEvent {
-            border_box_width: resize.border_width,
-            border_box_height: resize.border_height,
-            content_box_width: resize.content_width,
-            content_box_height: resize.content_height,
-        }),
-        ("composition", EventData::Ime(ime)) => DomEventData::Ime(match ime {
-            ImeEvent::Enabled => BlitzImeEvent::Enabled,
-            ImeEvent::Preedit((text, cursor)) => BlitzImeEvent::Preedit(
-                text.clone(),
-                cursor.map(|(start, end)| (start as usize, end as usize)),
-            ),
-            ImeEvent::Commit(text) => BlitzImeEvent::Commit(text.clone()),
-            ImeEvent::DeleteSurrounding((before, after)) => BlitzImeEvent::DeleteSurrounding {
-                before_bytes: *before as usize,
-                after_bytes: *after as usize,
-            },
-            ImeEvent::Disabled => BlitzImeEvent::Disabled,
-        }),
-        (_, EventData::Drag(drag)) => {
-            let drag = drag_event(drag, name == "drop");
-            match name {
-                "dragenter" => DomEventData::DragEnter(drag),
-                "dragover" => DomEventData::DragOver(drag),
-                "dragleave" => DomEventData::DragLeave(drag),
-                "drop" => DomEventData::Drop(drag),
-                _ => return None,
-            }
-        }
+        ("scroll", EventData::Scroll(scroll)) => DomEventData::Scroll(scroll_event(scroll)),
+        ("resize", EventData::Resize(resize)) => DomEventData::Resize(resize_event(resize)),
+        ("composition", EventData::Ime(ime)) => DomEventData::Ime(ime_event(ime)),
+        (_, EventData::Drag(drag)) => drag_data(name, drag)?,
         (_, EventData::Keybinding(selector)) => {
             DomEventData::AppleStandardKeybinding(selector.as_str().into())
         }
-        (_, EventData::Pointer(pointer)) => {
-            let pointer = pointer_event(pointer);
-            match name {
-                "pointermove" => DomEventData::PointerMove(pointer),
-                "pointerdown" => DomEventData::PointerDown(pointer),
-                "pointerup" => DomEventData::PointerUp(pointer),
-                "pointercancel" => DomEventData::PointerCancel(pointer),
-                "gotpointercapture" => DomEventData::GotPointerCapture(pointer),
-                "lostpointercapture" => DomEventData::LostPointerCapture(pointer),
-                "pointerenter" => DomEventData::PointerEnter(pointer),
-                "pointerleave" => DomEventData::PointerLeave(pointer),
-                "pointerover" => DomEventData::PointerOver(pointer),
-                "pointerout" => DomEventData::PointerOut(pointer),
-                "mousemove" => DomEventData::MouseMove(pointer),
-                "mousedown" => DomEventData::MouseDown(pointer),
-                "mouseup" => DomEventData::MouseUp(pointer),
-                "mouseenter" => DomEventData::MouseEnter(pointer),
-                "mouseleave" => DomEventData::MouseLeave(pointer),
-                "mouseover" => DomEventData::MouseOver(pointer),
-                "mouseout" => DomEventData::MouseOut(pointer),
-                "touchstart" => DomEventData::TouchStart(pointer),
-                "touchmove" => DomEventData::TouchMove(pointer),
-                "touchend" => DomEventData::TouchEnd(pointer),
-                "touchcancel" => DomEventData::TouchCancel(pointer),
-                "click" => DomEventData::Click(pointer),
-                "dblclick" => DomEventData::DoubleClick(pointer),
-                "contextmenu" => DomEventData::ContextMenu(pointer),
-                _ => return None,
-            }
-        }
+        (_, EventData::Pointer(pointer)) => pointer_data(name, pointer)?,
         _ => return None,
     };
     Some(DomEvent::new(target, data, EventDispatchSource::Input))
