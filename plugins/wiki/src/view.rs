@@ -224,6 +224,24 @@ fn starting(state: State, page: &WikiPage) -> Option<(usize, Line)> {
     }
 }
 
+/// The margin's lines, in the order of their blocks: the threads', and what
+/// starts a comment at the block it starts in.
+fn margin_lines(state: State, page: Option<&WikiPage>) -> Vec<(usize, Line)> {
+    let mut lines: Vec<(usize, Line)> = (page.iter())
+        .flat_map(|page| {
+            (page.threads.iter())
+                .filter_map(|placed| Some((placed.block?, card(state, page, placed))))
+        })
+        .collect();
+    if let Some((block, line)) = page.and_then(|page| starting(state, page)) {
+        let at = (lines.iter())
+            .position(|(other, _)| *other >= block)
+            .unwrap_or(lines.len());
+        lines.insert(at, (block, line));
+    }
+    lines
+}
+
 /// Keeps the block of the thread worked on in view: the passage of one
 /// being opened, built again for its marks.
 fn keep_in_view(state: State, element: El, index: usize) {
@@ -575,18 +593,7 @@ fn build(given: Wiki) -> El {
         .children(
             Accessor::from(move || {
                 let page = state.page.get().filter(|_| wide.get());
-                let mut lines: Vec<(usize, Line)> = (page.iter())
-                    .flat_map(|page| {
-                        (page.threads.iter())
-                            .filter_map(|placed| Some((placed.block?, card(state, page, placed))))
-                    })
-                    .collect();
-                if let Some((block, line)) = page.as_ref().and_then(|page| starting(state, page)) {
-                    let at = (lines.iter())
-                        .position(|(other, _)| *other >= block)
-                        .unwrap_or(lines.len());
-                    lines.insert(at, (block, line));
-                }
+                let lines = margin_lines(state, page.as_deref());
                 let beside: Vec<(usize, String)> = (lines.iter())
                     .map(|(block, line)| (*block, line.slot()))
                     .collect();
