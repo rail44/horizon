@@ -258,50 +258,17 @@ pub fn gallery() -> El {
             vec![
                 (
                     "every tone",
-                    tones
-                        .iter()
-                        .map(|(tone, name)| {
-                            Chip {
-                                tone: (*tone).into(),
-                                text: (*name).into(),
-                            }
-                            .view()
-                        })
-                        .collect(),
+                    tones.iter().map(|(tone, name)| chip(*tone, name)).collect(),
                 ),
                 (
                     "as views say things",
                     vec![
-                        Chip {
-                            tone: Tone::Accent.into(),
-                            text: "doing".into(),
-                        }
-                        .view(),
-                        Chip {
-                            tone: Tone::Info.into(),
-                            text: "review".into(),
-                        }
-                        .view(),
-                        Chip {
-                            tone: Tone::Accent.into(),
-                            text: "3 unread".into(),
-                        }
-                        .view(),
-                        Chip {
-                            tone: Tone::Danger.into(),
-                            text: "Failed".into(),
-                        }
-                        .view(),
-                        Chip {
-                            tone: Tone::Muted.into(),
-                            text: "Stopped".into(),
-                        }
-                        .view(),
-                        Chip {
-                            tone: Tone::Muted.into(),
-                            text: "Enter".into(),
-                        }
-                        .view(),
+                        chip(Tone::Accent, "doing"),
+                        chip(Tone::Info, "review"),
+                        chip(Tone::Accent, "3 unread"),
+                        chip(Tone::Danger, "Failed"),
+                        chip(Tone::Muted, "Stopped"),
+                        chip(Tone::Muted, "Enter"),
                     ],
                 ),
             ],
@@ -389,6 +356,15 @@ pub fn gallery() -> El {
 fn notice(tone: NoticeTone, text: &str) -> El {
     Notice {
         tone,
+        text: text.into(),
+    }
+    .view()
+}
+
+/// A chip saying `text` in `tone`.
+fn chip(tone: Tone, text: &str) -> El {
+    Chip {
+        tone: tone.into(),
         text: text.into(),
     }
     .view()
