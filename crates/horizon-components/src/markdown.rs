@@ -123,10 +123,17 @@ pub struct Links {
     /// not its target, and none as the pointer leaves it: what a click on
     /// it would open, for a person to see first.
     pub target: Callback<Option<String>>,
+    /// Whether a link whose target is not an HTTP(S) URL is one `open` is
+    /// told of too: one that is not is drawn as the text it shows.
+    pub also: Callback<String, bool>,
+    /// What an image is drawn as, by its target: none for one drawn as a
+    /// link is (its text, which opens its target where that is opened).
+    pub image: Callback<String, Option<El>>,
 }
 
 /// Markdown whose links are clickable: the explicit ones, and the HTTP(S)
-/// URLs written out in its text, which `links` is told of. A URL written
+/// URLs written out in its text, which `links` is told of; its images are
+/// what `links` draws them as. A URL written
 /// out is a URL whole: Markdown's own syntax within it is its text, not an
 /// element.
 pub fn render_with_bare_urls(source: &str, headings: Headings, links: Links) -> El {
@@ -222,10 +229,10 @@ fn bare_url_ranges(source: &str, options: Options) -> Vec<Range<usize>> {
     let mut open: Vec<(bool, usize)> = Vec::new();
     for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
         match event {
-            Event::Start(Tag::Link { .. }) => open.push((true, range.start)),
+            Event::Start(Tag::Link { .. } | Tag::Image { .. }) => open.push((true, range.start)),
             Event::Start(Tag::CodeBlock(_)) => open.push((false, range.start)),
             Event::Code(_) => code.push(range),
-            Event::End(TagEnd::Link) => {
+            Event::End(TagEnd::Link | TagEnd::Image) => {
                 if let Some((true, start)) = open.pop() {
                     links.push(start..range.end);
                 }
@@ -306,6 +313,7 @@ fn draw(
         url: None,
         in_link: false,
         on_target: links.map(|links| links.target),
+        links,
         link: None,
     };
     let events = Parser::new_ext(source, options).into_offset_iter();
@@ -354,6 +362,8 @@ struct Drawing<'a> {
     in_link: bool,
     /// What is told of the target the pointer is on.
     on_target: Option<Callback<Option<String>>>,
+    /// What the links and the images are, where URLs are links.
+    links: Option<Links>,
     /// The explicit link being drawn: its target, and its text so far.
     link: Option<(String, String)>,
 }
@@ -516,15 +526,15 @@ impl Drawing<'_> {
             Tag::Emphasis => el("em"),
             Tag::Strong => el("strong"),
             Tag::Strikethrough => el("s"),
-            Tag::Link { dest_url, .. } => {
-                self.in_link = true;
-                self.link = Some((dest_url.to_string(), String::new()));
-                // (Only HTTP(S) is opened; a link that goes elsewhere is
-                // drawn as the text it shows.)
-                if self.bare_urls.is_some() && http_prefix_len(&dest_url).is_none() {
-                    el("span")
-                } else {
-                    link(dest_url.to_string(), self.on_link)
+            Tag::Link { dest_url, .. } => self.start_link(&dest_url),
+            Tag::Image { dest_url, .. } if self.links.is_some() => {
+                match (self.links).and_then(|links| links.image.run(dest_url.to_string())) {
+                    Some(image) => {
+                        top.child(image);
+                        // (What it is called is not drawn beside it.)
+                        el("span").attr("style", "display: none")
+                    }
+                    None => self.start_link(&dest_url),
                 }
             }
             Tag::Table(alignments) => {
@@ -562,17 +572,49 @@ impl Drawing<'_> {
         self.open.push(element);
     }
 
+    /// The element of a link to `target`: one that tells of a click where
+    /// its target is opened, and the text it shows where it is not.
+    fn start_link(&mut self, target: &str) -> El {
+        self.in_link = true;
+        self.link = Some((target.to_string(), String::new()));
+        if self.opened(target) {
+            link(target.to_string(), self.on_link)
+        } else {
+            el("span")
+        }
+    }
+
+    /// Whether a link to `target` is opened: any is where links are told
+    /// as they are; where URLs written out are links too, an HTTP(S) one,
+    /// and what else is said to be.
+    fn opened(&self, target: &str) -> bool {
+        match self.links {
+            None => true,
+            Some(links) => http_prefix_len(target).is_some() || links.also.run(target.to_string()),
+        }
+    }
+
     /// Closes what an end tag closes, saying where a link goes as its text
     /// is complete.
     fn end(&mut self, end: TagEnd) {
         match end {
-            TagEnd::Link => {
+            TagEnd::Link | TagEnd::Image => {
                 self.in_link = false;
+                // (An image that is called nothing is drawn as where it
+                // is.)
+                if let Some((target, text)) = &mut self.link
+                    && text.is_empty()
+                    && end == TagEnd::Image
+                {
+                    text.clone_from(target);
+                    let target = target.clone();
+                    self.top().text(&target);
+                }
                 // A link whose text is not where it goes tells where, while
                 // the pointer is on it.
                 if let (Some((target, text)), Some(on_target)) = (self.link.take(), self.on_target)
                     && text.trim() != target
-                    && http_prefix_len(&target).is_some()
+                    && self.opened(&target)
                 {
                     self.top()
                         .on("pointerenter", move |_| on_target.run(Some(target.clone())))

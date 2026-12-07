@@ -172,6 +172,9 @@ impl Shell {
         let shown = extension.clone();
         let asks = Asks {
             open_url: Some(kept.open_url.clone()),
+            open_file: Some(Rc::new(move |path: &str| {
+                shell.open_file(std::path::Path::new(path));
+            })),
             set_state: Some(Rc::new(move |view, state| {
                 let told = told.borrow().get(&view).map(|(_, told)| told.clone());
                 if let Some(told) = told {

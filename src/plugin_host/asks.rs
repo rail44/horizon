@@ -165,6 +165,8 @@ pub struct WorkspaceAsks {
 pub struct Asks {
     /// Hands a URL to the desktop.
     pub open_url: Option<OpenUrl>,
+    /// Opens a file with the plugin that opens files of its media type.
+    pub open_file: Option<OpenUrl>,
     /// Told the state of the pane a view (its root) is in, as WAVE text.
     pub set_state: Option<Rc<dyn Fn(u64, String)>>,
     /// Shows a view of the plugin's (`pane.show`).
@@ -231,6 +233,8 @@ pub type OpenUrl = Rc<dyn Fn(&str)>;
 /// What a plugin asks of the host beyond the document.
 pub(super) enum Asked {
     OpenUrl(String),
+    /// The path of a file to open with the plugin that opens its type.
+    OpenFile(String),
     /// The state of the pane a view (its root) is in, as WAVE text.
     SetState(u64, String),
     Show(Show),
@@ -316,6 +320,11 @@ impl Loaded {
             Asked::OpenUrl(url) => {
                 if let Some(open_url) = &self.asks.open_url {
                     open_url(&url);
+                }
+            }
+            Asked::OpenFile(path) => {
+                if let Some(open_file) = &self.asks.open_file {
+                    open_file(&path);
                 }
             }
             Asked::SetState(view, state) => {

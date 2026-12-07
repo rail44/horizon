@@ -399,6 +399,11 @@ interface files {
     /// changed and sat still since this was asked, or why it cannot be
     /// watched. It is watched for as long as the stream is held.
     changes: func(path: string) -> tuple<result<u64, string>, stream<result<u64, string>>>;
+
+    /// Opens the file at `path` with the first plugin that opens files of
+    /// its media type (`opener`), as a link to it followed is; nothing
+    /// where none does.
+    open: func(path: string);
 }
 
 /// The shell's theme, by the seed it is derived from. A color is packed,

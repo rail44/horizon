@@ -31,7 +31,7 @@ use horizon_session_model::agent_display::{
     PlanMark, PlanView, PlanViewBody, Receipt, SlashCommand, Status, Stoppable, Task, Tone,
     Transcript, Turn, TurnPart, TurnState, Unit, UsageView,
 };
-use horizon_session_model::agent_display::{Attachment, Message, chrome, mention, slash};
+use horizon_session_model::agent_display::{Attachment, Message, chrome, local, mention, slash};
 
 const COMPOSER_MAX_ROWS: u32 = 8;
 
@@ -131,6 +131,8 @@ pub(crate) mod styles {
                       padding: 0 var(--u8); border: var(--line) solid var(--border);
                       border-radius: var(--radius); }
         .attachment .remove { color: var(--text-muted); cursor: pointer; }
+        .thumb.inline, .attachment.inline { display: inline-flex; vertical-align: middle; }
+        .opened { cursor: pointer; }
         .call-pictures { padding: var(--u4) 0 var(--u4) var(--u24); }
         .thumb { position: relative; display: flex; cursor: pointer; }
         .thumb img { height: calc(var(--u32) * 1.5); border-radius: var(--radius);
@@ -256,6 +258,8 @@ struct Agent {
     set_link_target: Setter<Option<String>>,
     /// Why an image pasted was not attached, until something is typed.
     set_refused: Setter<Option<&'static str>>,
+    /// The directory the session works in, once it is known.
+    directory: Accessor<Option<String>>,
     /// The agent's commands whose names hold the one being typed after a
     /// leading `/`, until Escape puts them away (`docs/agent-pane-design.md`).
     offered: Accessor<Vec<SlashCommand>>,
@@ -272,6 +276,12 @@ struct Agent {
 }
 
 impl Agent {
+    /// The path of the file on this machine `target` names, a link's or an
+    /// image's in what the agent wrote.
+    fn local(&self, target: &str) -> Option<String> {
+        (self.directory).with_untracked(|directory| local::path(target, directory.as_deref()))
+    }
+
     fn ask(&self, asked: Asked) {
         self.ask.run(asked);
     }
@@ -377,6 +387,8 @@ pub struct AgentView {
     pub files: Accessor<Files>,
     /// Whether the agent takes images in a prompt.
     pub takes_images: Accessor<bool>,
+    /// The directory the session works in, once it is known.
+    pub directory: Accessor<Option<String>>,
 }
 
 impl Component for AgentView {
@@ -453,6 +465,7 @@ fn build(view: AgentView) -> El {
         ask,
         files: listed,
         takes_images,
+        directory,
     } = view;
     // What the view reads of the session: each tells its readers only of
     // a change of its own.
@@ -525,6 +538,7 @@ fn build(view: AgentView) -> El {
         }),
         set_link_target,
         set_refused,
+        directory,
         offered: memo(move |_| match dismissed.get() {
             true => Vec::new(),
             false => typed.with(|typed| match slash::typed_name(typed) {
@@ -1047,6 +1061,41 @@ fn picture(url: &std::sync::Arc<str>) -> El {
         })
 }
 
+/// What an image the agent's Markdown names is drawn as, by its target.
+/// One held in the target itself is drawn small, and so is one in a file
+/// under the session's directory; a file elsewhere is not read until it
+/// is opened (ACP: no `file:` URI outside the session's roots is read
+/// without the person's action), so it is a chip of its name. A press
+/// opens each. None for what is no image here: one on the web, which is
+/// not fetched, is drawn as a link is.
+fn said_image(target: &str, state: Agent) -> Option<El> {
+    if target.starts_with("data:") {
+        let (kind, _) = target.split_once(';')?;
+        let url = Attachment::image("", kind.strip_prefix("data:")?, || target.into()).image?;
+        return Some(picture(&url).class(styles::INLINE));
+    }
+    let path = state.local(target).filter(|path| local::is_image(path))?;
+    let under = (state.directory).with_untracked(|directory| {
+        directory
+            .as_deref()
+            .is_some_and(|d| local::within(&path, d))
+    });
+    let shown = match under {
+        true => el("span")
+            .class(styles::THUMB)
+            .child(el("img").attr("src", local::url(&path))),
+        false => {
+            let name = path.rsplit('/').next().unwrap_or(&path);
+            (el("span").class(styles::ATTACHMENT)).child(el("span").text(name))
+        }
+    };
+    Some(
+        shown
+            .class((styles::INLINE, styles::OPENED))
+            .on("click", move |_| horizon_ui::guest::open_file(&path)),
+    )
+}
+
 /// One whole turn, following it as it goes on: its text and its receipt
 /// lines in order; while it runs, the line that says what it does now,
 /// with `Stop`; once it has ended, how, and how long it took, at the right.
@@ -1073,9 +1122,20 @@ fn turn_card(turn: Accessor<Turn>, state: Agent) -> El {
                             &text,
                             markdown::Headings::Scaled,
                             markdown::Links {
-                                open: open_link(),
+                                open: Callback::new(move |target: String| {
+                                    match state.local(&target) {
+                                        Some(path) => horizon_ui::guest::open_file(&path),
+                                        None => horizon_ui::guest::open_url(&target),
+                                    }
+                                }),
                                 target: Callback::new(move |target| {
                                     state.set_link_target.set(target);
+                                }),
+                                also: Callback::new(move |target: String| {
+                                    state.local(&target).is_some()
+                                }),
+                                image: Callback::new(move |target: String| {
+                                    said_image(&target, state)
                                 }),
                             },
                         )

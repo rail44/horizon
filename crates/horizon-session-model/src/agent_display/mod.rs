@@ -3,6 +3,7 @@
 //! wording; the view only lays it out.
 
 pub mod chrome;
+pub mod local;
 pub mod mention;
 pub mod slash;
 

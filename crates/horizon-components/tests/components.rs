@@ -1158,7 +1158,10 @@ fn markdown_bare_urls_are_links_where_they_are_written_out() {
                         ```\nhttps://a.test/code\n```\n\n\
                         [https://a.test/label](https://a.test/target) and \
                         [file](file:///tmp/one).\n\n\
-                        [https://a.test/same](https://a.test/same)\n";
+                        [https://a.test/same](https://a.test/same)\n\n\
+                        [a file](file:///opened/a.rs) ![held](data:image/png;base64,AAAA) \
+                        ![chart](https://a.test/chart.png) ![](https://a.test/bare.png) \
+                        ![local](file:///tmp/two.png)\n";
     let told = Rc::new(RefCell::new(Vec::new()));
     let heard = told.clone();
     let targets = Rc::new(RefCell::new(Vec::new()));
@@ -1171,6 +1174,11 @@ fn markdown_bare_urls_are_links_where_they_are_written_out() {
                 open: Callback::new(move |url: String| heard.borrow_mut().push(url)),
                 target: Callback::new(move |target: Option<String>| {
                     over.borrow_mut().push(target);
+                }),
+                also: Callback::new(|target: String| target.starts_with("file:///opened/")),
+                image: Callback::new(|target: String| {
+                    (target.starts_with("data:"))
+                        .then(|| el("img").class("drawn").attr("src", target))
                 }),
             },
         )
@@ -1194,8 +1202,21 @@ fn markdown_bare_urls_are_links_where_they_are_written_out() {
             "https://a.test/code",
             "https://a.test/label",
             "https://a.test/same",
+            "a file",
+            "chart",
+            "https://a.test/bare.png",
         ]
     );
+    // An image is what it is said to be drawn as, what it is called not
+    // beside it; one that is not is a link by what it is called, or the
+    // text it shows where its target is not opened.
+    assert_eq!(all(&app, "drawn").len(), 1);
+    let said = {
+        let document = app.document();
+        let document = document.borrow();
+        document.root_element().text_content()
+    };
+    assert!(said.contains("local"), "{said}");
     // The pointer on each link in turn, then off them all: only the link
     // whose text is another URL than its target tells where it goes.
     for link in &links {
@@ -1205,7 +1226,14 @@ fn markdown_bare_urls_are_links_where_they_are_written_out() {
     horizon_ui::testing::move_to(&app, 1., 599.);
     assert_eq!(
         *targets.borrow(),
-        [Some("https://a.test/target".to_string()), None]
+        [
+            Some("https://a.test/target".to_string()),
+            None,
+            Some("file:///opened/a.rs".to_string()),
+            None,
+            Some("https://a.test/chart.png".to_string()),
+            None,
+        ]
     );
     for (index, link) in links.iter().enumerate() {
         click(&app, *link, 0.5, 0.5);
@@ -1222,6 +1250,9 @@ fn markdown_bare_urls_are_links_where_they_are_written_out() {
             "https://a.test/code",
             "https://a.test/target",
             "https://a.test/same",
+            "file:///opened/a.rs",
+            "https://a.test/chart.png",
+            "https://a.test/bare.png",
         ]
     );
 }

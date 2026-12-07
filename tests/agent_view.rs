@@ -62,10 +62,20 @@ fn open_in(history: usize, config: horizon_config::RawConfig) -> Opened {
 
 /// [`open_in`], the agent given `arguments` too.
 fn open_given(history: usize, config: horizon_config::RawConfig, arguments: &[&str]) -> Opened {
+    open_reading(history, config, arguments, &[])
+}
+
+/// [`open_given`], the shell reading the extensions `more` too.
+fn open_reading(
+    history: usize,
+    config: horizon_config::RawConfig,
+    arguments: &[&str],
+    more: &[&str],
+) -> Opened {
     let mut agents = horizon::agent_program::AgentProgram::own(scripted());
     agents.agents[0].args = vec!["--history".into(), history.to_string()];
     (agents.agents[0].args).extend(arguments.iter().map(|argument| argument.to_string()));
-    let mut opened = open_shell_in(agents, Workspace::mvp(), config);
+    let mut opened = open_shell_reading(agents, Workspace::mvp(), config, more);
     let answer = opened.answered(
         "new",
         serde_json::json!({ "plugin": "agent", "directory": "/tmp", "activate": true }),
@@ -111,11 +121,23 @@ fn open_shell_in(
     model: Workspace,
     config: horizon_config::RawConfig,
 ) -> Opened {
+    open_shell_reading(agents, model, config, &[])
+}
+
+/// [`open_shell_in`], the shell reading the extensions `more` too, each
+/// by its file's name.
+fn open_shell_reading(
+    agents: horizon::agent_program::AgentProgram,
+    model: Workspace,
+    config: horizon_config::RawConfig,
+    more: &[&str],
+) -> Opened {
     let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/wasm32-wasip2/debug");
-    let extensions = vec![
+    let mut extensions = vec![
         built.join("horizon_agent_plugin.wasm"),
         built.join("horizon_status_bar_plugin.wasm"),
     ];
+    extensions.extend(more.iter().map(|name| built.join(name)));
     let opened_urls = Rc::new(RefCell::new(Vec::new()));
     let log = opened_urls.clone();
     let (app, shell, _) = support::open_shell(
@@ -299,9 +321,13 @@ fn a_plain_click_opens_only_http_links_from_the_conversation() {
             "https://example.test/O'Reilly",
             "http://example.test/inline",
             "HTTPS://example.test/code",
+            "Local file",
         ]
     );
-    for (index, link) in links.into_iter().enumerate() {
+    // (The last is a link to a file, which no extension here opens: a
+    // press on it hands the desktop nothing.)
+    opened.click(links[8]);
+    for (index, link) in links.into_iter().take(8).enumerate() {
         opened.click(link);
         opened.until("the URL handed to the desktop", || {
             opened.opened_urls.borrow().len() > index
@@ -2029,6 +2055,71 @@ fn an_agents_images_are_drawn_small_and_a_press_opens_one() {
     opened.until("the image put away", || opened.shell.modal().is_none());
 }
 
+/// An image the agent's Markdown names is drawn small where it is a file
+/// under the session's directory, and is a chip of its name where it is
+/// one elsewhere, which is not read until it is opened; one on the web is
+/// a link, and not fetched. A press on either, or on a link to a file,
+/// opens the file with the extension that opens it.
+#[test]
+fn an_image_the_agents_markdown_names_is_drawn_or_named_and_a_press_opens_it() {
+    use horizon::workspace::Modal;
+    let opened = open_reading(
+        0,
+        horizon_config::RawConfig::default(),
+        &[],
+        &["horizon_image_plugin.wasm"],
+    );
+    let name = format!("hz-agent-view-said-{}", std::process::id());
+    // (The session works where the test runs: the control plane's `new`
+    // does not place it.)
+    let under = std::env::current_dir().unwrap().join("target").join(&name);
+    let elsewhere = std::env::temp_dir().join(&name);
+    for directory in [&under, &elsewhere] {
+        std::fs::create_dir_all(directory).unwrap();
+    }
+    std::fs::write(under.join("drawn.png"), PNG).unwrap();
+    std::fs::write(elsewhere.join("named.png"), PNG).unwrap();
+    opened.send(&format!(
+        "![under](target/{name}/drawn.png) ![elsewhere]({}) [the file]({}) \
+         ![web](https://example.test/a.png)",
+        elsewhere.join("named.png").display(),
+        elsewhere.join("named.png").display(),
+    ));
+    opened.until("the reply", || opened.text().contains("the file"));
+    let turn = opened.all("turn")[0];
+    opened.until("the image drawn and the one named", || {
+        attached(&opened, turn) == ["named.png", "image"]
+    });
+    let links: Vec<_> = (horizon_ui::testing::find(&opened.app, turn, "link").into_iter())
+        .map(|link| opened.text_of(link))
+        .collect();
+    assert_eq!(links, ["the file", "web"]);
+    let opens = |what: &str, node: NodeId| {
+        opened.click(node);
+        opened.until(what, || {
+            matches!(opened.shell.modal(), Some(Modal::Extension(_)))
+        });
+        opened.press(NamedKey::Escape, Code::Escape, false);
+        opened.until("the image put away", || opened.shell.modal().is_none());
+    };
+    opens(
+        "the image drawn, opened",
+        horizon_ui::testing::find(&opened.app, turn, "thumb")[0],
+    );
+    opens(
+        "the image named, opened",
+        horizon_ui::testing::find(&opened.app, turn, "attachment")[0],
+    );
+    opens(
+        "the file linked, opened",
+        horizon_ui::testing::find(&opened.app, turn, "link")[0],
+    );
+    assert!(opened.opened_urls.borrow().is_empty());
+    for directory in [&under, &elsewhere] {
+        let _ = std::fs::remove_dir_all(directory);
+    }
+}
+
 /// An image a tool produced and one the agent says, in this machine's
 /// theme. Pictures for a person to look at; run by hand.
 #[test]
@@ -2061,4 +2152,19 @@ fn paint_the_images_an_agent_sends() {
     opened.settle();
     opened.settle();
     horizon_ui::testing::paint(&opened.app).write_ppm(out.join("over.ppm"));
+    opened.press(NamedKey::Escape, Code::Escape, false);
+    opened.until("the image put away", || opened.shell.modal().is_none());
+    // What the agent's Markdown names: a file under the session's
+    // directory, one elsewhere, and an image on the web.
+    let under = std::env::temp_dir().join("hz-agent-view-painted.png");
+    std::fs::copy(&shot, &under).unwrap();
+    opened.send(&format!(
+        "The pane now: ![now]({}) and before: ![before]({shot}). \
+         Compare with ![the design](https://example.test/design.png) and [the file]({shot}).",
+        under.display(),
+    ));
+    opened.until("the reply", || opened.text().contains("the design"));
+    opened.settle();
+    opened.settle();
+    horizon_ui::testing::paint(&opened.app).write_ppm(out.join("markdown.ppm"));
 }

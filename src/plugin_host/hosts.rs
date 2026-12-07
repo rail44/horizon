@@ -381,7 +381,12 @@ impl<T: Send> super::horizon::ui::modal::HostModalWithStore<T> for HasSelf<State
     }
 }
 
-impl super::horizon::ui::files::Host for State {}
+impl super::horizon::ui::files::Host for State {
+    fn open(&mut self, path: String) -> wasmtime::Result<()> {
+        self.ask(Asked::OpenFile(path));
+        Ok(())
+    }
+}
 
 impl super::finder_imports::horizon::ui::finder::Host for State {}
 

@@ -96,6 +96,7 @@ pub fn live(id: String) -> (AgentView, Showing) {
     let picking = showing.clone();
     let (files, set_files) = signal(Files::default());
     let (takes_images, set_takes_images) = signal(false);
+    let (directory, set_directory) = signal(None::<String>);
     // The directory the files were listed from last.
     let listed_from: Rc<RefCell<String>> = Rc::default();
     let (from, listed) = (listed_from.clone(), id.clone());
@@ -175,6 +176,7 @@ pub fn live(id: String) -> (AgentView, Showing) {
         let own = v2::SessionId::new(id.clone());
         let read = held.session().clone();
         set_takes_images.set(read.takes_images());
+        set_directory.set(read.directory.borrow().clone());
         *session.borrow_mut() = Some(Rc::new(held));
         // (Read as the session itself: a stream of this extension's own
         // would be written and read in one instance, which wasmtime does
@@ -225,6 +227,7 @@ pub fn live(id: String) -> (AgentView, Showing) {
         ask,
         files,
         takes_images,
+        directory,
     };
     (view, showing)
 }

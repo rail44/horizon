@@ -681,6 +681,12 @@ pub fn open_url(url: &str) {
     bindings::horizon::ui::desktop::open_url(url);
 }
 
+/// Opens the file at `path` with the first plugin that opens files of
+/// its media type; nothing where none does.
+pub fn open_file(path: &str) {
+    bindings::horizon::ui::files::open(path);
+}
+
 /// A file the person chose, or the command line named.
 pub use bindings::horizon::ui::files::File;
 
