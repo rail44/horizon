@@ -102,6 +102,11 @@ impl Drop for UnderWay {
     }
 }
 
+/// The session `session_id` names, or why `session_id` is no session id.
+fn named_session(session_id: &str) -> Result<SessionId, String> {
+    parse_session_id(session_id).ok_or_else(|| format!("{session_id:?} is not a session id"))
+}
+
 impl Shell {
     /// What this shell does with `extension`'s instance's
     /// `finder.list-files`.
@@ -131,9 +136,8 @@ impl Shell {
         most: u64,
         answer: FileAnswer,
     ) {
-        let root = parse_session_id(session_id)
-            .ok_or_else(|| format!("{session_id:?} is not a session id"))
-            .and_then(|session| self.listing_root(extension, session));
+        let root =
+            named_session(session_id).and_then(|session| self.listing_root(extension, session));
         let root = match root {
             Ok(root) => root,
             Err(why) => {
@@ -157,8 +161,7 @@ impl Shell {
         session_id: &str,
         under_way: Arc<AtomicUsize>,
     ) -> Result<FinderListing, String> {
-        let session = parse_session_id(session_id)
-            .ok_or_else(|| format!("{session_id:?} is not a session id"))?;
+        let session = named_session(session_id)?;
         let root = self.listing_root(extension, session)?;
         let kept = self.kept();
         if under_way.load(Ordering::Relaxed) >= PER_INSTANCE {
