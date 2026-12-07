@@ -66,11 +66,6 @@ fn store_of(project: &str) -> Source {
 /// A read or a write of the store.
 pub type Job<T> = Pin<Box<dyn Future<Output = Result<T, StoreError>> + Send>>;
 
-/// `job` over `source`'s store.
-pub fn run<T>(source: Source, job: impl FnOnce(Store) -> Job<T>) -> Job<T> {
-    job(source)
-}
-
 /// Calls `written` whenever `source`'s file is written, from this
 /// instance or by whoever else writes it, until what is returned is
 /// dropped.

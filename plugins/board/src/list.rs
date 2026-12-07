@@ -20,8 +20,7 @@ use horizon_ui::{Resource, Setter, Stored, effect, memo, signal, untrack};
 
 use crate::activity::task_session_state;
 use crate::views::{
-    Activity, Elements, Job, Source, activity_chip, follow, keyed, run, tone, unread_chip,
-    write_refusal,
+    Activity, Elements, Job, Source, activity_chip, follow, keyed, tone, unread_chip, write_refusal,
 };
 use horizon_components::{Chip, Field, LIST_ROW, Notice, NoticeTone, Prompt, ROW_SELECTED, Tone};
 
@@ -181,7 +180,7 @@ impl BoardList {
     /// on the notice line.
     fn mutate(&self, job: impl FnOnce(horizon_board::Store) -> Job<()> + Send + 'static) {
         let (this, held) = (*self, self.held());
-        let wrote = run(held.source.clone(), job);
+        let wrote = job(held.source.clone());
         horizon_ui::spawn(async move {
             match wrote.await {
                 Ok(()) => {
@@ -445,7 +444,7 @@ impl BoardList {
                     ))
                 })
             };
-            let reading = run(source, read);
+            let reading = read(source);
             async move { reading.await.map_err(|error| error.to_string()) }
         });
         let items = memo(move |was: Option<&Vec<Item>>| {

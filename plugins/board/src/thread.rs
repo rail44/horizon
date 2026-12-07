@@ -19,8 +19,7 @@ use crate::activity::task_session_state;
 use horizon_ui::keys::Key;
 
 use crate::views::{
-    Activity, Elements, Job, Source, activity_chip, follow, keyed, run, tone, unread_chip,
-    write_refusal,
+    Activity, Elements, Job, Source, activity_chip, follow, keyed, tone, unread_chip, write_refusal,
 };
 use horizon_components::markdown::{Headings, render};
 use horizon_components::{Button, ButtonKind, Chip, Field, Notice, NoticeTone, Prompt, Tone};
@@ -203,7 +202,7 @@ impl BoardThread {
 
     fn mutate(&self, job: impl FnOnce(horizon_board::Store) -> Job<()> + Send + 'static) {
         let (this, held) = (*self, self.held());
-        let wrote = run(held.source.clone(), job);
+        let wrote = job(held.source.clone());
         let task = self.task.get_untracked();
         horizon_ui::spawn(async move {
             match wrote.await {
@@ -246,7 +245,7 @@ impl BoardThread {
         let mark = move |store: horizon_board::Store| -> Job<()> {
             Box::pin(async move { store.mark_read(id, "owner", &message).await })
         };
-        let marking = run(held.source.clone(), mark);
+        let marking = mark(held.source.clone());
         horizon_ui::spawn(async move { _ = marking.await });
     }
 
@@ -589,7 +588,7 @@ impl BoardThread {
             let read = move |store: horizon_board::Store| -> Job<Read> {
                 Box::pin(async move { Ok((store.show(id)?, store.read_positions("owner")?)) })
             };
-            let reading = run(from.clone(), read);
+            let reading = read(from.clone());
             async move { (id, reading.await.map_err(|error| error.to_string())) }
         });
         let item = memo(move |was: Option<&Option<Item>>| {
