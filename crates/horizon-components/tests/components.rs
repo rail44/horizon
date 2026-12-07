@@ -783,6 +783,31 @@ fn a_button_is_pressed_by_a_click_and_by_enter_or_space_and_leaves_the_keys_wher
     assert_eq!(&*element.name.local, "button");
 }
 
+/// A button whose picture stands in for the words: nothing is written on
+/// it, and the label is the name it is known by.
+#[test]
+fn a_button_with_a_picture_says_nothing_and_is_known_by_its_label() {
+    use horizon_components::{Button, Icon};
+
+    let app = open(|| {
+        Button {
+            label: "New Tab".into(),
+            icon: Some(Icon::Plus),
+            ..Default::default()
+        }
+        .view()
+    });
+    let button = all(&app, "button")[0];
+    assert_eq!(all(&app, "icon").len(), 1);
+    let document = app.document();
+    let document = document.borrow();
+    let node = document.get_node(button).unwrap();
+    assert_eq!(node.text_content(), "");
+    let element = node.element_data().unwrap();
+    let named = element.attr(horizon_ui::blitz_dom::LocalName::from("aria-label"));
+    assert_eq!(named, Some("New Tab"));
+}
+
 /// Paints the gallery of the components in this machine's theme, to the file
 /// `HORIZON_GALLERY_OUT` names (a PPM): a picture for a person to look
 /// at. Run by hand.

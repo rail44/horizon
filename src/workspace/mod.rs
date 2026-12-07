@@ -109,8 +109,7 @@ pub(crate) mod styles {
         .tab-label:hover .close { opacity: 1; }
         .tab-label .close:hover { background: var(--hover); }
         .tabs > .new-tab { width: var(--u28); margin-left: auto; padding: 0;
-                          min-height: calc(var(--u4) * 6 + var(--line) * 2);
-                          font-size: var(--body-size); }
+                          min-height: calc(var(--u4) * 6 + var(--line) * 2); }
         .tabs.cursor .tab-label.active { background: var(--selection); border-color: var(--accent); }
         .tabs.drop { border-radius: var(--radius); background: var(--selected); }
         .tab-label.cursor { background: var(--selection); }

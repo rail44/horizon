@@ -22,6 +22,8 @@ pub enum Icon {
     DotsThree,
     /// Two columns of three dots: a grip, to take something and move it.
     DotsSixVertical,
+    /// A cross: something is added.
+    Plus,
     /// A terminal's window.
     TerminalWindow,
     /// A robot: an agent.
@@ -42,6 +44,7 @@ impl Icon {
         match self {
             Self::DotsThree => include_str!("../icons/phosphor/dots-three.svg"),
             Self::DotsSixVertical => include_str!("../icons/phosphor/dots-six-vertical.svg"),
+            Self::Plus => include_str!("../icons/phosphor/plus.svg"),
             Self::TerminalWindow => include_str!("../icons/phosphor/terminal-window.svg"),
             Self::Robot => include_str!("../icons/phosphor/robot.svg"),
             Self::Warning => include_str!("../icons/phosphor/warning.svg"),
@@ -79,6 +82,7 @@ mod tests {
         for icon in [
             Icon::DotsThree,
             Icon::DotsSixVertical,
+            Icon::Plus,
             Icon::TerminalWindow,
             Icon::Robot,
             Icon::Warning,

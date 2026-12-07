@@ -105,6 +105,17 @@ fn buttons() -> El {
                     .view(),
                 ],
             ),
+            (
+                "with a picture in place of the words",
+                vec![
+                    Button {
+                        label: "New Tab".into(),
+                        icon: Some(Icon::Plus),
+                        ..Default::default()
+                    }
+                    .view(),
+                ],
+            ),
         ],
     )
 }

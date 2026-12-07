@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use horizon_components::{Button, ButtonSize};
+use horizon_components::{Button, ButtonSize, Icon};
 use horizon_ui::blitz_traits::events::{DomEvent, DomEventData, MouseEventButton};
 use horizon_ui::{
     Accessor, Callback, Component, El, capture_pointer, dispatched, el, prevent_default,
@@ -523,7 +523,8 @@ fn strip(shell: Shell, group: TabGroupId) -> El {
         )
         .child(
             Button {
-                label: "+".into(),
+                label: new_tab_title.into(),
+                icon: Some(Icon::Plus),
                 size: ButtonSize::Small,
                 on_press: Some(Callback::new(move |()| {
                     shell.execute_with_tab_group(new_tab, Some(group));
@@ -532,8 +533,7 @@ fn strip(shell: Shell, group: TabGroupId) -> El {
             }
             .view()
             .class(styles::NEW_TAB)
-            .attr("title", new_tab_title)
-            .attr("aria-label", new_tab_title),
+            .attr("title", new_tab_title),
         )
 }
 
