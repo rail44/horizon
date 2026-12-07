@@ -13,10 +13,10 @@ use std::rc::Rc;
 use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::keys::Key;
+use horizon_ui::signal;
 use horizon_ui::{Callback, Component, El, dispatched, el, prevent_default};
-use horizon_ui::{effect, signal};
 
-use super::Drag;
+use super::{Drag, when_keys_leave};
 
 mod styles {
     // The picker draws colors themselves: the spectrum, white and black.
@@ -133,13 +133,10 @@ impl Component for ColorPicker {
         let set_open = move |to: bool| set_opened.set(to.then_some(Opened::ByPointer));
         let root = el("div").class(styles::COLOR).attr("tabindex", "0");
         // The panel shuts when the keys leave it: a press outside it.
-        let has_keys = root.has_focus_within();
-        effect(move |was: Option<bool>| {
-            let now = has_keys.get();
-            if was == Some(true) && !now && open_untracked() {
+        when_keys_leave(root, move || {
+            if open_untracked() {
                 set_open(false);
             }
-            now
         });
         root.keys(vec![
             Key::when("enter", "open", move || {

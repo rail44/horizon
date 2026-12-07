@@ -23,7 +23,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use horizon_ui::blitz_traits::events::DomEventData;
-use horizon_ui::{El, capture_pointer};
+use horizon_ui::{El, capture_pointer, effect};
 
 mod alert;
 mod button;
@@ -67,6 +67,19 @@ type Moved = Rc<dyn Fn(f32, f32)>;
 /// A drag in progress: what hears its moves, and what hears where its
 /// button came up.
 type Held = (Moved, Option<Moved>);
+
+/// Does `left` as the keys leave `element`: a press outside it, or the keys
+/// moved on.
+pub(crate) fn when_keys_leave(element: El, left: impl Fn() + 'static) {
+    let has_keys = element.has_focus_within();
+    effect(move |was: Option<bool>| {
+        let now = has_keys.get();
+        if was == Some(true) && !now {
+            left();
+        }
+        now
+    });
+}
 
 /// What follows the pointer while a button pressed on an element is held:
 /// a thumb being dragged, text being selected. The press captures the

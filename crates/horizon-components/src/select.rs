@@ -4,7 +4,9 @@
 use horizon_ui::Accessor;
 use horizon_ui::keys::Key;
 use horizon_ui::{Callback, Component, El, el};
-use horizon_ui::{effect, signal};
+use horizon_ui::signal;
+
+use super::when_keys_leave;
 
 mod styles {
     horizon_ui::css_module! {"
@@ -54,13 +56,10 @@ impl Component for Select {
             }
         };
         // The list shuts when the keys leave it: a press outside it.
-        let has_keys = root.has_focus_within();
-        effect(move |was: Option<bool>| {
-            let now = has_keys.get();
-            if was == Some(true) && !now && open.get_untracked() {
+        when_keys_leave(root, move || {
+            if open.get_untracked() {
                 set_open.set(false);
             }
-            now
         });
         // Shut, the list opens on the one chosen; open, the keys move
         // along it and choose. (An Escape that shut the list is not the

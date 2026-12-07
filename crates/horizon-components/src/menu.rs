@@ -18,9 +18,9 @@ use horizon_ui::keys::Key;
 use horizon_ui::{
     Callback, Component, El, each_layout, el, prevent_default, relayout, stop_propagation,
 };
-use horizon_ui::{effect, signal};
+use horizon_ui::signal;
 
-use super::Icon;
+use super::{Icon, when_keys_leave};
 
 mod styles {
     horizon_ui::css_module! {"
@@ -131,14 +131,7 @@ impl Component for MenuList {
             .class(move || above.get().then_some(styles::ABOVE))
             .attr("tabindex", "0");
         // Shut when the keys leave it: a press outside it.
-        let has_keys = root.has_focus_within();
-        effect(move |was: Option<bool>| {
-            let now = has_keys.get();
-            if was == Some(true) && !now {
-                close();
-            }
-            now
-        });
+        when_keys_leave(root, close);
         // Turned upward where it would pass the end of what it is in.
         each_layout(move |page| {
             let bounds = page
