@@ -215,8 +215,35 @@ fn header(state: State, can_go_back: Accessor<bool>, on_back: Callback<()>) -> E
         )
 }
 
+/// A key that scrolls the page by `lines` of the body's, or `pages` of the
+/// box's.
+fn scroll_by(scroll: El, size: Accessor<Option<(f64, f64)>>, lines: f64, pages: f64) -> impl Fn() {
+    move || {
+        let height = size.get_untracked().map_or(0., |(_, height)| height);
+        scroll.scroll_by(0., lines * 26. * 3. + pages * height * 0.8);
+    }
+}
+
+/// The view's keys, in the order they are wanted.
+fn keys(scroll: El, size: Accessor<Option<(f64, f64)>>, on_back: Callback<()>) -> Vec<Key> {
+    vec![
+        Key::group("j/k", "scroll")
+            .bind("j", scroll_by(scroll, size, 1., 0.))
+            .bind("k", scroll_by(scroll, size, -1., 0.))
+            .bind("down", scroll_by(scroll, size, 1., 0.))
+            .bind("up", scroll_by(scroll, size, -1., 0.)),
+        Key::group("space", "a page")
+            .bind("space", scroll_by(scroll, size, 0., 1.))
+            .bind("pagedown", scroll_by(scroll, size, 0., 1.))
+            .bind("pageup", scroll_by(scroll, size, 0., -1.)),
+        Key::group("h", "back")
+            .bind("h", move || on_back.run(()))
+            .bind("backspace", move || on_back.run(()))
+            .bind("left", move || on_back.run(())),
+    ]
+}
+
 fn build(state: State, can_go_back: Accessor<bool>, on_back: Callback<()>) -> El {
-    let back = move || on_back.run(());
     let error = move || state.read.with(|read| read.error.clone());
 
     let header = header(state, can_go_back, on_back);
@@ -254,51 +281,29 @@ fn build(state: State, can_go_back: Accessor<bool>, on_back: Callback<()>) -> El
     });
 
     let root = el("div").class(styles::MARKDOWN).attr("tabindex", "0");
-    // A line is three of the body's lines; a page most of the box.
-    let size = scroll.size();
-    let scroll_by = move |lines: f64, pages: f64| {
-        move || {
-            let height = size.get_untracked().map_or(0., |(_, height)| height);
-            scroll.scroll_by(0., lines * 26. * 3. + pages * height * 0.8);
-        }
-    };
-    root.keys(vec![
-        Key::group("j/k", "scroll")
-            .bind("j", scroll_by(1., 0.))
-            .bind("k", scroll_by(-1., 0.))
-            .bind("down", scroll_by(1., 0.))
-            .bind("up", scroll_by(-1., 0.)),
-        Key::group("space", "a page")
-            .bind("space", scroll_by(0., 1.))
-            .bind("pagedown", scroll_by(0., 1.))
-            .bind("pageup", scroll_by(0., -1.)),
-        Key::group("h", "back")
-            .bind("h", back)
-            .bind("backspace", back)
-            .bind("left", back),
-    ])
-    .child(header)
-    .when(
-        move || state.notice.get().is_some(),
-        move || {
-            Notice {
-                tone: NoticeTone::Muted,
-                text: (move || state.notice.get().unwrap_or_default()).into(),
-            }
-            .class(styles::NOTICE)
-        },
-    )
-    .when(
-        move || state.path.get().is_none(),
-        || el("div").class(styles::EMPTY).text(NO_DOCUMENT),
-    )
-    .when(
-        move || error().is_some(),
-        move || {
-            el("div")
-                .class(styles::ERROR)
-                .text(move || error().unwrap_or_default())
-        },
-    )
-    .child(scroll)
+    root.keys(keys(scroll, scroll.size(), on_back))
+        .child(header)
+        .when(
+            move || state.notice.get().is_some(),
+            move || {
+                Notice {
+                    tone: NoticeTone::Muted,
+                    text: (move || state.notice.get().unwrap_or_default()).into(),
+                }
+                .class(styles::NOTICE)
+            },
+        )
+        .when(
+            move || state.path.get().is_none(),
+            || el("div").class(styles::EMPTY).text(NO_DOCUMENT),
+        )
+        .when(
+            move || error().is_some(),
+            move || {
+                el("div")
+                    .class(styles::ERROR)
+                    .text(move || error().unwrap_or_default())
+            },
+        )
+        .child(scroll)
 }
