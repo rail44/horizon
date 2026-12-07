@@ -12,24 +12,20 @@
 //! vocabulary). What a view cannot have here is what does not cross: a
 //! paint widget, the input method for an element that is not a field,
 //! pastes of text and the clipboard, the page's selection.
+//!
+//! The parts with a life of their own are modules of this one: the host's
+//! events as this layer's (`events`), the executor effects run on
+//! (`effects`), the panes a view is mounted in and shown from (`pane`), and
+//! the tasks a plugin runs (`tasks`).
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::hash::Hash;
 use std::marker::PhantomData;
 use std::rc::Rc;
-use std::str::FromStr;
 
 use any_spawner::Executor;
-use blitz_traits::events::{
-    BlitzDataTransfer, BlitzDragDataStoreMode, BlitzDragEvent, BlitzFocusEvent, BlitzImeEvent,
-    BlitzInputEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, BlitzResizeEvent,
-    BlitzScrollEvent, BlitzWheelDelta, BlitzWheelEvent, BlitzWheelPhase, BlitzWheelSource,
-    DomEvent, DomEventData, EventDispatchSource, KeyState, MouseEventButton, MouseEventButtons,
-    Point, PointerCoords, PointerDetails,
-};
+use blitz_traits::events::DomEvent;
 use blitz_traits::node_id::NodeId;
-use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
 use reactive_graph::effect::Effect;
 use reactive_graph::owner::{Owner, on_cleanup};
 use reactive_graph::signal::signal;
@@ -39,8 +35,21 @@ use crate::class::Classes;
 use crate::component::Component;
 use crate::image_paste::{EVENT as PASTE_IMAGE, PastedImage};
 use crate::list::Children;
-use crate::reactive::{Accessor, Setter};
+use crate::reactive::Accessor;
 use crate::value::{ClassList, Given, Value};
+
+mod effects;
+mod events;
+mod pane;
+mod tasks;
+
+pub use effects::run_effects;
+pub use pane::{Place, Shown, Wave, mount_pane, mount_stateless, show, wave_string};
+pub use tasks::{Watch, give, job, spawn, spawn_unowned, start_tasks, state, watch};
+
+use effects::Effects;
+use events::dom_event;
+use tasks::{End, ended_by};
 
 #[doc(hidden)]
 pub mod bindings {
@@ -70,10 +79,7 @@ pub mod finder_bindings {
 /// then how the listing ended.
 pub use finder_bindings::horizon::ui::finder;
 
-use bindings::exports::horizon::ui::events::{
-    Coords, DragEvent, EventData, Handled, ImeEvent, KeyEvent, KeyLocation, PointerEvent,
-    ResizeEvent, ScrollEvent, WheelDelta, WheelEvent, WheelPhase, WheelSource,
-};
+use bindings::exports::horizon::ui::events::{EventData, Handled};
 use bindings::horizon::ui::document as host;
 
 thread_local! {
@@ -108,6 +114,9 @@ type ImageHandlers = HashMap<NodeId, Vec<ImageHandler>>;
 /// Work done after every layout, under the id it is taken back out by.
 type LayoutWork = (u64, Box<dyn FnMut(&Page)>);
 type DispatchedWork = Box<dyn FnOnce(&Page)>;
+/// A task of the plugin's: a future it runs for what it does, giving
+/// nothing back.
+type Task = std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>;
 
 /// What the layer keeps on the plugin's side.
 #[derive(Default)]
@@ -556,247 +565,6 @@ pub fn relayout() {
 
 // -- what the host calls ----------------------------------------------------
 
-fn key_event(event: &KeyEvent, state: KeyState) -> BlitzKeyEvent {
-    let key = match (&event.named, &event.character) {
-        (Some(named), _) => {
-            NamedKey::from_str(named).map_or(Key::Named(NamedKey::Unidentified), Key::Named)
-        }
-        (None, Some(character)) => Key::Character(character.clone()),
-        (None, None) => Key::Named(NamedKey::Unidentified),
-    };
-    BlitzKeyEvent {
-        key,
-        code: Code::from_str(&event.code).unwrap_or(Code::Unidentified),
-        modifiers: Modifiers::from_bits_truncate(event.modifiers),
-        location: match event.location {
-            KeyLocation::Standard => Location::Standard,
-            KeyLocation::Left => Location::Left,
-            KeyLocation::Right => Location::Right,
-            KeyLocation::Numpad => Location::Numpad,
-        },
-        is_auto_repeating: event.repeat,
-        is_composing: event.composing,
-        state,
-        text: event.text.as_deref().map(Into::into),
-    }
-}
-
-fn coords(at: &Coords) -> (PointerCoords, Point<f32>) {
-    (
-        PointerCoords {
-            page_x: at.page_x,
-            page_y: at.page_y,
-            screen_x: at.screen_x,
-            screen_y: at.screen_y,
-            client_x: at.client_x,
-            client_y: at.client_y,
-        },
-        Point {
-            x: at.element_x,
-            y: at.element_y,
-        },
-    )
-}
-
-fn button(number: u8) -> MouseEventButton {
-    match number {
-        1 => MouseEventButton::Auxiliary,
-        2 => MouseEventButton::Secondary,
-        3 => MouseEventButton::Fourth,
-        4 => MouseEventButton::Fifth,
-        _ => MouseEventButton::Main,
-    }
-}
-
-fn pointer_event(event: &PointerEvent) -> BlitzPointerEvent {
-    let (at, element) = coords(&event.at);
-    BlitzPointerEvent {
-        id: BlitzPointerId::from_i32(event.id).unwrap_or(BlitzPointerId::MOUSE),
-        is_primary: event.primary,
-        coords: at,
-        button: button(event.button),
-        buttons: MouseEventButtons::from_bits_truncate(event.buttons),
-        mods: Modifiers::from_bits_truncate(event.modifiers),
-        details: PointerDetails {
-            pressure: event.pressure,
-            tangential_pressure: event.tangential_pressure,
-            tilt_x: event.tilt_x,
-            tilt_y: event.tilt_y,
-            twist: event.twist,
-            altitude: event.altitude,
-            azimuth: event.azimuth,
-        },
-        element,
-        active_pointers: Default::default(),
-    }
-}
-
-fn wheel_event(event: &WheelEvent) -> BlitzWheelEvent {
-    let (at, element) = coords(&event.at);
-    BlitzWheelEvent {
-        delta: match event.delta {
-            WheelDelta::Lines((x, y)) => BlitzWheelDelta::Lines(x, y),
-            WheelDelta::Pixels((x, y)) => BlitzWheelDelta::Pixels(x, y),
-        },
-        phase: match event.phase {
-            WheelPhase::Started => BlitzWheelPhase::Started,
-            WheelPhase::Moved => BlitzWheelPhase::Moved,
-            WheelPhase::Ended => BlitzWheelPhase::Ended,
-            WheelPhase::Cancelled => BlitzWheelPhase::Cancelled,
-        },
-        source: match event.source {
-            WheelSource::Unknown => BlitzWheelSource::Unknown,
-            WheelSource::Wheel => BlitzWheelSource::Wheel,
-            WheelSource::Finger => BlitzWheelSource::Finger,
-            WheelSource::Momentum => BlitzWheelSource::Momentum,
-        },
-        coords: at,
-        buttons: MouseEventButtons::from_bits_truncate(event.buttons),
-        mods: Modifiers::from_bits_truncate(event.modifiers),
-        element,
-    }
-}
-
-/// A drag as far as its event may read it: what is carried is readable
-/// at the drop only, as on the web.
-fn drag_event(event: &DragEvent, drop: bool) -> BlitzDragEvent {
-    let (at, element) = coords(&event.at);
-    let mut carried = BlitzDataTransfer::new();
-    for format in &event.types {
-        match (event.strings.iter()).find(|(given, _)| given == format) {
-            Some((_, data)) => carried.set_data_unchecked(format, data.clone()),
-            None if format != "Files" => carried.add_unfetched(format),
-            None => {}
-        }
-    }
-    for file in &event.files {
-        carried.add_file(file.into());
-    }
-    carried.set_mode(match drop {
-        true => BlitzDragDataStoreMode::ReadOnly,
-        false => BlitzDragDataStoreMode::Protected,
-    });
-    let mut made = BlitzDragEvent::new(at, carried);
-    made.element = element;
-    made.mods = Modifiers::from_bits_truncate(event.modifiers);
-    made.button = button(event.button);
-    made.buttons = MouseEventButtons::from_bits_truncate(event.buttons);
-    made
-}
-
-fn scroll_event(scroll: &ScrollEvent) -> BlitzScrollEvent {
-    BlitzScrollEvent {
-        scroll_top: scroll.top,
-        scroll_left: scroll.left,
-        scroll_width: scroll.width,
-        scroll_height: scroll.height,
-        client_width: scroll.client_width,
-        client_height: scroll.client_height,
-    }
-}
-
-fn resize_event(resize: &ResizeEvent) -> BlitzResizeEvent {
-    BlitzResizeEvent {
-        border_box_width: resize.border_width,
-        border_box_height: resize.border_height,
-        content_box_width: resize.content_width,
-        content_box_height: resize.content_height,
-    }
-}
-
-fn ime_event(ime: &ImeEvent) -> BlitzImeEvent {
-    match ime {
-        ImeEvent::Enabled => BlitzImeEvent::Enabled,
-        ImeEvent::Preedit((text, cursor)) => BlitzImeEvent::Preedit(
-            text.clone(),
-            cursor.map(|(start, end)| (start as usize, end as usize)),
-        ),
-        ImeEvent::Commit(text) => BlitzImeEvent::Commit(text.clone()),
-        ImeEvent::DeleteSurrounding((before, after)) => BlitzImeEvent::DeleteSurrounding {
-            before_bytes: *before as usize,
-            after_bytes: *after as usize,
-        },
-        ImeEvent::Disabled => BlitzImeEvent::Disabled,
-    }
-}
-
-/// The data of the pointer or mouse event `name`, if the layer has that
-/// event here.
-fn pointer_data(name: &str, event: &PointerEvent) -> Option<DomEventData> {
-    let pointer = pointer_event(event);
-    Some(match name {
-        "pointermove" => DomEventData::PointerMove(pointer),
-        "pointerdown" => DomEventData::PointerDown(pointer),
-        "pointerup" => DomEventData::PointerUp(pointer),
-        "pointercancel" => DomEventData::PointerCancel(pointer),
-        "gotpointercapture" => DomEventData::GotPointerCapture(pointer),
-        "lostpointercapture" => DomEventData::LostPointerCapture(pointer),
-        "pointerenter" => DomEventData::PointerEnter(pointer),
-        "pointerleave" => DomEventData::PointerLeave(pointer),
-        "pointerover" => DomEventData::PointerOver(pointer),
-        "pointerout" => DomEventData::PointerOut(pointer),
-        "mousemove" => DomEventData::MouseMove(pointer),
-        "mousedown" => DomEventData::MouseDown(pointer),
-        "mouseup" => DomEventData::MouseUp(pointer),
-        "mouseenter" => DomEventData::MouseEnter(pointer),
-        "mouseleave" => DomEventData::MouseLeave(pointer),
-        "mouseover" => DomEventData::MouseOver(pointer),
-        "mouseout" => DomEventData::MouseOut(pointer),
-        "touchstart" => DomEventData::TouchStart(pointer),
-        "touchmove" => DomEventData::TouchMove(pointer),
-        "touchend" => DomEventData::TouchEnd(pointer),
-        "touchcancel" => DomEventData::TouchCancel(pointer),
-        "click" => DomEventData::Click(pointer),
-        "dblclick" => DomEventData::DoubleClick(pointer),
-        "contextmenu" => DomEventData::ContextMenu(pointer),
-        _ => return None,
-    })
-}
-
-/// The data of the drag event `name`, if the layer has that event here.
-fn drag_data(name: &str, event: &DragEvent) -> Option<DomEventData> {
-    let drag = drag_event(event, name == "drop");
-    Some(match name {
-        "dragenter" => DomEventData::DragEnter(drag),
-        "dragover" => DomEventData::DragOver(drag),
-        "dragleave" => DomEventData::DragLeave(drag),
-        "drop" => DomEventData::Drop(drag),
-        _ => return None,
-    })
-}
-
-/// The event `name` with all of its payload, if the layer has that event
-/// here.
-fn event(name: &str, target: NodeId, data: &EventData) -> Option<DomEvent> {
-    let data = match (name, data) {
-        ("keydown", EventData::Key(key)) => {
-            DomEventData::KeyDown(key_event(key, KeyState::Pressed))
-        }
-        ("keyup", EventData::Key(key)) => DomEventData::KeyUp(key_event(key, KeyState::Released)),
-        ("keypress", EventData::Key(key)) => {
-            DomEventData::KeyPress(key_event(key, KeyState::Pressed))
-        }
-        ("input", EventData::Input(value)) => DomEventData::Input(BlitzInputEvent {
-            value: value.clone(),
-        }),
-        ("focus", EventData::Focus) => DomEventData::Focus(BlitzFocusEvent),
-        ("blur", EventData::Focus) => DomEventData::Blur(BlitzFocusEvent),
-        ("focusin", EventData::Focus) => DomEventData::FocusIn(BlitzFocusEvent),
-        ("focusout", EventData::Focus) => DomEventData::FocusOut(BlitzFocusEvent),
-        ("wheel", EventData::Wheel(wheel)) => DomEventData::Wheel(wheel_event(wheel)),
-        ("scroll", EventData::Scroll(scroll)) => DomEventData::Scroll(scroll_event(scroll)),
-        ("resize", EventData::Resize(resize)) => DomEventData::Resize(resize_event(resize)),
-        ("composition", EventData::Ime(ime)) => DomEventData::Ime(ime_event(ime)),
-        (_, EventData::Drag(drag)) => drag_data(name, drag)?,
-        (_, EventData::Keybinding(selector)) => {
-            DomEventData::AppleStandardKeybinding(selector.as_str().into())
-        }
-        (_, EventData::Pointer(pointer)) => pointer_data(name, pointer)?,
-        _ => return None,
-    };
-    Some(DomEvent::new(target, data, EventDispatchSource::Input))
-}
-
 /// Builds the view `view` makes, under an owner that is the plugin's for
 /// as long as it is loaded.
 pub fn mount(view: impl FnOnce() -> Option<El>) -> Option<u64> {
@@ -843,7 +611,7 @@ pub fn handle(at: u64, target: u64, name: &str, capture: bool, data: &EventData)
         .map(|(_, handler)| handler.clone())
         .collect()
     });
-    if let Some(event) = event(name, node(target), data) {
+    if let Some(event) = dom_event(name, node(target), data) {
         for handler in handlers {
             handler(&event);
         }
@@ -908,471 +676,13 @@ pub fn after_layout() {
     });
 }
 
-/// Runs the effects of the signals written since the last call: what the
-/// host calls (`events.run-effects`), when the document may be changed.
-/// A view does not; it writes signals.
-pub fn run_effects() {
-    Executor::poll_local();
-}
-
-/// One of the futures the signals' library runs its effects as.
-struct Running {
-    future: RefCell<Option<Task>>,
-    /// It was woken (or has not run yet) and has not been polled since.
-    ready: std::sync::atomic::AtomicBool,
-}
-
-// SAFETY: a plugin has one thread; the library asks for a waker that could
-// be sent to another, and none is.
-unsafe impl Send for Running {}
-unsafe impl Sync for Running {}
-
-impl std::task::Wake for Running {
-    fn wake(self: std::sync::Arc<Self>) {
-        self.wake_by_ref();
-    }
-
-    fn wake_by_ref(self: &std::sync::Arc<Self>) {
-        use std::sync::atomic::Ordering;
-        if !self.ready.swap(true, Ordering::Relaxed) {
-            READY.with(|ready| ready.borrow_mut().push(self.clone()));
-            effects_wait();
-        }
-    }
-}
-
-thread_local! {
-    /// The effects that wait to be run.
-    static READY: RefCell<Vec<std::sync::Arc<Running>>> = const { RefCell::new(Vec::new()) };
-    /// The host has been told some wait, and has not run them since.
-    static TOLD: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Tells the host effects wait, once for all that do until it runs them.
-fn effects_wait() {
-    if !TOLD.replace(true) {
-        host::effects_wait();
-    }
-}
-
-/// What the signals' library runs effects on: they wait until the host
-/// asks for them ([`run_effects`]), and the host is told when the first
-/// one waits. So an effect runs only where the document may be changed,
-/// whoever wrote the signal it read and wherever.
-struct Effects;
-
-impl Effects {
-    fn waits(future: Task) {
-        let running = std::sync::Arc::new(Running {
-            future: RefCell::new(Some(future)),
-            ready: std::sync::atomic::AtomicBool::new(false),
-        });
-        std::task::Wake::wake(running);
-    }
-}
-
-impl any_spawner::CustomExecutor for Effects {
-    fn spawn(&self, future: any_spawner::PinnedFuture<()>) {
-        Self::waits(future);
-    }
-
-    fn spawn_local(&self, future: any_spawner::PinnedLocalFuture<()>) {
-        Self::waits(future);
-    }
-
-    fn poll_local(&self) {
-        use std::sync::atomic::Ordering;
-        // Until none waits: an effect may write what another reads.
-        loop {
-            let ready = READY.with(|ready| std::mem::take(&mut *ready.borrow_mut()));
-            if ready.is_empty() {
-                break;
-            }
-            for running in ready {
-                running.ready.store(false, Ordering::Relaxed);
-                // (Taken out while it is polled: polling it may wake it.)
-                let Some(mut future) = running.future.borrow_mut().take() else {
-                    continue;
-                };
-                let waker = std::task::Waker::from(running.clone());
-                let mut context = std::task::Context::from_waker(&waker);
-                if future.as_mut().poll(&mut context).is_pending() {
-                    *running.future.borrow_mut() = Some(future);
-                }
-            }
-        }
-        TOLD.set(false);
-    }
-}
-
 /// Hands a URL to the desktop.
 pub fn open_url(url: &str) {
     bindings::horizon::ui::desktop::open_url(url);
 }
 
-/// A value as WAVE text, the form the host keeps a pane's state in: the
-/// plugin macro writes it for a pane's `State`.
-pub trait Wave {
-    fn wave(&self, into: &mut String);
-}
-
-/// The state of one of the plugin's views of a pane, which says which:
-/// the plugin macro writes it for each view's `State`.
-pub trait Shown: Wave {
-    /// The view's name among the plugin's: its module's, kebab-case.
-    const VIEW: &'static str;
-}
-
-impl Wave for String {
-    fn wave(&self, into: &mut String) {
-        into.push_str(&wave_string(self));
-    }
-}
-
-impl Wave for bool {
-    fn wave(&self, into: &mut String) {
-        into.push_str(if *self { "true" } else { "false" });
-    }
-}
-
-macro_rules! wave_as_written {
-    ($($number:ty),*) => {
-        $(
-            impl Wave for $number {
-                fn wave(&self, into: &mut String) {
-                    into.push_str(&self.to_string());
-                }
-            }
-        )*
-    };
-}
-
-wave_as_written!(u8, u16, u32, u64, i8, i16, i32, i64, f32, f64);
-
-impl<T: Wave> Wave for Option<T> {
-    fn wave(&self, into: &mut String) {
-        match self {
-            Some(value) => {
-                into.push_str("some(");
-                value.wave(into);
-                into.push(')');
-            }
-            None => into.push_str("none"),
-        }
-    }
-}
-
-impl<T: Wave> Wave for Vec<T> {
-    fn wave(&self, into: &mut String) {
-        into.push('[');
-        for (index, value) in self.iter().enumerate() {
-            if index > 0 {
-                into.push_str(", ");
-            }
-            value.wave(into);
-        }
-        into.push(']');
-    }
-}
-
-/// Mounts the view a pane's `mount` makes on the state the pane kept (the
-/// plugin macro's): the state as a signal, which goes back to the host as
-/// it is written, and the title the view says, to the host as it changes.
-#[doc(hidden)]
-pub fn mount_pane<S>(
-    kept: Option<S>,
-    make: impl FnOnce(Accessor<Option<S>>, Setter<Option<S>>) -> El,
-) -> u64
-where
-    S: Wave + 'static,
-{
-    mount(move || {
-        let root = ViewRoot::provided();
-        let (state, set_state) = crate::reactive::signal(kept);
-        let mounted = make(state, set_state);
-        let view = id(mounted);
-        root.0.store(view, std::sync::atomic::Ordering::Relaxed);
-        // (Not as it starts: the host mounted it on that.)
-        Effect::new(move |was: Option<Option<String>>| {
-            let now = state.with(|state| {
-                state.as_ref().map(|state| {
-                    let mut written = String::new();
-                    state.wave(&mut written);
-                    written
-                })
-            });
-            if let (Some(was), Some(written)) = (&was, &now)
-                && was.as_ref() != Some(written)
-            {
-                bindings::horizon::ui::pane::set_state(view, written);
-            }
-            now
-        });
-        Some(mounted)
-    })
-    .unwrap_or_default()
-}
-
-/// [`mount_pane`] for a pane that keeps no state.
-#[doc(hidden)]
-pub fn mount_stateless(make: impl FnOnce() -> El) -> u64 {
-    mount(move || {
-        let root = ViewRoot::provided();
-        let mounted = make();
-        root.0
-            .store(id(mounted), std::sync::atomic::Ordering::Relaxed);
-        Some(mounted)
-    })
-    .unwrap_or_default()
-}
-
-/// The root of the view of a pane being made, for what is made under it:
-/// which view asks, when it asks the host something of itself.
-#[derive(Clone)]
-struct ViewRoot(std::sync::Arc<std::sync::atomic::AtomicU64>);
-
-impl ViewRoot {
-    /// One for the view about to be made, under the owner it is made
-    /// under; its root is said once it is made.
-    fn provided() -> Self {
-        let root = Self(Default::default());
-        reactive_graph::owner::provide_context(root.clone());
-        root
-    }
-
-    /// The root of the view whose work this is, if it is one's.
-    fn asking() -> Option<u64> {
-        let root = reactive_graph::owner::use_context::<Self>()?;
-        Some(root.0.load(std::sync::atomic::Ordering::Relaxed)).filter(|root| *root != 0)
-    }
-}
-
-/// Where [`show`] shows a view.
-pub use bindings::horizon::ui::pane::Place;
-
-/// Shows the plugin's view `state` is the state of, on it, where `place`
-/// says: beside the view this is the work of (`Place::Beside`) -- in the
-/// pane its tab has of that view, made again on `state`, else in a split
-/// of its pane -- in its place (`Place::Here`), or in a new tab. Work of
-/// no view's (a handler, a job) is the work of the pane the keys are in.
-pub fn show<S: Shown>(state: &S, place: Place) {
-    let mut written = String::new();
-    state.wave(&mut written);
-    bindings::horizon::ui::pane::show(ViewRoot::asking(), S::VIEW, &written, place);
-}
-
 /// A file the person chose, or the command line named.
 pub use bindings::horizon::ui::files::File;
-
-type Task = std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>;
-
-thread_local! {
-    /// Tasks asked for and not started yet.
-    static ASKED: RefCell<Vec<Task>> = const { RefCell::new(Vec::new()) };
-    /// What wakes the task that starts them.
-    static STARTER: RefCell<Option<std::task::Waker>> = const { RefCell::new(None) };
-}
-
-/// Runs `task` as one of the plugin's own tasks: it goes on after the call
-/// that asked for it, the host giving it a turn whenever it is woken.
-/// [`spawn`] for a task that says itself when it ends (a watch, a view
-/// over the workspace), whatever it was started under.
-pub fn spawn_unowned(task: impl std::future::Future<Output = ()> + 'static) {
-    ASKED.with(|asked| asked.borrow_mut().push(Box::pin(task)));
-    if let Some(starter) = STARTER.with(|starter| starter.borrow().clone()) {
-        starter.wake();
-    }
-}
-
-pub fn spawn(task: impl std::future::Future<Output = ()> + 'static) {
-    // (Started by a view, it ends with that view: dropped, with what it
-    // waits on, when what it was started under is let go of.)
-    match Owner::current() {
-        Some(_) => {
-            let end = Rc::new(End::default());
-            let ending = end.clone();
-            crate::reactive::on_cleanup(move || ending.end());
-            spawn_unowned(ended_by(end, task));
-        }
-        None => spawn_unowned(task),
-    }
-}
-
-/// What ends a task ([`ended_by`]): ended, the task is woken, and drops
-/// what it waits on.
-#[derive(Default)]
-struct End {
-    ended: Cell<bool>,
-    waits: RefCell<Option<std::task::Waker>>,
-}
-
-impl End {
-    fn end(&self) {
-        self.ended.set(true);
-        if let Some(waker) = self.waits.borrow_mut().take() {
-            waker.wake();
-        }
-    }
-}
-
-/// `task`, until `end` is ended.
-fn ended_by(
-    end: Rc<End>,
-    task: impl std::future::Future<Output = ()> + 'static,
-) -> impl std::future::Future<Output = ()> + 'static {
-    let mut task = Box::pin(task);
-    std::future::poll_fn(move |context| {
-        if end.ended.get() {
-            return std::task::Poll::Ready(());
-        }
-        *end.waits.borrow_mut() = Some(context.waker().clone());
-        task.as_mut().poll(context)
-    })
-}
-
-/// Starts the task that starts the tasks asked for (`events.tasks`).
-pub fn start_tasks() {
-    wit_bindgen::spawn_local(std::future::poll_fn(|context| {
-        STARTER.with(|starter| *starter.borrow_mut() = Some(context.waker().clone()));
-        for task in ASKED.with(|asked| std::mem::take(&mut *asked.borrow_mut())) {
-            wit_bindgen::spawn_local(task);
-        }
-        std::task::Poll::<()>::Pending
-    }));
-}
-
-/// A file watched ([`watch`]): until it is dropped, `changed` is called
-/// whenever the file changed and has sat still. `changed` reads
-/// the file and writes signals, whose effects draw it; it does not
-/// change the document itself, which may not be changed when it is
-/// called.
-pub struct Watch(Rc<End>);
-
-impl Drop for Watch {
-    /// The task that follows the file ends, with the stream it reads.
-    fn drop(&mut self) {
-        self.0.end();
-    }
-}
-
-/// Watches the file at `path` (`horizon:ui/files`' `changes`, a state
-/// followed for each change).
-pub fn watch(path: &str, changed: impl Fn() + 'static) -> Watch {
-    // Watched from here on, not from when the task first runs: a change
-    // before that would not be seen.
-    let (_, mut changes) = bindings::horizon::ui::files::changes(path);
-    let end = Rc::new(End::default());
-    spawn_unowned(ended_by(end.clone(), async move {
-        // (What it writes to signals is drawn when the host next runs the
-        // plugin's effects: a task does not change the document.)
-        while let Some(Ok(_)) = changes.next().await {
-            changed();
-        }
-    }));
-    Watch(end)
-}
-
-/// A state of the host's, as a function of `plugin.wit` gives it -- the
-/// value as it is now, and a stream that gives the latest each time it
-/// changes -- as a signal: followed for as long as what it was made under
-/// lasts, and the stream let go of with it.
-///
-/// ```ignore
-/// let workspace = guest::state(workspace::workspace());
-/// ```
-pub fn state<T: 'static>((now, mut changes): (T, wit_bindgen::StreamReader<T>)) -> Accessor<T> {
-    let (value, set) = crate::reactive::signal(now);
-    spawn(async move {
-        while let Some(now) = changes.next().await {
-            set.try_set(now);
-        }
-    });
-    value
-}
-
-/// A state of the plugin's, for the host -- what a function a plugin
-/// exports gives as `tuple<T, stream<T>>`, made of the signal `value` as
-/// [`state`] makes one of it: its value now, and a stream that gives the
-/// latest each time it changes (one the host has not read before the
-/// next is skipped). Given until the host lets go of the stream, or what
-/// it was made under goes. `stream` is a new stream of the plugin's
-/// bindings, which only they make.
-///
-/// ```ignore
-/// guest::give(summary, bindings::wit_stream::new())
-/// ```
-pub fn give<T: Clone + 'static>(
-    value: Accessor<T>,
-    (mut writer, reader): (wit_bindgen::StreamWriter<T>, wit_bindgen::StreamReader<T>),
-) -> (T, wit_bindgen::StreamReader<T>) {
-    let _ = Executor::init_local_custom_executor(Effects);
-    let now = value.get_untracked();
-    // The latest not yet given, and the task that waits for one.
-    let latest: Rc<RefCell<(Option<T>, Option<std::task::Waker>)>> = Rc::default();
-    let told = latest.clone();
-    // (Its first run gives again what was given now, at worst: whether it
-    // changed in between is not known without comparing.)
-    Effect::new(move |_| {
-        let now = value.get();
-        let mut told = told.borrow_mut();
-        told.0 = Some(now);
-        if let Some(waits) = told.1.take() {
-            waits.wake();
-        }
-    });
-    spawn(async move {
-        loop {
-            let next = std::future::poll_fn(|context| {
-                let mut latest = latest.borrow_mut();
-                match latest.0.take() {
-                    Some(next) => std::task::Poll::Ready(next),
-                    None => {
-                        latest.1 = Some(context.waker().clone());
-                        std::task::Poll::Pending
-                    }
-                }
-            })
-            .await;
-            // (Given back: the host has let go of the stream.)
-            if writer.write_one(next).await.is_some() {
-                break;
-            }
-        }
-    });
-    (now, reader)
-}
-
-/// Runs `task` as a job of the plugin's: apart from the view that starts
-/// it, which may go before it is done, the plugin's instance kept while it
-/// runs (`horizon:ui/jobs`).
-pub fn job(task: impl std::future::Future<Output = ()> + 'static) {
-    let held = bindings::horizon::ui::jobs::Job::new();
-    spawn_unowned(async move {
-        task.await;
-        drop(held);
-    });
-}
-
-/// `text` as a WAVE string.
-pub fn wave_string(text: &str) -> String {
-    let mut written = String::with_capacity(text.len() + 2);
-    written.push('"');
-    for character in text.chars() {
-        match character {
-            '"' => written.push_str("\\\""),
-            '\\' => written.push_str("\\\\"),
-            '\n' => written.push_str("\\n"),
-            '\r' => written.push_str("\\r"),
-            '\t' => written.push_str("\\t"),
-            character if character.is_control() => {
-                written.push_str(&format!("\\u{{{:x}}}", character as u32));
-            }
-            character => written.push(character),
-        }
-    }
-    written.push('"');
-    written
-}
 
 /// What a view over the workspace takes itself away with.
 #[derive(Clone, Default)]
