@@ -9,7 +9,7 @@ use horizon_workspace::commands::{
     CommandCategory, CommandEntry, CommandId, CommandState, command_entries,
 };
 use horizon_workspace::types::TabGroupId;
-use horizon_workspace::{CloseCursorOutcome, PaneId, Side, Workspace};
+use horizon_workspace::{CloseCursorOutcome, PaneId, SessionId, Side, Workspace};
 
 use super::{Modal, Placement, Shell, plugins};
 use crate::extension::{Extension, Running};
@@ -17,6 +17,19 @@ use crate::extension::{Extension, Running};
 /// Says that an extension's own command was not carried out, or stopped.
 fn command_failed(command: &str, error: &str) {
     eprintln!("horizon: the command `{command}`: {error}");
+}
+
+/// What the commands' availability is decided from, as `model` has it for
+/// the session they act on.
+fn state_of(model: &Workspace, session: Option<SessionId>) -> CommandState {
+    CommandState {
+        tab_count: model.tab_count(),
+        visible_pane_count: model.visible_panes().len(),
+        has_active_session: session.is_some(),
+        detached_session_count: model.detached_session_count(),
+        has_active_session_directory: session
+            .is_some_and(|session| model.session_directory(session).is_some()),
+    }
 }
 
 /// A command there is now, whoever carries it out: what the palette lists,
@@ -274,27 +287,13 @@ impl Shell {
 
     /// What the commands' availability is decided from.
     pub(super) fn command_state(&self) -> CommandState {
-        self.model.with_untracked(|model| CommandState {
-            tab_count: model.tab_count(),
-            visible_pane_count: model.visible_panes().len(),
-            has_active_session: model.active_session_id().is_some(),
-            detached_session_count: model.detached_session_count(),
-            has_active_session_directory: (model.active_session_id())
-                .is_some_and(|session| model.session_directory(session).is_some()),
-        })
+        (self.model).with_untracked(|model| state_of(model, model.active_session_id()))
     }
 
     /// [`command_state`](Self::command_state) as `pane` has it, for the
     /// commands a context menu offers on it.
     fn command_state_of(&self, pane: PaneId) -> CommandState {
-        self.model.with_untracked(|model| CommandState {
-            tab_count: model.tab_count(),
-            visible_pane_count: model.visible_panes().len(),
-            has_active_session: model.pane_session_id(pane).is_some(),
-            detached_session_count: model.detached_session_count(),
-            has_active_session_directory: (model.pane_session_id(pane))
-                .is_some_and(|session| model.session_directory(session).is_some()),
-        })
+        (self.model).with_untracked(|model| state_of(model, model.pane_session_id(pane)))
     }
 
     pub fn execute(&self, command: CommandId) {
