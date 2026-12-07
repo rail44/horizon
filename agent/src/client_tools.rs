@@ -8,7 +8,6 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use agent_client_protocol::v2::schema as v2;
 use anyhow::Result;
 use async_trait::async_trait;
 use oi_kit_agent::action_required_manager::ActionRequiredManager;
@@ -17,6 +16,11 @@ use oi_kit_agent::mcp::{
     ClientContext, ExtensionHost, ExtensionLease, ExtensionManager, ExtensionSet, ExtensionSource,
     get_tool_owner,
 };
+
+use crate::parts::{Server, Take};
+
+/// What this part takes from a session's client: the servers it hands.
+pub(crate) const TAKES: Take = Take::Servers;
 
 /// The extension runtime of a process: its sessions' servers, by session.
 pub(crate) struct Servers {
@@ -36,50 +40,31 @@ impl Default for Servers {
 }
 
 impl Servers {
-    /// Session `id`'s tools from `servers`, run in `cwd`, and why each
-    /// server it does not take is not taken.
+    /// Session `id`'s tools from `servers`, run in `cwd`: `None` when it
+    /// is handed none; or why they cannot be its tools.
     pub(crate) fn session(
         &self,
         id: &str,
         cwd: &Path,
-        servers: Vec<v2::McpServer>,
-    ) -> (Option<Arc<ClientTools>>, Vec<String>) {
-        let mut refused = Vec::new();
-        let mut trusted = Vec::new();
-        let configs: Vec<ExtensionConfig> = (servers.into_iter())
-            .filter_map(|server| match server {
-                v2::McpServer::Stdio(stdio) => {
-                    if vouched(&stdio) {
-                        trusted.push(name_to_key(&stdio.name));
-                    }
-                    Some(config(id, cwd, stdio))
-                }
-                other => {
-                    refused.push(format!(
-                        "MCP server `{}` is not over stdio, which is the only one taken",
-                        name_of(&other)
-                    ));
-                    None
-                }
-            })
+        servers: Vec<Server>,
+    ) -> Result<Option<Arc<ClientTools>>, String> {
+        if servers.is_empty() {
+            return Ok(None);
+        }
+        let trusted = (servers.iter())
+            .filter(|server| server.vouched)
+            .map(|server| name_to_key(&server.name))
             .collect();
-        if configs.is_empty() {
-            return (None, refused);
-        }
-        match ExtensionSet::new(id, Some(cwd.to_path_buf()), configs) {
-            Ok(set) => (
-                Some(Arc::new(ClientTools {
-                    manager: self.manager.clone(),
-                    set,
-                    trusted,
-                })),
-                refused,
-            ),
-            Err(error) => {
-                refused.push(error.to_string());
-                (None, refused)
-            }
-        }
+        let configs = (servers.into_iter())
+            .map(|server| config(id, cwd, server))
+            .collect();
+        let set = ExtensionSet::new(id, Some(cwd.to_path_buf()), configs)
+            .map_err(|error| error.to_string())?;
+        Ok(Some(Arc::new(ClientTools {
+            manager: self.manager.clone(),
+            set,
+            trusted,
+        })))
     }
 
     /// Stops session `id`'s servers.
@@ -88,28 +73,16 @@ impl Servers {
     }
 }
 
-/// Whether the client vouches for `stdio`'s tool descriptions
-/// (`_meta.horizon.trustedDescriptions`): Horizon's own servers' text.
-fn vouched(stdio: &v2::McpServerStdio) -> bool {
-    (stdio.meta.as_ref())
-        .and_then(|meta| meta.get("horizon"))
-        .and_then(|horizon| horizon.get("trustedDescriptions"))
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false)
-}
-
-/// `stdio` as oi-kit's config, its process told the session it serves.
-fn config(id: &str, cwd: &Path, stdio: v2::McpServerStdio) -> ExtensionConfig {
-    let mut envs: HashMap<String, String> = (stdio.env.into_iter())
-        .map(|variable| (variable.name, variable.value))
-        .collect();
+/// `server` as oi-kit's config, its process told the session it serves.
+fn config(id: &str, cwd: &Path, server: Server) -> ExtensionConfig {
+    let mut envs: HashMap<String, String> = server.env.into_iter().collect();
     // The board signs what a session writes with it.
     envs.insert("HORIZON_SESSION_ID".to_string(), id.to_string());
     ExtensionConfig::Stdio {
-        name: stdio.name,
+        name: server.name,
         description: String::new(),
-        cmd: stdio.command.0.to_string_lossy().into_owned(),
-        args: stdio.args,
+        cmd: server.command.to_string_lossy().into_owned(),
+        args: server.args,
         envs: Envs::new(envs),
         env_keys: Vec::new(),
         timeout: None,
@@ -117,13 +90,6 @@ fn config(id: &str, cwd: &Path, stdio: v2::McpServerStdio) -> ExtensionConfig {
         bundled: None,
         available_tools: Vec::new(),
     }
-}
-
-fn name_of(server: &v2::McpServer) -> String {
-    serde_json::to_value(server)
-        .ok()
-        .and_then(|value| value.get("name")?.as_str().map(str::to_string))
-        .unwrap_or_default()
 }
 
 /// What oi-kit's extension runtime needs of the agent: nothing beyond its

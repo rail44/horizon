@@ -217,6 +217,42 @@ pub(crate) trait Settings: Send + Sync {
     fn set(&self, id: &str, set: Set<'_>) -> Option<Result<serde_json::Value, String>>;
 }
 
+/// One thing the agent's parts take from a session's client. The client is
+/// told the agent takes it, and what it gives of it is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Take {
+    /// Files a prompt carries whole, for the model to read.
+    Files,
+    /// Servers of tools the session is handed.
+    Servers,
+    /// Instructions added to the agent's own.
+    Instructions,
+}
+
+/// What a client gave a session it opens, of what the parts take.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Given {
+    /// Instructions added to the agent's own.
+    pub(crate) instructions: Option<String>,
+    /// The servers of tools it hands the session.
+    pub(crate) servers: Vec<Server>,
+    /// Why each thing it gave that is not taken is not, for the person.
+    pub(crate) not_taken: Vec<String>,
+}
+
+/// A server of tools a client hands a session: a program the session runs
+/// and speaks MCP with over its standard input and output.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Server {
+    pub(crate) name: String,
+    pub(crate) command: PathBuf,
+    pub(crate) args: Vec<String>,
+    /// The environment variables it is run with, beside the agent's own.
+    pub(crate) env: Vec<(String, String)>,
+    /// Whether the client vouches for its tools' descriptions.
+    pub(crate) vouched: bool,
+}
+
 /// What a session's parts keep while it is held, one value of each type:
 /// what a part keeps for the tools and the other parts to read (the jobs
 /// the session runs, what a person let it do, its mode, the task it runs

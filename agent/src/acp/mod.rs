@@ -2,10 +2,10 @@
 //! client, which starts, lists, resumes, prompts, cancels and closes
 //! sessions.
 
+mod given;
 mod options;
 mod prompt;
 mod rpc;
-mod system_prompt;
 mod tasks;
 mod tool_calls;
 mod turns;
@@ -24,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::client_tools::Servers;
 use crate::decision::Decisions;
-use crate::parts::{Calls, Item, Part, Settings, Show, Shown};
+use crate::parts::{Calls, Item, Part, Server, Settings, Show, Shown, Take};
 use crate::provider::Models;
 use crate::record::{self, Entry, Record, Section};
 use crate::tools::place::Places;
@@ -50,6 +50,7 @@ pub async fn serve(start: Start) -> anyhow::Result<()> {
         dir: start.sessions,
         models: start.model.map(|ModelChoice(models)| Arc::new(models)),
         settings: assembly::settings(decisions.is_some()),
+        takes: assembly::takes(),
         decisions: decisions.map(Arc::new),
         places: start.places,
         calls: assembly::calls(&start.services),
@@ -93,6 +94,8 @@ struct Agent {
     calls: Calls,
     /// The settings the parts give a session.
     settings: Vec<Arc<dyn Settings>>,
+    /// What the parts take from a session's client.
+    takes: Vec<Take>,
     /// Whether clearing and compaction run.
     context: horizon_config::RawContextConfig,
     /// The MCP servers the client hands its sessions.
@@ -209,17 +212,7 @@ impl Agent {
             ProtocolVersion::V2,
             v2::Implementation::new("horizon-agent", env!("CARGO_PKG_VERSION")),
         )
-        .capabilities(
-            v2::AgentCapabilities::new().session(
-                v2::SessionCapabilities::new()
-                    .prompt(
-                        v2::PromptCapabilities::new()
-                            .embedded_context(v2::PromptEmbeddedContextCapabilities::new()),
-                    )
-                    .mcp(v2::McpCapabilities::new().stdio(v2::McpStdioCapabilities::new()))
-                    .system_prompt(system_prompt::advertised()),
-            ),
-        )
+        .capabilities(v2::AgentCapabilities::new().session(given::advertised(&self.takes)))
     }
 
     /// A new session in `request`'s directory, its system prompt the agent's
@@ -228,17 +221,21 @@ impl Agent {
         self: &Arc<Self>,
         request: v2::NewSessionRequest,
     ) -> Result<v2::NewSessionResponse, RpcError> {
-        let instructions = system_prompt::read(request.system_prompt.as_ref())?;
+        let given = given::read(
+            &self.takes,
+            request.system_prompt.as_ref(),
+            request.mcp_servers,
+        )?;
         let id = uuid::Uuid::new_v4().to_string();
         let record = Record::create(&self.dir, &id, &request.cwd.0).map_err(internal)?;
         let cwd = request.cwd.0.clone();
         let mut sections = first_sections(&request.cwd.0);
-        sections.extend(instructions.map(|text| Section {
+        sections.extend(given.instructions.map(|text| Section {
             name: "instructions".to_string(),
             text: Some(text),
         }));
         (record.append([Entry::Prompt { sections }])).map_err(internal)?;
-        self.hold(&id, record, &cwd, request.mcp_servers);
+        self.hold(&id, record, &cwd, given.servers, given.not_taken);
         let options = self.config_options(&id);
         self.list_models_for(&id);
         Ok(v2::NewSessionResponse::new(v2::SessionId::new(id)).config_options(options))
@@ -284,7 +281,8 @@ impl Agent {
                 }
                 let header = record.header().map_err(internal)?;
                 // A session already held here keeps the servers it has.
-                self.hold(&id, record, &header.cwd, request.mcp_servers)
+                let given = given::read(&self.takes, None, request.mcp_servers)?;
+                self.hold(&id, record, &header.cwd, given.servers, given.not_taken)
             }
         };
         let loaded = session.store.load().map_err(internal)?;
@@ -329,7 +327,7 @@ impl Agent {
         let id = request.session_id.0.to_string();
         let session = (self.held(&id))
             .ok_or_else(|| RpcError::invalid_params(format!("no session {id} here")))?;
-        let prompt = prompt::read(&request.prompt)?;
+        let prompt = prompt::read(&self.takes, &request.prompt)?;
         let message_id = format!("msg_{}", uuid::Uuid::new_v4().simple());
         for part in &session.parts {
             part.prompted(&prompt.text);
@@ -453,10 +451,14 @@ impl Agent {
         id: &str,
         record: Record,
         cwd: &std::path::Path,
-        servers: Vec<v2::McpServer>,
+        servers: Vec<Server>,
+        not_taken: Vec<String>,
     ) -> Arc<Session> {
-        let (client_tools, refused) = self.servers.session(id, cwd, servers);
-        for why in refused {
+        let (client_tools, refused) = match self.servers.session(id, cwd, servers) {
+            Ok(client_tools) => (client_tools, None),
+            Err(why) => (None, Some(why)),
+        };
+        for why in not_taken.into_iter().chain(refused) {
             self.update(id, updates::server_not_started(&why));
         }
         if let Some(client_tools) = client_tools.clone() {

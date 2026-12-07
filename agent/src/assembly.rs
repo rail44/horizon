@@ -12,7 +12,7 @@ use oi_kit_agent::unhandled_tool_calls::UnhandledToolCallsOperation;
 
 use crate::context::{Clearing, Compaction};
 use crate::parts::Data;
-use crate::parts::{Calls, Part, Settings, ShowsCalls};
+use crate::parts::{Calls, Part, Settings, ShowsCalls, Take};
 use crate::provider::{self, Models};
 use crate::record::{Folded, Record, fold};
 use crate::reports::JobReports;
@@ -130,6 +130,13 @@ pub(crate) fn settings(judging: bool) -> Vec<Arc<dyn Settings>> {
         Arc::new(approval::Modes { judging }),
         Arc::new(continuation::Toggle { judging }),
     ]
+}
+
+/// What the agent takes from a session's client: the files a prompt
+/// carries and the instructions a new session is given, which the
+/// conversation and its system prompt hold, and what the client tools take.
+pub(crate) fn takes() -> Vec<Take> {
+    vec![Take::Files, client_tools::TAKES, Take::Instructions]
 }
 
 /// The parts of a session a person started, of `store` and its `record`:

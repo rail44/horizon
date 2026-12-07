@@ -51,6 +51,8 @@ ACP の側は、セッションの時機ごとに部品を呼ぶ(`Part`): 見せ
 
 子を動かす `task` の実装(`agent/src/acp/tasks.rs`)は、ターンを回す ACP の側の仕組みで子を動かすので、ACP の側にある。`session/list` の一行(タイトルと、子を出さないこと)は、セッションを持たずに記録だけから `assembly.rs` の `listed` が作り、ACP の側はそれを写す。
 
+クライアントから受け取るものも、部品の言葉で言う。エージェントが受け取るものの種類(`parts::Take`: 依頼に添えたファイル、ツールのサーバー、追加の指示文)は `assembly.rs` の `takes` が並べ、クライアントが渡したものは ACP の型を使わない値(`parts::Given`・`parts::Server`)で部品に届く。ACP の側(`agent/src/acp/given.rs`)は両向きに写すだけで、`initialize` の `capabilities.session` を `takes` から作り、`session/new`・`session/resume` の要求を `Given` に直す。ACP のどの形を受けるか(サーバーは stdio、system prompt は `append` で text の block)はここにある。受け取らない種類のものは広告せず、渡されたら system prompt は断り、サーバーは受け取らない旨を知らせる。
+
 部品はセッションに設定を出せる(`parts::Settings`): 承認の mode(`approval::Modes`)と、判定のモデルがあるときの継続の判断(`continuation::Toggle`)。設定の値は記録の `option_change` に残り、部品が自分の値を記録から読む(`approval::mode`・`continuation::on`)。ACP の側は、設定を ACP の config option に写し(`acp/options.rs` の `of_settings`)、`session/set_config_option` を設定を持つ部品に回すだけで、設定の名前を知らない。モデルと effort の選び方はコア(`provider::selection`)で、その config option は ACP の側が出す。`task` の子は親の設定を写して始まり、継続の判断は子では動かない(ターンの組み立てが決める)。
 
 ## 記録
@@ -109,7 +111,7 @@ ACP は SDK(`agent-client-protocol` 5.6.1)の上に書く。行の読み書き�
 
 - SDK は `initialize` が済むまで、ほかの要求を `-32600` で断る。
 - クライアントが去ると、SDK は答えを待っている要求をエラーで終わらせる。承認の要求がそうして終わったときは答えとして扱わず、ターンが止められるまで待つ(`agent/src/acp/turns.rs` の `ask`)。記録には承認待ちのまま残り、resume で尋ね直す。
-- `systemPrompt` は `session/new` の要求から読み(`agent/src/acp/system_prompt.rs`)、`append` の文面を `instructions` という prompt の節にする。それ以外の mode と、テキスト以外の中身は、セッションを作らずにエラーで返す。initialize は `session.systemPrompt` を広告する。
+- `systemPrompt` は `session/new` の要求から読み(`agent/src/acp/given.rs`)、`append` の文面を `instructions` という prompt の節にする。それ以外の mode と、テキスト以外の中身は、セッションを作らずにエラーで返す。initialize は `session.systemPrompt` を広告する。
 - 失敗で終わったターンは `stopReason` を `error` として送り、理由は `Notice` で伝える。
 - `session/new` で最初の値を渡す config option は読まない。読み取りだけのセッションは、作った後の `session/set_config_option` で `mode` を `read-only` にする(「judge と承認の方針」)。
 - `session/resume` は、`replayFrom` が `{"type":"start"}` のときだけ会話を送り直し、送り直しの最後に `replay_complete` を一度送る(会話が空でも送る)。`replayFrom` が無ければ会話は送らず、option と状態だけを送る。知らない種類の `replayFrom` は `-32602` で断る。

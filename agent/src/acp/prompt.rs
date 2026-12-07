@@ -4,6 +4,7 @@
 use agent_client_protocol::v2::schema as v2;
 
 use super::rpc::RpcError;
+use crate::parts::Take;
 
 /// A prompt read: the message it makes, and the person's own words.
 #[derive(Debug)]
@@ -17,8 +18,9 @@ pub(super) struct Prompt {
     pub(super) sent: Option<serde_json::Value>,
 }
 
-/// `blocks` as a prompt; or why this agent does not take one of them.
-pub(super) fn read(blocks: &[v2::ContentBlock]) -> Result<Prompt, RpcError> {
+/// `blocks` as a prompt, the agent's parts taking `takes`; or why this
+/// agent does not take one of them.
+pub(super) fn read(takes: &[Take], blocks: &[v2::ContentBlock]) -> Result<Prompt, RpcError> {
     let mut prompt = Prompt {
         content: Vec::new(),
         text: String::new(),
@@ -31,9 +33,10 @@ pub(super) fn read(blocks: &[v2::ContentBlock]) -> Result<Prompt, RpcError> {
                 prompt.text.push_str(&text.text);
             }
             v2::ContentBlock::ResourceLink(link) => prompt.content.push(linked(link)),
-            v2::ContentBlock::Resource(resource) => {
+            v2::ContentBlock::Resource(resource) if takes.contains(&Take::Files) => {
                 prompt.content.push(embedded(&resource.resource)?);
             }
+            v2::ContentBlock::Resource(_) => return Err(not_taken("embeddedContext")),
             v2::ContentBlock::Image(_) => return Err(not_taken("image")),
             v2::ContentBlock::Audio(_) => return Err(not_taken("audio")),
             // A block this agent does not know is left out, as ACP's content
@@ -110,11 +113,14 @@ mod tests {
 
     #[test]
     fn a_linked_file_gives_its_location_and_an_embedded_one_its_text() {
-        let prompt = read(&[
-            text("look at "),
-            link("plan.md", "file:///w/plan.md"),
-            resource("file:///w/notes.txt", "NOTE-TEXT"),
-        ])
+        let prompt = read(
+            &[Take::Files],
+            &[
+                text("look at "),
+                link("plan.md", "file:///w/plan.md"),
+                resource("file:///w/notes.txt", "NOTE-TEXT"),
+            ],
+        )
         .unwrap();
         assert_eq!(prompt.text, "look at ");
         // What was sent is kept as it was sent, for the client.
@@ -122,7 +128,12 @@ mod tests {
             serde_json::from_value(prompt.sent.clone().unwrap()).unwrap();
         assert!(matches!(sent[1], v2::ContentBlock::ResourceLink(_)));
         assert!(matches!(sent[2], v2::ContentBlock::Resource(_)));
-        assert!(read(&[text("only text")]).unwrap().sent.is_none());
+        assert!(
+            read(&[Take::Files], &[text("only text")])
+                .unwrap()
+                .sent
+                .is_none()
+        );
         assert_eq!(prompt.content.len(), 3);
         assert_eq!(prompt.content[0], "look at ");
         assert!(
@@ -151,7 +162,7 @@ mod tests {
     fn a_link_is_named_by_its_title_when_it_has_one() {
         let mut link = v2::ResourceLink::new("plan.md", "file:///w/plan.md");
         link.title = Some("The plan".to_string());
-        let prompt = read(&[v2::ContentBlock::ResourceLink(link)]).unwrap();
+        let prompt = read(&[], &[v2::ContentBlock::ResourceLink(link)]).unwrap();
         assert!(
             prompt.content[0].contains("The plan"),
             "{:?}",
@@ -161,7 +172,7 @@ mod tests {
 
     #[test]
     fn what_this_agent_does_not_take_is_refused_by_kind() {
-        let refused = |block: v2::ContentBlock| read(&[block]).unwrap_err().message;
+        let refused = |block: v2::ContentBlock| read(&[Take::Files], &[block]).unwrap_err().message;
         let image = v2::ContentBlock::Image(v2::ImageContent::new("AAAA", "image/png"));
         assert!(refused(image).contains("image"));
         let audio = v2::ContentBlock::Audio(v2::AudioContent::new("AAAA", "audio/wav"));
