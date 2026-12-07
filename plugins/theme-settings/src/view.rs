@@ -53,11 +53,27 @@ mod styles {
 const ACCENT_OPTIONS: [&str; 7] = [
     "red", "green", "yellow", "blue", "magenta", "cyan", "custom",
 ];
+/// The choice that is a color of its own.
+const CUSTOM_CHOICE: usize = ACCENT_OPTIONS.len() - 1;
 /// The slider's top: past it the text hardly changes.
 const CONTRAST_MAX: f64 = 15.;
 
 /// A group of the derived colors: its title, and rows of named colors.
 type Swatches = (&'static str, Vec<Vec<(&'static str, u32)>>);
+
+/// Where a hue slot is among the accent's choices.
+fn slot_choice(slot: HueSlot) -> usize {
+    HueSlot::ALL
+        .iter()
+        .position(|other| *other == slot)
+        .unwrap_or(0)
+}
+
+/// The hue slot at one of the accent's choices, or the last where the
+/// choice is past them.
+fn slot_at(choice: usize) -> HueSlot {
+    HueSlot::ALL[choice.min(HueSlot::ALL.len() - 1)]
+}
 
 /// A seed as the boundary carries it.
 fn carried(seed: &Seed) -> host::Seed {
@@ -65,10 +81,7 @@ fn carried(seed: &Seed) -> host::Seed {
         surface_base: seed.surface_base,
         hues: seed.hues.to_vec(),
         accent: match seed.accent {
-            AccentValue::Slot(slot) => {
-                let place = HueSlot::ALL.iter().position(|other| *other == slot);
-                host::Accent::Hue(place.unwrap_or(0) as u8)
-            }
+            AccentValue::Slot(slot) => host::Accent::Hue(slot_choice(slot) as u8),
             AccentValue::Hex(color) => host::Accent::Color(color),
         },
         text_contrast: seed.text_contrast,
@@ -86,9 +99,7 @@ fn current() -> Seed {
         surface_base: carried.surface_base,
         hues,
         accent: match carried.accent {
-            host::Accent::Hue(place) => {
-                AccentValue::Slot(HueSlot::ALL[(place as usize).min(HueSlot::ALL.len() - 1)])
-            }
+            host::Accent::Hue(place) => AccentValue::Slot(slot_at(place as usize)),
             host::Accent::Color(color) => AccentValue::Hex(color),
         },
         text_contrast: Seed::clamp_contrast(carried.text_contrast),
@@ -212,10 +223,8 @@ pub fn view() -> El {
     // The accent: one of the hues by name, or a color of its own, which
     // has its picker only while it is the choice.
     let chosen = Accessor::from(move || match seed.get().accent {
-        AccentValue::Slot(slot) => {
-            (HueSlot::ALL.iter().position(|other| *other == slot)).unwrap_or(0)
-        }
-        AccentValue::Hex(_) => ACCENT_OPTIONS.len() - 1,
+        AccentValue::Slot(slot) => slot_choice(slot),
+        AccentValue::Hex(_) => CUSTOM_CHOICE,
     });
     let custom = Accessor::from(move || {
         let seed = seed.get();
@@ -242,7 +251,7 @@ pub fn view() -> El {
         .class((styles::INLINE, styles::ACCENT))
         .child(accent_select)
         .when(
-            move || chosen.get() == ACCENT_OPTIONS.len() - 1,
+            move || chosen.get() == CUSTOM_CHOICE,
             move || {
                 let change = by_color.clone();
                 ColorPicker {
