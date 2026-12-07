@@ -171,6 +171,23 @@ fn marks(page: &WikiPage, block: &Range<usize>, focused: Option<&str>) -> Vec<Hi
     marks.into_iter().map(|(_, mark)| mark).collect()
 }
 
+/// What a block's line is told apart by: the block's text, and the threads
+/// whose passages are in it, in focus or not.
+fn block_key(page: &WikiPage, index: usize, block: &Range<usize>, focused: Option<&str>) -> String {
+    let within = page.logical_range(block.clone());
+    let marks: Vec<String> = (page.threads.iter())
+        .filter_map(|placed| {
+            let chars = placed.anchor.range()?;
+            let within = within.as_ref()?;
+            (chars.start < within.end && within.start < chars.end).then(|| {
+                let lit = focused == Some(placed.thread.root.id.as_str());
+                format!("{chars:?}{lit}")
+            })
+        })
+        .collect();
+    format!("{index} {} {marks:?}", &page.document.body[block.clone()])
+}
+
 /// Builds the view on the page whoever placed it shows: a page's file in a
 /// project's wiki.
 fn build(given: Wiki) -> El {
@@ -383,19 +400,10 @@ fn build(given: Wiki) -> El {
         for (index, block) in page.blocks.iter().enumerate() {
             // The block is drawn again when its text is another, or
             // the passages marked in it are.
-            let within = page.logical_range(block.clone());
-            let marks: Vec<String> = (page.threads.iter())
-                .filter_map(|placed| {
-                    let chars = placed.anchor.range()?;
-                    let within = within.as_ref()?;
-                    (chars.start < within.end && within.start < chars.end).then(|| {
-                        let lit = focused.as_ref() == Some(&placed.thread.root.id);
-                        format!("{chars:?}{lit}")
-                    })
-                })
-                .collect();
-            let key = format!("{index} {} {marks:?}", &page.document.body[block.clone()]);
-            lines.push(Line::Block { index, key });
+            lines.push(Line::Block {
+                index,
+                key: block_key(&page, index, block, focused.as_deref()),
+            });
             if wide.get() {
                 continue;
             }
