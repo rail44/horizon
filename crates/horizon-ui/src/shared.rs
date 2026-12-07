@@ -200,10 +200,17 @@ pub(crate) fn fresh_id() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-pub(crate) fn with_document<R>(work: impl FnOnce(&mut BaseDocument) -> R) -> R {
+/// The app on this thread, noted as written to: where either way of
+/// changing the document starts.
+fn writing() -> Rc<Shared> {
     let shared = shared();
     shared.written.set(true);
     shared.written_since_layout.set(true);
+    shared
+}
+
+pub(crate) fn with_document<R>(work: impl FnOnce(&mut BaseDocument) -> R) -> R {
+    let shared = writing();
     let mut document = shared.document.borrow_mut();
     work(&mut document)
 }
@@ -248,9 +255,7 @@ impl Shared {
 /// Changes the document: now if it is free, and otherwise (from a handler
 /// the document is running, or from work done after a layout) once it is.
 pub(crate) fn write(work: impl FnOnce(&mut BaseDocument) + 'static) {
-    let shared = shared();
-    shared.written.set(true);
-    shared.written_since_layout.set(true);
+    let shared = writing();
     let Ok(mut document) = shared.document.try_borrow_mut() else {
         shared.later.borrow_mut().push(Box::new(work));
         return;
