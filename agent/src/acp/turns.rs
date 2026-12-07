@@ -16,9 +16,10 @@ use oi_kit_provider_types::permission::Permission;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
+use super::rpc::{self, RpcError};
 use super::tasks::Tasks;
 use super::updates::{self, Stop};
-use super::{Agent, Session, Work, rpc, tool_calls};
+use super::{Agent, Input, Session, Work, tool_calls};
 use crate::provider;
 use crate::record::{Entry, Folded};
 use crate::tools::output;
@@ -32,6 +33,49 @@ struct Confirmation {
     prompt: Option<String>,
 }
 
+/// What a turn starts from.
+enum Turn {
+    /// A prompt, recorded as this message.
+    Input(Box<Message>),
+    Settle,
+    Reports,
+}
+
+impl Session {
+    /// Records `input` as the conversation's next message and answers the
+    /// requests that brought it: with the message's id, or, when it could
+    /// not be recorded, with why. The message, when it is recorded.
+    fn record(&self, input: Input) -> Option<Message> {
+        for part in &self.parts {
+            part.prompted(&input.text);
+        }
+        // The model is sent the text made of the prompt; the client is told
+        // the prompt as it sent it, kept beside the text.
+        let mut message = Message::user();
+        for text in input.content {
+            message = message.with_text(text);
+        }
+        if let Some(sent) = input.sent {
+            (message.metadata).set_operation_note(super::prompt::NAME, super::prompt::SENT, sent);
+        }
+        let message = message.with_id(input.message_id.clone());
+        let entry = Entry::Message {
+            message: message.clone(),
+        };
+        match self.store.record.append([entry]) {
+            Ok(_) => {
+                Input::answer(input.asked, Ok(&input.message_id));
+                Some(message)
+            }
+            Err(error) => {
+                let refusal = RpcError::internal(error.to_string());
+                Input::answer(input.asked, Err(&refusal));
+                None
+            }
+        }
+    }
+}
+
 const ALLOW: &str = "allow_once";
 const REJECT: &str = "reject_once";
 
@@ -39,38 +83,39 @@ impl Agent {
     /// Runs `session`'s waiting work, one turn each, until none waits.
     pub(super) async fn drive(self: Arc<Self>, id: String, session: Arc<Session>) {
         loop {
-            let next = {
+            let (turn, cancel) = {
                 let mut turns = session.turns();
-                match turns.waiting.pop_front() {
-                    Some(work) => {
-                        let cancel = CancellationToken::new();
-                        turns.cancel = Some(cancel.clone());
-                        Some((work, cancel))
-                    }
-                    None => {
-                        turns.running = false;
-                        turns.cancel = None;
-                        None
-                    }
-                }
+                let Some(work) = turns.waiting.pop_front() else {
+                    turns.running = false;
+                    turns.cancel = None;
+                    return;
+                };
+                let turn = match work {
+                    // (Recorded while the turns are held: what drops the
+                    // inputs that wait finds this one waiting or recorded.)
+                    Work::Input(input) => match session.record(input) {
+                        Some(message) => Turn::Input(Box::new(message)),
+                        None => continue,
+                    },
+                    Work::Settle => Turn::Settle,
+                    Work::Reports => Turn::Reports,
+                };
+                let cancel = CancellationToken::new();
+                turns.cancel = Some(cancel.clone());
+                (turn, cancel)
             };
-            let Some((work, cancel)) = next else {
-                return;
-            };
-            let stop = match work {
-                Work::Input {
-                    message_id,
-                    content,
-                    sent,
-                } => {
-                    self.input(&id, &session, message_id, content, sent, cancel)
-                        .await
+            let stop = match turn {
+                Turn::Input(message) => {
+                    if let Some(update) = updates::whole(&message) {
+                        self.update(&id, update);
+                    }
+                    self.settle(&id, &session, message.id, &cancel).await
                 }
-                Work::Settle => self.settle(&id, &session, None, &cancel).await,
+                Turn::Settle => self.settle(&id, &session, None, &cancel).await,
                 // The reports were told in a turn that ran meanwhile.
-                Work::Reports if !session.wakes() => continue,
+                Turn::Reports if !session.wakes() => continue,
                 // The turn's messages are those after the last one there is.
-                Work::Reports => {
+                Turn::Reports => {
                     let last = (session.store.load().ok()).and_then(|loaded| {
                         (loaded.folded.conversation.messages().last())
                             .and_then(|message| message.id.clone())
@@ -89,36 +134,6 @@ impl Agent {
                 session.turns().waiting.push_back(Work::Reports);
             }
         }
-    }
-
-    async fn input(
-        self: &Arc<Self>,
-        id: &str,
-        session: &Session,
-        message_id: String,
-        content: Vec<String>,
-        sent: Option<serde_json::Value>,
-        cancel: CancellationToken,
-    ) -> Stop {
-        // The model is sent the text made of the prompt; the client is told
-        // the prompt as it sent it, kept beside the text.
-        let mut input = Message::user();
-        for text in content {
-            input = input.with_text(text);
-        }
-        if let Some(sent) = sent {
-            (input.metadata).set_operation_note(super::prompt::NAME, super::prompt::SENT, sent);
-        }
-        let input = input.with_id(message_id.clone());
-        if let Err(error) = (session.store.record).append([Entry::Message {
-            message: input.clone(),
-        }]) {
-            return Stop::Failed(error.to_string());
-        }
-        if let Some(update) = updates::whole(&input) {
-            self.update(id, update);
-        }
-        self.settle(id, session, Some(message_id), &cancel).await
     }
 
     /// Runs the machine until it yields with nothing to confirm; how the

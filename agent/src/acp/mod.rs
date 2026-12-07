@@ -15,9 +15,9 @@ mod updates;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use agent_client_protocol::v2::schema as v2;
+use agent_client_protocol::v2::{Responder, schema as v2};
 use agent_client_protocol::{ConnectTo, Stdio};
 use tokio_util::sync::CancellationToken;
 
@@ -114,18 +114,40 @@ struct Turns {
 
 /// What a session's turns do next.
 enum Work {
-    /// An input, with the id its message gets and the text blocks it is made
-    /// of.
-    Input {
-        message_id: String,
-        content: Vec<String>,
-        /// The blocks as they were sent, where some are not text.
-        sent: Option<serde_json::Value>,
-    },
+    Input(Input),
     /// Put the calls that wait for a person, after a resume, to the client.
     Settle,
     /// Tell the model of the background jobs that ended.
     Reports,
+}
+
+/// A prompt, from when it came until it is recorded as the conversation's
+/// next message.
+struct Input {
+    /// The id its message gets.
+    message_id: String,
+    /// The text blocks the message is made of.
+    content: Vec<String>,
+    /// The blocks as they were sent, where some are not text.
+    sent: Option<serde_json::Value>,
+    /// What it asks, as the session's parts are told it.
+    text: String,
+    /// The requests that brought it: more than one when it was sent again
+    /// under its key.
+    asked: Vec<Responder<v2::PromptResponse>>,
+}
+
+impl Input {
+    /// Answers the requests that brought the input: with its message's id
+    /// once it is recorded, with `refusal` when it is not going to be.
+    fn answer(asked: Vec<Responder<v2::PromptResponse>>, with: Result<&str, &RpcError>) {
+        for responder in asked {
+            let _ = match with {
+                Ok(id) => responder.respond(v2::PromptResponse::new(v2::MessageId::new(id))),
+                Err(refusal) => responder.respond_with_error(refusal.clone().into()),
+            };
+        }
+    }
 }
 
 impl Agent {
@@ -173,11 +195,20 @@ impl Agent {
     /// Queues `work` for `session`; whether this started the task that
     /// runs it (none was running).
     fn start(self: &Arc<Self>, id: &str, session: &Arc<Session>, work: Work) -> bool {
-        let start = {
-            let mut turns = session.turns();
-            turns.waiting.push_back(work);
-            !std::mem::replace(&mut turns.running, true)
-        };
+        self.start_with(id, session, session.turns(), work)
+    }
+
+    /// [`Self::start`], by one that holds the session's `turns`.
+    fn start_with(
+        self: &Arc<Self>,
+        id: &str,
+        session: &Arc<Session>,
+        mut turns: MutexGuard<'_, Turns>,
+        work: Work,
+    ) -> bool {
+        turns.waiting.push_back(work);
+        let start = !std::mem::replace(&mut turns.running, true);
+        drop(turns);
         if start {
             tokio::spawn(self.clone().drive(id.to_string(), session.clone()));
         }
@@ -341,7 +372,7 @@ impl Agent {
 }
 
 impl Session {
-    fn turns(&self) -> std::sync::MutexGuard<'_, Turns> {
+    fn turns(&self) -> MutexGuard<'_, Turns> {
         self.turns.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -357,7 +388,11 @@ impl Session {
     /// Stops the turn that runs, and drops the inputs that wait.
     fn cancel(&self) {
         let mut turns = self.turns();
-        turns.waiting.clear();
+        for work in turns.waiting.drain(..) {
+            if let Work::Input(input) = work {
+                Input::answer(input.asked, Err(&RpcError::cancelled()));
+            }
+        }
         if let Some(cancel) = &turns.cancel {
             cancel.cancel();
         }

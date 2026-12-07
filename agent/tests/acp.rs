@@ -594,6 +594,19 @@ fn a_request_this_agent_cannot_take_is_refused_with_acps_code_for_why() {
     let listed = agent.ask("session/list", json!({}), &mut Vec::new());
     assert_eq!(listed["sessions"], json!([]), "{listed}");
 
+    // A key that is not one: the prompt is not taken as one without a key.
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": work, "mcpServers": [] }),
+        &mut Vec::new(),
+    );
+    let keyed = agent.ask_refused(
+        "session/prompt",
+        json!({ "sessionId": started["sessionId"], "idempotencyKey": "",
+                "prompt": [{ "type": "text", "text": "hi" }] }),
+    );
+    assert_eq!(keyed["code"], json!(-32602), "{keyed}");
+
     // A cursor no answer gave.
     let cursor = agent.ask_refused("session/list", json!({ "cursor": "elsewhere" }));
     assert_eq!(cursor["code"], json!(-32602), "{cursor}");
@@ -1039,6 +1052,107 @@ fn a_call_left_waiting_for_a_person_is_asked_again_when_the_session_is_resumed()
         json!("end_turn")
     );
     assert!(again.end().success());
+}
+
+/// The answer to request `id`, from `heard` or from what the agent says
+/// next; what it says before it is kept in `heard`.
+fn answer_to(agent: &Agent, heard: &mut Vec<Value>, id: u64) -> Value {
+    if let Some(answer) = heard.iter().find(|message| message["id"] == json!(id)) {
+        return answer.clone();
+    }
+    agent.updates_until(heard, |message| message["id"] == json!(id));
+    heard.last().unwrap().clone()
+}
+
+/// The `user_message` updates of `heard` that say `text`.
+fn user_messages<'a>(heard: &'a [Value], text: &str) -> Vec<&'a Value> {
+    (heard.iter())
+        .filter(|message| kind(message) == "user_message")
+        .filter(|message| update(message)["content"][0]["text"] == json!(text))
+        .collect()
+}
+
+#[test]
+fn a_prompt_sent_during_a_turn_is_answered_when_it_is_recorded_and_once_under_its_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, session, mut heard) = asked_about_bash(dir.path());
+    let asked = heard.last().unwrap().clone();
+    // The turn waits for a person: a prompt sent now waits behind it, and
+    // so does the same one sent again.
+    let next = json!({ "sessionId": session, "idempotencyKey": "key-1",
+                       "prompt": [{ "type": "text", "text": "next" }] });
+    for id in [100, 101] {
+        agent.send(
+            json!({ "jsonrpc": "2.0", "id": id, "method": "session/prompt", "params": next }),
+        );
+    }
+    agent.send(json!({ "jsonrpc": "2.0", "id": asked["id"],
+                       "result": { "outcome": { "outcome": "selected", "optionId": "allow_once" } } }));
+    let first = answer_to(&agent, &mut heard, 100);
+    let second = answer_to(&agent, &mut heard, 101);
+    let message_id = first["result"]["messageId"].clone();
+    assert!(message_id.is_string(), "{first}");
+    assert_eq!(second["result"]["messageId"], message_id, "{second}");
+    // Neither was answered before the turn it waited behind was over.
+    let answered = (heard.iter()).position(|message| message["id"] == json!(100));
+    let over = heard.iter().position(is_idle);
+    assert!(over.is_some() && over < answered, "{heard:?}");
+    agent.updates_until(&mut heard, |message| {
+        is_idle(message) && update(message)["stopReason"] == json!("end_turn")
+    });
+
+    // Sent once more after it is recorded, it is the same message, and no
+    // turn is run for it.
+    let again = agent.ask("session/prompt", next.clone(), &mut heard);
+    assert_eq!(again["messageId"], message_id, "{again}");
+    prompt(&mut agent, &session, "last", &mut heard);
+    let said = user_messages(&heard, "next");
+    assert_eq!(said.len(), 1, "{heard:?}");
+    assert_eq!(update(said[0])["messageId"], message_id);
+    assert!(agent.end().success());
+
+    // Another process knows the key by the message it recorded.
+    let mut later = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    later.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    later.ask(
+        "session/resume",
+        json!({ "sessionId": session, "cwd": dir.path().join("work"), "mcpServers": [] }),
+        &mut heard,
+    );
+    let kept = later.ask("session/prompt", next, &mut heard);
+    assert_eq!(kept["messageId"], message_id, "{kept}");
+    prompt(&mut later, &session, "after", &mut heard);
+    assert!(user_messages(&heard, "next").is_empty(), "{heard:?}");
+    assert!(later.end().success());
+}
+
+#[test]
+fn a_prompt_that_waits_when_the_session_is_cancelled_or_closed_is_answered_as_cancelled() {
+    for close in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut agent, session, mut heard) = asked_about_bash(dir.path());
+        agent.send(
+            json!({ "jsonrpc": "2.0", "id": 100, "method": "session/prompt",
+                           "params": { "sessionId": session,
+                                       "prompt": [{ "type": "text", "text": "later" }] } }),
+        );
+        if close {
+            agent.ask("session/close", json!({ "sessionId": session }), &mut heard);
+        } else {
+            agent.send(json!({ "jsonrpc": "2.0", "method": "session/cancel",
+                               "params": { "sessionId": session } }));
+            agent.updates_until(&mut heard, is_idle);
+        }
+        let dropped = answer_to(&agent, &mut heard, 100);
+        assert_eq!(dropped["error"]["code"], json!(-32800), "{dropped}");
+        assert!(user_messages(&heard, "later").is_empty(), "{heard:?}");
+        assert!(agent.end().success());
+    }
 }
 
 fn using(tokens: u64, reply: Reply) -> Reply {

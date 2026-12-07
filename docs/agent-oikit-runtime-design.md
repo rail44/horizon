@@ -107,8 +107,10 @@ ACP の側は、セッションの時機ごとに部品を呼ぶ(`Part`): 見せ
 
 ランタイムは Horizon のワークスペースの外に、自分のワークスペース(`agent/`、自分の `Cargo.lock`)として置く。ビルドの出力はルートの `target/` に置くので、バイナリは `target/<profile>/horizon-agent` にできる。
 
-ACP は SDK(`agent-client-protocol` 5.6.1)の上に書く。行の読み書き、要求の id、要求の型ごとの振り分け、クライアントへの要求とその取り下げ(`$/cancel_request`)は SDK が受け持ち、ランタイムは要求の型ごとに、答えるものを実装する(`agent/src/acp/requests.rs` の `Answers<要求>`)。答えるのは、エージェント自身(`initialize`・`session/new`・`session/list`・`session/resume`・`session/close`)か、要求が名指すセッション(`session/prompt`・`session/set_config_option`・`terminal/cancel`)で、後者は持っているセッションを一か所で引いてから渡す。答える要求の一覧は `connection` にあり、ACP の要求を足すときは実装を一つ書いて一覧に型を足す。型は SDK が固定する schema 1.22.0 の v2 で、`plugins/agent` と同じ版である。
+ACP は SDK(`agent-client-protocol` 5.6.1)の上に書く。行の読み書き、要求の id、要求の型ごとの振り分け、クライアントへの要求とその取り下げ(`$/cancel_request`)は SDK が受け持ち、ランタイムは要求の型ごとに、答えるものを実装する(`agent/src/acp/requests.rs` の `Answers<要求>`)。答えるのは、エージェント自身(`initialize`・`session/new`・`session/list`・`session/resume`・`session/close`)か、要求が名指すセッション(`session/prompt`・`session/set_config_option`・`terminal/cancel`)で、後者は持っているセッションを一か所で引いてから渡す。`session/prompt` だけは、その場で答えずに後で答える(`AnswersLater<要求>`)。答える要求の一覧は `connection` にあり、ACP の要求を足すときは実装を一つ書いて一覧に型を足す。型は SDK が固定する schema 1.22.0 の v2 で、`plugins/agent` と同じ版である。
 
+- `session/prompt` の応答は、依頼を会話に記録したときに返す。依頼は応答の口(SDK の `Responder`)と一緒にセッションの仕事の列(`acp::Work`)に入り、ターンの番が来ると記録され(`turns.rs` の `Session::record`)、そこで `messageId` を返す。記録できなければエラーを返し、ターンは始めない。記録と、列から捨てる操作(`session/cancel`・`session/close`・クライアントの切断での `Session::cancel`)は同じ鍵(`Session::turns`)の中で行うので、依頼は「待っている」か「記録された」かのどちらかで、捨てられる依頼には `-32800` を返す。
+- `idempotencyKey` の付いた依頼は、メッセージの id をセッションの id と key から決まる値にする(UUIDv5、`prompt.rs` の `keyed_id`)。同じ key の依頼が来たら、その id の依頼が列にあれば応答の口をそこに足し、記録にあれば(`Record::has_message`)その `messageId` を返して、二度目は入れない。key のための記録は別に持たない。不正な key(空、256 文字以上)は schema の型が読み込みで断り、SDK が `-32602` を返す。
 - SDK は `initialize` が済むまで、ほかの要求を `-32600` で断る。
 - クライアントが去ると、SDK は答えを待っている要求をエラーで終わらせる。承認の要求がそうして終わったときは答えとして扱わず、ターンが止められるまで待つ(`agent/src/acp/turns.rs` の `ask`)。記録には承認待ちのまま残り、resume で尋ね直す。
 - `systemPrompt` は `session/new` の要求から読み(`agent/src/acp/given.rs`)、`append` の文面を `instructions` という prompt の節にする。それ以外の mode と、テキスト以外の中身は、セッションを作らずにエラーで返す。initialize は `session.systemPrompt` を広告する。

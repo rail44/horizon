@@ -263,6 +263,23 @@ impl Record {
             .collect()
     }
 
+    /// Whether a message of the id `id` is recorded.
+    pub(crate) fn has_message(&self, id: &str) -> bool {
+        let Ok(file) = File::open(&self.path) else {
+            return false;
+        };
+        let marker = format!("\"id\":{}", serde_json::Value::from(id));
+        (BufReader::new(file).lines().skip(1).map_while(Result::ok))
+            .filter(|text| text.contains(&marker))
+            .any(|text| match serde_json::from_str(&text) {
+                Ok(Line {
+                    entry: Entry::Message { message },
+                    ..
+                }) => message.id.as_deref() == Some(id),
+                _ => false,
+            })
+    }
+
     /// Appends what `state` keeps after the leaf.
     pub(crate) fn keep(&self, state: State) -> Result<Option<String>> {
         self.append([Entry::from(state)])

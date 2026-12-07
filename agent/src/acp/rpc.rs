@@ -7,7 +7,7 @@ use agent_client_protocol::v2::{ConnectionTo, Responder, SentRequest, schema as 
 use agent_client_protocol::{Client, Error, JsonRpcRequest, JsonRpcResponse};
 
 /// A JSON-RPC error, with the message the client is told.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RpcError {
     pub(crate) code: i32,
     pub(crate) message: String,
@@ -28,6 +28,15 @@ impl RpcError {
         Self {
             code: -32603,
             message: message.into(),
+            data: None,
+        }
+    }
+
+    /// The request was dropped before what it asks for was done.
+    pub(crate) fn cancelled() -> Self {
+        Self {
+            code: -32800,
+            message: "Request cancelled".to_string(),
             data: None,
         }
     }
@@ -56,6 +65,12 @@ impl From<RpcError> for Error {
 /// What answers a request of the client's.
 pub(crate) trait Answers<Request: JsonRpcRequest> {
     fn answer(&self, request: Request) -> Result<Request::Response, RpcError>;
+}
+
+/// What takes a request of the client's and answers it later, through
+/// `responder`.
+pub(crate) trait AnswersLater<Request: JsonRpcRequest> {
+    fn answer_later(&self, request: Request, responder: Responder<Request::Response>);
 }
 
 /// Answers the request `responder` stands for with `result`.

@@ -18,6 +18,14 @@ pub(super) struct Prompt {
     pub(super) sent: Option<serde_json::Value>,
 }
 
+/// The id of the message a prompt sent to session `session` under `key`
+/// makes: the same one each time the prompt is sent again.
+pub(super) fn keyed_id(session: &str, key: &str) -> String {
+    let of_session = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, session.as_bytes());
+    let id = uuid::Uuid::new_v5(&of_session, key.as_bytes());
+    format!("msg_{}", id.simple())
+}
+
 /// `blocks` as a prompt, the agent's parts taking `takes`; or why this
 /// agent does not take one of them.
 pub(super) fn read(takes: &[Take], blocks: &[v2::ContentBlock]) -> Result<Prompt, RpcError> {
@@ -166,6 +174,15 @@ mod tests {
             serde_json::from_value(serde_json::json!({ "type": "hologram", "data": "" })).unwrap();
         let refused = read(&[Take::Files], &[text("see this"), unknown]).unwrap_err();
         assert_eq!(refused.code, -32602);
+    }
+
+    #[test]
+    fn a_key_names_one_message_in_one_session() {
+        let id = keyed_id("s1", "k1");
+        assert!(id.starts_with("msg_"), "{id}");
+        assert_eq!(id, keyed_id("s1", "k1"));
+        assert_ne!(id, keyed_id("s1", "k2"));
+        assert_ne!(id, keyed_id("s2", "k1"));
     }
 
     #[test]

@@ -4,12 +4,12 @@
 use std::sync::{Arc, PoisonError};
 
 use agent_client_protocol::schema::ProtocolVersion;
-use agent_client_protocol::v2::{ConnectionTo, schema as v2};
+use agent_client_protocol::v2::{ConnectionTo, Responder, schema as v2};
 use agent_client_protocol::{Agent as AcpAgent, Client, ConnectTo};
 use oi_kit_provider_types::conversation::message::MessageContent;
 
-use super::rpc::{self, Answers, RpcError};
-use super::{Agent, Session, Work, given, internal, options, prompt, updates};
+use super::rpc::{self, Answers, AnswersLater, RpcError};
+use super::{Agent, Input, Session, Work, given, internal, options, prompt, updates};
 use crate::parts::Item;
 use crate::record::{self, Entry, Record, Section};
 use crate::turn::first_sections;
@@ -24,12 +24,14 @@ struct Held {
 
 /// The connection that answers the requests listed: those `of_agent` by
 /// `$agent` itself, those `of_session` by the session each names, which
-/// the agent holds.
+/// the agent holds; those `of_session_later` by that session too, when it
+/// has done what they ask.
 macro_rules! answers {
     (
         $agent:expr,
         of_agent: [$($of_agent:ty),* $(,)?],
-        of_session: [$($of_session:ty),* $(,)?] $(,)?
+        of_session: [$($of_session:ty),* $(,)?],
+        of_session_later: [$($of_session_later:ty),* $(,)?] $(,)?
     ) => {{
         let builder = AcpAgent.v2().name("horizon-agent");
         $(
@@ -53,6 +55,24 @@ macro_rules! answers {
                 agent_client_protocol::on_receive_request!(),
             );
         )*
+        $(
+            let agent = $agent.clone();
+            let builder = builder.on_receive_request(
+                async move |request: $of_session_later,
+                            responder,
+                            connection: ConnectionTo<Client>| {
+                    agent.out.bind(&connection);
+                    match agent.holding(&request.session_id.0) {
+                        Ok(held) => {
+                            held.answer_later(request, responder);
+                            Ok(())
+                        }
+                        Err(error) => responder.respond_with_error(error.into()),
+                    }
+                },
+                agent_client_protocol::on_receive_request!(),
+            );
+        )*
         builder
     }};
 }
@@ -71,10 +91,10 @@ impl Agent {
                 v2::CloseSessionRequest,
             ],
             of_session: [
-                v2::PromptRequest,
                 v2::SetSessionConfigOptionRequest,
                 v2::CancelTerminalRequest,
             ],
+            of_session_later: [v2::PromptRequest],
         );
         builder.on_receive_notification(
             async move |cancel: v2::CancelSessionNotification,
@@ -265,22 +285,50 @@ impl Answers<v2::CloseSessionRequest> for Arc<Agent> {
     }
 }
 
-impl Answers<v2::PromptRequest> for Held {
-    /// Queues the prompt as the session's next input.
-    fn answer(&self, request: v2::PromptRequest) -> Result<v2::PromptResponse, RpcError> {
+impl AnswersLater<v2::PromptRequest> for Held {
+    /// Holds the prompt as the session's next input, answered when it is
+    /// recorded. A prompt sent again under its key is not held twice: the
+    /// request is answered with the first one's message.
+    fn answer_later(&self, request: v2::PromptRequest, responder: Responder<v2::PromptResponse>) {
         let Held { agent, id, session } = self;
-        let prompt = prompt::read(&agent.takes, &request.prompt)?;
-        let message_id = format!("msg_{}", uuid::Uuid::new_v4().simple());
-        for part in &session.parts {
-            part.prompted(&prompt.text);
+        let prompt = match prompt::read(&agent.takes, &request.prompt) {
+            Ok(prompt) => prompt,
+            Err(error) => {
+                let _ = responder.respond_with_error(error.into());
+                return;
+            }
+        };
+        let key = request.idempotency_key.as_ref();
+        let message_id = match key {
+            Some(key) => prompt::keyed_id(id, key.as_str()),
+            None => format!("msg_{}", uuid::Uuid::new_v4().simple()),
+        };
+        // (The turns are held from the look for the message to its place in
+        // the line, so that it is found waiting or recorded, and not between.)
+        let mut turns = session.turns();
+        if key.is_some() {
+            let waiting = turns.waiting.iter_mut().find_map(|work| match work {
+                Work::Input(input) if input.message_id == message_id => Some(input),
+                _ => None,
+            });
+            if let Some(input) = waiting {
+                input.asked.push(responder);
+                return;
+            }
+            if session.store.record.has_message(&message_id) {
+                let recorded = v2::PromptResponse::new(v2::MessageId::new(message_id));
+                let _ = responder.respond(recorded);
+                return;
+            }
         }
-        let work = Work::Input {
-            message_id: message_id.clone(),
+        let work = Work::Input(Input {
+            message_id,
             content: prompt.content,
             sent: prompt.sent,
-        };
-        agent.start(id, session, work);
-        Ok(v2::PromptResponse::new(v2::MessageId::new(message_id)))
+            text: prompt.text,
+            asked: vec![responder],
+        });
+        agent.start_with(id, session, turns, work);
     }
 }
 
