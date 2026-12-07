@@ -286,7 +286,7 @@ impl Part {
     fn drawn(&self) -> Option<ToolContent> {
         match self {
             Self::Text { text } => Some(ToolContent::Text(text.clone())),
-            Self::Image => Some(ToolContent::Text("[image: image/png]".to_string())),
+            Self::Image => Some(ToolContent::Image("data:image/png;base64,".into())),
             Self::Diff { changes, patch } => Some(ToolContent::Diff {
                 changes: (changes.iter())
                     .map(|(change, _, to)| (to.path(), *change == Change::Add))

@@ -131,7 +131,8 @@ pub(crate) mod styles {
                       padding: 0 var(--u8); border: var(--line) solid var(--border);
                       border-radius: var(--radius); }
         .attachment .remove { color: var(--text-muted); cursor: pointer; }
-        .thumb { position: relative; display: flex; }
+        .call-pictures { padding: var(--u4) 0 var(--u4) var(--u24); }
+        .thumb { position: relative; display: flex; cursor: pointer; }
         .thumb img { height: calc(var(--u32) * 1.5); border-radius: var(--radius);
                      border: var(--line) solid var(--border); }
         .thumb .remove { position: absolute; top: var(--u2); right: var(--u2);
@@ -882,9 +883,7 @@ fn files_offered(state: Agent, listed: Accessor<Files>) -> El {
 /// small; with what takes it away beside it, where `remove` does.
 fn attachment(attached: &Attachment, remove: Option<Callback<()>>) -> El {
     let shown = match &attached.image {
-        Some(url) => {
-            (el("span").class(styles::THUMB)).child(el("img").attr("src", url.to_string()))
-        }
+        Some(url) => picture(url),
         None => (el("span").class(styles::ATTACHMENT)).child(el("span").text(&attached.name)),
     };
     match remove {
@@ -894,7 +893,11 @@ fn attachment(attached: &Attachment, remove: Option<Callback<()>>) -> El {
                 .text("\u{2715}")
                 // (A press here would take the focus from the field.)
                 .on("mousedown", |_| prevent_default())
-                .on("click", move |_| remove.run(())),
+                // (Nor is it a press on the image, which would open it.)
+                .on("click", move |_| {
+                    horizon_ui::guest::stop_propagation();
+                    remove.run(());
+                }),
         ),
         None => shown,
     }
@@ -1024,6 +1027,26 @@ fn with_urls(into: El, text: &str) -> El {
     markdown::linkify_text(into, text, open_link())
 }
 
+/// Images in a row, each drawn small and opened over the workspace by a
+/// press.
+fn pictures(images: &[std::sync::Arc<str>]) -> El {
+    el("div")
+        .class(styles::ATTACHMENTS)
+        .children(images.iter().map(picture))
+}
+
+/// An image drawn small, which a press opens over the workspace.
+fn picture(url: &std::sync::Arc<str>) -> El {
+    let opened = url.clone();
+    el("span")
+        .class(styles::THUMB)
+        .child(el("img").attr("src", url.to_string()))
+        .on("click", move |_| {
+            let opened = opened.clone();
+            horizon_ui::guest::modal(move |_| components::image_over(&opened));
+        })
+}
+
 /// One whole turn, following it as it goes on: its text and its receipt
 /// lines in order; while it runs, the line that says what it does now,
 /// with `Stop`; once it has ended, how, and how long it took, at the right.
@@ -1043,7 +1066,7 @@ fn turn_card(turn: Accessor<Turn>, state: Agent) -> El {
                 TurnPart::Text(_) => el("div").class("text").children(built(
                     move || match part() {
                         TurnPart::Text(text) => Some(text),
-                        TurnPart::Receipt(_) => None,
+                        _ => None,
                     },
                     move |text| {
                         markdown::render_with_bare_urls(
@@ -1058,10 +1081,17 @@ fn turn_card(turn: Accessor<Turn>, state: Agent) -> El {
                         )
                     },
                 )),
+                TurnPart::Images(_) => el("div").children(built(
+                    move || match part() {
+                        TurnPart::Images(images) => Some(images),
+                        _ => None,
+                    },
+                    |images| pictures(&images),
+                )),
                 TurnPart::Receipt(_) => el("div").children(built(
                     move || match part() {
                         TurnPart::Receipt(receipt) => Some(receipt),
-                        TurnPart::Text(_) => None,
+                        _ => None,
                     },
                     move |receipt| receipt_block(receipt, state),
                 )),
@@ -1230,7 +1260,7 @@ fn call_row(receipt: usize, index: usize, call: &Call, state: Agent) -> El {
     let row = el("div")
         .class((
             styles::CALL_ROW,
-            call.body.is_some().then_some(styles::OPENS),
+            (call.body.is_some() || !call.images.is_empty()).then_some(styles::OPENS),
         ))
         .child(el("span").class(styles::DOT_CELL).child(el("span").class((
             styles::DOT,
@@ -1250,7 +1280,8 @@ fn call_row(receipt: usize, index: usize, call: &Call, state: Agent) -> El {
         });
     }
     let block = el("div").class(styles::CALL).child(row);
-    if let Some(body) = call.body.clone() {
+    let (body, images) = (call.body.clone(), call.images.clone());
+    if body.is_some() || !images.is_empty() {
         row.on("click", move |_| {
             state.set_open_bodies.update(|open| {
                 if !open.remove(&(receipt, index)) {
@@ -1260,7 +1291,16 @@ fn call_row(receipt: usize, index: usize, call: &Call, state: Agent) -> El {
         });
         block.when(
             move || state.open_bodies.get().contains(&(receipt, index)),
-            move || call_body(&body),
+            move || {
+                let produced = el("div");
+                if let Some(body) = &body {
+                    produced.child(call_body(body));
+                }
+                if !images.is_empty() {
+                    produced.child(pictures(&images).class(styles::CALL_PICTURES));
+                }
+                produced
+            },
         );
     }
     block

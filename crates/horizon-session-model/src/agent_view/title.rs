@@ -30,6 +30,7 @@ mod tests {
             role,
             text: text.to_string(),
             attachments: Vec::new(),
+            pictures: Vec::new(),
         })
     }
 

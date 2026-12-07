@@ -628,7 +628,7 @@ fn a_block_that_is_not_text_is_said_in_a_line_of_what_it_is() {
             "sessionUpdate": "agent_message", "messageId": "m",
             "content": [
                 { "type": "text", "text": "The chart:" },
-                { "type": "image", "data": "", "mimeType": "image/png" },
+                { "type": "image", "data": "", "mimeType": "image/tiff" },
                 { "type": "resource_link", "name": "plan.md", "uri": "file:///w/plan.md" },
             ],
         })),
@@ -638,7 +638,7 @@ fn a_block_that_is_not_text_is_said_in_a_line_of_what_it_is() {
     };
     assert_eq!(
         message.text,
-        "The chart:\n[image: image/png]\n\n[link: plan.md (file:///w/plan.md)]\n"
+        "The chart:\n[image: image/tiff]\n\n[link: plan.md (file:///w/plan.md)]\n"
     );
 
     // In a tool call's content, it is an item of its own.
@@ -1150,4 +1150,100 @@ fn the_usage_says_the_context_and_the_cost_and_warns_near_the_end() {
         ),
     );
     assert_eq!(adapted(&model).usage.expect("usage").text, "950/200k (0%)");
+}
+
+/// An image an agent says is kept where it is among the message's text,
+/// and one a tool call produced among what the call produced, each as a
+/// URL an `img` draws; whether the message comes whole or in chunks. An
+/// image in a format none draws stays a line of what it is.
+#[test]
+fn an_agents_images_are_kept_where_they_are_among_its_text() {
+    let blocks = json!([
+        { "type": "text", "text": "Before." },
+        { "type": "image", "data": "AAAA", "mimeType": "image/png" },
+        { "type": "image", "data": "BBBB", "mimeType": "image/jpeg" },
+        { "type": "text", "text": "After." },
+        { "type": "image", "data": "CCCC", "mimeType": "image/tiff" },
+    ]);
+    let said = |model: &AgentModel| {
+        let adapted = crate::agent_view::adapter::adapt(
+            model,
+            false,
+            0,
+            &mut crate::agent_view::adapter::SettledUnits::default(),
+        );
+        (adapted.transcript.units.iter())
+            .filter_map(|unit| match &**unit {
+                crate::agent_display::Unit::Turn(turn) => Some(turn.parts.clone()),
+                _ => None,
+            })
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+    let expected = [
+        crate::agent_display::TurnPart::Text("Before.".to_string()),
+        crate::agent_display::TurnPart::Images(vec![
+            "data:image/png;base64,AAAA".into(),
+            "data:image/jpeg;base64,BBBB".into(),
+        ]),
+        crate::agent_display::TurnPart::Text("After.\n[image: image/tiff]\n".to_string()),
+    ];
+    let mut whole = AgentModel::default();
+    apply(
+        &mut whole,
+        wire(json!({ "sessionUpdate": "agent_message", "messageId": "m", "content": blocks })),
+    );
+    assert_eq!(said(&whole), expected);
+    let mut chunked = AgentModel::default();
+    for block in blocks.as_array().unwrap() {
+        apply(
+            &mut chunked,
+            wire(json!({
+                "sessionUpdate": "agent_message_chunk", "messageId": "m", "content": block,
+            })),
+        );
+    }
+    assert_eq!(said(&chunked), expected);
+    // Written again without them, it has none.
+    apply(
+        &mut whole,
+        wire(json!({
+            "sessionUpdate": "agent_message", "messageId": "m",
+            "content": [{ "type": "text", "text": "Only this." }],
+        })),
+    );
+    assert_eq!(
+        said(&whole),
+        [crate::agent_display::TurnPart::Text(
+            "Only this.".to_string()
+        )]
+    );
+
+    let mut model = AgentModel::default();
+    for content in [
+        json!({ "type": "text", "text": "Saved." }),
+        json!({ "type": "image", "data": "AAAA", "mimeType": "image/png" }),
+    ] {
+        apply(
+            &mut model,
+            wire(json!({
+                "sessionUpdate": "tool_call_content_chunk", "toolCallId": "call",
+                "content": { "type": "content", "content": content },
+            })),
+        );
+    }
+    let produced: Vec<_> = (model.frame.items.iter())
+        .filter_map(|item| match item {
+            AgentFrameItem::ToolCall(call) => Some(call.content.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(
+        produced,
+        [
+            ToolContent::Text("Saved.".to_string()),
+            ToolContent::Image("data:image/png;base64,AAAA".into()),
+        ]
+    );
 }

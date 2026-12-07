@@ -35,6 +35,18 @@ pub struct Message {
     /// What a user's message carries besides its text, in its order: an
     /// agent's has none.
     pub attachments: Vec<Attachment>,
+    /// The images an agent's message says, in its order: a user's has
+    /// none.
+    pub pictures: Vec<Picture>,
+}
+
+/// An image an agent's message says, among its text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Picture {
+    /// How much of the message's text came before it, in bytes.
+    pub after: usize,
+    /// A URL an `img` draws it from (a `data:` URL of its bytes).
+    pub url: std::sync::Arc<str>,
 }
 
 /// A file or an image a user's message carries (a `resource_link`, an
@@ -146,6 +158,8 @@ pub enum ToolContent {
         changes: Vec<(String, bool)>,
         patch: Option<String>,
     },
+    /// An image, as a URL an `img` draws.
+    Image(std::sync::Arc<str>),
     /// A terminal or a session the call shows, as a line that names it.
     Reference { target: Reference, label: String },
 }

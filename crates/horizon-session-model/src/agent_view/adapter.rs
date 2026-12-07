@@ -452,10 +452,9 @@ fn span_units(
         match item {
             AgentFrameItem::Message(message) => match message.role {
                 MessageRole::Assistant => {
-                    if !message.text.is_empty() {
-                        parts.push(TurnPart::Text(message.text.clone()));
-                        started = true;
-                    }
+                    let said = said(message);
+                    started |= !said.is_empty();
+                    parts.extend(said);
                 }
                 MessageRole::User => {
                     if started {
@@ -540,7 +539,7 @@ fn live(parts: &[TurnPart], thinking: bool, asked: Option<Approval>) -> Live {
         (parts.iter())
             .filter_map(|part| match part {
                 TurnPart::Receipt(receipt) => Some(&receipt.calls),
-                TurnPart::Text(_) => None,
+                TurnPart::Text(_) | TurnPart::Images(_) => None,
             })
             .flatten()
     };
@@ -634,6 +633,32 @@ fn merge_receipt(receipt: &mut Receipt, next: Receipt, views: &[ToolCallView]) {
     receipt.summary = receipt_summary(views);
 }
 
+/// What an agent's message says, in its order: its text, cut where an
+/// image is, and its images, those with no text between them together.
+fn said(message: &crate::agent_model::Message) -> Vec<TurnPart> {
+    let mut parts = Vec::new();
+    let mut from = 0;
+    for picture in &message.pictures {
+        // (Where a message's text was written again shorter, the images
+        // past its end follow it.)
+        let to = picture.after.clamp(from, message.text.len());
+        let text = message.text.get(from..to).unwrap_or_default();
+        if !text.trim().is_empty() {
+            parts.push(TurnPart::Text(text.to_string()));
+        }
+        from = to;
+        match parts.last_mut() {
+            Some(TurnPart::Images(images)) => images.push(picture.url.clone()),
+            _ => parts.push(TurnPart::Images(vec![picture.url.clone()])),
+        }
+    }
+    let rest = message.text.get(from..).unwrap_or_default();
+    if !rest.trim().is_empty() || (parts.is_empty() && !rest.is_empty()) {
+        parts.push(TurnPart::Text(rest.to_string()));
+    }
+    parts
+}
+
 /// A call as its receipt shows it. One its turn left without a final
 /// status is cancelled only when the turn's idle state reported the work
 /// going on in the background, and it was not part of it (ACP: nothing is
@@ -671,6 +696,13 @@ fn call(
         title: view.title.clone(),
         status,
         body: body(items, view),
+        images: (item.iter())
+            .flat_map(|call| &call.content)
+            .filter_map(|content| match content {
+                crate::agent_model::ToolContent::Image(image) => Some(image.clone()),
+                _ => None,
+            })
+            .collect(),
         approval,
     }
 }

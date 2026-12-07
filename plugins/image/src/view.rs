@@ -1,27 +1,13 @@
-//! The image over the workspace: at its own size, or made smaller, its
-//! shape kept, to fit the window. The sheet around it is the shell's,
-//! which a press outside or Escape takes away.
+//! The image over the workspace (`horizon_components::image_over`), read
+//! from the file it is.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use horizon_ui::guest::{El, el};
-
-mod styles {
-    horizon_ui::css_module! {"
-    .over { display: block; outline: none; }
-    .image { display: block; max-width: 90vw; max-height: calc(100vh - 160px); }
-    "}
-}
+use horizon_ui::guest::El;
 
 /// The view of the image in the file at `path`.
 pub(crate) fn over(path: &str) -> El {
-    let image = el("img").class(styles::IMAGE).attr("src", fetched(path));
-    // (With the keys, for the sheet's Escape.)
-    el("div")
-        .class(styles::OVER)
-        .attr("tabindex", "0")
-        .child(image)
-        .focus()
+    horizon_components::image_over(&fetched(path))
 }
 
 /// The URL the document fetches the file at `path` from.

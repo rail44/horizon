@@ -29,6 +29,8 @@
 //!   `--images`, the agent takes images in a prompt, and with
 //!   `--embedded`, files embedded in one;
 //! - `links <text>`: it sends tool output and a Markdown reply with URLs;
+//! - `picture <path>`: a tool call produces the PNG in the file at that
+//!   path, and the reply says it between two lines of text;
 //! - `plan`, `plan text`: it makes a plan, a list of five steps or a
 //!   Markdown one, tells the context and cost so far, and says `planned`;
 //! - `job`: it starts background work, `sleep 600` in a terminal
@@ -490,6 +492,42 @@ fn main() {
                         std::thread::sleep(std::time::Duration::from_millis(10));
                     }
                     agent(&session, &format!("read {count} files"));
+                    idle(&session);
+                } else if let Some(path) = text.strip_prefix("picture ") {
+                    // An image a tool produced, and one the agent says.
+                    use base64::Engine;
+                    let held = base64::engine::general_purpose::STANDARD
+                        .encode(std::fs::read(path).expect("the picture"));
+                    let image = || {
+                        v2::ContentBlock::Image(v2::ImageContent::new(held.clone(), "image/png"))
+                    };
+                    user(&session, "take a screenshot of the pane");
+                    running(&session);
+                    let read = v2::ToolCallUpdate::new("picture-read")
+                        .title("Read src/workspace/mod.rs")
+                        .kind(v2::ToolKind::Read)
+                        .status(v2::ToolCallStatus::Completed);
+                    update(&session, v2::SessionUpdate::ToolCallUpdate(read));
+                    let call = v2::ToolCallUpdate::new("picture-tool")
+                        .title("Take a screenshot")
+                        .kind(v2::ToolKind::Other)
+                        .content(vec![
+                            v2::ToolCallContent::Content(Box::new(v2::Content::new(
+                                v2::ContentBlock::from("Saved to /tmp/shot.png"),
+                            ))),
+                            v2::ToolCallContent::Content(Box::new(v2::Content::new(image()))),
+                        ])
+                        .status(v2::ToolCallStatus::Completed);
+                    update(&session, v2::SessionUpdate::ToolCallUpdate(call));
+                    let message = v2::AgentMessage::new(fresh()).content(vec![
+                        v2::ContentBlock::from("Here is the pane as it is drawn now.".to_string()),
+                        image(),
+                    ]);
+                    update(&session, v2::SessionUpdate::AgentMessage(message));
+                    agent(
+                        &session,
+                        "The tab bar is on the left, and the pane fills the rest.",
+                    );
                     idle(&session);
                 } else if text.starts_with("links ") {
                     user(&session, &text);

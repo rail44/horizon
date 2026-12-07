@@ -109,6 +109,8 @@ pub enum TurnState {
 pub enum TurnPart {
     /// Markdown.
     Text(String),
+    /// Images the agent said, each as a URL an `img` draws.
+    Images(Vec<std::sync::Arc<str>>),
     Receipt(Receipt),
 }
 
@@ -144,6 +146,8 @@ pub struct Call {
     pub title: String,
     pub status: CallStatus,
     pub body: Option<CallBody>,
+    /// The images the call produced, each as a URL an `img` draws.
+    pub images: Vec<std::sync::Arc<str>>,
     pub approval: Option<Approval>,
 }
 

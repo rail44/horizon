@@ -55,6 +55,7 @@ pub mod test_support {
             role: MessageRole::User,
             text: text.to_string(),
             attachments: Vec::new(),
+            pictures: Vec::new(),
         })
     }
 
@@ -64,6 +65,7 @@ pub mod test_support {
             role: MessageRole::Assistant,
             text: text.to_string(),
             attachments: Vec::new(),
+            pictures: Vec::new(),
         })
     }
 

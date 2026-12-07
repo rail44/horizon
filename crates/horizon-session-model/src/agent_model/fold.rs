@@ -192,8 +192,19 @@ impl AgentModel {
                 );
             }
             v2::SessionUpdate::AgentMessageChunk(chunk) => {
-                let text = block_text(&chunk.content);
-                self.append_message(chunk.message_id.to_string(), MessageRole::Assistant, &text);
+                let id = chunk.message_id.to_string();
+                match drawn(&chunk.content) {
+                    Some(url) => {
+                        self.append_message(id.clone(), MessageRole::Assistant, "");
+                        let message = self.message_mut(id, MessageRole::Assistant);
+                        let after = message.text.len();
+                        message.pictures.push(Picture { after, url });
+                    }
+                    None => {
+                        let text = block_text(&chunk.content);
+                        self.append_message(id, MessageRole::Assistant, &text);
+                    }
+                }
             }
             v2::SessionUpdate::AgentMessage(message) => {
                 self.patch_message(
@@ -365,6 +376,7 @@ impl AgentModel {
             MaybeUndefined::Null => {
                 message.text.clear();
                 message.attachments.clear();
+                message.pictures.clear();
             }
             MaybeUndefined::Value(blocks) if role == MessageRole::User => {
                 message.attachments = blocks.iter().filter_map(attachment).collect();
@@ -373,7 +385,19 @@ impl AgentModel {
                     .map(block_text)
                     .collect();
             }
-            MaybeUndefined::Value(blocks) => message.text = blocks_text(&blocks),
+            MaybeUndefined::Value(blocks) => {
+                message.text.clear();
+                message.pictures.clear();
+                for block in &blocks {
+                    match drawn(block) {
+                        Some(url) => {
+                            let after = message.text.len();
+                            message.pictures.push(Picture { after, url });
+                        }
+                        None => message.text.push_str(&block_text(block)),
+                    }
+                }
+            }
         }
     }
 
@@ -408,6 +432,7 @@ impl AgentModel {
                     role,
                     text: String::new(),
                     attachments: Vec::new(),
+                    pictures: Vec::new(),
                 }));
                 self.frame.items.len() - 1
             }
@@ -923,6 +948,15 @@ fn placeholder(block: &v2::ContentBlock) -> String {
     }
 }
 
+/// The image a block is, as a URL an `img` draws it from: none for an
+/// image in a format none draws, which a placeholder stands for.
+fn drawn(block: &v2::ContentBlock) -> Option<std::sync::Arc<str>> {
+    match block {
+        v2::ContentBlock::Image(_) => attachment(block)?.image,
+        _ => None,
+    }
+}
+
 /// What a block of a user's message attaches: a file it links to or
 /// embeds, by its name, or an image, by its bytes. None for text, and for
 /// what this client does not draw (which a placeholder stands for).
@@ -1017,7 +1051,10 @@ fn tool_content(content: v2::ToolCallContent) -> Option<ToolContent> {
     match content {
         v2::ToolCallContent::Content(content) => match content.content {
             v2::ContentBlock::Text(text) => Some(ToolContent::Text(text.text)),
-            other => Some(ToolContent::Text(placeholder(&other))),
+            other => match drawn(&other) {
+                Some(image) => Some(ToolContent::Image(image)),
+                None => Some(ToolContent::Text(placeholder(&other))),
+            },
         },
         v2::ToolCallContent::Diff(diff) => Some(ToolContent::Diff {
             changes: (diff.changes.into_iter())

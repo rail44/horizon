@@ -8,6 +8,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+base64 = "0.23"
 agent-client-protocol-schema = { version = "=1.22.0", default-features = false, features = ["unstable_protocol_v2", "unstable_session_fork", "unstable_session_cursors", "unstable_session_options"] }
 serde = "1.0"
 serde_json = "1.0"

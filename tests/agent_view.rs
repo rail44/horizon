@@ -1996,3 +1996,69 @@ fn paint_the_focus() {
         }
     }
 }
+
+/// An image the agent says is drawn small in its turn, and one a tool
+/// call produced with what the call produced, once its row is opened; a
+/// press on one opens it over the workspace.
+#[test]
+fn an_agents_images_are_drawn_small_and_a_press_opens_one() {
+    use horizon::workspace::Modal;
+    let (opened, directory) = among_files("picture", &[]);
+    let picture = directory.join("shot.png");
+    std::fs::write(&picture, PNG).unwrap();
+    opened.send(&format!("picture {}", picture.display()));
+    opened.until("the reply", || opened.text().contains("The tab bar"));
+    let turn = opened.all("turn")[0];
+    // Only what the agent says: what the call produced is with the call.
+    opened.until("the image said", || attached(&opened, turn) == ["image"]);
+    opened.click(opened.all("receipt-line")[0]);
+    let row = (opened.all("call-row").into_iter())
+        .find(|row| opened.text_of(*row).contains("screenshot"))
+        .expect("the call");
+    opened.click(row);
+    opened.until("the image produced", || {
+        attached(&opened, turn) == ["image", "image"]
+    });
+    assert!(opened.text().contains("Saved to /tmp/shot.png"));
+    let thumbs = horizon_ui::testing::find(&opened.app, turn, "thumb");
+    opened.click(thumbs[0]);
+    opened.until("the image over the workspace", || {
+        matches!(opened.shell.modal(), Some(Modal::Extension(_)))
+    });
+    opened.press(NamedKey::Escape, Code::Escape, false);
+    opened.until("the image put away", || opened.shell.modal().is_none());
+}
+
+/// An image a tool produced and one the agent says, in this machine's
+/// theme. Pictures for a person to look at; run by hand.
+#[test]
+#[ignore = "writes pictures for a person: set HORIZON_AGENT_OUT"]
+fn paint_the_images_an_agent_sends() {
+    let out = PathBuf::from(std::env::var("HORIZON_AGENT_OUT").expect("HORIZON_AGENT_OUT"));
+    std::fs::create_dir_all(&out).unwrap();
+    let shot = std::env::var("HORIZON_AGENT_SHOT").expect("HORIZON_AGENT_SHOT");
+    let opened = open_given(0, painted_config("HORIZON_AGENT_BUILT_IN"), &[]);
+    opened.send(&format!("picture {shot}"));
+    opened.until("the reply", || opened.text().contains("The tab bar"));
+    opened.settle();
+    opened.settle();
+    horizon_ui::testing::paint(&opened.app).write_ppm(out.join("closed.ppm"));
+    opened.click(opened.all("receipt-line")[0]);
+    opened.settle();
+    opened.settle();
+    horizon_ui::testing::paint(&opened.app).write_ppm(out.join("rows.ppm"));
+    let row = (opened.all("call-row").into_iter())
+        .find(|row| opened.text_of(*row).contains("screenshot"))
+        .expect("the call");
+    opened.click(row);
+    opened.settle();
+    opened.settle();
+    horizon_ui::testing::paint(&opened.app).write_ppm(out.join("opened.ppm"));
+    opened.click(opened.all("thumb")[0]);
+    opened.until("the image over the workspace", || {
+        opened.shell.modal().is_some()
+    });
+    opened.settle();
+    opened.settle();
+    horizon_ui::testing::paint(&opened.app).write_ppm(out.join("over.ppm"));
+}

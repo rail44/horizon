@@ -171,7 +171,9 @@ fn files_of(call: &ToolCall) -> Vec<String> {
             ToolContent::Diff { changes, .. } => {
                 changes.iter().map(|(path, _)| path.clone()).collect()
             }
-            ToolContent::Text(_) | ToolContent::Reference { .. } => Vec::new(),
+            ToolContent::Text(_) | ToolContent::Image(_) | ToolContent::Reference { .. } => {
+                Vec::new()
+            }
         })
         .collect();
     match changed.is_empty() {
