@@ -26,7 +26,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use super::updates::Stop;
+use super::updates::{self, Stop};
 use super::{Agent, Session};
 use crate::parts::Shown;
 use crate::provider::{self, effort_word};
@@ -278,7 +278,13 @@ impl Agent {
             .and_then(|session| session.store.client_tools.clone());
         let session = self.hold_task(child, record, &header.cwd, handed);
         self.tell(parent, &child_shown(child, None, true));
-        let stop = self.settle(child, &session, None, &cancel).await;
+        let stop = match self.settle(child, &session, None, &cancel).await {
+            _ if cancel.is_cancelled() => Stop::Cancelled,
+            stop => stop,
+        };
+        // The child's own session is told how its work ended, as its
+        // parent's is told that it did.
+        self.update(child, updates::idle(Some(&stop)));
         let ending = match stop {
             _ if cancel.is_cancelled() => None,
             Stop::EndTurn => Some(TaskEnding::Completed(report(&session))),

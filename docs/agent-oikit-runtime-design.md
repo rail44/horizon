@@ -114,7 +114,8 @@ ACP は SDK(`agent-client-protocol` 5.6.1)の上に書く。行の読み書き�
 - SDK は `initialize` が済むまで、ほかの要求を `-32600` で断る。
 - クライアントが去ると、SDK は答えを待っている要求をエラーで終わらせる。承認の要求がそうして終わったときは答えとして扱わず、ターンが止められるまで待つ(`agent/src/acp/turns.rs` の `ask`)。記録には承認待ちのまま残り、resume で尋ね直す。
 - `systemPrompt` は `session/new` の要求から読み(`agent/src/acp/given.rs`)、`append` の文面を `instructions` という prompt の節にする。それ以外の mode と、テキスト以外の中身は、セッションを作らずにエラーで返す。initialize は `session.systemPrompt` を広告する。
-- 失敗で終わったターンは `stopReason` を `error` として送り、理由は `Notice` で伝える。
+- 失敗で終わったターンは `stopReason` を `error` として送り、理由はその `idle` の `error` の欄(code `-32603` と理由の文)に載せる。`Notice` では伝えない。ターンは、失敗しうることを始める前に `running` を送る(モデルが設定されていないターンも `running` の後に `idle` で終わる)。
+- `task` の子のセッションにも、終わったときに子自身の `idle` を送る(終われば `end_turn`、止められれば `cancelled`、失敗なら `error`)。親には今までどおり `subagent_update` で伝える。
 - `session/new` で最初の値を渡す config option は読まない。読み取りだけのセッションは、作った後の `session/set_config_option` で `mode` を `read-only` にする(「judge と承認の方針」)。
 - `session/resume` は、`replayFrom` が `{"type":"start"}` のときだけ会話を送り直し、送り直しの最後に `replay_complete` を一度送る(会話が空でも送る)。`replayFrom` が無ければ会話は送らない。知らない種類の `replayFrom` は `-32602` で断る。
 - 送り直しの間は、そのセッションのほかの更新(動いているターンの出力を含む)を取り置き、`replay_complete` の後に送る(`rpc.rs` の `Out::replay`)。その後に、いまのセッションを送る: option(`config_option_update`)、部品が見せるもの(タイトル、バックグラウンドのジョブと子)、最後に状態。状態は応答の前に必ず送る。ターンが動いていれば最後に伝えた状態をもう一度、人を待っていた呼び出しを尋ね直すなら `running`(尋ね直しのターンをそこで始める)、どちらでもなければ `idle`。

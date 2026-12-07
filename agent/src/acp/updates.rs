@@ -184,7 +184,11 @@ pub(crate) fn idle(stop: Option<&Stop>) -> v2::SessionUpdate {
         idle = idle.stop_reason(match stop {
             Stop::EndTurn => v2::StopReason::EndTurn,
             Stop::Cancelled => v2::StopReason::Cancelled,
-            Stop::Failed(_) => v2::StopReason::Error(v2::ErrorStopReason::new()),
+            Stop::Failed(why) => {
+                let mut failed = v2::ErrorStopReason::new();
+                failed.error = Some(Box::new(v2::Error::new(-32603, why.clone())));
+                v2::StopReason::Error(failed)
+            }
         });
     }
     v2::SessionUpdate::StateUpdate(v2::StateUpdate::Idle(idle))
@@ -210,13 +214,6 @@ pub(crate) fn moved() -> v2::SessionUpdate {
 /// The session's config options, whole.
 pub(crate) fn options(options: Vec<v2::SessionConfigOption>) -> v2::SessionUpdate {
     v2::SessionUpdate::ConfigOptionUpdate(v2::ConfigOptionUpdate::new(options))
-}
-
-/// What the person is told of a failure.
-pub(crate) fn failure(why: &str) -> v2::SessionUpdate {
-    v2::SessionUpdate::Notice(
-        v2::Notice::new(v2::NoticeSeverity::Error, "The turn failed").description(why.to_string()),
-    )
 }
 
 fn message_id(message: &Message) -> v2::MessageId {
