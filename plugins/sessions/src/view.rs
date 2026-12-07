@@ -508,6 +508,77 @@ fn choice(
     chosen
 }
 
+/// Does an act.
+fn run(state: State, order: Accessor<Vec<Row>>, gone: Callback<()>) -> Run {
+    Callback::new(move |act| match act {
+        Act::GoTo => {
+            if let Some(session) = state.chosen_session() {
+                control::show(&session.id);
+                gone.run(());
+            }
+        }
+        Act::Terminal => {
+            if let Some(session) = state.chosen_session() {
+                control::open_terminal(&session.id);
+                gone.run(());
+            }
+        }
+        Act::Terminate => ask(state, false),
+        Act::TerminateDerived => ask(state, true),
+        Act::NextWaiting => step(order, state, 0, true),
+        Act::Search => state.set_searching.set(true),
+    })
+}
+
+/// Asks whether to end the chosen session, and those derived from it where
+/// `derived` and there are some.
+fn ask(state: State, derived: bool) {
+    let Some(session) = state.chosen_session() else {
+        return;
+    };
+    let count = state.derived_from(&session.id);
+    state.set_asked.set(Some(Asked {
+        derived: (derived && count > 0).then_some(count),
+        title: session.title,
+        session: session.id,
+    }));
+}
+
+/// Answers what was asked: the session ended, or kept.
+fn answer(state: State, end: bool) {
+    if let Some(asked) = state.asked.get_untracked()
+        && end
+    {
+        match asked.derived {
+            Some(_) => control::terminate_with_derived(&asked.session),
+            None => control::terminate(&asked.session),
+        }
+    }
+    state.set_asked.set(None);
+}
+
+/// Steps the choice `by` rows, or to the next that waits, round the list.
+fn step(order: Accessor<Vec<Row>>, state: State, by: isize, waiting: bool) {
+    let rows = order.get_untracked();
+    let Some(at) = (state.chosen.get_untracked())
+        .and_then(|chosen| rows.iter().position(|row| row.session.id == chosen))
+    else {
+        return;
+    };
+    let count = rows.len() as isize;
+    // The next that waits is looked for round the list; a step stops
+    // at its ends.
+    let next = match waiting {
+        true => (1..=count)
+            .map(|step| (at as isize + step).rem_euclid(count) as usize)
+            .find(|at| list::waits(&rows[*at].session)),
+        false => Some((at as isize + by).clamp(0, count - 1) as usize),
+    };
+    if let Some(next) = next {
+        state.set_picked.set(Some(rows[next].session.id.clone()));
+    }
+}
+
 fn list(shown: Shown) -> El {
     let workspace = guest::state(workspace::workspace());
     let sessions = memo(move |_| workspace.with(|at| at.sessions.clone()));
@@ -542,68 +613,7 @@ fn list(shown: Shown) -> El {
         set_pressed,
     };
 
-    let step = move |by: isize, waiting: bool| {
-        let rows = order.get_untracked();
-        let Some(at) = (state.chosen.get_untracked())
-            .and_then(|chosen| rows.iter().position(|row| row.session.id == chosen))
-        else {
-            return;
-        };
-        let count = rows.len() as isize;
-        // The next that waits is looked for round the list; a step stops
-        // at its ends.
-        let next = match waiting {
-            true => (1..=count)
-                .map(|step| (at as isize + step).rem_euclid(count) as usize)
-                .find(|at| list::waits(&rows[*at].session)),
-            false => Some((at as isize + by).clamp(0, count - 1) as usize),
-        };
-        if let Some(next) = next {
-            state.set_picked.set(Some(rows[next].session.id.clone()));
-        }
-    };
-    let ask = move |derived: bool| {
-        let Some(session) = state.chosen_session() else {
-            return;
-        };
-        let count = state.derived_from(&session.id);
-        state.set_asked.set(Some(Asked {
-            derived: (derived && count > 0).then_some(count),
-            title: session.title,
-            session: session.id,
-        }));
-    };
-    // What was asked is answered: the session ended, or kept.
-    let answer = move |end: bool| {
-        if let Some(asked) = state.asked.get_untracked()
-            && end
-        {
-            match asked.derived {
-                Some(_) => control::terminate_with_derived(&asked.session),
-                None => control::terminate(&asked.session),
-            }
-        }
-        state.set_asked.set(None);
-    };
-    let gone = shown.gone;
-    let run: Run = Callback::new(move |act| match act {
-        Act::GoTo => {
-            if let Some(session) = state.chosen_session() {
-                control::show(&session.id);
-                gone.run(());
-            }
-        }
-        Act::Terminal => {
-            if let Some(session) = state.chosen_session() {
-                control::open_terminal(&session.id);
-                gone.run(());
-            }
-        }
-        Act::Terminate => ask(false),
-        Act::TerminateDerived => ask(true),
-        Act::NextWaiting => step(0, true),
-        Act::Search => state.set_searching.set(true),
-    });
+    let run = run(state, order, shown.gone);
 
     let scrolled = el("div").class(styles::ROWS);
     let list = scrolled.children(groups.map_keyed(move |group: Accessor<Group>| {
@@ -696,7 +706,7 @@ fn list(shown: Shown) -> El {
                     }
                 });
                 asked.dialog(Callback::new(move |end| {
-                    answer(end);
+                    answer(state, end);
                     close.close();
                 }))
             });
@@ -710,13 +720,13 @@ fn list(shown: Shown) -> El {
     let over_the_list = move |asked: Accessor<Asked>| {
         let asked = asked.get();
         let dialog = asked.dialog(Callback::new(move |end| {
-            answer(end);
+            answer(state, end);
             root.focus();
         }));
         Dialog {
             content: dialog,
             on_dismiss: Callback::new(move |()| {
-                answer(false);
+                answer(state, false);
                 root.focus();
             }),
         }
@@ -734,10 +744,10 @@ fn list(shown: Shown) -> El {
     // The list's keys, in the order they are wanted.
     let mut keys = vec![
         Key::group("j/k", "move")
-            .bind("j", move || step(1, false))
-            .bind("down", move || step(1, false))
-            .bind("k", move || step(-1, false))
-            .bind("up", move || step(-1, false)),
+            .bind("j", move || step(order, state, 1, false))
+            .bind("down", move || step(order, state, 1, false))
+            .bind("k", move || step(order, state, -1, false))
+            .bind("up", move || step(order, state, -1, false)),
     ];
     for (spelled, chord, label, act) in [
         ("enter", "enter", "go to", Act::GoTo),
