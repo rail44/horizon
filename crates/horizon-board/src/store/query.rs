@@ -21,17 +21,14 @@ pub(crate) fn list(
     let items = fold(&report.envelopes);
     let sorted = sorted_by_rank(items.values());
 
-    let statuses: Vec<String> = {
-        let mut s: Vec<String> = sorted
-            .iter()
-            .map(|i| i.status.clone())
-            .filter(|s| !s.is_empty())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        s.dedup();
-        s
-    };
+    // Every status the board has, each once, in order.
+    let statuses: Vec<String> = sorted
+        .iter()
+        .map(|item| item.status.clone())
+        .filter(|status| !status.is_empty())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
 
     let items: Vec<Item> = match status_filter {
         Some(filter) => sorted
