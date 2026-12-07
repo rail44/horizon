@@ -4,11 +4,14 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use horizon_workspace::commands::{CommandCategory, CommandId, CommandState, command_entries};
+use horizon_ui::commands::Declared;
+use horizon_workspace::commands::{
+    CommandCategory, CommandEntry, CommandId, CommandState, command_entries,
+};
 use horizon_workspace::types::TabGroupId;
 use horizon_workspace::{CloseCursorOutcome, PaneId, Side, Workspace};
 
-use super::{Modal, Placement, Shell};
+use super::{Modal, Placement, Shell, plugins};
 use crate::extension::{Extension, Running};
 
 /// Says that an extension's own command was not carried out, or stopped.
@@ -42,6 +45,41 @@ enum By {
     Extension(&'static str),
 }
 
+impl Listed {
+    /// The shell's command `entry` lists as.
+    fn of_shell(entry: CommandEntry) -> Self {
+        Self {
+            name: entry.spec.name.to_string(),
+            title: entry.spec.title.to_string(),
+            description: entry.spec.description.to_string(),
+            category: Some(entry.spec.category),
+            destructive: entry.spec.destructive,
+            enabled: entry.enabled,
+            by: By::Shell(entry.spec.id),
+        }
+    }
+
+    /// A command the view of a pane declares, carried out there.
+    fn of_pane(command: Declared) -> Self {
+        Self {
+            name: command.name,
+            title: command.title,
+            description: command.description,
+            category: None,
+            destructive: command.destructive,
+            enabled: true,
+            by: By::Pane,
+        }
+    }
+}
+
+/// The commands the plugin `shown` declares, as the palette lists them.
+fn pane_commands(shown: Option<plugins::Shown>) -> impl Iterator<Item = Listed> {
+    shown
+        .into_iter()
+        .flat_map(|shown| (shown.declared().into_iter()).map(Listed::of_pane))
+}
+
 /// The shell's commands a pane's context menu offers, in the palette's
 /// order: the ones that act on a pane, not on the workspace or the shell.
 const MENU_COMMANDS: [CommandId; 8] = [
@@ -62,26 +100,8 @@ impl Shell {
     pub(super) fn commands(&self) -> Vec<Listed> {
         let pane = self.model.with_untracked(Workspace::cursor_pane_id);
         let shown = pane.and_then(|pane| self.view_of(pane)?.plugin);
-        let of_pane = shown.into_iter().flat_map(|shown| {
-            (shown.declared().into_iter()).map(|command| Listed {
-                name: command.name,
-                title: command.title,
-                description: command.description,
-                category: None,
-                destructive: command.destructive,
-                enabled: true,
-                by: By::Pane,
-            })
-        });
-        let own = (command_entries(self.command_state()).into_iter()).map(|entry| Listed {
-            name: entry.spec.name.to_string(),
-            title: entry.spec.title.to_string(),
-            description: entry.spec.description.to_string(),
-            category: Some(entry.spec.category),
-            destructive: entry.spec.destructive,
-            enabled: entry.enabled,
-            by: By::Shell(entry.spec.id),
-        });
+        let of_pane = pane_commands(shown);
+        let own = (command_entries(self.command_state()).into_iter()).map(Listed::of_shell);
         let extensions = self.extensions();
         // (One that takes arguments is asked for with them, not listed.)
         let of_extensions = extensions.iter().flat_map(|extension| {
@@ -117,18 +137,7 @@ impl Shell {
     /// left out. (Not the palette's list: another extension's own command
     /// is not the pane's.)
     pub(super) fn menu_commands(&self, pane: PaneId) -> Vec<Listed> {
-        let shown = self.view_of(pane).and_then(|view| view.plugin);
-        let of_pane = shown.into_iter().flat_map(|shown| {
-            (shown.declared().into_iter()).map(|command| Listed {
-                name: command.name,
-                title: command.title,
-                description: command.description,
-                category: None,
-                destructive: command.destructive,
-                enabled: true,
-                by: By::Pane,
-            })
-        });
+        let of_pane = pane_commands(self.view_of(pane).and_then(|view| view.plugin));
         // (A pane alone in its tab has nowhere to move to.)
         let alone = self
             .model
@@ -137,15 +146,7 @@ impl Shell {
             .filter(|entry| MENU_COMMANDS.contains(&entry.spec.id))
             .filter(|entry| entry.enabled)
             .filter(|entry| !(alone && entry.spec.id == CommandId::MoveToTab))
-            .map(|entry| Listed {
-                name: entry.spec.name.to_string(),
-                title: entry.spec.title.to_string(),
-                description: entry.spec.description.to_string(),
-                category: Some(entry.spec.category),
-                destructive: entry.spec.destructive,
-                enabled: entry.enabled,
-                by: By::Shell(entry.spec.id),
-            });
+            .map(Listed::of_shell);
         of_pane.chain(own).collect()
     }
 
