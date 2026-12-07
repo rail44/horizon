@@ -1,6 +1,7 @@
 //! A frame: the effects of what was written, a layout, the work that
 //! follows a layout, and again while that work asks for it.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use any_spawner::Executor;
@@ -34,17 +35,23 @@ pub(crate) fn run_effects(shared: &Rc<Shared>) {
 /// This thread's effects, and those run alongside them.
 fn poll_effects(shared: &Shared) {
     Executor::poll_local();
-    // Taken out while it runs: work may register more, or retire some.
-    let mut work = std::mem::take(&mut *shared.effects.borrow_mut());
-    work.retain(|(id, _)| !shared.retired.borrow_mut().remove(id));
-    for (_, work) in &mut work {
-        work();
-    }
-    work.append(&mut shared.effects.borrow_mut());
-    *shared.effects.borrow_mut() = work;
+    run_kept(shared, &shared.effects, |work| work());
     // What that work spawned (`crate::spawn`) takes its first turn in this
     // frame: spawning wakes nothing, and the next frame may be a while.
     Executor::poll_local();
+}
+
+/// Runs the work `kept` holds, and keeps what it registers while it runs
+/// for the next run: work whose owner has gone is dropped instead.
+fn run_kept<W>(shared: &Shared, kept: &RefCell<Vec<(u64, W)>>, mut run: impl FnMut(&mut W)) {
+    // Taken out while it runs: work may register more, or retire some.
+    let mut work = std::mem::take(&mut *kept.borrow_mut());
+    work.retain(|(id, _)| !shared.retired.borrow_mut().remove(id));
+    for (_, work) in &mut work {
+        run(work);
+    }
+    work.append(&mut kept.borrow_mut());
+    *kept.borrow_mut() = work;
 }
 
 /// Runs `work` whenever the signals' effects run, with the document free
@@ -162,13 +169,7 @@ fn after_layout(shared: &Shared, document: &mut BaseDocument) {
         reveal(document, element);
     }
     // Taken out while it runs: work may register more, or retire some.
-    let mut work = std::mem::take(&mut *shared.laid_out.borrow_mut());
-    work.retain(|(id, _)| !shared.retired.borrow_mut().remove(id));
-    for (_, work) in &mut work {
-        work(document);
-    }
-    work.append(&mut shared.laid_out.borrow_mut());
-    *shared.laid_out.borrow_mut() = work;
+    run_kept(shared, &shared.laid_out, |work| work(document));
     // What that work asked to change (a scroll): nothing an effect waits
     // on, and not something to leave for the next frame.
     let later = std::mem::take(&mut *shared.later.borrow_mut());
