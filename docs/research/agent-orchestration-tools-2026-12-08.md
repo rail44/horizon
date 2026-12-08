@@ -384,3 +384,76 @@ POST {model, state:{history, request},
 ### 6.6 Horizon の対応する部品
 
 `agent/src/decision.rs` に、System One の wire で decision model を呼ぶ実装がある(`config.toml` の `decision_model`、provider の `decision_url`)。質問の種類は `Choice`(`instructions` と `criteria`、回答は `choice` と `probabilities`)と `Noul`。現在これを使っているのは approval の judge と turn-continuation の検査である。
+
+## 7. 既存の標準と仕様
+
+サブエージェントが仕様の本文と公式の docs を読んだ報告による(2026-12-08)。omg.org は取得できず、CMMN と SCXML の版と日付は記憶による。
+
+### 7.1 タスクのオブジェクトを持つプロトコル
+
+**A2A(Agent2Agent)** v1.0.0(https://a2a-protocol.org/latest/specification/ )。IBM の ACP は 2025-08 に A2A に合流し、A2A は 2026-08 に Agentic AI Foundation(AAIF)に移った。
+
+- TaskState: 進行中は `SUBMITTED`・`WORKING`。終了は `COMPLETED`・`FAILED`・`CANCELED`・`REJECTED`。中断は `INPUT_REQUIRED`・`AUTH_REQUIRED`。
+- 遷移の表は仕様にない。終了したタスクは新しいメッセージを拒む。ブロックする `SendMessage` は、終了か中断の状態で戻る。
+- `INPUT_REQUIRED` からは、同じ `taskId` と `contextId` で新しい Message を送って再開する。
+- Message(`role` は USER / AGENT、`parts`、`referenceTaskIds`)、Artifact(出力)、push 通知(webhook)を定める。
+
+**MCP の tasks**: 2025-11-25 に core に実験的に入り(SEP-1686)、SEP-2663(2026-04-27)で公式の拡張 `io.modelcontextprotocol/tasks` に移った。
+
+- タスクになれるのは `tools/call` だけで、サーバーが要求ごとに決める。
+- `status` は `working | input_required | completed | cancelled | failed`。結果は poll する。
+- `input_required` では、`tasks/get` が `inputRequests` を返し、クライアントが `tasks/update { inputResponses }` で答える。
+
+**ACP(Agent Client Protocol)** v2 は 2026-11-20 に Preview。
+
+- タスクのオブジェクトはない。
+- subagent を定める(https://agentclientprotocol.com/protocol/v2/subagents )。subagent を作るのは Agent だけで、クライアントには `subagent_update` で知らされる子セッションとして見える。クライアントは子に prompt・resume・close ができず、cancel だけができる。子の結果は `state_update`(`running`・`idle`・`requires_action` など)と `stopReason` で届き、`idle` は成功の合図ではないと明記されている。
+- 実装の異なるエージェント同士の間は定めていない。
+
+**そのほか**: IETF の agentproto BoF(2026-07-23)は WG の設立を支持したが、最初の scope は否決された。タスクのライフサイクルと委任は scope に明記されていない。
+
+### 7.2 フローの定義の仕様
+
+| 仕様 | 内容 |
+| --- | --- |
+| BPMN 2.0 | 順序の線、条件つきの線、gateway、user task、ad-hoc sub-process。Camunda 8 の agentic orchestration は、ad-hoc sub-process の中で AI Agent を走らせる |
+| CMMN 1.1 | Stage、Milestone、Sentry(entry / exit criterion)、discretionary item、HumanTask。Flowable は開発を続けている(8.0.0)。Camunda 8 には CMMN がない |
+| Oracle Open Agent Spec | Start / End のノードと `ControlFlowEdge` のグラフ。`BranchingNode`、`InputMessageNode`(入力待ち)、`Swarm`、`ManagerWorkers`、`A2AAgent`。LangGraph・CrewAI・AutoGen などへの adapter |
+| CNCF Serverless Workflow(CNCF の一覧では Open Workflow Specification) | 汎用の DSL。v1.1.0 |
+| Amazon States Language | Pass / Task / Choice / Wait / Succeed / Fail / Parallel / Map。人の承認の構文は仕様にない |
+| Microsoft Agent Framework の declarative workflows | YAML。`If`・`Foreach`・`GotoAction`・`InvokeAzureAgent`・`Question`・`RequestExternalInput`。1 社の形式 |
+| OpenAI Symphony SPEC.md(Draft v1) | `WORKFLOW.md` は YAML の front matter とプロンプトの本文。エージェントが結果を宣言する欄はなく、エージェントが tracker の状態を動かす |
+| gh-aw | front matter つき Markdown。結果に近い safe output は `noop`・`report-missing-tool`・`report_incomplete`・`request-continuation`。質問の型はない |
+| Agent Skills(`SKILL.md`)、AGENTS.md | どちらも AAIF の下にある。段階やライフサイクルは定めない |
+
+**CMMN での条件の書き方。**「最新の revision に対して Review と Gate が通ったときだけ Ready に達する」は、Milestone `Ready` の entry criterion(Sentry)として書く。Sentry は 2 つの `onPart`(Review の `complete`、Gate の `complete`)と、case file のデータに対する `ifPart`(`review.verdict=='pass' && review.revision==head.revision && …`)を持つ。onPart はすべて起きている必要があり、ifPart は真である必要がある。CMMN のライフサイクルには「通った」という事象も revision の概念もないので、どちらも case file のデータに置く。一度達した Milestone は取り消せない。先に起きた `complete` を、ifPart が後から真になったときまで覚えているかは処理系によって違う(Flowable は「On event」と「Event deferred」を切り替えられる)。
+
+### 7.3 decision model の wire
+
+System One は TypeSafe が定義した `POST /v1/systemone` である。質問の型は `noul`・`choice`・`score`・`box`。標準化団体の仕様ではない。Spring AI の docs は「Laya, llmman and Ollama serve it too」と書き、LiteLLM も使う。VS Code の `decisions.ask`(Copilot SDK)が System One を使っているかは確認できなかった。
+
+### 7.4 コーディングエージェントのツールでの採用
+
+- A2A: Gemini CLI が remote subagent に使う。Claude Code と Codex の docs には A2A の記述がない。Cursor・Orca・T3 Code・Paseo・Gas Town・Hermes での利用は見つからなかった。
+- MCP tasks: Claude Code が、時間のかかる `tools/call` のクライアントとして実装している。エージェント同士の連携に使っている例は見つからなかった。
+- ACP: Copilot CLI・Cursor・Gemini CLI・goose・Junie・Kiro・OpenCode・Hermes が直接話す。Codex と Claude は adapter 経由。クライアントは Zed・JetBrains・T3 Code。
+- 独自の仕組み: Orca(CLI)、Paseo(daemon と MCP のツール)、Gas Town(`gt done --status COMPLETED|ESCALATED|DEFERRED`)、Hermes(`async_delegation`)。
+
+1 社の API が定める状態:
+
+| API | 状態 |
+| --- | --- |
+| Linear Agent Session | `pending`・`active`・`error`・`awaitingInput`・`complete`・`stale` |
+| GitHub agent tasks REST API(2026-03-10、preview) | `queued`・`in_progress`・`completed`・`failed`・`idle`・`waiting_for_user`・`timed_out`・`cancelled` |
+| Cursor Cloud Agents API v1 | run: `CREATING`・`RUNNING`・`WAITING_FOR_BACKGROUND_WORK`・`FINISHED`・`ERROR`・`CANCELLED`・`EXPIRED` |
+
+### 7.5 部分ごとのまとめ
+
+| 部分 | 標準の状況 |
+| --- | --- |
+| タスクの記録と状態 | 標準はある(A2A の Task、MCP tasks)。コーディングエージェントの連携には使われておらず、ツールごとに独自の列挙である |
+| ワーカーの完了と質問 | 標準はある(A2A `INPUT_REQUIRED`、MCP `input_required`、ACP の `stopReason` と elicitation)。使われているのは ACP のものだけで、それもエディタとエージェントの間である。慣習は、結果を宣言するコマンドやツール |
+| エージェントの起動と委任 | ACP v2 の subagent はエージェントの内側のもので、クライアントは見るだけである。A2A の委任は Gemini CLI だけ。慣習は CLI か MCP のツール |
+| フローの定義 | 標準はある(BPMN、CMMN、ASL、Serverless Workflow、Agent Spec)。この分野では使われていない |
+| モデルの選択 | 標準はない。慣習は System One の wire |
+| 人の関門 | この分野の標準はない。慣習は tracker の状態、Linear の `elicitation`、GitHub の `waiting_for_user` |
