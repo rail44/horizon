@@ -459,3 +459,90 @@ System One は TypeSafe が定義した `POST /v1/systemone` である。質問�
 | フローの定義 | 標準はある(BPMN、CMMN、ASL、Serverless Workflow、Agent Spec)。この分野では使われていない |
 | モデルの選択 | 標準はない。慣習は System One の wire |
 | 人の関門 | この分野の標準はない。慣習は tracker の状態、Linear の `elicitation`、GitHub の `waiting_for_user` |
+
+## 8. ワークフローの定義の形: 順序・分岐・合流・繰り返し
+
+サブエージェントが一次資料(clone したソースと公式の docs)を読んだ報告による。報告の中でサブエージェント自身が取得し直して確かめたと述べているのは、spec-kit の `while` の例、Symphony の blog の引用、Archon の CHANGELOG と constitution、Kiro の `repeat` / `fileCheck`、Warp の「not Boolean expressions」、Claude Code の workflows のページである。
+
+### 8.1 コーディングエージェントのツール
+
+| ツール | 媒体 | 順序 | 条件の言語と読むデータ | 判断を分岐の入力に変える方法 | 並行と合流 | 繰り返しと上限 | 人の関門 | 進行を握るもの |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| spec-kit workflows(v1.4.8、2026-12-04) | YAML。command / prompt / shell / gate / if / switch / while / do-while / fan-out / fan-in / workflow | 入れ子の列 | `{{ }}` の小さな式(比較、and/or/not、`contains`・`from_json`)。`steps.<id>.output.{exit_code, stdout}`、gate の `choice` | prompt の段階の `capture: true` の出力を文字列で照合。schema は強制しない。コミュニティの `decision` 段階(decision model の `choice` / `score`)を `switch` に渡す | `fan-out` は実行時のリスト。`fan-in` は全部を待つ | `while` / `do-while`、`max_iterations` の既定は 10。上限では黙って `completed`(ソースから) | `type: gate`、`on_reject: abort \| skip \| retry` | 処理系 |
+| gh-aw(v1.4.8) | frontmatter つき Markdown を Actions に compile | Actions の `needs` | GitHub の式 | エージェントが safe output のツールを呼ぶ(JSON schema で検証)。`call-workflow` はエージェントが行き先を選ぶ | `dispatch-workflow`(合流なし) | run の中に繰り返しはない。run をまたぐ `request-continuation` は `max-depth` 1〜16(既定 1)。「destination and hop budget come from the compiled workflow, never from the agent」 | `manual-approval` | Actions。LLM は 1 つの job の中だけ |
+| Gas City formulas v2 | TOML | `needs` の DAG | `condition` は compile 時だけ。実行時は `check` スクリプトの終了コード | エージェントがメタデータ(`code_review.verdict=done\|iterate`)を書き、check スクリプトが許可リストと照合する | 静的な兄弟、動的な `for_each` | `check.max_attempts`(使い切ると段階が失敗し下流が止まる)。`loop.until` は受理されるが効かない | `[steps.gate]` | 処理系(「No agent participates in control execution」) |
+| Gas Town | TOML。`needs`・`parallel`・`acceptance`。条件と繰り返しの欄はない | DAG だが、エージェントが手順として読む | なし | `gt done --status COMPLETED\|ESCALATED\|DEFERRED` | convoy | 文章の手順 | ESCALATED | LLM |
+| Claude Code workflows | LLM が書く JavaScript | コード | JS | `agent(prompt, {schema})` の schema を検証し、5 回まで再試行してから失敗 | `parallel`(全部を待つ)。失敗は `null` | 繰り返しごとの上限なし。run ごとに `agent()` 1,000 回 | 実行中の入力はない | LLM が書いたスクリプトを処理系が走らせる |
+| T3 Code Workflows(Labs) | TypeScript(Effect の durable workflow) | コード | TS | `agent(…, {returns: Schema})` は `t3_submit_output` ツールで正しいデータを出すまで終わらない(訂正は 2 回まで) | `Effect.all` | JS のループ、上限なし | `ask(name, {choices})` | 処理系 |
+| OpenAI Symphony | `WORKFLOW.md` | tracker の状態。エージェントが動かす | 処理系は tracker の状態だけを読む。分岐はプロンプトの文章 | エージェントが tracker の状態を変える | issue ごとに 1 エージェント | 状態が active の間、再 dispatch(backoff) | handoff の状態 | 混合 |
+| Hermes Agent kanban | 定義ファイルなし | 実行時に LLM が作る親子の DAG | — | 終了のツール `kanban_complete` / `kanban_request_review` / `kanban_block` が必須。呼ばずに終わると protocol violation(2 回促してから失敗の予算) | 親がすべて終わると子が進む | `--goal` のカードは毎ターン LLM の judge、20 ターンで block | `blocked` | 混合 |
+| Kiro workflows | YAML。step / sequence / repeat / parallel / watch | 入れ子 | 一般の分岐ノードはない。`repeat` の停止条件は `containsText`・`completionSignal`・`fileCheck`(JSON ファイルの `jsonPath`) | 集約役のエージェントが判定の JSON ファイルを書き、処理系が読む。「a success claim in prose alone does not end the loop」 | `joinPolicy: all \| allSettled \| any` | `maxIterations` が必須。`onMaxIterations: abort\|continue\|pause` | 上限での `pause` | 処理系(手順は多くの場合 LLM が書く) |
+| Warp Factories | YAML。stage・`to`・`gates` | state machine の遷移 | 文章。「Conditions are not Boolean expressions evaluated by a rules engine.」 | LLM が直接判断し、最初に当てはまったものを採る | 見つからず | `to` で戻る。上限は見つからず | 文章の `when` を持つ gate | LLM |
+| Archon(v0.18.0) | YAML の DAG。prompt / bash / script / loop / loop_group / wait / workflow | `depends_on` | `when:` は比較 6 種と `&&`/`\|\|`(括弧なし)。`$node.output.field`、`trigger_rule` で上流の状態 | `output_format` の JSON Schema を強制(3 回まで再質問してから失敗)。自由文の出力全体を文字列と比べる式は読み込み時のエラー | `fan_out`、`join: all_done \| all_success` | `loop_group` の `until_bash`(終了コード 0)か `until_field`(schema の真偽)、`max_iterations` が必須。使い切ると失敗(`on_exhausted: complete` で完了にできる) | `wait: {form: approval\|select}` | 処理系。「YAML coordinates. Code computes. Agents judge.」 |
+| paseo-playbooks(第三者、2026-11) | YAML | `needs` + `goto` | `when:` の値の一致。`steps.<id>.outcome`、型つき出力、`{loop: ">=2"}` | `report_step_result` で宣言済みの outcome の列挙と型つき出力を報告。欠けや型違いは拒否 | 動的 `fanout`、`all_completed` / `some_failed` | `on: {changes_requested: {goto: implement, max_loops: 3}}`。上限で人の「loop limit」gate が開く | gate / ask | 既定は LLM の manager。`manager.mode: none` で処理系 |
+| Maestro | Markdown のチェックボックス、`.maestro/cue.yaml` | 列 / イベント | `filter`(`exitCode: 0` など) | エージェントが出す HTML の印(`<!-- maestro:halt -->`) | 静的 `fan_out` | 3 回進まなければ停止 | `MAESTRO:HITL` | 処理系 |
+
+利用者が制御の流れを書かないもの: Factory Missions(LLM の orchestrator が計画を書く)、Antigravity `/teamwork` `/swarm`、Sculptor の workflow skill、Paseo 本体(worker / verifier のループは PR #3053、2026-08-10 で削除)、Cline、Devin、Cursor、Codex。
+
+### 8.2 汎用のエージェントフレームワーク
+
+| フレームワーク | 媒体 | 判断を分岐の入力に変える方法 | 合流 | 繰り返しの上限 | 人の関門 |
+| --- | --- | --- | --- | --- | --- |
+| LangGraph 1.2.25 | コード | `with_structured_output` の `Literal` の欄を関数が読む。`Command(goto=…)` | `add_edge([b,c], d)` は全部を待つ | `recursion_limit` の既定は Python で 10007(2026-01 に 25 から変更)、JS で 25 | `interrupt()` |
+| Microsoft Agent Framework(declarative) | YAML | エージェントの `response_format`。例はループの出口を `Find("CONGRATULATIONS", …)` で判定 | YAML に並行はない | YAML の数え上げ(`TurnCount < 4`)、runner の `max_iterations` 100 | Question、RequestExternalInput |
+| Oracle Open Agent Spec 26.3.1 | JSON / YAML | `LlmNode` の宣言した出力を `BranchingNode` の鍵にする | `ParallelFlowNode`、`MapNode` | 見つからず | `InputMessageNode` |
+| CrewAI Flows 1.15.50 | Python。新しい YAML は条件に CEL | `@router` がラベルを返す。YAML の router はプロンプトで「Return exactly one bare value」 | `and_` / `or_` | `max_method_calls` 100 | `@human_feedback` |
+| Mastra 1.87.0 | TS | `.classifier()`(decision model、`choice` / 確率、「Apply an explicit threshold」)、`structuredOutput` | `.parallel` | `.dountil` / `.dowhile` に上限なし | `suspend()` |
+| Google ADK 2.16.0 | Python / YAML の Workflow のグラフ | `output_schema` + 関数、`ClassifierNode`(`Choice`、`Binary threshold=0.7`) | `JoinNode` | グラフの閉路に上限なし。`LoopAgent` は Workflow を勧めて deprecated | `RequestInput` |
+| OpenAI Agents SDK 0.26.2 | コード | エージェントに分類させてから次を選ぶ。judge の例は `Literal["pass","needs_improvement","fail"]` | `asyncio.gather` | `DEFAULT_MAX_TURNS = 10` | — |
+| Dify / n8n | GUI | 分類ノード。クラスごとに出口 | — | Dify の Loop ノード | — |
+
+### 8.3 CI の前例
+
+| 仕様 | 順序 | 条件 | 並行と合流 | 繰り返し |
+| --- | --- | --- | --- | --- |
+| GitHub Actions | `needs`。失敗や skip の job に依存する job は skip | GitHub の式、`success()`・`failure()`・`always()`、`needs.<job>.outputs` | matrix、`fromJSON` で動的 | なし。「Loops in the workflow tree are not permitted」 |
+| Argo Workflows | `depends: "(task-2.Succeeded \|\| task-2.Skipped) && !task-3.Failed"` | `when` で出力を比べる | `withItems` / `withParam` | 再帰的な template(未確認) |
+| Tekton | `runAfter` | `when` は `in` / `notin` だけ。CEL は alpha | matrix、`finally` | なし |
+| Amazon States Language | `Next` | Choice の規則 | `Parallel`、`Map` | Choice で戻る |
+| Open Workflow Specification(旧 Serverless Workflow)DSL 1.1.0 | `do` の列 + `then` | `switch` の `when`、式は jq | `fork`(`compete` で先着) | `for … while`、`then` で戻る、`retry.limit`。1.1.0 で `call: a2a` と `call: mcp` |
+
+### 8.4 判断を分岐の入力に変える方法
+
+強制の強い順に:
+
+1. **schema を強制した構造化出力の欄を、式かコードが読む。** 処理系が検証し、再質問し、それでも駄目なら失敗にする: Archon、T3 Code、Claude Code、LangGraph・ADK・OpenAI SDK の `Literal`、Open Agent Spec。
+2. **終わり方のツールか列挙値を必須にする。** 呼ばずに終わるのを処理系が検出する: Hermes、gh-aw(`noop` が必須)、paseo-playbooks、Gas Town。
+3. **判定のファイルを処理系が読む**: Kiro `fileCheck`、Gas City のメタデータと check スクリプト、Maestro の印。
+4. **判定専用の段階(decision model / classifier)が選択と確率を返し、閾値で切る**: Mastra `.classifier()`、ADK `ClassifierNode`、spec-kit の `decision` 段階、Dify / n8n の分類ノード。Horizon の `agent/src/decision.rs` と同じ系統の decision model を使うものがある。
+5. **プロンプトで「X か Y だけを答えよ」と頼み、文字列で照合する**: spec-kit `capture` + `contains`、MAF の `Find("CONGRATULATIONS")`、CrewAI の YAML router、AutoGen。
+6. **変換しない。LLM が文章の条件を読んで動く**: Warp、Symphony、Gas Town、Factory、Antigravity、Sculptor。
+
+決定論的な条件が実際に読んでいるデータ: 終了コード、段階の状態(成功・失敗・skip)、数え上げ、ファイル。
+
+### 8.5 繰り返しの上限に達したときの扱い
+
+| 扱い | 例 |
+| --- | --- |
+| 黙って完了 | spec-kit、Archon の `on_exhausted: complete`、MAF の externalLoop |
+| 失敗 | Archon の既定、Kiro `abort`、Gas City の check |
+| 例外 | LangGraph、CrewAI、MAF の runner |
+| 人の判断 | Kiro `pause`、paseo-playbooks の「loop limit」gate、Hermes の `--goal` |
+
+### 8.6 作者や docs が書いている失敗
+
+- **Symphony(blog、2026-04-27)**: 「treating agents as rigid nodes in a state machine doesn't work well … we eventually moved toward giving agents objectives instead of strict transitions」。
+- **Archon**: 構造化された判定の gate が JSON を markdown の囲みや前置きの文で包み、「silently skipping every downstream review」。手で選んだ PR で 13/13 回「review」を返した。自由文の `when` が node を黙って skip した(#2566)。推論中に出た文章の sentinel でループが早く終わるため、`until:` の文章の sentinel を deprecated にした。constitution は、設定の形式が「until it becomes a bad programming language」まで育つことを警告する。
+- **Gas City**: check スクリプトの `2>/dev/null` が拒否を隠し、gate が上限まで回った。`until`・`waits_for`・gate の種類は「accepted but inert」。
+- **gh-aw ADR-79834**: continuation の要求での自動の再実行を「unbounded cost and loop risk」で却下。自由文の意図の解釈を「brittle … hard to bound」で却下。`noop` の欠落が「the #1 runtime failure mode」。
+- **Paseo PR #3053**: worker / verifier のループを撤去。削除された skill は「Open-ended loops are how runaways happen.」と書いていた。
+- **paseo-playbooks の ADR**: 「726 of 760 report-to-apply pairs left the outcome unchanged」(LLM の manager が結果を変えなかった)。そこで `manager.mode: none` を入れた。
+- **Kiro**: 「Treat iteration caps as safety limits, not proof of success.」
+- **Warp**: 「A completed run alone does not prove that the intended transition was taken.」
+- **spec-kit #2662**: ループが 0 回目の古い出力を読み、スカラーでない条件で上限まで回った。
+- **LangGraph**: 既定の上限を 25 から上げた。issue #6731 は「infinite looping until recursion limit … burning tokens」。docs は「Prefer explicit termination conditions in the graph.」
+- **Hermes**: ワーカーが終了のツールを呼ばずに次の手順を語るので、促しと protocol violation の予算を入れた。
+
+### 8.7 確認できなかったもの
+
+Factory の `features.json` の schema と再試行の上限。Warp の繰り返しの上限と並行。Antigravity の上限。Hermes のレビューの往復の上限。Symphony の issue ごとの合計の再試行の上限。spec-kit の上限での挙動は docs ではなくソースから。Kiro の YAML の断片は要約を通している。MAF の `RepeatUntil`。ADK の `max_llm_calls` が Workflow の中に効くか。Argo の再帰と suspend。調べていないもの: Semantic Kernel Process、BAML、DSPy、OpenChamber、Agent of Empires、Conductor、Amp、opencode、Kilo、Roo。
