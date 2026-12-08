@@ -1049,6 +1049,11 @@ impl Shell {
             };
             if let Some(made) = made {
                 model.exit_workspace_mode();
+                // A session an extension hosts is not started until its
+                // person asks something of it in its pane.
+                if matches!(kind, SessionKind::Hosted(_)) {
+                    model.mark_session_unstarted(made);
+                }
                 let start = Start {
                     from,
                     ..Start::default()

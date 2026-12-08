@@ -35,6 +35,17 @@ pub struct Showing {
     pub choices: Accessor<Choices>,
     /// The session's other options, as they change.
     pub options: Accessor<Vec<OtherOption>>,
+    /// Sets one of its options, by the option's id: what the pickers do
+    /// with a pick.
+    pub set: Rc<dyn Fn(String, Chosen)>,
+}
+
+/// What an option is set to.
+pub enum Chosen {
+    /// One of a select's entries, by its value.
+    Value(String),
+    /// A boolean, on or off.
+    Switch(bool),
 }
 
 /// What a session offers to choose among: its models and its reasoning
@@ -87,11 +98,24 @@ pub fn live(id: String) -> (AgentView, Showing) {
     let (shown, set_shown) = signal(None);
     let (choices, set_choices) = signal(Choices::default());
     let (options, set_options) = signal(Vec::<OtherOption>::new());
+    let setting = session.clone();
     let showing = Showing {
         session: session.clone(),
         model: model.clone(),
         choices,
         options,
+        // (The session says so itself when it has changed.)
+        set: Rc::new(move |option, chosen| {
+            let Some(held) = setting.borrow().clone() else {
+                return;
+            };
+            horizon_ui::guest::spawn(async move {
+                let _ = match chosen {
+                    Chosen::Value(value) => held.set_option(option, value).await,
+                    Chosen::Switch(on) => held.set_switch(option, on).await,
+                };
+            });
+        }),
     };
     let picking = showing.clone();
     let (files, set_files) = signal(Files::default());
@@ -151,6 +175,8 @@ pub fn live(id: String) -> (AgentView, Showing) {
             }
             Asked::StopBackground(Stoppable::Subagent(child)) => session.cancel_child(child),
             Asked::SwitchModel => crate::picker::open(&picking, false),
+            // (It is started: nothing of before is opened in its place.)
+            Asked::OpenPast => {}
         }
     });
     horizon_ui::guest::spawn(async move {
@@ -228,6 +254,7 @@ pub fn live(id: String) -> (AgentView, Showing) {
         files,
         takes_images,
         directory,
+        unstarted: false,
     };
     (view, showing)
 }
@@ -235,7 +262,7 @@ pub fn live(id: String) -> (AgentView, Showing) {
 /// Lists the files of the session `id` into `files` as they come, from
 /// the directory told in `from`: those found so far each time they have
 /// doubled, and all of them at the end.
-fn list_files(id: String, from: Rc<RefCell<String>>, files: horizon_ui::Setter<Files>) {
+pub fn list_files(id: String, from: Rc<RefCell<String>>, files: horizon_ui::Setter<Files>) {
     use horizon_ui::guest::finder;
 
     horizon_ui::guest::spawn(async move {

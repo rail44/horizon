@@ -48,6 +48,54 @@ impl Workspace {
         }
     }
 
+    /// Marks `session_id` as one its host has not started
+    /// (`WorkspaceSession::unstarted`).
+    pub fn mark_session_unstarted(&mut self, session_id: SessionId) {
+        if let Some(session) = self.session_mut(session_id) {
+            session.unstarted = true;
+        }
+    }
+
+    /// The session `was`, which its host had not started, is the session
+    /// `is` from here: one just started, which takes `was`'s place under
+    /// its own id, or one the workspace has already, which is shown where
+    /// `was` was (in its own pane, when it has one, and `was`'s is closed).
+    /// `false`, and nothing changed, when `was` is not a session not
+    /// started.
+    pub fn begin_session(&mut self, was: SessionId, is: SessionId) -> bool {
+        if !self.session_is_unstarted(was) {
+            return false;
+        }
+        if was == is || self.session(is).is_none() {
+            self.rename_session(was, is);
+            if let Some(session) = self.session_mut(is) {
+                session.unstarted = false;
+            }
+            return true;
+        }
+        if self.pane_of_session(is).is_some() {
+            self.terminate_session(was);
+            self.show_session(is);
+        } else {
+            for pane in &mut self.panes {
+                if pane.session_id == Some(was) {
+                    pane.session_id = Some(is);
+                }
+            }
+            self.sessions.retain(|session| session.id != was);
+        }
+        true
+    }
+
+    /// Lets go of the sessions not started that no pane shows: such a
+    /// session is nothing but its pane.
+    pub(crate) fn drop_unshown_unstarted(&mut self) {
+        let shown: Vec<SessionId> = (self.panes.iter())
+            .filter_map(|pane| pane.session_id)
+            .collect();
+        (self.sessions).retain(|session| !session.unstarted || shown.contains(&session.id));
+    }
+
     /// Records `parent_session_id` on an existing session (a no-op if
     /// `session_id` is unknown) -- see `WorkspaceSession::parent_session_id`'s
     /// doc comment for who calls this and when. Mirrors

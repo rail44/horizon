@@ -198,6 +198,39 @@ How it is carried:
   another agent's sessions starts that agent's process when restored.
   What the extension logs of a session names it by the workspace's id.
 
+## A session not started
+
+A pane a person opens for an agent session starts none (2026-12-08): the
+session is started by the first prompt, or the pane becomes one of a
+session of before.
+
+- The workspace has the pane's session under an id of its own, marked
+  `unstarted` (`horizon-workspace`), with the directory the shell gave it.
+  It is a session only while its pane shows it: the session list and the
+  CLI's `sessions` leave it out, nothing resumes it, and its pane closed,
+  it is gone. The mark is kept across a restart, and the pane restores as
+  one of a session not started.
+- The shell gives the extension's pane that id, the `directory`, and the
+  `project` the directory is in, its repository's root or else the
+  directory (`pane-state`'s `directory` and `project`, none for a session
+  started; `fresh` where the pane is made for the first time, when the
+  extension asks which agent it is of). The view (`plugins/agent/src/unstarted.rs`) is the session's
+  own, empty: its model and its other options are the ones the agent says
+  a session there would start with (ACP's `session/options`), and what is
+  chosen among them is given to the session as it starts (`session/new`'s
+  `configOptions`). An agent without `session.options` shows none until
+  the session has started.
+- `session-control.begin(was, id)` tells the workspace which session the
+  pane's is from then on: the one the first prompt started, or one of
+  those the agent lists at the project's root (`session/list` with `cwd`),
+  picked over the workspace ("Open a Past Session…", the view's command
+  and the button in its empty column). The workspace keeps `id` in
+  `was`'s place and makes the pane again as that session's; where it has
+  `id` already, that session is shown.
+- A session the CLI starts (`horizon new agent`), or another extension
+  (`horizon-ext:agent/sessions`), is started at once, as before: whoever
+  asked reaches it by its id.
+
 ## Tests and scenarios
 
 The view's tests are `tests/agent_view.rs` and its scenarios

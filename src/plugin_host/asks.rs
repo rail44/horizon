@@ -37,6 +37,11 @@ pub enum SessionAsk {
     Terminate(String),
     TerminateWithDerived(String),
     OpenTerminal(String),
+    /// The session not started `was` is the session `is` from here.
+    Begin {
+        was: String,
+        is: String,
+    },
 }
 
 /// What the host does to the workspace's sessions for a plugin.

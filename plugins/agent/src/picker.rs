@@ -9,8 +9,7 @@ use horizon_components::{Picker, PickerRow};
 use horizon_session_model::agent_model::{Choice, EffortSelection, ModelChoices};
 use horizon_ui::{Accessor, Callback, Component, Keyed, el, signal};
 
-use crate::agent::exports::horizon_ext::agent::sessions::GuestSession;
-use crate::shown::Showing;
+use crate::shown::{Chosen, Showing};
 
 mod styles {
     horizon_ui::css_module! {"
@@ -125,7 +124,7 @@ fn rows(
 /// Opens the picker over the session the pane shows (`showing`); at its
 /// effort step when `at_effort` and the session has one.
 pub fn open(showing: &Showing, at_effort: bool) {
-    let (choices, session) = (showing.choices, showing.session.clone());
+    let (choices, set) = (showing.choices, showing.set.clone());
     let has_effort = choices.with_untracked(|(_, effort)| effort.is_some());
     horizon_ui::guest::modal(move |close| {
         let (stage, set_stage) = signal(match (at_effort, has_effort) {
@@ -133,7 +132,7 @@ pub fn open(showing: &Showing, at_effort: bool) {
             _ => Stage::Providers,
         });
         let step = move |at: Stage| {
-            let (close, leaving, session) = (close.clone(), close.clone(), session.clone());
+            let (close, leaving, set) = (close.clone(), close.clone(), set.clone());
             Picker {
                 // The rows, as the session's choices change while it is
                 // open.
@@ -145,14 +144,7 @@ pub fn open(showing: &Showing, at_effort: bool) {
                     Pick::Provider(group) => set_stage.set(Stage::Models(group)),
                     Pick::Set { option, value } => {
                         close.close();
-                        let session = session.clone();
-                        // The session says so itself when it has changed.
-                        horizon_ui::guest::spawn(async move {
-                            let held = session.borrow().clone();
-                            if let Some(held) = held {
-                                let _ = held.set_option(option, value).await;
-                            }
-                        });
+                        set(option, Chosen::Value(value));
                     }
                 }),
                 enter: "pick".to_string(),

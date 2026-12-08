@@ -52,6 +52,9 @@ pub(crate) mod styles {
         .task { padding: 0 var(--u8); font-size: var(--meta-size);
                 line-height: var(--meta-line); color: var(--text-muted); }
         .footer { display: flex; flex-direction: column; gap: var(--u8); }
+        .unstarted { display: flex; flex-direction: column; align-items: center;
+                     gap: var(--u12); padding: var(--u32) var(--u8);
+                     color: var(--text-muted); }
         .plan { padding: 0 var(--u8) var(--u8) var(--u8); display: flex; flex-direction: column; gap: var(--u4);
                 font-size: var(--meta-size); line-height: var(--meta-line); }
         .plan-line { display: flex; align-items: center; gap: var(--u8); cursor: pointer;
@@ -221,6 +224,8 @@ pub enum Asked {
     /// Stop background work of the session.
     StopBackground(Stoppable),
     SwitchModel,
+    /// A session of before is wanted in place of this one, not started.
+    OpenPast,
 }
 
 /// The view's state: what it reads of the session it is given, and what
@@ -389,6 +394,9 @@ pub struct AgentView {
     pub takes_images: Accessor<bool>,
     /// The directory the session works in, once it is known.
     pub directory: Accessor<Option<String>>,
+    /// Whether the session is not started: its column says so, and offers
+    /// a session of before in its place ([`Asked::OpenPast`]).
+    pub unstarted: bool,
 }
 
 impl Component for AgentView {
@@ -466,6 +474,7 @@ fn build(view: AgentView) -> El {
         files: listed,
         takes_images,
         directory,
+        unstarted,
     } = view;
     // What the view reads of the session: each tells its readers only of
     // a change of its own.
@@ -599,6 +608,23 @@ fn build(view: AgentView) -> El {
         ))
     };
     windowed(state.column, units, unit, true, None);
+    // A session not started says what starts one, and offers one of
+    // before, until something is said in it.
+    if unstarted {
+        state.column.when(
+            move || state.units.with(Vec::is_empty),
+            move || {
+                el("div")
+                    .class(styles::UNSTARTED)
+                    .child(el("div").text(chrome::NOT_STARTED))
+                    .child(Button {
+                        label: chrome::OPEN_PAST.into(),
+                        on_press: Some(Callback::new(move |()| state.ask(Asked::OpenPast))),
+                        ..Default::default()
+                    })
+            },
+        );
+    }
     state.column.child(
         el("div")
             .class(styles::FOOTER)

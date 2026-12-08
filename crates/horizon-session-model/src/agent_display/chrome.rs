@@ -64,6 +64,10 @@ pub const LISTING_FILES: &str = "Listing files";
 /// Said in place of the files after an `@` when none matches.
 pub const NO_FILES: &str = "No file matches";
 pub const PLACEHOLDER_ENDED: &str = "This session has ended";
+/// Said in the column of a session not started.
+pub const NOT_STARTED: &str = "A message starts a new session.";
+/// What opens a session of before in place of one not started.
+pub const OPEN_PAST: &str = "Open a past session";
 pub const PLACEHOLDER_UNREACHABLE: &str = "Runtime unreachable";
 /// What follows the `Enter` key chip in the composer.
 pub const SEND_HINT: &str = "to send";

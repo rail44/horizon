@@ -9,16 +9,26 @@
 mod chooser;
 mod client;
 mod options;
+mod past;
 mod picker;
 mod rpc;
 mod shown;
+mod unstarted;
 mod view;
 mod wait;
 
 #[horizon_ui::plugin(
     name = "agent",
     title = "Agent",
-    uses = ["agent-program", "process", "modal", "finder.list-files", "finder.read-file"],
+    uses = [
+        "agent-program",
+        "process",
+        "modal",
+        "finder.list-files",
+        "finder.read-file",
+        "session-control.begin",
+        "session-control.terminate"
+    ],
     provides = ["sessions", "horizon:ui/hosted-sessions"]
 )]
 mod agent {
@@ -159,6 +169,7 @@ mod agent {
                 directory: start.directory,
                 instructions: start.instructions,
                 read_only_tools: start.read_only_tools,
+                options: Vec::new(),
             })
             .await?;
             Ok(sessions::Session::new(Held::new(session)))
@@ -276,6 +287,7 @@ mod agent {
                 directory: start.directory,
                 instructions: start.instructions,
                 read_only_tools: false,
+                options: Vec::new(),
             })
             .await?;
             if let Some(text) = start.prompt.filter(|text| !text.trim().is_empty()) {
@@ -418,10 +430,17 @@ mod agent {
         use crate::agent::exports::horizon_ext::agent::sessions::GuestSession;
         use crate::shown::Showing;
 
-        /// What a pane keeps: the session it shows, by the agent's name.
+        /// What a pane keeps: the session it shows, by the workspace's
+        /// id of it. A session not started has the `directory` it is to
+        /// work in and the `project` that is in (its repository's root,
+        /// or else the directory), and is `fresh` where its pane is made
+        /// for the first time (`unstarted.rs`).
         #[derive(Clone)]
         pub struct State {
             pub session: String,
+            pub directory: Option<String>,
+            pub project: Option<String>,
+            pub fresh: bool,
         }
 
         pub struct SessionView {
@@ -433,12 +452,25 @@ mod agent {
         impl Component for SessionView {
             fn view(self) -> El {
                 let SessionView { state } = self;
-                let session = state.with_untracked(|state| state.session.clone());
-                let (view, showing) = crate::shown::live(session);
+                let State {
+                    session,
+                    directory,
+                    project,
+                    fresh,
+                } = state.get_untracked();
+                let started = directory.is_none();
+                let (view, showing) = match directory {
+                    Some(directory) => {
+                        let project = project.unwrap_or_else(|| directory.clone());
+                        crate::unstarted::view(session, directory, project, fresh)
+                    }
+                    None => crate::shown::live(session),
+                };
                 let (approving, denying, cancelling) =
                     (showing.clone(), showing.clone(), showing.clone());
                 let (models, efforts, others) = (showing.clone(), showing.clone(), showing);
-                view.view().commands(vec![
+                let ask = view.ask;
+                let mut commands = vec![
                     Command::new(
                         "approve-tool-call",
                         "Approve Pending Tool Call",
@@ -476,7 +508,19 @@ mod agent {
                         "Switch the active agent session's other options, such as its \
                          approval mode.",
                     ),
-                ])
+                ];
+                if !started {
+                    commands.push(
+                        Command::new("open-past-session", "Open a Past Session…", move || {
+                            ask.run(crate::view::Asked::OpenPast)
+                        })
+                        .description(
+                            "Open one of the agent's past sessions in this directory in \
+                             place of the one not started.",
+                        ),
+                    );
+                }
+                view.view().commands(commands)
             }
         }
 

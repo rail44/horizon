@@ -377,6 +377,7 @@ impl Shell {
             "sessions" => EnvelopeBody::Sessions(Sessions {
                 sessions: self.model.with_untracked(|model| {
                     (model.session_summaries().into_iter())
+                        .filter(|session| !model.session_is_unstarted(session.id))
                         .map(|session| SessionEntry {
                             session_id: session.id.as_uuid().to_string(),
                             kind: session.kind.label().to_string(),

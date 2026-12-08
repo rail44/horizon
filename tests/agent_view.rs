@@ -2168,3 +2168,167 @@ fn paint_the_images_an_agent_sends() {
     opened.settle();
     horizon_ui::testing::paint(&opened.app).write_ppm(out.join("markdown.ppm"));
 }
+
+/// A shell whose agent is the scripted one given `arguments`, which logs
+/// the requests it is sent to a file named after `name`, and a pane of an
+/// agent session opened as its person opens one: a new tab, and the agent
+/// chosen for it.
+fn a_pane_opened(name: &str, arguments: &[&str]) -> (Opened, PathBuf) {
+    a_pane_opened_in(name, arguments, horizon_config::RawConfig::default())
+}
+
+/// [`a_pane_opened`], the shell read from `config`.
+fn a_pane_opened_in(
+    name: &str,
+    arguments: &[&str],
+    config: horizon_config::RawConfig,
+) -> (Opened, PathBuf) {
+    let log =
+        std::env::temp_dir().join(format!("hz-agent-unstarted-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let mut agents = horizon::agent_program::AgentProgram::own(scripted());
+    agents.agents[0].args = vec![
+        "--request-log".to_string(),
+        log.to_string_lossy().into_owned(),
+    ];
+    (agents.agents[0].args).extend(arguments.iter().map(|argument| argument.to_string()));
+    let opened = open_shell_in(agents, Workspace::mvp(), config);
+    (opened.shell).execute(horizon_workspace::commands::CommandId::NewTab);
+    opened.until("the chooser", || opened.shell.modal().is_some());
+    opened.commit("agent");
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the pane", || opened.text().contains("A message starts"));
+    (opened, log)
+}
+
+/// The methods the scripted agent was asked, as it logged them.
+fn asked_of_the_agent(log: &Path) -> Vec<String> {
+    let log = std::fs::read_to_string(log).unwrap_or_default();
+    (log.lines())
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter_map(|request| Some(request.get("method")?.as_str()?.to_string()))
+        .collect()
+}
+
+/// Whether the session of the pane the cursor is on is one not started.
+fn unstarted(opened: &Opened) -> bool {
+    opened.shell.model.with_untracked(|model| {
+        (model.active_session_id()).is_some_and(|session| model.session_is_unstarted(session))
+    })
+}
+
+/// A pane opened for an agent session starts none: it shows what a
+/// session would start with, a model is chosen for it there, and the first
+/// prompt starts the session, on that model.
+#[test]
+fn a_pane_opened_starts_its_session_at_the_first_prompt_with_what_was_chosen() {
+    use horizon::workspace::Modal;
+    let (opened, log) = a_pane_opened("started", &[]);
+    opened.until("the model", || opened.text().contains("alpha-1"));
+    assert!(opened.text().contains("Open a past session"));
+    assert!(unstarted(&opened));
+
+    assert!(opened.shell.execute_plugin("switch-model"));
+    opened.until("the picker", || {
+        matches!(opened.shell.modal(), Some(Modal::Extension(_))) && opened.text().contains("Beta")
+    });
+    opened.commit("alp");
+    opened.until("the rows narrowed", || !opened.text().contains("Beta"));
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the group's models", || opened.text().contains("alpha-2"));
+    opened.press(NamedKey::ArrowDown, Code::ArrowDown, false);
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the model chosen", || {
+        opened.shell.modal().is_none()
+            && opened.text().contains("alpha-2")
+            && !opened.text().contains("alpha-1")
+    });
+    let asked = asked_of_the_agent(&log);
+    assert!(asked.contains(&"session/options".to_string()), "{asked:?}");
+    assert!(!asked.contains(&"session/new".to_string()), "{asked:?}");
+
+    opened.click(opened.field());
+    opened.commit("hello");
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the answer", || opened.text().contains("answer to: hello"));
+    assert!(!unstarted(&opened));
+    assert!(!opened.text().contains("A message starts"));
+    assert!(
+        opened.text().contains("alpha-2") && !opened.text().contains("alpha-1"),
+        "{}",
+        opened.text()
+    );
+    let asked = asked_of_the_agent(&log);
+    let started = asked.iter().filter(|method| *method == "session/new");
+    assert_eq!(started.count(), 1, "{asked:?}");
+}
+
+/// A pane closed before anything was asked in it leaves no session: none
+/// was started, and the workspace keeps none to attach.
+#[test]
+fn a_pane_closed_before_it_is_asked_anything_leaves_no_session() {
+    let (opened, log) = a_pane_opened("closed", &[]);
+    (opened.shell).execute(horizon_workspace::commands::CommandId::CloseActiveTab);
+    opened.settle();
+    let hosted = opened.shell.model.with_untracked(|model| {
+        (model.session_summaries().into_iter())
+            .filter(|session| session.kind != horizon_workspace::SessionKind::Terminal)
+            .count()
+    });
+    assert_eq!(hosted, 0);
+    let asked = asked_of_the_agent(&log);
+    assert!(!asked.contains(&"session/new".to_string()), "{asked:?}");
+}
+
+/// A session of before, of those the agent lists in the directory, is
+/// opened in the place of one not started: the pane is that session's,
+/// its history shown, and no session was started for it.
+#[test]
+fn a_past_session_is_opened_in_place_of_one_not_started() {
+    use horizon::workspace::Modal;
+    // (Where the pane's session would work is in this repository: its
+    // sessions of before are those at the repository's root.)
+    let here = std::env::current_dir().unwrap();
+    let here = horizon_workspace::lineage::project_root(&here).unwrap_or(here);
+    let here = here.to_string_lossy();
+    let arguments = ["--history", "2", "--title", "Earlier work", "--cwd", &here];
+    let (opened, log) = a_pane_opened("past", &arguments);
+    assert!(opened.shell.execute_plugin("open-past-session"));
+    opened.until("the sessions of before", || {
+        matches!(opened.shell.modal(), Some(Modal::Extension(_)))
+            && opened.text().contains("Earlier work")
+    });
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("its history", || opened.text().contains("answer 2"));
+    assert!(opened.shell.modal().is_none());
+    assert!(!unstarted(&opened));
+    let asked = asked_of_the_agent(&log);
+    assert!(asked.contains(&"session/resume".to_string()), "{asked:?}");
+    assert!(!asked.contains(&"session/new".to_string()), "{asked:?}");
+}
+
+/// A session not started, and the sessions of before over it, in this
+/// machine's theme. Pictures for a person to look at; run by hand.
+#[test]
+#[ignore = "writes pictures for a person: set HORIZON_AGENT_OUT"]
+fn paint_a_session_not_started() {
+    let out = PathBuf::from(std::env::var("HORIZON_AGENT_OUT").expect("HORIZON_AGENT_OUT"));
+    std::fs::create_dir_all(&out).unwrap();
+    // (Where the pane's session would work is in this repository: its
+    // sessions of before are those at the repository's root.)
+    let here = std::env::current_dir().unwrap();
+    let here = horizon_workspace::lineage::project_root(&here).unwrap_or(here);
+    let here = here.to_string_lossy();
+    let arguments = ["--title", "Earlier work", "--cwd", &here];
+    let config = painted_config("HORIZON_AGENT_BUILT_IN");
+    let (opened, _) = a_pane_opened_in("painted", &arguments, config);
+    opened.until("the model", || opened.text().contains("alpha-1"));
+    opened.settle();
+    horizon_ui::testing::paint(&opened.app).write_ppm(out.join("unstarted.ppm"));
+    assert!(opened.shell.execute_plugin("open-past-session"));
+    opened.until("the sessions of before", || {
+        opened.text().contains("Earlier work")
+    });
+    opened.settle();
+    horizon_ui::testing::paint(&opened.app).write_ppm(out.join("past.ppm"));
+}

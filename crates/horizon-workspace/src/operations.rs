@@ -667,6 +667,7 @@ impl Workspace {
             }
             false
         });
+        self.drop_unshown_unstarted();
         closed
     }
 
@@ -702,6 +703,7 @@ impl Workspace {
             self.focus = None;
         }
         self.settle_focus_after(group.filter(|_| focused), &dissolved);
+        self.drop_unshown_unstarted();
         session_id
     }
 

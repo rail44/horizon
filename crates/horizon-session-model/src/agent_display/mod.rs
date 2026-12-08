@@ -5,6 +5,7 @@
 pub mod chrome;
 pub mod local;
 pub mod mention;
+pub mod past;
 pub mod slash;
 
 use std::rc::Rc;

@@ -186,6 +186,10 @@ struct SessionState {
     /// before the shell recorded one has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     start_directory: Option<PathBuf>,
+    /// `WorkspaceSession::unstarted`, left out of a session that is
+    /// started.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unstarted: bool,
 }
 
 /// What was kept, read as none where it is in a shape this build does not
@@ -472,6 +476,7 @@ impl WorkspaceState {
                         since_ms: *since_ms,
                     }),
                     start_directory: session.start_directory.clone(),
+                    unstarted: session.unstarted,
                 })
                 .collect(),
         })
@@ -501,6 +506,7 @@ impl WorkspaceState {
                     // of where it started the session, which a session
                     // resumed after a restart is still listed from.
                     start_directory: session.start_directory,
+                    unstarted: session.unstarted,
                     // Same as `directory` above -- `WorkspaceSession::
                     // parent_session_id`'s doc comment.
                     parent_session_id: None,

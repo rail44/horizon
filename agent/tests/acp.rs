@@ -2031,10 +2031,7 @@ fn the_options_a_session_would_start_with_are_told_without_one_and_taken_when_it
         json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
         &mut heard,
     );
-    assert_eq!(
-        initialized["capabilities"]["session"]["options"],
-        json!({})
-    );
+    assert_eq!(initialized["capabilities"]["session"]["options"], json!({}));
     // With no session: the defaults, and every model the provider lists.
     let would = agent.ask("session/options", json!({ "cwd": "/" }), &mut heard);
     let model = option(&would["configOptions"], "model");

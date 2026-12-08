@@ -523,6 +523,14 @@ interface session-control {
 
     /// A new terminal that starts in the session's directory.
     open-terminal: func(id: string);
+
+    /// The session `was`, which its extension has not started (its pane
+    /// is given a `directory` to start one in), is the session `id` from
+    /// here: one the extension has just started, or one of before, which
+    /// the workspace keeps as it does any session its extension hosts.
+    /// Where the workspace has `id` already, that session is shown in
+    /// `was`'s place.
+    begin: func(was: string, id: string);
 }
 
 /// A view of a plugin's over the workspace.

@@ -191,6 +191,7 @@ const USED: &[(&str, &[&str])] = &[
             "terminate",
             "terminate-with-derived",
             "open-terminal",
+            "begin",
         ],
     ),
     ("modal", &["modal"]),

@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use horizon_ui::El;
-use horizon_workspace::lineage::worktree_repository;
+use horizon_workspace::lineage::{project_root, worktree_repository};
 use horizon_workspace::types::{Attention, Doing, HostedActivity};
 use horizon_workspace::{PaneId, PluginPane, SessionId, SessionKind, parse_session_id};
 
@@ -478,9 +478,19 @@ impl Shell {
         self.kept().hosting.hosted.borrow().contains_key(&session)
     }
 
-    /// The extension that hosts `session`, while the workspace keeps it.
+    /// The extension that hosts `session`, while the workspace keeps it;
+    /// for one not started, the extension that is to start it.
     pub(super) fn host_keeping(&self, session: SessionId) -> Option<&'static str> {
-        (self.kept().hosting.hosted.borrow().get(&session)).map(|hosted| hosted.extension)
+        let keeping =
+            (self.kept().hosting.hosted.borrow().get(&session)).map(|hosted| hosted.extension);
+        keeping.or_else(|| {
+            let unstarted = (self.model).with_untracked(|model| {
+                (model.session_is_unstarted(session))
+                    .then(|| model.session_kind(session))
+                    .flatten()
+            });
+            self.host_of(unstarted?)
+        })
     }
 
     /// Takes in the answers that have come to calls of hosting
@@ -524,7 +534,9 @@ impl Shell {
     /// The view of the session `session` of `kind` in the pane `pane`: the
     /// hosting extension's pane of it. A session that `begins` is started
     /// first, and has no view until it has its id, when its panes are
-    /// made again.
+    /// made again; one the model has as not started is not, and its pane
+    /// is its extension's of a session to start in its directory
+    /// (`Shell::begin_session`).
     pub(super) fn hosted_pane(
         &self,
         pane: PaneId,
@@ -534,6 +546,9 @@ impl Shell {
     ) -> Option<(El, plugins::Shown)> {
         let kept = self.kept();
         let host = self.host_of(kind)?;
+        let unstarted = (self.model).with_untracked(|model| model.session_is_unstarted(session));
+        // (Its pane made for the first time, and not again after a restart.)
+        let fresh = begins.is_some();
         if let Some(start) = begins {
             // It works where the session it was made from works; in the
             // repository, when that session works in a linked worktree, which
@@ -557,13 +572,16 @@ impl Shell {
             });
             let directory = (directory.or_else(|| std::env::current_dir().ok()))
                 .unwrap_or_else(|| PathBuf::from("/"));
-            kept.unnamed.borrow_mut().entry(session).or_default();
             self.set_model.update(|model| {
                 model.set_session_directory(session, directory.clone());
                 // (The shell's own record, which outlives a restart and is
                 // what the extension may list the files under.)
                 model.set_session_start_directory(session, directory.clone());
             });
+            if unstarted {
+                return self.unstarted_pane(pane, host, session, fresh);
+            }
+            kept.unnamed.borrow_mut().entry(session).or_default();
             self.start_hosted(
                 host,
                 session,
@@ -573,6 +591,9 @@ impl Shell {
                 start.variant,
             );
             return None;
+        }
+        if unstarted {
+            return self.unstarted_pane(pane, host, session, fresh);
         }
         if kept.unnamed.borrow().contains_key(&session) {
             return None;
@@ -585,9 +606,65 @@ impl Shell {
         let shown = PluginPane {
             name: host.to_string(),
             title: String::new(),
-            state: serde_json::Value::String(format!("{{session: \"{}\"}}", session.as_uuid())),
+            state: serde_json::Value::String(format!(
+                "{{session: \"{}\", fresh: false}}",
+                session.as_uuid()
+            )),
         };
         self.mount_plugin(pane, &shown)
+    }
+
+    /// The view of `session`, which `host` has not started, in the pane
+    /// `pane`: its extension's pane of a session to start in the directory
+    /// the shell recorded for it, which is in the `project` given with it
+    /// (the repository's root, or else the directory); `fresh`, where the
+    /// pane is made for the first time.
+    fn unstarted_pane(
+        &self,
+        pane: PaneId,
+        host: &'static str,
+        session: SessionId,
+        fresh: bool,
+    ) -> Option<(El, plugins::Shown)> {
+        let directory = (self.model).with_untracked(|model| {
+            model
+                .session_start_directory(session)
+                .map(|directory| directory.to_string_lossy().into_owned())
+        });
+        let directory = directory
+            .or_else(|| Some(std::env::current_dir().ok()?.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| "/".to_string());
+        let project = project_root(std::path::Path::new(&directory)).map_or_else(
+            || directory.clone(),
+            |root| root.to_string_lossy().into_owned(),
+        );
+        let shown = PluginPane {
+            name: host.to_string(),
+            title: String::new(),
+            state: serde_json::Value::String(format!(
+                "{{session: \"{}\", directory: some({}), project: some({}), fresh: {fresh}}}",
+                session.as_uuid(),
+                serde_json::Value::String(directory),
+                serde_json::Value::String(project)
+            )),
+        };
+        self.mount_plugin(pane, &shown)
+    }
+
+    /// The session `was`, which its extension had not started, is the
+    /// session `is` from here (`session-control.begin`): the workspace
+    /// keeps it as it does any session an extension hosts, and its pane is
+    /// made again as that session's.
+    pub(super) fn begin_session(&self, was: SessionId, is: SessionId) {
+        let shown = (self.model).with_untracked(|model| {
+            (model.all_pane_ids().into_iter()).any(|pane| model.pane_session_id(pane) == Some(is))
+        });
+        let mut begun = false;
+        self.change(|model| begun = model.begin_session(was, is));
+        // (One a pane showed already is gone to, as it is.)
+        if begun && !shown {
+            self.remake_session_panes(is);
+        }
     }
 
     /// Keeps the workspace's hosted sessions, and ends those it no longer
@@ -605,7 +682,9 @@ impl Shell {
             return;
         }
         let hosted: Vec<(&'static str, SessionId)> = self.model.with_untracked(|model| {
+            // (One not started has nothing to resume.)
             (model.session_summaries().into_iter())
+                .filter(|summary| !model.session_is_unstarted(summary.id))
                 .filter_map(|summary| Some((self.host_of(summary.kind)?, summary.id)))
                 .collect()
         });

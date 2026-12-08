@@ -1005,3 +1005,64 @@ pub(crate) fn agent_activity(word: &str) -> crate::types::Doing {
         finished: word == "completed",
     })
 }
+
+/// A workspace with a hosted session not started in a tab of its own,
+/// beside the terminal it starts with.
+fn with_an_unstarted_session() -> (Workspace, SessionId) {
+    let mut workspace = Workspace::mvp();
+    let session = workspace.open_tab_with_new_session_activated(SessionKind::Hosted("agent"), true);
+    workspace.mark_session_unstarted(session);
+    (workspace, session)
+}
+
+#[test]
+fn a_session_not_started_goes_with_its_pane_and_is_kept_across_a_restart() {
+    let (mut workspace, session) = with_an_unstarted_session();
+    let json = workspace.to_persisted_json().expect("serialize");
+    let restored = Workspace::from_persisted_json(&json).expect("restore");
+    assert!(restored.session_is_unstarted(session));
+    // One that is started says nothing of it.
+    let terminal = Workspace::mvp().to_persisted_json().expect("serialize");
+    assert!(!terminal.contains("unstarted"), "{terminal}");
+
+    // Its tab closed, nothing of it is left to attach.
+    workspace.close_active_tab();
+    assert!(workspace.session(session).is_none());
+    assert!(workspace.detached_session_summaries().is_empty());
+}
+
+#[test]
+fn a_session_not_started_becomes_the_one_it_is_begun_as() {
+    // One just started takes its place, under its own id.
+    let (mut workspace, was) = with_an_unstarted_session();
+    let pane = workspace.pane_of_session(was).expect("its pane");
+    let is = SessionId::new();
+    assert!(workspace.begin_session(was, is));
+    assert_eq!(workspace.pane_session_id(pane), Some(is));
+    assert!(!workspace.session_is_unstarted(is));
+    assert!(workspace.session(was).is_none());
+    // (Begun, it is a session as any other: nothing begins it again.)
+    assert!(!workspace.begin_session(is, SessionId::new()));
+
+    // One the workspace has with no pane is shown in its pane.
+    let (mut workspace, was) = with_an_unstarted_session();
+    let pane = workspace.pane_of_session(was).expect("its pane");
+    let kept = SessionId::new();
+    workspace.register_detached_session(SessionKind::Hosted("agent"), kept);
+    assert!(workspace.begin_session(was, kept));
+    assert_eq!(workspace.pane_session_id(pane), Some(kept));
+    assert!(workspace.session(was).is_none());
+
+    // One a pane shows already is gone to, and the pane of the one not
+    // started is closed.
+    let (mut workspace, was) = with_an_unstarted_session();
+    let pane = workspace.pane_of_session(was).expect("its pane");
+    let shown = (workspace.session_summaries().into_iter())
+        .map(|session| session.id)
+        .find(|id| *id != was)
+        .expect("the terminal");
+    assert!(workspace.begin_session(was, shown));
+    assert!(!workspace.all_pane_ids().contains(&pane));
+    assert!(workspace.session(was).is_none());
+    assert_eq!(workspace.active_session_id(), Some(shown));
+}

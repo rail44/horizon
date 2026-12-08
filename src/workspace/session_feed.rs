@@ -82,7 +82,9 @@ pub(super) fn sessions_told(
     model: &Workspace,
     projects: &mut HashMap<PathBuf, SessionProject>,
 ) -> Vec<Session> {
+    // (One its host has not started is its pane and no more: not listed.)
     (model.session_summaries().into_iter())
+        .filter(|summary| !model.session_is_unstarted(summary.id))
         .map(|summary| session(summary, projects))
         .collect()
 }
@@ -123,6 +125,11 @@ impl Shell {
                 });
                 if let Some(directory) = directory {
                     self.open_terminal_in(directory);
+                }
+            }
+            SessionAsk::Begin { was, is } => {
+                if let (Some(was), Some(is)) = (parse_session_id(&was), parse_session_id(&is)) {
+                    self.begin_session(was, is);
                 }
             }
         }

@@ -286,6 +286,10 @@ impl super::horizon::ui::session_control::Host for State {
     fn open_terminal(&mut self, id: String) -> wasmtime::Result<()> {
         self.ask_of_session("open-terminal", SessionAsk::OpenTerminal(id))
     }
+
+    fn begin(&mut self, was: String, id: String) -> wasmtime::Result<()> {
+        self.ask_of_session("begin", SessionAsk::Begin { was, is: id })
+    }
 }
 
 impl State {

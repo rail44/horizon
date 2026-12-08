@@ -67,7 +67,7 @@ pub fn agents() -> Vec<agent_program::Agent> {
 }
 
 /// The default agent's name: Horizon's own.
-fn default_agent() -> String {
+pub fn default_agent() -> String {
     (agents().into_iter().next()).map_or_else(|| "horizon".to_string(), |agent| agent.name)
 }
 
@@ -151,6 +151,12 @@ impl Generation {
     /// then are they sent.
     fn takes_stdio_mcp(&self) -> bool {
         (self.takes.borrow().mcp.as_ref()).is_some_and(|mcp| mcp.stdio.is_some())
+    }
+
+    /// Whether the agent tells the options of a session not made, and
+    /// takes them as one starts (`session.options`).
+    fn takes_options(&self) -> bool {
+        self.takes.borrow().options.is_some()
     }
 
     /// Whether the agent takes instructions for its sessions
@@ -376,12 +382,71 @@ fn mcp_servers(directory: &str) -> Vec<v2::McpServer> {
         .collect()
 }
 
-/// The sessions the agent lists, with their directories.
-async fn listed(generation: &Generation) -> Result<Vec<v2::SessionInfo>, String> {
+/// What a session of an agent would start with, before there is one.
+pub struct Offered {
+    pub options: Vec<v2::SessionConfigOption>,
+    pub commands: Vec<v2::AvailableCommand>,
+}
+
+/// What a session of the agent `agent` in `directory` would start with
+/// (ACP's `session/options`): nothing, for an agent that does not tell it
+/// of a session not made.
+pub async fn offered(agent: &str, directory: &str) -> Result<Offered, String> {
+    let generation = current(agent).await?;
+    if !generation.takes_options() {
+        return Ok(Offered {
+            options: Vec::new(),
+            commands: Vec::new(),
+        });
+    }
+    let request = v2::SessionOptionsRequest::new(PathBuf::from(directory));
+    let response: v2::SessionOptionsResponse = (generation.connection)
+        .request(AGENT_METHOD_NAMES.session_options, &request)
+        .await?;
+    Ok(Offered {
+        options: response.config_options,
+        commands: response.available_commands,
+    })
+}
+
+/// Whether the agent `agent` takes images in a prompt, as its newest
+/// process said; `false` while it has none.
+pub fn takes_images(agent: &str) -> bool {
+    newest(agent).is_some_and(|generation| {
+        let takes = generation.takes.borrow();
+        (takes.prompt.as_ref()).is_some_and(|prompt| prompt.image.is_some())
+    })
+}
+
+pub use horizon_session_model::agent_display::past::Past;
+
+/// The sessions the agent `agent` lists in `directory`, in its order, each
+/// by the workspace's id of it.
+pub async fn past(agent: &str, directory: &str) -> Result<Vec<Past>, String> {
+    let generation = current(agent).await?;
+    let sessions = listed(&generation, Some(directory)).await?;
+    Ok((sessions.into_iter())
+        // (An agent that does not read the `cwd` lists every directory's.)
+        .filter(|info| info.cwd.0 == std::path::Path::new(directory))
+        .map(|info| Past {
+            id: generation.known(&info.session_id.to_string()),
+            title: info.title,
+            updated_at: info.updated_at,
+        })
+        .collect())
+}
+
+/// The sessions the agent lists, with their directories: those in
+/// `within`, where one is named.
+async fn listed(
+    generation: &Generation,
+    within: Option<&str>,
+) -> Result<Vec<v2::SessionInfo>, String> {
     let mut sessions = Vec::new();
     let mut cursor = None;
     loop {
-        let mut request = v2::ListSessionsRequest::new();
+        let within = within.map(|within| v2::AbsolutePath::from(PathBuf::from(within)));
+        let mut request = v2::ListSessionsRequest::new().cwd(within);
         request.cursor = cursor;
         let response: v2::ListSessionsResponse = (generation.connection)
             .request(AGENT_METHOD_NAMES.session_list, &request)
@@ -398,7 +463,7 @@ async fn listed(generation: &Generation) -> Result<Vec<v2::SessionInfo>, String>
 /// directory is read again.
 fn read_directory(generation: Rc<Generation>, id: String) {
     horizon_ui::guest::spawn(async move {
-        let Ok(sessions) = listed(&generation).await else {
+        let Ok(sessions) = listed(&generation, None).await else {
             return;
         };
         let directory = (sessions.into_iter())
@@ -418,6 +483,9 @@ pub struct Start {
     pub directory: String,
     pub instructions: Option<String>,
     pub read_only_tools: bool,
+    /// What its options are set to as it starts (`configOptions`), for an
+    /// agent that takes them.
+    pub options: Vec<v2::InitialSessionConfigOption>,
 }
 
 /// A new session, once the agent has named it.
@@ -427,6 +495,9 @@ pub async fn start(start: Start) -> Result<Rc<Session>, String> {
     let (servers, left) = generation.mcp_servers(&start.directory);
     let mut request =
         v2::NewSessionRequest::new(PathBuf::from(&start.directory)).mcp_servers(servers);
+    if generation.takes_options() {
+        request = request.config_options(start.options);
+    }
     // Instructions go only to an agent that takes them; a session asked
     // for with them does not start without them.
     let instructions = start
@@ -530,7 +601,7 @@ async fn find_and_resume(id: &str) -> Result<Rc<Session>, String> {
     let mut refused = Vec::new();
     for agent in agents() {
         let listed = match current(&agent.name).await {
-            Ok(generation) => listed(&generation).await.map(|all| (generation, all)),
+            Ok(generation) => listed(&generation, None).await.map(|all| (generation, all)),
             Err(error) => Err(error),
         };
         match listed {

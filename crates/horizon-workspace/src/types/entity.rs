@@ -52,6 +52,13 @@ pub struct WorkspaceSession {
     /// started before the shell kept one, and for one the shell did not
     /// start.
     pub start_directory: Option<PathBuf>,
+    /// Whether its host has not started it: a hosted session a pane was
+    /// opened for, with nothing at the other end until its person first
+    /// asks something of it or names a session of before for it
+    /// ([`Workspace::begin_session`]). It is a session only while a pane
+    /// shows it: the pane closed, it is gone. Persisted, so that its pane
+    /// restores as one of a session not started.
+    pub unstarted: bool,
     /// Mirrors `wire::SessionSummary.parent_session_id` -- the derivation
     /// edge, as the
     /// daemon reports it (a fresh spawn records none).
@@ -112,6 +119,7 @@ impl WorkspaceSession {
             title: session_title(kind, display_number),
             directory: None,
             start_directory: None,
+            unstarted: false,
             parent_session_id: None,
             activity: None,
             looked_at: None,

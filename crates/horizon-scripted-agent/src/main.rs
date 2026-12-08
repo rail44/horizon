@@ -237,7 +237,8 @@ fn main() {
             .expect("open request log")
     });
     let title = argument("--title");
-    let mut cwd = String::from("/");
+    // (Where its session works before it is started here: `--cwd`.)
+    let mut cwd = argument("--cwd").unwrap_or_else(|| String::from("/"));
     let mut asking: Option<Asking> = None;
     let mut next_request = 1000u64;
     let mut next_tool = 0u64;
@@ -288,7 +289,8 @@ fn main() {
                 // instructions appended to its own.
                 let mut takes = v2::SessionCapabilities::new()
                     .mcp(v2::McpCapabilities::new().stdio(v2::McpStdioCapabilities::new()))
-                    .system_prompt(v2::SessionSystemPromptCapabilities::new());
+                    .system_prompt(v2::SessionSystemPromptCapabilities::new())
+                    .options(v2::SessionOptionsCapabilities::new());
                 // (Images in a prompt when started with `--images`, and
                 // files embedded in one with `--embedded`.)
                 let given = |flag: &str| std::env::args().any(|arg| arg == flag);
@@ -311,9 +313,27 @@ fn main() {
                 .capabilities(capabilities);
                 respond(&id, value(answer));
             }
+            // What a session would start with, with none made.
+            "session/options" => {
+                let answer = v2::SessionOptionsResponse::new()
+                    .config_options(options(&model, &effort, &mode))
+                    .available_commands(commands());
+                respond(&id, value(answer));
+            }
             "session/new" => {
                 if let Some(given) = params.get("cwd").and_then(Value::as_str) {
                     cwd = given.to_string();
+                }
+                // It starts with the options the client gives.
+                let given = params.get("configOptions").and_then(Value::as_array);
+                for option in given.into_iter().flatten() {
+                    let set = (option.get("value").and_then(Value::as_str)).unwrap_or_default();
+                    match option.get("configId").and_then(Value::as_str) {
+                        Some("model") => model = set.to_string(),
+                        Some("effort") => effort = set.to_string(),
+                        Some("mode") => mode = set.to_string(),
+                        _ => {}
+                    }
                 }
                 let answer = v2::NewSessionResponse::new(session.clone())
                     .config_options(options(&model, &effort, &mode))
@@ -324,7 +344,13 @@ fn main() {
             "session/list" => {
                 let info = v2::SessionInfo::new(session.clone(), std::path::PathBuf::from(&cwd))
                     .title(title.clone());
-                respond(&id, value(v2::ListSessionsResponse::new(vec![info])));
+                // (A directory named lists the sessions that work in it.)
+                let within = params.get("cwd").and_then(Value::as_str);
+                let listed = match within.is_none_or(|within| within == cwd) {
+                    true => vec![info],
+                    false => Vec::new(),
+                };
+                respond(&id, value(v2::ListSessionsResponse::new(listed)));
             }
             "session/resume" => {
                 history(&session);

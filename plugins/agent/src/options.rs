@@ -9,8 +9,7 @@ use horizon_components::{Picker, PickerRow};
 use horizon_session_model::agent_model::{OptionValue, OtherOption};
 use horizon_ui::{Accessor, Callback, Component, Keyed, el, signal};
 
-use crate::agent::exports::horizon_ext::agent::sessions::GuestSession;
-use crate::shown::Showing;
+use crate::shown::{Chosen, Showing};
 
 mod styles {
     horizon_ui::css_module! {"
@@ -101,11 +100,11 @@ fn rows(stage: Stage, query: &str, options: &[OtherOption]) -> Vec<PickerRow<Pic
 
 /// Opens the picker over the session the pane shows (`showing`).
 pub fn open(showing: &Showing) {
-    let (options, session) = (showing.options, showing.session.clone());
+    let (options, set) = (showing.options, showing.set.clone());
     horizon_ui::guest::modal(move |close| {
         let (stage, set_stage) = signal(Stage::Options);
         let step = move |at: Stage| {
-            let (close, leaving, session) = (close.clone(), close.clone(), session.clone());
+            let (close, leaving, set) = (close.clone(), close.clone(), set.clone());
             Picker {
                 // The rows, as the session's options change while it is
                 // open.
@@ -116,24 +115,11 @@ pub fn open(showing: &Showing) {
                     Pick::Entries(place) => set_stage.set(Stage::Entries(place)),
                     Pick::Set { option, value } => {
                         close.close();
-                        let session = session.clone();
-                        // The session says so itself when it has changed.
-                        horizon_ui::guest::spawn(async move {
-                            let held = session.borrow().clone();
-                            if let Some(held) = held {
-                                let _ = held.set_option(option, value).await;
-                            }
-                        });
+                        set(option, Chosen::Value(value));
                     }
                     Pick::Turn { option, to } => {
                         close.close();
-                        let session = session.clone();
-                        horizon_ui::guest::spawn(async move {
-                            let held = session.borrow().clone();
-                            if let Some(held) = held {
-                                let _ = held.set_switch(option, to).await;
-                            }
-                        });
+                        set(option, Chosen::Switch(to));
                     }
                 }),
                 enter: "pick".to_string(),

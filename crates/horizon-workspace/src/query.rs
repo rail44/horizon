@@ -415,6 +415,12 @@ impl Workspace {
         self.session(session_id)?.directory.as_deref()
     }
 
+    /// Whether `session_id` is a session its host has not started
+    /// (`WorkspaceSession::unstarted`); `false` for an unknown session id.
+    pub fn session_is_unstarted(&self, session_id: SessionId) -> bool {
+        (self.session(session_id)).is_some_and(|session| session.unstarted)
+    }
+
     /// Where the shell started `session_id`, as the shell recorded it
     /// (`WorkspaceSession::start_directory`), when it started it -- `None`
     /// for a session started before the shell kept one, for one the shell
