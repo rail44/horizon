@@ -104,14 +104,19 @@ fn open_in(
         built.join("horizon_wiki_plugin.wasm"),
         built.join("horizon_agent_plugin.wasm"),
     ];
+    let agent = agent.map(horizon::agent_program::AgentProgram::own);
+    // (The test's person has permitted its agent.)
+    let mut config = config;
+    if let Some(agent) = &agent {
+        let permitted = support::permitting("agent", agent).grants.extension;
+        config.grants.extension.extend(permitted);
+    }
     let (app, shell, _) = support::open_shell(
         width,
         700,
         Opening {
             extensions,
-            agent_program: agent.map(|program| {
-                std::sync::Arc::new(horizon::agent_program::AgentProgram::own(program))
-            }),
+            agent_program: agent.map(std::sync::Arc::new),
             config,
             ..Opening::default()
         },

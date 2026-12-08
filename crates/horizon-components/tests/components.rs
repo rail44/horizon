@@ -6,8 +6,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use horizon_components::{
-    AlertDialog, ColorPicker, ContextMenu, Field, LIST_ROW, MenuButton, MenuItem, MenuLabel,
-    Picker, PickerRow, ROW_SELECTED, Range, Select, Slider,
+    AlertDialog, ColorPicker, ContextMenu, Field, GivenIcon, LIST_ROW, MenuButton, MenuItem,
+    MenuLabel, Picker, PickerRow, ROW_SELECTED, Range, Select, Slider,
 };
 use horizon_theme_css::{Theme, themed};
 use horizon_ui::blitz_dom::NodeId;
@@ -575,6 +575,40 @@ fn a_picker_narrows_its_rows_by_what_is_typed_and_picks_one_by_key_or_click() {
     click(&app, all(&app, "item")[2], 0.5, 0.5);
     click(&app, all(&app, "item")[0], 0.5, 0.5);
     assert_eq!(*heard.borrow(), ["alpha"]);
+}
+
+/// A description longer than the dialog has room for is what gives way:
+/// the answers stay inside the dialog, where they can be pressed.
+#[test]
+fn an_alert_dialog_s_answers_stay_in_it_under_a_long_description() {
+    let app = open_with(|| {
+        horizon_components::Dialog {
+            content: AlertDialog {
+                title: "Let “Agent” start it?".into(),
+                description: "It runs a command with a great many arguments. "
+                    .repeat(40)
+                    .into(),
+                action: "Permit".into(),
+                action_key: Some("y".to_string()),
+                cancel: "Refuse".into(),
+                danger: false,
+                on_action: Callback::new(|_| {}),
+                on_cancel: Callback::new(|_| {}),
+            }
+            .view(),
+            on_dismiss: Callback::new(|_| {}),
+        }
+        .view()
+    });
+    let surface = all(&app, "dialog-surface")[0];
+    let (_, top, _, height) = bounds(&app, surface);
+    for answer in all(&app, "answer") {
+        let (_, y, _, tall) = bounds(&app, answer);
+        assert!(
+            tall > 0. && y + tall <= top + height,
+            "{y}+{tall} in {top}+{height}"
+        );
+    }
 }
 
 #[test]
@@ -1339,4 +1373,108 @@ fn a_markdown_list_starts_from_its_first_number() {
         list.attr(horizon_ui::blitz_dom::LocalName::from("start")),
         Some("3")
     );
+}
+
+/// The elements under the page's root, in document order, each with its
+/// attributes and its text, written `name[attribute=value ...] text`.
+fn elements(app: &App) -> Vec<String> {
+    let document = app.document();
+    let document = document.borrow();
+    let mut found = Vec::new();
+    let mut next = vec![document.root_element().id];
+    while let Some(id) = next.pop() {
+        let node = document.get_node(id).unwrap();
+        if let Some(element) = node.element_data() {
+            let mut attributes: Vec<String> = (element.attrs.iter())
+                .map(|attribute| format!("{}={}", attribute.name.local, attribute.value))
+                .filter(|attribute| !attribute.starts_with("class="))
+                .collect();
+            attributes.sort();
+            let own: String = (node.children.iter())
+                .filter_map(|child| document.get_node(*child).unwrap().text_data())
+                .map(|text| text.content.to_string())
+                .collect();
+            found.push(format!(
+                "{}[{}] {own}",
+                element.name.local,
+                attributes.join(" ")
+            ));
+        }
+        next.extend(node.children.iter().rev());
+    }
+    found
+}
+
+/// An icon an extension gives as an SVG's text is its shapes, made again
+/// on the page: what draws them is kept, and nothing that runs, links or
+/// loads, nor its own size.
+#[test]
+fn a_given_icon_is_its_shapes_and_nothing_else() {
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"
+        viewBox="0 0 16 16" fill="currentColor" onload="x()">
+        <title>Agent</title>
+        <script>x()</script>
+        <g transform="translate(1 1)">
+          <circle cx="4" cy="4" r="3" stroke="currentColor"/>
+          <a href="https://example.com"><path d="M0 0h1z"/></a>
+        </g>
+        <image href="https://example.com/x.png"/>
+        <text x="8" y="12">A</text>
+    </svg>"##;
+    let app = open_with(|| GivenIcon(svg.to_string()).view().unwrap());
+    let found: Vec<String> = (elements(&app).into_iter())
+        .skip_while(|element| !element.starts_with("svg"))
+        .take_while(|element| !element.starts_with("div"))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "svg[fill=currentColor viewBox=0 0 16 16] ",
+            "g[transform=translate(1 1)] ",
+            "circle[cx=4 cy=4 r=3 stroke=currentColor] ",
+            "text[x=8 y=12] A",
+        ]
+    );
+    assert_eq!(GivenIcon("<html></html>".to_string()).view(), None);
+    assert_eq!(GivenIcon("not an svg".to_string()).view(), None);
+}
+
+/// Paints the icons of the directory `HORIZON_ICONS_IN` names (an ACP
+/// registry's, say) in rows, to the file `HORIZON_ICONS_OUT` names (a
+/// PPM): a picture for a person to look at. Run by hand.
+#[test]
+#[ignore = "writes a picture for a person: set HORIZON_ICONS_IN and HORIZON_ICONS_OUT"]
+fn paint_given_icons() {
+    let directory = std::env::var_os("HORIZON_ICONS_IN").expect("HORIZON_ICONS_IN");
+    let out = std::env::var_os("HORIZON_ICONS_OUT").expect("HORIZON_ICONS_OUT");
+    let mut files: Vec<_> = (std::fs::read_dir(directory).unwrap())
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    files.sort();
+    let sheet = [
+        horizon_theme_css::CSS,
+        ".icons { display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 12px;
+                  background: var(--background); color: var(--text);
+                  font-family: var(--font-family); font-size: 11px; }
+         .one { display: flex; align-items: center; gap: 4px; width: 200px; }",
+    ]
+    .concat();
+    let app = App::new(900, 560, "Test", &sheet, move || {
+        let icons = files.iter().fold(el("div").class("icons"), |icons, file| {
+            let svg = std::fs::read_to_string(file).unwrap();
+            let name = file.file_stem().unwrap().to_string_lossy().into_owned();
+            let icon = GivenIcon(svg)
+                .view()
+                .unwrap_or_else(|| el("span").text("?"));
+            icons.child(
+                el("div")
+                    .class("one")
+                    .child(icon)
+                    .child(el("span").text(name)),
+            )
+        });
+        themed(Theme::of_this_machine, icons)
+    });
+    app.resolve();
+    horizon_ui::testing::paint(&app).write_ppm(out);
 }

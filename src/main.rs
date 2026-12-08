@@ -106,6 +106,10 @@ fn run_window() {
         extensions: horizon::extension::own(),
         open_url: Some(std::rc::Rc::new(open_url)),
         agent_program: Some(agent_program),
+        permits: Some(std::sync::Arc::new(horizon::permits::Permits::new(
+            &horizon_config::load().grants.extension,
+            horizon_config::resolved_path(),
+        ))),
         reload_terminals: Some(terminald.reload()),
         ..restore::opening(store, &terminald)
     };

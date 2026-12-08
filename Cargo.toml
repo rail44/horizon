@@ -170,6 +170,9 @@ tokio = { version = "1.52", features = ["rt", "net", "time", "macros", "io-util"
 termwiz = { version = "0.23.3", features = ["use_serde"] }
 unicode-width = "0.2"
 toml_edit = "0.25"
+# What an extension fetches, over https (`src/fetch.rs`).
+ureq = "3.6"
+url = "2.5"
 uuid = { version = "1.18", features = ["v4"] }
 # The desktop's notification service (`src/desktop_notify.rs`).
 notify-rust = "4"
@@ -201,6 +204,8 @@ png = "0.18"
 # A component written as text, for what the host says of one it cannot
 # take (`src/plugin_host/`).
 wat = "1"
+# The digest an agent of the ACP registry is checked against.
+sha2 = "0.10"
 
 # Scenarios that time the views a frame at a time, with no window
 # (`docs/performance-scenarios.md`). Not a test and not in the gate.

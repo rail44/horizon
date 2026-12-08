@@ -128,6 +128,15 @@ impl Shell {
             }
         };
         self.remake_panes_of(&names);
+        self.set_extensions_taken.update(|taken| *taken += 1);
+    }
+
+    /// The icon of the view the plugin name `name` names, where its
+    /// extension's manifest says one: followed as extensions are taken in.
+    pub(super) fn view_icon(&self, name: &str) -> Option<String> {
+        self.extensions_taken.track();
+        let (named, view) = crate::extension::view_named(name);
+        self.extension(named)?.view(view)?.icon.clone()
     }
 
     /// Reads the components at `files` and the shell's own again, off the

@@ -454,3 +454,56 @@ The decisions and who made them are on board #76. What they come to:
 
 Open: a sheet from a guest not written with the SDK (above); where extensions that are not this repository's
 live; a command's parameters beyond the one file a pane is made on.
+
+## What an extension reaches outside, and who permits it
+
+Status: decided 2026-12-08 (board #149); built
+(`src/permits.rs`, `src/fetch.rs`, `src/workspace/permit.rs`).
+
+An extension reaches two things outside the page and the directories it
+is lent: the network, to fetch what a URL names, and the machine's
+programs, to start one as the shell's child. Each takes two steps, the
+extension's own word and its person's.
+
+- **Said in the manifest.** `access` names the hosts the extension
+  fetches from (`access(fetch = ["cdn.agentclientprotocol.com"])`, or
+  `"*"` for any, where the hosts are not known as the extension is
+  written: a registry's agent is downloaded from wherever its maker keeps
+  it) and says that it starts programs (`start = true`), beside the
+  directories it is lent. What it has not said is refused, unasked.
+- **Permitted by the person.** What the manifest says is not yet
+  permitted. The first time the extension fetches from a host, or starts
+  a program, the shell asks its person over the workspace, one question
+  at a time, showing the URL or the command whole, and for a start the
+  file the program's name resolves to. A fetch is permitted by its
+  host's name, each host a redirect goes to as well; a start by its
+  program's name as the command writes it. The person permits or
+  refuses; a refusal is not kept, and the extension is told why its call
+  failed.
+- **Kept in the configuration.** What is permitted is in `config.toml`
+  under the extension's name, beside a project's grants, so it can be
+  written there beforehand, and what a person permits when asked Horizon
+  writes there, the rest of the file as it was:
+
+  ```toml
+  [grants.extension.agent]
+  fetch = ["cdn.agentclientprotocol.com"]
+  start = ["npx"]
+  ```
+- **Every extension, every program.** None is permitted by being
+  Horizon's own, and Horizon's own agent (`horizon-agent`) is a program
+  its person permits as any other.
+
+At the boundary (`crates/horizon-ui/wit/plugin.wit`):
+
+- `process.start(name, command)` starts the command the extension gives,
+  its program and then its arguments; `name` is the agent its standard
+  error is logged as. `agent-program.agents` gives the configuration's
+  agents, each with its command.
+- `files.set-executable(path)` makes a file in a directory the extension
+  is lent to write in one that can be run, as WASI's files cannot; it is
+  refused anywhere else.
+- `network.fetch(url)` is an https GET the host makes, the network itself
+  not opened to the component. Redirects are followed by the host, at
+  most ten, each host asked for; the body comes as a stream of bytes, and
+  ends where the connection does if it ends first.

@@ -382,9 +382,16 @@ pub fn offered(compiled: &Compiled) -> Result<(), String> {
 /// The plugin `compiled` in a store of its own, given `wasi` and `asks`,
 /// its tasks started; `wake` wakes the page when its future is to be
 /// polled, and `failed` is told what it said if it traps.
+/// What of the machine's files a plugin is lent: its WASI context, with
+/// the directories it reads and writes in, and those it writes in.
+pub struct Lent {
+    pub wasi: WasiCtx,
+    pub writable: Vec<std::path::PathBuf>,
+}
+
 pub fn instantiate(
     compiled: &Compiled,
-    wasi: WasiCtx,
+    lent: Lent,
     uses: Uses,
     asks: Asks,
     limits: Limits,
@@ -400,7 +407,7 @@ pub fn instantiate(
     let mut store = Store::new(
         &compiled.engine,
         State {
-            wasi,
+            wasi: lent.wasi,
             table: ResourceTable::new(),
             left: left.clone(),
             limits: StoreLimitsBuilder::new().memory_size(limits.memory).build(),
@@ -415,6 +422,13 @@ pub fn instantiate(
             held: held.clone(),
             laid_out: laid_out.clone(),
             agent_program: asks.agent_program.clone(),
+            writable: lent.writable,
+            permits: (asks.permits.as_ref()).map(|permits| Reaching {
+                extension: permits.extension.clone(),
+                declared: permits.declared.clone(),
+                permits: permits.permits.clone(),
+                fetcher: permits.fetcher.clone(),
+            }),
         },
     );
     store.limiter(|state| &mut state.limits);

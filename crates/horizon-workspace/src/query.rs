@@ -1,7 +1,7 @@
 use super::mode::Cursor;
 use super::types::{
-    NodeKey, Pane, PaneId, SessionKind, SessionSummary, Tab, TabGroup, TabGroupId, TabId,
-    TabSummary, Workspace, WorkspaceSession,
+    NodeKey, Pane, PaneId, PaneShows, SessionKind, SessionSummary, Tab, TabGroup, TabGroupId,
+    TabId, TabPane, TabSummary, Workspace, WorkspaceSession,
 };
 use crate::SessionId;
 
@@ -288,8 +288,25 @@ impl Workspace {
                 activity: (self.tab_session_id(tab))
                     .and_then(|session| self.session(session))
                     .and_then(|session| session.activity.clone()),
+                panes: (tab.root.pane_ids().into_iter())
+                    .filter_map(|pane| self.pane(pane))
+                    .map(|pane| self.tab_pane(pane, pane.id == tab.active))
+                    .collect(),
             })
             .collect()
+    }
+
+    fn tab_pane(&self, pane: &Pane, active: bool) -> TabPane {
+        let session = pane.session_id.and_then(|session| self.session(session));
+        TabPane {
+            pane: pane.id,
+            active,
+            shows: match session {
+                Some(session) => PaneShows::Session(session.kind),
+                None => PaneShows::View(pane.plugin.name.clone()),
+            },
+            activity: session.and_then(|session| session.activity.clone()),
+        }
     }
 
     pub fn tab_count(&self) -> usize {

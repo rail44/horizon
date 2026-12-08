@@ -192,7 +192,28 @@ pub struct Asks {
     pub finder: Option<FinderAsks>,
     /// The agent's program.
     pub agent_program: Option<Arc<crate::agent_program::AgentProgram>>,
+    /// What the plugin may reach outside the page.
+    pub permits: Option<PermitAsks>,
 }
+
+/// What a plugin may reach outside the page (`crate::permits`), and its
+/// person, asked of what they have not permitted.
+#[derive(Clone)]
+pub struct PermitAsks {
+    /// The extension's name, which what it is permitted is kept under.
+    pub extension: String,
+    /// What its manifest says it reaches.
+    pub declared: crate::permits::Declared,
+    pub permits: Arc<crate::permits::Permits>,
+    /// What makes a request for what a URL names.
+    pub fetcher: crate::fetch::Fetcher,
+    /// Asks its person whether it may, and answers once they have said.
+    pub ask: Rc<dyn Fn(crate::permits::Reach, Permitted)>,
+}
+
+/// Where a person's answer goes: that the reach is permitted, or why it
+/// is not.
+pub type Permitted = tokio::sync::oneshot::Sender<Result<(), String>>;
 
 /// What the host does with the shell's theme for a plugin.
 #[derive(Clone)]
@@ -256,6 +277,9 @@ pub(super) enum Asked {
     /// bytes, its answer going back to the plugin's task that waits for it.
     ReadFile(String, String, u64, FileAnswer),
     Session(SessionAsk),
+    /// Whether its person permits a reach, the answer going back to the
+    /// plugin's task that waits for it.
+    Permit(crate::permits::Reach, Permitted),
     OpenModal(NodeId, Arc<ModalThere>),
     CloseModal(NodeId),
     SetCursor(NodeId, Option<String>),
@@ -372,6 +396,13 @@ impl Loaded {
             Asked::Session(ask) => {
                 if let Some(sessions) = &self.asks.sessions {
                     (sessions.act)(ask);
+                }
+            }
+            // (With nobody to ask, the answer is dropped, which the
+            // plugin's task hears.)
+            Asked::Permit(reach, answer) => {
+                if let Some(permits) = &self.asks.permits {
+                    (permits.ask)(reach, answer);
                 }
             }
             Asked::OpenModal(node, closed) => {

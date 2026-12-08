@@ -18,7 +18,7 @@ use horizon_workspace::commands::CommandId;
 use horizon_workspace::types::{LayoutNode, NodeKey, TabGroupId, TabId, TabSummary};
 use horizon_workspace::{Cursor, PaneId, SplitAxis, Workspace};
 
-use super::{Placement, Shell, activity, chooser, styles};
+use super::{Placement, Shell, chooser, styles, tab_panes};
 
 /// The tree without its weights: what the boxes are built from. A
 /// boundary dragged changes weights only, and builds nothing.
@@ -453,6 +453,15 @@ fn strip(shell: Shell, group: TabGroupId) -> El {
                             _ => None,
                         }
                     };
+                    let panes = move |active: bool| {
+                        Accessor::from(move || {
+                            tab(index).map_or_default(|tab| {
+                                let icon_of = |plugin: &str| shell.view_icon(plugin);
+                                tab_panes::drawn(&tab.panes, active, icon_of)
+                            })
+                        })
+                        .map_keyed(|item| tab_panes::view(item.get()))
+                    };
                     label
                         .class(styles::TAB_LABEL)
                         .when(
@@ -475,11 +484,15 @@ fn strip(shell: Shell, group: TabGroupId) -> El {
                             (shell.model.with(Workspace::cursor_group) == Some(group))
                                 .then_some(styles::FOCUSED)
                         })
-                        .child(el("div").class(styles::TITLE).text(move || {
-                            tab(index).map_or_default(|tab| {
-                                activity::marked(tab.activity.as_ref(), tab.title)
-                            })
-                        }))
+                        // The pane it is titled after before the title, the
+                        // others after it.
+                        .children(panes(true))
+                        .child(
+                            el("div")
+                                .class(styles::TITLE)
+                                .text(move || tab(index).map_or_default(|tab| tab.title)),
+                        )
+                        .children(panes(false))
                         // Closing a tab detaches the sessions in it.
                         .child(
                             el("div")

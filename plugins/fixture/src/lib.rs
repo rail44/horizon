@@ -10,11 +10,13 @@ mod views;
 #[horizon_ui::plugin(
     name = "fixture",
     title = "Fixture",
+    access(fetch = ["first.example", "second.example"], start = true),
     uses = [
         "modal",
         "workspace",
         "agent-program",
         "process",
+        "network",
         "horizon-ext:fixture-provider/counter",
         "horizon-ext:agent/sessions"
     ]
@@ -50,8 +52,8 @@ mod fixture {
         }
     }
 
-    /// One of the fixture's views, by its name.
-    #[view(pane)]
+    /// One of the fixture's views, by its name. (Its icon: a circle.)
+    #[view(pane, icon = "icon.svg")]
     pub mod named {
         use horizon_ui::commands::Command;
         use horizon_ui::guest::Place;

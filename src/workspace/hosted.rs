@@ -103,6 +103,7 @@ pub struct Summary {
     pub directory: Option<String>,
     pub doing: String,
     pub app: Option<String>,
+    pub icon: Option<String>,
     pub detail: Option<String>,
     pub attention: Option<Attention>,
     pub working: bool,
@@ -117,6 +118,7 @@ impl From<given::Summary> for Summary {
             directory: given.directory,
             doing: given.doing,
             app: given.app,
+            icon: given.icon,
             detail: given.detail,
             attention: given.attention.map(|attention| match attention {
                 given::Attention::Approval => Attention::Approval,
@@ -407,6 +409,7 @@ impl Shell {
         let doing = Some(Doing::Hosted(HostedActivity {
             state: summary.doing.clone(),
             app: summary.app,
+            icon: summary.icon,
             attention: summary.attention,
             working: summary.working,
             present: summary.present,

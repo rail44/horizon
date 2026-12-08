@@ -291,6 +291,9 @@ impl DoingState {
             } => Doing::Hosted(HostedActivity {
                 state,
                 app,
+                // (Not kept: its host gives it again with what it says of
+                // the session.)
+                icon: None,
                 attention: match attention {
                     Some(attention) => Some(Attention::from_label(&attention)?),
                     None => None,

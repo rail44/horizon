@@ -11,6 +11,8 @@ edition = "2024"
 horizon-ui = { path = "../horizon-ui" }
 keyboard-types = "0.8"
 pulldown-cmark = "0.13"
+# An icon drawn from an SVG's text (`GivenIcon`).
+roxmltree = "0.21"
 
 [dev-dependencies]
 horizon-theme-css = { path = "../horizon-theme-css" }

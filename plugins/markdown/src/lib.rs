@@ -12,7 +12,10 @@ mod view;
 #[horizon_ui::plugin(name = "markdown", title = "Markdown", access(read = ["/"]))]
 mod markdown {
     /// A pane's view of a Markdown file, which a link followed moves.
-    #[view(pane)]
+    #[view(
+        pane,
+        icon = "../../crates/horizon-components/icons/phosphor/file-text.svg"
+    )]
     pub mod document {
         use std::path::PathBuf;
 

@@ -208,6 +208,7 @@ impl Shell {
             provided: Some(self.provided_asks()),
             finder: Some(self.finder_asks(extension.name)),
             agent_program: kept.agent_program.clone(),
+            permits: Some(self.permit_asks(extension)),
         };
         // (The shell's, not that of whatever asked first: the instance
         // outlives it.)

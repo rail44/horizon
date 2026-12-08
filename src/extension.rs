@@ -82,6 +82,9 @@ struct ManifestView {
     /// What it is called among several.
     #[serde(default)]
     title: Option<String>,
+    /// Its icon, an SVG's text.
+    #[serde(default)]
+    icon: Option<String>,
     /// How each parameter of `create` is asked for, by the parameter's name.
     #[serde(default)]
     create: BTreeMap<String, ManifestParameter>,
@@ -123,6 +126,13 @@ struct Access {
     /// may begin with [`DATA`].
     #[serde(default)]
     write: Vec<String>,
+    /// The hosts it fetches from, each of which its person permits
+    /// (`crate::permits`).
+    #[serde(default)]
+    fetch: Vec<String>,
+    /// Whether it starts programs, each of which its person permits.
+    #[serde(default)]
+    start: bool,
 }
 
 /// Where a lent directory begins when it is in Horizon's own data:
@@ -229,6 +239,8 @@ pub struct Extension {
     /// and to write in too.
     read: Vec<String>,
     write: Vec<String>,
+    /// What it says it reaches outside the page: its fetches and starts.
+    reaches: crate::permits::Declared,
     /// What of the host's beyond the document it says it uses: the rest
     /// is not given to it, whoever shows it.
     uses: Uses,
@@ -247,6 +259,8 @@ pub struct View {
     pub named: &'static str,
     /// What it is called: its own title, else the extension's.
     pub title: String,
+    /// Its icon, an SVG's text, where its manifest says one.
+    pub icon: Option<String>,
     /// What a pane keeps of it: the type its `mount` takes an `option`
     /// of. None when its panes keep nothing (its `mount` takes nothing).
     state: Option<Type>,
@@ -588,6 +602,7 @@ fn matched_views(
             named,
             name: kept(name),
             title: of_view.title.unwrap_or_else(|| plugin.title.clone()),
+            icon: of_view.icon,
             state,
             creates,
         });
@@ -688,6 +703,10 @@ impl Extension {
             compiled,
             read: manifest.access.read,
             write: manifest.access.write,
+            reaches: crate::permits::Declared {
+                fetch: manifest.access.fetch,
+                start: manifest.access.start,
+            },
             uses: Uses::new(manifest.uses)?,
             provides,
         })
@@ -704,6 +723,11 @@ impl Extension {
         self.instantiate_within(asks, Limits::default(), wake, failed)
     }
 
+    /// What its manifest says it reaches outside the page.
+    pub fn reaches(&self) -> &crate::permits::Declared {
+        &self.reaches
+    }
+
     /// [`Self::instantiate`], ended past `limits` in place of the host's
     /// own.
     pub fn instantiate_within(
@@ -715,6 +739,7 @@ impl Extension {
     ) -> Result<Running, String> {
         let mut wasi = WasiCtxBuilder::new();
         let mut in_data = false;
+        let mut writable = Vec::new();
         let named = (self.read.iter().map(|named| (named, FsPerms::ReadOnly)))
             .chain(self.write.iter().map(|named| (named, FsPerms::ReadWrite)));
         for (named, perms) in named {
@@ -723,6 +748,7 @@ impl Extension {
             let said = |error: &dyn std::fmt::Display| format!("{}: {error}", directory.display());
             if matches!(perms, FsPerms::ReadWrite) {
                 std::fs::create_dir_all(&directory).map_err(|error| said(&error))?;
+                writable.push(directory.clone());
             }
             let path = directory.to_string_lossy();
             wasi.preopened_dir(&directory, &*path, perms)
@@ -733,9 +759,13 @@ impl Extension {
         if let Some(home) = data_home().filter(|_| in_data) {
             wasi.env("HORIZON_DATA_HOME", home.to_string_lossy());
         }
+        let lent = crate::plugin_host::Lent {
+            wasi: wasi.build(),
+            writable,
+        };
         let loaded = instantiate(
             &self.compiled,
-            wasi.build(),
+            lent,
             self.uses.clone(),
             asks,
             limits,

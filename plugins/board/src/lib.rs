@@ -55,7 +55,11 @@ mod board {
     }
 
     /// The tasks of a project's board.
-    #[view(pane, title = "Board")]
+    #[view(
+        pane,
+        title = "Board",
+        icon = "../../crates/horizon-components/icons/phosphor/kanban.svg"
+    )]
     pub mod list {
         use horizon_ui::{Accessor, Component, El};
 
@@ -85,7 +89,11 @@ mod board {
     }
 
     /// One task's thread.
-    #[view(pane, title = "Thread")]
+    #[view(
+        pane,
+        title = "Thread",
+        icon = "../../crates/horizon-components/icons/phosphor/chat-circle-text.svg"
+    )]
     pub mod thread {
         use horizon_ui::{Accessor, Component, El};
 

@@ -146,13 +146,28 @@ impl super::horizon::ui::agent_program::Host for State {
             return Ok(Vec::new());
         };
         Ok((program.agents.iter())
-            .map(|agent| super::horizon::ui::agent_program::Agent {
-                name: agent.name.clone(),
-                command: std::iter::once(agent.program.to_string_lossy().into_owned())
-                    .chain(agent.args.iter().cloned())
-                    .collect(),
+            .map(|agent| {
+                use horizon_config::AgentStart;
+                let (command, registry) = match &agent.start {
+                    AgentStart::Command { program, args } => {
+                        let program = program.to_string_lossy().into_owned();
+                        let command = std::iter::once(program).chain(args.iter().cloned());
+                        (command.collect(), None)
+                    }
+                    AgentStart::Registry(id) => (Vec::new(), Some(id.clone())),
+                };
+                super::horizon::ui::agent_program::Agent {
+                    name: agent.name.clone(),
+                    command,
+                    registry,
+                }
             })
             .collect())
+    }
+
+    fn platform(&mut self) -> wasmtime::Result<String> {
+        self.may("agent-program", "platform")?;
+        Ok(crate::agent_program::platform())
     }
 
     fn mcp_servers(
@@ -170,24 +185,116 @@ impl super::horizon::ui::agent_program::Host for State {
     }
 }
 
+/// Whether the plugin may `reach`: at once where its manifest does not
+/// say it or its person has permitted it, else once they have answered.
+/// An error is why it may not.
+async fn permitted<T: Send>(
+    accessor: &Accessor<T, HasSelf<State>>,
+    reach: crate::permits::Reach,
+) -> Result<(), String> {
+    use crate::permits::Standing;
+    let asked = accessor.with(|mut access| {
+        let state = access.get();
+        let Some(reaching) = &state.permits else {
+            return Err("nobody is there to permit this plugin".to_string());
+        };
+        let standing = (reaching.permits).standing(&reaching.extension, &reaching.declared, &reach);
+        match standing {
+            Standing::Permitted => Ok(None),
+            Standing::Unsaid(why) => Err(why),
+            Standing::Unasked => {
+                let (answer, answered) = tokio::sync::oneshot::channel();
+                state.ask(Asked::Permit(reach, answer));
+                Ok(Some(answered))
+            }
+        }
+    })?;
+    match asked {
+        None => Ok(()),
+        // (Whoever shows the plugin asks its person once the poll this
+        // was asked in is over.)
+        Some(answered) => (answered.await)
+            .unwrap_or_else(|_| Err("nobody is there to permit this plugin".to_string())),
+    }
+}
+
 impl super::horizon::ui::process::Host for State {}
 
 impl<T: Send> super::horizon::ui::process::HostWithStore<T> for HasSelf<State> {
     async fn start(
         accessor: &Accessor<T, Self>,
         name: String,
+        command: Vec<String>,
     ) -> wasmtime::Result<Result<Resource<crate::agent_program::AgentProcess>, String>> {
-        accessor.with(|mut access| {
+        let program = accessor.with(|mut access| -> wasmtime::Result<_> {
             let state = access.get();
             state.may("process", "start")?;
-            let Some(program) = state.agent_program.clone() else {
-                return Ok(Err("no program is given to this plugin".to_string()));
-            };
-            match program.start(&name) {
-                Ok(process) => Ok(Ok(state.table.push(process)?)),
-                Err(error) => Ok(Err(error)),
-            }
+            Ok(state.agent_program.clone())
+        })?;
+        let Some(program) = program else {
+            return Ok(Err("no program is given to this plugin".to_string()));
+        };
+        if command.is_empty() {
+            return Ok(Err("a command names its program first".to_string()));
+        }
+        let reach = crate::permits::Reach::Start {
+            command: command.clone(),
+        };
+        if let Err(why) = permitted(accessor, reach).await {
+            return Ok(Err(why));
+        }
+        accessor.with(|mut access| match program.start(&name, &command) {
+            Ok(process) => Ok(Ok(access.get().table.push(process)?)),
+            Err(error) => Ok(Err(error)),
         })
+    }
+}
+
+impl super::horizon::ui::network::Host for State {}
+
+impl<T: Send> super::horizon::ui::network::HostWithStore<T> for HasSelf<State> {
+    async fn fetch(
+        accessor: &Accessor<T, Self>,
+        url: String,
+    ) -> wasmtime::Result<Result<StreamReader<u8>, String>> {
+        use crate::fetch::Fetched;
+        let fetcher = accessor.with(|mut access| -> wasmtime::Result<_> {
+            let state = access.get();
+            state.may("network", "fetch")?;
+            Ok((state.permits.as_ref()).map(|reaching| reaching.fetcher.clone()))
+        })?;
+        let Some(fetcher) = fetcher else {
+            return Ok(Err("nobody is there to permit this plugin".to_string()));
+        };
+        let mut url = url;
+        for _ in 0..=crate::fetch::MOST_REDIRECTS {
+            // Each host it goes to is permitted, a redirect's too.
+            let reach = match crate::permits::Reach::fetch(&url) {
+                Ok(reach) => reach,
+                Err(why) => return Ok(Err(why)),
+            };
+            if let Err(why) = permitted(accessor, reach).await {
+                return Ok(Err(why));
+            }
+            let (answer, answered) = tokio::sync::oneshot::channel();
+            let (fetching, asked) = (fetcher.clone(), url.clone());
+            std::thread::spawn(move || _ = answer.send(fetching(&asked)));
+            let fetched = (answered.await).unwrap_or_else(|_| Err(format!("{url}: no answer")));
+            match fetched {
+                Ok(Fetched::Body(body)) => {
+                    return accessor.with(|access| {
+                        let body = process_streams::OutputBytes(Some(body));
+                        Ok(Ok(StreamReader::new(access, body)?))
+                    });
+                }
+                Ok(Fetched::Moved(to)) => match crate::fetch::moved_to(&url, &to) {
+                    Ok(to) => url = to,
+                    Err(why) => return Ok(Err(why)),
+                },
+                Err(why) => return Ok(Err(why)),
+            }
+        }
+        Ok(Err(format!("{url}: too many redirects")))
     }
 }
 
@@ -390,6 +497,30 @@ impl super::horizon::ui::files::Host for State {
         self.ask(Asked::OpenFile(path));
         Ok(())
     }
+
+    fn set_executable(&mut self, path: String) -> wasmtime::Result<Result<(), String>> {
+        Ok(executable(&self.writable, std::path::Path::new(&path)))
+    }
+}
+
+/// Makes the file at `path` one that can be run, by whoever can read it,
+/// where it is in one of `writable`.
+fn executable(writable: &[std::path::PathBuf], path: &std::path::Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let said = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
+    let file = path.canonicalize().map_err(|error| said(&error))?;
+    let lent = (writable.iter())
+        .filter_map(|directory| directory.canonicalize().ok())
+        .any(|directory| file.starts_with(directory));
+    if !lent || !file.is_file() {
+        return Err(said(&"not a file in a directory lent to write in"));
+    }
+    let mut permissions = std::fs::metadata(&file)
+        .map_err(|error| said(&error))?
+        .permissions();
+    let mode = permissions.mode();
+    permissions.set_mode(mode | ((mode & 0o444) >> 2));
+    std::fs::set_permissions(&file, permissions).map_err(|error| said(&error))
 }
 
 impl super::finder_imports::horizon::ui::finder::Host for State {}

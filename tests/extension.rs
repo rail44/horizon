@@ -164,6 +164,23 @@ impl Opened {
 
     /// `horizon new fixture.named <view>`: a pane of one of the fixture's
     /// views, with the keys.
+    /// Permits what the question over the workspace asks, with its key.
+    fn permit(&self) {
+        use horizon_ui::blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
+        self.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
+            key: Key::Character("y".into()),
+            code: keyboard_types::Code::KeyY,
+            modifiers: Modifiers::default(),
+            location: keyboard_types::Location::Standard,
+            is_auto_repeating: false,
+            is_composing: false,
+            state: KeyState::Pressed,
+            text: Some("y".into()),
+        }));
+        self.app.resolve();
+        self.until("the question left", || self.shell.modal().is_none());
+    }
+
     fn new_fixture(&self, view: &str) {
         let answer = self.ask(
             "new",
@@ -1233,10 +1250,12 @@ fn a_call_that_waits_whose_caller_goes_no_longer_keeps_the_provider() {
     opened.until("the provider let go of", || opened.shell.providing() == 0);
 }
 
-/// The agent's program, which the shell starts for an extension: what is
-/// sent to it, and what it writes, carried line by line.
+/// The agent's program, which the shell starts for an extension once its
+/// person permits it, Horizon's own as any other: what is sent to it, and
+/// what it writes, carried line by line.
 #[test]
 fn an_extension_starts_the_agents_program_and_speaks_with_it() {
+    use horizon::workspace::Modal;
     let opened = open_with(Opening {
         extensions: vec![fixture()],
         agent_program: Some(Arc::new(horizon::agent_program::AgentProgram::own(
@@ -1245,11 +1264,83 @@ fn an_extension_starts_the_agents_program_and_speaks_with_it() {
         ..Opening::default()
     });
     opened.new_fixture("program");
+    opened.until("the question", || {
+        matches!(opened.shell.modal(), Some(Modal::Permit(_)))
+    });
+    let text = opened.text();
+    assert!(text.contains("Let “Fixture” start cat?"), "{text}");
+    opened.permit();
     opened.until("what the program wrote", || {
         opened
             .text()
             .contains(r#"heard {"jsonrpc":"2.0","method":"hello"}"#)
     });
+}
+
+/// A shell with the fixture, whose requests are answered by the test:
+/// `first.example` sends them on to `second.example`, which answers
+/// `hello`. The fixture's person has permitted `first.example`.
+fn the_fixture_fetching() -> Opened {
+    use horizon::fetch::Fetched;
+    let fetcher: horizon::fetch::Fetcher = Arc::new(|url| match url {
+        "https://first.example/thing" => Ok(Fetched::Moved("https://second.example/other".into())),
+        "https://second.example/other" => {
+            let (sent, body) = tokio::sync::mpsc::unbounded_channel();
+            sent.send(b"hel".to_vec()).unwrap();
+            sent.send(b"lo".to_vec()).unwrap();
+            Ok(Fetched::Body(body))
+        }
+        _ => Err(format!("{url}: not there")),
+    });
+    let mut config = horizon_config::RawConfig::default();
+    let grant = horizon_config::RawExtensionGrant {
+        fetch: vec!["first.example".to_string()],
+        ..Default::default()
+    };
+    config.grants.extension.insert("fixture".to_string(), grant);
+    open_with(Opening {
+        extensions: vec![fixture()],
+        fetcher: Some(fetcher),
+        config,
+        ..Opening::default()
+    })
+}
+
+/// What a URL names is fetched for an extension, each host it goes to
+/// permitted: one permitted already is not asked about, and the one it is
+/// sent on to is.
+#[test]
+fn an_extension_fetches_from_each_host_its_person_permits() {
+    use horizon::workspace::Modal;
+    let opened = the_fixture_fetching();
+    opened.new_fixture("fetched");
+    opened.until("the question", || {
+        matches!(opened.shell.modal(), Some(Modal::Permit(_)))
+    });
+    let text = opened.text();
+    assert!(
+        text.contains("Let “Fixture” fetch from second.example?"),
+        "{text}"
+    );
+    assert!(text.contains("https://second.example/other"), "{text}");
+    opened.permit();
+    opened.until("what was fetched", || {
+        opened.text().contains("fetched hello")
+    });
+}
+
+/// A host the extension's manifest does not name is refused, unasked.
+#[test]
+fn a_host_an_extension_does_not_name_is_refused_unasked() {
+    let opened = the_fixture_fetching();
+    opened.new_fixture("fetched-elsewhere");
+    opened.until("the refusal", || opened.text().contains("not fetched"));
+    let text = opened.text();
+    assert!(
+        text.contains("elsewhere.example is not in this plugin's access.fetch"),
+        "{text}"
+    );
+    assert!(opened.shell.modal().is_none());
 }
 
 /// A session the provider hosts (`horizon:ui/hosted-sessions`), kept by
@@ -1281,6 +1372,48 @@ fn the_workspace_keeps_a_session_an_extension_hosts() {
         })
     });
     assert_eq!(opened.shell.providing(), 1, "what the workspace keeps");
+}
+
+/// A pane of a view of no session is drawn on its tab by the icon its
+/// extension's manifest says.
+#[test]
+fn a_views_pane_is_drawn_on_its_tab_by_the_icon_its_manifest_says() {
+    let opened = open_with(Opening {
+        extensions: vec![fixture()],
+        ..Opening::default()
+    });
+    opened.new_fixture("heard");
+    opened.until("the view's icon on its tab", || {
+        let page = opened.app.document().borrow().root_element().id;
+        let labels = horizon_ui::testing::find(&opened.app, page, "tab-label");
+        let document = opened.app.document();
+        let document = document.borrow();
+        (labels.iter()).any(|label| {
+            let icons = horizon_ui::testing::find(&opened.app, *label, "pane-icon");
+            (icons.iter()).any(|icon| {
+                let node = document.get_node(*icon).unwrap();
+                let svg = document.get_node(node.children[0]).unwrap();
+                (svg.children.iter()).any(|child| {
+                    (document.get_node(*child).unwrap().element_data())
+                        .is_some_and(|element| &*element.name.local == "circle")
+                })
+            })
+        })
+    });
+}
+
+/// The name and the icon the extension gives its session's program are
+/// the workspace's to show.
+#[test]
+fn the_icon_an_extension_gives_its_session_is_the_workspaces() {
+    use horizon_workspace::types::Doing;
+    let (opened, session) = a_hosted_session();
+    let activity = opened.summary(session).and_then(|summary| summary.activity);
+    let Some(Doing::Hosted(hosted)) = activity.map(|activity| activity.doing) else {
+        panic!("the session's activity");
+    };
+    assert_eq!(hosted.app.as_deref(), Some("provided"));
+    assert!(hosted.icon.is_some_and(|icon| icon.contains("<circle")));
 }
 
 /// What the extension says of the session changes, and the session list
@@ -1562,6 +1695,7 @@ fn an_agent_session() -> (Opened, PathBuf, String, SessionId) {
     program_config.agents.push(configured);
     let opened = open_with(Opening {
         extensions: vec![built("agent"), built("sessions")],
+        config: support::permitting("agent", &program),
         agent_program: Some(program),
         ..Opening::default()
     });
@@ -1651,6 +1785,7 @@ fn an_agent_session_the_agent_has_not_is_out_of_reach() {
     let (_dir, program) = offline_agent();
     let opened = open_with(Opening {
         extensions: vec![built("agent")],
+        config: support::permitting("agent", &program),
         agent_program: Some(program),
         ..Opening::default()
     });
@@ -1675,6 +1810,7 @@ fn an_agent_session_goes_on_when_its_extension_is_used_from_a_file() {
     let (dir, program) = offline_agent();
     let opened = open_with(Opening {
         extensions: vec![built("agent")],
+        config: support::permitting("agent", &program),
         agent_program: Some(program),
         ..Opening::default()
     });
@@ -1736,6 +1872,7 @@ fn the_agent_extension_starts_a_session_another_extension_prompts() {
     let (dir, program) = offline_agent();
     let opened = open_with(Opening {
         extensions: vec![fixture(), built("agent")],
+        config: support::permitting("agent", &program),
         agent_program: Some(program),
         ..Opening::default()
     });

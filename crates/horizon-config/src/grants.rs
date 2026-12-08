@@ -72,6 +72,27 @@ use serde::Deserialize;
 pub struct RawGrantsConfig {
     /// `[[grants.project]]`, in file order.
     pub project: Vec<RawProjectGrant>,
+    /// `[grants.extension.<name>]`: what the extension of that name is
+    /// permitted to reach outside the page
+    /// (`docs/extension-boundary-design.md`).
+    pub extension: std::collections::BTreeMap<String, RawExtensionGrant>,
+}
+
+/// One `[grants.extension.<name>]` entry: what its person has permitted
+/// the extension, of what its manifest says it reaches.
+///
+/// ```toml
+/// [grants.extension.agent]
+/// fetch = ["cdn.agentclientprotocol.com"]
+/// start = ["npx"]
+/// ```
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct RawExtensionGrant {
+    /// The hosts it fetches from, by name.
+    pub fetch: Vec<String>,
+    /// The programs it starts, each by its name as a command writes it.
+    pub start: Vec<String>,
 }
 
 /// One `[[grants.project]]` entry, exactly as written in the file --

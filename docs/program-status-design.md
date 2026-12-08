@@ -70,13 +70,19 @@ its owner for.
 | `failed` | `error` | `failed` |
 | `unseen` | `done`, not seen | `completed`, not seen |
 
-- **Tab strip** — a mark before the title of a tab whose titled session
-  has an activity (`src/workspace/activity.rs`, `mark`): `?` for
-  `approval`, `input`, `login` and `blocked`, `!` for `failed`, `●` for
-  `unseen`; otherwise `◐` at work and `✳` at rest. A program that is
+- **Tab strip** — each pane of a tab is drawn on its label by its icon,
+  the one the tab is titled after before the title and the others after
+  it, five at most and how many more (`src/workspace/tab_panes.rs`, board
+  #149): a terminal's, the icon a session's host gives (an agent of the
+  ACP registry's), a hosted session's otherwise, and a view's as its
+  extension's manifest says. A dot at the icon's corner says what its
+  session is doing (`src/workspace/activity.rs`, `dot`): the warning
+  color for `approval`, `input`, `login` and `blocked`, the danger color
+  for `failed`, the accent for `unseen`, and at work the information
+  color, fading in and out; a session at rest has none. A program that is
   answered leaves out the mark it puts in its own title otherwise (Claude
-  Code's `✳` and `◐`), which is why the tab draws one. The mark is text in
-  the tab's label, not a designed indicator.
+  Code's `✳` and `◐`), and its tab shows no title of its own of being at
+  rest.
 - **The list of sessions** (`plugins/sessions`, in a pane or as the
   list over the workspace) — a row is two lines, as Zed's list of threads
   draws one (board #95): an icon for the attention or `working`, which

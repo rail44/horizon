@@ -1,6 +1,6 @@
 //! What a session is doing, as the shell takes it in from the two
-//! runtimes and as it words it: the mark before a tab's title, the line in
-//! the session manager, and the entry `horizon sessions` answers with.
+//! runtimes and as it shows it: the dot on its pane's icon on a tab's
+//! label, and the entry `horizon sessions` answers with.
 
 use horizon_control::contract::ActivityEntry;
 use horizon_terminal_core::{ProgramBlockedOn, TerminalProgramStatus};
@@ -37,28 +37,41 @@ pub(super) fn reported(status: TerminalProgramStatus) -> (Doing, Option<String>)
     (doing, status.message)
 }
 
-/// The mark before a tab's title, for a session there is one for. A
-/// program that reports leaves out the mark it would put in its own title
-/// (Claude Code's `✳` and `◐`), so the two it had are kept as they were,
-/// and what it could not say there has a mark of its own. An agent
-/// session has the same marks.
-pub(super) fn mark(activity: &SessionActivity) -> Option<&'static str> {
-    Some(match activity.attention() {
-        Some(Attention::Unseen) => "●",
-        Some(Attention::Failed) => "!",
-        Some(Attention::Approval | Attention::Input | Attention::Login | Attention::Blocked) => "?",
-        None if activity.working() => "◐",
-        None if activity.present() => "✳",
-        None => return None,
-    })
+/// What a session is doing, as a dot on its pane's icon shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Dot {
+    /// It waits on its person: to approve, to answer, to log in.
+    Waits,
+    Failed,
+    /// It finished something its person has not looked at.
+    Unseen,
+    /// It is at work: the dot fades in and out.
+    Working,
 }
 
-/// A tab's title with its session's mark before it.
-pub(super) fn marked(activity: Option<&SessionActivity>, title: String) -> String {
-    match activity.and_then(mark) {
-        Some(mark) => format!("{mark} {title}"),
-        None => title,
+impl Dot {
+    pub(super) fn class(self) -> horizon_ui::Class {
+        match self {
+            Self::Waits => super::styles::WAITS,
+            Self::Failed => super::styles::FAILED,
+            Self::Unseen => super::styles::UNSEEN,
+            Self::Working => super::styles::WORKING,
+        }
     }
+}
+
+/// The dot on a session's pane's icon, for a session doing something; a
+/// session at rest has none.
+pub(super) fn dot(activity: &SessionActivity) -> Option<Dot> {
+    Some(match activity.attention() {
+        Some(Attention::Unseen) => Dot::Unseen,
+        Some(Attention::Failed) => Dot::Failed,
+        Some(Attention::Approval | Attention::Input | Attention::Login | Attention::Blocked) => {
+            Dot::Waits
+        }
+        None if activity.working() => Dot::Working,
+        None => return None,
+    })
 }
 
 /// A session's activity as `horizon sessions` answers with it.
@@ -100,6 +113,7 @@ mod tests {
         SessionActivity {
             doing: Doing::Hosted(HostedActivity {
                 app: None,
+                icon: None,
                 state: word.to_string(),
                 attention: (word == "waiting-for-approval").then_some(Attention::Approval),
                 working: matches!(word, "running" | "running-a-tool"),
@@ -115,10 +129,10 @@ mod tests {
     #[test]
     fn finished_work_is_marked_as_news_until_it_is_seen() {
         for mut done in [program(ProgramState::Done), agent("completed")] {
-            assert_eq!(mark(&done), Some("●"));
+            assert_eq!(dot(&done), Some(Dot::Unseen));
             assert_eq!(entry(done.clone()).attention.as_deref(), Some("unseen"));
             done.seen = true;
-            assert_eq!(mark(&done), Some("✳"));
+            assert_eq!(dot(&done), None);
             assert_eq!(entry(done.clone()).attention, None);
         }
     }
@@ -131,13 +145,13 @@ mod tests {
         };
         status.blocked_on = Some(BlockedOn::Permission);
         blocked.detail = Some("approve Bash: touch notes.txt".into());
-        assert_eq!(mark(&blocked), Some("?"));
+        assert_eq!(dot(&blocked), Some(Dot::Waits));
         assert_eq!(
             entry(blocked.clone()).detail.as_deref(),
             Some("approve Bash: touch notes.txt")
         );
         let waiting = agent("waiting-for-approval");
-        assert_eq!(mark(&waiting), Some("?"));
+        assert_eq!(dot(&waiting), Some(Dot::Waits));
         assert_eq!(entry(waiting).attention.as_deref(), Some("approval"));
 
         let mut long = program(ProgramState::Error);
@@ -145,19 +159,17 @@ mod tests {
             unreachable!()
         };
         status.app = None;
-        assert_eq!(mark(&long), Some("!"));
+        assert_eq!(dot(&long), Some(Dot::Failed));
     }
 
     #[test]
-    fn a_session_at_work_or_at_rest_is_marked_and_one_that_is_not_there_is_not() {
-        assert_eq!(mark(&program(ProgramState::Working)), Some("◐"));
-        assert_eq!(mark(&agent("running-a-tool")), Some("◐"));
-        assert_eq!(mark(&program(ProgramState::Idle)), Some("✳"));
-        assert_eq!(mark(&agent("waiting-for-input")), Some("✳"));
+    fn a_session_at_work_has_a_dot_and_one_at_rest_or_not_there_has_none() {
+        assert_eq!(dot(&program(ProgramState::Working)), Some(Dot::Working));
+        assert_eq!(dot(&agent("running-a-tool")), Some(Dot::Working));
+        assert_eq!(dot(&program(ProgramState::Idle)), None);
+        assert_eq!(dot(&agent("waiting-for-input")), None);
         for gone in ["loading", "unavailable", "terminated"] {
-            assert_eq!(mark(&agent(gone)), None);
+            assert_eq!(dot(&agent(gone)), None);
         }
-        assert_eq!(marked(None, "notes".into()), "notes");
-        assert_eq!(marked(Some(&agent("running")), "notes".into()), "◐ notes");
     }
 }

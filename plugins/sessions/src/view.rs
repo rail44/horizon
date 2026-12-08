@@ -20,7 +20,7 @@ use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use horizon_components::{
-    AlertDialog, Dialog, Icon, LIST_ROW, MenuButton, MenuItem, MenuLabel, ROW_SELECTED,
+    AlertDialog, Dialog, GivenIcon, Icon, LIST_ROW, MenuButton, MenuItem, MenuLabel, ROW_SELECTED,
     when_keys_leave,
 };
 use horizon_ui::blitz_traits::events::DomEventData;
@@ -343,22 +343,27 @@ fn row(state: State, this: Accessor<Row>, run: Run, within: El) -> El {
     };
     // Two lines, each there whatever the session is doing, so a row is as
     // tall whichever: its title, with what state it is in by an icon in
-    // the place of its kind's; under it its kind, the state's word and its
-    // words. At the row's end its menu, and since when under it. A session
+    // the place of its kind's (its program's, where its host gives one);
+    // under it its kind, the state's word and its words. At the row's end its menu, and since when under it. A session
     // no pane shows has its title muted.
     let tone_of = move || this.with(|row| list::chip(&row.session).map(|_| tone(&row.session)));
     let word = move || this.with(|row| list::chip(&row.session).map(str::to_string));
     let terminal = move || this.with(|row| row.session.kind == "terminal");
+    let given = move || {
+        this.with(|row| (row.session.activity.as_ref()).and_then(|activity| activity.icon.clone()))
+    };
     let lead = el("span").class(styles::LEAD).class(tone_of).children(
-        Accessor::from(move || vec![(word(), terminal())]).map_keyed(|item| {
-            let (word, terminal) = &item.get();
-            match (word.as_deref(), terminal) {
-                (Some("working"), _) => Icon::CircleNotch.view().class(styles::TURNING),
-                (Some("failed"), _) => Icon::XCircle.view(),
-                (Some("unseen"), _) => Icon::Circle.view(),
-                (Some(_), _) => Icon::Warning.view(),
-                (None, true) => Icon::TerminalWindow.view(),
-                (None, false) => Icon::Robot.view(),
+        Accessor::from(move || vec![(word(), terminal(), given())]).map_keyed(|item| {
+            let (word, terminal, given) = &item.get();
+            let given = given.as_ref().and_then(|svg| GivenIcon(svg.clone()).view());
+            match (word.as_deref(), terminal, given) {
+                (Some("working"), ..) => Icon::CircleNotch.view().class(styles::TURNING),
+                (Some("failed"), ..) => Icon::XCircle.view(),
+                (Some("unseen"), ..) => Icon::Circle.view(),
+                (Some(_), ..) => Icon::Warning.view(),
+                (None, _, Some(given)) => given,
+                (None, true, None) => Icon::TerminalWindow.view(),
+                (None, false, None) => Icon::Robot.view(),
             }
         }),
     );

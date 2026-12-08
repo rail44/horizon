@@ -11,6 +11,7 @@ mod client;
 mod options;
 mod past;
 mod picker;
+mod registry;
 mod rpc;
 mod shown;
 mod unstarted;
@@ -20,9 +21,11 @@ mod wait;
 #[horizon_ui::plugin(
     name = "agent",
     title = "Agent",
+    access(write = ["{data}/agent/registry"], fetch = ["*"], start = true),
     uses = [
         "agent-program",
         "process",
+        "network",
         "modal",
         "finder.list-files",
         "finder.read-file",
@@ -229,10 +232,18 @@ mod agent {
             "failed" => Some(hosted_sessions::Attention::Failed),
             _ => None,
         };
+        // An agent of the ACP registry is shown by its entry's name and
+        // icon.
+        let shown = crate::registry::shown(session.agent_name());
         hosted_sessions::Summary {
             title,
             directory,
-            app: Some(session.agent_name().to_string()),
+            app: Some(
+                shown
+                    .name
+                    .unwrap_or_else(|| session.agent_name().to_string()),
+            ),
+            icon: shown.icon,
             attention,
             working: matches!(doing.as_str(), "running" | "running-a-tool"),
             present: !matches!(doing.as_str(), "loading" | "unavailable" | "terminated"),
@@ -306,6 +317,14 @@ mod agent {
     // rest, board #114): each a command that starts the job that carries
     // it out, which goes on after the command has returned.
     use horizon_ui::guest::job;
+
+    #[command(
+        title = "Refresh the Agent Registry",
+        description = "Fetch the ACP registry's index again: its agents start at the versions it names now."
+    )]
+    pub async fn refresh_agent_registry() -> Result<String, String> {
+        crate::registry::refresh().await
+    }
 
     #[command(title = "Approve", description = "Allow what a session waits to do.")]
     pub fn approve(session: String, tool_call: String) {

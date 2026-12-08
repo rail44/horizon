@@ -14,7 +14,10 @@
 #[horizon_ui::plugin(name = "components", title = "Components")]
 mod gallery {
     /// Every component, in each of its states.
-    #[view(pane)]
+    #[view(
+        pane,
+        icon = "../../crates/horizon-components/icons/phosphor/squares-four.svg"
+    )]
     pub mod gallery {
         pub struct Gallery;
 

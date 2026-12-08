@@ -10,7 +10,10 @@ mod view;
 #[horizon_ui::plugin(name = "theme-settings", title = "Theme Settings", uses = ["theme"])]
 mod theme_settings {
     /// The theme's seed, to change and save.
-    #[view(pane)]
+    #[view(
+        pane,
+        icon = "../../crates/horizon-components/icons/phosphor/palette.svg"
+    )]
     pub mod settings {
         pub struct Settings;
 

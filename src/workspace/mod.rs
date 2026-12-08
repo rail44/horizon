@@ -66,10 +66,12 @@ mod moving;
 mod naming;
 mod over;
 mod palette;
+mod permit;
 mod picker;
 mod plugins;
 mod reload;
 mod session_feed;
+mod tab_panes;
 mod terminate;
 
 pub(crate) mod styles {
@@ -104,6 +106,23 @@ pub(crate) mod styles {
         .tab-label.active.focused { border-color: var(--accent); }
         .tab-label .title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap;
                             text-overflow: ellipsis; }
+        /* Its panes, each by its icon, the one it is titled after before
+           the title and the others after it; a dot at an icon's corner
+           where its session is doing something, rimmed in the ground. */
+        .tab-label .pane-icon { position: relative; flex: none; display: flex; align-items: center;
+                           margin-right: var(--u8); }
+        .tab-label .title + .pane-icon, .tab-label .pane-icon + .pane-icon, .tab-label .pane-icon + .more-panes {
+            margin-left: var(--u8); margin-right: 0; }
+        .tab-label .more-panes { flex: none; margin-left: var(--u4); font-size: var(--meta-size); }
+        .tab-label .dot { position: absolute; right: calc(var(--u2) * -2); top: calc(var(--u2) * -1.5);
+                          width: calc(var(--u2) * 3); height: calc(var(--u2) * 3);
+                          box-sizing: border-box;
+                          border-radius: 50%; border: calc(var(--line) * 1.5) solid var(--background); }
+        .tab-label .dot.waits { background: var(--chip-warning-text); }
+        .tab-label .dot.failed { background: var(--chip-danger-text); }
+        .tab-label .dot.unseen { background: var(--chip-accent-text); }
+        .tab-label .dot.working { background: var(--chip-info-text);
+                                  animation: fading 1s ease-in-out infinite alternate; }
         .tab-label .close { flex: none; width: var(--u16); text-align: center; border-radius: var(--radius);
                             opacity: 0; }
         .tab-label:hover .close { opacity: 1; }
@@ -238,6 +257,7 @@ pub(crate) mod styles {
            this size too. */
         .picker { width: 560px; max-height: 400px; }
     }
+    @keyframes fading { from { opacity: 1; } to { opacity: 0.25; } }
 "}
 }
 
@@ -320,6 +340,13 @@ pub struct Opening {
     pub notify: Option<Notify>,
     /// The agent's program, for the extension that is its client.
     pub agent_program: Option<Arc<crate::agent_program::AgentProgram>>,
+    /// What each extension is permitted to reach outside the page, and
+    /// the file what is permitted later is written to. None: what
+    /// `config` permits, with what is permitted later kept nowhere.
+    pub permits: Option<Arc<crate::permits::Permits>>,
+    /// What makes the requests extensions fetch with, in place of the
+    /// network: a test's.
+    pub fetcher: Option<crate::fetch::Fetcher>,
     pub reload_terminals: Option<ReloadTerminals>,
     /// Writes a theme's seed to the config file, in place of
     /// `horizon-theme`'s own writing of it: a test's.
@@ -346,6 +373,8 @@ impl Default for Opening {
             open_url: None,
             notify: None,
             agent_program: None,
+            permits: None,
+            fetcher: None,
             reload_terminals: None,
             save_theme: None,
             save: None,
@@ -406,6 +435,9 @@ pub enum Modal {
     MoveTo,
     /// Whether to end this session, asked from a pane's context menu.
     Terminate(SessionId),
+    /// Whether an extension may reach outside the page: this one of the
+    /// questions asked (`permit`).
+    Permit(u64),
 }
 
 /// A list over everything is what it is: another is another list.
@@ -530,6 +562,12 @@ struct Kept {
     /// Where the status bar is shown, and what shows it (`hints`).
     status_place: Cell<Option<El>>,
     status_bar: RefCell<Option<hints::Shown>>,
+    /// What each extension is permitted to reach outside the page, the
+    /// questions its person has not answered, and how many were asked.
+    permits: Arc<crate::permits::Permits>,
+    permit_asking: RefCell<std::collections::VecDeque<permit::Asking>>,
+    permit_asked: Cell<u64>,
+    fetcher: crate::fetch::Fetcher,
     /// The view an extension has over the workspace, and how many were
     /// asked for.
     over: RefCell<Option<Over>>,
@@ -603,6 +641,10 @@ pub struct Shell {
     /// (`hints`).
     status_asked: Accessor<u32>,
     set_status_asked: Setter<u32>,
+    /// How many times extensions were taken in: what is drawn of them
+    /// beside their panes (a view's icon) follows it.
+    extensions_taken: Accessor<u32>,
+    set_extensions_taken: Setter<u32>,
     kept: Stored<Rc<Kept>>,
     root: El,
 }
@@ -1240,6 +1282,7 @@ impl Shell {
         *kept.config.borrow_mut() = config.clone();
         kept.configured_size.set(theme.font_size);
         *kept.keymap.borrow_mut() = Keymap::from_config(config);
+        kept.permits.set(&config.grants.extension);
         self.set_theme.set(theme);
         self.reload_extensions(config.extensions.clone());
     }
@@ -1342,6 +1385,9 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
                 if let Modal::Terminate(session) = modal {
                     return terminate::view(shell, *session);
                 }
+                if let Modal::Permit(asked) = modal {
+                    return permit::view(shell, *asked);
+                }
                 let inside = match modal {
                     Modal::Palette => palette::view(shell),
                     Modal::Chooser(placement) => chooser::view(shell, *placement),
@@ -1351,12 +1397,13 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
                     Modal::Extension(_) => el("div"),
                     Modal::Layouts => layouts::view(shell),
                     Modal::MoveTo => move_to::view(shell),
-                    Modal::Terminate(_) => el("div"),
+                    Modal::Terminate(_) | Modal::Permit(_) => el("div"),
                 };
                 over::view(shell, inside)
             }),
         );
     over::follow_extensions(shell);
+    shell.follow_permits();
     shell.follow_lent_cursor();
     shell.focus_active();
     shell.reload_extensions(configured);
@@ -1393,6 +1440,7 @@ fn open(spawn: Spawn, opening: Opening) -> Shell {
     let (moving, set_moving) = signal(None);
     let (remade, set_remade) = signal(HashMap::new());
     let (status_asked, set_status_asked) = signal(0);
+    let (extensions_taken, set_extensions_taken) = signal(0);
     let shell = Shell {
         model,
         set_model,
@@ -1415,6 +1463,8 @@ fn open(spawn: Spawn, opening: Opening) -> Shell {
         set_remade,
         status_asked,
         set_status_asked,
+        extensions_taken,
+        set_extensions_taken,
         kept: Stored::new(Rc::new(Kept {
             views: std::cell::OnceCell::new(),
             made: RefCell::default(),
@@ -1442,6 +1492,13 @@ fn open(spawn: Spawn, opening: Opening) -> Shell {
             theme_feed: Arc::default(),
             status_place: Cell::new(None),
             status_bar: RefCell::new(None),
+            permits: opening.permits.unwrap_or_else(|| {
+                let granted = &opening.config.grants.extension;
+                Arc::new(crate::permits::Permits::new(granted, None))
+            }),
+            permit_asking: RefCell::default(),
+            permit_asked: Cell::new(0),
+            fetcher: opening.fetcher.unwrap_or_else(crate::fetch::fetcher),
             over: RefCell::default(),
             over_asked: Cell::new(0),
             context_menu_asked: Cell::new(0),

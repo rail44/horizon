@@ -220,7 +220,14 @@ async fn current(name: &str) -> Result<Rc<Generation>, String> {
         newest.wait_ready().await?;
         return Ok(newest);
     }
-    let process = process::start(name.to_string()).await?;
+    let agent = (agents().into_iter())
+        .find(|agent| agent.name == name)
+        .ok_or_else(|| format!("no agent is named `{name}`"))?;
+    let command = match &agent.registry {
+        Some(id) => crate::registry::command(name, id).await?,
+        None => agent.command,
+    };
+    let process = process::start(name.to_string(), command).await?;
     let connection = Connection::new(process);
     let generation = Rc::new(Generation {
         agent: name.to_string(),

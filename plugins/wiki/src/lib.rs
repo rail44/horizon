@@ -21,7 +21,10 @@ mod view;
 )]
 mod wiki {
     /// A pane's view of a page of the wiki, which a link followed moves.
-    #[view(pane)]
+    #[view(
+        pane,
+        icon = "../../crates/horizon-components/icons/phosphor/book-open-text.svg"
+    )]
     pub mod page {
         use std::path::PathBuf;
 

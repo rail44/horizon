@@ -177,7 +177,9 @@ mod fixture_provider {
                 hosted_sessions::Summary {
                     title: Some(format!("hosted {}", &id[..8])),
                     directory: Some("/tmp".to_string()),
-                    app: None,
+                    app: Some("provided".to_string()),
+                    // (What the workspace and the session list are given.)
+                    icon: Some(crate::ICON.to_string()),
                     doing: match times {
                         0 => "running".to_string(),
                         _ => "waiting-for-input".to_string(),
@@ -212,3 +214,6 @@ mod fixture_provider {
         }
     }
 }
+
+/// The icon the fixture's sessions are shown with.
+const ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="8" r="6"/></svg>"#;

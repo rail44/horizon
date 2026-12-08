@@ -56,7 +56,7 @@ pub use dialog::Dialog;
 pub use field::{Field, Prompt};
 pub use floating::FLOATING;
 pub use gallery::gallery;
-pub use icon::Icon;
+pub use icon::{GivenIcon, Icon};
 pub use image::image_over;
 pub use link::LINK;
 pub use list_row::{LIST_ROW, ROW_SELECTED};

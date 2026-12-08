@@ -13,6 +13,29 @@ use horizon_terminal_core::{
 };
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
+/// A configuration whose person has permitted `extension` to start each
+/// of `program`'s agents.
+#[allow(dead_code, reason = "each test file uses what it needs of it")]
+pub fn permitting(
+    extension: &str,
+    program: &horizon::agent_program::AgentProgram,
+) -> horizon_config::RawConfig {
+    let mut config = horizon_config::RawConfig::default();
+    let grant = horizon_config::RawExtensionGrant {
+        start: (program.agents.iter())
+            .filter_map(|agent| match &agent.start {
+                horizon_config::AgentStart::Command { program, .. } => {
+                    Some(program.to_string_lossy().into_owned())
+                }
+                horizon_config::AgentStart::Registry(_) => None,
+            })
+            .collect(),
+        ..Default::default()
+    };
+    config.grants.extension.insert(extension.to_string(), grant);
+    config
+}
+
 /// The shell's view on a page `width` by `height`, over `opening`, each of
 /// its terminals a shell on a PTY of its own ([`shell`]): the page, the
 /// shell, and the element the view returned.

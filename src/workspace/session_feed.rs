@@ -50,6 +50,10 @@ fn told(activity: SessionActivity) -> Told {
             Doing::Program(program) => program.app.clone(),
             Doing::Hosted(hosted) => hosted.app.clone(),
         },
+        icon: match &activity.doing {
+            Doing::Program(_) => None,
+            Doing::Hosted(hosted) => hosted.icon.clone(),
+        },
         since_ms: activity.since_ms,
         seen: activity.seen,
         detail: activity.detail,

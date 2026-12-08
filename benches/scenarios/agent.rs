@@ -70,6 +70,7 @@ fn shell(turns: usize) -> (Stage, Shell) {
             spawn,
             Opening {
                 extensions,
+                config: permitting(&program),
                 agent_program: Some(Arc::new(horizon::agent_program::AgentProgram::own(program))),
                 ..Opening::default()
             },
@@ -80,6 +81,18 @@ fn shell(turns: usize) -> (Stage, Shell) {
     let shell = shell.unwrap();
     stage.until("the extensions", || shell.extensions_read());
     (stage, shell)
+}
+
+/// A configuration whose person has permitted the agent's extension to
+/// start `program`.
+fn permitting(program: &Path) -> horizon_config::RawConfig {
+    let mut config = horizon_config::RawConfig::default();
+    let grant = horizon_config::RawExtensionGrant {
+        start: vec![program.to_string_lossy().into_owned()],
+        ..Default::default()
+    };
+    config.grants.extension.insert("agent".to_string(), grant);
+    config
 }
 
 /// `horizon new agent`, and the session's id once the agent has named it.

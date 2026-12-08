@@ -1065,6 +1065,64 @@ fn the_font_size_reset_is_the_configurations_once_it_is_read_again() {
     assert_eq!(opened.font_size(), 16.);
 }
 
+/// A tab's label has the icon of the pane it is titled after before its
+/// title, and those of its other panes after it.
+#[test]
+fn a_tabs_label_has_its_titles_pane_before_the_title_and_the_others_after() {
+    let opened = open();
+    let label = opened.all("tab-label")[0];
+    let order = || -> Vec<String> {
+        let document = opened.app.document();
+        let document = document.borrow();
+        let node = document.get_node(label).unwrap();
+        (node.children.iter())
+            .filter_map(|child| {
+                let classes = document
+                    .get_node(*child)?
+                    .attr(horizon_ui::blitz_dom::local_name!("class"))?;
+                let first = classes.split_whitespace().next()?;
+                Some(first.split("--").next()?.to_string())
+            })
+            .collect()
+    };
+    assert_eq!(order(), ["pane-icon", "title", "close"]);
+    opened.chord();
+    opened.character("s");
+    opened.settle();
+    assert_eq!(order(), ["pane-icon", "title", "pane-icon", "close"]);
+}
+
+/// Paints the strip over tabs of a terminal, of three panes, and of seven,
+/// in this machine's theme, to the file `HORIZON_STRIP_OUT` names (a PPM):
+/// a picture for a person to look at. Run by hand.
+#[test]
+#[ignore = "writes a picture for a person: set HORIZON_STRIP_OUT"]
+fn paint_the_strip() {
+    let out = std::env::var_os("HORIZON_STRIP_OUT").expect("HORIZON_STRIP_OUT");
+    let config = horizon_config::RawConfig {
+        theme: horizon_config::load().theme.clone(),
+        ..Default::default()
+    };
+    let opened = open_with(Opening {
+        config,
+        ..Opening::default()
+    });
+    opened.chord();
+    opened.character("t");
+    for _ in 0..2 {
+        opened.chord();
+        opened.character("s");
+    }
+    opened.chord();
+    opened.character("t");
+    for _ in 0..6 {
+        opened.chord();
+        opened.character("s");
+    }
+    opened.settle();
+    opened.paint().write_ppm(out);
+}
+
 #[test]
 fn a_tabs_close_button_closes_it_and_keeps_its_session() {
     let opened = open();
@@ -1440,10 +1498,24 @@ impl<'a> Reporting<'a> {
         });
     }
 
-    /// The label of the tab at `index`.
-    fn tab(&self, index: usize) -> String {
+    /// The dots on the icons of the label of the tab at `index`, each by
+    /// what it says: `waits`, `failed`, `unseen` or `working`.
+    fn dots(&self, index: usize) -> Vec<String> {
         let opened = self.opened;
-        opened.text_of(opened.all("tab-label")[index])
+        let label = opened.all("tab-label")[index];
+        let document = opened.app.document();
+        let document = document.borrow();
+        (horizon_ui::testing::find(&opened.app, label, "dot").into_iter())
+            .filter_map(|dot| {
+                let element = document.get_node(dot)?.element_data()?;
+                let classes = element.attr(horizon_ui::blitz_dom::LocalName::from("class"))?;
+                // (A class is named with its sheet's mark after `--`.)
+                (classes.split_whitespace())
+                    .filter_map(|class| class.split("--").next())
+                    .find(|class| ["waits", "failed", "unseen", "working"].contains(class))
+                    .map(str::to_string)
+            })
+            .collect()
     }
 
     /// The program says it is done while a second tab is looked at: told
@@ -1466,20 +1538,20 @@ impl<'a> Reporting<'a> {
     }
 }
 
-/// A program that says nothing of itself has no mark on its tab; one that
-/// says it is working has that mark before its title.
+/// A program that says nothing of itself has no dot on its pane's icon on
+/// its tab; one that says it is working has the working one.
 #[test]
-fn a_working_program_s_tab_has_the_working_mark() {
+fn a_working_program_s_tab_has_the_working_dot() {
     use horizon_workspace::types::ProgramState;
     let opened = open();
     let reporting = Reporting::of(&opened);
-    assert!(!reporting.tab(0).starts_with('◐'), "{}", reporting.tab(0));
+    assert!(reporting.dots(0).is_empty(), "{:?}", reporting.dots(0));
     reporting.says("working", "", ProgramState::Working);
-    assert!(reporting.tab(0).starts_with("◐ "), "{}", reporting.tab(0));
+    assert_eq!(reporting.dots(0), ["working"]);
 }
 
 #[test]
-fn a_blocked_program_s_tab_is_marked_and_its_session_says_what_it_asks() {
+fn a_blocked_program_s_tab_has_the_waiting_dot_and_its_session_says_what_it_asks() {
     use horizon_workspace::types::ProgramState;
     let opened = open();
     let reporting = Reporting::of(&opened);
@@ -1488,7 +1560,7 @@ fn a_blocked_program_s_tab_is_marked_and_its_session_says_what_it_asks() {
         ":kind=permission:msg=YXBwcm92ZSBCYXNoOiBscw==",
         ProgramState::Blocked,
     );
-    assert!(reporting.tab(0).starts_with("? "), "{}", reporting.tab(0));
+    assert_eq!(reporting.dots(0), ["waits"]);
     assert_eq!(
         reporting
             .activity()
@@ -1505,13 +1577,13 @@ fn a_program_done_while_another_tab_is_looked_at_is_news_on_its_tab() {
     let reporting = Reporting::of(&opened);
     reporting.done_while_away();
     assert!(reporting.activity().is_some_and(|activity| !activity.seen));
-    assert!(reporting.tab(0).starts_with("● "), "{}", reporting.tab(0));
-    assert!(!reporting.tab(1).starts_with('●'), "{}", reporting.tab(1));
+    assert_eq!(reporting.dots(0), ["unseen"]);
+    assert!(reporting.dots(1).is_empty(), "{:?}", reporting.dots(1));
 }
 
-/// Looked at, news is news no longer, and marked as a program at rest.
+/// Looked at, news is news no longer: a program at rest has no dot.
 #[test]
-fn news_looked_at_is_marked_as_a_program_at_rest() {
+fn news_looked_at_has_no_dot() {
     let opened = open();
     let reporting = Reporting::of(&opened);
     reporting.done_while_away();
@@ -1519,12 +1591,12 @@ fn news_looked_at_is_marked_as_a_program_at_rest() {
     opened.until("seen", || {
         reporting.activity().is_some_and(|activity| activity.seen)
     });
-    assert!(reporting.tab(0).starts_with("✳ "), "{}", reporting.tab(0));
+    assert!(reporting.dots(0).is_empty(), "{:?}", reporting.dots(0));
 }
 
 /// Taken back, as a program does on its way out: no mark.
 #[test]
-fn a_program_that_takes_its_state_back_has_no_mark() {
+fn a_program_that_takes_its_state_back_has_no_dot() {
     use horizon_workspace::types::ProgramState;
     let opened = open();
     let reporting = Reporting::of(&opened);
@@ -1532,7 +1604,7 @@ fn a_program_that_takes_its_state_back_has_no_mark() {
     opened.prompt(reporting.pane);
     opened.run(r"printf '\033]7501;state=clear\033\\'");
     opened.until("cleared", || reporting.program().is_none());
-    assert!(!reporting.tab(0).starts_with('◐'), "{}", reporting.tab(0));
+    assert!(reporting.dots(0).is_empty(), "{:?}", reporting.dots(0));
 }
 
 /// The page painted, as the color at a point of it.

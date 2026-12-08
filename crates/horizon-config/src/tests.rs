@@ -840,14 +840,14 @@ fn default_models_context_window_is_read_as_written() {
 #[test]
 fn the_agents_are_horizons_own_then_the_files_in_order() {
     let own = PathBuf::from("/opt/horizon/horizon-agent");
-    let agent = |name: &str, program: &str, args: &[&str]| ConfiguredAgent {
-        name: name.to_string(),
-        program: PathBuf::from(program),
-        args: args.iter().map(|arg| arg.to_string()).collect(),
+    let agent = |name: &str, program: &str, args: &[&str]| {
+        let args = args.iter().map(|arg| arg.to_string()).collect();
+        ConfiguredAgent::command(name, PathBuf::from(program), args)
     };
     let config = parse(
         "[agents.zeta]\ncommand = [\"/opt/acp/zeta\", \"--acp\", \"-v\"]\n\
          [agents.alpha]\ncommand = [\"pnpm\", \"dlx\", \"alpha@1.0.0\"]\n\
+         [agents.listed]\nregistry = \"claude-acp\"\n\
          [agents.empty]\ncommand = []\n",
     )
     .unwrap();
@@ -857,6 +857,10 @@ fn the_agents_are_horizons_own_then_the_files_in_order() {
             agent("horizon", "/opt/horizon/horizon-agent", &[]),
             agent("zeta", "/opt/acp/zeta", &["--acp", "-v"]),
             agent("alpha", "pnpm", &["dlx", "alpha@1.0.0"]),
+            ConfiguredAgent {
+                name: "listed".to_string(),
+                start: AgentStart::Registry("claude-acp".to_string()),
+            },
         ]
     );
     assert_eq!(

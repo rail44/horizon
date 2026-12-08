@@ -25,7 +25,10 @@ mod view;
 )]
 mod sessions {
     /// The list of the workspace's sessions.
-    #[view(pane)]
+    #[view(
+        pane,
+        icon = "../../crates/horizon-components/icons/phosphor/list-bullets.svg"
+    )]
     pub mod list {
         pub struct List;
 

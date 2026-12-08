@@ -24,9 +24,11 @@ mod styles {
              outline: none; background: var(--background); color: var(--text);
              font-family: var(--font-family); font-size: var(--body-size);
              line-height: var(--body-line);
-        .title { font-weight: 600; }
-        .description { color: var(--text-muted); }
-        .answers { display: flex; justify-content: flex-end; gap: var(--u8);
+        .title { flex: none; font-weight: 600; }
+        /* Longer than there is room for, it is what scrolls: the answers
+           stay in the dialog. */
+        .description { min-height: 0; overflow-y: auto; color: var(--text-muted); }
+        .answers { flex: none; display: flex; justify-content: flex-end; gap: var(--u8);
                    margin-top: var(--u8); }
         .answer { display: flex; border-radius: var(--radius); }
         .answer.at { outline: var(--line-strong) solid var(--focus); outline-offset: var(--line); }

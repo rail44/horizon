@@ -28,7 +28,7 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
-pub use grants::{ProjectGrant, RawGrantsConfig, RawProjectGrant};
+pub use grants::{ProjectGrant, RawExtensionGrant, RawGrantsConfig, RawProjectGrant};
 pub use layouts::{Layout, LayoutAxis, LayoutError};
 
 /// Overrides the config file path outright, bypassing the XDG/home lookup
@@ -157,28 +157,46 @@ impl<'de> Deserialize<'de> for RawAgents {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfiguredAgent {
     pub name: String,
-    pub program: PathBuf,
-    pub args: Vec<String>,
+    pub start: AgentStart,
+}
+
+/// How an agent is started.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AgentStart {
+    /// By a program, then its arguments.
+    Command { program: PathBuf, args: Vec<String> },
+    /// As the ACP registry's entry of this id says
+    /// (`docs/agent-as-extension-design.md`, "Agents from the ACP
+    /// registry").
+    Registry(String),
+}
+
+impl ConfiguredAgent {
+    /// An agent started by `program` and `args`.
+    pub fn command(name: &str, program: PathBuf, args: Vec<String>) -> Self {
+        Self {
+            name: name.to_string(),
+            start: AgentStart::Command { program, args },
+        }
+    }
 }
 
 impl RawAgents {
     /// The agents a session can be of: Horizon's own first, started from
     /// `own` unless the file names a command for `horizon`, then the
-    /// file's others in its order. An entry with no program is left out.
+    /// file's others in its order. An entry with neither a program nor a
+    /// registry's id is left out; one with both is started by its program.
     pub fn agents(&self, own: PathBuf) -> Vec<ConfiguredAgent> {
-        let mut agents = vec![ConfiguredAgent {
-            name: OWN_AGENT.to_string(),
-            program: own,
-            args: Vec::new(),
-        }];
+        let mut agents = vec![ConfiguredAgent::command(OWN_AGENT, own, Vec::new())];
         for (name, entry) in &self.0 {
-            let Some((program, args)) = entry.program() else {
-                continue;
+            let start = match (entry.program(), entry.registry()) {
+                (Some((program, args)), _) => AgentStart::Command { program, args },
+                (None, Some(id)) => AgentStart::Registry(id),
+                (None, None) => continue,
             };
             let agent = ConfiguredAgent {
                 name: name.clone(),
-                program,
-                args,
+                start,
             };
             match agents.iter_mut().find(|known| known.name == *name) {
                 Some(known) => *known = agent,
@@ -196,6 +214,9 @@ impl RawAgents {
 pub struct RawAgentConfig {
     /// The program, then its arguments.
     pub command: Option<Vec<String>>,
+    /// The id of the ACP registry's entry it is started as, in place of a
+    /// command.
+    pub registry: Option<String>,
 }
 
 impl RawAgentConfig {
@@ -208,6 +229,12 @@ impl RawAgentConfig {
             return None;
         }
         Some((expand_home(program), args.to_vec()))
+    }
+
+    /// The registry's id; `None` when unset or empty.
+    pub fn registry(&self) -> Option<String> {
+        let id = self.registry.as_deref()?.trim();
+        (!id.is_empty()).then(|| id.to_string())
     }
 }
 

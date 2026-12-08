@@ -35,7 +35,7 @@ const SECTIONS: &[Section] = &[
     },
     Section {
         name: "grants",
-        known_keys: &["project"],
+        known_keys: &["project", "extension"],
     },
     Section {
         name: "sandbox",
@@ -52,9 +52,12 @@ const SECTIONS: &[Section] = &[
 /// can't see inside an array of tables.
 const PROJECT_GRANT_KEYS: &[&str] = &["root", "trees", "network"];
 
+/// Keys a single `[grants.extension.<name>]` entry recognizes.
+const EXTENSION_GRANT_KEYS: &[&str] = &["fetch", "start"];
+
 /// Keys a single `[agents.<name>]` entry recognizes: checked apart, as
 /// `SECTIONS` walks only a section's own keys, here the agents' names.
-const AGENT_ENTRY_KEYS: &[&str] = &["command"];
+const AGENT_ENTRY_KEYS: &[&str] = &["command", "registry"];
 
 /// Every top-level key [`super::RawConfig`] reads. Anything else at the top
 /// level (including a removed key such as `default_provider` or
@@ -108,6 +111,7 @@ pub(crate) fn collect_warnings(contents: &str) -> Vec<String> {
     warnings.extend(model_pair_warnings(&root));
     warnings.extend(section_key_warnings(&root));
     warnings.extend(project_grant_warnings(&root));
+    warnings.extend(extension_grant_warnings(&root));
     warnings.extend(provider_entry_warnings(&root));
     warnings.extend(agent_entry_warnings(&root));
     warnings.sort();
@@ -269,6 +273,26 @@ fn project_grant_warnings(root: &toml::Table) -> Vec<String> {
     warnings
 }
 
+/// Probable-typo warnings for keys inside each `[grants.extension.<name>]`
+/// entry.
+fn extension_grant_warnings(root: &toml::Table) -> Vec<String> {
+    let Some(toml::Value::Table(grants)) = root.get("grants") else {
+        return Vec::new();
+    };
+    let Some(toml::Value::Table(entries)) = grants.get("extension") else {
+        return Vec::new();
+    };
+    let mut warnings = Vec::new();
+    for (name, entry) in entries {
+        let toml::Value::Table(entry) = entry else {
+            continue;
+        };
+        let section = format!("[grants.extension.{name}]");
+        push_unrecognized_keys(&mut warnings, entry, EXTENSION_GRANT_KEYS, &section);
+    }
+    warnings
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,9 +337,9 @@ mod tests {
     #[test]
     fn warning_allowlists_match_deserialized_fields() {
         use crate::{
-            RawAgentConfig, RawConfig, RawContextConfig, RawGrantsConfig, RawModelPair,
-            RawNamedProviderConfig, RawProjectGrant, RawSandboxConfig, RawTerminalConfig,
-            RawUiConfig,
+            RawAgentConfig, RawConfig, RawContextConfig, RawExtensionGrant, RawGrantsConfig,
+            RawModelPair, RawNamedProviderConfig, RawProjectGrant, RawSandboxConfig,
+            RawTerminalConfig, RawUiConfig,
         };
         for (section, accepted) in [
             ("terminal", accepted_fields::<RawTerminalConfig>()),
@@ -338,6 +362,11 @@ mod tests {
                 "grants.project",
                 PROJECT_GRANT_KEYS,
                 accepted_fields::<RawProjectGrant>(),
+            ),
+            (
+                "grants.extension",
+                EXTENSION_GRANT_KEYS,
+                accepted_fields::<RawExtensionGrant>(),
             ),
             (
                 "agents",

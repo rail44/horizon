@@ -993,6 +993,7 @@ pub(crate) fn agent_activity(word: &str) -> crate::types::Doing {
     use crate::types::{Attention, Doing, HostedActivity};
     Doing::Hosted(HostedActivity {
         app: None,
+        icon: None,
         state: word.to_string(),
         attention: match word {
             "waiting-for-approval" => Some(Attention::Approval),

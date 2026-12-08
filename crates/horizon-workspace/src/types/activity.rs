@@ -38,6 +38,8 @@ pub enum Doing {
 pub struct HostedActivity {
     /// The program the session runs on, as its host names it.
     pub app: Option<String>,
+    /// That program's icon, an SVG's text, as its host gives it.
+    pub icon: Option<String>,
     /// What it is doing, in its kind's word.
     pub state: String,
     /// What it waits on its owner for, if it does.
@@ -57,6 +59,7 @@ impl HostedActivity {
         Self {
             state: "unavailable".to_string(),
             app: None,
+            icon: None,
             attention: None,
             working: false,
             present: false,

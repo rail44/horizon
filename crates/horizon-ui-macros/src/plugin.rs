@@ -3,8 +3,9 @@
 //! On a module, it reads what the module declares:
 //!
 //! - modules marked `#[view(pane)]` (with a `title = ".."` where there
-//!   are several): each a view a pane shows, named by the module, and
-//!   what is that view's --
+//!   are several, and an `icon = ".."`, an SVG file by its path from the
+//!   crate's directory, where it has one): each a view a pane shows, named
+//!   by the module, and what is that view's --
 //!   - its component: the one type of the module's that is a
 //!     `horizon_ui::Component`, given of a pane's props those its struct
 //!     declares: `state: Accessor<State>`, what the workspace keeps of the
@@ -46,7 +47,10 @@
 //! `access(..)` holds what the plugin is let have that takes saying what
 //! of: the directories it may read (`read = [..]`), and those it may
 //! write in too (`write = [..]`), one of which may begin with `{data}`,
-//! Horizon's own data (`{data}/wiki`).
+//! Horizon's own data (`{data}/wiki`); the hosts it fetches from
+//! (`fetch = [..]`), and whether it starts programs (`start = true`),
+//! each of which its person permits besides
+//! (`docs/extension-boundary-design.md`).
 //!
 //! `uses = [..]` names what of the host's beyond the document it uses --
 //! an interface (`"sessions"`), or one function or resource of one
@@ -116,6 +120,10 @@ struct About {
     title: Option<String>,
     read: Vec<String>,
     write: Vec<String>,
+    /// The hosts it fetches from (`access(fetch = [..])`).
+    fetch: Vec<String>,
+    /// Whether it starts programs (`access(start = true)`).
+    start: bool,
     /// What of the host's beyond the document it uses (`uses = [..]`):
     /// an interface, or one function or resource of one
     /// (`interface.item`). The host checks the names. One that begins
@@ -396,6 +404,9 @@ struct Pane {
     name: String,
     /// What it is called among several (`title = ".."`).
     title: Option<String>,
+    /// Its icon, an SVG's text (`icon = ".."`, the file's path from the
+    /// crate's directory).
+    icon: Option<String>,
     /// The module as it is written out: its own items, and the exports
     /// that hand its functions on.
     module: Tokens,
@@ -413,32 +424,50 @@ enum Place {
     StatusBar,
 }
 
-/// The place `module`'s `#[view(..)]` says, and the title it gives, the
-/// attribute taken out; none where it has none.
-fn view_of(module: &mut ItemMod) -> syn::Result<Option<(Place, Option<String>)>> {
+/// What a view's `#[view(..)]` says beside where it is shown.
+#[derive(Default)]
+struct Said {
+    title: Option<String>,
+    /// The icon's file, by its path from the crate's directory.
+    icon: Option<LitStr>,
+}
+
+/// The place `module`'s `#[view(..)]` says, and what it says of the view,
+/// the attribute taken out; none where it has none.
+fn view_of(module: &mut ItemMod) -> syn::Result<Option<(Place, Said)>> {
     let Some(attribute) = take(&mut module.attrs, "view") else {
         return Ok(None);
     };
     let mut place = None;
-    let mut title = None;
+    let mut said = Said::default();
     attribute.parse_nested_meta(|meta| {
         if meta.path.is_ident("pane") {
             place = Some(Place::Pane);
         } else if meta.path.is_ident("status_bar") {
             place = Some(Place::StatusBar);
         } else if meta.path.is_ident("title") {
-            title = Some(meta.value()?.parse::<LitStr>()?.value());
+            said.title = Some(meta.value()?.parse::<LitStr>()?.value());
+        } else if meta.path.is_ident("icon") {
+            said.icon = Some(meta.value()?.parse::<LitStr>()?);
         } else {
-            return Err(meta.error("`pane` or `status_bar`, and a `title`"));
+            return Err(meta.error("`pane` or `status_bar`, a `title` and an `icon`"));
         }
         Ok(())
     })?;
-    place.map(|place| Some((place, title))).ok_or_else(|| {
+    place.map(|place| Some((place, said))).ok_or_else(|| {
         error(
             attribute.span(),
             "where it is shown: `pane` or `status_bar`",
         )
     })
+}
+
+/// The text of the SVG file `path` names, from the crate's directory.
+fn icon_of(path: &LitStr) -> syn::Result<String> {
+    let directory = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
+    let file = std::path::Path::new(&directory).join(path.value());
+    std::fs::read_to_string(&file)
+        .map_err(|failed| error(path.span(), &format!("{}: {failed}", file.display())))
 }
 
 /// The view's component: the one type of the module that is a
@@ -721,7 +750,7 @@ fn record_declared(record: Option<&ItemStruct>) -> syn::Result<String> {
     ))
 }
 
-fn pane_of(module: ItemMod, title: Option<String>) -> syn::Result<Pane> {
+fn pane_of(module: ItemMod, title: Option<String>, icon: Option<String>) -> syn::Result<Pane> {
     let span = module.ident.span();
     let name = kebab(&module.ident.to_string());
     let interface_name = format!("pane-{name}");
@@ -784,6 +813,7 @@ fn pane_of(module: ItemMod, title: Option<String>) -> syn::Result<Pane> {
     Ok(Pane {
         name,
         title,
+        icon,
         module,
         interface,
         asked,
@@ -827,7 +857,21 @@ impl Parts {
     /// written out as it is.
     fn view(&mut self, mut module: ItemMod) -> syn::Result<()> {
         match view_of(&mut module)? {
-            Some((Place::Pane, title)) => self.panes.push(pane_of(module, title)?),
+            Some((Place::Pane, said)) => {
+                let icon = said.icon.as_ref().map(icon_of).transpose()?;
+                // (Built again when the icon's file changes.)
+                if let Some(path) = &said.icon {
+                    let file = format!(
+                        "{}/{}",
+                        std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default(),
+                        path.value()
+                    );
+                    self.kept.push(syn::parse_quote! {
+                        const _: &[u8] = include_bytes!(#file);
+                    });
+                }
+                self.panes.push(pane_of(module, said.title, icon)?)
+            }
             Some((Place::StatusBar, _)) => {
                 if self.status_bar.is_some() {
                     return Err(error(module.ident.span(), "one view of the status bar"));
@@ -966,7 +1010,12 @@ fn manifest(about: &About, parts: &Parts, name: &str, title: &str) -> String {
     let mut manifest = serde_json::json!({
         "plugin": { "name": name, "title": title },
         "commands": parts.commands.described(),
-        "access": { "read": about.read, "write": about.write },
+        "access": {
+            "read": about.read,
+            "write": about.write,
+            "fetch": about.fetch,
+            "start": about.start,
+        },
         "uses": about.uses,
         "provides": about.provides,
     });
@@ -988,7 +1037,11 @@ fn views(panes: &[Pane]) -> serde_json::Map<String, serde_json::Value> {
                     (asked.parameter.to_string(), said)
                 })
                 .collect();
-            let said = serde_json::json!({ "title": pane.title, "create": created });
+            let said = serde_json::json!({
+                "title": pane.title,
+                "icon": pane.icon,
+                "create": created,
+            });
             (pane.name.clone(), said)
         })
         .collect()
@@ -1119,6 +1172,7 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
                     "horizon:ui/jobs": ::horizon_ui::guest::bindings::horizon::ui::jobs,
                     "horizon:ui/agent-program": ::horizon_ui::guest::bindings::horizon::ui::agent_program,
                     "horizon:ui/process": ::horizon_ui::guest::bindings::horizon::ui::process,
+                    "horizon:ui/network": ::horizon_ui::guest::bindings::horizon::ui::network,
                     // (A listing holds a stream, so the finder is bound
                     // from a world of its own in the SDK.)
                     "horizon:ui/finder": ::horizon_ui::guest::finder,
@@ -1168,8 +1222,14 @@ pub(crate) fn plugin(arguments: TokenStream, input: TokenStream) -> TokenStream 
                 } else if meta.path.is_ident("write") {
                     about.write = strings(&meta.value()?.parse::<ExprArray>()?)?;
                     Ok(())
+                } else if meta.path.is_ident("fetch") {
+                    about.fetch = strings(&meta.value()?.parse::<ExprArray>()?)?;
+                    Ok(())
+                } else if meta.path.is_ident("start") {
+                    about.start = meta.value()?.parse::<syn::LitBool>()?.value();
+                    Ok(())
                 } else {
-                    Err(meta.error("`read` or `write`"))
+                    Err(meta.error("`read`, `write`, `fetch` or `start`"))
                 }
             })?;
         } else if meta.path.is_ident("uses") {

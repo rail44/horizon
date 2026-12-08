@@ -73,6 +73,7 @@ wasmtime::component::bindgen!({
         "horizon:ui/process.[method]process.read": store | trappable,
         "horizon:ui/process.[method]process.write": store | trappable,
         "horizon:ui/process.[method]process.superseded": async | store | trappable,
+        "horizon:ui/network.fetch": async | store | trappable,
         default: trappable,
     },
     // Every call is made through the accessor, beside the plugin's tasks.
@@ -197,8 +198,9 @@ const USED: &[(&str, &[&str])] = &[
     ("modal", &["modal"]),
     ("workspace", &["workspace", "set-cursor"]),
     ("keys", &["focused"]),
-    ("agent-program", &["agents", "mcp-servers"]),
+    ("agent-program", &["agents", "mcp-servers", "platform"]),
     ("process", &["start", "process"]),
+    ("network", &["fetch"]),
     ("finder", &["list-files", "read-file"]),
 ];
 
@@ -285,6 +287,21 @@ pub struct State {
     laid_out: LaidOut,
     /// The agent's program, if whoever shows it gives it.
     agent_program: Option<Arc<crate::agent_program::AgentProgram>>,
+    /// The directories it is lent to write in.
+    writable: Vec<std::path::PathBuf>,
+    /// What the plugin may reach outside the page; none where whoever
+    /// shows it has nobody to ask.
+    permits: Option<Reaching>,
+}
+
+/// What a plugin may reach outside the page (`crate::permits`): what its
+/// manifest says, and what its person has permitted.
+struct Reaching {
+    extension: String,
+    declared: crate::permits::Declared,
+    permits: Arc<crate::permits::Permits>,
+    /// What makes a request.
+    fetcher: crate::fetch::Fetcher,
 }
 
 /// What a plugin leaves for this shell to do once the poll it was left in

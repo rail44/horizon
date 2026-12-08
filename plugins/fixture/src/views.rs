@@ -5,8 +5,10 @@ use horizon_ui::{El, dispatched, el, stop_propagation};
 use horizon_ui::{Setter, signal};
 use keyboard_types::Key;
 
-pub const NAMES: [&str; 16] = [
+pub const NAMES: [&str; 18] = [
     "heard",
+    "fetched",
+    "fetched-elsewhere",
     "agent",
     "program",
     "terminated",
@@ -35,6 +37,9 @@ pub fn view(name: &str) -> Option<El> {
         "pasted" => Some(pasted()),
         "tally" | "tally-dropped" | "added" => Some(provided(name)),
         "program" => Some(program()),
+        // What a host the manifest names gives, and one it does not.
+        "fetched" => Some(fetched("https://first.example/thing")),
+        "fetched-elsewhere" => Some(fetched("https://elsewhere.example/thing")),
         "agent" => Some(agent()),
         // What the provider's hosted sessions were terminated.
         "terminated" => Some(el("div").text(format!(
@@ -391,9 +396,12 @@ fn provided(name: &str) -> El {
 fn program() -> El {
     use horizon_ui::guest::bindings::horizon::ui::{agent_program, process};
     let (said, set_said) = signal("starting".to_string());
-    let default = (agent_program::agents().into_iter().next()).map(|agent| agent.name);
+    let default = agent_program::agents().into_iter().next();
     horizon_ui::guest::spawn(async move {
-        let process = match process::start(default.unwrap_or_default()).await {
+        let Some(default) = default else {
+            return set_said.set("no agent".to_string());
+        };
+        let process = match process::start(default.name, default.command).await {
             Ok(process) => process,
             Err(error) => return set_said.set(error),
         };
@@ -412,6 +420,28 @@ fn program() -> El {
         }
         let heard = String::from_utf8_lossy(&heard);
         set_said.set(format!("heard {}", heard.trim_end()));
+    });
+    el("div").text(move || said.get())
+}
+
+/// What `url` names, fetched: its body as text, or why there is none.
+fn fetched(url: &'static str) -> El {
+    use horizon_ui::guest::bindings::horizon::ui::network;
+    let (said, set_said) = signal("fetching".to_string());
+    horizon_ui::guest::spawn(async move {
+        let mut body = match network::fetch(url.to_string()).await {
+            Ok(body) => body,
+            Err(error) => return set_said.set(format!("not fetched: {error}")),
+        };
+        let mut all = Vec::new();
+        loop {
+            let (_, bytes) = body.read(Vec::with_capacity(1024)).await;
+            if bytes.is_empty() {
+                break;
+            }
+            all.extend(bytes);
+        }
+        set_said.set(format!("fetched {}", String::from_utf8_lossy(&all)));
     });
     el("div").text(move || said.get())
 }

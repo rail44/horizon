@@ -198,6 +198,78 @@ How it is carried:
   another agent's sessions starts that agent's process when restored.
   What the extension logs of a session names it by the workspace's id.
 
+## Agents from the ACP registry
+
+Status: decided 2026-12-08 (board #149); built
+(`plugins/agent/src/registry.rs`).
+
+The ACP registry (<https://github.com/agentclientprotocol/registry>) is
+one index of agents,
+`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`:
+47 on 2026-12-08, each with an `id`, a `name`, a `version`, an `icon` (a
+16x16 SVG in `currentColor`) and a `distribution`, which is an npm
+package (`npx`), a PyPI package (`uvx`), an archive for each platform
+with its `sha256` (`binary`), or more than one of them. The registry's
+own job rewrites an entry's version each hour as its agent is released.
+An entry does not say which version of ACP its agent speaks.
+
+- **An agent named by its id.** `[agents.<name>]` has `registry = "<id>"`
+  in place of `command`; the entry's distribution says how it is started,
+  and its name and icon are what the session shows. An agent the registry
+  does not have keeps `command`. The chooser lists the agents the
+  configuration names and no others.
+- **The agent extension reads the registry.** The shell knows nothing of
+  it: the extension fetches the index and the icons, keeps them, downloads
+  and unpacks an archive, checks its digest, and starts the command, each
+  by what the boundary permits it
+  (`docs/extension-boundary-design.md`, "What an extension reaches
+  outside, and who permits it").
+- **The index is kept, and fetched again only when asked.** It is kept
+  in Horizon's data, `{data}/agent/registry/registry.json`, lent to the
+  extension to write in, and fetched when there is none. A start reads
+  the index as it was kept, so no start takes a release unseen (the
+  reason a package's version is written in its command, above). The
+  extension's command `Refresh the Agent Registry` fetches it again; an
+  agent whose version rose is then started at the new one, and asking for
+  the index again is its person's consent to that.
+- **All three distributions**, each started as the registry says: an
+  `npx` package with `npx`, a `uvx` package with `uvx`. An entry with
+  both an archive and a package for this machine (`agent-program.platform`,
+  the registry's name for it) is started from the archive.
+- **An archive is downloaded, checked and unpacked** into
+  `{data}/agent/registry/<id>/`, a path with no version in it, so what its
+  person permitted to start is the same program when the version rises.
+  It is checked against its `sha256` where the entry has one (the
+  registry's format makes it optional), unpacked by the extension
+  (a tarball, gzip's or bzip2's, a zip, or the program itself), and a
+  file the archive says can be run is made one by the shell
+  (`files.set-executable`): WASI's files have no way to. The version
+  unpacked is kept beside it, and another is downloaded only when the
+  index names another. The work is done in pieces, yielding to the shell
+  between them, as a poll of the extension may go on for only so long.
+  The agent started runs as the shell's child, outside any sandbox, as an
+  agent the configuration names by its command does.
+- **Not yet:** an entry whose binary is started with an environment of
+  its own (`env`) is started from its package where it has one, else
+  not; links in an archive are not unpacked.
+- **An agent that answers ACP v1** is found out at its handshake, and the
+  session does not start: its `initialize` is refused with "the agent
+  speaks ACP 1, not 2" (`plugins/agent/src/client.rs`), as it is for an
+  agent the configuration names.
+- **The name and the icon reach the shell in the session's summary.**
+  A session of an agent of the registry has its entry's name as `app`
+  and its icon, kept beside the index (`icons/<id>.svg`), as `icon`, an
+  SVG's text: `hosted-sessions`' `summary`, for a session of any
+  extension. The workspace keeps the icon with the session's activity
+  (not across a restart: its host gives it again) and gives it to the
+  session list, which draws a session at rest by it
+  (`horizon_components::GivenIcon`): the SVG's shapes made again on the
+  page, in the color of the text where they say `currentColor`, and
+  nothing that runs, links or loads. Text in an SVG is not drawn (Blitz
+  draws none), so of the registry's 47 icons on 2026-12-08 two lose a
+  part. Horizon's own agent, in no registry, keeps its kind's icon, and a
+  terminal's program is not matched to the registry.
+
 ## A session not started
 
 A pane a person opens for an agent session starts none (2026-12-08): the

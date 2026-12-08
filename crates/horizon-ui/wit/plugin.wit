@@ -23,10 +23,11 @@ package horizon:ui;
 // With it, a custom section `horizon:manifest`, JSON, says what the
 // component's type does not: `plugin` (`name`, `title`); `commands`, by
 // name (`title`, `description`, `destructive`); `views`, by name
-// (`title`, and `create`, by parameter, the `types` a file is chosen
-// among); `opens`, the media types it opens; `access` (`read` and `write`,
+// (`title`, `icon`, an SVG's text, and `create`, by parameter, the `types`
+// a file is chosen among); `opens`, the media types it opens; `access` (`read` and `write`,
 // directories, one of which may begin with `{data}`, Horizon's own
-// data); `uses`, what of `imports` beyond the document it uses (an
+// data; `fetch`, the hosts it fetches from, `*` for any, and `start`, whether it
+// starts programs, each of which its person permits besides); `uses`, what of `imports` beyond the document it uses (an
 // interface, or `interface.item`), and other plugins' interfaces; and
 // `provides`, the interfaces it provides.
 //
@@ -404,6 +405,10 @@ interface files {
     /// its media type (`opener`), as a link to it followed is; nothing
     /// where none does.
     open: func(path: string);
+
+    /// Makes the file at `path`, in a directory the plugin is lent to
+    /// write in, one that can be run: WASI's files have no way to.
+    set-executable: func(path: string) -> result<_, string>;
 }
 
 /// The shell's theme, by the seed it is derived from. A color is packed,
@@ -471,6 +476,8 @@ interface sessions {
         working: bool,
         /// The program's name, such as `claude-code` or a configured agent name.
         app: option<string>,
+        /// The program's icon, an SVG's text, where its host gives one.
+        icon: option<string>,
         /// What it does or asks, in a line of its own words.
         detail: option<string>,
         /// When it came to be doing this, in milliseconds since the Unix
@@ -656,8 +663,11 @@ interface agent-program {
     record agent {
         /// What it is named by: `horizon` for Horizon's own.
         name: string,
-        /// Its program, then its arguments.
+        /// Its program, then its arguments; none for one of the registry.
         command: list<string>,
+        /// The id of the ACP registry's entry it is started as
+        /// (`docs/agent-as-extension-design.md`).
+        registry: option<string>,
     }
 
     /// An MCP server each session is to be named (ACP's `mcpServers`).
@@ -673,11 +683,15 @@ interface agent-program {
 
     /// The agents, Horizon's own (the default) first.
     agents: func() -> list<agent>;
+    /// The machine as the ACP registry names a binary's target
+    /// (`linux-x86_64`, `darwin-aarch64`, ...).
+    platform: func() -> string;
     mcp-servers: func() -> list<mcp-server>;
 }
 
-/// The processes an extension starts, each of a program the configuration
-/// gives it by name, as the shell's children: a process's standard input,
+/// The processes an extension starts, each of a command it gives, as the
+/// shell's children, once its person has permitted the command's program
+/// (`docs/extension-boundary-design.md`): a process's standard input,
 /// written to, and its standard output, read, as streams of bytes in the
 /// forms of WASI 0.3's (`wasi:cli`'s `write-via-stream`,
 /// `wasi:filesystem`'s `read-via-stream`).
@@ -698,8 +712,20 @@ interface process {
         close: func();
     }
 
-    /// Starts a process of the program the configuration names `name`.
-    start: async func(name: string) -> result<process, string>;
+    /// Starts a process of `command`, its program and then its arguments,
+    /// as the agent `name`: its standard error is appended to that
+    /// agent's log. Refused where its person refuses the program.
+    start: async func(name: string, command: list<string>) -> result<process, string>;
+}
+
+/// What a URL names, fetched by the shell for an extension: an https GET,
+/// each host it goes to permitted by its person, a redirect's too
+/// (`docs/extension-boundary-design.md`).
+interface network {
+    /// The body of what `url` names, as it comes, or why there is none: a
+    /// host refused, or an answer that is not a success. The stream ends
+    /// where the body does, or where the connection does before it.
+    fetch: async func(url: string) -> result<stream<u8>, string>;
 }
 
 /// Sessions an extension hosts, as the workspace keeps them
@@ -717,6 +743,9 @@ interface hosted-sessions {
         directory: option<string>,
         /// The program the session runs on, if its host gives it a name.
         app: option<string>,
+        /// That program's icon, an SVG's text, drawn in the color of the
+        /// text around it where it says `currentColor`.
+        icon: option<string>,
         /// What it is doing, in its kind's own word, as the list shows it.
         doing: string,
         /// What it does or asks, in a line of its own words.
@@ -865,6 +894,7 @@ world imports {
     import jobs;
     import agent-program;
     import process;
+    import network;
 }
 
 /// The shared exports with the imports: what the SDK's bindings are made

@@ -36,6 +36,8 @@ pub enum Icon {
     CircleNotch,
     /// A circle.
     Circle,
+    /// An application's window: a view.
+    AppWindow,
 }
 
 impl Icon {
@@ -51,6 +53,7 @@ impl Icon {
             Self::XCircle => include_str!("../icons/phosphor/x-circle.svg"),
             Self::CircleNotch => include_str!("../icons/phosphor/circle-notch.svg"),
             Self::Circle => include_str!("../icons/phosphor/circle.svg"),
+            Self::AppWindow => include_str!("../icons/phosphor/app-window.svg"),
         }
     }
 
@@ -73,6 +76,103 @@ impl Component for Icon {
     }
 }
 
+/// An icon drawn from an SVG's text, as an extension gives one (an ACP
+/// registry's agent's): its shapes made again on the page, in the color of
+/// the text around it where they say `currentColor`. Only the shapes are
+/// taken, and what draws them; nothing that runs, links or loads. Text that
+/// is no SVG draws nothing (`GivenIcon::view` gives `None`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GivenIcon(pub String);
+
+/// The elements of an SVG that are taken.
+const SHAPES: [&str; 9] = [
+    "g", "path", "circle", "ellipse", "rect", "line", "polyline", "polygon", "text",
+];
+
+/// The attributes of those that are taken: what a shape is and how it is
+/// drawn.
+const DRAWN: [&str; 33] = [
+    "viewBox",
+    "d",
+    "cx",
+    "cy",
+    "r",
+    "rx",
+    "ry",
+    "x",
+    "y",
+    "x1",
+    "y1",
+    "x2",
+    "y2",
+    "width",
+    "height",
+    "points",
+    "transform",
+    "fill",
+    "fill-rule",
+    "fill-opacity",
+    "clip-rule",
+    "stroke",
+    "stroke-width",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-miterlimit",
+    "stroke-dasharray",
+    "stroke-opacity",
+    "opacity",
+    "font-size",
+    "font-family",
+    "font-weight",
+    "text-anchor",
+];
+
+impl GivenIcon {
+    /// The icon on the page, or `None` where the text is no SVG.
+    pub fn view(&self) -> Option<El> {
+        // (A file may say its DTD first; it is not read.)
+        let options = roxmltree::ParsingOptions {
+            allow_dtd: true,
+            ..roxmltree::ParsingOptions::default()
+        };
+        let document = roxmltree::Document::parse_with_options(&self.0, options).ok()?;
+        let root = document.root_element();
+        if root.tag_name().name() != "svg" {
+            return None;
+        }
+        // (Its own size is the page's to say.)
+        let made = drawn(svg("svg").class(styles::ICON), root, &["width", "height"]);
+        Some(root.children().fold(made, shapes))
+    }
+}
+
+/// `made` with the attributes of `node` that are taken, but `left`.
+fn drawn(made: El, node: roxmltree::Node, left: &[&str]) -> El {
+    (node.attributes())
+        .filter(|attribute| attribute.namespace().is_none())
+        .filter(|attribute| DRAWN.contains(&attribute.name()) && !left.contains(&attribute.name()))
+        .fold(made, |made, attribute| {
+            made.attr(attribute.name(), attribute.value().to_string())
+        })
+}
+
+/// `made` with `node`, where it is a shape, and what is in it.
+fn shapes(made: El, node: roxmltree::Node) -> El {
+    if node.is_text() {
+        let text = node.text().unwrap_or_default().trim();
+        return match text.is_empty() {
+            true => made,
+            false => made.text(text.to_string()),
+        };
+    }
+    let name = node.tag_name().name();
+    if !node.is_element() || !SHAPES.contains(&name) {
+        return made;
+    }
+    let shape = drawn(svg(name), node, &[]);
+    made.child(node.children().fold(shape, shapes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,6 +189,7 @@ mod tests {
             Icon::XCircle,
             Icon::CircleNotch,
             Icon::Circle,
+            Icon::AppWindow,
         ] {
             let path = icon.path();
             assert!(path.starts_with('M') && path.ends_with('Z'), "{path}");

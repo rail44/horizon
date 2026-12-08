@@ -286,6 +286,9 @@ struct Made {
     finished: SessionId,
 }
 
+/// The icon the session at rest is given: a circle.
+const ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="8" r="6"/></svg>"#;
+
 fn make(opened: &Opened, places: &Places) -> Made {
     let first = opened.model(|model| model.active_terminal_session_id().unwrap());
     let (waiting, derived) = (SessionId::new(), SessionId::new());
@@ -310,6 +313,7 @@ fn make(opened: &Opened, places: &Places) -> Made {
         let agent = |word: &str, app: Option<&str>| {
             Doing::Hosted(horizon_workspace::types::HostedActivity {
                 app: app.map(str::to_string),
+                icon: None,
                 state: word.to_string(),
                 attention: match word {
                     "waiting-for-approval" => Some(horizon_workspace::types::Attention::Approval),
@@ -354,12 +358,17 @@ fn make(opened: &Opened, places: &Places) -> Made {
             None,
             300,
         );
+        // (At rest, it is shown by its icon, as its host gives one.)
+        let mut rested = agent("completed", None);
+        if let Doing::Hosted(hosted) = &mut rested {
+            hosted.icon = Some(ICON.to_string());
+        }
         add(
             resting,
             SessionKind::Hosted("agent"),
             "wiki",
             &notes,
-            agent("completed", None),
+            rested,
             Some("Updated two pages."),
             400,
         );
@@ -763,6 +772,32 @@ fn each_row_says_what_its_session_is_and_does() {
     );
     // (A terminal whose program says nothing has no state to be in since.)
     assert_eq!(rows[3], "shellterminal");
+}
+
+/// A session at rest is shown by its kind's icon, or by the one its host
+/// gives where it gives one; a state takes the icon's place.
+#[test]
+fn a_row_at_rest_is_shown_by_the_icon_its_host_gives() {
+    let (opened, _places, _) = listing("icons");
+    let leads = opened.nodes("lead");
+    let drawn = |lead: NodeId| -> Vec<String> {
+        let document = opened.app.document();
+        let document = document.borrow();
+        let mut names = Vec::new();
+        let mut next = vec![lead];
+        while let Some(id) = next.pop() {
+            let node = document.get_node(id).unwrap();
+            if let Some(element) = node.element_data() {
+                names.push(element.name.local.to_string());
+            }
+            next.extend(node.children.iter().rev());
+        }
+        names
+    };
+    // (Each row has a lead on its first line and an empty one under it.)
+    let firsts: Vec<Vec<String>> = (leads.iter().step_by(2)).map(|lead| drawn(*lead)).collect();
+    assert_eq!(firsts[4], ["span", "svg", "circle"], "{firsts:?}");
+    assert_eq!(firsts[3], ["span", "svg", "path"], "{firsts:?}");
 }
 
 #[test]

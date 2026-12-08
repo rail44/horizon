@@ -48,6 +48,14 @@ fn scripted() -> std::path::PathBuf {
     program
 }
 
+/// The arguments Horizon's own agent of `agents` is started with.
+fn args_of(agents: &mut horizon::agent_program::AgentProgram) -> &mut Vec<String> {
+    match &mut agents.agents[0].start {
+        horizon_config::AgentStart::Command { args, .. } => args,
+        horizon_config::AgentStart::Registry(_) => panic!("Horizon's own is a command"),
+    }
+}
+
 /// A shell with the extensions it comes with, its agent the scripted one
 /// with `history` turns before it is asked anything, and an agent session
 /// in front.
@@ -73,8 +81,8 @@ fn open_reading(
     more: &[&str],
 ) -> Opened {
     let mut agents = horizon::agent_program::AgentProgram::own(scripted());
-    agents.agents[0].args = vec!["--history".into(), history.to_string()];
-    (agents.agents[0].args).extend(arguments.iter().map(|argument| argument.to_string()));
+    *args_of(&mut agents) = vec!["--history".into(), history.to_string()];
+    args_of(&mut agents).extend(arguments.iter().map(|argument| argument.to_string()));
     let mut opened = open_shell_reading(agents, Workspace::mvp(), config, more);
     let answer = opened.answered(
         "new",
@@ -132,6 +140,26 @@ fn open_shell_reading(
     config: horizon_config::RawConfig,
     more: &[&str],
 ) -> Opened {
+    // (The test's person has permitted its agents.)
+    let mut config = config;
+    let permitted = support::permitting("agent", &agents).grants.extension;
+    config.grants.extension.extend(permitted);
+    let opening = Opening {
+        model,
+        agent_program: Some(Arc::new(agents)),
+        config,
+        ..Opening::default()
+    };
+    open_shell_opening(more, opening)
+}
+
+/// A shell opened with `opening`, reading the agent's extension, the
+/// status bar's and `more`, each by its file's name.
+fn open_shell_opening(more: &[&str], opening: Opening) -> Opened {
+    // (What the extensions keep is kept in a data home of the test's
+    // process: the agent's keeps the ACP registry there.)
+    let data = std::env::temp_dir().join(format!("horizon-agent-view-{}", std::process::id()));
+    unsafe { std::env::set_var("HORIZON_DATA_HOME", &data) };
     let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/wasm32-wasip2/debug");
     let mut extensions = vec![
         built.join("horizon_agent_plugin.wasm"),
@@ -144,12 +172,9 @@ fn open_shell_reading(
         900,
         700,
         Opening {
-            model,
             extensions,
-            agent_program: Some(Arc::new(agents)),
             open_url: Some(Rc::new(move |url| log.borrow_mut().push(url.to_owned()))),
-            config,
-            ..Opening::default()
+            ..opening
         },
     );
     let opened = Opened {
@@ -265,6 +290,22 @@ impl Opened {
             text: None,
         }));
         self.app.resolve();
+    }
+
+    /// Permits what the question over the workspace asks, with its key.
+    fn permit(&self) {
+        self.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
+            key: Key::Character("y".into()),
+            code: Code::KeyY,
+            modifiers: Modifiers::default(),
+            location: keyboard_types::Location::Standard,
+            is_auto_repeating: false,
+            is_composing: false,
+            state: KeyState::Pressed,
+            text: Some("y".into()),
+        }));
+        self.app.resolve();
+        self.until("the question left", || self.shell.modal().is_none());
     }
 
     fn field(&self) -> NodeId {
@@ -1247,7 +1288,7 @@ fn the_panes_commands_answer_the_approval() {
 fn open_logging_agent(session: horizon_workspace::SessionId) -> (Opened, PathBuf) {
     let log = std::env::temp_dir().join(format!("horizon-acp-{}.jsonl", session.as_uuid()));
     let mut agents = horizon::agent_program::AgentProgram::own(scripted());
-    agents.agents[0].args = vec![
+    *args_of(&mut agents) = vec![
         "--session".to_string(),
         session.as_uuid().to_string(),
         "--request-log".to_string(),
@@ -1384,7 +1425,7 @@ fn a_restored_agent_pane_and_workspace_follow_the_same_session() {
     let id = session.as_uuid().to_string();
     let log = std::env::temp_dir().join(format!("horizon-acp-{id}.jsonl"));
     let mut agents = horizon::agent_program::AgentProgram::own(scripted());
-    agents.agents[0].args = vec![
+    *args_of(&mut agents) = vec![
         "--session".into(),
         id.clone(),
         "--history".into(),
@@ -1438,13 +1479,13 @@ fn a_restored_agent_pane_and_workspace_follow_the_same_session() {
 /// other names its session `session` and begins its answers `other: `.
 fn two_agents(session: &str) -> horizon::agent_program::AgentProgram {
     let mut agents = horizon::agent_program::AgentProgram::own(scripted());
-    agents.agents.push(horizon::agent_program::Agent {
-        name: "other".to_string(),
-        program: scripted(),
-        args: ["--name", "other", "--session", session]
+    agents.agents.push(horizon::agent_program::Agent::command(
+        "other",
+        scripted(),
+        ["--name", "other", "--session", session]
             .map(String::from)
             .to_vec(),
-    });
+    ));
     agents
 }
 
@@ -1548,6 +1589,271 @@ fn a_new_session_of_the_agent_named_is_not_asked_about() {
     });
     std::assert_matches!(answer.into_inner(), Some(EnvelopeBody::Error(_)));
     opened.until("the session gone", || sessions() == before);
+}
+
+/// A `new` request for a session of the other agent, and where its
+/// answer comes.
+fn ask_for_the_other(opened: &Opened) -> std::sync::mpsc::Receiver<EnvelopeBody> {
+    let (answer, answers) = std::sync::mpsc::channel();
+    let request = ControlRequest::Invoke(Invoke {
+        command: "new".to_string(),
+        args: serde_json::json!({
+            "plugin": "agent", "directory": "/tmp", "activate": true,
+            "named": { "agent": "other" },
+        }),
+    });
+    (opened.shell).control_answering(&request, move |body| _ = answer.send(body));
+    answers
+}
+
+/// What `answers` brings, waited for.
+fn the_answer(opened: &Opened, answers: &std::sync::mpsc::Receiver<EnvelopeBody>) -> EnvelopeBody {
+    let answer = std::cell::RefCell::new(None);
+    opened.until("the answer", || {
+        let mut answer = answer.borrow_mut();
+        if answer.is_none() {
+            *answer = answers.try_recv().ok();
+        }
+        answer.is_some()
+    });
+    answer.into_inner().unwrap()
+}
+
+/// Another maker's agent is started once the extension's person permits
+/// its program: asked over the workspace with the command whole, and what
+/// is permitted is written to the configuration and not asked again.
+#[test]
+fn another_agents_program_is_started_once_its_person_permits_it() {
+    use horizon::workspace::Modal;
+    let name = format!("horizon-permit-test-{}", std::process::id());
+    let file = std::env::temp_dir().join(name).join("config.toml");
+    let _ = std::fs::remove_file(&file);
+    let permits = horizon::permits::Permits::new(&Default::default(), Some(file.clone()));
+    // (A picture for a person is in this machine's theme.)
+    let dump = std::env::var_os("HORIZON_TEST_DUMP");
+    let config = match &dump {
+        Some(_) => horizon_config::RawConfig {
+            theme: horizon_config::load().theme.clone(),
+            ..Default::default()
+        },
+        None => Default::default(),
+    };
+    let mut opened = open_shell_opening(
+        &[],
+        Opening {
+            agent_program: Some(Arc::new(two_agents("other-session"))),
+            permits: Some(Arc::new(permits)),
+            config,
+            ..Opening::default()
+        },
+    );
+    let program = scripted().to_string_lossy().into_owned();
+    let answers = ask_for_the_other(&opened);
+    opened.until("the question", || {
+        matches!(opened.shell.modal(), Some(Modal::Permit(_)))
+    });
+    opened.settle();
+    let text = opened.text();
+    assert!(text.contains("Let “Agent” start"), "{text}");
+    if let Some(path) = dump {
+        horizon_ui::testing::paint(&opened.app).write_ppm(path);
+    }
+    assert!(text.contains(&format!("{program} --name other")), "{text}");
+    opened.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
+        key: Key::Character("y".into()),
+        code: Code::KeyY,
+        modifiers: Modifiers::default(),
+        location: keyboard_types::Location::Standard,
+        is_auto_repeating: false,
+        is_composing: false,
+        state: KeyState::Pressed,
+        text: Some("y".into()),
+    }));
+    opened.app.resolve();
+    opened.until("the question left", || opened.shell.modal().is_none());
+    opened.session = named(the_answer(&opened, &answers));
+    opened.until("the view", || !opened.all("composer").is_empty());
+    opened.send("hi");
+    opened.until("the other agent's answer", || {
+        opened.text().contains("other: answer to: hi")
+    });
+
+    let written = std::fs::read_to_string(&file).unwrap();
+    let config = horizon_config::parse(&written).unwrap();
+    assert_eq!(config.grants.extension["agent"].start, [program]);
+    // (Not asked again: the answer comes with nothing over the workspace.)
+    let answers = ask_for_the_other(&opened);
+    named(the_answer(&opened, &answers));
+    assert!(opened.shell.modal().is_none());
+    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+}
+
+/// Refused, the program is not started and the session does not start;
+/// the refusal is not kept, and the next start asks again.
+#[test]
+fn another_agents_program_refused_is_not_started_and_is_asked_for_again() {
+    use horizon::workspace::Modal;
+    let permits = horizon::permits::Permits::new(&Default::default(), None);
+    let opened = open_shell_opening(
+        &[],
+        Opening {
+            agent_program: Some(Arc::new(two_agents("other-session"))),
+            permits: Some(Arc::new(permits)),
+            ..Opening::default()
+        },
+    );
+    let sessions = || (opened.shell.model).with_untracked(|model| model.session_summaries().len());
+    let before = sessions();
+    let answers = ask_for_the_other(&opened);
+    opened.until("the question", || {
+        matches!(opened.shell.modal(), Some(Modal::Permit(_)))
+    });
+    opened.settle();
+    opened.press(NamedKey::Escape, Code::Escape, false);
+    opened.until("the question left", || opened.shell.modal().is_none());
+    let answer = the_answer(&opened, &answers);
+    let EnvelopeBody::Error(error) = &answer else {
+        panic!("{answer:?}");
+    };
+    assert!(format!("{error:?}").contains("was refused"), "{error:?}");
+    opened.until("the session gone", || sessions() == before);
+
+    let _answers = ask_for_the_other(&opened);
+    opened.until("the question again", || {
+        matches!(opened.shell.modal(), Some(Modal::Permit(_)))
+    });
+}
+
+/// A shell whose configuration names an agent `other` by the ACP
+/// registry's id `scripted-acp`, whose requests are answered by the test:
+/// the registry's index lists the scripted agent as a binary for this
+/// machine, with `digest` (the binary's own where none is given), and the
+/// binary is the scripted agent's file. Its person has permitted the
+/// fetches; the shell, and the data home the registry is kept in.
+fn with_an_agent_of_the_registry(digest: Option<&str>) -> (Opened, PathBuf) {
+    use horizon::fetch::Fetched;
+    use sha2::Digest;
+    let binary = std::fs::read(scripted()).unwrap();
+    let own: String = (sha2::Sha256::digest(&binary).iter())
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let index = serde_json::json!({
+        "version": "1.0.0",
+        "agents": [{
+            "id": "scripted-acp",
+            "name": "Scripted",
+            "version": "1.0.0",
+            "icon": "https://cdn.agentclientprotocol.com/registry/v1/latest/scripted-acp.svg",
+            "distribution": { "binary": { horizon::agent_program::platform(): {
+                "archive": "https://dl.example/scripted-agent",
+                "cmd": "./scripted-agent",
+                "args": ["--name", "other", "--session", "other-session"],
+                "sha256": digest.unwrap_or(&own),
+            } } },
+        }],
+    });
+    let index = serde_json::to_vec(&index).unwrap();
+    let icon = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>"#.to_vec();
+    let fetcher: horizon::fetch::Fetcher = Arc::new(move |url| {
+        let body = match url {
+            "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json" => &index,
+            "https://cdn.agentclientprotocol.com/registry/v1/latest/scripted-acp.svg" => &icon,
+            "https://dl.example/scripted-agent" => &binary,
+            _ => return Err(format!("{url}: not there")),
+        };
+        let (sent, given) = tokio::sync::mpsc::unbounded_channel();
+        for piece in body.chunks(256 * 1024) {
+            sent.send(piece.to_vec()).unwrap();
+        }
+        Ok(Fetched::Body(given))
+    });
+    let mut agents = horizon::agent_program::AgentProgram::own(scripted());
+    agents.agents.push(horizon::agent_program::Agent {
+        name: "other".to_string(),
+        start: horizon_config::AgentStart::Registry("scripted-acp".to_string()),
+    });
+    let mut config = support::permitting("agent", &agents);
+    let grant = config.grants.extension.get_mut("agent").unwrap();
+    grant.fetch = ["cdn.agentclientprotocol.com", "dl.example"]
+        .map(String::from)
+        .to_vec();
+    let opened = open_shell_opening(
+        &[],
+        Opening {
+            agent_program: Some(Arc::new(agents)),
+            fetcher: Some(fetcher),
+            config,
+            ..Opening::default()
+        },
+    );
+    let data = PathBuf::from(std::env::var_os("HORIZON_DATA_HOME").unwrap());
+    let _ = std::fs::remove_dir_all(data.join("horizon/agent/registry"));
+    (opened, data)
+}
+
+/// An agent the configuration names by the ACP registry's id is downloaded
+/// as the registry's index says, checked, made a program that can run, and
+/// started once its person permits that program: a session of it is
+/// answered by it, and shown by its entry's name and icon.
+#[test]
+fn an_agent_of_the_registry_is_downloaded_and_started_once_permitted() {
+    use horizon::workspace::Modal;
+    use std::os::unix::fs::PermissionsExt;
+    let (mut opened, data) = with_an_agent_of_the_registry(None);
+    let answers = ask_for_the_other(&opened);
+    opened.until("the question", || {
+        matches!(opened.shell.modal(), Some(Modal::Permit(_)))
+    });
+    opened.settle();
+    let text = opened.text();
+    assert!(text.contains("Let “Agent” start scripted-agent?"), "{text}");
+    let kept = data.join("horizon/agent/registry");
+    let program = kept.join("scripted-acp/scripted-agent");
+    let mode = std::fs::metadata(&program).unwrap().permissions().mode();
+    assert_eq!(mode & 0o111, 0o111, "{mode:o}");
+    assert!(kept.join("registry.json").is_file());
+    assert_eq!(
+        std::fs::read_to_string(kept.join("scripted-acp/.version")).unwrap(),
+        "1.0.0"
+    );
+    opened.permit();
+    opened.session = named(the_answer(&opened, &answers));
+    opened.until("the view", || !opened.all("composer").is_empty());
+    opened.send("hi");
+    opened.until("the other agent's answer", || {
+        opened.text().contains("other: answer to: hi")
+    });
+    let session = horizon_workspace::SessionId::from_uuid(opened.session.parse().unwrap());
+    let shown = opened.model(|model| {
+        let activity = model.session_activity(session).cloned();
+        match activity.map(|activity| activity.doing) {
+            Some(horizon_workspace::types::Doing::Hosted(hosted)) => {
+                Some((hosted.app, hosted.icon))
+            }
+            _ => None,
+        }
+    });
+    let (app, icon) = shown.expect("the session's activity");
+    assert_eq!(app.as_deref(), Some("Scripted"));
+    assert!(icon.is_some_and(|icon| icon.contains("<circle")));
+}
+
+/// A binary whose digest is not the registry's is not unpacked, and its
+/// session does not start.
+#[test]
+fn an_agent_of_the_registry_whose_digest_differs_is_not_started() {
+    let (opened, data) = with_an_agent_of_the_registry(Some(&"0".repeat(64)));
+    let answers = ask_for_the_other(&opened);
+    let answer = the_answer(&opened, &answers);
+    let EnvelopeBody::Error(error) = &answer else {
+        panic!("{answer:?}");
+    };
+    assert!(
+        format!("{error:?}").contains("its digest is not the registry's"),
+        "{error:?}"
+    );
+    assert!(!data.join("horizon/agent/registry/scripted-acp").exists());
+    assert!(opened.shell.modal().is_none());
 }
 
 /// A kept session is resumed from the agent that lists it: here not
@@ -2187,11 +2493,11 @@ fn a_pane_opened_in(
         std::env::temp_dir().join(format!("hz-agent-unstarted-{name}-{}", std::process::id()));
     let _ = std::fs::remove_file(&log);
     let mut agents = horizon::agent_program::AgentProgram::own(scripted());
-    agents.agents[0].args = vec![
+    *args_of(&mut agents) = vec![
         "--request-log".to_string(),
         log.to_string_lossy().into_owned(),
     ];
-    (agents.agents[0].args).extend(arguments.iter().map(|argument| argument.to_string()));
+    args_of(&mut agents).extend(arguments.iter().map(|argument| argument.to_string()));
     let opened = open_shell_in(agents, Workspace::mvp(), config);
     (opened.shell).execute(horizon_workspace::commands::CommandId::NewTab);
     opened.until("the chooser", || opened.shell.modal().is_some());

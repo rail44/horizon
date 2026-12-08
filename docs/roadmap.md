@@ -31,6 +31,13 @@ the `horizon` command line.
   [knowledge](agent-knowledge-design.md),
   [approval](agent-approval-design.md),
   [compaction](agent-compaction-design.md).
+- **Agents from the ACP registry.** An agent named by its registry id,
+  read by the agent extension, which fetches and starts by what its
+  person permits ([the agent as an extension](agent-as-extension-design.md),
+  "Agents from the ACP registry"; [the boundary](extension-boundary-design.md),
+  "What an extension reaches outside, and who permits it"). Built.
+  Next: an icon for each pane of a tab in the strip and in the
+  session list (board #149).
 - **Tests.** Moving from example tests to one place per fact of the
   specification (a Quint model, property tests, shared scenario
   harnesses, cargo-mutants to check a replacement). Open: the
