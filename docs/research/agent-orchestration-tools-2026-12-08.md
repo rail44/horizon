@@ -1,0 +1,258 @@
+# エージェント間連携とタスク管理: 他ツールの調査(2026-12-08)
+
+オーナーの依頼は「orcaなどのツールを参考に、エージェント間連携やタスク管理の機能を見直したい」である。動機は次のとおり(2026-12-08、オーナーの発言):
+
+> タスクをこなしていくのに、ユーザーがエージェントを選んで指示して、のような作業が定型化しているため。難易度や種別に応じて適切なエージェントとモデルが選択された状態で、レビューや取り込みまでワークフロー化したい
+
+本記録は設計の材料であり、観察だけを記す。推奨は書かない。
+
+同じ日にオーナーが決めたこと:
+
+- エージェントとモデルの選択は、下の 2.1 の分類のうち「classifier が近い」。
+- 取り込みは「まずは人が取り込むのでよい」。
+- ボードは「再利用出来るコードは使っていいけれども、ボード自体はあまり上手く使えていないのでゼロベースでよい」。
+
+## 調べ方と確度
+
+- 調査はサブエージェント(Opus)が行い、本記録はその報告をまとめたものである。まとめた者は一次資料を直接読んでいない。
+- Orca は公式ドキュメント(orca.dev)と repo の skill ファイルを読んだ報告による。
+- 独立系ツールの star 数・ライセンス・最新リリースは、2026-12-08 に GitHub API から取った値である。README と docs の読み取りのうち、取得し直して確かめたと報告されたのは OpenChamber の Auto、Traycer の selection guide、T3 Code の `delegate_task`、Gas Town の Refinery である。それ以外の「X は無い」は、読み落としの可能性がある。
+- ベンダー製品のうち、取得し直して確かめたと報告されたのは、Cursor の改名と買収の告知、Codex app の ChatGPT desktop app への統合、Jules の終了、GitHub Auto model selection の定義文、Cursor Router、Kiro の model cascade である。多くの docs ページには日付がない。
+- 論文は abstract だけを読んだ報告による。
+- 「二次資料」と書いたものは、ブログや報道だけが出所である。「未確認」は一次資料が見つからなかったものである。
+
+## 1. Orca(stablyai/orca)
+
+orchestration は Experimental で、設定で有効にして使う。出典は https://orca.dev/docs/cli/orchestration 。
+
+### データモデル
+
+| 名前 | 定義 |
+| --- | --- |
+| Run | 連携の名前空間と受信箱。ワーカーの配置やスケジュールはしない |
+| Task | spec・依存関係・状態(`pending` / `ready` / `dispatched` / `completed` / `failed` / `blocked`)を持つ作業項目 |
+| Dispatch | Task を 1 つのターミナルで実行する 1 回の試行。`worker_done` を受け取る権限はこれが持つ |
+| Message | 受信箱のメール。種別は `status`・`dispatch`・`worker_done`・`escalation`・`question`・`heartbeat` など |
+| Decision gate | coordinator が持つ質問。解決されるまで Task を止める |
+
+状態の保存場所は、一次資料に書かれていない。
+
+### 流れ
+
+1. coordinator が `task-create` で Task を作り、`worker-start --task <id> --worktree current|new-child|new-top-level --agent <id> [--model] [--effort]` でワーカーを起動する。
+2. coordinator はターンを終える。ワーカーが報告・質問・停止すると Orca が coordinator を起こす。
+3. ワーカーは `send --type worker_done --task-id --dispatch-id --outcome succeeded|failed` を、失敗時も含めて 1 回だけ送る。`failed` は「終えられなかった」の意味で、結果が悪いだけなら `succeeded` である。
+4. ワーカーの質問は `ask`。既定はすぐに戻り、ターンを終えると回答がメールで届く。`--wait` でブロックして待つ。
+5. ワーカーが報告せずに終了すると、Orca が Dispatch を失敗にして Task を `ready` に戻し、coordinator にメールする。
+
+### そのほか
+
+- 配送: ターミナルのエージェントの入力欄に文字を打ち込まない。エージェントが `check` を実行して読む(FIFO で 1 通ずつ、読むと処理済みになる)。`send` の受領は「保存された」の意味である。
+- コマンドの教え方: `skills/orchestration/SKILL.md` は stub で、`orca skills get orchestration` が実行中のバージョンに合ったガイドを返す。ワーカーには連絡方法を書いた前文が注入される(`dispatch-show --preamble` で表示できる)。
+- 再試行: `worker-start --retry-of <dispatchId>`。1 つの `--retry-of` の連鎖で起動の失敗が 3 回続くと Task が失敗になる。ワーカー自身の失敗報告はこの回数に数えない。
+- ネスト: ワーカーがワーカーを起動できる。深さの既定は 4。並行数の上限は見つからなかった。
+- 承認: ワーカーが permission prompt で止まると、escalation が prompt を名指しする。coordinator は `deny` でき、`approve` は利用者が設定で許した場合だけできる。
+- 人間向けのタスク管理は別系統である。Tasks sidebar は GitHub Projects のカンバンで、カードや Linear の issue から worktree を作る(https://orca.dev/docs/review/github 、https://orca.dev/docs/review/linear )。orchestration の Task 一覧とは別物である。
+- 通知: エージェントが作業中から idle になると、システム通知・音・worktree のチップで知らせる(https://orca.dev/docs/notifications )。
+- 見つからなかったもの: `task-create` の依存の書き方、タイムアウトの値。
+
+## 2. 定型作業を自動化する仕組み
+
+### 2.1 エージェントとモデルの選択
+
+独立系ツールでは「人がタスクごとに選ぶ」が全ツールの基本である。自動化の形は次のように分かれる。
+
+| 形 | 採用例 | 仕組み |
+| --- | --- | --- |
+| 役割ごとに固定 | Claude Code subagents、Codex、opencode、Factory Missions、spec-kit workflows、Gas Town cost tiers | 定義ファイルの `model` 欄。Factory は `workerModel` / `validationWorkerModel` を分ける |
+| 起動の種類ごとの preset | Agent of Empires | suggestion の種類ごとに agent・worktree・sandbox・プロンプトを決める |
+| 自然言語の規則をエージェントが読む | Traycer `~/.traycer/agent-selection-guide.md`、Paseo の profile の "When to use" | エージェントを起動する側のエージェントが、文章の規則に従って選ぶ |
+| プロンプトごとの classifier | OpenChamber Auto、Kilo Auto Model、Cursor Router、GitHub Copilot Auto、Warp `auto-*`、Devin Adaptive、Linear | 分類してからモデルを決める |
+| 行き詰まったら上位モデルへ | Kiro model cascade、Factory Router、task-master の `fallback` | 安いモデルで始め、停滞や失敗で上げる |
+
+個別の記述:
+
+- **OpenChamber Auto**: classifier「Jev」がプロンプトを Trivial / Research / Implement / Hard に分類する。カテゴリは編集でき、それぞれに model・thinking・agent を割り当てる。「Jev sorts prompts by reading the category names and descriptions, so the descriptions work as instructions.」確信度 60% 未満、4 秒超過、カテゴリに model が無い場合は fallback の model を使う。メッセージごとに分類し直す。docs ページの初回コミットは 2026-09-27。
+- **GitHub Copilot Auto**: 「One system tracks real-time system health and availability, while the other evaluates task complexity … routes the task to the optimal model」。モデルの切り替えは cache の境界でだけ行う。VS Code は 2026-05、Copilot CLI は 2026-06-30、cloud agent は 2026-05-14 から。根拠として出しているのは「gains in token efficiencies with no quality regression」だけで、数字はない。
+- **Cursor Router**(2026-07-22): 「analyzes each request and sends it to the right model for the job」。モードは Intelligence / Balance / Cost。
+- **Kiro model cascade**(2026-11-06): 「Every session starts on an initial model … Today, handoffs only go up」。昇格の契機は進捗の停滞の検知である。
+- **Amp**: 難易度の段階をモデルに対応させる Dial を 2026-07-09 に入れ、07-29 に「69% の利用者が既定から変えなかった」と書き、11-12 に Dial をやめてモデル選択に戻した(11-12 の記事はミラーだけを確認)。
+- **Antigravity Orchestrator**: docs は「isn't a router that classifies your prompt upfront」と書く。planner と executor の固定の 2 モデルである。
+- **定義した model が効かない報告**: Claude Code と Codex で、subagent の設定が無視されて親のモデルを継承したという利用者の報告がある(二次資料)。
+- ラベルからモデルへの対応表を文書にしているツールは見つからなかった。Symphony と Sortie のラベルは、対象にするかどうかだけを決める。
+
+実測:
+
+| 出典 | 内容 |
+| --- | --- |
+| arXiv 2611.24324(2026-11) | SWE-bench Verified、open-weight 36 モデル。小さいモデルから始める cascade が、精度を落とさずに GPU 時間を 16.4%(最大 33%)減らした。学習なしで oracle の router に「nearly matches」 |
+| arXiv 2608.04804(2026-08) | SWE-bench Pro の Python 266 件。159 件を解決(最良の単一モデルは 158 件)、解決あたりの費用は約 1/5。router を外した対照は router ありと同点 |
+| arXiv 2605.18859 | abstract に数字なし |
+
+論文が示しているのは同じ精度での費用の削減で、精度の向上ではない。ベンダーの router は数字を出していない。
+
+### 2.2 ワークフローの定義
+
+| 形 | 採用例 | 状態の置き場所 | 遷移の契機 | 失敗と人の関門 |
+| --- | --- | --- | --- | --- |
+| tracker の状態が state machine | OpenAI Symphony、Sortie、geserdugarov/agent-orchestrator、Linear の delegate | tracker(Sortie は SQLite) | orchestrator が poll し、エージェント自身が ticket を動かす | Symphony: backoff `min(10000·2^(n-1), 300000)` ms、stall timeout 300 s、「Human Review」状態で停止 |
+| ボード + 終了時のツール呼び出し | Hermes Agent kanban | ボードの DB | ワーカーは `kanban_complete` / `kanban_request_review` / `kanban_block` のどれか 1 つで終わる。レビュー役は `kanban_request_changes` | 呼ばずに終了すると crashed / gave_up / timed_out。`consecutive_failures` でタスクを自動で block |
+| frontmatter つき Markdown | gh-aw、Symphony `WORKFLOW.md` | Actions の run / tracker | GitHub のイベント | gh-aw は書き込みをすべて `safe-outputs` に通し、`max` を付ける |
+| YAML / TOML の段階 | spec-kit workflows、Gas Town formulas | run ごとの状態ディレクトリ | 段階の完了 | `type: gate`(`on_reject: retry`)、`type: while` + `max_iterations` |
+| スクリプト | Claude Code Workflows、T3 Code Workflows | スクリプトの変数 | コード | Claude Code は `agent()` 1,000 回まで。T3 は `ask()` が人の関門 |
+| coordinator のプロンプト | Gas Town Mayor、Claude Code agent teams、Paradev の orchestrate skill、OpenChamber Leads | タスクファイル / beads | coordinator の判断 | hook が終了コードで段階を止める |
+| 人が動かす Markdown のタスク | Backlog.md、BMAD | repo のファイル | 人 | 手動の確認 |
+
+- Symphony の作者は「treating agents as rigid nodes in a state machine doesn't work well」と書き、目標を渡す形に寄せた。
+- Sortie の作者は、1 つのエージェントが誤ったテスト修正を繰り返して約 40 ドルを使った経験から `max_sessions`・`max_turns`・`max_budget_usd` を入れた。
+
+### 2.3 レビュー
+
+- 新しいコンテキストでレビューし、指摘を実装側に戻し、回数に上限を置く形が共通である: Factory の validator(実装前に書いた validation contract と、ワーカーの軌跡を受け取る)、Hermes の `request_changes`、Bugbot Autofix(PR あたり 3 回まで)、Parallel Code の「Run review」→「Rework」、spec-kit の `max_iterations`。
+- Parallel Code は、レビュー・PR の文面・Q&A 用のモデルを設定で別に決める(「so the task's agent never rates its own work」)。
+- Factory の 1 つの mission の実測(ベンダーの発表): milestone は 2〜4 回で収束、feature の 34% が修正、validation が実行時間の 37%。
+
+実測:
+
+| 出典 | 内容 |
+| --- | --- |
+| arXiv 2607.21656(2026-07) | 116 件、レビューは 1 回でテスト実行なし。Claude が Codex の草稿をレビュー: 71.6% → 89.7%。Codex が自分の草稿をレビュー: → 84.5%。Codex が Claude の草稿をレビュー: 91.4% → 82.8%。Claude が自分の草稿をレビュー: 変化なし |
+| arXiv 2610.01471(2026-10) | 30 件・仕込んだ誤り 150 個。新しいセッションの同一モデルと別モデルの間に F1 の有意差なし。同一 1 回 + 別モデル 1 回は 56.7% を検出、同一 2 回は 42.7%(p=.006) |
+| arXiv 2603.04582(2026-03) | 監視役は、対象を自分の前のターンの行動として示されると、誤りや危険な行動を過小に報告する |
+| arXiv 2605.07073(TeamBench) | verifier が、採点器で不合格の提出の 49% を承認した。verifier を外すと平均の部分点が上がった |
+| arXiv 2604.03196(MSR 2026) | review agent だけがレビューした PR の merge 率は 45.2%、人だけのレビューは 68.4% |
+
+二次資料: レビューと修正の往復に上限を置かなかった会社で、PR あたり平均 10.8 回、最大 56 回。
+
+### 2.4 取り込み
+
+- 独立系でもベンダーでも、既定では merge を人か branch protection に残している。
+- CI の失敗・レビューコメント・conflict をエージェントに戻す往復は広く共通である: T3 Code「Watch / babysit a PR」、Parallel Code「Babysit」、Sculptor CI Babysitter(「never merges or closes a PR itself」)、Kilo「Fix with Kilo」、Cursor、GitHub Agent Merge、Devin Autofix、Kiro「Fix until clean」。
+- レビュー役の承認を必須承認に数えられる設定が 2026 年に出た。どれも既定で off か opt-in である: GitHub Copilot code review(GA 2026-10-28)、Devin Autoapprover、Claude Approvals、Cursor の Approval agent、JetBrains Air Teams。
+- **Gas Town Refinery**: ワーカーは main に push しない。`gt done` が merge request を作り、Refinery がまとめてゲートのコマンド(`test_command`・`lint_command`・`build_command` など)を通し、失敗時は二分探索で切り分ける。`on_conflict: assign_back|auto_rebase`。remote も PR も CI も無しで動くかは未確認。
+- **Zed Delta**(2026-09-16、blog のみ): PR の代わりに thread 上でレビューして land する。
+- ゲートつきでローカルの main に自動で取り込む仕組みを文書にしているのは、見つかった範囲では Gas Town の Refinery だけである。
+- Gas Town の作者は 2026-08-04 に「Gas Town fell apart at the seams with Opus 4.7」「I only ever wound up using it to build itself.」と書いた。同じ org が Gas City を出している。
+
+### 2.5 複数エージェント化そのものへの批判
+
+- arXiv 2512.08296(v3、2026-04): 単一エージェントの基準が高いと利得が減る。順次の計画では −70%。
+- Anthropic の docs: agent teams は「use significantly more tokens」で experimental。Workflows は 25 エージェントか 150 万トークンの見込みを超えると警告を出す。
+- 入口から取り込みまでを自動化したパイプラインと、人が進めるパイプラインを比べた対照研究は見つからなかった。
+
+## 3. 独立系の ADE と並行エージェント管理ツール
+
+### 3.1 一覧(star とリリースは 2026-12-08 の GitHub API)
+
+| ツール | 形 | ライセンス | star | 最新リリース |
+| --- | --- | --- | --- | --- |
+| T3 Code(pingdotgg/t3code) | desktop + web + mobile + CLI | MIT | 92.4k | v0.1.14、2026-12-05 |
+| herdr(herdrdev/herdr) | TUI | Apache-2.0 | 54.7k | v0.9.5、2026-10-14 |
+| cmux(manaflow-ai/cmux) | macOS のターミナル | GPL-3.0 | 29.1k | v0.65.2、2026-10 |
+| Vibe Kanban | web UI、カンバン | Apache-2.0 | 28.9k | v0.1.48、2026-12-05 |
+| Paseo(getpaseo/paseo) | daemon + desktop + mobile + CLI | Apache-2.0 | 27.4k | v0.20.1、2026-12-07 |
+| Happy(slopus/happy) | mobile + CLI + desktop | MIT | 25.0k | cli-1.2.8、2026-12-07 |
+| Gas Town(gastownhall/gastown) | Go CLI + tmux + web | MIT | 19.0k | v1.2.1、2026-06-06 |
+| Paradev(旧 Superset) | desktop + cloud + mobile | MIT | 17.3k | desktop-v2.0.15、2026-12-06 |
+| OpenChamber | desktop + web + VS Code + mobile(OpenCode 専用) | MIT | 13.6k | v2.9.0、2026-12-05 |
+| Claude Squad | Go TUI | AGPL-3.0 | 8.9k | v1.0.20、2026-08-20 |
+| Emdash(Classic) | desktop | Apache-2.0 | 6.4k | v1.2.16、2026-12-07 |
+| Agent of Empires | Rust TUI + web | MIT | 5.3k | v1.27.0、2026-12-05 |
+| Maestro(RunMaestro) | desktop | AGPL-3.0 | 3.7k | v1.0.4、2026-11-21 |
+| Nimbalyst(旧 Crystal) | desktop + mobile | MIT | 2.2k | v0.85.2、2026-12-07 |
+| Traycer | desktop + mobile | MIT | 1.9k | desktop-v1.5.4、2026-11-13 |
+| Parallel Code | desktop + phone web UI | MIT | 1.1k | v6.0.1、2026-12-07 |
+| Sculptor(Imbue) | desktop | MIT | 289 | v0.50.0、2026-11-16 |
+| Conductor | macOS desktop | 非公開ソース | — | 0.104.0、2026-12-04 |
+
+2026 年の出入り: Terragon は終了(2026-01-16)。Vibe Kanban は運営会社 bloop が閉じてコミュニティ保守(2026-04-10)。Omnara は別製品に転換(2026-09-02)。Superset は Paradev に改名(2026-10-25)。Traycer は IDE 拡張を退役(2026-10-31)。Conductor は Meta に入った(2026-11-04、changelog は見出しだけ)。andyrewlee/awesome-agent-orchestrators は desktop/web を約 180、TUI を約 40 載せている。
+
+調べていないもの: AionUi(34.7k)、cc-haha(15.8k)、worktrunk、supacode、jean、Agor、agent-deck、workmux。
+
+### 3.2 共通している形
+
+1. 1 タスク = 1 worktree + 1 branch + 1 セッション。repo ごとの setup / teardown スクリプトを持つ。herdr と cmux は worktree のコマンドや表示だけを持つ。
+2. エージェントとモデルは人がタスクごとに選び、既定値がある。
+3. 同じプロンプトを複数のエージェントやモデルに流して比べる: T3 Code、OpenChamber Multi-run / Fusion、Kilo Multi-version、Paradev「Race agents」、Parallel Code「Arena」。
+4. エージェントが、ツールの MCP・CLI・socket で別のエージェントを起動して待つ。結果は親に戻る。
+   - T3 Code `delegate_task`(v0.1.0、2026-10-15): 「an agent can start child agents on any provider or model and wait for their results」。親は「wakes up when they finish, with results batched together」。「Agents can't approve their own permission requests.」
+   - herdr: `agent prompt --wait`、`agent wait`。skill として配る。
+   - Agent of Empires: MCP の `create_session`・`send_to_parent`・`wait_for`。
+   - Paseo: 起動した側に、ワーカーの終了が通知される。
+   - Vibe Kanban: MCP の `start_workspace`。issue の作成と関連づけ(blocking、related)もできる。
+   - Traycer: 子エージェントを木で表示する。メッセージは inbox に入り、24 時間で失効する。
+   - Paradev: `paradev:orchestrate` skill。ワーカーのターミナルを読んで done / blocked を待つ。
+5. diff の行コメントを、実装したエージェントに送り返す: Conductor、Vibe Kanban、Paradev、Parallel Code、Maestro、Kilo、T3 Code。
+6. アプリから PR を作り、題と本文を AI が書く。
+7. 状態は working / needs input / done / idle。hook かターミナルの内容から判定する。
+8. スマートフォンへの push(承認が要る、終わった)。
+9. アーカイブで worktree を消す。PR の merge を契機にするものが多い。
+
+### 3.3 分かれている形
+
+- 形態: ターミナルを所有するだけで何も包まないもの(herdr、cmux、Claude Squad、Agent of Empires)。エージェントの TUI をペインで動かす ADE(Paradev、Emdash、Parallel Code、Conductor)。エージェントのプロトコルや SDK の上でチャットを描き直すもの(T3 Code、OpenChamber、Happy の自前ランタイム)。
+- 入口: 自由なプロンプト(全ツール)。カンバンや tracker ファイル(Vibe Kanban、Parallel Code `KANBAN.md`、Nimbalyst、Gas Town beads)。issue の一覧(Paradev、Emdash、Conductor、OpenChamber、T3 Code)。イベントでの起動(Paseo Hub の `.paseo/triggers/`、Paradev Automations、Emdash cron、Agent of Empires の suggestion)。
+- 階層: 親子だけのもの(多数)。人に届く前に質問を coordinator が受けるもの(OpenChamber Leads「Questions from its sessions go to the lead, not to you」、Happy の owned areas、Gas Town の Mayor / Witness / Deacon)。
+- merge: 人が GitHub で(Vibe Kanban、Claude Squad、Emdash)。人がアプリで(Paradev、Nimbalyst、Conductor、Parallel Code「Finish」)。auto-merge を許す(T3 Code、Paseo、Kilo)。自律のキュー(Gas Town Refinery)。
+- 一覧の分け方の例: T3 Code は Working / Active / Settled / Snoozed。Parallel Code は Needs you / Stopped / Working / In pull request で、`Ctrl+Tab` で次の待ちに移る。
+
+## 4. ベンダー製品
+
+### 4.1 2026 年の改名と統廃合
+
+- Cursor は SpaceX に買収され(2026-08-14)、「Grok Build」になった(改名日は二次資料)。
+- Codex app は ChatGPT desktop app に統合された(2026-07-09)。
+- Copilot coding agent は「Copilot cloud agent」に改名された。既定の実行先は cloud sandbox(2026-10-28)。
+- Jules は 2026-12-31 に終了する。Antigravity 2.0(2026-05-19)は単独の desktop app と CLI になった。
+- Windsurf は「Devin Desktop」に改名された(2026-06-02)。
+- Warp は Oz(2026-02-10)の後に Factories(2026-08-18)を出した。
+
+### 4.2 比較
+
+| 製品 | モデルの選択 | 委任 | レビューと取り込み |
+| --- | --- | --- | --- |
+| Cursor(Grok Build) | Cursor Router + subagent 定義の `model`(既定は inherit) | subagent、Projects の coordinator(「doesn't write code itself but directs other agents」) | Bugbot + Autofix(3 回まで)、低リスクの PR を承認する Approval agent |
+| OpenAI Codex | 人が選ぶ。router は文書にない。agent の TOML に `model` | subagent。結果は「waits until all requested results are available, then returns a consolidated response」 | `@codex review`(P0 / P1 のみ)。PR の作成と merge は人 |
+| Claude Code | 人が選ぶ + 定義。優先は、呼び出しごと → 定義 → 環境変数 → 親。router は文書にない | subagent(深さ 3)、agent teams(相互に通信)、workflows(16 並行) | Code Review は「doesn't approve or block」。Claude Approvals は設定すれば bot の承認 |
+| GitHub | Auto + custom agent の `model` | `/fleet`(worker 同士は「can't talk to each other directly」) | Copilot code review の承認が required approval に数えられる(既定は off) |
+| Antigravity | 人が選ぶ + Orchestrator(固定の 2 役割)+ 定義の tier | subagent(深さ 10、相互に通信)、`/swarm`(worker 2〜4 体ごとに verifier) | 計画と diff の承認、人が commit |
+| Zed | 人が選ぶ。`subagent_model`、spawn ごとの `model`(1.22) | `spawn_agent` | hunk 単位の承認。Delta は thread 上で land |
+| Warp | `auto-*` + Factories の役割別 model | 1 段。agent ID 宛ての inbox | 人の停止点は spec の承認・質問・merge |
+| JetBrains Air / Junie | 人が選ぶか preset。Junie の subagent は既定で安い tier を自動で選ぶ | Junie subagent | Air Teams の review automation が Approve / Request changes を出す。merge は人 |
+| Kiro | cascade(上向きのみ)。autonomous mode では人は選べない | subagent(description で自動選択) | Kiro reviewer「Fix until clean」。merge は人 |
+| Devin | 人が選ぶ + Adaptive + Fusion(lead と sidekick) | managed Devins(子が終わると「the coordinator is woken automatically」) | Devin Review、Autofix、Autoapprover |
+| Factory | Factory Router(上向きに昇格)+ Missions の役割別 model | Task tool(深さ 1)、Missions | Droid Review の check と fix_mode |
+| Linear | workspace の既定 + 単純なタスクを速いモデルへ | なし | Diffs でレビューし、Linear から merge |
+
+### 4.3 共通している形
+
+1. 一覧を「要対応 / 作業中 / 完了」で束ねる: Claude Code の agent view(Working / Needs input / Idle / Completed / Failed / Stopped)、Devin(Working / Ready / Blocked / Inactive)、Factory(Waiting on you)、JetBrains(Input Required / Unread)、Warp、Kiro。
+2. 1 タスク = 1 隔離環境 = 1 branch。local は git worktree、cloud は VM や sandbox。
+3. issue tracker の assign で起動する。Linear は assign を `delegate` として扱い、人が assignee に残る。
+4. 名前つきの agent 定義(Markdown / TOML + `model`、既定は inherit)。description を見て親が自動で選ぶ。
+5. coordinator-worker の委任と、結果の自動の返却。深さは浅い(1 段: Factory、Warp)。
+6. review agent と、PR 上の自動修正の往復。
+7. 人の関門は merge か approval。
+8. mobile からの承認と push。
+
+### 4.4 分かれている形
+
+- エージェント同士の通信: 直接あり(Claude agent teams、Antigravity、Amp、Warp の inbox)。coordinator 経由だけ(GitHub `/fleet`、Factory、Cursor)。
+- 子の起動: Devin は既定で承認なし。Warp CLI は承認されるまで起動しない。
+- PR という単位: Zed Delta は PR を使わない。Linear は自社の画面から merge する。
+
+## 5. Horizon の現状(HEAD 426abd4a)
+
+サブエージェントがコードを読んだ報告による。まとめた者が自分で確かめたのは、削除コミット 2 件の日付と件名、`docs/roadmap.md:53-67` である。
+
+- **ボード**: イベントログ(`events.jsonl`)と CLI(`horizon board ...`)と MCP ツール(`board_read` / `board_update` / `board_comment`)がある。書き込みに反応する仕組みはない。board organizer と自動配送は 7fedfb42(2026-11-26)で、ボードの task / reviewer セッションは f022d4c2(2026-11-28)で削除された。
+  - `Item`(`crates/horizon-board/src/model.rs:15-30`)は `status`(自由文字列)・`is_closed`・`rank`・`parent`・`depends_on`・`comments`・`session_id`・`review_session_id` を持つ。
+  - セッションを結び付ける `Request::BindSession` を呼ぶのはテストだけである。
+- **セッション間**: `horizon send` / `approve` / `deny` / `cancel-turn` / `set-model` / `set-effort` は送りっぱなしで、相手の返答は戻らない(`crates/horizon-cli/src/commands.rs:121-156`)。別のセッションの発言を読む CLI はない。イベントの購読は v2 に先送りされている(`docs/cli-control-plane-design.md:38-42`)。
+  - 拡張同士には `horizon-ext:agent/sessions`(`plugins/agent/wit/sessions.wit`、`start`・`resume`・`prompt`・`messages()`・`approve`・`deny`・`cancel`・`set-option`)がある。使っているのは wiki だけである。
+- **`task` / `task_stop`**(`agent/src/acp/tasks.rs`): ロールは `explore` と `general`。同時 6 件、ネストなし。子は親の model・effort・設定を引き継ぎ、親と同じ作業場所で動く。子の最後の発言が `<task_result id status="completed|failed|lost">` として親に届き、親が idle なら新しいターンが始まる。子への追加の指示と、終わった子への続きの依頼はない(`docs/agent-oikit-runtime-design.md:229`)。
+- **親子関係**: `WorkspaceSession::parent_session_id` の欄はあるが、設定する経路がない。
+- **worktree**: エージェント自身が `worktree_enter` ツールで作る(`agent/src/tools/worktree.rs`、`<toplevel>/.horizon/worktrees/<8-hex>`、ブランチは `horizon/<name>`)。shell は worktree を作らない。terminate の際、変更のない worktree は消し、コミットのあるブランチは残す。
+- **通知**: エージェントのセッションは、タブの印とセッション一覧の並び順で知らせる。デスクトップ通知はターミナルのプログラム(OSC 9/777)からだけ出る。
+- **roadmap**(`docs/roadmap.md:53-58`): 「Not started, each needing a consultation with the owner first」として「Inter-agent messaging: sessions addressing sessions.」と「A session-attention surface … and sends that do not interrupt a turn, designed together with the notification path.」が載っている。
+- **現状とずれている文書**: `.horizon/skills/board-integration/SKILL.md` は board-driven task sessions を説明している。`docs/agent-sessions-on-demand-design.md:76-84` は削除済みの `src/workspace/board_consult.rs` を説明している。
