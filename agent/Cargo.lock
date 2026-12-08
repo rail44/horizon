@@ -1063,6 +1063,7 @@ dependencies = [
  "agent-client-protocol",
  "anyhow",
  "async-trait",
+ "chrono",
  "dom_smoothie",
  "futures",
  "globset",

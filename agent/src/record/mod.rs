@@ -336,13 +336,14 @@ impl Record {
     }
 }
 
-/// The headers of the sessions recorded in `dir`, the one written to last
-/// first.
-pub(crate) fn sessions(dir: &Path) -> Vec<Header> {
+/// The headers of the sessions recorded in `dir`, each with when it was
+/// written to last (milliseconds since the Unix epoch), the one written to
+/// last first.
+pub(crate) fn sessions(dir: &Path) -> Vec<(Header, u64)> {
     let Ok(read) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
-    let mut headers: BTreeMap<(u64, String), Header> = BTreeMap::new();
+    let mut headers: BTreeMap<(u64, String), (Header, u64)> = BTreeMap::new();
     for entry in read.flatten() {
         let path = entry.path();
         if path
@@ -358,7 +359,7 @@ pub(crate) fn sessions(dir: &Path) -> Vec<Header> {
             let written = (entry.metadata().and_then(|file| file.modified()).ok())
                 .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
                 .map_or(header.timestamp, |since| since.as_millis() as u64);
-            headers.insert((written, header.id.clone()), header);
+            headers.insert((written, header.id.clone()), (header, written));
         }
     }
     headers.into_values().rev().collect()

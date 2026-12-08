@@ -2016,6 +2016,84 @@ fn a_session_switches_its_model_and_effort_and_keeps_them_when_resumed() {
     assert!(again.end().success());
 }
 
+#[test]
+fn the_options_a_session_would_start_with_are_told_without_one_and_taken_when_it_starts() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, _bodies) = serve_endpoint(
+        vec![Reply::Text(&["ok"])],
+        json!({ "data": [{ "id": "m" }, { "id": "n" }] }),
+    );
+    configure(dir.path(), &url);
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    let initialized = agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    assert_eq!(
+        initialized["capabilities"]["session"]["options"],
+        json!({})
+    );
+    // With no session: the defaults, and every model the provider lists.
+    let would = agent.ask("session/options", json!({ "cwd": "/" }), &mut heard);
+    let model = option(&would["configOptions"], "model");
+    assert_eq!(model["currentValue"], json!("local/m"));
+    assert_eq!(values(model), ["local/m", "local/n"]);
+    assert_eq!(
+        option(&would["configOptions"], "effort")["currentValue"],
+        json!("medium")
+    );
+    // It made no session, and told the client nothing.
+    let listed = agent.ask("session/list", json!({}), &mut heard);
+    assert_eq!(listed["sessions"], json!([]));
+    assert!(heard.is_empty(), "{heard:?}");
+    let relative = agent.ask_refused("session/options", json!({ "cwd": "work" }));
+    assert_eq!(relative["code"], json!(-32602));
+    let unknown = agent.ask_refused(
+        "session/options",
+        json!({ "cwd": "/", "sessionId": "00000000-0000-0000-0000-000000000000" }),
+    );
+    assert_eq!(unknown["code"], json!(-32002), "{unknown}");
+
+    // A session starts with what the client gives of them; what this agent
+    // does not have, or does not take, is passed over.
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": "/", "mcpServers": [], "configOptions": [
+            { "configId": "model", "type": "id", "value": "local/n" },
+            { "configId": "effort", "type": "id", "value": "high" },
+            { "configId": "effort", "type": "id", "value": "huge" },
+            { "configId": "speed", "type": "id", "value": "fast" },
+        ] }),
+        &mut heard,
+    );
+    assert_eq!(
+        option(&started["configOptions"], "model")["currentValue"],
+        json!("local/n")
+    );
+    assert_eq!(
+        option(&started["configOptions"], "effort")["currentValue"],
+        json!("high")
+    );
+    // Named, the options are the session's own.
+    let session = started["sessionId"].as_str().unwrap();
+    let has = agent.ask(
+        "session/options",
+        json!({ "cwd": "/", "sessionId": session }),
+        &mut heard,
+    );
+    assert_eq!(
+        option(&has["configOptions"], "model")["currentValue"],
+        json!("local/n")
+    );
+    // A session is listed with when it was written to last.
+    let listed = agent.ask("session/list", json!({}), &mut heard);
+    let written = listed["sessions"][0]["updatedAt"].as_str().unwrap();
+    assert!(written.ends_with('Z') && written.contains('T'), "{written}");
+    assert!(agent.end().success());
+}
+
 /// Serves `answers` one a request, in order, the last to every request
 /// after, as a decision model's endpoint; its URL, and each request's body.
 fn serve_decisions(answers: Vec<Value>) -> (String, mpsc::Receiver<Value>) {

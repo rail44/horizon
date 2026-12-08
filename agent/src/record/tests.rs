@@ -154,7 +154,7 @@ fn the_sessions_are_listed_newest_first_and_other_files_are_not() {
     std::fs::write(dir.path().join("broken.jsonl"), "{").unwrap();
     let ids: Vec<String> = sessions(dir.path())
         .into_iter()
-        .map(|header| header.id)
+        .map(|(header, _)| header.id)
         .collect();
     assert_eq!(ids, ["newer", "older"]);
 }

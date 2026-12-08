@@ -38,7 +38,9 @@ oi-kit-context-management = "=0.1.0-alpha.16"
 goose-acp-types = "=0.1.0-alpha.16"
 # ACP's SDK: the connection to the client, and ACP v2's types at the schema
 # release the agent extension speaks (1.22.0, which this SDK release pins).
-agent-client-protocol = { version = "=5.6.1", features = ["unstable_protocol_v2", "stdio"] }
+agent-client-protocol = { version = "=5.6.1", features = ["unstable_protocol_v2", "unstable_session_options", "stdio"] }
+# A session's last activity as `session/list` says it (RFC 3339).
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 horizon-config = { path = "../crates/horizon-config" }
 # The seam between `bash` and the runtime that contains it, and Fence.
 horizon-sandbox = { path = "../crates/horizon-sandbox" }

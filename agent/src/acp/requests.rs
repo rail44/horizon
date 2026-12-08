@@ -10,10 +10,10 @@ use oi_kit_provider_types::conversation::message::MessageContent;
 
 use super::rpc::{self, Answers, AnswersLater, RpcError};
 use super::{Agent, Input, Session, Work, given, internal, options, prompt, updates};
-use crate::parts::Item;
-use crate::record::{self, Entry, Record, Section};
+use crate::assembly;
+use crate::parts::{Item, Set};
+use crate::record::{self, Entry, Folded, Record, Section, fold};
 use crate::turn::first_sections;
-use crate::{assembly, provider};
 
 /// A session the agent holds, as a request that names it reaches it.
 struct Held {
@@ -103,7 +103,7 @@ impl Agent {
                 v2::ListSessionsRequest,
                 v2::ResumeSessionRequest,
             ],
-            of_agent_later: [v2::CloseSessionRequest],
+            of_agent_later: [v2::CloseSessionRequest, v2::SessionOptionsRequest],
             of_session: [
                 v2::SetSessionConfigOptionRequest,
                 v2::CancelTerminalRequest,
@@ -118,6 +118,24 @@ impl Agent {
             },
             agent_client_protocol::on_receive_notification!(),
         )
+    }
+
+    /// The session `request` asks the options of, folded: the one it
+    /// names, as it is recorded, else one that has just started.
+    fn as_opened(&self, request: &v2::SessionOptionsRequest) -> Result<Folded, RpcError> {
+        given::absolute(&request.cwd.0)?;
+        let Some(id) = &request.session_id else {
+            return Ok(fold(&[]));
+        };
+        self.not_a_child(&id.0)?;
+        if let Some(session) = self.held(&id.0) {
+            return Ok(session.store.load().map_err(internal)?.folded);
+        }
+        let record = Record::at(&self.dir, &id.0);
+        if !record.exists() {
+            return Err(RpcError::no_session(&id.0));
+        }
+        Ok(fold(&record.lines().map_err(internal)?))
     }
 
     /// Refuses a request that names `id` when that is a task's child, held
@@ -174,15 +192,29 @@ impl Answers<v2::InitializeRequest> for Arc<Agent> {
             ProtocolVersion::V2,
             v2::Implementation::new("horizon-agent", env!("CARGO_PKG_VERSION")),
         )
-        .capabilities(v2::AgentCapabilities::new().session(given::advertised(&self.takes))))
+        .capabilities(
+            v2::AgentCapabilities::new().session(
+                given::advertised(&self.takes).options(v2::SessionOptionsCapabilities::new()),
+            ),
+        ))
     }
 }
 
 impl Answers<v2::NewSessionRequest> for Arc<Agent> {
     /// A new session in `request`'s directory, its system prompt the agent's
-    /// own sections and then, when the client gave them, its instructions.
+    /// own sections and then, when the client gave them, its instructions;
+    /// its options set as the client gave them, in their order, one this
+    /// agent cannot apply passed over.
     fn answer(&self, request: v2::NewSessionRequest) -> Result<v2::NewSessionResponse, RpcError> {
         given::absolute(&request.cwd.0)?;
+        if let Some(other) = (request.config_options.iter())
+            .find(|initial| matches!(options::set_of(&initial.value), Set::Other))
+        {
+            return Err(RpcError::invalid_params(format!(
+                "`{}` is given a value of a type this agent does not take",
+                other.config_id.0
+            )));
+        }
         let given = given::read(
             &self.takes,
             request.system_prompt.as_ref(),
@@ -197,10 +229,44 @@ impl Answers<v2::NewSessionRequest> for Arc<Agent> {
             text: Some(text),
         }));
         (record.append([Entry::Prompt { sections }])).map_err(internal)?;
+        for initial in &request.config_options {
+            let folded = fold(&record.lines().map_err(internal)?);
+            if let Ok(entry) = self.option_change(&folded, &initial.config_id.0, &initial.value) {
+                record.append([entry]).map_err(internal)?;
+            }
+        }
         self.hold(&id, record, &cwd, given.servers);
         let options = self.config_options(&id);
         self.list_models_for(&id);
         Ok(v2::NewSessionResponse::new(v2::SessionId::new(id)).config_options(options))
+    }
+}
+
+impl AnswersLater<v2::SessionOptionsRequest> for Arc<Agent> {
+    /// The options a session in the request's directory would start with,
+    /// or the ones the session it names has, with the models the providers
+    /// list: answered once those are read. No session is made, held or
+    /// told anything.
+    fn answer_later(
+        &self,
+        request: v2::SessionOptionsRequest,
+        responder: Responder<v2::SessionOptionsResponse>,
+    ) {
+        let folded = match self.as_opened(&request) {
+            Ok(folded) => folded,
+            Err(refusal) => {
+                let _ = responder.respond_with_error(refusal.into());
+                return;
+            }
+        };
+        let agent = self.clone();
+        tokio::spawn(async move {
+            if let Ok(models) = &agent.models {
+                models.groups().await;
+            }
+            let options = agent.options_of(&folded);
+            let _ = responder.respond(v2::SessionOptionsResponse::new().config_options(options));
+        });
     }
 }
 
@@ -222,7 +288,7 @@ impl Answers<v2::ListSessionsRequest> for Arc<Agent> {
             given::absolute(&within.0)?;
         }
         let sessions = (record::sessions(&self.dir).into_iter())
-            .filter_map(|header| {
+            .filter_map(|(header, written)| {
                 let listed = assembly::listed(&Record::at(&self.dir, &header.id))?;
                 let cwd = (self.held(&header.id)).map_or(header.cwd, |session| {
                     session.store.place().root().to_path_buf()
@@ -230,7 +296,13 @@ impl Answers<v2::ListSessionsRequest> for Arc<Agent> {
                 if within.is_some_and(|within| within.0 != cwd) {
                     return None;
                 }
-                Some(v2::SessionInfo::new(v2::SessionId::new(header.id), cwd).title(listed.title))
+                let written = chrono::DateTime::from_timestamp_millis(written as i64)
+                    .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+                Some(
+                    v2::SessionInfo::new(v2::SessionId::new(header.id), cwd)
+                        .title(listed.title)
+                        .updated_at(written),
+                )
             })
             .collect();
         Ok(v2::ListSessionsResponse::new(sessions))
@@ -415,21 +487,8 @@ impl Answers<v2::SetSessionConfigOptionRequest> for Held {
     ) -> Result<v2::SetSessionConfigOptionResponse, RpcError> {
         let Held { agent, id, session } = self;
         agent.not_a_child(id)?;
-        let config_id = request.config_id.0.to_string();
-        let set = options::set_of(&request.value);
-        let entry = match (agent.settings.iter()).find_map(|part| part.set(&config_id, set)) {
-            Some(value) => Entry::OptionChange {
-                config_id,
-                value: value.map_err(RpcError::invalid_params)?,
-            },
-            None => {
-                let models = (agent.models.as_ref())
-                    .map_err(|why| RpcError::invalid_params(format!("no option to set: {why}")))?;
-                let loaded = session.store.load().map_err(internal)?;
-                let selection = provider::selection(models, &loaded.folded);
-                options::change(models, &selection, &config_id, &request.value)?
-            }
-        };
+        let loaded = session.store.load().map_err(internal)?;
+        let entry = agent.option_change(&loaded.folded, &request.config_id.0, &request.value)?;
         (session.store.record.append([entry])).map_err(internal)?;
         let options = agent.config_options(id);
         agent.update(id, updates::options(options.clone()));

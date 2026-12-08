@@ -25,7 +25,7 @@ use crate::client_tools::Servers;
 use crate::decision::Decisions;
 use crate::parts::{Calls, Part, Server, Settings, Show, Shown, Take};
 use crate::provider::Models;
-use crate::record::Record;
+use crate::record::{Entry, Folded, Record};
 use crate::tools::place::Places;
 use crate::turn::Store;
 use crate::{DecisionModel, ModelChoice, Services, Start};
@@ -165,17 +165,47 @@ impl Agent {
         let Ok(loaded) = session.store.load() else {
             return Vec::new();
         };
+        self.options_of(&loaded.folded)
+    }
+
+    /// The config options of a session as `folded`: its mechanisms' alone
+    /// when there is no model to run on.
+    fn options_of(&self, folded: &Folded) -> Vec<v2::SessionConfigOption> {
         let mut options = match &self.models {
             Ok(models) => {
-                let selection = provider::selection(models, &loaded.folded);
+                let selection = provider::selection(models, folded);
                 let groups = models.groups_read().unwrap_or_default();
                 options::options(models, &selection, groups)
             }
             Err(_) => Vec::new(),
         };
-        let settings = (self.settings.iter()).flat_map(|part| part.settings(&loaded.folded));
+        let settings = (self.settings.iter()).flat_map(|part| part.settings(folded));
         options.extend(options::of_settings(settings.collect()));
         options
+    }
+
+    /// The entry that records setting the option `config_id` to `value`
+    /// for a session as `folded`; why not, for an option it does not have
+    /// or a value the option does not take.
+    fn option_change(
+        &self,
+        folded: &Folded,
+        config_id: &str,
+        value: &v2::SessionConfigOptionValue,
+    ) -> Result<Entry, RpcError> {
+        let set = options::set_of(value);
+        match (self.settings.iter()).find_map(|part| part.set(config_id, set)) {
+            Some(value) => Ok(Entry::OptionChange {
+                config_id: config_id.to_string(),
+                value: value.map_err(RpcError::invalid_params)?,
+            }),
+            None => {
+                let models = (self.models.as_ref())
+                    .map_err(|why| RpcError::invalid_params(format!("no option to set: {why}")))?;
+                let selection = provider::selection(models, folded);
+                options::change(models, &selection, config_id, value)
+            }
+        }
     }
 
     /// Reads the models the providers list, when they were not read yet,
