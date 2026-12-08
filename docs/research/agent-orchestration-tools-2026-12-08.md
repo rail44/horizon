@@ -256,3 +256,124 @@ orchestration は Experimental で、設定で有効にして使う。出典は 
 - **通知**: エージェントのセッションは、タブの印とセッション一覧の並び順で知らせる。デスクトップ通知はターミナルのプログラム(OSC 9/777)からだけ出る。
 - **roadmap**(`docs/roadmap.md:53-58`): 「Not started, each needing a consultation with the owner first」として「Inter-agent messaging: sessions addressing sessions.」と「A session-attention surface … and sends that do not interrupt a turn, designed together with the notification path.」が載っている。
 - **現状とずれている文書**: `.horizon/skills/board-integration/SKILL.md` は board-driven task sessions を説明している。`docs/agent-sessions-on-demand-design.md:76-84` は削除済みの `src/workspace/board_consult.rs` を説明している。
+
+## 6. classifier の実装(VS Code、OpenChamber、ほか)
+
+サブエージェントが `raw.githubusercontent.com` の `main` のファイルと docs ページを WebFetch で読んだ報告による。clone もコード検索もしていない。プロンプトの引用は 120 文字以下の断片をつないだもので、バイト単位の照合はしていない。`microsoft/vscode` のコミット SHA は取れていない。`openchamber/openchamber` の tree SHA は 4c76ed552de8bb590c0cf5183e5321f25a3f9928。
+
+`microsoft/vscode-copilot-chat` は 2026-05-20 に archive され、コードは `microsoft/vscode` の `extensions/copilot/` にある。VS Code には別々の仕組みが 3 つある: Auto、Model routers、Copilot Fusion(非公開、未調査)。
+
+### 6.1 VS Code の Auto: 判定はサーバー側で非公開
+
+読んだファイル: `extensions/copilot/src/platform/endpoint/node/autoV2Fetcher.ts`、`automodeService.ts`、`../common/autoModeTiers.ts`。
+
+- クライアントは `POST /auto` を 1 回呼ぶ。body は `prompt`(利用者の文面か `/command`)、`has_image`、`tier`、`multi_turn`。履歴・repo・diff・ツール一覧は送らない。timeout は 5000 ms、再試行なし。
+- 応答は `selected_model`、`session_token`、`expires_at`、`discounted_costs`、`hydra_scores`。`hydra_scores` の 4 つのキーは `reasoning`・`code_gen`・`debugging`・`tool_use` で、telemetry にだけ送られる。サーバーの classifier のモデル、プロンプト、点数からモデルへの対応は見えない。
+- tier は `efficiency` / `balance`(既定)/ `intelligence` / `fast`(inline chat の既定で、picker には出ない)。
+- 選んだ endpoint は会話ごとに cache する。`/auto` を呼び直すのは、cache に無いとき、`invalidateRouterCache` が立てた再評価(compaction が例に挙がっている)、tier の変更、session token の期限が 5 分以内、画像が来て cache のモデルが vision 非対応、の場合だけである。
+- `/auto` が失敗したら、会話の最後の endpoint が使えればそれを使い、無ければ例外にする。
+- 評価は公開されていない。
+
+### 6.2 VS Code の Model routers(preview、Insiders): 全部読める
+
+ファイルは `src/vs/platform/agentHost/` の `node/copilot/copilotModelRouter.ts`、`copilotModelRouterPicker.ts`、`copilotModelRouterDecision.ts`、`common/agentDecisions.ts`、`common/modelRouter.ts`、`common/modelRouterConfig.ts`、`common/modelRouterSituation.ts`。設定は `chat.copilot.modelRouter.enabled` と `chat.copilot.modelRouter.decisionModel`。
+
+**classifier**: Copilot SDK の `decisions.ask` で呼ぶ decision model。既定は `gpt-6-luna-decisions`。質問の種類は `boolean`、`choice`(選択肢ごとに `{value, description}`)、`score`(段階ごとに `{label, description}`)。回答は `confidence`、選択肢ごとの `probabilities`、`tied` を持つか、`refused` である。routing の timeout は 5000 ms。
+
+**質問は 3 つ**:
+
+- `model`(choice): 選択肢は route で、それぞれ id・name・`when`。並び順は `hash(text) % n` で回し、位置の偏りを打ち消す。
+  > "Pick the model the user would want for this request, going by the routes they wrote for when to use each model. Follow the routes over your own view of the models."
+- `carriesOn`(choice、2 ターン目以降): 選択肢は、前のターンの route と `new-work`。最新のメッセージが、前のどのターンの続きかを問う。
+- `effort`(score): Low「a trivial lookup, mechanical edit, or simple explanation.」、Medium「a well-specified, multi-step task in a familiar area.」、High「complex reasoning or difficult coding; ambiguous, multi-file, or earlier attempts failed.」。Extra high と Max は route が求めたときだけ。
+
+共通の前置き:
+
+> "The request goes to an AI coding agent that works in the user's repositories with tools: it can read files, run commands and edit code. Judge the work the request needs to be done well, not how short the message is: a short message can start a long investigation."
+
+**decision model に渡すもの**:
+
+- 1 ターン目: `'A user sent this message to an AI coding agent:\n\n' + prompt` と状況の行。
+- 2 ターン目以降: JSON。`request`、`situation`、`currentEffort`、`recentTurns`(最大 4、それぞれプロンプト・最後の返答・走った route)、ターン数、前のターンの状態、`lastTurnToolCalls`、`lastTurnFailedToolCalls`。現在の route は、点数を引き寄せないように送らない。
+- 状況の事実(内容は送らない): 添付の種類と数、選択行数、Plan mode、custom agent の名前、workspace フォルダの basename と `owner/repo`、未コミットのファイル数(10 以上のときだけ。少ない数は「made the decision read a quick question as larger work」)、ブランチに open の PR があること。
+- サイズ: プロンプト 32 KiB、各ターン 8 KiB、全体 200 KiB。超えたら古いターン、状況、プロンプトの半分の順に落とす。
+
+**閾値**:
+
+- 新しい選択は `confidence >= 0.4` のときだけ採る。それ未満か失敗なら、router の最初の route を使う。
+- 2 ターン目以降は順に: `carriesOn` の確率が 0.5 以上ならその route にとどまるか戻る。選択が無いか現在の route と同じなら変えない。選択の確率が 0.4 未満なら変えない。それ以外は切り替える。同点は選択なしとして扱う。
+- effort は、点数が現在の段階から 0.75 以上離れたときだけ変える。route に固定の `effort` があればそれが勝つ。
+
+**切り替えの頻度**: 既定は `switching: first-turn` で、最初のメッセージが会話全体の route を決める。`switching: auto` では毎ターン判定する。短い継続(`ok`、`yes`、`continue`、`go ahead`、`do it` など)は正規表現で拾い、decision model に送らない。docs は「Switching models resets the prompt cache and can increase AI credit usage.」と書く。
+
+**設定の形**: `~/.agents/model-routers/<name>.model-router.yaml`
+
+- 先頭: `version: 1`、`name`、`display-name`、`description`、`effort: auto|off|<level>`、`context-size: default|long`、`switching`、`guidance`(routing にだけ効く)、`routes`(1〜10)。
+- route: `name`、`model`(id、`opus` のような family、`[opus, sonnet]` のような優先順)、`when`、`effort`、`context-size`、`guidance`(その route のエージェントに渡す)。
+- 組み込みの `/model-router` skill が、このファイルを書いて検査する。
+
+**表示**: モデルか effort が変わったときだけ、返答の上に route・モデル・effort の行を出す。route ごとの確率の棒、理由、送った事実を見られる。
+
+**評価**: 公開されていない。PR #348753 に「Replayed routing decisions showed overall accuracy unchanged」とあり、非公開の再生用データがあることがうかがえる。
+
+**issue**: microsoft/vscode#326554(Auto が、明示的に選んだ BYOK モデルを上書きした)。#346522(会話の途中のモデル切り替えで履歴が壊れた)。router の追跡 issue は #349730。
+
+### 6.3 OpenChamber Auto
+
+docs: `packages/docs/content/docs/auto-model-routing.mdx`、`classification-providers.mdx`。ソース: `packages/web/server/lib/routing/`(`defaults.ts`、`jev.ts`、`history.ts`、`cache.ts`、`runtime.ts`、`classifier.ts`、`store.ts`)。
+
+**classifier**: TypeSafe の decision model「Jev」への HTTP 呼び出しで、System One のプロトコルを使う。Jev は文章ではなく判定を返す。既定は off(会話の抜粋を送るため opt-in)。
+
+**要求と応答**:
+
+```
+POST {model, state:{history, request},
+      questions:{category:{type:'choice', instructions: ROUTING_INSTRUCTIONS,
+                           criteria:{<id>: <description>}}}}
+→ answers.category = {choice, confidence}
+```
+
+`ROUTING_INSTRUCTIONS`:
+
+> "Pick the task category that best describes this coding request, judging the reasoning it demands rather than the length of the reply it asks for.
+> A request that wants a one-line answer to a hard debugging or design question is still hard; a long but mechanical edit is still trivial.
+> The thing to classify is `request`, the latest user message. Read `history` (earlier conversation, oldest first) only to understand what `request` refers to, then judge the reasoning `request` itself demands. Do not let the difficulty of work already done in `history` raise or lower the category.
+> A bare approval such as "go", "yes", "approve", or "do it" authorises the work just described in history: classify it as the category that work demands, not as trivial."
+
+**組み込みのカテゴリ**(説明がそのまま criteria になる):
+
+- `trivial`: "Trivial, mechanical, or purely factual work: rename a symbol, fix a typo, reformat, add a comment, answer a short factual question about a known file, run one obvious command and report the output. Not for anything requiring design judgement or multi-file reasoning."
+- `research`: "Read and explain existing code or behaviour without changing it: explain how a module works, find where something is implemented, summarise what a change does. Not for requests that ask for edits or a plan."
+- `implement`: "Ordinary engineering with a clear, bounded shape: implement a well-specified function, endpoint, or component; write or fix tests for existing behaviour; a localised bug fix where the cause is already understood. Not for open-ended architecture, subtle concurrency, or unknown-cause debugging."
+- `hard`: "Hard reasoning, ambiguity, planning, or high blast radius: debug a failure whose cause is unknown, plan or design a change across several modules, security, auth, concurrency, data-migration, or money-handling logic. Not for work a competent mid-level engineer would finish without thinking hard."
+
+**Jev に渡すもの**: `request`(利用者の文面、画像があれば「画像を添付した」という事実)。`history` は直近 3 ターンで、利用者の文面は先頭 600 文字、返答は先頭 300 と末尾 300 文字。repo・diff・ツール一覧は送らない。
+
+**設定**: カテゴリごとに、名前、説明、Model(空なら fallback)、Thinking(`off|low|medium|high`)、Agent(空なら composer の agent のまま)。カテゴリは追加・編集・無効化でき、2 つ以上を有効にする。
+
+**実行**: Auto の印が付いたセッションの送信のたびに判定し、`session.switchModel` と `switchAgent` で適用する。
+
+**prompt cache**(`cache.ts`、`preserveCache` の既定は true): 順序は trivial < research < implement < hard。直前の返答を書いたモデルのカテゴリより低い組み込みカテゴリが選ばれ、cache が温かい見込みなら、高い側のまま走らせる。温かいの基準は、最後の返答から 5 分以内。上向きの移動は止めない。
+
+**fallback**: confidence が 0.6 未満、エラー、4000 ms の超過(再試行なし)、未知のカテゴリ、カテゴリにモデルが無い場合は fallback のモデルを使う。
+
+**評価**: routing については無い。0.6 の較正の根拠は書かれていない。
+
+**issue**: #7983(open。文章を書く依頼が trivial に分類された。「make it shorter」のような追いかけの依頼が trivial に分類し直される。classifier の上に規則の下限を置く提案が PR #7984)。#4741(画像が classifier から見えていなかった)。#4149(カテゴリの agent が未設定でも agent が切り替わった)。
+
+### 6.4 そのほか
+
+- **Kilo Code Auto Model**: tier の解決は Kilo の gateway のサーバー側で、非公開。「Efficient」tier は、classifier がタスクの種類を付け、モデルごとの「タスクの種類別の成功率と費用」の表を引く。表は KiloBench(決定的な合否)から作る(kilo.ai/docs/code-with-ai/agents/auto-model、blog 2026-09-18)。
+- **LiteLLM `auto_router/complexity_router`**: classifier は System One の decision model(`jev`、`laya`、`bespoke`、`databricks`)か LLM の judge。tier は `SIMPLE/MEDIUM/COMPLEX/REASONING`。`timeout_ms` 3000、circuit breaker、`classifier_context_window_size` は直前の利用者ターン 3 つ・8,000 文字まで(docs.litellm.ai/docs/auto_router/decision_classifiers)。
+- RouteLLM と NotDiamond は未調査。
+
+### 6.5 共通点
+
+- VS Code の Model routers、OpenChamber、LiteLLM は、どれも decision model への `choice` の質問として分類を実装している。選択肢の説明文を利用者が書き、それが分類の指示になる。
+- どれも「メッセージの短さではなく、必要な仕事で判定する」とプロンプトに書いている。短い承認や追いかけの依頼の扱いは、それぞれ別の手当てをしている(VS Code は `carriesOn` の質問と正規表現、OpenChamber は指示文と cache の保持)。
+- 確信度の閾値と timeout を持ち、下回ったら既定の route や fallback のモデルを使う(VS Code 0.4 / 5000 ms、OpenChamber 0.6 / 4000 ms)。
+- 判定を公開データで評価・較正しているものは無い。成績の表から引くのは Kilo だけで、その表も非公開である。
+
+### 6.6 Horizon の対応する部品
+
+`agent/src/decision.rs` に、System One の wire で decision model を呼ぶ実装がある(`config.toml` の `decision_model`、provider の `decision_url`)。質問の種類は `Choice`(`instructions` と `criteria`、回答は `choice` と `probabilities`)と `Noul`。現在これを使っているのは approval の judge と turn-continuation の検査である。
