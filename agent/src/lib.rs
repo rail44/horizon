@@ -11,6 +11,8 @@ mod continuation;
 mod decision;
 mod instructions;
 mod judge;
+pub mod keys;
+pub mod login;
 mod parts;
 mod places;
 mod prompting;
@@ -27,14 +29,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use horizon_sandbox::runtime::FenceRuntime;
+pub use keys::Keys;
 pub use prompting::Prompting;
+pub use provider::Unreached;
+pub use provider::setup::Home;
 pub use tools::place::Places;
 
-/// What the process is started with, read from its environment and
-/// `config.toml`.
+/// What the process is started with, read from its environment,
+/// `config.toml`, what is set up beside it, and the keystore.
 pub struct Start {
     pub sessions: PathBuf,
-    pub model: Result<ModelChoice, String>,
+    pub model: Result<ModelChoice, Unreached>,
     /// The decision model, when one is configured; why it is not reached.
     pub decisions: Option<Result<DecisionModel, String>>,
     pub places: Places,
@@ -59,13 +64,29 @@ pub struct DecisionModel(decision::Decisions);
 pub struct ModelChoice(provider::Models);
 
 impl Start {
-    /// `config` and the environment `var` reads.
-    pub fn read(config: &horizon_config::RawConfig, var: impl Fn(&str) -> Option<String>) -> Self {
+    /// `config`, the environment `var` reads, what is set up at `home`,
+    /// and `keys`.
+    pub fn read(
+        config: &horizon_config::RawConfig,
+        var: impl Fn(&str) -> Option<String>,
+        home: &Home,
+        keys: &dyn Keys,
+    ) -> Self {
         let fence = (config.sandbox.fence_path()).unwrap_or_else(|| fence_on_path(&var));
+        let model = match provider::set_up(home) {
+            Ok(set_up) => provider::Models::read(config, set_up, keys),
+            Err(why) => Err(Unreached { why, login: false }),
+        };
+        let setup = home.setup().unwrap_or_else(|why| {
+            eprintln!("horizon-agent: {why}");
+            provider::setup::Setup::default()
+        });
+        // A key that is not read is none: the search goes without one.
+        let exa = keys.get(tools::web::search::EXA_KEY).unwrap_or_default();
         Self {
             sessions: places::sessions_dir(&var),
-            model: provider::Models::read(config, &var).map(ModelChoice),
-            decisions: decision::Decisions::read(config, &var, judge::TIMEOUT)
+            model: model.map(ModelChoice),
+            decisions: decision::Decisions::read(config, &setup, keys, judge::TIMEOUT)
                 .map(|reached| reached.map(DecisionModel)),
             places: Places::new(
                 horizon_config::project_grants(config),
@@ -73,7 +94,7 @@ impl Start {
                 std::env::temp_dir().join("horizon-agent"),
             ),
             services: Services {
-                search: match tools::web::search::Exa::with_key(var(tools::web::search::EXA_KEY)) {
+                search: match tools::web::search::Exa::with_key(exa) {
                     Some(exa) => Some(Arc::new(exa) as Arc<dyn tools::web::Search>),
                     None => (tools::web::search::ExaPublic::new())
                         .map(|exa| Arc::new(exa) as Arc<dyn tools::web::Search>),

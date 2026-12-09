@@ -5,7 +5,7 @@
 //! turn goes on with a message saying to continue, at most
 //! [`MAX_CONTINUATIONS`] times a turn.
 
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -182,6 +182,7 @@ where
                 Some(Answer::Choice {
                     choice,
                     probabilities,
+                    ..
                 }) => (
                     Some(choice.clone()),
                     probabilities.get(MODEL).copied(),
@@ -264,13 +265,13 @@ fn question(model: &str, request: &str, reply: &str, calls: usize, so_far: usize
             "tool_calls_in_turn": calls,
             "harness_continuations_so_far": so_far,
         }),
-        questions: BTreeMap::from([(
+        questions: HashMap::from([(
             QUESTION.to_string(),
             Question::Choice {
                 instructions: INSTRUCTIONS.to_string(),
-                criteria: BTreeMap::from([
-                    (USER.to_string(), Some(USER_CRITERION.to_string())),
-                    (MODEL.to_string(), Some(MODEL_CRITERION.to_string())),
+                criteria: HashMap::from([
+                    (USER.to_string(), USER_CRITERION.to_string()),
+                    (MODEL.to_string(), MODEL_CRITERION.to_string()),
                 ]),
             },
         )]),

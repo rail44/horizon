@@ -20,6 +20,9 @@ pub(crate) enum Stop {
     Cancelled,
     /// It failed; why, as the person is told.
     Failed(String),
+    /// It has no model to run on until `horizon-agent login` gives it
+    /// one; why, as the person is told.
+    Unauthenticated(String),
 }
 
 /// What carries a run's events to the client as the session `id`'s
@@ -190,6 +193,13 @@ pub(crate) fn idle(stop: Option<&Stop>) -> v2::SessionUpdate {
             Stop::Failed(why) => {
                 let mut failed = v2::ErrorStopReason::new();
                 failed.error = Some(Box::new(v2::Error::new(-32603, why.clone())));
+                v2::StopReason::Error(failed)
+            }
+            Stop::Unauthenticated(why) => {
+                let mut failed = v2::ErrorStopReason::new();
+                let mut error = v2::Error::auth_required();
+                error.message.clone_from(why);
+                failed.error = Some(Box::new(error));
                 v2::StopReason::Error(failed)
             }
         });

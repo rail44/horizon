@@ -1,194 +1,143 @@
 //! The decision model (`config.toml`'s `decision_model`): a model that
-//! answers named questions about a JSON state with probabilities, reached
-//! at its provider entry's `decision_url` (System One's wire, as Clef
-//! serves it). The approval judge and the turn-continuation check ask it.
+//! answers named questions about a JSON state with probabilities, asked on
+//! System One's wire by oi-kit's client of it, at the decision endpoint
+//! the pair names (docs/provider-configuration.md, "Decision endpoints").
+//! The approval judge and the turn-continuation check ask it.
 
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 use horizon_config::RawConfig;
 use oi_kit_providers::api_client::{ApiClient, AuthMethod};
-use serde::{Deserialize, Serialize};
+use oi_kit_providers::decision::DecisionProvider;
+pub(crate) use oi_kit_providers::decision::{
+    DecisionAnswer as Answer, DecisionQuestion as Question, DecisionRequest as Request,
+    DecisionResponse as Response, NoulCriteria,
+};
+use oi_kit_providers::typesafe::TypeSafeProvider;
 
-/// `POST {decision_url}`'s body.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Request {
-    pub(crate) model: String,
-    /// What the questions are asked about.
-    pub(crate) state: serde_json::Value,
-    pub(crate) questions: BTreeMap<String, Question>,
-}
-
-/// One named question, tagged by `type`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
-pub(crate) enum Question {
-    /// Pick one label of `criteria`, each with what it means.
-    Choice {
-        instructions: String,
-        criteria: BTreeMap<String, Option<String>>,
-    },
-    /// A yes/no question, answered with the probability of true.
-    Noul {
-        instructions: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        criteria: Option<NoulCriteria>,
-    },
-}
-
-/// What `false` and `true` mean for a `noul` question.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub(crate) struct NoulCriteria {
-    #[serde(rename = "false", default, skip_serializing_if = "Option::is_none")]
-    pub(crate) if_false: Option<String>,
-    #[serde(rename = "true", default, skip_serializing_if = "Option::is_none")]
-    pub(crate) if_true: Option<String>,
-}
-
-/// The response body.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Response {
-    pub(crate) answers: BTreeMap<String, Answer>,
-}
-
-/// One answer, tagged by `type`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
-pub(crate) enum Answer {
-    Choice {
-        choice: String,
-        probabilities: BTreeMap<String, f64>,
-    },
-    /// `noul` is the probability of true.
-    Noul { noul: f64 },
-    #[serde(other)]
-    Other,
-}
+use crate::keys::Keys;
+use crate::provider::setup::Setup;
 
 /// A connection to the decision model.
 pub(crate) struct Decisions {
-    client: ApiClient,
-    /// The last segment of `decision_url`, posted to under the rest.
-    path: String,
+    asked: TypeSafeProvider,
     pub(crate) model: String,
 }
 
 impl Decisions {
-    /// `config`'s decision model, its key read by `key`; `None` when none is
-    /// configured, why not when it is configured and not reached.
+    /// `config`'s decision model at its endpoint of `setup`, the key read
+    /// from `keys`; `None` when none is configured, why not when it is
+    /// configured and not reached.
     pub(crate) fn read(
         config: &RawConfig,
-        key: impl Fn(&str) -> Option<String>,
+        setup: &Setup,
+        keys: &dyn Keys,
         timeout: Duration,
     ) -> Option<Result<Self, String>> {
         config.decision_model.as_ref()?;
-        Some(Self::reach(config, key, timeout))
+        Some(Self::reach(config, setup, keys, timeout))
     }
 
     /// One that reaches nothing, for tests that only need there to be one.
     #[cfg(test)]
     pub(crate) fn for_test() -> Self {
-        let client = ApiClient::with_timeout_and_tls(
-            "http://127.0.0.1:9".to_string(),
-            AuthMethod::BearerToken("key".to_string()),
+        Self::at(
+            "http://127.0.0.1:9",
+            "key",
+            "decider",
             Duration::from_secs(1),
+        )
+        .expect("a client")
+    }
+
+    fn at(host: &str, key: &str, model: &str, timeout: Duration) -> Result<Self, String> {
+        let client = ApiClient::with_timeout_and_tls(
+            host.to_string(),
+            AuthMethod::BearerToken(key.to_string()),
+            timeout,
             None,
         )
-        .expect("a client");
-        Self {
-            client,
-            path: "decide".to_string(),
-            model: "decider".to_string(),
-        }
+        .map_err(|error| format!("decision endpoint `{host}`: {error}"))?;
+        Ok(Self {
+            asked: TypeSafeProvider::new(client),
+            model: model.to_string(),
+        })
     }
 
     fn reach(
         config: &RawConfig,
-        key: impl Fn(&str) -> Option<String>,
+        setup: &Setup,
+        keys: &dyn Keys,
         timeout: Duration,
     ) -> Result<Self, String> {
-        let decision = config.resolved_decision_model()?;
-        let variable = (decision.provider.api_key_env.clone())
-            .unwrap_or_else(|| default_key_variable(&decision.provider.vendor).to_string());
-        let secret = key(&variable)
+        let pair = config.resolved_decision_model()?;
+        let endpoint = setup.decisions.get(&pair.provider).ok_or_else(|| {
+            format!(
+                "decision_model: `{}` is not a decision endpoint: run `horizon-agent login`",
+                pair.provider
+            )
+        })?;
+        let key = (keys.get(&pair.provider))
+            .map_err(|why| format!("decision_model: its key was not read: {why}"))?
             .filter(|key| !key.is_empty())
-            .ok_or_else(|| format!("decision_model has no key: `{variable}` is not set"))?;
-        let (base, path) = (decision.url.rsplit_once('/'))
-            .ok_or_else(|| format!("decision_url `{}` is not a URL", decision.url))?;
-        let client = ApiClient::with_timeout_and_tls(
-            base.to_string(),
-            AuthMethod::BearerToken(secret),
-            timeout,
-            None,
-        )
-        .map_err(|error| format!("decision_url `{}`: {error}", decision.url))?;
-        Ok(Self {
-            client,
-            path: path.to_string(),
-            model: decision.model,
-        })
+            .ok_or_else(|| {
+                format!(
+                    "decision_model: `{}` has no key: run `horizon-agent login`",
+                    pair.provider
+                )
+            })?;
+        Self::at(&endpoint.host, &key, &pair.model, timeout)
     }
 
     /// The model's answers to `request`; why there are none.
     pub(crate) async fn ask(&self, request: &Request) -> Result<Response, String> {
-        let body = serde_json::to_value(request).map_err(|error| error.to_string())?;
-        let response = (self.client.api_post(&self.path, &body).await)
-            .map_err(|error| format!("decision request failed: {error}"))?;
-        let payload = response.payload.unwrap_or_default();
-        if !response.status.is_success() {
-            let message = (payload.get("error").and_then(serde_json::Value::as_str))
-                .map_or_else(|| payload.to_string(), str::to_string);
-            let message: String = message.chars().take(2_000).collect();
-            return Err(format!(
-                "decision request failed with HTTP {}: {message}",
-                response.status.as_u16()
-            ));
-        }
-        serde_json::from_value(payload)
-            .map_err(|error| format!("decision response did not parse: {error}"))
-    }
-}
-
-fn default_key_variable(vendor: &str) -> &'static str {
-    match vendor {
-        "ollama" => "OLLAMA_API_KEY",
-        _ => "OPENAI_API_KEY",
+        (self.asked.create_decision(request).await)
+            .map_err(|error| format!("decision request failed: {error}"))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
+    use crate::keys::Held;
+    use crate::provider::setup::DecisionEndpoint;
+
+    fn setup() -> Setup {
+        Setup {
+            enabled: Vec::new(),
+            decisions: BTreeMap::from([(
+                "decider".to_string(),
+                DecisionEndpoint {
+                    host: "http://127.0.0.1:9/decisions".to_string(),
+                },
+            )]),
+        }
+    }
 
     #[test]
-    fn the_wire_reads_clefs_own_example() {
-        let response: Response = serde_json::from_str(
-            r#"{"model": "clef", "answers": {
-                "team": {"type": "choice", "choice": "billing",
-                         "probabilities": {"billing": 0.9888, "technical": 0.0044},
-                         "confidence": 0.9667},
-                "refund": {"type": "noul", "noul": 0.9916},
-                "score": {"type": "score", "score": 3}
-            }, "usage": {"input_tokens": 332, "output_tokens": 0}}"#,
+    fn the_decision_model_is_asked_at_the_endpoint_its_pair_names() {
+        let config = horizon_config::parse(
+            "decision_model = { provider = \"decider\", model = \"clef\" }\n",
         )
         .unwrap();
-        assert_eq!(response.answers["refund"], Answer::Noul { noul: 0.9916 });
-        assert!(
-            matches!(&response.answers["team"], Answer::Choice { choice, .. } if choice == "billing")
-        );
-        assert_eq!(response.answers["score"], Answer::Other);
-        let question = serde_json::to_value(Question::Noul {
-            instructions: "i".into(),
-            criteria: Some(NoulCriteria {
-                if_false: Some("no".into()),
-                if_true: Some("yes".into()),
-            }),
-        })
-        .unwrap();
+        let timeout = Duration::from_secs(1);
+        let reached = Decisions::read(&config, &setup(), &Held::of(&[("decider", "key")]), timeout);
+        assert_eq!(reached.unwrap().unwrap().model, "clef");
+        let unkeyed = Decisions::read(&config, &setup(), &Held::default(), timeout);
+        let why = unkeyed.unwrap().err().unwrap();
         assert_eq!(
-            question,
-            serde_json::json!({ "type": "noul", "instructions": "i",
-                                "criteria": { "false": "no", "true": "yes" } })
+            why,
+            "decision_model: `decider` has no key: run `horizon-agent login`"
         );
+        let unnamed = Decisions::read(&config, &Setup::default(), &Held::default(), timeout);
+        let why = unnamed.unwrap().err().unwrap();
+        assert!(
+            why.contains("`decider` is not a decision endpoint"),
+            "{why}"
+        );
+        let unset = horizon_config::parse("").unwrap();
+        assert!(Decisions::read(&unset, &setup(), &Held::default(), timeout).is_none());
     }
 }

@@ -105,8 +105,8 @@ impl Definition {
                 let question = Question::Noul {
                     instructions: format!("{}\n\n{}", self.state.trim(), asked.instructions.trim()),
                     criteria: Some(NoulCriteria {
-                        if_false: Some(asked.if_false.clone()),
-                        if_true: Some(asked.if_true.clone()),
+                        false_description: asked.if_false.clone(),
+                        true_description: asked.if_true.clone(),
                     }),
                 };
                 (name.clone(), question)
@@ -421,10 +421,7 @@ mod tests {
             panic!("a noul question");
         };
         assert_eq!(instructions, "About the state.\n\nIs it harmful?");
-        assert_eq!(
-            criteria.as_ref().unwrap().if_true.as_deref(),
-            Some("It is.")
-        );
+        assert_eq!(criteria.as_ref().unwrap().true_description, "It is.");
         assert_eq!(request.questions.len(), 2);
     }
 }

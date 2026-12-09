@@ -7,13 +7,12 @@
 //! relevant to them and apply their own env-var precedence and built-in
 //! defaults on top (env var > this file > built-in default).
 //!
-//! Named `[[providers]]` entries describe endpoints and credentials only,
-//! each reached as a rig vendor (`vendor`, [`DEFAULT_VENDOR`] when unset).
 //! Models are chosen by three top-level `{ provider, model }` pairs:
 //! `default_model` for conversation sessions, `small_model` for titles, and
 //! `decision_model` for approval judgments and turn-continuation checks.
-//! No provider entries means the built-in `default` entry, OpenAI's vendor.
-//! Endpoint URLs come only from the file; secrets remain environment-only.
+//! The providers they name are not in this file: `horizon-agent login`
+//! sets them up, beside it (docs/provider-configuration.md), and their
+//! keys are in the keystore.
 //! A missing file uses defaults. Invalid files warn at startup; reload errors
 //! retain the previously applied configuration. Reload applies provider changes
 //! to new sessions and title calls, alongside theme and keybindings.
@@ -47,21 +46,18 @@ const HOME_VAR: &str = "HOME";
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct RawConfig {
-    /// Named provider entries in file order.
-    pub providers: Vec<RawNamedProviderConfig>,
     /// `default_model = { provider, model }`: what a conversation session
     /// runs when nothing else selected a model. `None` (or a pair that does
     /// not resolve) means no model at all: sessions start without one.
     #[serde(deserialize_with = "deserialize_lenient_model_pair")]
     pub default_model: Option<RawModelPair>,
-    /// `small_model = { provider, model }`: the model titles run on. The
-    /// provider's vendor must speak OpenAI's wire; `None` (or an invalid
-    /// pair) has the session's own model make them.
+    /// `small_model = { provider, model }`: the model titles run on;
+    /// `None` (or an invalid pair) has the session's own model make them.
     #[serde(deserialize_with = "deserialize_lenient_model_pair")]
     pub small_model: Option<RawModelPair>,
     /// `decision_model = { provider, model }`: the System One decision model
     /// approval judgments and turn-continuation checks ask. The provider
-    /// must be an entry with a `decision_url`; `None` (or an invalid pair)
+    /// names a decision endpoint; `None` (or an invalid pair)
     /// disables both: every call the containment tiers ask about is put to
     /// a person, and a turn ends where the model ends it.
     #[serde(deserialize_with = "deserialize_lenient_model_pair")]
@@ -280,41 +276,9 @@ impl RawSandboxConfig {
     }
 }
 
-/// The vendor an entry names when it names none: OpenAI's own dialect,
-/// which with a `base_url` is any endpoint speaking OpenAI's
-/// chat-completions wire that rig has no dialect of its own for.
-pub const DEFAULT_VENDOR: &str = "openai";
-
-/// One `[[providers]]` entry as the file writes it: an endpoint and the
-/// name of its credential variable. There is no model here: the picker's
-/// candidates come from the provider's own `/models` listing, and the
-/// top-level `default_model`/`small_model`/`decision_model` pairs name the models that run
-/// when nothing else selected one.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(default)]
-pub struct RawNamedProviderConfig {
-    pub name: String,
-    /// The rig vendor the entry is reached as (`"anthropic"`, `"ollama"`,
-    /// `"openrouter"`, ...): its dialect, the way its requests are spelled,
-    /// and the catalog its models' facts are read from. `None` is
-    /// [`DEFAULT_VENDOR`]. Which names exist is rig's to say, so this crate
-    /// takes the name as written and `horizon-agent` resolves it.
-    pub vendor: Option<String>,
-    pub base_url: Option<String>,
-    /// The environment variable **name** (never a value) the entry's API key
-    /// is read from. `None` means the vendor's own variable, which
-    /// `horizon-agent` reads from rig.
-    pub api_key_env: Option<String>,
-    /// The full URL of the entry's System One decision route (e.g.
-    /// `https://ollama.com/v1/systemone`). It is not derived from
-    /// `base_url`: providers serve the route at unrelated paths, so an
-    /// entry `decision_model` names must state it.
-    pub decision_url: Option<String>,
-}
-
 /// A top-level `{ provider, model }` pair as the file writes it
-/// (`default_model`, `small_model`, `decision_model`): a `[[providers]]` entry name plus a
-/// model id.
+/// (`default_model`, `small_model`, `decision_model`): the name of a
+/// provider `horizon-agent login` has set up, plus a model id.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct RawModelPair {
@@ -330,7 +294,8 @@ pub struct RawModelPair {
     pub context_window: Option<usize>,
 }
 
-/// A `{ provider, model }` pair whose provider names a resolved entry.
+/// A `{ provider, model }` pair that is set and names a model. Whether its
+/// provider is one that is set up is `horizon-agent`'s to say.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResolvedModelPair {
     pub provider: String,
@@ -341,136 +306,22 @@ pub struct ResolvedModelPair {
     pub context_window: Option<usize>,
 }
 
-/// [`RawConfig::resolved_small_model`]'s output: the entry the `small_model`
-/// pair names, plus the model id titles run on.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ResolvedSmallModel {
-    pub provider: ResolvedProviderConfig,
-    pub model: String,
-}
-
-/// [`RawConfig::resolved_decision_model`]'s output: the entry the
-/// `decision_model` pair names, its decision URL, and the
-/// decision model id.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ResolvedDecisionModel {
-    pub provider: ResolvedProviderConfig,
-    /// The entry's `decision_url`, present by construction.
-    pub url: String,
-    pub model: String,
-}
-
-/// One resolved provider entry — [`RawConfig::resolved_providers`]'s output:
-/// entry defaults applied and
-/// nameless entries dropped. The agent (`agent/src/provider.rs`) reaches the
-/// entry `default_model` names, reading its key from the named variable. The
-/// file's URLs are used as written; no environment variable overrides them.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ResolvedProviderConfig {
-    pub name: String,
-    /// The entry's `vendor`, or [`DEFAULT_VENDOR`].
-    pub vendor: String,
-    pub base_url: Option<String>,
-    /// The entry's `api_key_env`; `None` leaves the vendor's own variable.
-    pub api_key_env: Option<String>,
-    pub decision_url: Option<String>,
-}
-
-/// [`RawConfig::resolved_providers`]'s whole output: the effective entry
-/// list (file order) and the conversation default model, when the
-/// `default_model` pair resolves against that list.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProvidersResolution {
-    pub providers: Vec<ResolvedProviderConfig>,
-    pub default_model: Option<ResolvedModelPair>,
-}
-
-/// The implicit entry used when no providers are configured.
-pub const DEFAULT_PROVIDER_NAME: &str = "default";
-
 impl RawConfig {
-    /// Apply entry defaults, drop nameless entries, and resolve the conversation
-    /// default model. An empty file surface yields the built-in `default`
-    /// entry on [`DEFAULT_VENDOR`].
-    pub fn resolved_providers(&self) -> ProvidersResolution {
-        let mut providers: Vec<ResolvedProviderConfig> = Vec::new();
-        if self.providers.is_empty() {
-            providers.push(ResolvedProviderConfig {
-                name: DEFAULT_PROVIDER_NAME.to_string(),
-                vendor: DEFAULT_VENDOR.to_string(),
-                base_url: None,
-                api_key_env: None,
-                decision_url: None,
-            });
-        } else {
-            for entry in &self.providers {
-                if entry.name.is_empty() {
-                    continue;
-                }
-                providers.push(ResolvedProviderConfig {
-                    name: entry.name.clone(),
-                    vendor: (entry.vendor.clone()).unwrap_or_else(|| DEFAULT_VENDOR.to_string()),
-                    base_url: entry.base_url.clone(),
-                    api_key_env: entry.api_key_env.clone(),
-                    decision_url: entry.decision_url.clone(),
-                });
-            }
-        }
-        let default_model =
-            resolve_pair(DEFAULT_MODEL_KEY, self.default_model.as_ref(), &providers)
-                .ok()
-                .map(|(_, pair)| pair);
-        ProvidersResolution {
-            providers,
-            default_model,
-        }
-    }
-
-    /// The `default_model` pair resolved against the provider entries, or
-    /// why it does not (absent, no model id, unknown entry).
+    /// The `default_model` pair, or why there is none (absent, no model
+    /// id).
     pub fn resolved_default_model(&self) -> Result<ResolvedModelPair, String> {
-        self.resolved_pair(DEFAULT_MODEL_KEY, self.default_model.as_ref())
-            .map(|(_, pair)| pair)
+        resolve_pair(DEFAULT_MODEL_KEY, self.default_model.as_ref())
     }
 
-    /// The `small_model` pair resolved against the provider entries; an
-    /// invalid pair never redirects a request to another entry. Whether its
-    /// vendor speaks OpenAI's wire, as the judge needs, is rig's to say:
-    /// `horizon-agent` checks it where it builds the connection.
-    pub fn resolved_small_model(&self) -> Result<ResolvedSmallModel, String> {
-        let (entry, pair) = self.resolved_pair(SMALL_MODEL_KEY, self.small_model.as_ref())?;
-        Ok(ResolvedSmallModel {
-            provider: entry,
-            model: pair.model,
-        })
+    /// The `small_model` pair, or why there is none.
+    pub fn resolved_small_model(&self) -> Result<ResolvedModelPair, String> {
+        resolve_pair(SMALL_MODEL_KEY, self.small_model.as_ref())
     }
 
-    /// The `decision_model` pair resolved against the provider entries. Its
-    /// provider must state a `decision_url`; an invalid pair never redirects
-    /// a request to another entry.
-    pub fn resolved_decision_model(&self) -> Result<ResolvedDecisionModel, String> {
-        let (entry, pair) = self.resolved_pair(DECISION_MODEL_KEY, self.decision_model.as_ref())?;
-        let url = entry.decision_url.clone().ok_or_else(|| {
-            format!(
-                "{DECISION_MODEL_KEY}: provider {:?} has no decision_url — {}",
-                pair.provider,
-                pair_consequence(DECISION_MODEL_KEY)
-            )
-        })?;
-        Ok(ResolvedDecisionModel {
-            provider: entry,
-            url,
-            model: pair.model,
-        })
-    }
-
-    /// `pair` under `key`, resolved against the effective provider entries.
-    fn resolved_pair(
-        &self,
-        key: &str,
-        pair: Option<&RawModelPair>,
-    ) -> Result<(ResolvedProviderConfig, ResolvedModelPair), String> {
-        resolve_pair(key, pair, &self.resolved_providers().providers)
+    /// The `decision_model` pair, or why there is none. Its provider names
+    /// a decision endpoint `horizon-agent login` has set up.
+    pub fn resolved_decision_model(&self) -> Result<ResolvedModelPair, String> {
+        resolve_pair(DECISION_MODEL_KEY, self.decision_model.as_ref())
     }
 }
 
@@ -483,7 +334,7 @@ pub const SMALL_MODEL_KEY: &str = "small_model";
 /// turn-continuation checks ask.
 pub const DECISION_MODEL_KEY: &str = "decision_model";
 
-/// What stops working while the pair under `key` does not resolve.
+/// What stops working while the pair under `key` is not there.
 fn pair_consequence(key: &str) -> &'static str {
     match key {
         DEFAULT_MODEL_KEY => "sessions start without a model",
@@ -495,40 +346,27 @@ fn pair_consequence(key: &str) -> &'static str {
     }
 }
 
-/// Resolves one top-level `{ provider, model }` pair against `providers`.
-/// The error names `key` and what runs instead.
-fn resolve_pair(
-    key: &str,
-    pair: Option<&RawModelPair>,
-    providers: &[ResolvedProviderConfig],
-) -> Result<(ResolvedProviderConfig, ResolvedModelPair), String> {
+/// One top-level `{ provider, model }` pair, set and naming a provider and
+/// a model. The error names `key` and what runs instead.
+fn resolve_pair(key: &str, pair: Option<&RawModelPair>) -> Result<ResolvedModelPair, String> {
     let consequence = pair_consequence(key);
     let pair = pair.ok_or_else(|| {
         format!(
             "{key}: not set — {consequence} (set {key} = {{ provider = \"...\", model = \"...\" }})"
         )
     })?;
+    if pair.provider.is_empty() {
+        return Err(format!("{key}: names no provider — {consequence}"));
+    }
     if pair.model.is_empty() {
         return Err(format!("{key}: has no model id — {consequence}"));
     }
-    let entry = providers
-        .iter()
-        .find(|entry| entry.name == pair.provider)
-        .ok_or_else(|| {
-            format!(
-                "{key}: provider {:?} names no [[providers]] entry — {consequence}",
-                pair.provider
-            )
-        })?;
-    Ok((
-        entry.clone(),
-        ResolvedModelPair {
-            provider: pair.provider.clone(),
-            model: pair.model.clone(),
-            effort: pair.effort.clone(),
-            context_window: pair.context_window,
-        },
-    ))
+    Ok(ResolvedModelPair {
+        provider: pair.provider.clone(),
+        model: pair.model.clone(),
+        effort: pair.effort.clone(),
+        context_window: pair.context_window,
+    })
 }
 
 /// Deserializes a top-level `{ provider, model }` pair leniently: a value
@@ -546,42 +384,16 @@ where
     }))
 }
 
-/// Value-level warnings for the provider sections, beside the name-walking
+/// Value-level warnings for the model pairs, beside the name-walking
 /// [`warnings`] module (same warn-and-continue policy, never fail startup).
 /// Collected once per parse alongside key-name warnings.
 pub fn provider_config_warnings(config: &RawConfig) -> Vec<String> {
-    let mut warnings = Vec::new();
-    if let Err(error) = config.resolved_default_model() {
-        warnings.push(error);
-    }
-    if let Err(error) = config.resolved_small_model() {
-        warnings.push(error);
-    }
-    if let Err(error) = config.resolved_decision_model() {
-        warnings.push(error);
-    }
-    for (index, entry) in config.providers.iter().enumerate() {
-        if entry.name.is_empty() {
-            warnings.push(format!(
-                "[[providers]]: entry {index} has no name, dropping it (name it so a model pair can select it)"
-            ));
-        }
-    }
-    let mut seen: Vec<&str> = Vec::new();
-    for entry in &config.providers {
-        if entry.name.is_empty() {
-            continue;
-        }
-        if seen.contains(&entry.name.as_str()) {
-            warnings.push(format!(
-                "[[providers]]: duplicate name {} — the later entry is shadowed",
-                entry.name
-            ));
-        } else {
-            seen.push(entry.name.as_str());
-        }
-    }
-    warnings
+    let pairs = [
+        config.resolved_default_model(),
+        config.resolved_small_model(),
+        config.resolved_decision_model(),
+    ];
+    pairs.into_iter().filter_map(Result::err).collect()
 }
 
 /// `[terminal]`: cell rendering metrics for the spawned shell. See
@@ -949,13 +761,6 @@ pub fn reload() -> Result<RawConfig, String> {
 /// Parse the current file contract. Legacy configuration is converted offline.
 pub fn parse(contents: &str) -> Result<RawConfig, String> {
     let root = toml::from_str::<toml::Table>(contents).map_err(|error| error.to_string())?;
-    if root.contains_key("provider") {
-        return Err("[provider] was removed; convert it to [[providers]] using the procedure in docs/provider-configuration.md".into());
-    }
-    let entries = root.get("providers").and_then(toml::Value::as_array);
-    if (entries.into_iter().flatten()).any(|entry| entry.get("kind").is_some()) {
-        return Err("[[providers]] `kind` was replaced by `vendor`; rewrite each entry as docs/provider-configuration.md describes".into());
-    }
     toml::Value::Table(root)
         .try_into()
         .map_err(|error: toml::de::Error| error.to_string())

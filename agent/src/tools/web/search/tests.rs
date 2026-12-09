@@ -103,7 +103,7 @@ fn the_public_servers_refusals_say_why_and_that_a_key_lifts_its_limits() {
     .unwrap_err();
     assert!(refused.contains("bad call"), "{refused}");
     for why in [limited, failed, refused] {
-        assert!(why.contains("EXA_API_KEY"), "{why}");
+        assert!(why.contains("horizon-agent login"), "{why}");
     }
     assert!(public_answer(StatusCode::OK, None, b"not json").is_err());
 }

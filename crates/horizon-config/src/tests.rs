@@ -99,11 +99,8 @@ fn load_from_path_parses_a_well_formed_file() {
     std::fs::write(
         &path,
         r##"
-            default_model = { provider = "default", model = "gpt-test" }
-            small_model = { provider = "default", model = "small-test" }
-            [[providers]]
-            name = "default"
-            base_url = "https://example.invalid/v1"
+            default_model = { provider = "openai", model = "gpt-test" }
+            small_model = { provider = "openai", model = "small-test" }
 
             [terminal]
             font_size = 14.0
@@ -123,17 +120,13 @@ fn load_from_path_parses_a_well_formed_file() {
     assert_eq!(
         loaded.default_model,
         Some(RawModelPair {
-            provider: "default".into(),
+            provider: "openai".into(),
             model: "gpt-test".into(),
             effort: None,
             context_window: None,
         })
     );
     assert_eq!(loaded.resolved_small_model().unwrap().model, "small-test");
-    assert_eq!(
-        loaded.providers[0].base_url.as_deref(),
-        Some("https://example.invalid/v1")
-    );
     assert_eq!(
         loaded.keybindings.get("ctrl+shift+t").map(String::as_str),
         Some("new-tab")
@@ -262,7 +255,7 @@ fn a_file_with_only_some_knobs_set_leaves_the_rest_none() {
     let loaded = load_from_path(Some(&path));
 
     assert_eq!(loaded.terminal.font_size, Some(14.0));
-    assert!(loaded.providers.is_empty());
+    assert_eq!(loaded.default_model, None);
     assert_eq!(loaded.ui, crate::RawUiConfig::default());
     assert!(loaded.keybindings.is_empty());
     assert_eq!(loaded.theme, crate::RawThemeConfig::default());
@@ -479,77 +472,46 @@ fn text_contrast_wrong_type_falls_back_to_none_without_failing_the_whole_file() 
     );
 }
 
-// --- Named provider resolution ----------------------------
+// --- The model pairs ----------------------------
 //
-// All pure: driven through `parse` + `resolved_providers` /
-// `provider_config_warnings`, never through `load`/`reload` (which are
-// test-gated to built-in defaults and never resolve the developer's real
-// file).
+// All pure: driven through `parse` and `provider_config_warnings`, never
+// through `load`/`reload` (which are test-gated to built-in defaults and
+// never resolve the developer's real file).
 
 #[test]
-fn named_providers_resolve_in_file_order_with_defaults_collapsed() {
+fn a_model_pair_names_a_provider_and_a_model() {
     let config = parse(
-        "default_model = { provider = \"claude\", model = \"claude-opus-4-6\" }\n\
-         [[providers]]\n\
-         name = \"synthetic\"\n\
-         [[providers]]\n\
-         name = \"claude\"\n\
-         vendor = \"anthropic\"\n\
-         api_key_env = \"CLAUDE_KEY\"\n",
+        "default_model = { provider = \"anthropic\", model = \"claude-opus-4-6\" }\n\
+         small_model = { provider = \"helper\", model = \"small\" }\n\
+         decision_model = { provider = \"decider\", model = \"clef:cloud\" }\n",
     )
     .unwrap();
-    let resolution = config.resolved_providers();
     assert_eq!(
-        resolution
-            .providers
-            .iter()
-            .map(|p| p.name.as_str())
-            .collect::<Vec<_>>(),
-        vec!["synthetic", "claude"]
-    );
-    // Defaults: vendor -> openai; an unset api_key_env stays unset (the
-    // vendor's own variable is rig's to name), a written one is kept as-is.
-    assert_eq!(resolution.providers[0].vendor, DEFAULT_VENDOR);
-    assert_eq!(resolution.providers[0].api_key_env, None);
-    assert_eq!(resolution.providers[1].vendor, "anthropic");
-    assert_eq!(
-        resolution.providers[1].api_key_env.as_deref(),
-        Some("CLAUDE_KEY")
-    );
-    assert_eq!(
-        resolution.default_model,
-        Some(ResolvedModelPair {
-            provider: "claude".into(),
+        config.resolved_default_model(),
+        Ok(ResolvedModelPair {
+            provider: "anthropic".into(),
             model: "claude-opus-4-6".into(),
             effort: None,
             context_window: None,
         })
     );
-}
-
-#[test]
-fn a_default_model_naming_an_unknown_entry_warns_and_is_treated_as_absent() {
-    // A top-level key: written after an `[[providers]]` header it would
-    // belong to that entry instead — the order here is the one that works.
-    let config = parse(
-        "default_model = { provider = \"renamed-away\", model = \"m\" }\n\
-         [[providers]]\nname = \"synthetic\"\n",
-    )
-    .unwrap();
-    assert_eq!(config.resolved_providers().default_model, None);
-    assert!(
-        provider_config_warnings(&config)
-            .iter()
-            .any(
-                |warning| warning.starts_with("default_model:") && warning.contains("renamed-away")
-            )
+    let small = config.resolved_small_model().unwrap();
+    assert_eq!(
+        (small.provider.as_str(), small.model.as_str()),
+        ("helper", "small")
     );
+    let decision = config.resolved_decision_model().unwrap();
+    assert_eq!(
+        (decision.provider.as_str(), decision.model.as_str()),
+        ("decider", "clef:cloud")
+    );
+    assert!(provider_config_warnings(&config).is_empty());
 }
 
 #[test]
 fn a_missing_default_model_warns_naming_the_key_and_resolves_no_model() {
-    let config = parse("[[providers]]\nname = \"synthetic\"\n").unwrap();
-    assert_eq!(config.resolved_providers().default_model, None);
+    let config = RawConfig::default();
+    assert!(config.resolved_default_model().is_err());
     assert!(
         provider_config_warnings(&config)
             .iter()
@@ -561,8 +523,7 @@ fn a_missing_default_model_warns_naming_the_key_and_resolves_no_model() {
 fn a_non_table_model_pair_is_dropped_without_failing_the_parse() {
     let config = parse(
         "default_model = \"m\"\n\
-         small_model = { provider = \"synthetic\", model = \"s\" }\n\
-         [[providers]]\nname = \"synthetic\"\n",
+         small_model = { provider = \"synthetic\", model = \"s\" }\n",
     )
     .unwrap();
     assert_eq!(config.default_model, None);
@@ -570,250 +531,56 @@ fn a_non_table_model_pair_is_dropped_without_failing_the_parse() {
 }
 
 #[test]
-fn retired_provider_table_requires_explicit_conversion() {
-    let error = parse("[provider]\nmodel = \"gpt-test\"\n").unwrap_err();
-    assert!(error.contains("convert it to [[providers]]"));
-}
-
-#[test]
-fn no_provider_config_at_all_resolves_one_implicit_default_entry() {
-    // The zero-config case: one entry on OpenAI's vendor, no base URL and
-    // no key variable of its own (horizon-agent takes rig's for both), and
-    // no model at all — neither pair has a built-in value.
-    let config = RawConfig::default();
-    let resolution = config.resolved_providers();
-    assert_eq!(resolution.providers.len(), 1);
-    assert_eq!(resolution.providers[0].name, DEFAULT_PROVIDER_NAME);
-    assert_eq!(resolution.providers[0].vendor, DEFAULT_VENDOR);
-    assert_eq!(resolution.providers[0].api_key_env, None);
-    assert_eq!(resolution.default_model, None);
-    assert!(config.resolved_small_model().is_err());
-}
-
-#[test]
-fn mixed_old_and_new_provider_tables_are_rejected_without_partial_application() {
-    assert!(parse("[provider]\nmodel = \"old\"\n[[providers]]\nname = \"new\"\n").is_err());
-}
-
-#[test]
-fn small_model_is_independent_of_default_model() {
+fn the_retired_provider_tables_do_not_fail_the_file() {
+    // They are keys the file no longer reads, warned about as any other.
     let config = parse(
-        r#"
-        default_model = { provider = "chat", model = "big" }
-        small_model = { provider = "helper", model = "small" }
-        decision_model = { provider = "helper", model = "clef:cloud" }
-        [[providers]]
-        name = "chat"
-        vendor = "anthropic"
-        [[providers]]
-        name = "helper"
-        base_url = "https://helpers.invalid/v1"
-        api_key_env = "HELPER_KEY"
-        decision_url = "https://helpers.invalid/v1/systemone"
-    "#,
+        "default_model = { provider = \"x\", model = \"m\" }\n\
+         [provider]\nmodel = \"old\"\n[[providers]]\nname = \"x\"\n",
     )
     .unwrap();
-    let small = config.resolved_small_model().unwrap();
-    assert_eq!(
-        config.resolved_providers().default_model.unwrap().provider,
-        "chat"
-    );
-    assert_eq!(small.provider.name, "helper");
-    assert_eq!(small.provider.api_key_env.as_deref(), Some("HELPER_KEY"));
-    assert_eq!(small.model, "small");
-    assert!(provider_config_warnings(&config).is_empty());
-    for invalid in [Some(("missing", "small")), Some(("helper", "")), None] {
-        let mut invalid_config = config.clone();
-        invalid_config.small_model = invalid.map(|(provider, model)| RawModelPair {
-            provider: provider.into(),
-            model: model.into(),
-            effort: None,
-            context_window: None,
-        });
-        assert!(invalid_config.resolved_small_model().is_err());
+    assert_eq!(config.resolved_default_model().unwrap().model, "m");
+}
+
+#[test]
+fn a_pair_without_a_provider_or_a_model_is_refused_naming_what_stops() {
+    for (key, consequence) in [
+        (DEFAULT_MODEL_KEY, "sessions start without a model"),
+        (SMALL_MODEL_KEY, "titles are disabled"),
+        (
+            DECISION_MODEL_KEY,
+            "approval judgments and turn-continuation checks are disabled: calls are put to a person",
+        ),
+    ] {
+        let read = |text: &str| {
+            let config = parse(text).unwrap();
+            let pair = match key {
+                DEFAULT_MODEL_KEY => config.resolved_default_model(),
+                SMALL_MODEL_KEY => config.resolved_small_model(),
+                _ => config.resolved_decision_model(),
+            };
+            (pair.unwrap_err(), provider_config_warnings(&config))
+        };
+        let (absent, warnings) = read("");
+        assert!(absent.starts_with(&format!("{key}: not set")), "{absent}");
+        assert!(absent.contains(consequence), "{absent}");
+        assert!(warnings.contains(&absent));
+        let (modelless, _) = read(&format!("{key} = {{ provider = \"x\" }}\n"));
         assert!(
-            provider_config_warnings(&invalid_config)
-                .iter()
-                .any(|w| w.starts_with("small_model:"))
+            modelless.starts_with(&format!("{key}: has no model id")),
+            "{modelless}"
+        );
+        let (providerless, _) = read(&format!("{key} = {{ model = \"m\" }}\n"));
+        assert!(
+            providerless.starts_with(&format!("{key}: names no provider")),
+            "{providerless}"
         );
     }
 }
 
 #[test]
-fn an_absent_decision_model_warns_naming_the_key_and_the_disabled_checks() {
-    let config = parse("[[providers]]\nname = \"ollama\"\n").unwrap();
-    let error = config.resolved_decision_model().unwrap_err();
-    assert!(error.starts_with("decision_model: not set"));
-    assert!(error.contains(
-        "approval judgments and turn-continuation checks are disabled: calls are put to a person"
-    ));
-    assert!(
-        provider_config_warnings(&config)
-            .iter()
-            .any(|warning| warning.starts_with("decision_model: not set"))
-    );
-}
-
-#[test]
-fn a_decision_model_without_a_model_id_is_rejected() {
-    let config =
-        parse("decision_model = { provider = \"ollama\" }\n[[providers]]\nname = \"ollama\"\n")
-            .unwrap();
-    assert!(
-        config
-            .resolved_decision_model()
-            .unwrap_err()
-            .starts_with("decision_model: has no model id")
-    );
-}
-
-#[test]
-fn a_decision_model_naming_an_unknown_entry_is_rejected() {
-    let config = parse(
-        "decision_model = { provider = \"missing\", model = \"clef:cloud\" }\n\
-         [[providers]]\nname = \"ollama\"\n",
-    )
-    .unwrap();
-    let error = config.resolved_decision_model().unwrap_err();
-    assert!(error.starts_with("decision_model:"));
-    assert!(error.contains("\"missing\""));
-    assert!(
-        provider_config_warnings(&config)
-            .iter()
-            .any(|warning| warning.starts_with("decision_model:"))
-    );
-}
-
-#[test]
-fn a_valid_decision_model_resolves_its_entry_and_model() {
-    let config = parse(
-        r#"
-        decision_model = { provider = "deepinfra", model = "Cloudflare/clef" }
-        [[providers]]
-        name = "deepinfra"
-        base_url = "https://api.deepinfra.com/v1/openai"
-        api_key_env = "DEEPINFRA_API_KEY"
-        decision_url = "https://api.deepinfra.com/v1/decisions"
-    "#,
-    )
-    .unwrap();
-    let decision = config.resolved_decision_model().unwrap();
-    assert_eq!(decision.provider.name, "deepinfra");
-    // The URL is taken as written, never derived from base_url.
-    assert_eq!(decision.url, "https://api.deepinfra.com/v1/decisions");
-    assert_eq!(
-        decision.provider.api_key_env.as_deref(),
-        Some("DEEPINFRA_API_KEY")
-    );
-    assert_eq!(decision.model, "Cloudflare/clef");
-    assert!(
-        !provider_config_warnings(&config)
-            .iter()
-            .any(|warning| warning.starts_with("decision_model:"))
-    );
-}
-
-#[test]
-fn a_decision_model_on_an_entry_without_a_decision_url_is_rejected() {
-    let config = parse(
-        "decision_model = { provider = \"ollama\", model = \"clef:cloud\" }\n\
-         [[providers]]\nname = \"ollama\"\nbase_url = \"https://ollama.com/v1\"\n",
-    )
-    .unwrap();
-    let error = config.resolved_decision_model().unwrap_err();
-    assert!(
-        error.starts_with("decision_model: provider \"ollama\" has no decision_url"),
-        "{error}"
-    );
-    assert!(error.contains("turn-continuation checks are disabled"));
-    assert!(
-        provider_config_warnings(&config)
-            .iter()
-            .any(|warning| warning.starts_with("decision_model:"))
-    );
-}
-
-#[test]
-fn small_model_errors_name_titles_as_the_consequence() {
-    let config = parse("[[providers]]\nname = \"ollama\"\n").unwrap();
-    let error = config.resolved_small_model().unwrap_err();
-    assert!(error.contains("titles are disabled"));
-    assert!(!error.contains("judge"));
-    assert!(!error.contains("turn-continuation"));
-}
-
-#[test]
-fn nameless_entries_are_dropped_and_warned() {
-    let config = parse(
-        "[[providers]]\nname = \"synthetic\"\n\
-         [[providers]]\nbase_url = \"https://example.invalid\"\n",
-    )
-    .unwrap();
-    let resolution = config.resolved_providers();
-    assert_eq!(
-        resolution
-            .providers
-            .iter()
-            .map(|p| p.name.as_str())
-            .collect::<Vec<_>>(),
-        vec!["synthetic"]
-    );
-    assert!(
-        provider_config_warnings(&config)
-            .iter()
-            .any(|warning| warning.contains("entry 1 has no name"))
-    );
-}
-
-#[test]
-fn duplicate_entry_names_warn_about_the_shadowed_later_entry() {
-    let config = parse(
-        "[[providers]]\nname = \"synthetic\"\n\
-         [[providers]]\nname = \"synthetic\"\nvendor = \"anthropic\"\n",
-    )
-    .unwrap();
-    assert!(
-        provider_config_warnings(&config)
-            .iter()
-            .any(|warning| warning.contains("duplicate name"))
-    );
-    // Resolution itself keeps both (file order); only selection of the
-    // shadowed entry is ambiguous, which the warning names.
-    assert_eq!(config.resolved_providers().providers.len(), 2);
-}
-
-#[test]
-fn a_kind_key_refuses_the_whole_file_naming_vendor() {
-    // `kind` was replaced by `vendor`: an entry still writing it is refused
-    // as the removed `[provider]` table is, rather than read as OpenAI's
-    // vendor, which would send an Anthropic key to OpenAI.
-    let error = parse("[[providers]]\nname = \"x\"\nkind = \"anthropic\"\n").unwrap_err();
-    assert!(error.contains("`kind` was replaced by `vendor`"), "{error}");
-}
-
-#[test]
-fn reload_refuses_legacy_configuration_without_partial_application() {
-    let path = std::env::temp_dir().join(format!(
-        "horizon-config-retired-{}.toml",
-        uuid::Uuid::new_v4()
-    ));
-    std::fs::write(
-        &path,
-        "[provider]\nmodel = 'old'\n[terminal]\nfont_size = 99",
-    )
-    .unwrap();
-    let error = reload_from_path(Some(&path)).unwrap_err();
-    assert!(error.contains("[provider] was removed"));
-    std::fs::remove_file(path).unwrap();
-}
-
-#[test]
 fn default_models_effort_is_read_as_written() {
-    let config = parse(
-        "default_model = { provider = \"x\", model = \"m\", effort = \"high\" }\n\
-         [[providers]]\nname = \"x\"\n",
-    )
-    .unwrap();
+    let config =
+        parse("default_model = { provider = \"x\", model = \"m\", effort = \"high\" }\n").unwrap();
     assert_eq!(
         config.resolved_default_model().unwrap().effort.as_deref(),
         Some("high")
@@ -822,11 +589,9 @@ fn default_models_effort_is_read_as_written() {
 
 #[test]
 fn default_models_context_window_is_read_as_written() {
-    let config = parse(
-        "default_model = { provider = \"x\", model = \"m\", context_window = 131072 }\n\
-         [[providers]]\nname = \"x\"\n",
-    )
-    .unwrap();
+    let config =
+        parse("default_model = { provider = \"x\", model = \"m\", context_window = 131072 }\n")
+            .unwrap();
     assert_eq!(
         config.resolved_default_model().unwrap().context_window,
         Some(131_072)

@@ -13,26 +13,22 @@
 #     HORIZON_CONFIG=/path/to/my-config.toml horizon
 #
 # Precedence: environment variable > this file > built-in default, for the
-# settings an environment variable exists for. Secrets (OPENAI_API_KEY,
-# EXA_API_KEY, ...) live only in the environment; endpoint URLs live only
-# in this file.
+# settings an environment variable exists for.
 #
 # Models are chosen by three top-level { provider, model } pairs:
 # default_model for conversation sessions, small_model for AI titles, and
 # decision_model for automatic approval judgments and turn-continuation
-# checks. [[providers]] entries describe endpoints and
-# credentials only. See docs/provider-configuration.md. Without provider
-# entries, the built-in OpenAI-compatible endpoint entry "default" is used;
-# there is no built-in model.
+# checks. A pair names a provider that `horizon-agent login` has set up;
+# the providers, their endpoints and their keys are not in this file. See
+# docs/provider-configuration.md. There is no built-in model.
 #
 # Reload Config applies theme and keybindings live. The agent
 # (horizon-agent) reads this file when its process starts; Horizon starts
 # it again when it ends. [terminal]/[ui] need a restart, except the
 # runtime-only font zoom commands and [ui] animation_every_nth_refresh.
 #
-# Secrets never go here. A provider's key is environment-only: its
-# [[providers]] entry's api_key_env records the environment variable's
-# *name* only, never a value.
+# Secrets never go here. A provider's key, and Exa's, is typed into
+# `horizon-agent login`, which keeps it in the operating system's keystore.
 #
 # An unrecognized key at the top level or in a known section is warned
 # about on stderr, naming the key, and ignored -- it never crashes
@@ -44,19 +40,20 @@
 # nothing else chose one.
 #
 # All three are TOP-LEVEL keys, so they go before any table header. Each is an
-# inline table with two keys: provider (a [[providers]] entry name) and
-# model (the model id, written out).
+# inline table with two keys: provider (the name of a provider
+# `horizon-agent login` set up) and model (the model id, written out).
 #
-# - default_model: what every agent session runs on. Unset, or naming no
-#   [[providers]] entry, or its entry's key variable unset: there is no
+# - default_model: what every agent session runs on. Unset, or naming a
+#   provider that is not set up, or one with no key stored: there is no
 #   model, and a turn fails at once saying why.
 # - default_model's effort: the reasoning effort a session starts with,
 #   when its model reasons; the agent's levels are off, low, medium, high
 #   and max (none, minimal and xhigh take the nearest). A session switches
 #   its model and effort from the agent's model picker, among the models
-#   each [[providers]] entry's /models lists.
+#   each provider that is set up lists.
 # - decision_model: what the agent's approval judge and turn-continuation
-#   check ask, at its entry's decision_url; read when the agent starts.
+#   check ask, of a decision endpoint the login set up; read when the
+#   agent starts.
 #   With it a session runs in the auto approval mode (the judge decides a
 #   call before a person is asked) and checks whether a turn goes on;
 #   both are switched from the agent's "Session Options…". Without it
@@ -64,9 +61,9 @@
 #   (docs/agent-oikit-runtime-design.md, "judge と承認の方針").
 # - small_model: what a session's title is made with, from its first request
 #   (docs/agent-oikit-runtime-design.md, "タイトル"). Unset, or naming no
-#   reached [[providers]] entry: the session's own model makes it.
+#   provider that is reached: the session's own model makes it.
 #
-# default_model  = { provider = "synthetic", model = "hf:deepseek-ai/DeepSeek-V4.1-Flash", effort = "high" }
+# default_model  = { provider = "deepseek", model = "deepseek-flash", effort = "high" }
 #
 # default_model also takes context_window, the model's window in tokens,
 # which the agent clears old tool results and compacts the conversation
@@ -76,36 +73,8 @@
 # managed. Set it when the provider does not declare it, or serves less
 # than it declares (a local Ollama's num_ctx, an OpenRouter route).
 # default_model  = { provider = "ollama", model = "gpt-oss:20b", context_window = 32768 }
-# small_model    = { provider = "synthetic", model = "syn:small:text" }
-# decision_model = { provider = "ollama", model = "clef:cloud" }
-
-# ---------------------------------------------------------------------------
-# [[providers]] — endpoints and credentials, one entry per provider.
-#
-# - vendor: how the entry is reached. "openai" (default) and "ollama" are
-#   reached on OpenAI's chat-completions wire at base_url; an endpoint
-#   with no vendor of its own (DeepInfra, synthetic.new) is "openai" with
-#   its own base_url. "anthropic" is not reached by the agent yet.
-# - api_key_env: the environment variable's *name* the entry's API key is
-#   read from — never a value (see the header's secrets rule). Unset means
-#   the vendor's own variable: OPENAI_API_KEY for openai, OLLAMA_API_KEY for
-#   ollama. A local ollama (no base_url) needs no key.
-# - base_url: unset means the vendor's own endpoint
-#   (https://api.openai.com/v1 for openai, http://localhost:11434/v1 for
-#   ollama). No environment variable overrides it.
-# - decision_url: the full URL of the entry's System One decision route,
-#   for decision_model. Used as written, not joined onto base_url: a
-#   provider may serve the route outside its chat base.
-#
-# [[providers]]
-# name = "synthetic"
-# base_url = "https://api.synthetic.new/openai/v1"
-# api_key_env = "SYNTHETIC_API_KEY"
-#
-# [[providers]]
-# name = "ollama"
-# vendor = "ollama"
-# base_url = "https://ollama.com/v1"
+# small_model    = { provider = "deepseek", model = "deepseek-flash" }
+# decision_model = { provider = "liquid", model = "d1.3-ultra" }
 
 # ---------------------------------------------------------------------------
 # [terminal] — cell rendering metrics for the spawned shell.

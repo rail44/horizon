@@ -13,7 +13,7 @@ use oi_kit_agent::unhandled_tool_calls::UnhandledToolCallsOperation;
 use crate::context::{Clearing, Compaction};
 use crate::parts::Data;
 use crate::parts::{Calls, Part, Settings, ShowsCalls, Take};
-use crate::provider::{self, Models};
+use crate::provider::{self, Models, Unreached};
 use crate::record::{Folded, Record, fold};
 use crate::reports::JobReports;
 use crate::titles::{self, Titling};
@@ -145,7 +145,7 @@ pub(crate) fn takes() -> Vec<Take> {
 pub(crate) fn session_parts(
     store: &Store,
     record: Record,
-    models: Result<Arc<Models>, String>,
+    models: Result<Arc<Models>, Unreached>,
 ) -> Vec<Arc<dyn Part>> {
     let maker: titles::Maker = Box::new(move |folded| {
         let models = models.as_ref().ok()?;

@@ -1,31 +1,34 @@
-//! The models sessions run on: each `[[providers]]` entry of `config.toml`
-//! the agent reaches, the models each one lists, and `default_model`, which
-//! a session starts on (docs/agent-oikit-runtime-design.md, "実行時の切り替え").
-//! A session switches among them through its config options.
+//! The models sessions run on: each provider that is set up
+//! (docs/provider-configuration.md), the models each one lists, and
+//! `default_model`, which a session starts on
+//! (docs/agent-oikit-runtime-design.md, "実行時の切り替え"). A session
+//! switches among them through its config options.
 //!
-//! An entry is reached on OpenAI's chat-completions wire at its `base_url`
-//! (the vendor's own endpoint when it has none), with the key from its
-//! `api_key_env` (the vendor's own variable when it names none). Vendors
-//! with a wire of their own (`anthropic`) are not carried over yet.
+//! A provider is reached by oi-kit's provider of its kind, with its key
+//! from the keystore. One whose key is not there is still a choice: a turn
+//! on it ends at once, asking for the key.
+
+pub(crate) mod known;
+pub(crate) mod setup;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use horizon_config::{RawConfig, ResolvedProviderConfig};
+use horizon_config::RawConfig;
 use oi_kit_provider_types::base::Provider;
 use oi_kit_provider_types::canonical::{CanonicalModel, maybe_get_canonical_model};
 use oi_kit_provider_types::model::ModelConfig;
 use oi_kit_provider_types::thinking::ThinkingEffort;
-use oi_kit_providers::api_client::{ApiClient, AuthMethod};
-use oi_kit_providers::openai::OpenAiProviderBuilder;
-use oi_kit_providers::openai_compatible::OpenAiCompatibleProvider;
 use serde_json::Value;
 use tokio::sync::OnceCell;
 
 use crate::context::{Window, window};
+use crate::keys::Keys;
 use crate::record::Folded;
+use known::{Definition, Key};
+use setup::Home;
 
-/// A model of a provider entry, as a session names it.
+/// A model of a provider, as a session names it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Choice {
     pub(crate) provider: String,
@@ -57,25 +60,110 @@ pub(crate) struct Model {
     pub(crate) window: Arc<Window>,
 }
 
-/// A provider entry the agent reaches, and the models it lists.
+/// A provider that is set up, and the models it lists.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Group {
     pub(crate) provider: String,
     pub(crate) models: Vec<String>,
 }
 
-/// An entry the agent reaches: where, and with which key.
+/// Why there is no model to run on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unreached {
+    pub why: String,
+    /// Whether `horizon-agent login` is what gives it one: a provider that
+    /// is not set up, or one whose key is not stored.
+    pub login: bool,
+}
+
+impl Unreached {
+    fn told(why: impl Into<String>) -> Self {
+        Self {
+            why: why.into(),
+            login: false,
+        }
+    }
+
+    fn login(why: impl std::fmt::Display) -> Self {
+        Self {
+            why: format!("{why}: run `horizon-agent login`"),
+            login: true,
+        }
+    }
+}
+
+impl std::fmt::Display for Unreached {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.why)
+    }
+}
+
+impl From<Unreached> for String {
+    fn from(unreached: Unreached) -> Self {
+        unreached.why
+    }
+}
+
+/// The providers that are set up at `home`: those of `providers/`, then
+/// the built-in ones `providers.toml` turns on, in its order. A name that
+/// is both is the file's.
+pub(crate) fn set_up(home: &Home) -> Result<Vec<Definition>, String> {
+    let mut set_up = known::custom(home.custom()?);
+    let built_in = known::built_in();
+    for name in home.setup()?.enabled {
+        if set_up.iter().any(|known| known.name == name) {
+            continue;
+        }
+        match built_in.iter().find(|known| known.name == name) {
+            Some(known) => set_up.push(known.clone()),
+            None => eprintln!(
+                "horizon-agent: providers.toml turns on `{name}`, which is not a provider"
+            ),
+        }
+    }
+    Ok(set_up)
+}
+
+/// A provider that is set up: reached, or why not.
 struct Reached {
-    entry: ResolvedProviderConfig,
-    host: String,
-    secret: Option<String>,
+    known: Definition,
+    key: Option<String>,
+    provider: Result<Arc<dyn Provider>, Unreached>,
+}
+
+impl Reached {
+    fn of(known: Definition, keys: &dyn Keys) -> Self {
+        let (key, unread) = match known.key {
+            Key::None => (None, None),
+            Key::Needed | Key::Taken => match keys.get(&known.name) {
+                Ok(key) => (key.filter(|key| !key.is_empty()), None),
+                Err(why) => (None, Some(why)),
+            },
+        };
+        let provider = match (known.key, &key, unread) {
+            (Key::Needed, None, Some(why)) => Err(Unreached::told(format!(
+                "provider `{}`: its key was not read: {why}",
+                known.name
+            ))),
+            (Key::Needed, None, None) => Err(Unreached::login(format_args!(
+                "provider `{}` has no key",
+                known.name
+            ))),
+            _ => known.provider(key.clone()).map_err(Unreached::told),
+        };
+        Self {
+            known,
+            key,
+            provider,
+        }
+    }
 }
 
 /// Every model a session can run on, and the one it starts on.
 pub(crate) struct Models {
     reached: Vec<Reached>,
     default: Choice,
-    /// `small_model`, when it names an entry the agent reaches.
+    /// `small_model`, when it names a provider that is set up.
     small: Option<Choice>,
     default_effort: Option<ThinkingEffort>,
     /// `default_model`'s `context_window`.
@@ -85,34 +173,33 @@ pub(crate) struct Models {
 }
 
 impl Models {
-    /// The models of `config`, keys read by `key`; or why there is none to
-    /// run on: no `default_model`, or its entry not reached.
+    /// The models of the providers `set_up`, their keys read from `keys`;
+    /// or why there is none to run on: no `default_model`, or its provider
+    /// not set up.
     pub(crate) fn read(
         config: &RawConfig,
-        key: impl Fn(&str) -> Option<String>,
-    ) -> Result<Self, String> {
-        let pair = config.resolved_default_model()?;
-        let entries = config.resolved_providers().providers;
-        let default_entry = (entries.iter())
-            .find(|entry| entry.name == pair.provider)
-            .ok_or_else(|| format!("no [[providers]] entry named `{}`", pair.provider))?;
-        reach(default_entry, &key)?;
-        let reached: Vec<Reached> = (entries.into_iter())
-            .filter_map(|entry| {
-                let (host, secret) = reach(&entry, &key).ok()?;
-                Some(Reached {
-                    entry,
-                    host,
-                    secret,
-                })
-            })
+        set_up: Vec<Definition>,
+        keys: &dyn Keys,
+    ) -> Result<Self, Unreached> {
+        let pair = config.resolved_default_model().map_err(Unreached::told)?;
+        if !set_up.iter().any(|known| known.name == pair.provider) {
+            return Err(Unreached::login(format_args!(
+                "default_model: provider `{}` is not set up",
+                pair.provider
+            )));
+        }
+        let reached: Vec<Reached> = (set_up.into_iter())
+            .map(|known| Reached::of(known, keys))
             .collect();
+        for unreached in reached.iter().filter_map(|at| at.provider.as_ref().err()) {
+            eprintln!("horizon-agent: {unreached}");
+        }
         let small = (config.resolved_small_model().ok())
             .map(|small| Choice {
-                provider: small.provider.name,
+                provider: small.provider,
                 model: small.model,
             })
-            .filter(|small| (reached.iter()).any(|at| at.entry.name == small.provider));
+            .filter(|small| (reached.iter()).any(|at| at.known.name == small.provider));
         Ok(Self {
             reached,
             default: Choice {
@@ -130,7 +217,7 @@ impl Models {
     /// What a title is made with for a session on `session`:
     /// `small_model`, or the session's own model when there is none, at the
     /// lowest effort it takes.
-    pub(crate) fn titling(&self, session: &Choice) -> Result<Model, String> {
+    pub(crate) fn titling(&self, session: &Choice) -> Result<Model, Unreached> {
         let choice = self.small.as_ref().unwrap_or(session);
         let mut model = self.model(choice)?;
         if let Some(lowest) = self.efforts(choice).first() {
@@ -149,55 +236,53 @@ impl Models {
         self.default_effort.unwrap_or(ThinkingEffort::Medium)
     }
 
-    /// Whether `choice` names an entry the agent reaches.
+    fn at(&self, provider: &str) -> Option<&Reached> {
+        (self.reached.iter()).find(|reached| reached.known.name == provider)
+    }
+
+    /// Whether `choice` names a provider that is set up.
     pub(crate) fn reaches(&self, choice: &Choice) -> bool {
-        (self.reached.iter()).any(|reached| reached.entry.name == choice.provider)
+        self.at(&choice.provider).is_some()
     }
 
     /// `choice` as a model to run on; or why it is not.
-    pub(crate) fn model(&self, choice: &Choice) -> Result<Model, String> {
+    pub(crate) fn model(&self, choice: &Choice) -> Result<Model, Unreached> {
         let mut built = self.built.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(model) = built.get(choice) {
             return Ok(model.clone());
         }
-        let reached = (self.reached.iter())
-            .find(|reached| reached.entry.name == choice.provider)
-            .ok_or_else(|| format!("provider `{}` is not reached", choice.provider))?;
-        // The listing is read with the provider's own key; a client that
-        // cannot be built leaves the window to the catalog.
-        let listing = ApiClient::with_timeout_and_tls(
-            reached.host.clone(),
-            auth(reached.secret.clone()),
-            window::LISTING_TIMEOUT,
-            None,
-        )
-        .ok();
+        let reached = self.at(&choice.provider).ok_or_else(|| {
+            Unreached::login(format_args!("provider `{}` is not set up", choice.provider))
+        })?;
         let configured = (*choice == self.default)
             .then_some(self.default_window)
             .flatten();
         let model = Model {
-            provider: provider(&reached.entry, reached.host.clone(), reached.secret.clone())?,
+            provider: reached.provider.clone()?,
             config: ModelConfig::new(&choice.model),
+            // The listing is read with the provider's own key; a provider
+            // with none to read leaves the window to the catalog.
             window: Arc::new(Window::new(
                 &choice.model,
                 configured,
-                listing,
-                vec![reached.entry.name.clone(), reached.entry.vendor.clone()],
+                (reached.known).listing(reached.key.clone(), window::LISTING_TIMEOUT),
+                reached.known.catalog(),
             )),
         };
         built.insert(choice.clone(), model.clone());
         Ok(model)
     }
 
-    /// The models each reached entry lists, read once a process; an entry
-    /// whose listing does not read lists none.
+    /// The models each provider lists, read once a process; one that is not
+    /// reached, or whose listing does not read, lists what its definition
+    /// names.
     pub(crate) async fn groups(&self) -> &[Group] {
         self.listed
             .get_or_init(|| async {
                 let mut groups = Vec::new();
                 for reached in &self.reached {
                     groups.push(Group {
-                        provider: reached.entry.name.clone(),
+                        provider: reached.known.name.clone(),
                         models: listed(reached).await,
                     });
                 }
@@ -222,18 +307,18 @@ impl Models {
 
     /// `config` asking for `effort`. OpenAI's own endpoint is given it as
     /// oi-kit's effort, which its provider sends the way each model takes
-    /// it (the Responses API's for those that need it); any other endpoint,
-    /// as the request's `reasoning_effort`, which OpenAI's chat-completions
-    /// wire carries for any model.
+    /// it (the Responses API's for those that need it), and so is a
+    /// provider of another wire; any other endpoint on OpenAI's
+    /// chat-completions wire, as the request's `reasoning_effort`, which
+    /// that wire carries for any model.
     pub(crate) fn with_effort(
         &self,
         choice: &Choice,
         config: ModelConfig,
         effort: ThinkingEffort,
     ) -> ModelConfig {
-        let native = (self.reached.iter())
-            .any(|reached| reached.entry.name == choice.provider && is_openai(reached));
-        if native {
+        let known = self.at(&choice.provider).map(|reached| &reached.known);
+        if known.is_some_and(|known| known.is_openai() || !known.speaks_openai()) {
             return config.with_thinking_effort(effort);
         }
         let word = self.wire_effort(choice, effort);
@@ -259,12 +344,21 @@ impl Models {
     }
 
     fn catalog(&self, choice: &Choice) -> Option<CanonicalModel> {
-        let reached = (self.reached.iter()).find(|reached| reached.entry.name == choice.provider);
-        let names = (reached.into_iter())
-            .flat_map(|reached| [reached.entry.name.as_str(), reached.entry.vendor.as_str()]);
-        names
-            .into_iter()
-            .find_map(|name| maybe_get_canonical_model(name, &choice.model))
+        let names = self.at(&choice.provider)?.known.catalog();
+        (names.iter()).find_map(|name| maybe_get_canonical_model(name, &choice.model))
+    }
+}
+
+/// The models `reached` lists, as its provider reads them.
+async fn listed(reached: &Reached) -> Vec<String> {
+    let named = || reached.known.models();
+    let Ok(provider) = &reached.provider else {
+        return named();
+    };
+    let asked = tokio::time::timeout(window::LISTING_TIMEOUT, provider.fetch_supported_models());
+    match asked.await {
+        Ok(Ok(models)) if !models.is_empty() => models,
+        _ => named(),
     }
 }
 
@@ -340,166 +434,52 @@ fn preferred_words(effort: ThinkingEffort) -> &'static [&'static str] {
     }
 }
 
-/// The models `reached`'s `/models` lists, in its order.
-async fn listed(reached: &Reached) -> Vec<String> {
-    let Ok(client) = ApiClient::with_timeout_and_tls(
-        reached.host.clone(),
-        auth(reached.secret.clone()),
-        window::LISTING_TIMEOUT,
-        None,
-    ) else {
-        return Vec::new();
-    };
-    match client.api_get("models").await {
-        Ok(response) if response.status.is_success() => {
-            response.payload.as_ref().map(model_ids).unwrap_or_default()
-        }
-        _ => Vec::new(),
-    }
-}
-
-/// The ids of a `/models` listing: its entries under `data`, or the
-/// listing itself.
-pub(crate) fn model_ids(listing: &Value) -> Vec<String> {
-    let entries = listing.get("data").unwrap_or(listing);
-    (entries.as_array().into_iter().flatten())
-        .filter_map(|entry| entry.get("id")?.as_str().map(str::to_string))
-        .collect()
-}
-
-/// Where `entry` is reached, and its key as `key` reads it; or why it is
-/// not reached.
-fn reach(
-    entry: &ResolvedProviderConfig,
-    key: impl Fn(&str) -> Option<String>,
-) -> Result<(String, Option<String>), String> {
-    let endpoint = Endpoint::of(entry)?;
-    let variable = (entry.api_key_env.clone()).unwrap_or_else(|| endpoint.key_variable.to_string());
-    let secret = key(&variable).filter(|key| !key.is_empty());
-    if secret.is_none() && endpoint.needs_key {
-        return Err(format!(
-            "provider `{}` has no key: `{variable}` is not set",
-            entry.name
-        ));
-    }
-    let host = (entry.base_url.clone()).unwrap_or_else(|| endpoint.url.to_string());
-    Ok((host, secret))
-}
-
-fn auth(secret: Option<String>) -> AuthMethod {
-    secret.map_or(AuthMethod::NoAuth, AuthMethod::BearerToken)
-}
-
-/// `entry` as a provider at `host`, with `secret` for its key.
-fn provider(
-    entry: &ResolvedProviderConfig,
-    host: String,
-    secret: Option<String>,
-) -> Result<Arc<dyn Provider>, String> {
-    let failed = |error: anyhow::Error| format!("provider `{}`: {error}", entry.name);
-    // OpenAI itself is reached by oi-kit's own provider of it, which sends
-    // a model that needs the Responses API there.
-    if entry.vendor == "openai" && is_openai_host(&host) {
-        let client = ApiClient::new_with_tls(OPENAI_ORIGIN.to_string(), auth(secret), None)
-            .map_err(failed)?;
-        let provider = OpenAiProviderBuilder::new(client)
-            .name(entry.name.clone())
-            .native_openai(true)
-            .build();
-        return Ok(Arc::new(provider));
-    }
-    let client = ApiClient::new_with_tls(host, auth(secret), None).map_err(failed)?;
-    Ok(Arc::new(OpenAiCompatibleProvider::new(
-        entry.name.clone(),
-        client,
-        String::new(),
-    )))
-}
-
-/// OpenAI's own endpoint, which its provider adds its paths to.
-const OPENAI_ORIGIN: &str = "https://api.openai.com";
-
-/// Whether `host` is OpenAI's own endpoint.
-fn is_openai_host(host: &str) -> bool {
-    host.trim_end_matches('/')
-        .strip_prefix(OPENAI_ORIGIN)
-        .is_some_and(|rest| rest.is_empty() || rest == "/v1")
-}
-
-fn is_openai(reached: &Reached) -> bool {
-    reached.entry.vendor == "openai" && is_openai_host(&reached.host)
-}
-
-/// Where a vendor is reached when its entry says nothing more.
-struct Endpoint {
-    url: &'static str,
-    key_variable: &'static str,
-    /// Whether a request without a key is refused, so a missing key is
-    /// told before any request.
-    needs_key: bool,
-}
-
-impl Endpoint {
-    fn of(entry: &ResolvedProviderConfig) -> Result<Self, String> {
-        match entry.vendor.as_str() {
-            "openai" => Ok(Self {
-                url: "https://api.openai.com/v1",
-                key_variable: "OPENAI_API_KEY",
-                needs_key: true,
-            }),
-            // A local ollama answers without a key; ollama.com does not.
-            "ollama" => Ok(Self {
-                url: "http://localhost:11434/v1",
-                key_variable: "OLLAMA_API_KEY",
-                needs_key: entry.base_url.is_some(),
-            }),
-            vendor => Err(format!(
-                "provider `{}`: vendor `{vendor}` is not reached by this agent yet",
-                entry.name
-            )),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keys::Held;
 
-    fn models(text: &str) -> Models {
+    /// The providers `local` and `other`, endpoints nothing answers at.
+    fn endpoints() -> Vec<Definition> {
+        known::custom(vec![
+            known::endpoint("local", "http://127.0.0.1:9/v1"),
+            known::endpoint("other", "http://127.0.0.1:9/v1"),
+        ])
+    }
+
+    fn models(text: &str, set_up: Vec<Definition>, keys: &[(&str, &str)]) -> Models {
         let config = horizon_config::parse(text).unwrap();
-        Models::read(&config, |_| Some("key".to_string())).unwrap()
+        Models::read(&config, set_up, &Held::of(keys)).unwrap()
     }
 
-    const TWO_PROVIDERS: &str = "default_model = { provider = \"local\", model = \"m\", effort = \"xhigh\" }\n\
-         [[providers]]\nname = \"local\"\nvendor = \"openai\"\nbase_url = \"http://127.0.0.1:9/v1\"\n\
-         [[providers]]\nname = \"other\"\nvendor = \"openai\"\nbase_url = \"http://127.0.0.1:9/v1\"\n";
-
-    #[test]
-    fn openai_itself_is_told_apart_from_endpoints_that_speak_its_wire() {
-        assert!(is_openai_host("https://api.openai.com/v1"));
-        assert!(is_openai_host("https://api.openai.com/v1/"));
-        assert!(is_openai_host("https://api.openai.com"));
-        assert!(!is_openai_host("https://api.deepinfra.com/v1/openai"));
-        assert!(!is_openai_host("https://api.openai.com.example/v1"));
-    }
+    const ON_LOCAL: &str =
+        "default_model = { provider = \"local\", model = \"m\", effort = \"xhigh\" }\n";
 
     #[test]
     fn openai_itself_takes_the_effort_as_oi_kits_and_other_endpoints_as_reasoning_effort() {
+        let mut set_up: Vec<Definition> = (known::built_in().into_iter())
+            .filter(|known| ["openai", "anthropic"].contains(&known.name.as_str()))
+            .collect();
+        set_up.extend(known::custom(vec![known::endpoint(
+            "deepinfra",
+            "https://api.deepinfra.com/v1/openai",
+        )]));
         let models = models(
-            "default_model = { provider = \"openai\", model = \"gpt-6.2-sol\" }\n\
-             [[providers]]\nname = \"openai\"\nvendor = \"openai\"\n\
-             [[providers]]\nname = \"deepinfra\"\nvendor = \"openai\"\n\
-             base_url = \"https://api.deepinfra.com/v1/openai\"\n",
+            "default_model = { provider = \"openai\", model = \"gpt-6.2-sol\" }\n",
+            set_up,
+            &[
+                ("openai", "key"),
+                ("deepinfra", "key"),
+                ("anthropic", "key"),
+            ],
         );
-        let native = Choice::of_value("openai/gpt-6.2-sol").unwrap();
-        let config = models.with_effort(
-            &native,
-            ModelConfig::new("gpt-6.2-sol"),
-            ThinkingEffort::High,
-        );
-        let params = config.request_params.unwrap_or_default();
-        assert!(params.contains_key("thinking_effort"), "{params:?}");
-        assert!(!params.contains_key("reasoning_effort"), "{params:?}");
+        for native in ["openai/gpt-6.2-sol", "anthropic/claude-opus-4-6"] {
+            let native = Choice::of_value(native).unwrap();
+            let config = models.with_effort(&native, ModelConfig::new("m"), ThinkingEffort::High);
+            let params = config.request_params.unwrap_or_default();
+            assert!(params.contains_key("thinking_effort"), "{params:?}");
+            assert!(!params.contains_key("reasoning_effort"), "{params:?}");
+        }
 
         let other = Choice::of_value("deepinfra/deepseek-ai/DeepSeek-V4.1-Flash").unwrap();
         let config = models.with_effort(&other, ModelConfig::new("m"), ThinkingEffort::High);
@@ -528,13 +508,13 @@ mod tests {
         assert_eq!(effort_of_word("minimal"), Some(ThinkingEffort::Low));
         assert_eq!(effort_of_word("xhigh"), Some(ThinkingEffort::High));
         assert_eq!(effort_of_word("huge"), None);
-        let models = models(TWO_PROVIDERS);
+        let models = models(ON_LOCAL, endpoints(), &[("local", "key")]);
         assert_eq!(models.default_effort(), ThinkingEffort::High);
     }
 
     #[test]
-    fn every_reached_entry_is_a_choice_and_an_unknown_model_takes_every_level() {
-        let models = models(TWO_PROVIDERS);
+    fn every_provider_set_up_is_a_choice_and_an_unknown_model_takes_every_level() {
+        let models = models(ON_LOCAL, endpoints(), &[("local", "key"), ("other", "key")]);
         let other = Choice::of_value("other/n").unwrap();
         assert!(models.reaches(&other));
         assert!(!models.reaches(&Choice::of_value("missing/n").unwrap()));
@@ -545,75 +525,91 @@ mod tests {
     }
 
     #[test]
-    fn a_listing_names_its_models_under_data_or_as_itself() {
-        let listing = serde_json::json!({ "data": [{ "id": "a" }, { "id": "b" }, { "no": 1 }] });
-        assert_eq!(model_ids(&listing), ["a", "b"]);
-        assert_eq!(model_ids(&serde_json::json!([{ "id": "c" }])), ["c"]);
-        assert!(model_ids(&serde_json::json!({ "object": "list" })).is_empty());
-    }
-
-    fn entry(
-        vendor: &str,
-        base_url: Option<&str>,
-        api_key_env: Option<&str>,
-    ) -> ResolvedProviderConfig {
-        ResolvedProviderConfig {
-            name: "entry".to_string(),
-            vendor: vendor.to_string(),
-            base_url: base_url.map(str::to_string),
-            api_key_env: api_key_env.map(str::to_string),
-            decision_url: None,
-        }
-    }
-
-    /// `entry` reached and made a provider, its key read by `key`.
-    fn provider(
-        entry: &ResolvedProviderConfig,
-        key: impl Fn(&str) -> Option<String>,
-    ) -> Result<Arc<dyn Provider>, String> {
-        let (host, secret) = reach(entry, key)?;
-        super::provider(entry, host, secret)
+    fn a_provider_without_its_key_is_a_choice_that_asks_for_a_login() {
+        let models = models(ON_LOCAL, endpoints(), &[("other", "key")]);
+        let unkeyed = Choice::of_value("local/m").unwrap();
+        assert!(models.reaches(&unkeyed));
+        let Err(unreached) = models.model(&unkeyed) else {
+            panic!("a provider without its key gave a model");
+        };
+        assert!(unreached.login);
+        assert_eq!(
+            unreached.why,
+            "provider `local` has no key: run `horizon-agent login`"
+        );
+        assert!(models.model(&Choice::of_value("other/m").unwrap()).is_ok());
     }
 
     #[test]
-    fn an_entry_without_its_key_is_refused_by_the_variable_it_names() {
-        let error = provider(&entry("openai", None, Some("MY_KEY")), |_| None)
-            .err()
-            .unwrap();
-        assert!(error.contains("`MY_KEY`"), "{error}");
-        let error = provider(&entry("openai", None, None), |_| None)
-            .err()
-            .unwrap();
-        assert!(error.contains("`OPENAI_API_KEY`"), "{error}");
-    }
-
-    #[test]
-    fn a_local_ollama_needs_no_key_and_a_remote_one_does() {
-        assert!(provider(&entry("ollama", None, None), |_| None).is_ok());
+    fn a_default_model_on_a_provider_not_set_up_asks_for_a_login() {
+        let config = horizon_config::parse(ON_LOCAL).unwrap();
+        let Err(unreached) = Models::read(&config, Vec::new(), &Held::default()) else {
+            panic!("there were models with no provider set up");
+        };
+        assert!(unreached.login);
         assert!(
-            provider(
-                &entry("ollama", Some("https://ollama.com/v1"), None),
-                |_| None
-            )
-            .is_err()
+            unreached
+                .why
+                .starts_with("default_model: provider `local` is not set up"),
+            "{}",
+            unreached.why
+        );
+        let unset = horizon_config::parse("").unwrap();
+        let Err(unreached) = Models::read(&unset, endpoints(), &Held::default()) else {
+            panic!("there were models with no default_model");
+        };
+        assert!(!unreached.login);
+    }
+
+    #[tokio::test]
+    async fn a_provider_that_is_not_reached_lists_what_its_definition_names() {
+        let set_up: Vec<Definition> = (known::built_in().into_iter())
+            .filter(|known| known.name == "deepseek")
+            .collect();
+        let named = set_up[0].models();
+        assert!(!named.is_empty());
+        let models = models(
+            "default_model = { provider = \"deepseek\", model = \"deepseek-flash\" }\n",
+            set_up,
+            &[],
+        );
+        assert_eq!(
+            models.groups().await,
+            [Group {
+                provider: "deepseek".to_string(),
+                models: named,
+            }]
         );
     }
 
     #[test]
-    fn an_entry_with_its_key_is_reached() {
-        let named = |var: &str| (var == "MY_KEY").then(|| "secret".to_string());
-        let provider = provider(
-            &entry("openai", Some("http://127.0.0.1:9/v1"), Some("MY_KEY")),
-            named,
-        );
-        assert_eq!(provider.unwrap().get_name(), "entry");
-    }
-
-    #[test]
-    fn a_vendor_not_carried_over_is_told() {
-        let error = provider(&entry("anthropic", None, None), |_| Some("key".into()))
-            .err()
+    fn the_providers_set_up_are_the_files_and_then_the_built_in_ones_turned_on() {
+        let dir = std::env::temp_dir().join(format!("horizon-agent-set-up-{}", std::process::id()));
+        let home = Home::at(&dir);
+        home.save(&setup::Setup {
+            enabled: vec![
+                "deepseek".to_string(),
+                "openai".to_string(),
+                "nothing".to_string(),
+            ],
+            ..setup::Setup::default()
+        })
+        .unwrap();
+        home.save_custom(&known::endpoint(
+            "deepinfra",
+            "https://api.deepinfra.com/v1/openai",
+        ))
+        .unwrap();
+        // A file named as a built-in provider is that provider here.
+        home.save_custom(&known::endpoint("openai", "http://127.0.0.1:9/v1"))
             .unwrap();
-        assert!(error.contains("`anthropic`"), "{error}");
+        let set_up = set_up(&home).unwrap();
+        let mut names: Vec<&str> = set_up.iter().map(|known| known.name.as_str()).collect();
+        assert_eq!(names.pop(), Some("deepseek"));
+        names.sort_unstable();
+        assert_eq!(names, ["deepinfra", "openai"]);
+        let openai = set_up.iter().find(|known| known.name == "openai").unwrap();
+        assert!(!openai.is_openai());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

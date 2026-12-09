@@ -1,6 +1,6 @@
 //! The web tools (docs/agent-oikit-runtime-design.md, "web の検索と取得"):
-//! `web_search` through a search service (Exa, its key `EXA_API_KEY` from
-//! the environment), and `web_fetch`, which reads one public page itself:
+//! `web_search` through a search service (Exa, its key from the
+//! keystore), and `web_fetch`, which reads one public page itself:
 //! HTML made readable Markdown, text and JSON as they are. A page is reached
 //! only on a host the session may reach, never a private address; what it
 //! says is told to the model as data, not instructions.
@@ -136,10 +136,9 @@ impl Group for Web {
         match WebCall::parse(name, arguments) {
             Ok(WebCall::WebSearch(input)) => match &self.search {
                 Some(service) => search(service.as_ref(), &input).await,
-                None => error(format!(
-                    "web_search is not configured; set {} in Horizon's environment",
-                    search::EXA_KEY
-                )),
+                None => error(
+                    "web_search is not configured; store a key of Exa's with `horizon-agent login`",
+                ),
             },
             Ok(WebCall::WebFetch(input)) => fetch(working, &input).await,
             Err(response) => response,
@@ -159,10 +158,11 @@ impl Group for Web {
                 let host = (self.search.as_ref()).and_then(|service| service.asks_to_reach());
                 if let Some(host) = host.filter(|host| !working.reaches(host)) {
                     reach.hosts = vec![host.to_string()];
-                    reach.hosts_note = Some(format!(
-                        "the query goes to Exa's public search, used when no {} is set",
-                        search::EXA_KEY
-                    ));
+                    reach.hosts_note = Some(
+                        "the query goes to Exa's public search, used when no key of Exa's is \
+                         stored"
+                            .to_string(),
+                    );
                 }
             }
             WebCall::WebFetch(input) => {

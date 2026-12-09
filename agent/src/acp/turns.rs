@@ -22,7 +22,7 @@ use super::tasks::Tasks;
 use super::updates::{self, Stop};
 use super::{Agent, Input, Session, Work, tool_calls};
 use crate::judge;
-use crate::provider;
+use crate::provider::{self, Unreached};
 use crate::record::{Entry, Folded};
 use crate::tools::output;
 use crate::turn;
@@ -157,7 +157,7 @@ impl Agent {
             };
             let run = match self.turn_run(id, &loaded.folded) {
                 Ok(run) => run,
-                Err(why) => return Stop::Failed(why),
+                Err(stop) => return stop,
             };
             let pending = unanswered(&loaded.folded.conversation);
             let judged = judge::kept(&loaded.folded);
@@ -206,11 +206,16 @@ impl Agent {
     }
 
     /// What one run of the machine over the session `id` is given: the
-    /// model and effort switched to last, the mode, and the agent's own.
-    fn turn_run(self: &Arc<Self>, id: &str, folded: &Folded) -> Result<turn::Run, String> {
-        let models = self.models.as_ref().map_err(Clone::clone)?;
+    /// model and effort switched to last, the mode, and the agent's own;
+    /// how the turn ends when there is no model to run on.
+    fn turn_run(self: &Arc<Self>, id: &str, folded: &Folded) -> Result<turn::Run, Stop> {
+        let unreached = |unreached: Unreached| match unreached.login {
+            true => Stop::Unauthenticated(unreached.why),
+            false => Stop::Failed(unreached.why),
+        };
+        let models = (self.models.as_ref()).map_err(|why| unreached(why.clone()))?;
         let selection = provider::selection(models, folded);
-        let mut model = models.model(&selection.choice)?;
+        let mut model = models.model(&selection.choice).map_err(unreached)?;
         if let Some(effort) = selection.effort {
             model.config = models.with_effort(&selection.choice, model.config, effort);
         }

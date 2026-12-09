@@ -24,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 use crate::client_tools::Servers;
 use crate::decision::Decisions;
 use crate::parts::{Calls, Part, Server, Settings, Show, Shown, Take};
-use crate::provider::Models;
+use crate::provider::{Models, Unreached};
 use crate::record::{Entry, Folded, Record};
 use crate::tools::place::Places;
 use crate::turn::Store;
@@ -67,7 +67,7 @@ pub async fn serve(start: Start) -> anyhow::Result<()> {
 
 struct Agent {
     dir: PathBuf,
-    models: Result<Arc<Models>, String>,
+    models: Result<Arc<Models>, Unreached>,
     /// The decision model the judge and the continuation check ask.
     decisions: Option<Arc<Decisions>>,
     places: Places,

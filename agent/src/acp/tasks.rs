@@ -207,7 +207,7 @@ impl Agent {
         input: &Input,
         role: &str,
     ) -> Result<(), String> {
-        let models = self.models.as_ref().map_err(Clone::clone)?;
+        let models = (self.models.as_ref()).map_err(|unreached| unreached.why.clone())?;
         let selection = provider::selection(models, &parent.folded);
         let cwd = parent.place().root().to_path_buf();
         let task = Task {
@@ -289,7 +289,7 @@ impl Agent {
             _ if cancel.is_cancelled() => None,
             Stop::EndTurn => Some(TaskEnding::Completed(report(&session))),
             Stop::Cancelled => Some(TaskEnding::Failed("it was cancelled".to_string())),
-            Stop::Failed(why) => Some(TaskEnding::Failed(why)),
+            Stop::Failed(why) | Stop::Unauthenticated(why) => Some(TaskEnding::Failed(why)),
         };
         self.tell(parent, &child_shown(child, None, false));
         self.release(child);

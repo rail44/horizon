@@ -63,7 +63,6 @@ const AGENT_ENTRY_KEYS: &[&str] = &["command", "registry"];
 /// level (including a removed key such as `default_provider` or
 /// `auxiliary_provider`) is a probable typo.
 const TOP_LEVEL_KEYS: &[&str] = &[
-    "providers",
     "default_model",
     "small_model",
     "decision_model",
@@ -93,11 +92,6 @@ const MODEL_PAIR_KEYS: &[&str] = &["provider", "model"];
 /// model's context window.
 const DEFAULT_MODEL_PAIR_KEYS: &[&str] = &["provider", "model", "effort", "context_window"];
 
-/// Keys a single `[[providers]]` entry recognizes — checked the same way
-/// [`PROJECT_GRANT_KEYS`] is: `SECTIONS` can't see inside an array of
-/// tables.
-const PROVIDER_ENTRY_KEYS: &[&str] = &["name", "vendor", "base_url", "api_key_env", "decision_url"];
-
 /// Pure collection of warning strings for `contents`, sorted -- so tests
 /// can assert on the returned strings instead of capturing stderr, mirroring
 /// `theme::warnings`' own `theme_color_warnings`/`theme_ansi_warnings` split.
@@ -112,7 +106,6 @@ pub(crate) fn collect_warnings(contents: &str) -> Vec<String> {
     warnings.extend(section_key_warnings(&root));
     warnings.extend(project_grant_warnings(&root));
     warnings.extend(extension_grant_warnings(&root));
-    warnings.extend(provider_entry_warnings(&root));
     warnings.extend(agent_entry_warnings(&root));
     warnings.sort();
     warnings
@@ -196,28 +189,6 @@ fn model_pair_warnings(root: &toml::Table) -> Vec<String> {
                 "{key}: expected an inline table {{ provider = \"...\", model = \"...\" }}, \
                  ignoring this value"
             )),
-        }
-    }
-    warnings
-}
-
-/// Probable-typo warnings for keys inside each `[[providers]]` entry — same
-/// rationale as [`project_grant_warnings`]: serde's `#[serde(default)]`
-/// would otherwise turn a misspelled `api_key_env = ...` into a silently
-/// defaulted variable name.
-fn provider_entry_warnings(root: &toml::Table) -> Vec<String> {
-    let Some(toml::Value::Array(entries)) = root.get("providers") else {
-        return Vec::new();
-    };
-    let mut warnings = Vec::new();
-    for (index, entry) in entries.iter().enumerate() {
-        let toml::Value::Table(table) = entry else {
-            continue;
-        };
-        for key in unrecognized_keys(table, PROVIDER_ENTRY_KEYS) {
-            warnings.push(format!(
-                "[[providers]]: entry {index} unrecognized key {key:?}, ignoring (see config.example.toml for the recognized names)"
-            ));
         }
     }
     warnings
@@ -338,8 +309,7 @@ mod tests {
     fn warning_allowlists_match_deserialized_fields() {
         use crate::{
             RawAgentConfig, RawConfig, RawContextConfig, RawExtensionGrant, RawGrantsConfig,
-            RawModelPair, RawNamedProviderConfig, RawProjectGrant, RawSandboxConfig,
-            RawTerminalConfig, RawUiConfig,
+            RawModelPair, RawProjectGrant, RawSandboxConfig, RawTerminalConfig, RawUiConfig,
         };
         for (section, accepted) in [
             ("terminal", accepted_fields::<RawTerminalConfig>()),
@@ -372,11 +342,6 @@ mod tests {
                 "agents",
                 AGENT_ENTRY_KEYS,
                 accepted_fields::<RawAgentConfig>(),
-            ),
-            (
-                "providers",
-                PROVIDER_ENTRY_KEYS,
-                accepted_fields::<RawNamedProviderConfig>(),
             ),
         ] {
             assert_same_keys(section, warning, accepted);
@@ -415,13 +380,11 @@ mod tests {
     }
 
     #[test]
-    fn provider_known_keys_warn_about_nothing() {
+    fn the_model_pairs_warn_about_nothing() {
         let warnings = collect_warnings(
-            "default_model = { provider = \"default\", model = \"m\" }\n\
-             small_model = { provider = \"default\", model = \"s\" }\n\
-             decision_model = { provider = \"default\", model = \"d\" }\n\
-             [[providers]]\nname = \"default\"\napi_key_env = \"KEY\"\nbase_url = \"https://example.invalid\"\n\
-             decision_url = \"https://example.invalid/systemone\"\n",
+            "default_model = { provider = \"openai\", model = \"m\" }\n\
+             small_model = { provider = \"openai\", model = \"s\" }\n\
+             decision_model = { provider = \"decider\", model = \"d\" }\n",
         );
         assert!(warnings.is_empty(), "warnings = {warnings:?}");
     }
@@ -430,10 +393,10 @@ mod tests {
     fn removed_model_selection_keys_warn_as_probable_typos() {
         let warnings = collect_warnings(
             "default_provider = \"x\"\nauxiliary_provider = \"x\"\n\
-             [[providers]]\nname = \"x\"\ndefault_model = \"m\"\n",
+             [[providers]]\nname = \"x\"\n",
         );
         assert_eq!(warnings.len(), 3, "warnings = {warnings:?}");
-        for key in ["default_provider", "auxiliary_provider", "default_model"] {
+        for key in ["default_provider", "auxiliary_provider", "providers"] {
             assert!(
                 warnings
                     .iter()
@@ -459,27 +422,6 @@ mod tests {
                 .iter()
                 .any(|w| w.starts_with("small_model:") && w.contains("\"effort\""))
         );
-    }
-
-    #[test]
-    fn providers_entry_unrecognized_key_warns_as_a_probable_typo() {
-        // Same probable-typo treatment inside [[providers]] entries as
-        // everywhere else: serde would silently default a misspelled key.
-        let warnings = collect_warnings("[[providers]]\nname = \"x\"\napi_key = \"leak\"\n");
-        assert!(
-            warnings
-                .iter()
-                .any(|warning| warning.contains("unrecognized key \"api_key\""))
-        );
-    }
-
-    #[test]
-    fn provider_unrecognized_key_warns_as_a_probable_typo() {
-        let warnings =
-            collect_warnings("[[providers]]\nname = \"default\"\napi_key_evn = \"typo\"\n");
-        assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("api_key_evn"));
-        assert!(warnings[0].contains("unrecognized"));
     }
 
     #[test]

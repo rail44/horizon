@@ -1,6 +1,6 @@
 //! `web_search` through a search service, behind [`Search`] so another can
 //! stand in. Exa answers it: through its search API with the key
-//! `EXA_API_KEY` read from the environment when the agent starts, or
+//! `horizon-agent login` stored for it, read when the agent starts, or
 //! without a key through its public MCP server ([`ExaPublic`]), which a
 //! person lets the session reach first. What one call returns of the
 //! results' excerpts is capped in all ([`MAX_TOTAL_CONTENT_CHARACTERS`]).
@@ -18,8 +18,8 @@ use super::{cut, read_capped};
 use crate::tools::input::WebSearch as Input;
 use crate::tools::output::{Response, SearchResult, WebSearch, error};
 
-/// The environment variable Exa's key is read from.
-pub(crate) const EXA_KEY: &str = "EXA_API_KEY";
+/// The name Exa's key is stored under.
+pub(crate) const EXA_KEY: &str = "exa";
 
 const EXA_ENDPOINT: &str = "https://api.exa.ai/search";
 /// Exa's public MCP server, which answers without a key.
@@ -124,7 +124,7 @@ impl Search for Exa {
         };
         let body = serde_json::to_vec(&body).map_err(|why| why.to_string())?;
         let mut key = HeaderValue::from_str(&self.key)
-            .map_err(|_| format!("{EXA_KEY} is not a valid HTTP header value"))?;
+            .map_err(|_| "Exa's key is not a valid HTTP header value".to_string())?;
         key.set_sensitive(true);
         let mut response = (self.client.post(EXA_ENDPOINT))
             .header("x-api-key", key)
@@ -217,8 +217,8 @@ impl Search for ExaPublic {
 }
 
 /// What lifts the public server's limits, told with each of its failures.
-const KEY_HINT: &str = "Searching without a key is limited by Exa; with EXA_API_KEY set in \
-                        Horizon's environment it is not.";
+const KEY_HINT: &str = "Searching without a key is limited by Exa; with a key of Exa's \
+                        stored by `horizon-agent login` it is not.";
 
 /// The results an answer of Exa's public server gives, or why there are
 /// none.

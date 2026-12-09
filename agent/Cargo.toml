@@ -42,6 +42,10 @@ agent-client-protocol = { version = "=5.6.1", features = ["unstable_protocol_v2"
 # A session's last activity as `session/list` says it (RFC 3339).
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 horizon-config = { path = "../crates/horizon-config" }
+# Where the providers' keys are kept: the Secret Service, the Keychain.
+keyring = "4"
+# What `horizon-agent login` asks a person with, in a terminal.
+dialoguer = { version = "0.12", default-features = false, features = ["fuzzy-select", "password"] }
 # The seam between `bash` and the runtime that contains it, and Fence.
 horizon-sandbox = { path = "../crates/horizon-sandbox" }
 # The tool types oi-kit's tool operation takes; the version oi-kit uses.

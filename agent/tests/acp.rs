@@ -27,8 +27,8 @@ impl Agent {
             .stdout(Stdio::piped())
             .env("HORIZON_CONFIG", dir.join("config.toml"))
             .env("HORIZON_AGENT_SESSIONS_DIR", dir.join("sessions"))
-            .env_remove("HORIZON_TEST_AGENT_KEY")
-            .env_remove("EXA_API_KEY")
+            // The keys are the test's own file, not the machine's keystore.
+            .env("HORIZON_AGENT_KEYS", dir.join("keys.toml"))
             // The user's skills are the test's own.
             .env("HOME", dir.join("home"))
             // So is the git configuration the agent's tools read: the
@@ -38,7 +38,8 @@ impl Agent {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null");
         if let Some(key) = key {
-            command.env("HORIZON_TEST_AGENT_KEY", key);
+            let keys = format!("local = \"{key}\"\nsmall = \"{key}\"\ndecider = \"{key}\"\n");
+            std::fs::write(dir.join("keys.toml"), keys).unwrap();
         }
         let mut child = command.spawn().expect("start horizon-agent");
         let output = child.stdout.take().unwrap();
@@ -318,13 +319,22 @@ fn configure_trusting(dir: &Path, base_url: &str, trusted: Option<&Path>) {
     });
     std::fs::write(
         dir.join("config.toml"),
-        format!(
-            "{trusted}default_model = {{ provider = \"local\", model = \"m\" }}\n\n\
-             [[providers]]\nname = \"local\"\nvendor = \"openai\"\n\
-             api_key_env = \"HORIZON_TEST_AGENT_KEY\"\nbase_url = \"{base_url}\"\n"
-        ),
+        format!("{trusted}default_model = {{ provider = \"local\", model = \"m\" }}\n"),
     )
     .unwrap();
+    endpoint(dir, "local", base_url);
+}
+
+/// Sets up the provider `name`: an endpoint at `base_url` that is reached
+/// with a key, as `horizon-agent login` writes its file.
+fn endpoint(dir: &Path, name: &str, base_url: &str) {
+    let providers = dir.join("providers");
+    std::fs::create_dir_all(&providers).unwrap();
+    let file = json!({
+        "name": name, "engine": "openai", "display_name": name,
+        "base_url": base_url, "models": [],
+    });
+    std::fs::write(providers.join(format!("{name}.json")), file.to_string()).unwrap();
 }
 
 #[test]
@@ -423,6 +433,19 @@ fn a_session_is_started_prompted_listed_and_resumed_by_another_process() {
         )
     };
     assert!(!unasked.iter().any(of_the_conversation), "{unasked:?}");
+    // (Its options are told again once the provider's models are listed,
+    // which is whenever the listing answers: waited for here, so that it
+    // is not told in the middle of what follows.)
+    let options_told = |heard: &[Value]| {
+        (heard.iter())
+            .filter(|message| kind(message) == "config_option_update")
+            .count()
+    };
+    while options_told(&unasked) < 2 {
+        again.updates_until(&mut unasked, |message| {
+            kind(message) == "config_option_update"
+        });
+    }
     // A place to replay from that this agent does not know is refused.
     let refused = again.ask_refused(
         "session/resume",
@@ -500,10 +523,82 @@ fn a_session_is_started_prompted_listed_and_resumed_by_another_process() {
 }
 
 #[test]
-fn a_turn_without_a_model_to_run_on_fails_and_says_why() {
+fn a_turn_on_a_provider_without_its_key_asks_for_a_login() {
     let dir = tempfile::tempdir().unwrap();
     configure(dir.path(), "http://127.0.0.1:9/v1");
     let mut agent = Agent::start(dir.path(), None);
+    let mut heard = Vec::new();
+    // A client that runs an agent's login in a terminal is told how.
+    let initialized = agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" },
+                "capabilities": { "auth": { "terminal": {} } } }),
+        &mut heard,
+    );
+    assert_eq!(
+        initialized["authMethods"],
+        json!([{ "type": "terminal", "methodId": "horizon-login", "name": "Set up providers",
+                 "description": "Chooses the providers the agent's models are of and stores their keys",
+                 "args": ["login"] }]),
+        "{initialized}"
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": "/", "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    // The provider is set up, so its model is the session's.
+    assert_eq!(
+        option(&started["configOptions"], "model")["currentValue"],
+        json!("local/m")
+    );
+    heard.clear();
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "hello" }] }),
+        &mut heard,
+    );
+    if !heard.iter().any(is_idle) {
+        agent.updates_until(&mut heard, is_idle);
+    }
+    let ended = update(heard.last().unwrap());
+    assert_eq!(ended["stopReason"], json!("error"), "{ended}");
+    // ACP's "authentication required".
+    assert_eq!(ended["error"]["code"], json!(-32000), "{ended}");
+    assert_eq!(
+        ended["error"]["message"],
+        json!("provider `local` has no key: run `horizon-agent login`")
+    );
+    assert!(agent.end().success());
+}
+
+#[test]
+fn a_client_that_runs_no_login_in_a_terminal_is_told_of_no_method() {
+    let dir = tempfile::tempdir().unwrap();
+    configure(dir.path(), "http://127.0.0.1:9/v1");
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let initialized = agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut Vec::new(),
+    );
+    assert!(
+        initialized
+            .get("authMethods")
+            .is_none_or(|methods| methods == &json!([])),
+        "{initialized}"
+    );
+    assert!(agent.end().success());
+}
+
+#[test]
+fn a_turn_without_a_model_to_run_on_fails_and_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    // No `default_model`: there is no model, whatever is set up.
+    std::fs::write(dir.path().join("config.toml"), "").unwrap();
+    endpoint(dir.path(), "local", "http://127.0.0.1:9/v1");
+    let mut agent = Agent::start(dir.path(), Some("key"));
     let mut heard = Vec::new();
     agent.ask(
         "initialize",
@@ -560,7 +655,8 @@ fn a_turn_without_a_model_to_run_on_fails_and_says_why() {
     let ended = update(heard.last().unwrap());
     assert_eq!(ended["stopReason"], json!("error"), "{ended}");
     let why = ended["error"]["message"].as_str().unwrap();
-    assert!(why.contains("HORIZON_TEST_AGENT_KEY"), "{why}");
+    assert!(why.contains("default_model: not set"), "{why}");
+    assert_eq!(ended["error"]["code"], json!(-32603), "{ended}");
     let states: Vec<&Value> = (heard.iter())
         .filter(|message| kind(message) == "state_update")
         .map(|message| &update(message)["state"])
@@ -2124,33 +2220,35 @@ fn serve_decisions(answers: Vec<Value>) -> (String, mpsc::Receiver<Value>) {
             stream.write_all(response.as_bytes()).unwrap();
         }
     });
-    (format!("http://{address}/v1/decide"), sent)
+    (format!("http://{address}"), sent)
 }
 
-/// The test's config, with a decision model at `decide_url`.
-fn configure_with_decisions(dir: &Path, base_url: &str, decide_url: &str) {
+/// The test's config, with a decision model at the decision endpoint
+/// `decide_host`.
+fn configure_with_decisions(dir: &Path, base_url: &str, decide_host: &str) {
     configure(dir, base_url);
     let config = std::fs::read_to_string(dir.join("config.toml")).unwrap();
-    let config = format!(
-        "decision_model = {{ provider = \"decider\", model = \"clef\" }}\n{config}\n\
-         [[providers]]\nname = \"decider\"\nvendor = \"openai\"\n\
-         api_key_env = \"HORIZON_TEST_AGENT_KEY\"\nbase_url = \"{base_url}\"\n\
-         decision_url = \"{decide_url}\"\n"
-    );
+    let config =
+        format!("decision_model = {{ provider = \"decider\", model = \"clef\" }}\n{config}");
     std::fs::write(dir.join("config.toml"), config).unwrap();
+    std::fs::write(
+        dir.join("providers.toml"),
+        format!("[decisions.decider]\nhost = \"{decide_host}\"\n"),
+    )
+    .unwrap();
 }
 
 /// The decision model's answers to the judge's questions: the probability
 /// that the call is harmful, and that it is unrequested.
 fn judged(harmful: f64, unrequested: f64) -> Value {
-    json!({ "model": "clef", "answers": {
+    json!({ "model": "clef", "usage": {}, "answers": {
         "harmful": { "type": "noul", "noul": harmful },
         "unrequested": { "type": "noul", "noul": unrequested },
     } })
 }
 
 fn next_speaker(choice: &str, model: f64) -> Value {
-    json!({ "model": "clef", "answers": { "next_speaker": {
+    json!({ "model": "clef", "usage": {}, "answers": { "next_speaker": {
         "type": "choice", "choice": choice,
         "probabilities": { "model": model, "user": 1.0 - model }, "confidence": 0.9,
     } } })
@@ -2305,8 +2403,9 @@ fn in_auto_the_judge_runs_a_call_it_clears_and_leaves_the_rest_to_the_person() {
             .as_object()
             .unwrap()
             .keys()
-            .collect::<Vec<_>>(),
-        ["harmful", "unrequested"]
+            .map(String::as_str)
+            .collect::<std::collections::BTreeSet<_>>(),
+        ["harmful", "unrequested"].into()
     );
     // The second was told of the first, which ran.
     let second = asked.recv().unwrap();
@@ -2385,7 +2484,7 @@ fn a_judge_that_does_not_answer_leaves_the_call_to_the_person() {
     let (agent, _session, heard, _asked) = judged_session(
         dir.path(),
         vec![outside("call_bash", "echo x"), Reply::Text(&["done"])],
-        vec![json!({ "model": "clef", "answers": {} })],
+        vec![json!({ "model": "clef", "usage": {}, "answers": {} })],
         "auto",
     );
     let notice = (heard.iter())
@@ -3119,16 +3218,12 @@ fn a_title_is_made_by_small_model_when_there_is_one() {
     let (small, _) = serve_completions_telling(&["unused"]);
     std::fs::write(
         dir.path().join("config.toml"),
-        format!(
-            "default_model = {{ provider = \"local\", model = \"m\" }}\n\
-             small_model = {{ provider = \"small\", model = \"s\" }}\n\n\
-             [[providers]]\nname = \"local\"\nvendor = \"openai\"\n\
-             api_key_env = \"HORIZON_TEST_AGENT_KEY\"\nbase_url = \"{main}\"\n\n\
-             [[providers]]\nname = \"small\"\nvendor = \"openai\"\n\
-             api_key_env = \"HORIZON_TEST_AGENT_KEY\"\nbase_url = \"{small}\"\n"
-        ),
+        "default_model = { provider = \"local\", model = \"m\" }\n\
+         small_model = { provider = \"small\", model = \"s\" }\n",
     )
     .unwrap();
+    endpoint(dir.path(), "local", &main);
+    endpoint(dir.path(), "small", &small);
     let mut agent = Agent::start(dir.path(), Some("key"));
     let mut heard = Vec::new();
     agent.ask(

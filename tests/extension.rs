@@ -1686,8 +1686,9 @@ fn what_an_extensions_command_answers_or_refuses_is_the_answer() {
 }
 
 /// The real agent's program (`horizon-agent`, built by
-/// `scripts/agent.sh build`), with a provider whose key is unset (a turn
-/// fails at once and says why), its places in a directory of the test's
+/// `scripts/agent.sh build`), with a provider that has no key (a turn
+/// ends at once and says why) and a file of the test's own for its
+/// keystore, its places in a directory of the test's
 /// own, which is given too. The agent reads its places from the
 /// environment it inherits: a test that calls this is the only one in its
 /// process.
@@ -1702,16 +1703,25 @@ fn offline_agent() -> (PathBuf, Arc<horizon::agent_program::AgentProgram>) {
     let dir = directory("agent");
     std::fs::write(
         dir.join("config.toml"),
-        "default_model = { provider = \"offline\", model = \"offline-model\" }\n\n\
-         [[providers]]\nname = \"offline\"\nvendor = \"openai\"\n\
-         api_key_env = \"HORIZON_TEST_UNSET_KEY\"\nbase_url = \"http://127.0.0.1:9/v1\"\n",
+        "default_model = { provider = \"offline\", model = \"offline-model\" }\n",
     )
     .unwrap();
+    std::fs::create_dir_all(dir.join("providers")).unwrap();
+    std::fs::write(
+        dir.join("providers/offline.json"),
+        serde_json::json!({
+            "name": "offline", "engine": "openai", "display_name": "offline",
+            "base_url": "http://127.0.0.1:9/v1", "models": [],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(dir.join("keys.toml"), "").unwrap();
     unsafe {
         std::env::set_var("HORIZON_CONFIG", dir.join("config.toml"));
         std::env::set_var("HORIZON_AGENT_SESSIONS_DIR", dir.join("sessions"));
         std::env::set_var("XDG_DATA_HOME", dir.join("data"));
-        std::env::remove_var("HORIZON_TEST_UNSET_KEY");
+        std::env::set_var("HORIZON_AGENT_KEYS", dir.join("keys.toml"));
     }
     let program = Arc::new(horizon::agent_program::AgentProgram {
         log: Some(dir.join("agent.log")),
@@ -1902,7 +1912,7 @@ fn an_agent_session_goes_on_when_its_extension_is_used_from_a_file() {
 }
 
 /// The agent extension as the agent's client (`plugins/agent`), over the
-/// real agent's program with a provider whose key is unset: another
+/// real agent's program with a provider that has no key: another
 /// extension starts and prompts a session through it, and the workspace
 /// keeps the session, its title what it was first sent.
 #[test]
