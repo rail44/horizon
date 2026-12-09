@@ -4,12 +4,12 @@
 //! with a dot where its session is doing something.
 
 use horizon_components::{BadgedIcon, GivenIcon, Icon};
-use horizon_ui::{Component, El, el};
+use horizon_ui::{Component, El, el, stop_propagation};
 use horizon_workspace::types::{Doing, PaneShows, TabPane};
 use horizon_workspace::{PaneId, SessionKind};
 
 use super::activity::{self, Dot};
-use super::styles;
+use super::{Shell, styles};
 
 /// How many of the other panes are drawn.
 const MOST: usize = 5;
@@ -79,15 +79,16 @@ pub(super) fn drawn(
     drawn
 }
 
-/// `drawn` on the page.
-pub(super) fn view(drawn: Drawn) -> El {
-    let (glyph, dot) = match drawn {
+/// `drawn` on the page. A pane's icon pressed shows its pane, with the
+/// focus, as a press in the pane does.
+pub(super) fn view(drawn: Drawn, shell: Shell) -> El {
+    let (pane, glyph, dot) = match drawn {
         Drawn::More(more) => {
             return el("span")
                 .class(styles::MORE_PANES)
                 .text(format!("+{more}"));
         }
-        Drawn::Pane(_, glyph, dot) => (glyph, dot),
+        Drawn::Pane(pane, glyph, dot) => (pane, glyph, dot),
     };
     let icon = match glyph {
         Glyph::Terminal => Icon::TerminalWindow.view(),
@@ -99,7 +100,16 @@ pub(super) fn view(drawn: Drawn) -> El {
         icon,
         badge: horizon_ui::Accessor::value(dot.map(Dot::badge)),
     };
-    el("span").class(styles::PANE_ICON).child(badged.view())
+    el("span")
+        .class(styles::PANE_ICON)
+        .child(badged.view())
+        .on("click", move |_| {
+            shell.change(|model| {
+                model.exit_workspace_mode();
+                model.reveal_pane(pane);
+            });
+            stop_propagation();
+        })
 }
 
 #[cfg(test)]

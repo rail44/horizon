@@ -460,7 +460,7 @@ fn strip(shell: Shell, group: TabGroupId) -> El {
                                 tab_panes::drawn(&tab.panes, active, icon_of)
                             })
                         })
-                        .map_keyed(|item| tab_panes::view(item.get()))
+                        .map_keyed(move |item| tab_panes::view(item.get(), shell))
                     };
                     label
                         .class(styles::TAB_LABEL)

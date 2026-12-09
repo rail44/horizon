@@ -1092,6 +1092,32 @@ fn a_tabs_label_has_its_titles_pane_before_the_title_and_the_others_after() {
     assert_eq!(order(), ["pane-icon", "title", "pane-icon", "close"]);
 }
 
+/// A pane's icon on a tab's label pressed, while another tab is shown:
+/// its tab is shown, with the focus on that pane.
+#[test]
+fn a_panes_icon_on_its_tabs_label_pressed_shows_it_with_the_focus() {
+    let opened = open();
+    opened.chord();
+    opened.character("s");
+    opened.settle();
+    let panes = opened.panes();
+    assert!(opened.model(|model| model.is_active_pane(panes[1])));
+    opened.chord();
+    opened.character("t");
+    opened.settle();
+    assert_eq!(opened.model(Workspace::active_tab_index), 1);
+    // The first tab's label: its focused pane before the title, the other
+    // after it.
+    let label = opened.all("tab-label")[0];
+    let icons = horizon_ui::testing::find(&opened.app, label, "pane-icon");
+    assert_eq!(icons.len(), 2);
+    let (x, y) = opened.middle(icons[1]);
+    click_at(&opened.app, x, y);
+    opened.settle();
+    assert_eq!(opened.model(Workspace::active_tab_index), 0);
+    assert!(opened.model(|model| model.is_active_pane(panes[0])));
+}
+
 /// Paints the strip over tabs of a terminal, of three panes, and of seven,
 /// in this machine's theme, to the file `HORIZON_STRIP_OUT` names (a PPM):
 /// a picture for a person to look at. Run by hand.
