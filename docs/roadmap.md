@@ -38,6 +38,10 @@ the `horizon` command line.
   "What an extension reaches outside, and who permits it"). Built.
   Next: an icon for each pane of a tab in the strip and in the
   session list (board #149).
+- **Extensions off the UI thread.** An extension's tasks run from, and
+  are paced by, the UI thread's loop; whether, and how, an extension
+  runs on a thread of its own is under consultation
+  ([design](extension-threads-design.md)).
 - **Tests.** Moving from example tests to one place per fact of the
   specification (a Quint model, property tests, shared scenario
   harnesses, cargo-mutants to check a replacement). Open: the
@@ -106,6 +110,7 @@ Agent:
 
 Extensions:
 [the boundary](extension-boundary-design.md),
+[threads](extension-threads-design.md),
 [host state as streams](host-state-streams-design.md),
 [the preview pane](preview-pane-design.md),
 [the board](board-as-extension-design.md),
