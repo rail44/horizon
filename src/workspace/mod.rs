@@ -94,7 +94,7 @@ pub(crate) mod styles {
            line between two of them, and the one shown is outlined. The
            line where a tab or a view moving would go is drawn between
            two of them, clear of the outline. */
-        .tabs { flex: none; display: flex; gap: var(--u4); padding: 0 0 var(--u4); }
+        .tabs { flex: none; display: flex; gap: var(--u4); padding: 0 0 var(--u2); }
         /* (The grounds of its buttons as far in from its frame above and
            below as from its end.) */
         .tab-label { position: relative; flex: 1; min-width: 0; display: flex;

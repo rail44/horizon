@@ -1935,8 +1935,9 @@ fn a_pane_alone_in_a_tab_glows_out_from_its_line_as_one_in_a_split_does() {
         let picture = opened.paint();
         let pane = opened.all("pane")[0];
         assert!(opened.all("focused").contains(&pane));
-        // (Read close to the line: the tab's outline lies beyond the glow.)
-        for (side, across) in across_sides(&opened, &picture, pane, 0.5, 3) {
+        // (Read close to the line: the tab's outline lies beyond the glow,
+        // as near as the gap under the strip.)
+        for (side, across) in across_sides(&opened, &picture, pane, 0.5, 2) {
             // The ground, the line, and the glow just beyond it: the
             // ground there is a pane whose glow is cut off at its card.
             let runs = runs(&outward(side, &across));
