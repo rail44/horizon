@@ -111,10 +111,12 @@ pub(crate) mod styles {
            where its session is doing something, rimmed in the ground. */
         .tab-label .pane-icon { position: relative; flex: none; align-self: center; display: flex;
                            margin-right: var(--u8); }
+        /* A size up from an icon's own, within the label's line. */
+        .tab-label .pane-icon > svg { width: calc(var(--u4) * 5); height: calc(var(--u4) * 5); }
         .tab-label .title + .pane-icon, .tab-label .pane-icon + .pane-icon, .tab-label .pane-icon + .more-panes {
             margin-left: var(--u8); margin-right: 0; }
         .tab-label .more-panes { flex: none; margin-left: var(--u4); font-size: var(--meta-size); }
-        .tab-label .dot { position: absolute; right: calc(var(--u2) * -2); top: calc(var(--u2) * -1.5);
+        .tab-label .dot { position: absolute; right: calc(var(--u2) * -1); top: calc(var(--u2) * -0.5);
                           width: calc(var(--u2) * 3); height: calc(var(--u2) * 3);
                           box-sizing: border-box;
                           border-radius: 50%; border: calc(var(--line) * 1.5) solid var(--background); }
@@ -125,6 +127,8 @@ pub(crate) mod styles {
                                   animation: fading 1s ease-in-out infinite alternate; }
         .tab-label .close { flex: none; width: var(--u16); text-align: center; border-radius: var(--radius);
                             opacity: 0; }
+        /* Apart from the icons before it, as they are from each other. */
+        .tab-label .pane-icon + .close, .tab-label .more-panes + .close { margin-left: var(--u8); }
         .tab-label:hover .close { opacity: 1; }
         .tab-label .close:hover { background: var(--hover); }
         .tabs > .new-tab { width: var(--u28); margin-left: auto; padding: 0;
