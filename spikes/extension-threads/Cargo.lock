@@ -1548,6 +1548,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "spike-declared-guest"
+version = "0.1.0"
+dependencies = [
+ "wit-bindgen",
+]
+
+[[package]]
+name = "spike-declared-host"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+ "wasmtime",
+ "wasmtime-wasi",
+]
+
+[[package]]
 name = "spike-threads-fold"
 version = "0.1.0"
 dependencies = [

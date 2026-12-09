@@ -4,5 +4,5 @@
 #
 #   ./run.sh
 [workspace]
-members = ["guest", "host", "fold"]
+members = ["guest", "host", "fold", "declared/guest", "declared/host"]
 resolver = "3"

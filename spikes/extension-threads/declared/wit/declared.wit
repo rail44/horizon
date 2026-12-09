@@ -1,0 +1,81 @@
+package spike:declared;
+
+/// The document as the extension reaches it from a thread of its own: it
+/// sends what it writes and what it declares, a batch at a time, and is
+/// told of events after the host has decided them.
+interface document {
+    /// A key the element takes, and whether it takes it now.
+    record key-binding {
+        id: u32,
+        chord: string,
+        label: string,
+        taken: bool,
+    }
+
+    /// What the host does, at once, with an event that passes the filter
+    /// on the element or one inside it.
+    record filter {
+        /// `keydown`, `pointerdown`, `click`.
+        event: string,
+        /// Only a key that types a character, without ctrl, alt or meta.
+        character: bool,
+        /// Only when the event is at the element itself.
+        at-self: bool,
+        /// Only for this pointer button.
+        button: option<u8>,
+        prevent: bool,
+        stop: bool,
+        /// Moves the keys to this element before the default happens.
+        focus: option<u32>,
+    }
+
+    /// Below `anchor`, or above it where below would pass the end of
+    /// `within`.
+    record placement {
+        anchor: u32,
+        within: u32,
+    }
+
+    record created { node: u32, tag: string }
+    record attribute { node: u32, name: string, value: string }
+    record text { node: u32, text: string }
+    record appended { parent: u32, child: u32 }
+    record listened { node: u32, event: string }
+    record keys { node: u32, bindings: list<key-binding> }
+    record filters { node: u32, filters: list<filter> }
+    record placed { node: u32, placement: placement }
+
+    variant op {
+        create(created),
+        attr(attribute),
+        text(text),
+        append(appended),
+        listen(listened),
+        keys(keys),
+        filters(filters),
+        place(placed),
+    }
+
+    /// The ops written since the last batch, applied together at the
+    /// next frame.
+    apply: func(ops: list<op>);
+
+    /// An event as the host decided it.
+    record event {
+        node: u32,
+        kind: string,
+        key: option<string>,
+        character: option<string>,
+        /// The binding the host found taking the key.
+        binding: option<u32>,
+    }
+
+    /// The next event, once there is one.
+    next: async func() -> event;
+}
+
+world declared {
+    import document;
+    /// Builds the view into node 0, then goes on with what it is told.
+    export run: async func();
+}
