@@ -43,6 +43,12 @@ components (read 2026-12-09). Once an instance can start a thread, the
 awaited call becomes a computation on a thread of the same instance, and
 what crosses is no longer copied; the code that awaits it stays.
 
+An extension names such an interface in its manifest's `background`
+(`horizon_ui::plugin(background = ["registry"])`), beside `provides`:
+its second instance serves it, and only the extension itself uses it, with
+no `uses` entry of its own. What it `provides` to others is served by the
+instance its views are in, as now.
+
 The first use is the agent extension's fetching and unpacking of an agent
 (`plugins/agent/src/registry.rs`): one `async` function, served by the
 second instance. The ACP client and the views stay in the one instance
@@ -86,8 +92,6 @@ own, called from where `registry` is called now.
 
 Open:
 
-- How an extension says which of its interfaces the second instance
-  serves.
 - What the second instance may reach: the fetch and unpack need the
   extension's `fetch` and `write` access.
 - What ends work under way there (the first spike ended a computation
