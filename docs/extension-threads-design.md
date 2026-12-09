@@ -132,12 +132,64 @@ does not watch frame by frame: bulk rendering, data, work behind.
    component runs as two instances, or the SDK splits one extension, is
    open.
 
+## Spike: one extension as two instances
+
+`spikes/extension-threads` (a workspace of its own; `./run.sh` builds the
+guest and runs the tests) tries direction 3 without Horizon. One
+component, built with wit-bindgen 0.64, is instantiated twice on
+wasmtime 51 with component-model-async:
+
+- **The work side**: a store on a `std::thread` of its own, driven by a
+  tokio current-thread runtime, with a directory lent through WASI. Its
+  export `work.run` waits on `messages.next` and, on `unpack`, writes
+  200 MiB a megabyte at a time, setting `state` (`busy`, then `idle`) and
+  `done` after each piece through the import `shared.set`.
+- **The UI side**: a store on the thread that calls it, each call run to
+  its end with `futures::executor::block_on`. As a frame begins the host
+  gives it, through `ui.copied`, the last value of each name set since
+  the frame before; `ui.key` answers whether a key's default is taken,
+  from that copy, during the call; `ui.shown` reads the copies. A key
+  can post a message to the work side.
+
+The guest marks where code runs by the export it is entered through, and
+a shared value by its name: `Shared::set` on the work side, `Shared::get`
+on the UI side. The two instances share no memory; nothing stops the UI
+side's code from calling `set`.
+
+Measured (release, 24 cores, the lent directory on tmpfs), with frames
+every 16 ms on the test thread:
+
+| | |
+|---|---|
+| 200 MiB written by the work side | 65 ms |
+| frames until the UI side saw `idle` | 4 |
+| values set / copies given to the UI side | 202 / 6 |
+| `esc` taken | in the 3 frames the copy said `busy`, not after |
+| longest UI-side call while the work side wrote | 42 µs |
+| from a post to the work side's first `set`, no frame drawn | 0.2 ms |
+
+So a store runs on a thread of its own, and the same component runs on
+both sides; the UI side answers at once from copies while the other
+writes, and the copies it is given are bounded by frames, not by sets.
+Not tried:
+
+- The document on the UI side: `plugin_host::State`'s fields are `Send`
+  (`Owned` and `LaidOut` hold `Arc<Mutex<..>>`, `Follow: Send`), but the
+  page is reached through `horizon_ui::host`'s thread-local borrow during
+  a poll, which the work side would not have.
+- The watchdog on the work side, and what ends a piece of work that never
+  awaits: the work side reads its next message only between awaits (in
+  the spike, `stop` waits for the unpacking).
+- Whether copies and the UI side's writes of one frame are applied
+  together (React Native's batch question).
+- Memory: two instances are two linear memories.
+
 ## Open questions
 
-- Whether a store can be moved to its own thread: `plugin_host::State`'s
-  fields are `Send` but for those not yet read (`Owned`, `LaidOut`); the
-  document is reached through `host::lent`, a thread-local borrow of the
-  page during a poll.
+- Whether a store can be moved to its own thread: answered for a store
+  with WASI alone (above); for Horizon's, the document's thread-local
+  borrow is what stands in the way.
 - For 3: how the SDK marks what runs where, and what a view's code may
-  capture across.
+  capture across. The spike marks it by export and by the side a
+  `Shared` is used on, unenforced.
 - For 1 and 2: guest-numbered nodes, and the boundary's `u64`s.

@@ -1,0 +1,8 @@
+# A spike apart from Horizon's workspace: whether one extension can run as
+# two instances, one on the UI thread and one on a thread of its own,
+# joined by shared values and messages (`docs/extension-threads-design.md`).
+#
+#   ./run.sh
+[workspace]
+members = ["guest", "host"]
+resolver = "3"
