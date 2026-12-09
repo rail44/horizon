@@ -1,5 +1,7 @@
-//! One component, the UI side awaiting a `folder` it imports and the
-//! worker folding behind it, joined by forwarding whatever crosses.
+//! One component written as an extension is: a handler starts a task, the
+//! task awaits a `folder` it imports and sets what is shown, and the view's
+//! effect writes to the page what changed. The worker folding behind the
+//! import is the same component on a thread of its own.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -10,7 +12,6 @@ use spike_worker_host::{Compiled, Ui, Worker, compile};
 use wasmtime::component::Val;
 
 const FOLD: &str = "spike:worker/fold";
-const FRAME: Duration = Duration::from_millis(16);
 
 fn compiled() -> Arc<Compiled> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -40,20 +41,6 @@ fn log(turns: usize) -> Val {
     )
 }
 
-fn shown(ui: &mut Ui) -> (u32, u64) {
-    match ui.run("shown", vec![]).expect("shown").as_slice() {
-        [Val::Tuple(pair)] => match pair.as_slice() {
-            [Val::U32(units), Val::U64(bytes)] => (*units, *bytes),
-            other => panic!("{other:?}"),
-        },
-        other => panic!("{other:?}"),
-    }
-}
-
-fn taken(answer: &[Val]) -> bool {
-    matches!(answer, [Val::Bool(true)])
-}
-
 #[test]
 fn the_ui_thread_goes_on_while_the_worker_folds_and_answers_its_keys_at_once() {
     let compiled = compiled();
@@ -62,40 +49,40 @@ fn the_ui_thread_goes_on_while_the_worker_folds_and_answers_its_keys_at_once() {
     // Folded on the UI thread: one call, as long as the fold.
     let mut here = Ui::new(&compiled, None).expect("the UI side");
     here.run("open-here", vec![log(TURNS)]).expect("opened here");
-    let (units, _) = shown(&mut here);
+    let units = here.page.lock().unwrap().units;
     let folding_here = here.longest;
 
-    // Folded by the worker: the UI side awaits it, and is asked a key
-    // each frame meanwhile.
+    // Folded by the worker: the handler starts a task and returns, and the
+    // UI side is asked a key each frame until what is shown is drawn.
     let worker = Worker::start(&compiled, FOLD).expect("the worker");
     let mut ui = Ui::new(&compiled, Some(&worker)).expect("the UI side");
     let began = Instant::now();
-    let opening = ui.call("open", vec![log(TURNS)]);
     let mut keys = Vec::new();
-    let (_, frames) = ui
-        .until(opening, FRAME, |ui| {
-            let asked = ui.call("key", vec![Val::String("esc".into())]);
-            let mut asked = asked;
+    let frames = ui
+        .run_until_drawn("open", vec![log(TURNS)], |ui| {
+            let mut asked = ui.call("key", vec![Val::String("esc".into())]);
             ui.poll()?;
             // Answered in the poll it was asked in, or not.
-            keys.push(asked.try_recv().ok().flatten().map(|answer| answer.map(|a| taken(&a))));
+            keys.push(asked.try_recv().ok().flatten().is_some());
             Ok(())
         })
         .expect("opened");
     let opened = began.elapsed();
-    assert_eq!(shown(&mut ui).0, units, "the same units, folded by the worker");
+    let page = ui.page.lock().unwrap();
+    assert_eq!(page.units, units, "the same units, folded by the worker");
 
-    let answered_at_once = keys.iter().filter(|key| matches!(key, Some(Ok(_)))).count();
+    let answered_at_once = keys.iter().filter(|key| **key).count();
     println!(
         "{TURNS} turns, {units} units: folded here in one call of {folding_here:?}; \
          by the worker in {opened:?} over {frames} frames, the UI side polled {} times for {:?} \
          (longest {:?}); keys asked {}, answered in the poll asked in {answered_at_once}; \
-         {} KiB crossed",
+         {} KiB crossed, {} units written",
         ui.polled,
         ui.busy,
         ui.longest,
         keys.len(),
         worker.crossed.load(Ordering::Relaxed) >> 10,
+        page.writes,
     );
     assert!(frames > 0, "the fold outlasted a frame");
     assert_eq!(answered_at_once, keys.len(), "each key answered at once");
@@ -103,27 +90,36 @@ fn the_ui_thread_goes_on_while_the_worker_folds_and_answers_its_keys_at_once() {
 }
 
 #[test]
-fn the_worker_keeps_the_fold_and_sends_what_changed_and_lets_it_go_with_the_handle() {
+fn what_is_shown_crosses_whole_and_only_what_changed_is_written() {
     let compiled = compiled();
     let worker = Worker::start(&compiled, FOLD).expect("the worker");
     let mut ui = Ui::new(&compiled, Some(&worker)).expect("the UI side");
 
-    ui.run("open", vec![log(500)]).expect("opened");
+    ui.run_until_drawn("open", vec![log(500)], |_| Ok(())).expect("opened");
     let opened = worker.crossed.load(Ordering::Relaxed);
-    let (units, bytes) = shown(&mut ui);
+    let (units, writes) = {
+        let page = ui.page.lock().unwrap();
+        (page.units, page.writes)
+    };
+    assert_eq!(writes, u64::from(units), "each unit written once");
     assert_eq!(worker.held(), 1, "the UI side holds the folder");
 
-    ui.run("update", vec![Val::String(message("user_message", 500))]).expect("updated");
+    let busy = ui.busy;
+    ui.run_until_drawn("update", vec![Val::String(message("user_message", 500))], |_| Ok(()))
+        .expect("updated");
     let updated = worker.crossed.load(Ordering::Relaxed) - opened;
-    let (more, _) = shown(&mut ui);
-    assert!(more > units, "the message folded into what was kept");
+    let page = ui.page.lock().unwrap();
     println!(
-        "{units} units, {} KiB shown: opening crossed {} KiB, an update {} bytes",
-        bytes >> 10,
+        "{units} units: opening crossed {} KiB; an update crossed {} KiB, wrote {} units, \
+         the UI side busy {:?}",
         opened >> 10,
-        updated
+        updated >> 10,
+        page.writes - writes,
+        ui.busy - busy,
     );
-    assert!(updated < opened / 100, "an update sends what changed");
+    assert!(page.units > units, "the message folded into what was kept");
+    assert!(page.writes - writes <= 2, "only what changed is written");
+    drop(page);
 
     ui.run("close", vec![]).expect("closed");
     let began = Instant::now();

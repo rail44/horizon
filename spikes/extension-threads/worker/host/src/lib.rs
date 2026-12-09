@@ -384,6 +384,18 @@ impl Wake for Woken {
     }
 }
 
+/// What the page was told: the writes the view's effects made, standing in
+/// for the document's.
+#[derive(Debug, Default)]
+pub struct Page {
+    /// How many units were written, and their bytes.
+    pub writes: u64,
+    pub written: u64,
+    /// How many times what was shown was drawn, and the units last drawn.
+    pub drawn: u32,
+    pub units: u32,
+}
+
 /// The component instantiated on the thread that makes it, called through
 /// `spike:worker/ui`, and polled by that thread only when woken (an
 /// answer from the worker, a call).
@@ -395,6 +407,7 @@ pub struct Ui {
     pub instantiated: Duration,
     /// Its linear memory, in bytes.
     pub memory: Arc<AtomicUsize>,
+    pub page: Arc<Mutex<Page>>,
     /// How many times it was polled, how long all its polls took, and the
     /// longest.
     pub polled: u32,
@@ -415,6 +428,22 @@ impl Ui {
         if let Some(worker) = worker {
             worker.forward(&mut linker, compiled)?;
         }
+        let page = Arc::new(Mutex::new(Page::default()));
+        let mut told = linker.instance("spike:worker/page")?;
+        let writing = page.clone();
+        told.func_wrap("write", move |_, (_, wording): (u32, String)| {
+            let mut page = writing.lock().unwrap();
+            page.writes += 1;
+            page.written += wording.len() as u64;
+            Ok(())
+        })?;
+        let drawing = page.clone();
+        told.func_wrap("drawn", move |_, (units,): (u32,)| {
+            let mut page = drawing.lock().unwrap();
+            page.drawn += 1;
+            page.units = units;
+            Ok(())
+        })?;
         linker.define_unknown_imports_as_traps(&compiled.component)?;
         let instance = futures::executor::block_on(linker.instantiate_async(&mut store, &compiled.component))?;
         let index = (instance.get_export_index(&mut store, None, UI)).ok_or_else(|| format_err!("no export {UI}"))?;
@@ -452,7 +481,7 @@ impl Ui {
                 })
                 .await
         });
-        Ok(Ui {
+        let ui = Ui {
             driving,
             calls,
             woken: Arc::new(Woken {
@@ -461,10 +490,14 @@ impl Ui {
             }),
             instantiated,
             memory,
+            page,
             polled: 0,
             busy: Duration::ZERO,
             longest: Duration::ZERO,
-        })
+        };
+        // (Runs for as long as it does: never answered.)
+        drop(ui.call("tasks", vec![]));
+        Ok(ui)
     }
 
     /// Calls the export `name` of `spike:worker/ui`; answered as it is
@@ -497,20 +530,20 @@ impl Ui {
         Ok(Some(took))
     }
 
-    /// Polls it as it is woken, a frame at most apart, until `answered`
-    /// comes; how many frames went by.
-    pub fn until(
+    /// Polls it as it is woken, a frame at most apart, until `done` says
+    /// so; how many frames went by.
+    pub fn frames_until(
         &mut self,
-        mut answered: oneshot::Receiver<wasmtime::Result<Vec<Val>>>,
         frame: Duration,
+        mut done: impl FnMut(&mut Ui) -> wasmtime::Result<bool>,
         mut each_frame: impl FnMut(&mut Ui) -> wasmtime::Result<()>,
-    ) -> wasmtime::Result<(Vec<Val>, u32)> {
+    ) -> wasmtime::Result<u32> {
         let mut frames = 0;
         let mut next = Instant::now() + frame;
         loop {
             self.poll()?;
-            if let Some(answer) = answered.try_recv().map_err(|_| format_err!("dropped"))? {
-                return Ok((answer?, frames));
+            if done(self)? {
+                return Ok(frames);
             }
             let now = Instant::now();
             if now >= next {
@@ -523,9 +556,32 @@ impl Ui {
         }
     }
 
-    /// Calls `name` and polls until it is answered, as [`Ui::until`].
+    /// Calls `name` and polls until it is answered.
     pub fn run(&mut self, name: &str, params: Vec<Val>) -> wasmtime::Result<Vec<Val>> {
-        let answered = self.call(name, params);
-        Ok(self.until(answered, Duration::from_millis(16), |_| Ok(()))?.0)
+        let mut answered = self.call(name, params);
+        let mut answer = None;
+        self.frames_until(
+            Duration::from_millis(16),
+            |_| {
+                answer = answered.try_recv().map_err(|_| format_err!("dropped"))?;
+                Ok(answer.is_some())
+            },
+            |_| Ok(()),
+        )?;
+        answer.expect("answered")
+    }
+
+    /// Calls `name`, and polls until what is shown has been drawn once more,
+    /// calling `each_frame` as each frame goes by; how many went by.
+    pub fn run_until_drawn(
+        &mut self,
+        name: &str,
+        params: Vec<Val>,
+        each_frame: impl FnMut(&mut Ui) -> wasmtime::Result<()>,
+    ) -> wasmtime::Result<u32> {
+        let before = self.page.lock().unwrap().drawn;
+        drop(self.call(name, params));
+        let page = self.page.clone();
+        self.frames_until(Duration::from_millis(16), |_| Ok(page.lock().unwrap().drawn > before), each_frame)
     }
 }

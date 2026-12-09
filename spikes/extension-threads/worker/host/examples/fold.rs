@@ -32,18 +32,20 @@ fn main() -> wasmtime::Result<()> {
         let worker = Worker::start(&compiled, "spike:worker/fold")?;
         let mut ui = Ui::new(&compiled, Some(&worker))?;
         let began = Instant::now();
-        ui.run("open", vec![list()])?;
+        ui.run_until_drawn("open", vec![list()], |_| Ok(()))?;
         let opened = began.elapsed();
         let (polled, busy, longest) = (ui.polled, ui.busy, ui.longest);
         let crossed = worker.crossed.load(Ordering::Relaxed);
 
         let mut updated = Duration::ZERO;
         let before = ui.busy;
+        let writes = ui.page.lock().unwrap().writes;
         for _ in 0..UPDATES {
             let began = Instant::now();
-            ui.run("update", vec![Val::String(last.clone())])?;
+            ui.run_until_drawn("update", vec![Val::String(last.clone())], |_| Ok(()))?;
             updated += began.elapsed();
         }
+        let update_writes = (ui.page.lock().unwrap().writes - writes) / u64::from(UPDATES);
         let update_busy = (ui.busy - before) / UPDATES;
         let update_crossed = (worker.crossed.load(Ordering::Relaxed) - crossed) / u64::from(UPDATES);
 
@@ -52,7 +54,7 @@ fn main() -> wasmtime::Result<()> {
              on the UI thread: held {:?} at once; linear memory {} KiB\n  \
              by the worker: {opened:?}; the UI thread held {busy:?} over {polled} polls, longest {longest:?}; \
              {} KiB crossed\n  \
-             an update: {:?}, the UI thread held {update_busy:?}; {update_crossed} bytes crossed\n  \
+             an update: {:?}, the UI thread held {update_busy:?}; {} KiB crossed, {update_writes} units written\n  \
              the worker: instantiated in {:?}, linear memory {} KiB; the UI side's then {} KiB (instantiated in {:?})",
             messages.len(),
             text.len() >> 10,
@@ -60,6 +62,7 @@ fn main() -> wasmtime::Result<()> {
             here_memory >> 10,
             crossed >> 10,
             updated / UPDATES,
+            update_crossed >> 10,
             worker.instantiated,
             worker.memory.load(Ordering::Relaxed) >> 10,
             ui.memory.load(Ordering::Relaxed) >> 10,
