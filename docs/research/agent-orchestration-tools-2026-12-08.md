@@ -546,3 +546,55 @@ System One は TypeSafe が定義した `POST /v1/systemone` である。質問�
 ### 8.7 確認できなかったもの
 
 Factory の `features.json` の schema と再試行の上限。Warp の繰り返しの上限と並行。Antigravity の上限。Hermes のレビューの往復の上限。Symphony の issue ごとの合計の再試行の上限。spec-kit の上限での挙動は docs ではなくソースから。Kiro の YAML の断片は要約を通している。MAF の `RepeatUntil`。ADK の `max_llm_calls` が Workflow の中に効くか。Argo の再帰と suspend。調べていないもの: Semantic Kernel Process、BAML、DSPy、OpenChamber、Agent of Empires、Conductor、Amp、opencode、Kilo、Roo。
+
+## 9. 既製のエンジンを採れるか(2026-12-09)
+
+オーナーの問い(2026-12-09): 「既存のワークフロー定義や実装がないかを聞いていました。ユースケースにあう、品質のよい既製品があるのなら私たちが作る必要はないので。」順序の書き方は「DAGの方がイメージに近かった」。
+
+サブエージェントが shallow clone したソースと docs を読んだ報告による。Archon `81c7cf18`、spec-kit `80556f5d`、gascity `bdffdda2`、paseo-playbooks `41014fd4`(いずれも 2026-12-08〜09)。star・リリース・コミット数は 2026-12-09 の `gh api`。サブエージェントが取得し直して確かめたと述べているのは、acts #56、duroxide の lock の更新と早すぎるイベントの破棄、Dagu のライセンスである。
+
+### 9.1 評価の軸
+
+エージェントの段階を Horizon のセッションとして走らせられるか(エージェントビューと Horizon の承認に乗るか)が分かれ目である。多くのエンジンは、エージェントを自前の連携で起動する。エンジンの段階を任意のコマンドにでき、そのコマンドが Horizon のセッションを起こして待ち、判定の結果を JSON で返し、エンジンの条件式がそれを読めれば、エンジンは使える。
+
+### 9.2 候補ごと
+
+| 候補 | 言語・ライセンス・成熟度 | 定義 | 段階を外部のコマンドにできるか | 組み込みと状態 |
+| --- | --- | --- | --- | --- |
+| Archon | TypeScript(Bun)、MIT、24,088 star。v0.16.0(2026-11-26)から v0.18.0(2026-12-02)まで 7 日で 6 リリース、Breaking を含む。コミットは 1 人に集中 | `depends_on` の DAG、`trigger_rule`(`all_success` など)、`when:`、`loop_group`(`max_iterations` 必須、使い切ると既定で失敗)、`wait` の承認、`workflow resume` | できる。「A `bash:` or `script:` node with `output_format` must print one strict JSON document satisfying that schema」。bash の timeout は省略で無期限。別に、ACP v1 + `_archon/*` で話す provider plugin の経路もある | 専用のアプリ(CLI と任意のサーバー)。Rust から library として使えない。状態は `~/.archon/archon.db`(SQLite)と run ごとの JSONL。既定で自分の worktree を作る |
+| spec-kit workflows | Python、MIT、154,629 star、v1.4.9(2026-12-08) | 入れ子の列。`needs` はない。`fan-out` / `fan-in`、gate、上限では黙って完了 | できる。`type: shell` + `output_format: json`(timeout の既定は 300 s) | Python の CLI。状態は `.specify/workflows/runs/<id>/` |
+| Gas City | Go、MIT、1,640 star、v1.5.1(2026-10-24)。Dolt と `bd` が要る | `needs`。`until` のループと gate の種類は効かない | できない。「Agents execute only plain work beads」。セッションの provider は端末の操作(`start` / `nudge` / `peek` / `send-keys`)か、自前の ACP クライアント | daemon と Dolt |
+| paseo-playbooks | TypeScript の Paseo plugin、34 star、2026-12-08 だけで 6 リリース | 最も近い: `needs`、outcome、`goto` + `max_loops`、上限で人の gate | できない。Paseo の daemon の中で、Paseo のエージェントを動かす | Paseo の plugin |
+| Open Workflow Specification DSL 1.1.0 | 仕様。Rust の SDK はモデルだけ(v1.0.0-alpha6.3、DSL 1.0.0)、第三者の runtime は 0 star で永続化なし。ほかの runtime は Java / C# / Temporal 上で依存が重い | `needs` がなく、直列と並列の入れ子だけ。`then` の戻りは同じ scope の中だけ。式は jq | `run.shell` でできる | — |
+| Dagu | Go、GPL-3.0、4,783 star、v2.28.1 | `depends`、`output` の JSON、`preconditions`、段階ごとの `repeat_policy`、人の承認 | コマンドでできる | Horizon の横に置く別プロセス。段階をまたぐループ(review → fix → review)は直接書けない |
+| Restate | サーバーは BSL 1.1、Rust SDK 0.13.0 | コード | activity でできる | `restate-server` と RocksDB が要る |
+| Temporal | Rust SDK は 2026-09-23 に GA | コード(決定論的であること) | activity でできる | サーバーが要る。手元用の dev server は「not intended for production use」 |
+| Inngest / DBOS / Hatchet | SSPL・Rust は Alpha / Rust は Pre-production で Postgres のみ / Postgres とサーバー、Rust SDK なし | — | — | — |
+| duroxide(Microsoft) | MIT、0.2.1(2026-11-26)、Preview、コミットは 1 人に集中 | DAG・条件・上限は自分で書くコード | どの Rust の closure でも activity にできる。長い activity は lock の自動更新で扱う | プロセス内で SQLite。人を待つ `raise_event` は、待つ側がまだいないと「Early events are dropped」 |
+| acts | Apache-2.0、0.27.0(2026-12-08)、コミットは 1 人に集中 | YAML。`needs` は終了を待つだけで成功を問わない。`while`、上限で次に進む。`irq` で人を待つ | 段階の関数の lease が 60 s 固定で、それより長いと結果を捨てる(#56) | プロセス内、SQLite |
+| adk-graph(adk-rust 3.0.0) | Apache-2.0、コミットは 1 人に集中 | コードで書くグラフ。ループの上限は全体の 100 super-step だけ | できる | プロセス内、SQLite の checkpointer。クラッシュ後の段階は少なくとも 1 回やり直す |
+| ACP のエージェントを動かすエンジン(T3 Code Workflows、acpx flows、agentprism、acpus、callee) | — | acpx flows は 1 つのノードから複数の辺を出せない | できない。どれもエンジン自身が ACP のクライアントで、セッションを Horizon と取り合う。T3 Code は「Runs only advance while the server that started them is online」 | — |
+
+apalis-workflow(条件分岐と gate がない)、dagrs(メモリだけ)、そのほか約 15 のクレート(放置、Postgres のみ、GPL / AGPL)は外した。
+
+### 9.3 要件との対応
+
+M は満たす、A は Horizon が adapter を書けば満たす、N は満たさない、? は未確認。
+
+| 候補 | `needs` の DAG | 段階の JSON で分岐 | 全部を待つ合流 | 上限つきのループ、上限で人へ | 人の gate | 再起動後の再開 | 段階 = Horizon のセッション | 組み込み・依存の軽さ | 記録が 1 か所 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Archon | M | M | M | A(失敗させ、`trigger_rule` で gate へ) | M | M | A(`bash:` + JSON) | N(Bun のアプリ) | N(`archon.db`) |
+| spec-kit | N | M | M | N(黙って完了) | M | M | A(shell + JSON) | N(Python の CLI) | N |
+| Gas City | M | N | M | N | 一部 | M | N | N(Dolt、bd、daemon) | N |
+| paseo-playbooks | M | M | M | M | M | M | N | N(Paseo の plugin) | N |
+| OWS DSL 1.1 | N | M(jq) | M | A | M | runtime 次第 | A(`run.shell`) | N(Rust の runtime なし) | — |
+| Dagu | M | ? | M | 一部(段階ごと) | M | ? | A | N(Go の別プロセス、GPL) | N |
+| Temporal / Restate | コード | コード | M | コード | M | M | M | N(サーバー) | N |
+| duroxide | コード | コード | M | コード | M(注意あり) | M | M | M(Preview) | N(SQLite) |
+| acts | M | M | M(順序だけ) | A | M | M | A(#56) | M | N |
+| adk-graph | コード | M | M | コード | M | M | M | M | N |
+| T3 Code / acpx | コード / N | M | M / N | コード / N | M / 一部 | M / ? | N | N | N |
+
+### 9.4 どの案でも Horizon が作るもの
+
+エージェントの段階の実行: decision model での route の選択、タスクの worktree でのセッションの起動(`horizon-ext:agent/sessions`)、数時間に及ぶ待ち、段階の終わりの `choice` の判定と閾値(`question`・`unfinished` を含む)、結果とコミットの結び付け、再起動後に呼び直されても同じ結果を返すこと、coordinator の MCP ツール、人向けの画面。どの候補もこれを持たない。エンジンが肩代わりするのは、`needs` からの実行可能の判定、条件の評価、回数、gate、再開である。
