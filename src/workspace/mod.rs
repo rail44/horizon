@@ -111,8 +111,15 @@ pub(crate) mod styles {
            where its session is doing something. */
         .tab-label .pane-icon { flex: none; align-self: center; display: flex;
                            margin-right: var(--u8); }
-        .tab-label .title + .pane-icon, .tab-label .pane-icon + .pane-icon, .tab-label .pane-icon + .more-panes {
-            margin-left: var(--u8); margin-right: 0; }
+        /* One after the title is pressed to go to its pane: a button's
+           ground under the pointer, a little out from the icon, the icons
+           as far apart as they are without it. */
+        .tab-label .title ~ .pane-icon { margin-right: 0; padding: var(--u2);
+                                         border-radius: var(--radius); }
+        .tab-label .title ~ .pane-icon:hover { background: var(--hover); }
+        .tab-label .title + .pane-icon, .tab-label .pane-icon + .more-panes {
+            margin-left: calc(var(--u8) - var(--u2)); }
+        .tab-label .pane-icon + .pane-icon { margin-left: var(--u4); }
         .tab-label .more-panes { flex: none; margin-left: var(--u4); font-size: var(--meta-size); }
         .tab-label .close { flex: none; width: var(--u16); text-align: center; border-radius: var(--radius);
                             opacity: 0; }
