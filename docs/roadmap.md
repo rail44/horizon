@@ -39,9 +39,11 @@ the `horizon` command line.
   Next: an icon for each pane of a tab in the strip and in the
   session list (board #149).
 - **Extensions off the UI thread.** An extension's tasks run from, and
-  are paced by, the UI thread's loop; whether, and how, an extension
-  runs on a thread of its own is under consultation
-  ([design](extension-threads-design.md)).
+  are paced by, the UI thread's loop. What is of the UI stays there;
+  heavy work goes to a second instance of the extension on a thread of
+  its own, awaited through an interface it provides, first the agent's
+  fetching and unpacking ([design](extension-threads-design.md)). Not
+  built.
 - **Tests.** Moving from example tests to one place per fact of the
   specification (a Quint model, property tests, shared scenario
   harnesses, cargo-mutants to check a replacement). Open: the

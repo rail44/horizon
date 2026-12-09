@@ -1,6 +1,6 @@
 # Extensions off the UI thread
 
-Status: under consultation. Nothing here is decided.
+Status: the shape below is agreed; nothing of it is built.
 
 ## The problem
 
@@ -10,7 +10,8 @@ synchronous; the world outside may not be"; `src/plugin_host/driving.rs`).
 Its tasks are `async`, but each await that a thread elsewhere answers (a
 file read or written by wasmtime-wasi on a blocking thread, a chunk of a
 stream) resumes only when the UI thread's loop next polls it, and what the
-task computes between awaits is computed on the UI thread.
+task computes between awaits is computed on the UI thread: an `async`
+task in an instance runs on the thread that polls the instance.
 
 The agent extension downloading and unpacking an agent of the ACP registry
 made this visible: 52 MB downloaded and 200 MB unpacked took some 5,500
@@ -18,178 +19,189 @@ turns of the loop, while the UI thread was busy for under a second of
 them. Reading and writing a megabyte at a time (`1fa3a333`) cut that to
 some 300 turns; the work is still paced by, and done on, the UI thread.
 
-The decision that put the tasks there (board #76, decision 5: "the
-document's operations and questions stay synchronous; only the world
-outside -- file watching, timers, work behind -- becomes WASI 0.3's async
-... whether wasmtime's async tasks can be advanced from the UI thread's
-loop is unverified") was Claude's recommendation of 2026-11-13, taken when
-no extension had tasks of its own. It is provisional.
+## The shape
 
-The question asked (2026-12-09): can the extension as a whole run off the
-UI thread, with something like signals or message queues carrying what
-must cross?
+- **What is of the UI stays on the UI thread, as it is written now.** An
+  extension's views, its handlers, `prevent_default()`, `Key::when`,
+  `each_layout`, and its tasks that only wait. The host asks and is
+  answered during dispatch, as today.
+- **Heavy work is done by a second instance of the same component, in a
+  store driven on a thread of its own.** It has no views. The extension
+  reaches it as it reaches another extension's interface: a WIT interface
+  it provides, imported and awaited from a task (`horizon_ui::spawn`).
+  What the call gives is set into signals, and from there the path is
+  today's: the view's effects write what changed to the document.
+- **Only `async` functions cross.** A function that is not `async` is
+  answered by polling the provider there and then, on the caller's thread
+  (`crate::provided::POLLED`); across threads the UI thread would wait
+  for as long as the other instance computes.
+
+Wasm has no other way to compute beside the UI thread today:
+shared-everything-threads is at phase 1 and not in wasmtime, the component
+model's threads are cooperative, and wasi-threads does not work with
+components (read 2026-12-09). Once an instance can start a thread, the
+awaited call becomes a computation on a thread of the same instance, and
+what crosses is no longer copied; the code that awaits it stays.
+
+The first use is the agent extension's fetching and unpacking of an agent
+(`plugins/agent/src/registry.rs`): one `async` function, served by the
+second instance. The ACP client and the views stay in the one instance
+they are in.
+
+## What it takes
+
+In the host. The consumer's side needs nothing: an `async` call into a
+provided interface is carried as `Carried` values, answered through a
+oneshot, and its waker (`Woken`, `Wake`) is already told from other
+threads (`src/plugin_host/link.rs`). The provider's side, smallest first:
+
+1. `Serving::call` wakes the page before it sends the answer
+   (`src/provided.rs`); across threads the page may look and find
+   nothing. Send, then wake.
+2. `Serving` is `Rc`, `RefCell` and `Cell`, and the work it hands out
+   (`Job`, `Calling`) is not `Send`.
+3. A store without views: the document's imports panic off the UI thread
+   (`horizon_ui::host`'s `shared()` expects an `App`) where they should
+   trap.
+4. Functions that are not `async`, of an interface served off the UI
+   thread, are refused when the extension is read.
+5. What drives the instance: a thread, a current-thread runtime,
+   `run_concurrent` over the calls sent to it, the watchdog told of each
+   poll, what it said when it trapped sent back, and the store dropped on
+   its own thread.
+6. What the instance leaves for the shell (`Left`, `Asked`) is taken
+   only after a poll on the UI thread (`Loaded::take_left`). From another
+   thread it is sent, and the page woken.
+7. The shell's providers (`src/workspace/extension_calls.rs`) hold what
+   stands for the instance on its thread where they hold a `Hold`:
+   whether it is idle, letting it go, reading it again, what
+   `src/workspace/hosted.rs` calls.
+
+What is unsure: wakes lost between threads; an instance found idle while
+a call to it is on its way; the calls under way when the extension is
+read again.
+
+In the agent extension: the fetch and unpack behind an interface of its
+own, called from where `registry` is called now.
+
+Open:
+
+- How an extension says which of its interfaces the second instance
+  serves.
+- What the second instance may reach: the fetch and unpack need the
+  extension's `fetch` and `write` access.
+- What ends work under way there (the first spike ended a computation
+  that never waits by trapping its store).
+- Telling when an extension holds the UI thread, and saying which: today
+  a poll that outlasts `CALL_LIMIT` (5 s) ends the extension, and nothing
+  shorter is told.
+- Whether the agent's ACP client moves too. Its views use it in the
+  instance, not through `horizon-ext:agent/sessions`: 37 uses, 23 of
+  which the interface has a function for; `hosted-sessions.start` opens
+  a modal, which an instance without views cannot. And whether the fold
+  of a session into what its pane shows (`apply`, `adapt`) moves: on the
+  UI thread it takes 2 to 25 ms as a log of 0.2 to 4.4 MiB is opened and
+  1 to 6 ms an update (below).
 
 ## What crosses synchronously today
 
 `crates/horizon-ui/wit/plugin.wit`'s `document`, and the exports the host
 calls during a frame. The counts are uses in the code an extension runs
 (`plugins/*`, `crates/horizon-components`, `crates/horizon-ui`), tests
-excluded, on `1fa3a333`.
+excluded, on `1fa3a333`. All of it stays as it is.
 
-| Kind | Calls | Off the UI thread |
-|---|---|---|
-| A. Writes | `create-*`, `set-*`, `change-classes`, `append`, `insert-before`, `remove`, `detach`, `focus`, `scroll-*`, `listen`, `capture-pointer` | Queue them. `create-*` returns a node number the host made: the guest would number its nodes itself. |
-| B. Values followed | `size`, `scrolled`, `lines`, `selection` (each its value now and a stream of changes) | Already a value pushed as it changes. |
-| C. Questions answered at once | `bounds-of` (16 uses: menus, sliders, the colour picker, the board, the wiki), `lines` read once (5), `has-focus-within` (5), `under` (2), `scrolled` read once (2), `attribute` (1); `has-focus`, `contains` unused | An answer a frame later, or a copy kept on the guest's side. |
-| D. Host calls answered at once | `events.handle` returns `prevent-default` and `stop-propagation` (25 and 30 calls in handlers); `after-dispatch` (`dispatched`, 7), `after-layout` (`each_layout`, 6), `run-effects` | The hardest: the UI thread must know during dispatch. |
+| Kind | Calls |
+|---|---|
+| A. Writes | `create-*`, `set-*`, `change-classes`, `append`, `insert-before`, `remove`, `detach`, `focus`, `scroll-*`, `listen`, `capture-pointer` |
+| B. Values followed | `size`, `scrolled`, `lines`, `selection`, and whether the focus is within an element (`El::has_focus_within`): each its value now and a stream of changes |
+| C. Questions answered at once | `bounds-of` (16 uses: menus, sliders, the colour picker, the board, the wiki), `lines` read once (5), `under` (2), `scrolled` read once (2), `attribute` (1), `contains` (1, the wiki) |
+| D. Host calls answered at once | `events.handle` returns `prevent-default` and `stop-propagation` (25 and 30 calls in handlers); `after-dispatch` (`dispatched`, 7), `after-layout` (`each_layout`, 6), `run-effects` |
 
-What decides `prevent-default` in D:
-
-- Always, for the event on that element: buttons (`pointerdown`,
-  `click`), the agent view's floating lists and chips (`mousedown`), the
-  slider's and colour picker's presses, the wiki's comment offer.
-- From the event alone: the menu (secondary button), the agent view's
-  "a character key moves into the field" (target, composition, chord,
-  key).
-- From the extension's state at that moment: keys (`El::keys`;
-  `Key::when` runs a closure that says whether the key is taken, e.g. the
-  agent view's `esc` only while answering). The keys are already sent to
-  the host for the status bar.
+Of the 55 places a handler or a layout hook decides something the host
+needs at once, 27 decide the same every time, 11 from the extension's
+state, 8 from the event, and 9 from the document as laid out (a slider's
+and the colour picker's knobs, the board's drag, a menu flipping above its
+button, the wiki's margin).
 
 ## How others carry these
 
 Sources were read on 2026-12-09; dates are the sources'.
 
-**Writes** go one way, in batches, numbered by the side that makes them:
-WorkerDOM (worker-allocated ids, one `postMessage` per microtask, applied
-on `requestAnimationFrame`), Partytown (random ids made in the worker),
-Dioxus (the VirtualDom allocates `ElementId`s; desktop sends a binary
-batch over a socket and waits for it to be applied before running effects,
-"to avoid running effects before the dom has been updated"; Blitz keeps a
-table from them to its own `NodeId`s). React Native learned that a batch
-must be applied whole at the receiving end, or intermediate states reach
-the screen (facebook/react-native#44111, 2024-04; RFC0744, 2023-12).
+**Async work beside a UI thread.** GPUI, Swift's concurrency with SwiftUI,
+Kotlin's coroutines on Android, Flutter and WPF agree: what touches the
+UI's state runs on one thread (actor, isolate), a continuation comes back
+to it, and work that computes or blocks is moved off it by name
+(`background_spawn`; `@concurrent`, Swift 6.2; `withContext(Dispatchers.Default)`;
+`Isolate.run`; `Task.Run`) and awaited. What may cross is held by types
+(`Send`, `Sendable`) or copied (Dart's isolates share no memory). A task
+ends with what owns it, and of results that overlap the latest is kept.
+Whether an event is handled, or its default prevented, is answered during
+dispatch on the UI thread; the DOM's passive listeners are the one way
+out, and give up preventing. A UI thread held is told: Zed at 100 ms
+(release), Apple's tools from 250 ms, Android's ANR and Windows at 5 s.
 
-**Questions** are dropped, made asynchronous, answered from a copy, or
-answered by blocking:
+**Hosts of others' code.** Where extensions build their own UI, their UI
+code runs on the UI thread: IntelliJ's plugins on the EDT (heavy work
+moved to `Dispatchers.Default`; a freeze dumped at 5 s, reported at 10 s
+with the plugin named), Figma's in a sandbox on the main thread (an API
+that was all `async`, from an iframe, was given up: hard to write, and
+14 s to serialise a large file; 2019). Where they run elsewhere, they
+build none: VS Code's extension host (data through providers, keys by
+`when` clauses; unresponsive at 3 s, profiled, the extension named), Zed's
+wasm extensions. xi-editor's author on its all-asynchronous split: "Async
+is a complexity multiplier" (2020).
 
-- WorkerDOM: layout reads unsupported; `getBoundingClientRectAsync`;
-  attributes and the tree answered from the worker's own copy.
-- Dioxus: element reads (`get_client_rect`, scroll, focus) are futures on
-  every renderer; on Blitz, in process, the future is already resolved.
-- React Native: the old bridge had only `onLayout`, async, so "at least one
-  frame where the layout was incorrect" (blog, 2024-10-23); the New
-  Architecture reads the committed tree synchronously in
-  `useLayoutEffect`, "consistent but not necessarily up to date"
-  (RFC0607, 2023).
-- Partytown blocks the worker (`Atomics.wait`, or a synchronous XHR).
-- Servo blocked the script thread on the layout thread for each query, and
-  in 2024 moved layout into the script thread: "the web platform almost
-  always requires layout to run synchronously with script" (PR #31346,
-  2024-02-23).
+**A frame late.** What follows the pointer, and where something first
+appears, are kept from being a frame late by the side that owns the
+document: passive listeners and `touch-action` (Chrome 51 to 73),
+Firefox's scroll-linked effects ("something we want to avoid"), React
+Native's `useNativeDriver` (2017) and its New Architecture reading layout
+synchronously ("at least one frame where the layout was incorrect"
+before; 2024-10-23), a slider's knob drawn by the widget, VS Code placing
+hovers itself, CSS anchor positioning (Chrome 125). A frame late is
+accepted for what goes back to the logic behind.
 
-**Preventing the default** is declared ahead, dropped, answered by
-blocking the UI thread, or run on the UI thread:
+**Across a boundary.** Writes go one way, in batches, numbered by the
+side that makes them (WorkerDOM, Partytown, Dioxus), applied whole
+(React Native, facebook/react-native#44111, 2024-04). Questions of the
+document are dropped, made asynchronous, answered from a copy, or
+answered by blocking (WorkerDOM, Dioxus, Partytown; Servo moved layout
+into the script thread in 2024: "the web platform almost always requires
+layout to run synchronously with script"). Preventing the default is
+declared ahead (WorkerDOM; Dioxus to 0.5), dropped (Partytown), answered
+by blocking the UI thread (Dioxus 0.6 on desktop), or run on the UI thread
+(Lynx's main thread script). React Native (2024), Servo (2024) and
+Flutter (3.29, 2025) all brought input, layout reads and what acts on
+them back to the thread that owns the document.
 
-- Declared ahead: WorkerDOM (`{workerDOMPreventDefault: true}`), Dioxus up
-  to 0.5 (`prevent_default: "onclick"`: "you cannot conditionally prevent
-  default behavior based on the data in the event").
-- Dropped: Partytown, via.js, Dioxus liveview.
-- Blocking the UI thread: Dioxus 0.6 and later on desktop, a synchronous
-  XHR from the webview to Rust for every event (PR #2792, 2024-08; "makes
-  all event handling synchronous", blog 2024-12-09).
-- Run on the UI thread: Lynx's "main thread script", a handler marked to
-  run synchronously on the UI thread, reading state captured from the
-  other thread when the component last rendered. React Native's New
-  Architecture renders discrete events synchronously on the UI thread.
+## Measured
 
-**The direction they moved:** React Native (2024), Servo (2024) and Flutter
-(3.29, 2025: Dart moved onto the platform thread, as the split had made
-"most platform interop require serialized and asynchronous message
-passing") all brought input, layout reads and what acts on them back to
-the thread that owns the document, and kept asynchronous what the person
-does not watch frame by frame: bulk rendering, data, work behind.
-
-## Directions for Horizon
-
-1. **Everything off the UI thread, by queues.** Writes batched and applied
-   whole each frame; B pushed as now; C made asynchronous or answered from
-   copies the host pushes each frame; D declared ahead with `listen`, and
-   keys decided by the host from the key list the extension last sent. The
-   decisions made from the event alone or from state at that moment
-   (above) are lost or become a frame late; `each_layout` code (menus
-   placing themselves) shows a frame late.
-2. **Everything off the UI thread, the UI thread waiting for D.** As 1,
-   but `handle` stays synchronous: the UI thread sends the event and waits
-   for the extension's answer (Dioxus desktop). An extension busy between
-   awaits delays input by as long as its piece of work.
-3. **Split by what must be at once (Lynx, and where React Native, Servo
-   and Flutter converged).** What answers D and C, and what places by
-   layout, runs on the UI thread; the extension's state and tasks run on
-   its own thread. Signals are the channel: the thread that owns a value
-   writes it, and the other holds a copy that is pushed when it changes,
-   read synchronously where it is (as Lynx's captured values). Whether one
-   component runs as two instances, or the SDK splits one extension, is
-   open.
-
-## Spike: one extension as two instances
-
-`spikes/extension-threads` (a workspace of its own; `./run.sh` builds the
-guest and runs the tests) tries direction 3 without Horizon. One
-component, built with wit-bindgen 0.64, is instantiated twice on
-wasmtime 51 with component-model-async:
-
-- **The work side**: a store on a `std::thread` of its own, driven by a
-  tokio current-thread runtime, with a directory lent through WASI. Its
-  export `work.run` waits on `messages.next` and, on `unpack`, writes
-  200 MiB a megabyte at a time, setting `state` (`busy`, then `idle`) and
-  `done` after each piece through the import `shared.set`.
-- **The UI side**: a store on the thread that calls it, each call run to
-  its end with `futures::executor::block_on`. As a frame begins the host
-  gives it, through `ui.copied`, the last value of each name set since
-  the frame before; `ui.key` answers whether a key's default is taken,
-  from that copy, during the call; `ui.shown` reads the copies. A key
-  can post a message to the work side.
-
-The guest marks where code runs by the export it is entered through, and
-a shared value by its name: `Shared::set` on the work side, `Shared::get`
-on the UI side. The two instances share no memory; nothing stops the UI
-side's code from calling `set`.
-
-Measured (release, 24 cores, the lent directory on tmpfs), with frames
-every 16 ms on the test thread:
+`spikes/extension-threads` (a workspace of its own; `./run.sh`), without
+Horizon, on wasmtime 51 with component-model-async: one component
+instantiated twice, one store called from the thread that made it and one
+driven on a `std::thread` by a current-thread runtime.
 
 | | |
 |---|---|
-| 200 MiB written by the work side | 65 ms |
-| frames until the UI side saw `idle` | 4 |
-| values set / copies given to the UI side | 202 / 6 |
-| `esc` taken | in the 3 frames the copy said `busy`, not after |
-| longest UI-side call while the work side wrote | 42 µs |
-| from a post to the work side's first `set`, no frame drawn | 0.2 ms |
+| 200 MiB written by the instance on its own thread | 65 ms |
+| longest call into the other while it wrote | 42 µs |
+| from a message posted to it to its first answer, no frame drawn | 0.2 ms |
+| one more instance of a component | 0.4 ms to make; its own linear memory |
 
-So a store runs on a thread of its own, and the same component runs on
-both sides; the UI side answers at once from copies while the other
-writes, and the copies it is given are bounded by frames, not by sets.
-Not tried:
+- A computation that never waits holds every other call into its
+  instance: the epoch's `Yield` lets the thread go, not the instance. It
+  is ended by trapping the store (`Interrupt`), in under a millisecond.
+- Values set before the work stops to wait reach a frame together when
+  sent together; sent apart, frames saw them differ.
 
-- The document on the UI side: `plugin_host::State`'s fields are `Send`
-  (`Owned` and `LaidOut` hold `Arc<Mutex<..>>`, `Follow: Send`), but the
-  page is reached through `horizon_ui::host`'s thread-local borrow during
-  a poll, which the work side would not have.
-- The watchdog on the work side, and what ends a piece of work that never
-  awaits: the work side reads its next message only between awaits (in
-  the spike, `stop` waits for the unpacking).
-- Whether copies and the UI side's writes of one frame are applied
-  together (React Native's batch question).
-- Memory: two instances are two linear memories.
+The agent's fold over four real logs, in a wasm instance (the spike
+removed below, whose figures include wording each unit as a string):
+opening a log of 241 KiB, 1.1 MiB, 3.8 MiB and 4.4 MiB held the thread
+1.8, 8.3, 22 and 25 ms; one more message, some 1 to 6 ms.
+`spikes/extension-threads/fold` times the same fold by its parts.
 
-## Open questions
-
-- Whether a store can be moved to its own thread: answered for a store
-  with WASI alone (above); for Horizon's, the document's thread-local
-  borrow is what stands in the way.
-- For 3: how the SDK marks what runs where, and what a view's code may
-  capture across. The spike marks it by export and by the side a
-  `Shared` is used on, unenforced.
-- For 1 and 2: guest-numbered nodes, and the boundary's `u64`s.
+Tried and removed: a host deciding input from keys, filters and
+placements an extension declared ahead (`a521032c`), which changed how a
+view is written; a forwarder of an imported interface to an instance on
+another thread (`b466a4e2`, `2149627c`), which `src/provided.rs` already
+is.
