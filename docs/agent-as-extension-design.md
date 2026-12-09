@@ -249,6 +249,14 @@ An entry does not say which version of ACP its agent speaks.
   between them, as a poll of the extension may go on for only so long.
   The agent started runs as the shell's child, outside any sandbox, as an
   agent the configuration names by its command does.
+- **An agent is being started, running, or neither.** A start waits on
+  its person and on what is downloaded; whoever asks for the agent
+  meanwhile (a workspace restoring its sessions asks for each at once) is
+  given how that start ends, its process or why there is none, and a
+  failed start is not tried again for them. The next to ask once it has
+  ended, a process gone or a start failed, starts it again. The index is
+  fetched, and an entry downloaded and unpacked, by one task at a time
+  the same way: each is written to places of its own.
 - **Not yet:** an entry whose binary is started with an environment of
   its own (`env`) is started from its package where it has one, else
   not; links in an archive are not unpacked.

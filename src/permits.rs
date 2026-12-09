@@ -49,6 +49,12 @@ impl Reach {
         }
     }
 
+    /// Whether `other` is permitted, or refused, by the answer for this:
+    /// the same host fetched from, or the same program started.
+    pub fn answered_with(&self, other: &Reach) -> bool {
+        self.key() == other.key() && self.named() == other.named()
+    }
+
     /// The file a start's program is, where it is found.
     pub fn program(&self) -> Option<PathBuf> {
         match self {

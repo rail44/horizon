@@ -19,6 +19,8 @@ use std::path::{Component, Path, PathBuf};
 use horizon_ui::guest::bindings::horizon::ui::{agent_program, files, network};
 use serde::Deserialize;
 
+use crate::wait::Doing;
+
 /// Where the registry's index is.
 const INDEX: &str = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 
@@ -31,7 +33,7 @@ struct Index {
 }
 
 /// An agent as the registry lists it.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Entry {
     id: String,
     name: String,
@@ -42,7 +44,7 @@ struct Entry {
     distribution: Distribution,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 struct Distribution {
     /// By the platform it is built for.
     #[serde(default)]
@@ -51,7 +53,7 @@ struct Distribution {
     uvx: Option<Package>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Binary {
     archive: String,
     /// What is run, in the archive.
@@ -63,7 +65,7 @@ struct Binary {
     env: BTreeMap<String, String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Package {
     package: String,
     #[serde(default)]
@@ -82,6 +84,12 @@ pub struct Shown {
 thread_local! {
     /// By the configuration's name of the agent, as each was last started.
     static SHOWN: RefCell<BTreeMap<String, Shown>> = RefCell::default();
+    /// The index being fetched: one fetch at a time, as it is written to
+    /// one place.
+    static FETCHING: Doing<(), Result<String, String>> = Doing::default();
+    /// The entries being made ready to start, by their ids: one at a time
+    /// each, as what an entry gives is written to places of its id.
+    static READYING: Doing<String, Result<Ready, String>> = Doing::default();
 }
 
 /// What a session of the agent the configuration names `agent` is shown
@@ -136,6 +144,11 @@ async fn download(url: &str, file: &Path) -> Result<[u8; 32], String> {
 /// Fetches the registry's index again, and keeps it in place of the one
 /// kept: what an agent of it is started as from now.
 pub async fn refresh() -> Result<String, String> {
+    let fetching = FETCHING.with(Doing::clone);
+    fetching.once((), fetch_index).await
+}
+
+async fn fetch_index() -> Result<String, String> {
     let place = place()?;
     let fetched = place.join("registry.json.fetched");
     download(INDEX, &fetched).await?;
@@ -162,19 +175,36 @@ async fn index() -> Result<Index, String> {
 /// or `uvx`. What its sessions are shown as is taken from the entry.
 pub async fn command(agent: &str, id: &str) -> Result<Vec<String>, String> {
     let index = index().await?;
-    let entry = (index.agents.iter())
+    let entry = (index.agents.into_iter())
         .find(|entry| entry.id == id)
         .ok_or_else(|| format!("the ACP registry has no agent `{id}`"))?;
+    let readying = READYING.with(Doing::clone);
+    let ready = readying.once(id.to_string(), move || ready(entry)).await?;
+    SHOWN.with(|kept| kept.borrow_mut().insert(agent.to_string(), ready.shown));
+    Ok(ready.command)
+}
+
+/// An entry ready to start.
+#[derive(Clone)]
+struct Ready {
+    shown: Shown,
+    command: Vec<String>,
+}
+
+/// `entry` made ready to start: its icon fetched, and its binary unpacked
+/// where it is started from that.
+async fn ready(entry: Entry) -> Result<Ready, String> {
     let shown = Shown {
         name: Some(entry.name.clone()),
-        icon: icon(entry).await,
+        icon: icon(&entry).await,
     };
-    SHOWN.with(|kept| kept.borrow_mut().insert(agent.to_string(), shown));
+    let id = &entry.id;
     let platform = agent_program::platform();
     let binary = entry.distribution.binary.get(&platform);
     // (The shell starts a command with its own environment.)
     if let Some(binary) = binary.filter(|binary| binary.env.is_empty()) {
-        return unpacked(entry, binary).await;
+        let command = unpacked(&entry, binary).await?;
+        return Ok(Ready { shown, command });
     }
     let run = |runner: &str, package: &Package| {
         (std::iter::once(runner.to_string()))
@@ -183,10 +213,12 @@ pub async fn command(agent: &str, id: &str) -> Result<Vec<String>, String> {
             .collect()
     };
     if let Some(package) = &entry.distribution.npx {
-        return Ok(run("npx", package));
+        let command = run("npx", package);
+        return Ok(Ready { shown, command });
     }
     if let Some(package) = &entry.distribution.uvx {
-        return Ok(run("uvx", package));
+        let command = run("uvx", package);
+        return Ok(Ready { shown, command });
     }
     Err(match binary {
         Some(_) => format!("`{id}` is started with an environment of its own, not yet given"),

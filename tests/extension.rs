@@ -1277,6 +1277,44 @@ fn an_extension_starts_the_agents_program_and_speaks_with_it() {
     });
 }
 
+/// What the extension reaches for twice before its person answers is
+/// asked once: the answer, a refusal too, is each one's.
+#[test]
+fn what_an_extension_reaches_for_twice_is_asked_once() {
+    use horizon::workspace::Modal;
+    let opened = open_with(Opening {
+        extensions: vec![fixture()],
+        agent_program: Some(Arc::new(horizon::agent_program::AgentProgram::own(
+            PathBuf::from("cat"),
+        ))),
+        ..Opening::default()
+    });
+    // (Two panes of the view, each starting the program.)
+    for _ in 0..2 {
+        opened.shell.create_plugin(
+            PluginPane {
+                name: "fixture.named".to_string(),
+                title: "Fixture".to_string(),
+                state: serde_json::Value::String(r#"{view: "program"}"#.to_string()),
+            },
+            Placement::NewTab,
+        );
+    }
+    opened.until("the question", || {
+        matches!(opened.shell.modal(), Some(Modal::Permit(_)))
+    });
+    let tabs = opened.model(Workspace::tab_count);
+    opened.key(Key::Named(NamedKey::Escape));
+    opened.until("the refusal", || opened.text().contains("cat was refused"));
+    opened.settle();
+    assert!(opened.shell.modal().is_none());
+    // (Each view's tab shown in turn: the two are the last.)
+    for index in [tabs - 2, tabs - 1] {
+        (opened.shell.set_model).update(|model| assert!(model.activate_tab_index(index)));
+        opened.until("its refusal", || opened.text().contains("cat was refused"));
+    }
+}
+
 /// A shell with the fixture, whose requests are answered by the test:
 /// `first.example` sends them on to `second.example`, which answers
 /// `hello`. The fixture's person has permitted `first.example`.

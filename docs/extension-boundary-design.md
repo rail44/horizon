@@ -479,7 +479,10 @@ extension's own word and its person's.
   host's name, each host a redirect goes to as well; a start by its
   program's name as the command writes it. The person permits or
   refuses; a refusal is not kept, and the extension is told why its call
-  failed.
+  failed. What the extension reaches for again before the answer (the
+  same host or program) is not asked again: the answer, a refusal too, is
+  given to each call that waits for it, and a refused one is asked again
+  only once the extension reaches for it after that.
 - **Kept in the configuration.** What is permitted is in `config.toml`
   under the extension's name, beside a project's grants, so it can be
   written there beforehand, and what a person permits when asked Horizon

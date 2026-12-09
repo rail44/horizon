@@ -31,7 +31,7 @@ use horizon_ui::guest::bindings::horizon::ui::{agent_program, process};
 use serde_json::{Value, json};
 
 use crate::rpc::{self, Connection, Incoming};
-use crate::wait::Changes;
+use crate::wait::{Changes, Doing};
 
 thread_local! {
     static AGENT: Agent = Agent::default();
@@ -76,9 +76,12 @@ struct Agent {
     /// Each agent's processes, by its name, oldest first; the last takes
     /// new sessions.
     generations: RefCell<HashMap<String, Vec<Rc<Generation>>>>,
+    /// The agents being started, by their names.
+    starting: Doing<String, Result<Rc<Generation>, String>>,
     /// By the workspace's id.
     sessions: RefCell<HashMap<String, Rc<Session>>>,
-    resuming: RefCell<HashMap<String, Rc<Resuming>>>,
+    /// The sessions being resumed, by the workspace's id.
+    resuming: Doing<String, Result<Rc<Session>, String>>,
     /// By agent name and the agent's own session id.
     instructions: RefCell<HashMap<(String, String), v2::SystemPrompt>>,
     /// A subagent's session, by the session that started it, both by the
@@ -210,16 +213,38 @@ fn newest(name: &str) -> Option<Rc<Generation>> {
     AGENT.with(|agent| (agent.generations.borrow().get(name)).and_then(|all| all.last().cloned()))
 }
 
-/// The process of the agent `name` new sessions and resumes go to: its
-/// newest, or a new one when there is none, it has ended, or the program
-/// has changed since.
+/// The newest process of the agent `name`, where it goes on and its
+/// program has not changed since.
+async fn running(name: &str) -> Option<Rc<Generation>> {
+    let newest = newest(name).filter(|newest| !newest.connection.ended())?;
+    (!newest.connection.superseded().await).then_some(newest)
+}
+
+/// The process of the agent `name` new sessions and resumes go to.
+///
+/// An agent is being started, running, or neither. Being started, whoever
+/// asks is given how that start ends, failed or not: a start waits on its
+/// person and on what is downloaded, and the sessions asked for meanwhile
+/// (a workspace restoring its sessions asks for each at once) are of the
+/// process it starts, or are told why there is none. Running, it is its
+/// newest process. Neither -- never started, its last start failed, its
+/// process has ended or its program has changed since -- it is started
+/// now.
 async fn current(name: &str) -> Result<Rc<Generation>, String> {
-    if let Some(newest) = newest(name).filter(|newest| !newest.connection.ended())
-        && !newest.connection.superseded().await
+    let starting = AGENT.with(|agent| agent.starting.clone());
+    if !starting.going(&name.to_string())
+        && let Some(running) = running(name).await
     {
-        newest.wait_ready().await?;
-        return Ok(newest);
+        running.wait_ready().await?;
+        return Ok(running);
     }
+    let name = name.to_string();
+    (starting.once(name.clone(), move || start_agent(name))).await
+}
+
+/// A new process of the agent `name`, once it has answered `initialize`.
+async fn start_agent(name: String) -> Result<Rc<Generation>, String> {
+    let name = name.as_str();
     let agent = (agents().into_iter())
         .find(|agent| agent.name == name)
         .ok_or_else(|| format!("no agent is named `{name}`"))?;
@@ -565,46 +590,21 @@ pub async fn start(start: Start) -> Result<Rc<Session>, String> {
     Ok(session)
 }
 
-#[derive(Default)]
-struct Resuming {
-    result: RefCell<Option<Result<Rc<Session>, String>>>,
-    ready: Changes,
-}
-
 /// The session the workspace knows as `id`: the one held here, else
 /// resumed on the newest process of the agent that lists it (each asked
 /// in turn, Horizon's own first), its history sent again.
 pub async fn resume(id: &str) -> Result<Rc<Session>, String> {
-    let pending = AGENT.with(|agent| agent.resuming.borrow().get(id).cloned());
-    let resuming = match pending {
-        Some(resuming) => resuming,
-        None => {
-            if let Some(session) = session(id).filter(|session| !session.ended.get()) {
-                return Ok(session);
-            }
-            let resuming = Rc::new(Resuming::default());
-            let id = id.to_string();
-            AGENT.with(|agent| {
-                agent
-                    .resuming
-                    .borrow_mut()
-                    .insert(id.clone(), resuming.clone())
-            });
-            let waiting = resuming.clone();
-            horizon_ui::guest::spawn_unowned(async move {
-                let result = find_and_resume(&id).await;
-                AGENT.with(|agent| agent.resuming.borrow_mut().remove(&id));
-                *waiting.result.borrow_mut() = Some(result);
-                waiting.ready.moved();
-            });
-            resuming
-        }
-    };
-    resuming.ready.past(0).await;
-    resuming.result.borrow().as_ref().unwrap().clone()
+    let (resuming, id) = (AGENT.with(|agent| agent.resuming.clone()), id.to_string());
+    if !resuming.going(&id)
+        && let Some(session) = session(&id).filter(|session| !session.ended.get())
+    {
+        return Ok(session);
+    }
+    (resuming.once(id.clone(), move || find_and_resume(id))).await
 }
 
-async fn find_and_resume(id: &str) -> Result<Rc<Session>, String> {
+async fn find_and_resume(id: String) -> Result<Rc<Session>, String> {
+    let id = id.as_str();
     let mut refused = Vec::new();
     for agent in agents() {
         let listed = match current(&agent.name).await {

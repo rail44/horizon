@@ -1724,6 +1724,38 @@ fn another_agents_program_refused_is_not_started_and_is_asked_for_again() {
     });
 }
 
+/// Sessions of an agent asked for at once are of its one start: refused,
+/// its person is asked once, and each is told so.
+#[test]
+fn sessions_of_an_agent_asked_for_at_once_are_refused_together() {
+    use horizon::workspace::Modal;
+    let permits = horizon::permits::Permits::new(&Default::default(), None);
+    let opened = open_shell_opening(
+        &[],
+        Opening {
+            agent_program: Some(Arc::new(two_agents("other-session"))),
+            permits: Some(Arc::new(permits)),
+            ..Opening::default()
+        },
+    );
+    let asked = [ask_for_the_other(&opened), ask_for_the_other(&opened)];
+    opened.until("the question", || {
+        matches!(opened.shell.modal(), Some(Modal::Permit(_)))
+    });
+    opened.settle();
+    opened.press(NamedKey::Escape, Code::Escape, false);
+    opened.until("the question left", || opened.shell.modal().is_none());
+    for answers in &asked {
+        let answer = the_answer(&opened, answers);
+        let EnvelopeBody::Error(error) = &answer else {
+            panic!("{answer:?}");
+        };
+        assert!(format!("{error:?}").contains("was refused"), "{error:?}");
+    }
+    opened.settle();
+    assert!(opened.shell.modal().is_none());
+}
+
 /// A shell whose configuration names an agent `other` by the ACP
 /// registry's id `scripted-acp`, whose requests are answered by the test:
 /// the registry's index lists the scripted agent as a binary for this
@@ -1731,6 +1763,17 @@ fn another_agents_program_refused_is_not_started_and_is_asked_for_again() {
 /// binary is the scripted agent's file. Its person has permitted the
 /// fetches; the shell, and the data home the registry is kept in.
 fn with_an_agent_of_the_registry(digest: Option<&str>) -> (Opened, PathBuf) {
+    let (opened, data, _) = with_an_agent_of_the_registry_counted(digest);
+    (opened, data)
+}
+
+/// [`with_an_agent_of_the_registry`], and how many times the binary was
+/// asked for.
+fn with_an_agent_of_the_registry_counted(
+    digest: Option<&str>,
+) -> (Opened, PathBuf, Arc<std::sync::atomic::AtomicUsize>) {
+    let downloads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let downloaded = downloads.clone();
     use horizon::fetch::Fetched;
     use sha2::Digest;
     let binary = std::fs::read(scripted()).unwrap();
@@ -1758,7 +1801,10 @@ fn with_an_agent_of_the_registry(digest: Option<&str>) -> (Opened, PathBuf) {
         let body = match url {
             "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json" => &index,
             "https://cdn.agentclientprotocol.com/registry/v1/latest/scripted-acp.svg" => &icon,
-            "https://dl.example/scripted-agent" => &binary,
+            "https://dl.example/scripted-agent" => {
+                downloaded.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                &binary
+            }
             _ => return Err(format!("{url}: not there")),
         };
         let (sent, given) = tokio::sync::mpsc::unbounded_channel();
@@ -1788,7 +1834,31 @@ fn with_an_agent_of_the_registry(digest: Option<&str>) -> (Opened, PathBuf) {
     );
     let data = PathBuf::from(std::env::var_os("HORIZON_DATA_HOME").unwrap());
     let _ = std::fs::remove_dir_all(data.join("horizon/agent/registry"));
-    (opened, data)
+    (opened, data, downloads)
+}
+
+/// Sessions of an agent of the registry asked for at once, as a workspace
+/// restored asks for its sessions, are of one process: the agent is
+/// downloaded once, its person asked once, and each session answered.
+#[test]
+fn sessions_of_an_agent_of_the_registry_asked_for_at_once_share_one_start() {
+    use horizon::workspace::Modal;
+    let (opened, _data, downloads) = with_an_agent_of_the_registry_counted(None);
+    let asked = [ask_for_the_other(&opened), ask_for_the_other(&opened)];
+    opened.until("the question", || {
+        matches!(opened.shell.modal(), Some(Modal::Permit(_)))
+    });
+    opened.settle();
+    opened.permit();
+    for answers in &asked {
+        named(the_answer(&opened, answers));
+    }
+    assert!(opened.shell.modal().is_none());
+    assert_eq!(downloads.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(
+        agents_of(&_data.join("horizon/agent/registry/scripted-acp/scripted-agent")).len(),
+        1
+    );
 }
 
 /// An agent the configuration names by the ACP registry's id is downloaded

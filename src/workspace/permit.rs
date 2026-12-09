@@ -71,10 +71,7 @@ impl Shell {
         }
     }
 
-    /// The person's answer to the question `id`: permitted, it is kept and
-    /// written to the configuration, and the questions it answers besides
-    /// (the same host or program, asked for again meanwhile) are answered
-    /// with it.
+    /// The person's answer to the question `id`.
     fn answer_permit(&self, id: u64, permitted: bool) {
         let kept = self.kept();
         let asked = {
@@ -83,33 +80,48 @@ impl Shell {
             at.and_then(|at| asking.remove(at))
         };
         if let Some(asked) = asked {
-            let answered = match permitted {
-                true => {
-                    // (Not written, it is permitted while this shell runs.)
-                    if let Err(error) = kept.permits.permit(asked.extension, &asked.reach) {
-                        eprintln!("horizon: a permission was not written: {error}");
-                    }
-                    Ok(())
-                }
-                false => Err(format!("{} was refused", asked.reach.named())),
-            };
-            let _ = asked.answer.send(answered);
-        }
-        let (now, waiting): (Vec<_>, Vec<_>) = {
-            let mut asking = kept.permit_asking.borrow_mut();
-            asking.drain(..).partition(|asking| {
-                let standing =
-                    (kept.permits).standing(asking.extension, &asking.declared, &asking.reach);
-                standing == Standing::Permitted
-            })
-        };
-        kept.permit_asking.borrow_mut().extend(waiting);
-        for asked in now {
-            let _ = asked.answer.send(Ok(()));
+            self.answered(asked, permitted);
         }
         self.set_modal.set(None);
         self.focus_active();
         self.ask_next_permit();
+    }
+
+    /// The question `asked` answered, and with it the questions of the same
+    /// reach asked for meanwhile (the same host or program, of the same
+    /// extension): each is asked once. Permitted, it is kept and written to
+    /// the configuration, and what it permits now is answered too;
+    /// refused, it is not kept, and is asked again when the extension
+    /// reaches for it again.
+    fn answered(&self, asked: Asking, permitted: bool) {
+        let kept = self.kept();
+        let answer = match permitted {
+            true => {
+                // (Not written, it is permitted while this shell runs.)
+                if let Err(error) = kept.permits.permit(asked.extension, &asked.reach) {
+                    eprintln!("horizon: a permission was not written: {error}");
+                }
+                Ok(())
+            }
+            false => Err(format!("{} was refused", asked.reach.named())),
+        };
+        let (now, waiting): (Vec<_>, Vec<_>) = {
+            let mut asking = kept.permit_asking.borrow_mut();
+            asking.drain(..).partition(|asking| match permitted {
+                true => {
+                    let standing =
+                        (kept.permits).standing(asking.extension, &asking.declared, &asking.reach);
+                    standing == Standing::Permitted
+                }
+                false => {
+                    asking.extension == asked.extension && asked.reach.answered_with(&asking.reach)
+                }
+            })
+        };
+        kept.permit_asking.borrow_mut().extend(waiting);
+        for answered in std::iter::once(asked).chain(now) {
+            let _ = answered.answer.send(answer.clone());
+        }
     }
 
     /// Asks what waits whenever what was over the workspace has left.
