@@ -1549,7 +1549,7 @@ impl<'a> Reporting<'a> {
     /// The dots on the icons of the label of the tab at `index`, each by
     /// what it says: `waits`, `failed`, `unseen` or `working` (a badge in
     /// the warning's tone, the danger's, the accent's, or the info's
-    /// pulsing).
+    /// turning).
     fn dots(&self, index: usize) -> Vec<String> {
         let opened = self.opened;
         let label = opened.all("tab-label")[index];
@@ -1567,7 +1567,7 @@ impl<'a> Reporting<'a> {
                     () if classes.contains(&"warning") => "waits",
                     () if classes.contains(&"danger") => "failed",
                     () if classes.contains(&"accent") => "unseen",
-                    () if classes.contains(&"info") && classes.contains(&"pulsing") => "working",
+                    () if classes.contains(&"info") && classes.contains(&"turning") => "working",
                     () => return None,
                 };
                 Some(said.to_string())

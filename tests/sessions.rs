@@ -776,7 +776,7 @@ fn each_row_says_what_its_session_is_and_does() {
 
 /// A session is shown by its kind's icon, or by the one its host gives
 /// where it gives one, whatever it is doing; its state by a badge on the
-/// icon's corner, in the state's color, pulsing while it is at work.
+/// icon's corner, in the state's color, turning while it is at work.
 #[test]
 fn a_row_is_shown_by_its_kinds_icon_with_its_state_on_the_corner() {
     let (opened, _places, _) = listing("icons");
@@ -824,7 +824,7 @@ fn a_row_is_shown_by_its_kinds_icon_with_its_state_on_the_corner() {
         badges,
         [
             &vec!["warning".to_string()],
-            &vec!["info".to_string(), "pulsing".to_string()],
+            &vec!["info".to_string(), "turning".to_string()],
             &vec!["accent".to_string()],
             &vec![],
             &vec![],
@@ -1423,34 +1423,30 @@ fn a_layout_with_no_place_for_the_workspace_closes_its_panes() {
 }
 
 #[test]
-fn a_working_sessions_badge_pulses() {
+fn a_working_sessions_badge_turns() {
     let opened = open();
-    let places = Places::made("pulsing");
+    let places = Places::made("turning");
     let _made = make(&opened, &places);
     opened.list();
     opened.until("the rows", || opened.titles().len() == 5);
-    // Only the session at work, "tests", has a badge that pulses.
-    let pulsing = horizon_ui::testing::find(&opened.app, opened.root, "pulsing");
-    assert_eq!(pulsing.len(), 1);
+    // Only the session at work, "tests", has a badge that turns.
+    let turning = horizon_ui::testing::find(&opened.app, opened.root, "turning");
+    assert_eq!(turning.len(), 1);
     let rows = opened.nodes("row");
     let within =
-        |row: NodeId| horizon_ui::testing::find(&opened.app, row, "pulsing").contains(&pulsing[0]);
+        |row: NodeId| horizon_ui::testing::find(&opened.app, row, "turning").contains(&turning[0]);
     assert!(within(rows[1]), "the badge is not on the row of \"tests\"");
-    // Faded from whole to a quarter in a second, and back.
-    let opacity = |seconds: f64| {
+    // Turned a quarter in a quarter of a second.
+    let transform = |seconds: f64| {
         opened.app.resolve_at(seconds);
         let document = opened.app.document();
         let document = document.borrow();
-        let node = document.get_node(pulsing[0]).expect("the badge");
-        node.primary_styles()
-            .expect("its style")
-            .get_effects()
-            .opacity
+        let node = document.get_node(turning[0]).expect("the badge");
+        let styles = node.primary_styles().expect("its style");
+        format!("{:?}", styles.get_box().transform)
     };
-    let start = opacity(0.0);
-    assert!((start - 1.).abs() < 1e-3, "{start}");
-    let faded = opacity(1.0);
-    assert!((faded - 0.25).abs() < 1e-3, "{faded}");
+    assert_eq!(transform(0.0), "GenericTransform([Rotate(Angle(0.0))])");
+    assert_eq!(transform(0.25), "GenericTransform([Rotate(Angle(90.0))])");
 }
 
 /// Paints the list in a pane, in this machine's theme, to the file

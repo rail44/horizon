@@ -269,7 +269,7 @@ impl State {
 }
 
 /// The badge a session's state is said by on its icon, where it is in one:
-/// in a color of the state's, pulsing while it is at work.
+/// in a color of the state's, turning while it is at work.
 fn badge(session: &Session) -> Option<Badge> {
     let word = list::chip(session)?;
     let tone = match (session.activity.as_ref()).and_then(|activity| activity.attention) {
@@ -280,7 +280,7 @@ fn badge(session: &Session) -> Option<Badge> {
     };
     Some(Badge {
         tone,
-        pulsing: word == "working",
+        turning: word == "working",
     })
 }
 

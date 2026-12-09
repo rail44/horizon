@@ -306,7 +306,7 @@ pub fn gallery() -> El {
                         BadgedIcon {
                             icon: Icon::TerminalWindow.view(),
                             badge: Accessor::value(
-                                badge.map(|(tone, pulsing)| Badge { tone, pulsing }),
+                                badge.map(|(tone, turning)| Badge { tone, turning }),
                             ),
                         }
                         .view()

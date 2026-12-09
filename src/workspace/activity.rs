@@ -46,7 +46,7 @@ pub(super) enum Dot {
     Failed,
     /// It finished something its person has not looked at.
     Unseen,
-    /// It is at work: the dot fades in and out.
+    /// It is at work: a ring turns in place of the dot.
     Working,
 }
 
@@ -61,7 +61,7 @@ impl Dot {
         };
         Badge {
             tone,
-            pulsing: self == Self::Working,
+            turning: self == Self::Working,
         }
     }
 }

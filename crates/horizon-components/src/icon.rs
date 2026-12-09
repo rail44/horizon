@@ -16,22 +16,38 @@ mod styles {
         .icon { flex: none; width: var(--u16); height: var(--u16); }
         /* A size up from an icon's own; a badge on its top right corner,
            rimmed in the ground, closer in than the corner so it stays
-           within a line as tall as the icon and a little more. */
+           within a line as tall as the icon and a little more. The badge
+           is in its tone itself, not the tone made readable on a chip's
+           tint: it is on the ground. */
         .badged { position: relative; flex: none; display: flex; }
         .badged > svg { width: calc(var(--u4) * 5); height: calc(var(--u4) * 5); }
         .badge { display: none; position: absolute;
                  right: calc(var(--u2) * -1); top: calc(var(--u2) * -0.5);
                  width: calc(var(--u2) * 3); height: calc(var(--u2) * 3);
                  box-sizing: border-box; border-radius: 50%;
-                 border: calc(var(--line) * 1.5) solid var(--background); }
-        .badge.muted { display: block; background: var(--chip-muted-text); }
-        .badge.accent { display: block; background: var(--chip-accent-text); }
-        .badge.success { display: block; background: var(--chip-success-text); }
-        .badge.info { display: block; background: var(--chip-info-text); }
-        .badge.warning { display: block; background: var(--chip-warning-text); }
-        .badge.danger { display: block; background: var(--chip-danger-text); }
-        .badge.pulsing { animation: pulsing 1s ease-in-out infinite alternate; }
-        @keyframes pulsing { from { opacity: 1; } to { opacity: 0.25; } }
+                 border: calc(var(--line) * 1.5) solid var(--background);
+                 background: var(--tone); }
+        .badge.muted { display: block; --tone: var(--text-muted);
+                       --tone-faint: var(--chip-muted-surface); }
+        .badge.accent { display: block; --tone: var(--accent);
+                        --tone-faint: var(--chip-accent-surface); }
+        .badge.success { display: block; --tone: var(--success);
+                         --tone-faint: var(--chip-success-surface); }
+        .badge.info { display: block; --tone: var(--info);
+                      --tone-faint: var(--chip-info-surface); }
+        .badge.warning { display: block; --tone: var(--warning);
+                         --tone-faint: var(--chip-warning-surface); }
+        .badge.danger { display: block; --tone: var(--danger);
+                        --tone-faint: var(--chip-danger-surface); }
+        /* At work: a ring a size up, faint, a quarter of it in the tone,
+           turning. */
+        .badge.turning { width: calc(var(--u2) * 4.5); height: calc(var(--u2) * 4.5);
+                         right: calc(var(--u2) * -1.75); top: calc(var(--u2) * -1.25);
+                         border-width: calc(var(--line) * 2);
+                         border-color: var(--tone-faint); border-top-color: var(--tone);
+                         background: var(--background);
+                         animation: turning 1s linear infinite; }
+        @keyframes turning { to { transform: rotate(1turn); } }
     "}
 }
 
@@ -97,11 +113,11 @@ impl Component for Icon {
 }
 
 /// A dot on an icon's corner: something said of what the icon stands for,
-/// in `tone`, pulsing while it is at work.
+/// in `tone`; while it is at work, a ring turning in place of the dot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Badge {
     pub tone: Tone,
-    pub pulsing: bool,
+    pub turning: bool,
 }
 
 /// `icon` a size up from an icon's own, with a [`Badge`] on its top right
@@ -124,8 +140,8 @@ impl Component for BadgedIcon {
                 Tone::Warning => styles::WARNING,
                 Tone::Danger => styles::DANGER,
             });
-            let pulsing = (badge.is_some_and(|badge| badge.pulsing)).then_some(styles::PULSING);
-            (tone, pulsing)
+            let turning = (badge.is_some_and(|badge| badge.turning)).then_some(styles::TURNING);
+            (tone, turning)
         });
         el("span").class(styles::BADGED).child(icon).child(drawn)
     }
