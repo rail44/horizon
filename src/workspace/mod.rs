@@ -98,7 +98,7 @@ pub(crate) mod styles {
         /* (The grounds of its buttons as far in from its frame above and
            below as from its end.) */
         .tab-label { position: relative; flex: 1; min-width: 0; display: flex;
-                     padding: var(--u4) var(--u4) var(--u4) var(--u8);
+                     padding: var(--u2) var(--u2) var(--u2) var(--u8);
                      border: var(--line) solid transparent; border-radius: var(--radius);
                      font-size: var(--body-size); line-height: calc(var(--u4) * 6);
                      color: var(--text-muted); cursor: pointer; }
@@ -132,7 +132,7 @@ pub(crate) mod styles {
         .tab-label:hover .close { opacity: 1; }
         .tab-label .close:hover { background: var(--hover); }
         .tabs > .new-tab { width: var(--u28); margin-left: auto; padding: 0;
-                          min-height: calc(var(--u4) * 8 + var(--line) * 2); }
+                          min-height: calc(var(--u4) * 6 + var(--u2) * 2 + var(--line) * 2); }
         .tabs.cursor .tab-label.active { background: var(--selection); border-color: var(--accent); }
         .tabs.drop { border-radius: var(--radius); background: var(--selected); }
         .tab-label.cursor { background: var(--selection); }
