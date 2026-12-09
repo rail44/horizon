@@ -245,8 +245,12 @@ An entry does not say which version of ACP its agent speaks.
   file the archive says can be run is made one by the shell
   (`files.set-executable`): WASI's files have no way to. The version
   unpacked is kept beside it, and another is downloaded only when the
-  index names another. The work is done in pieces, yielding to the shell
-  between them, as a poll of the extension may go on for only so long.
+  index names another. The work is done in pieces of a megabyte, yielding
+  to the shell between them, as a poll of the extension may go on for
+  only so long; each read or write of a file, and each read of what is
+  downloaded, waits for a turn of the extension's, so a piece is read or
+  written at once (the shell takes as much in one) and is a turn, not
+  the sixteen of wasmtime's 64 KiB.
   The agent started runs as the shell's child, outside any sandbox, as an
   agent the configuration names by its command does.
 - **An agent is being started, running, or neither.** A start waits on

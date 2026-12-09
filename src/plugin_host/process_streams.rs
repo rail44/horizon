@@ -30,12 +30,21 @@ impl<D> StreamProducer<D> for OutputBytes {
         let Some(output) = &mut self.get_mut().0 else {
             return Poll::Ready(Ok(StreamResult::Dropped));
         };
+        let room = destination.remaining(store)?;
         // (A read of nothing asks only whether the stream goes on.)
-        if destination.remaining(store)? == Some(0) {
+        if room == Some(0) {
             return Poll::Ready(Ok(StreamResult::Completed));
         }
         match output.poll_recv(cx) {
-            Poll::Ready(Some(bytes)) => {
+            Poll::Ready(Some(mut bytes)) => {
+                // What has come besides goes in the same read, as far as
+                // it has room: each read is a turn of the plugin's.
+                let room = room.unwrap_or(usize::MAX);
+                while bytes.len() < room
+                    && let Ok(more) = output.try_recv()
+                {
+                    bytes.extend_from_slice(&more);
+                }
                 destination.set_buffer(VecBuffer::from(bytes));
                 Poll::Ready(Ok(StreamResult::Completed))
             }

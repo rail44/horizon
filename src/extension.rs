@@ -639,6 +639,12 @@ fn listed_commands(
         .collect()
 }
 
+/// The most bytes one read or write of an extension's file takes. Each
+/// waits for a turn of the extension's, as the file is read or written on
+/// a thread of its own, so a large file read or written a piece at a time
+/// takes as many turns as it has pieces; wasmtime's own is 64 KiB.
+const IO_MOST: std::num::NonZeroUsize = std::num::NonZeroUsize::new(1 << 20).unwrap();
+
 impl Extension {
     /// The extension whose component is at `file`.
     pub fn load(file: &Path) -> Result<Self, String> {
@@ -738,6 +744,7 @@ impl Extension {
         failed: Failure,
     ) -> Result<Running, String> {
         let mut wasi = WasiCtxBuilder::new();
+        wasi.max_io_size(IO_MOST);
         let mut in_data = false;
         let mut writable = Vec::new();
         let named = (self.read.iter().map(|named| (named, FsPerms::ReadOnly)))

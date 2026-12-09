@@ -24,7 +24,10 @@ use crate::wait::Doing;
 /// Where the registry's index is.
 const INDEX: &str = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 
-/// How much is written between yields to the shell.
+/// How much is read or written at once, and between yields to the shell:
+/// each read or write of a file, or of what is downloaded, waits for a
+/// turn of the extension's, so a large one is fewer turns. (The shell
+/// takes as much in one, `src/extension.rs`'s `IO_MOST`.)
 const PIECE: usize = 1 << 20;
 
 #[derive(Deserialize)]
@@ -131,7 +134,7 @@ async fn download(url: &str, file: &Path) -> Result<[u8; 32], String> {
     let mut written = std::fs::File::create(file).map_err(|error| said(&error))?;
     let mut digest = sha2::Sha256::new();
     loop {
-        let (_, bytes) = body.read(Vec::with_capacity(64 * 1024)).await;
+        let (_, bytes) = body.read(Vec::with_capacity(PIECE)).await;
         if bytes.is_empty() {
             break;
         }
@@ -289,6 +292,7 @@ async fn unpack(url: &str, cmd: &str, archive: &Path, into: &Path) -> Result<(),
     let said = |error: &dyn std::fmt::Display| format!("{url}: {error}");
     let named = url.to_ascii_lowercase();
     let file = std::fs::File::open(archive).map_err(|error| said(&error))?;
+    let file = std::io::BufReader::with_capacity(PIECE, file);
     if named.ends_with(".tar.gz") || named.ends_with(".tgz") {
         untar(flate2::read::GzDecoder::new(file), into).await
     } else if named.ends_with(".tar.bz2") || named.ends_with(".tbz2") {
@@ -310,21 +314,17 @@ async fn write_out(mut from: impl Read, to: &Path, run: bool) -> Result<(), Stri
         std::fs::create_dir_all(parent).map_err(|error| said(&error))?;
     }
     let mut written = std::fs::File::create(to).map_err(|error| said(&error))?;
-    let mut buffer = vec![0; 64 * 1024];
-    let mut since = 0;
+    let mut piece = Vec::with_capacity(PIECE);
     loop {
-        let read = from.read(&mut buffer).map_err(|error| said(&error))?;
-        if read == 0 {
+        piece.clear();
+        (from.by_ref().take(PIECE as u64))
+            .read_to_end(&mut piece)
+            .map_err(|error| said(&error))?;
+        if piece.is_empty() {
             break;
         }
-        written
-            .write_all(&buffer[..read])
-            .map_err(|error| said(&error))?;
-        since += read;
-        if since >= PIECE {
-            since = 0;
-            wit_bindgen::yield_async().await;
-        }
+        written.write_all(&piece).map_err(|error| said(&error))?;
+        wit_bindgen::yield_async().await;
     }
     drop(written);
     if run {
@@ -357,7 +357,7 @@ async fn untar(from: impl Read, into: &Path) -> Result<(), String> {
     Ok(())
 }
 
-async fn unzip(from: std::fs::File, into: &Path) -> Result<(), String> {
+async fn unzip(from: impl Read + std::io::Seek, into: &Path) -> Result<(), String> {
     let mut archive = zip::ZipArchive::new(from).map_err(|error| error.to_string())?;
     for at in 0..archive.len() {
         let file = archive.by_index(at).map_err(|error| error.to_string())?;
