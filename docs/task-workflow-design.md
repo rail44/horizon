@@ -1,6 +1,6 @@
 # ワークフロー
 
-Status: 草案。オーナーが通読し「この書いている内容には違和感ありません」(2026-12-09)。実装の計画はまだない。何も作っていない。
+Status: 草案。オーナーが通読し「この書いている内容には違和感ありません」(2026-12-09)。実装の計画(下の「実装の計画」)は相談中。何も作っていない。
 
 人が繰り返している手順(エージェントを選ぶ、指示する、止まったら答える、レビューさせる、直させる)を、フローとして書いて Horizon に進めさせる。
 
@@ -81,6 +81,35 @@ prompt = "ブランチを main に fast-forward で取り込む。人の承認�
 **承認。** フローを始める前の承認は、エージェントが会話で計画とフローを示し、人が会話で答えることで行う。取り込みのように承認の要る操作は、セッションが提案し、ハーネスの承認で人が答える。Horizon に承認の仕組みは足さない。
 
 **記録。** どのフローがどの段階にいるか、判定の結果を、プロジェクトごとのログに書く。Horizon が再起動したら、そこから続ける。
+
+## 実装の計画
+
+### どこで動かすか
+
+**フローを進めるものは、新しい拡張 `plugins/flows` に置く。** 定義の読み込み、検証、段階を進める処理は、拡張に依らないクレート `crates/horizon-flow` に置き、セッションなしでテストする。
+
+- 拡張がエージェントのセッションを動かす経路は、すでにある。`horizon-ext:agent/sessions` で、起こす、依頼を送る、メッセージの流れを読む。wiki の拡張が、コメントへの返答に使っている(`plugins/wiki/src/answer.rs`)。
+- フロー 1 本を、拡張がホストするセッション(`horizon:ui/hosted-sessions`)にする。ワークスペースが保持している間は拡張が動き、再起動の後は `resume` で戻り、セッションの一覧に今の段階と、人を待っていること(`attention`)が出て、終了の操作が中止になる。
+- `horizon-agent` には置かない。1 つのエージェント実装であり、他のハーネスのセッションを動かせない。シェル本体にも置かない。
+
+**decision model は、拡張が、シェルの `horizon:ui/network` を通して自分で呼ぶ。** `horizon-agent` を経由しない(オーナー: 「workflowを使いたいだけなのにhorizon-agentの存在を必要とするのはなんだか変」「horizon-agentの側から見ても、acpの境界を越えた機能のためになにかを公開するのはおかしい」)。
+
+- decision model は、`config.toml` の `decision_url` に JSON を POST して答えを受け取る HTTP のサービスである(`agent/src/decision.rs`)。
+- 拡張が外へ出る経路は `network.fetch(url)` で、シェルが代わりに https の GET を行い、行き先のホストごとに人が許可する(`docs/extension-boundary-design.md` の "What an extension reaches outside, and who permits it"、`src/fetch.rs`)。
+- 今の `fetch` には、POST、本文、ヘッダーがない。`network` に、それらを渡せる呼び出しを足す。
+- 未決: 鍵(`Authorization` ヘッダーに入れる、環境変数の値)をどう渡すか。
+
+### 順番
+
+1. **`network` に POST を足す。** メソッド、ヘッダー、本文。鍵の渡し方を決めてから。
+2. **`horizon-ext:agent/sessions` の `session-start` に、ハーネスを選ぶ欄を足す。** `hosted-sessions` の `session-start` には、すでに `variant` がある。
+3. **`crates/horizon-flow` と `plugins/flows`。** 直列の段階、`on` の分岐、`max` を持つフローを、最後まで進める。テストは、台本どおりに動くエージェント(`crates/horizon-scripted-agent`)で行う。
+4. **始める経路。** CLI と、エージェント向けの MCP のツール。
+5. **止まったとき。** 一覧に出し、人が答えた後に判定し直す。
+6. **並行と合流。**
+7. **ハーネスとモデルの選択(route)。**
+8. **フローをまたぐセッション(`sessions.toml`)。**
+9. **上流のエージェントへの通知。** MCP サーバーは、自分がどのセッションに付いているかを知らない(`src/agent_program.rs` が `HORIZON_SESSION_ID` を外している)。フローを始めたセッションを特定する仕組みが要る。それまでは、止まったフローには人が答える。
 
 ## 前提にしたオーナーの言葉
 
