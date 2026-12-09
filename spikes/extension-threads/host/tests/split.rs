@@ -79,9 +79,9 @@ fn the_work_side_goes_on_between_frames_and_the_ui_side_answers_from_its_copy() 
     eprintln!(
         "unpacked {} MiB; seen idle by the UI side after {idle_at:?} and {frames} frames \
          (busy first seen at frame {busy_seen:?}, esc taken in {taken_while_busy}); \
-         {} values set, {copies_given} copies given; longest UI call {:?}; work side ran {ran:?}",
+         (sends, values) {:?}, {copies_given} copies given; longest UI call {:?}; work side ran {ran:?}",
         UNPACKED >> 20,
-        link.sets(),
+        link.sent(),
         ui.longest,
     );
     // The UI side answered at once all along: no call waited on the work.
@@ -115,4 +115,118 @@ fn a_message_reaches_the_work_side_without_waiting_for_a_frame() {
     std::fs::remove_dir_all(&lent).unwrap();
 
     eprintln!("from the post to the work side's first set: {began:?}");
+}
+
+/// How many pairs the guest sets.
+const PAIRS: u64 = 100_000;
+
+/// Frames drawn back to back until the UI side's copy of `left` is the
+/// last pair: how many, and in how many `left` and `right` differed.
+fn frames_until_last_pair(ui: &mut Ui, left: &str, right: &str) -> (u32, u32) {
+    let began = Instant::now();
+    let (mut frames, mut apart) = (0, 0);
+    while began.elapsed() < Duration::from_secs(60) {
+        ui.frame().unwrap();
+        let (l, r) = (ui.number(left).unwrap(), ui.number(right).unwrap());
+        frames += 1;
+        if l != r {
+            apart += 1;
+        }
+        if l == PAIRS && r == PAIRS {
+            return (frames, apart);
+        }
+    }
+    panic!("the last pair never reached the UI side");
+}
+
+#[test]
+fn what_the_work_side_sets_before_it_stops_to_wait_reaches_a_frame_together() {
+    let compiled = Arc::new(compile(&component()).unwrap());
+    let link = Link::new();
+    let lent = lent();
+    let worker = work(compiled.clone(), link.clone(), &lent);
+    let mut ui = Ui::new(&compiled, link.clone()).unwrap();
+
+    // Each value sent as it is set: a frame can begin between the two.
+    assert!(ui.key("P").unwrap());
+    let alone = frames_until_last_pair(&mut ui, "left-alone", "right-alone");
+    // Sent together each time the work stops to wait.
+    assert!(ui.key("p").unwrap());
+    let together = frames_until_last_pair(&mut ui, "left", "right");
+
+    assert!(ui.key("q").unwrap());
+    worker.join().unwrap().unwrap();
+    std::fs::remove_dir_all(&lent).unwrap();
+
+    eprintln!(
+        "{PAIRS} pairs: sent apart, {} of {} frames saw them differ; \
+         sent together, {} of {}; (sends, values) {:?}",
+        alone.1,
+        alone.0,
+        together.1,
+        together.0,
+        link.sent()
+    );
+    assert_eq!(together.1, 0);
+}
+
+#[test]
+fn a_computation_that_never_waits_holds_the_work_sides_other_calls_but_can_be_ended() {
+    let compiled = Arc::new(compile(&component()).unwrap());
+    let link = Link::new();
+    let lent = lent();
+
+    // Unhindered, a ping is answered at once.
+    let worker = work(compiled.clone(), link.clone(), &lent);
+    let mut ui = Ui::new(&compiled, link.clone()).unwrap();
+    link.ping();
+    let began = Instant::now();
+    while link.pongs.lock().unwrap().is_empty() {
+        assert!(began.elapsed() < Duration::from_secs(10));
+        std::thread::yield_now();
+    }
+
+    // While the work side computes, the UI side still answers, and a ping
+    // waits for the computation to end.
+    assert!(ui.key("c").unwrap());
+    while link.latest("state").as_deref() != Some(b"crunching") {
+        std::thread::yield_now();
+    }
+    let crunching = Instant::now();
+    link.ping();
+    while link.latest("state").as_deref() != Some(b"crunched") {
+        ui.frame().unwrap();
+        ui.key("esc").unwrap();
+        std::thread::sleep(FRAME);
+    }
+    let crunched = crunching.elapsed();
+    while link.pongs.lock().unwrap().len() < 2 {
+        std::thread::yield_now();
+    }
+    let pongs = link.pongs.lock().unwrap().clone();
+
+    // Ended in the middle of another.
+    assert!(ui.key("c").unwrap());
+    while link.latest("state").as_deref() != Some(b"crunching") {
+        std::thread::yield_now();
+    }
+    let halted = Instant::now();
+    link.halt();
+    let ended = worker.join().unwrap();
+    let halted = halted.elapsed();
+    std::fs::remove_dir_all(&lent).unwrap();
+
+    eprintln!(
+        "pong unhindered {:?}; computed for {crunched:?}, the ping asked during it answered \
+         after {:?}; longest UI call {:?}; halted in {halted:?}: {}",
+        pongs[0],
+        pongs[1],
+        ui.longest,
+        ended.as_ref().err().map(|error| format!("{error:?}")).unwrap_or_default().lines().next().unwrap_or("")
+    );
+    // Yielding at each tick does not let another call into the instance.
+    assert!(pongs[1] > crunched / 2, "{:?} {crunched:?}", pongs[1]);
+    assert!(ended.is_err(), "the work side was ended");
+    assert!(halted < Duration::from_millis(100), "{halted:?}");
+    assert!(ui.longest < Duration::from_millis(5), "{:?}", ui.longest);
 }
