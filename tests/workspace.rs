@@ -1118,6 +1118,28 @@ fn a_panes_icon_on_its_tabs_label_pressed_shows_it_with_the_focus() {
     assert!(opened.model(|model| model.is_active_pane(panes[0])));
 }
 
+/// A tab's close button is a square as tall as the label's line, as the
+/// ground under a pane's icon after the title is.
+#[test]
+fn a_tabs_close_button_is_as_square_as_a_panes_icon_after_the_title() {
+    let opened = open();
+    opened.chord();
+    opened.character("s");
+    opened.settle();
+    let label = opened.all("tab-label")[0];
+    let icon = horizon_ui::testing::find(&opened.app, label, "pane-icon")[1];
+    let close = opened.all("close")[0];
+    let document = opened.app.document();
+    let document = document.borrow();
+    let size = |node| {
+        let rect = document.get_client_bounding_rect(node).expect("a box");
+        (rect.width, rect.height)
+    };
+    let (width, height) = size(close);
+    assert_eq!(width, height);
+    assert_eq!(size(icon), (width, height));
+}
+
 /// Paints the strip over tabs of a terminal, of three panes, and of seven,
 /// in this machine's theme, to the file `HORIZON_STRIP_OUT` names (a PPM):
 /// a picture for a person to look at. Run by hand.

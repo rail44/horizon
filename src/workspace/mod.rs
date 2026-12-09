@@ -121,7 +121,9 @@ pub(crate) mod styles {
             margin-left: calc(var(--u8) - var(--u2)); }
         .tab-label .pane-icon + .pane-icon { margin-left: var(--u4); }
         .tab-label .more-panes { flex: none; margin-left: var(--u4); font-size: var(--meta-size); }
-        .tab-label .close { flex: none; width: var(--u16); text-align: center; border-radius: var(--radius);
+        /* Square, as tall as the line, as the icons' grounds are. */
+        .tab-label .close { flex: none; width: calc(var(--u4) * 6); text-align: center;
+                            border-radius: var(--radius);
                             opacity: 0; }
         /* Apart from the icons before it, as they are from each other. */
         .tab-label .pane-icon + .close, .tab-label .more-panes + .close { margin-left: var(--u8); }
