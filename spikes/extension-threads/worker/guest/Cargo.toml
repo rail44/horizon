@@ -1,0 +1,14 @@
+[package]
+name = "spike-worker-guest"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = { version = "0.64", features = ["async", "async-spawn", "inter-task-wakeup"] }
+horizon-session-model = { path = "../../../../crates/horizon-session-model" }
+agent-client-protocol-schema = { version = "=1.22.0", default-features = false, features = ["unstable_protocol_v2", "unstable_session_fork", "unstable_session_cursors", "unstable_session_options"] }
+serde_json = "1.0"

@@ -1,0 +1,50 @@
+package spike:worker;
+
+/// Work kept apart from the UI thread: a session's log folded into what its
+/// pane shows, the fold kept from one call to the next.
+interface fold {
+    /// What changed in what the pane shows since it was last asked.
+    record shown {
+        /// How many units there are now.
+        units: u32,
+        /// Each unit that changed, by its place, as it is worded.
+        changed: list<tuple<u32, string>>,
+    }
+
+    /// Only `async` functions cross: a plain one would hold the UI
+    /// thread until the worker answered, so a folder is made by `open`
+    /// and not by a constructor.
+    resource folder {
+        /// A folder of the session `session`, nothing folded yet.
+        open: static async func(session: string) -> folder;
+        /// Folds `messages` in, each a `session/update`; how many were read.
+        push: async func(messages: list<string>) -> u32;
+        /// What changed since it was last asked.
+        shown: async func() -> shown;
+    }
+}
+
+/// The extension on the UI thread, called by the host.
+interface ui {
+    /// Opens a session's log, folded by a `folder` it imports.
+    open: async func(log: list<string>);
+    /// Opens a session's log, folded here, by the export of its own.
+    open-here: func(log: list<string>);
+    /// One more message.
+    update: async func(message: string);
+    /// The key `key` is pressed: whether it is taken.
+    key: func(key: string) -> bool;
+    /// How many units are shown, and the bytes they are worded in.
+    shown: func() -> tuple<u32, u64>;
+    /// Lets the folder go.
+    close: func();
+}
+
+/// One component, instantiated twice: on the UI thread, where `fold` is
+/// imported, and on a thread of its own, whose `fold` export the host
+/// joins the other's import to.
+world extension {
+    import fold;
+    export fold;
+    export ui;
+}

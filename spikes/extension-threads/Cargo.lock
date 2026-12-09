@@ -1575,6 +1575,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "spike-worker-guest"
+version = "0.1.0"
+dependencies = [
+ "agent-client-protocol-schema",
+ "horizon-session-model",
+ "serde_json",
+ "wit-bindgen",
+]
+
+[[package]]
+name = "spike-worker-host"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "tokio",
+ "wasmtime",
+ "wasmtime-wasi",
+]
+
+[[package]]
 name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
