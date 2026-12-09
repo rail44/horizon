@@ -1550,6 +1550,37 @@ fn a_working_program_s_tab_has_the_working_dot() {
     assert_eq!(reporting.dots(0), ["working"]);
 }
 
+/// The dot sits on the top right corner of its pane's icon, inside the
+/// tab's label: not at the top of the label's line, which is taller than
+/// the icon.
+#[test]
+fn a_dot_is_at_its_icons_corner() {
+    use horizon_workspace::types::ProgramState;
+    let opened = open();
+    let reporting = Reporting::of(&opened);
+    reporting.says("working", "", ProgramState::Working);
+    opened.settle();
+    let label = opened.all("tab-label")[0];
+    let pane_icon = horizon_ui::testing::find(&opened.app, label, "pane-icon")[0];
+    let dot = horizon_ui::testing::find(&opened.app, label, "dot")[0];
+    let document = opened.app.document();
+    let document = document.borrow();
+    let rect = |node| document.get_client_bounding_rect(node).expect("a box");
+    let icon = document.get_node(pane_icon).unwrap().children[0];
+    let (label, icon, dot) = (rect(label), rect(icon), rect(dot));
+    let middle = (dot.x + dot.width / 2., dot.y + dot.height / 2.);
+    let corner = (icon.x + icon.width, icon.y);
+    assert!(
+        (middle.0 - corner.0).abs() <= dot.width / 2.
+            && (middle.1 - corner.1).abs() <= dot.height / 2.,
+        "the dot's middle {middle:?} is off the icon's corner {corner:?}"
+    );
+    assert!(
+        dot.y >= label.y,
+        "the dot {dot:?} is above the label {label:?}"
+    );
+}
+
 #[test]
 fn a_blocked_program_s_tab_has_the_waiting_dot_and_its_session_says_what_it_asks() {
     use horizon_workspace::types::ProgramState;

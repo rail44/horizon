@@ -109,7 +109,7 @@ pub(crate) mod styles {
         /* Its panes, each by its icon, the one it is titled after before
            the title and the others after it; a dot at an icon's corner
            where its session is doing something, rimmed in the ground. */
-        .tab-label .pane-icon { position: relative; flex: none; display: flex; align-items: center;
+        .tab-label .pane-icon { position: relative; flex: none; align-self: center; display: flex;
                            margin-right: var(--u8); }
         .tab-label .title + .pane-icon, .tab-label .pane-icon + .pane-icon, .tab-label .pane-icon + .more-panes {
             margin-left: var(--u8); margin-right: 0; }
