@@ -1,6 +1,7 @@
 # Extensions off the UI thread
 
-Status: the shape below is agreed; nothing of it is built.
+Status: built, with the agent extension's fetching and unpacking as its
+first use. The decisions are on the board (#150).
 
 ## The problem
 
@@ -50,52 +51,59 @@ no `uses` entry of its own. What it `provides` to others is served by the
 instance its views are in, as now.
 
 The first use is the agent extension's fetching and unpacking of an agent
-(`plugins/agent/src/registry.rs`): one `async` function, served by the
-second instance. The ACP client and the views stay in the one instance
+(`plugins/agent/src/registry.rs`), served by the second instance. The ACP client and the views stay in the one instance
 they are in.
 
-## What it takes
+## How it is built
 
-In the host. The consumer's side needs nothing: an `async` call into a
-provided interface is carried as `Carried` values, answered through a
-oneshot, and its waker (`Woken`, `Wake`) is already told from other
-threads (`src/plugin_host/link.rs`). The provider's side, smallest first:
+In the macro (`crates/horizon-ui-macros/src/plugin.rs`), `background`
+puts each interface in the world as an import and as an export, and in
+the manifest.
 
-1. `Serving::call` wakes the page before it sends the answer
-   (`src/provided.rs`); across threads the page may look and find
-   nothing. Send, then wake.
-2. `Serving` is `Rc`, `RefCell` and `Cell`, and the work it hands out
-   (`Job`, `Calling`) is not `Send`.
-3. A store without views: the document's imports panic off the UI thread
-   (`horizon_ui::host`'s `shared()` expects an `App`) where they should
-   trap.
-4. Functions that are not `async`, of an interface served off the UI
-   thread, are refused when the extension is read.
-5. What drives the instance: a thread, a current-thread runtime,
-   `run_concurrent` over the calls sent to it, the watchdog told of each
-   poll, what it said when it trapped sent back, and the store dropped on
-   its own thread.
-6. What the instance leaves for the shell (`Left`, `Asked`) is taken
-   only after a poll on the UI thread (`Loaded::take_left`). From another
-   thread it is sent, and the page woken.
-7. The shell's providers (`src/workspace/extension_calls.rs`) hold what
-   stands for the instance on its thread where they hold a `Hold`:
-   whether it is idle, letting it go, reading it again, what
-   `src/workspace/hosted.rs` calls.
+In the host:
 
-What is unsure: wakes lost between threads; an instance found idle while
-a call to it is on its way; the calls under way when the extension is
-read again.
+- **Read** (`src/extension.rs`). An interface the manifest names in
+  `background` is one the component exports, may be imported with no
+  `uses` entry, and is refused if one of its functions is not `async`.
+  It is not among what the extension `provides`: the shell knows nothing
+  of it.
+- **The second instance** (`src/plugin_host/background.rs`). The
+  extension's instance (`Loaded`) holds it. It is made by the first call
+  into one of its interfaces, on a thread of its own: the same component,
+  a store of its own, the WASI context made again from the manifest's
+  `access`, and what answers `fetch` and `start` permits. It serves calls
+  as a provider does (`crate::provided::Serving`), which stays on that
+  thread.
+- **A call.** The first instance's `async` import leaves the call for
+  the shell as a call into another extension's interface is left
+  (`src/plugin_host/link.rs`); `Loaded::carry_out` sends those of a
+  `background` interface to the second instance's thread, and the others
+  to the shell's providers as before. The answer comes back through the
+  call's oneshot, which wakes the first instance from that thread.
+- **What the second instance asks of the shell** (a person's permit for
+  a fetch) is left where the first's is, and the first's thread is woken
+  to do it.
+- **No page.** What changes the page, or follows it, traps in the second
+  instance.
+- **Limits.** The second instance is held to the memory limit and not to
+  `CALL_LIMIT`. It ends with the first: its wasm is stopped at the
+  engine's next epoch, and what it waits for is dropped with its store.
+  If it traps, the calls it left unanswered are answered with what it
+  said, which ends the first instance as an unanswered call into a
+  provider does.
 
-In the agent extension: the fetch and unpack behind an interface of its
-own, called from where `registry` is called now.
+In the agent extension, `plugins/agent/wit/registry.wit` has `make-ready`
+and `refresh`; `registry.rs`'s `command` and `refresh` await them, and
+keep what a session is shown as (the entry's name and icon) in the first
+instance from what `make-ready` gives.
+
+Tested by `tests/preview.rs` (work in the second instance that goes on
+past a call's limit is answered; a change to the page there is refused
+and said) and by the registry's tests in `tests/agent_view.rs`, which now
+download and unpack in the second instance.
 
 Open:
 
-- What the second instance may reach: the fetch and unpack need the
-  extension's `fetch` and `write` access.
-- What ends work under way there (the first spike ended a computation
-  that never waits by trapping its store).
 - Telling when an extension holds the UI thread, and saying which: today
   a poll that outlasts `CALL_LIMIT` (5 s) ends the extension, and nothing
   shorter is told.
@@ -106,6 +114,11 @@ Open:
   of a session into what its pane shows (`apply`, `adapt`) moves: on the
   UI thread it takes 2 to 25 ms as a log of 0.2 to 4.4 MiB is opened and
   1 to 6 ms an update (below).
+- The download and unpacking of the problem above have not been measured
+  again with the second instance.
+- What the second instance asks of the shell beyond the page (a URL
+  opened, a session shown) is done as the first's is; nothing holds it to
+  less.
 
 ## What crosses synchronously today
 

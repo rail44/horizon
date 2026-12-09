@@ -379,16 +379,29 @@ pub fn offered(compiled: &Compiled) -> Result<(), String> {
         .map_err(said)
 }
 
-/// The plugin `compiled` in a store of its own, given `wasi` and `asks`,
-/// its tasks started; `wake` wakes the page when its future is to be
-/// polled, and `failed` is told what it said if it traps.
 /// What of the machine's files a plugin is lent: its WASI context, with
 /// the directories it reads and writes in, and those it writes in.
 pub struct Lent {
     pub wasi: WasiCtx,
     pub writable: Vec<std::path::PathBuf>,
+    /// The same context again, for its second instance, if its manifest
+    /// names a `background`.
+    pub background: Option<WasiCtx>,
 }
 
+/// What a plugin may reach outside the page, as `asks` gives it.
+fn reaching(asks: &Asks) -> Option<Reaching> {
+    (asks.permits.as_ref()).map(|permits| Reaching {
+        extension: permits.extension.clone(),
+        declared: permits.declared.clone(),
+        permits: permits.permits.clone(),
+        fetcher: permits.fetcher.clone(),
+    })
+}
+
+/// The plugin `compiled` in a store of its own, given `lent` and `asks`,
+/// its tasks started; `wake` wakes the page when its future is to be
+/// polled, and `failed` is told what it said if it traps.
 pub fn instantiate(
     compiled: &Compiled,
     lent: Lent,
@@ -404,6 +417,7 @@ pub fn instantiate(
     let left = Arc::new(Mutex::new(Left::default()));
     let held = Arc::new(Mutex::new(HashSet::new()));
     let laid_out = LaidOut::default();
+    let (says, ended) = tokio::sync::watch::channel(None);
     let mut store = Store::new(
         &compiled.engine,
         State {
@@ -418,17 +432,14 @@ pub fn instantiate(
             workspace: (asks.workspace.as_ref()).map(|workspace| workspace.feed.clone()),
             cursored: HashSet::new(),
             jobs: 0,
-            uses,
+            uses: uses.clone(),
             held: held.clone(),
             laid_out: laid_out.clone(),
             agent_program: asks.agent_program.clone(),
-            writable: lent.writable,
-            permits: (asks.permits.as_ref()).map(|permits| Reaching {
-                extension: permits.extension.clone(),
-                declared: permits.declared.clone(),
-                permits: permits.permits.clone(),
-                fetcher: permits.fetcher.clone(),
-            }),
+            writable: lent.writable.clone(),
+            permits: reaching(&asks),
+            background: None,
+            background_ended: ended,
         },
     );
     store.limiter(|state| &mut state.limits);
@@ -477,18 +488,36 @@ pub fn instantiate(
             })
             .await?
     });
+    let woken = Arc::new(Woken {
+        asked: AtomicBool::new(false),
+        polled: AtomicBool::new(false),
+        page: wake,
+        thread: std::thread::current(),
+    });
+    let background = Background::of(
+        uses.backgrounds().to_vec(),
+        lent.background.map(|wasi| Making {
+            compiled: compiled.clone(),
+            wasi,
+            writable: lent.writable,
+            uses,
+            memory: limits.memory,
+            agent_program: asks.agent_program.clone(),
+            permits: reaching(&asks),
+            left: left.clone(),
+            held: held.clone(),
+            woken: woken.clone(),
+            says,
+        }),
+    );
     let loaded = Rc::new(Loaded {
         driving: RefCell::new(Some(driving)),
         jobs,
         left,
         asks,
         watchdog: Watchdog::over(compiled.engine.clone(), limits.call),
-        woken: Arc::new(Woken {
-            asked: AtomicBool::new(false),
-            polled: AtomicBool::new(false),
-            page: wake,
-            thread: std::thread::current(),
-        }),
+        woken,
+        background,
         began,
         failed,
         polling: Cell::new(false),

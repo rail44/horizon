@@ -72,6 +72,13 @@
 //! whole is the SDK's, which the host uses: `"horizon:ui/hosted-sessions"`
 //! (`exports::horizon::ui::hosted_sessions::Guest`).
 //!
+//! `background = [..]` names interfaces of the plugin's own, written as
+//! those it provides, that it uses itself for work kept off the UI thread
+//! (`docs/extension-threads-design.md`): the world exports and imports
+//! each, the host has a second instance of the plugin, on a thread of its
+//! own and without views, answer what the first calls, and no other
+//! extension is given them. Every function of one is `async`.
+//!
 //! ```ignore
 //! #[horizon_ui::plugin(name = "notes", title = "Notes", access(read = ["/"]))]
 //! mod notes {
@@ -131,6 +138,9 @@ struct About {
     uses: Vec<String>,
     /// The interfaces it provides to other extensions (`provides = [..]`).
     provides: Vec<String>,
+    /// The interfaces of its own it uses in the background
+    /// (`background = [..]`).
+    background: Vec<String>,
 }
 
 /// What the name of an interface an extension provides begins with: the
@@ -985,6 +995,11 @@ fn extensions(
             text.push_str(&format!("\n    export {PROVIDED}{package}/{provided};\n"));
         }
     }
+    for background in &about.background {
+        own = true;
+        text.push_str(&format!("\n    import {PROVIDED}{package}/{background};\n"));
+        text.push_str(&format!("\n    export {PROVIDED}{package}/{background};\n"));
+    }
     if own {
         wit.push(format!("{crate_directory}/wit"));
     }
@@ -1018,6 +1033,7 @@ fn manifest(about: &About, parts: &Parts, name: &str, title: &str) -> String {
         },
         "uses": about.uses,
         "provides": about.provides,
+        "background": about.background,
     });
     if let Some(opener) = &parts.opener {
         manifest["opens"] = serde_json::json!(opener.types);
@@ -1118,7 +1134,7 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
         .content
         .ok_or_else(|| error(module.ident.span(), "a module with its items in it"))?;
     let parts = Parts::of(items)?;
-    if parts.is_empty() && about.provides.is_empty() {
+    if parts.is_empty() && about.provides.is_empty() && about.background.is_empty() {
         return Err(error(
             module.ident.span(),
             "a module marked `#[view(..)]`, a function marked `#[command(..)]` or \
@@ -1136,8 +1152,12 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
     let manifest = LitByteStr::new(manifest.as_bytes(), Span::call_site());
 
     // Another extension's interface has its bindings made here.
+    let background: Vec<String> = (about.background.iter())
+        .map(|background| format!("{PROVIDED}{package}/{background}"))
+        .collect();
     let generated: Vec<&String> = (about.uses.iter())
         .filter(|used| used.starts_with(PROVIDED))
+        .chain(&background)
         .collect();
     // (The boundary's own WIT is the SDK's, beside this crate.)
     let world_name = format!("horizon-plugin:{package}/plugin");
@@ -1236,10 +1256,13 @@ pub(crate) fn plugin(arguments: TokenStream, input: TokenStream) -> TokenStream 
             about.uses = strings(&meta.value()?.parse::<ExprArray>()?)?;
         } else if meta.path.is_ident("provides") {
             about.provides = strings(&meta.value()?.parse::<ExprArray>()?)?;
+        } else if meta.path.is_ident("background") {
+            about.background = strings(&meta.value()?.parse::<ExprArray>()?)?;
         } else {
-            return Err(
-                meta.error("`name`, `title`, `access(..)`, `uses = [..]` or `provides = [..]`")
-            );
+            return Err(meta.error(
+                "`name`, `title`, `access(..)`, `uses = [..]`, `provides = [..]` or \
+                 `background = [..]`",
+            ));
         }
         Ok(())
     });

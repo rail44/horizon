@@ -32,9 +32,23 @@ mod wait;
         "session-control.begin",
         "session-control.terminate"
     ],
-    provides = ["sessions", "horizon:ui/hosted-sessions"]
+    provides = ["sessions", "horizon:ui/hosted-sessions"],
+    background = ["registry"]
 )]
 mod agent {
+    // What the extension's second instance answers (`crate::registry`).
+    impl exports::horizon_ext::agent::registry::Guest for HorizonPlugin {
+        async fn make_ready(
+            id: String,
+        ) -> Result<exports::horizon_ext::agent::registry::Ready, String> {
+            crate::registry::make_ready(id).await
+        }
+
+        async fn refresh() -> Result<String, String> {
+            crate::registry::fetch_again().await
+        }
+    }
+
     use std::rc::Rc;
 
     use crate::client::{self, Session};

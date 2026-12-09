@@ -1,0 +1,11 @@
+package horizon-ext:fixture;
+
+/// What the shell's tests have the fixture's second instance answer
+/// (`background`, `tests/preview.rs`).
+interface heavy {
+    /// The sum of the numbers below `n`, after going round without a
+    /// pause for so many milliseconds.
+    sum: async func(n: u64, milliseconds: u32) -> u64;
+    /// Makes an element, which an instance with no page cannot.
+    draw: async func();
+}

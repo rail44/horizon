@@ -558,8 +558,9 @@ impl Serving {
                 if !answered.replace(true) {
                     serving.pending.set(serving.pending.get() - 1);
                 }
-                serving.wake.wake();
-                match made {
+                // (Answered before the page is woken: whoever looks then,
+                // from another thread too, finds the answer.)
+                let made = match made {
                     Ok(Some(results)) => {
                         let _ = answer.send(results);
                         Ok(())
@@ -570,7 +571,9 @@ impl Serving {
                         let _ = answer.send(Err(format!("{error:#}")));
                         Err(error)
                     }
-                }
+                };
+                serving.wake.wake();
+                made
             })
         }
     }

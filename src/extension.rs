@@ -74,6 +74,11 @@ struct Manifest {
     /// its own package (`crate::provided`).
     #[serde(default)]
     provides: Vec<String>,
+    /// The interfaces of its own a second instance of it answers, on a
+    /// thread of its own, by their names in its own package
+    /// (`crate::plugin_host`).
+    #[serde(default)]
+    background: Vec<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -675,11 +680,28 @@ impl Extension {
             })
             .collect();
         let provides = crate::provided::exported(&compiled.component, &provided)?;
+        // What its second instance answers is of its own package too, and
+        // exported; no other extension is given it.
+        let background: Vec<String> = (manifest.background.iter())
+            .map(|interface| format!("{PROVIDED}{package}/{interface}"))
+            .collect();
+        crate::provided::exported(&compiled.component, &background)?;
         // An interface of another's it imports is one its manifest uses.
-        for (interface, _, _) in crate::provided::imported(&compiled.component) {
-            if !manifest.uses.contains(&interface) {
+        for (interface, _, functions) in crate::provided::imported(&compiled.component) {
+            if !background.contains(&interface) {
+                if !manifest.uses.contains(&interface) {
+                    return Err(format!(
+                        "it imports `{interface}`, which its manifest's `uses` does not name"
+                    ));
+                }
+                continue;
+            }
+            // (The first instance does not wait on its thread for the
+            // second's.)
+            if let Some((function, _)) = functions.iter().find(|(_, asynchronous)| !asynchronous) {
                 return Err(format!(
-                    "it imports `{interface}`, which its manifest's `uses` does not name"
+                    "`{function}` of `{interface}`, which its manifest's `background` names, \
+                     is not `async`"
                 ));
             }
         }
@@ -713,7 +735,7 @@ impl Extension {
                 fetch: manifest.access.fetch,
                 start: manifest.access.start,
             },
-            uses: Uses::new(manifest.uses)?,
+            uses: Uses::new(manifest.uses)?.with_background(background),
             provides,
         })
     }
@@ -743,32 +765,17 @@ impl Extension {
         wake: Wake,
         failed: Failure,
     ) -> Result<Running, String> {
-        let mut wasi = WasiCtxBuilder::new();
-        wasi.max_io_size(IO_MOST);
-        let mut in_data = false;
         let mut writable = Vec::new();
-        let named = (self.read.iter().map(|named| (named, FsPerms::ReadOnly)))
-            .chain(self.write.iter().map(|named| (named, FsPerms::ReadWrite)));
-        for (named, perms) in named {
-            let (directory, data) = lent(named)?;
-            in_data |= data;
-            let said = |error: &dyn std::fmt::Display| format!("{}: {error}", directory.display());
-            if matches!(perms, FsPerms::ReadWrite) {
-                std::fs::create_dir_all(&directory).map_err(|error| said(&error))?;
-                writable.push(directory.clone());
-            }
-            let path = directory.to_string_lossy();
-            wasi.preopened_dir(&directory, &*path, perms)
-                .map_err(|error| said(&error))?;
-        }
-        // What is lent of Horizon's data is where the extension would
-        // look for it: it reads the data home as Horizon's own code does.
-        if let Some(home) = data_home().filter(|_| in_data) {
-            wasi.env("HORIZON_DATA_HOME", home.to_string_lossy());
-        }
+        let wasi = self.lent_context(&mut writable)?;
+        // (Its second instance is lent the same.)
+        let background = match self.uses.backgrounds().is_empty() {
+            true => None,
+            false => Some(self.lent_context(&mut Vec::new())?),
+        };
         let lent = crate::plugin_host::Lent {
-            wasi: wasi.build(),
+            wasi,
             writable,
+            background,
         };
         let loaded = instantiate(
             &self.compiled,
@@ -788,6 +795,34 @@ impl Extension {
 }
 
 impl Extension {
+    /// The WASI context of an instance of it, with the directories its
+    /// manifest names lent; those it writes in are put in `writable`.
+    fn lent_context(&self, writable: &mut Vec<PathBuf>) -> Result<wasmtime_wasi::WasiCtx, String> {
+        let mut wasi = WasiCtxBuilder::new();
+        wasi.max_io_size(IO_MOST);
+        let mut in_data = false;
+        let named = (self.read.iter().map(|named| (named, FsPerms::ReadOnly)))
+            .chain(self.write.iter().map(|named| (named, FsPerms::ReadWrite)));
+        for (named, perms) in named {
+            let (directory, data) = lent(named)?;
+            in_data |= data;
+            let said = |error: &dyn std::fmt::Display| format!("{}: {error}", directory.display());
+            if matches!(perms, FsPerms::ReadWrite) {
+                std::fs::create_dir_all(&directory).map_err(|error| said(&error))?;
+                writable.push(directory.clone());
+            }
+            let path = directory.to_string_lossy();
+            wasi.preopened_dir(&directory, &*path, perms)
+                .map_err(|error| said(&error))?;
+        }
+        // What is lent of Horizon's data is where the extension would
+        // look for it: it reads the data home as Horizon's own code does.
+        if let Some(home) = data_home().filter(|_| in_data) {
+            wasi.env("HORIZON_DATA_HOME", home.to_string_lossy());
+        }
+        Ok(wasi.build())
+    }
+
     /// Its view of a pane `named` names (`None`: its one view).
     pub fn view(&self, named: Option<&str>) -> Option<&View> {
         match named {

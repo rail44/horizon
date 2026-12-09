@@ -42,8 +42,9 @@ the `horizon` command line.
   are paced by, the UI thread's loop. What is of the UI stays there;
   heavy work goes to a second instance of the extension on a thread of
   its own, awaited through an interface it provides, first the agent's
-  fetching and unpacking ([design](extension-threads-design.md)). Not
-  built.
+  fetching and unpacking ([design](extension-threads-design.md)). Built;
+  open: telling which extension holds the UI thread, and whether the
+  agent's ACP client moves too.
 - **Tests.** Moving from example tests to one place per fact of the
   specification (a Quint model, property tests, shared scenario
   harnesses, cargo-mutants to check a replacement). Open: the

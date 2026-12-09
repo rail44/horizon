@@ -5,7 +5,7 @@ use horizon_ui::{El, dispatched, el, stop_propagation};
 use horizon_ui::{Setter, signal};
 use keyboard_types::Key;
 
-pub const NAMES: [&str; 18] = [
+pub const NAMES: [&str; 20] = [
     "heard",
     "fetched",
     "fetched-elsewhere",
@@ -24,6 +24,8 @@ pub const NAMES: [&str; 18] = [
     "tail",
     "pair",
     "pasted",
+    "summed",
+    "drawn-in-background",
 ];
 
 pub fn view(name: &str) -> Option<El> {
@@ -36,6 +38,7 @@ pub fn view(name: &str) -> Option<El> {
         "pair" => Some(pair()),
         "pasted" => Some(pasted()),
         "tally" | "tally-dropped" | "added" => Some(provided(name)),
+        "summed" | "drawn-in-background" => Some(in_background(name)),
         "program" => Some(program()),
         // What a host the manifest names gives, and one it does not.
         "fetched" => Some(fetched("https://first.example/thing")),
@@ -387,6 +390,25 @@ fn provided(name: &str) -> El {
             });
         }
     }
+    el("div").text(move || said.get())
+}
+
+/// What the fixture's second instance answers (`background`), awaited:
+/// `summed` says a sum worked out there over 600 ms without a pause, and
+/// `drawn-in-background` has it make an element, which it cannot.
+fn in_background(name: &str) -> El {
+    use crate::fixture::horizon_ext::fixture::heavy;
+    let (said, set_said) = signal("waiting".to_string());
+    let summed = name == "summed";
+    horizon_ui::guest::spawn(async move {
+        match summed {
+            true => set_said.set(format!("summed {}", heavy::sum(10, 600).await)),
+            false => {
+                heavy::draw().await;
+                set_said.set("drawn".to_string());
+            }
+        }
+    });
     el("div").text(move || said.get())
 }
 

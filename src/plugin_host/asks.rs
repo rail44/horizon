@@ -429,12 +429,16 @@ impl Loaded {
             // (With no provided interfaces given, the answer is
             // dropped, which the plugin's task hears.)
             Asked::Provided(call) => {
-                if let Some(provided) = &self.asks.provided {
+                if self.background.answers(&call.interface) {
+                    self.background.call(call);
+                } else if let Some(provided) = &self.asks.provided {
                     (provided.call)(call);
                 }
             }
             Asked::Released(interface, id) => {
-                if let Some(provided) = &self.asks.provided {
+                if self.background.answers(&interface) {
+                    self.background.release(id);
+                } else if let Some(provided) = &self.asks.provided {
                     (provided.release)(interface, id);
                 }
             }

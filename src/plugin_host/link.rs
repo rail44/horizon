@@ -46,7 +46,11 @@ fn link_provided(
             if !state.held.lock().unwrap().remove(&(named.clone(), id)) {
                 return Ok(());
             }
-            let now = crate::provided::POLLED.with_borrow(Clone::clone);
+            // (Its own second instance's is let go of on that instance's
+            // thread, once this poll is over.)
+            let now = crate::provided::POLLED
+                .with_borrow(Clone::clone)
+                .filter(|_| !state.uses.background(&named));
             match now {
                 Some(now) => (now.release)(named.clone(), id),
                 None => {
@@ -74,7 +78,22 @@ fn link_provided(
                     })?;
                     // (The provider's instance answers once the poll this
                     // was asked in is over.)
-                    let given = answered.await;
+                    let mut given = answered.await.map_err(drop);
+                    // Unanswered by its own second instance, which
+                    // trapped: what that said is why.
+                    if given.is_err() {
+                        let mut ended = accessor.with(|mut access| {
+                            let state = access.get();
+                            (state.uses.background(&linked.interface))
+                                .then(|| state.background_ended.clone())
+                        });
+                        if let Some(ended) = &mut ended
+                            && let Ok(said) = ended.wait_for(Option::is_some).await
+                            && let Some(said) = said.clone()
+                        {
+                            given = Ok(Err(said));
+                        }
+                    }
                     accessor.with(|mut access| linked.given(&mut access, given, results))
                 })
             })?;

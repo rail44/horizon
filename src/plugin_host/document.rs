@@ -80,6 +80,7 @@ impl Host for State {
     }
 
     fn adopt_sheet(&mut self, id: String, css: String) -> wasmtime::Result<()> {
+        self.viewed()?;
         host::adopt_sheet(&id, &css);
         Ok(())
     }
@@ -178,16 +179,19 @@ impl Host for State {
     }
 
     fn relayout(&mut self) -> wasmtime::Result<()> {
+        self.viewed()?;
         relayout();
         Ok(())
     }
 
     fn effects_wait(&mut self) -> wasmtime::Result<()> {
+        self.viewed()?;
         self.left.lock().unwrap().effects_wait = true;
         Ok(())
     }
 
     fn layout_work(&mut self, any: bool) -> wasmtime::Result<()> {
+        self.viewed()?;
         self.left.lock().unwrap().layout_work = Some(any);
         Ok(())
     }

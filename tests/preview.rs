@@ -493,6 +493,37 @@ fn a_call_into_an_extension_that_does_not_come_back_is_ended() {
     assert!(started.elapsed() >= limits.call);
 }
 
+/// What an extension's manifest names in `background` is answered by a
+/// second instance of it, off the thread its views are on: work there
+/// that goes on without a pause for longer than a call may is not ended,
+/// and what it gives reaches the view that waits for it.
+#[test]
+fn what_an_extension_asks_of_its_background_is_answered_past_the_limit_on_a_call() {
+    // (The work goes on for 600 ms: on the view's instance it would be
+    // ended, as `stuck` is.)
+    let limits = Limits {
+        call: Duration::from_millis(300),
+        ..Limits::default()
+    };
+    let opened = open_with(&fixture(), &["summed"], false, limits);
+    opened.until("the call made", || opened.text().contains("waiting"));
+    opened.until("the sum", || opened.text().contains("summed 45"));
+    assert!(opened.all("failed").is_empty(), "{}", opened.text());
+}
+
+/// The instance in the background has no page: what it does to one is
+/// refused, and said where the extension is shown.
+#[test]
+fn an_instance_in_the_background_has_no_page_to_change() {
+    let opened = open("drawn-in-background");
+    opened.until("what it was refused", || !opened.all("failed").is_empty());
+    let said = opened.text_of(opened.all("failed")[0]);
+    assert!(
+        said.contains("an instance in the background has no page"),
+        "{said}"
+    );
+}
+
 /// The shell, whose panes the previews are in, asked as the command line
 /// asks.
 struct InTheShell {

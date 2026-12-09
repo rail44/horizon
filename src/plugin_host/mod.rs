@@ -20,6 +20,10 @@
 //! instance (`crate::provided`). The calls into one plugin go on side by
 //! side: a call into a provider that waits does not hold up the next.
 //!
+//! An interface a plugin's manifest names in `background` is answered by
+//! a second instance of the plugin, with no views, driven on a thread of
+//! its own (`background.rs`).
+//!
 //! A plugin that traps is let go of. It traps when it takes more memory
 //! than [`MEMORY_LIMIT`], or one poll of its future goes on for longer
 //! than [`CALL_LIMIT`].
@@ -139,6 +143,7 @@ pub struct File(pub PathBuf);
 pub struct WorkingDirectory(pub PathBuf);
 
 mod asks;
+mod background;
 mod document;
 mod driving;
 mod finder;
@@ -149,6 +154,7 @@ mod process_streams;
 mod tests;
 
 pub use self::asks::*;
+use self::background::*;
 use self::document::*;
 pub use self::driving::*;
 use self::hosts::*;
@@ -178,9 +184,15 @@ impl Default for Limits {
 /// `workspace.set-cursor`). The rest of the host's -- the document, its
 /// events, the pane, the desktop, the files it is lent -- every plugin
 /// uses. It names, too, an interface another extension provides, whole
-/// (`horizon-ext:agent/sessions`): the host links no other.
+/// (`horizon-ext:agent/sessions`): the host links no other, but those of
+/// its own its manifest's `background` names.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Uses(Vec<String>);
+pub struct Uses {
+    names: Vec<String>,
+    /// The interfaces of its own its second instance answers
+    /// (`background`), by their whole names.
+    background: Vec<String>,
+}
 
 /// The interfaces held to `uses`, and what is in each.
 const USED: &[(&str, &[&str])] = &[
@@ -228,19 +240,39 @@ impl Uses {
                 return Err(format!("`uses` names {name:?}, which the host has not"));
             }
         }
-        Ok(Self(names))
+        Ok(Self {
+            names,
+            background: Vec::new(),
+        })
+    }
+
+    /// The same, with the interfaces of its own its second instance
+    /// answers.
+    pub fn with_background(mut self, background: Vec<String>) -> Self {
+        self.background = background;
+        self
     }
 
     /// Whether the interface another extension provides, `interface`, is
-    /// used.
+    /// used, or its second instance answers it.
     pub fn provided(&self, interface: &str) -> bool {
-        self.0.iter().any(|name| name == interface)
+        self.names.iter().any(|name| name == interface) || self.background(interface)
+    }
+
+    /// Whether its second instance answers `interface`.
+    pub fn background(&self, interface: &str) -> bool {
+        self.background.iter().any(|name| name == interface)
+    }
+
+    /// The interfaces its second instance answers.
+    pub fn backgrounds(&self) -> &[String] {
+        &self.background
     }
 
     /// Whether `item` of `interface` is used: the interface is named, or
     /// it is.
     fn allows(&self, interface: &str, item: &str) -> bool {
-        (self.0.iter()).any(|name| {
+        (self.names.iter()).any(|name| {
             let (of, named) = Self::split(name);
             of == interface && named.is_none_or(|named| named == item)
         })
@@ -292,7 +324,18 @@ pub struct State {
     /// What the plugin may reach outside the page; none where whoever
     /// shows it has nobody to ask.
     permits: Option<Reaching>,
+    /// Wakes the thread that does what is left, where this is the
+    /// extension's second instance (`background`): one with no views,
+    /// on a thread of its own.
+    background: Option<Waker>,
+    /// What its second instance said as it ended, if it trapped: none
+    /// while it runs, and closed once it has gone.
+    background_ended: Ended,
 }
+
+/// What an extension's second instance said as it ended, as its first
+/// hears it.
+type Ended = tokio::sync::watch::Receiver<Option<String>>;
 
 /// What a plugin may reach outside the page (`crate::permits`): what its
 /// manifest says, and what its person has permitted.
@@ -355,6 +398,21 @@ impl State {
     /// over.
     fn ask(&self, asked: Asked) {
         (self.left.lock().unwrap().asked).push(asked);
+        // (No poll on the thread that does it is under way to end.)
+        if let Some(wake) = &self.background {
+            wake.wake_by_ref();
+        }
+    }
+
+    /// Nothing, but for an instance with no views: the page is not its
+    /// to read or change.
+    fn viewed(&self) -> wasmtime::Result<()> {
+        match self.background {
+            None => Ok(()),
+            Some(_) => Err(wasmtime::Error::msg(
+                "an instance in the background has no page",
+            )),
+        }
     }
 
     /// A node the plugin names, if it is one of its own.
@@ -369,6 +427,7 @@ impl State {
 
     /// The same, for a change that the document has to be free for.
     fn change(&self, node: u64) -> wasmtime::Result<NodeId> {
+        self.viewed()?;
         if !host::free() {
             return Err(wasmtime::Error::msg(BUSY));
         }
@@ -386,6 +445,7 @@ impl State {
     }
 
     fn made(&mut self, make: impl FnOnce() -> NodeId) -> wasmtime::Result<u64> {
+        self.viewed()?;
         if !host::free() {
             return Err(wasmtime::Error::msg(BUSY));
         }
@@ -472,14 +532,20 @@ pub struct Loaded {
     held: Arc<Mutex<HashSet<(String, u32)>>>,
     /// What it follows of its nodes as laid out (`State::laid_out`).
     laid_out: LaidOut,
+    /// Its second instance, which answers the interfaces its manifest's
+    /// `background` names.
+    background: Background,
 }
 
 impl Drop for Loaded {
     fn drop(&mut self) {
-        // What it held of other extensions' is let go of with it.
+        // What it held of other extensions' is let go of with it. (What
+        // its own second instance handed out goes with that instance.)
         if let Some(provided) = &self.asks.provided {
             for (interface, id) in std::mem::take(&mut *self.held.lock().unwrap()) {
-                (provided.release)(interface, id);
+                if !self.background.answers(&interface) {
+                    (provided.release)(interface, id);
+                }
             }
         }
         if !host::there() {

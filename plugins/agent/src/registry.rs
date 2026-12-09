@@ -7,9 +7,11 @@
 //! where the entry has one, and unpacked beside the index, where it is
 //! kept until the index names another version.
 //!
-//! The work is done in pieces, each yielding to the shell: a poll of the
-//! extension may go on for only so long (`CALL_LIMIT`), and the shell
-//! waits on every one.
+//! The fetching and the unpacking are done in the extension's second
+//! instance (`background`, `wit/registry.wit`), off the thread its views
+//! are on: [`command`] and [`refresh`] ask it, and wait. The work there
+//! is done in pieces, each yielding, so that what else is asked of that
+//! instance goes on beside it.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -19,15 +21,17 @@ use std::path::{Component, Path, PathBuf};
 use horizon_ui::guest::bindings::horizon::ui::{agent_program, files, network};
 use serde::Deserialize;
 
+use crate::agent::exports::horizon_ext::agent::registry as answered;
+use crate::agent::horizon_ext::agent::registry as background;
 use crate::wait::Doing;
 
 /// Where the registry's index is.
 const INDEX: &str = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 
-/// How much is read or written at once, and between yields to the shell:
-/// each read or write of a file, or of what is downloaded, waits for a
-/// turn of the extension's, so a large one is fewer turns. (The shell
-/// takes as much in one, `src/extension.rs`'s `IO_MOST`.)
+/// How much is read or written at once, and between yields: each read or
+/// write of a file, or of what is downloaded, waits for a turn of the
+/// instance's, so a large one is fewer turns. (The shell takes as much in
+/// one, `src/extension.rs`'s `IO_MOST`.)
 const PIECE: usize = 1 << 20;
 
 #[derive(Deserialize)]
@@ -87,11 +91,12 @@ pub struct Shown {
 thread_local! {
     /// By the configuration's name of the agent, as each was last started.
     static SHOWN: RefCell<BTreeMap<String, Shown>> = RefCell::default();
-    /// The index being fetched: one fetch at a time, as it is written to
-    /// one place.
+    /// In the second instance, the index being fetched: one fetch at a
+    /// time, as it is written to one place.
     static FETCHING: Doing<(), Result<String, String>> = Doing::default();
-    /// The entries being made ready to start, by their ids: one at a time
-    /// each, as what an entry gives is written to places of its id.
+    /// In the second instance, the entries being made ready to start, by
+    /// their ids: one at a time each, as what an entry gives is written
+    /// to places of its id.
     static READYING: Doing<String, Result<Ready, String>> = Doing::default();
 }
 
@@ -147,6 +152,11 @@ async fn download(url: &str, file: &Path) -> Result<[u8; 32], String> {
 /// Fetches the registry's index again, and keeps it in place of the one
 /// kept: what an agent of it is started as from now.
 pub async fn refresh() -> Result<String, String> {
+    background::refresh().await
+}
+
+/// [`refresh`], as the second instance does it.
+pub async fn fetch_again() -> Result<String, String> {
     let fetching = FETCHING.with(Doing::clone);
     fetching.once((), fetch_index).await
 }
@@ -166,7 +176,7 @@ async fn fetch_index() -> Result<String, String> {
 async fn index() -> Result<Index, String> {
     let kept = place()?.join("registry.json");
     if !kept.is_file() {
-        refresh().await?;
+        fetch_again().await?;
     }
     let read = std::fs::read(&kept).map_err(|error| format!("{}: {error}", kept.display()))?;
     serde_json::from_slice(&read).map_err(|error| format!("{}: {error}", kept.display()))
@@ -177,14 +187,30 @@ async fn index() -> Result<Index, String> {
 /// where it has one the shell can start, else its package, run with `npx`
 /// or `uvx`. What its sessions are shown as is taken from the entry.
 pub async fn command(agent: &str, id: &str) -> Result<Vec<String>, String> {
+    let background::Ready {
+        name,
+        icon,
+        command,
+    } = background::make_ready(id.to_string()).await?;
+    let shown = Shown { name, icon };
+    SHOWN.with(|kept| kept.borrow_mut().insert(agent.to_string(), shown));
+    Ok(command)
+}
+
+/// The registry's entry `id` made ready to start, as the second instance
+/// does it.
+pub async fn make_ready(id: String) -> Result<answered::Ready, String> {
     let index = index().await?;
     let entry = (index.agents.into_iter())
         .find(|entry| entry.id == id)
         .ok_or_else(|| format!("the ACP registry has no agent `{id}`"))?;
     let readying = READYING.with(Doing::clone);
-    let ready = readying.once(id.to_string(), move || ready(entry)).await?;
-    SHOWN.with(|kept| kept.borrow_mut().insert(agent.to_string(), ready.shown));
-    Ok(ready.command)
+    let Ready { shown, command } = readying.once(id, move || ready(entry)).await?;
+    Ok(answered::Ready {
+        name: shown.name,
+        icon: shown.icon,
+        command,
+    })
 }
 
 /// An entry ready to start.
@@ -307,7 +333,7 @@ async fn unpack(url: &str, cmd: &str, archive: &Path, into: &Path) -> Result<(),
 }
 
 /// Writes what `from` reads to the file `to`, made with its directories,
-/// yielding to the shell between pieces; one that can be run is made so.
+/// yielding between pieces; one that can be run is made so.
 async fn write_out(mut from: impl Read, to: &Path, run: bool) -> Result<(), String> {
     let said = |error: &dyn std::fmt::Display| format!("{}: {error}", to.display());
     if let Some(parent) = to.parent() {
