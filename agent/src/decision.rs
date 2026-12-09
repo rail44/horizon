@@ -73,7 +73,7 @@ impl Decisions {
         let pair = config.resolved_decision_model()?;
         let endpoint = setup.decisions.get(&pair.provider).ok_or_else(|| {
             format!(
-                "decision_model: `{}` is not a decision endpoint: run `horizon-agent login`",
+                "decision_model: `{}` is not a decision endpoint: run `horizon-agent configure`",
                 pair.provider
             )
         })?;
@@ -82,7 +82,7 @@ impl Decisions {
             .filter(|key| !key.is_empty())
             .ok_or_else(|| {
                 format!(
-                    "decision_model: `{}` has no key: run `horizon-agent login`",
+                    "decision_model: `{}` has no key: run `horizon-agent configure`",
                     pair.provider
                 )
             })?;
@@ -129,7 +129,7 @@ mod tests {
         let why = unkeyed.unwrap().err().unwrap();
         assert_eq!(
             why,
-            "decision_model: `decider` has no key: run `horizon-agent login`"
+            "decision_model: `decider` has no key: run `horizon-agent configure`"
         );
         let unnamed = Decisions::read(&config, &Setup::default(), &Held::default(), timeout);
         let why = unnamed.unwrap().err().unwrap();

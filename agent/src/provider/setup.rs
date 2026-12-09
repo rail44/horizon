@@ -1,4 +1,4 @@
-//! What `horizon-agent login` has set up, kept beside `config.toml`
+//! What `horizon-agent configure` has set up, kept beside `config.toml`
 //! (docs/provider-configuration.md): `providers.toml`, which names the
 //! built-in providers that are turned on and the decision endpoints, and
 //! `providers/`, a file for each provider that is not built in, in

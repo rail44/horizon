@@ -1,12 +1,12 @@
 # Provider and model configuration
 
-The agent's models are of providers that `horizon-agent login` sets up.
+The agent's models are of providers that `horizon-agent configure` sets up.
 `config.toml` names which of their models run: its top-level
 `default_model`, `small_model` and `decision_model` pairs
 (`config.example.toml`). How the agent reaches a provider and switches
 models is `docs/agent-oikit-runtime-design.md`, "実行時の切り替え".
 
-## `horizon-agent login`
+## `horizon-agent configure`
 
 Run in a terminal, it lists what there is to set up, with what is set up
 first, and asks until `Done`:
@@ -34,10 +34,11 @@ Picking something that is set up stores a new key for it or removes it.
 
 The agent reads what is set up when its process starts. A session whose
 provider has no key stored ends its turn at once with ACP's
-"authentication required" error, saying to run the login. To an ACP
+"authentication required" error, saying to run it. To an ACP
 client that says it runs an agent's login in a terminal
-(`capabilities.auth.terminal`), the agent names the login as its one
-authentication method, of type `terminal`, with the argument `login`.
+(`capabilities.auth.terminal`), the agent names this command as its one
+authentication method, of type `terminal`, with the argument
+`configure`.
 
 ## What it writes
 
@@ -81,7 +82,7 @@ one.
 `config.toml`'s `[[providers]]` entries (`name`, `vendor`, `base_url`,
 `api_key_env`, `decision_url`) and the older `[provider]` table are no
 longer read: like any other unrecognized key they are warned about and
-ignored. What an entry said is set up again with `horizon-agent login`:
+ignored. What an entry said is set up again with `horizon-agent configure`:
 
 - an entry of `vendor = "openai"` with no `base_url` is the built-in
   `openai`; one of `vendor = "ollama"` with no `base_url`, the built-in
@@ -90,4 +91,4 @@ ignored. What an entry said is set up again with `horizon-agent login`:
   built-in provider of that service where there is one;
 - an entry's `decision_url` is a decision endpoint whose host is the URL
   without its `v1/systemone`;
-- the key its `api_key_env` named a variable of is typed into the login.
+- the key its `api_key_env` named a variable of is typed into it.

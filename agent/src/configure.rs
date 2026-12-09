@@ -1,4 +1,4 @@
-//! `horizon-agent login`: asks a person which providers the agent's models
+//! `horizon-agent configure`: asks a person which providers the agent's models
 //! are of and for their keys, in the terminal it is run in
 //! (docs/provider-configuration.md). It turns a built-in provider on or
 //! off, writes the file of an endpoint that is not built in, names a
@@ -12,10 +12,10 @@ use crate::provider::setup::{DecisionEndpoint, Home};
 use crate::tools::web::search::EXA_KEY;
 
 /// The argument that runs it.
-pub const COMMAND: &str = "login";
+pub const COMMAND: &str = "configure";
 
 /// The id of the ACP authentication method that is it.
-pub(crate) const METHOD: &str = "horizon-login";
+pub(crate) const METHOD: &str = "horizon-configure";
 
 /// The person in the terminal.
 pub trait Ask {
@@ -434,7 +434,7 @@ mod tests {
 
     fn home(about: &str) -> (std::path::PathBuf, Home) {
         let dir = std::env::temp_dir().join(format!(
-            "horizon-agent-login-{about}-{}",
+            "horizon-agent-configure-{about}-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);

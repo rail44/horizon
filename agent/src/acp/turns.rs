@@ -209,7 +209,7 @@ impl Agent {
     /// model and effort switched to last, the mode, and the agent's own;
     /// how the turn ends when there is no model to run on.
     fn turn_run(self: &Arc<Self>, id: &str, folded: &Folded) -> Result<turn::Run, Stop> {
-        let unreached = |unreached: Unreached| match unreached.login {
+        let unreached = |unreached: Unreached| match unreached.configure {
             true => Stop::Unauthenticated(unreached.why),
             false => Stop::Failed(unreached.why),
         };

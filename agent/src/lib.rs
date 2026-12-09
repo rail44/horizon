@@ -6,13 +6,13 @@ mod acp;
 mod approval;
 mod assembly;
 mod client_tools;
+pub mod configure;
 mod context;
 mod continuation;
 mod decision;
 mod instructions;
 mod judge;
 pub mod keys;
-pub mod login;
 mod parts;
 mod places;
 mod prompting;
@@ -75,7 +75,10 @@ impl Start {
         let fence = (config.sandbox.fence_path()).unwrap_or_else(|| fence_on_path(&var));
         let model = match provider::set_up(home) {
             Ok(set_up) => provider::Models::read(config, set_up, keys),
-            Err(why) => Err(Unreached { why, login: false }),
+            Err(why) => Err(Unreached {
+                why,
+                configure: false,
+            }),
         };
         let setup = home.setup().unwrap_or_else(|why| {
             eprintln!("horizon-agent: {why}");

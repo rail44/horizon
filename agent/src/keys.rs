@@ -1,7 +1,7 @@
 //! Where the agent's keys are kept: the operating system's keystore (the
 //! Secret Service on Linux, the Keychain on macOS), each key under the
 //! name of what it is the key of (docs/provider-configuration.md, "Keys").
-//! `horizon-agent login` writes them; the agent reads them as it starts.
+//! `horizon-agent configure` writes them; the agent reads them as it starts.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

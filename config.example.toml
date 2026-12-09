@@ -18,7 +18,7 @@
 # Models are chosen by three top-level { provider, model } pairs:
 # default_model for conversation sessions, small_model for AI titles, and
 # decision_model for automatic approval judgments and turn-continuation
-# checks. A pair names a provider that `horizon-agent login` has set up;
+# checks. A pair names a provider that `horizon-agent configure` has set up;
 # the providers, their endpoints and their keys are not in this file. See
 # docs/provider-configuration.md. There is no built-in model.
 #
@@ -28,7 +28,7 @@
 # runtime-only font zoom commands and [ui] animation_every_nth_refresh.
 #
 # Secrets never go here. A provider's key, and Exa's, is typed into
-# `horizon-agent login`, which keeps it in the operating system's keystore.
+# `horizon-agent configure`, which keeps it in the operating system's keystore.
 #
 # An unrecognized key at the top level or in a known section is warned
 # about on stderr, naming the key, and ignored -- it never crashes
@@ -41,7 +41,7 @@
 #
 # All three are TOP-LEVEL keys, so they go before any table header. Each is an
 # inline table with two keys: provider (the name of a provider
-# `horizon-agent login` set up) and model (the model id, written out).
+# `horizon-agent configure` set up) and model (the model id, written out).
 #
 # - default_model: what every agent session runs on. Unset, or naming a
 #   provider that is not set up, or one with no key stored: there is no
@@ -52,7 +52,7 @@
 #   its model and effort from the agent's model picker, among the models
 #   each provider that is set up lists.
 # - decision_model: what the agent's approval judge and turn-continuation
-#   check ask, of a decision endpoint the login set up; read when the
+#   check ask, of a decision endpoint that is set up; read when the
 #   agent starts.
 #   With it a session runs in the auto approval mode (the judge decides a
 #   call before a person is asked) and checks whether a turn goes on;

@@ -71,23 +71,23 @@ pub(crate) struct Group {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unreached {
     pub why: String,
-    /// Whether `horizon-agent login` is what gives it one: a provider that
+    /// Whether `horizon-agent configure` is what gives it one: a provider that
     /// is not set up, or one whose key is not stored.
-    pub login: bool,
+    pub configure: bool,
 }
 
 impl Unreached {
     fn told(why: impl Into<String>) -> Self {
         Self {
             why: why.into(),
-            login: false,
+            configure: false,
         }
     }
 
-    fn login(why: impl std::fmt::Display) -> Self {
+    fn configure(why: impl std::fmt::Display) -> Self {
         Self {
-            why: format!("{why}: run `horizon-agent login`"),
-            login: true,
+            why: format!("{why}: run `horizon-agent configure`"),
+            configure: true,
         }
     }
 }
@@ -145,7 +145,7 @@ impl Reached {
                 "provider `{}`: its key was not read: {why}",
                 known.name
             ))),
-            (Key::Needed, None, None) => Err(Unreached::login(format_args!(
+            (Key::Needed, None, None) => Err(Unreached::configure(format_args!(
                 "provider `{}` has no key",
                 known.name
             ))),
@@ -183,7 +183,7 @@ impl Models {
     ) -> Result<Self, Unreached> {
         let pair = config.resolved_default_model().map_err(Unreached::told)?;
         if !set_up.iter().any(|known| known.name == pair.provider) {
-            return Err(Unreached::login(format_args!(
+            return Err(Unreached::configure(format_args!(
                 "default_model: provider `{}` is not set up",
                 pair.provider
             )));
@@ -252,7 +252,7 @@ impl Models {
             return Ok(model.clone());
         }
         let reached = self.at(&choice.provider).ok_or_else(|| {
-            Unreached::login(format_args!("provider `{}` is not set up", choice.provider))
+            Unreached::configure(format_args!("provider `{}` is not set up", choice.provider))
         })?;
         let configured = (*choice == self.default)
             .then_some(self.default_window)
@@ -525,28 +525,28 @@ mod tests {
     }
 
     #[test]
-    fn a_provider_without_its_key_is_a_choice_that_asks_for_a_login() {
+    fn a_provider_without_its_key_is_a_choice_that_asks_to_be_configured() {
         let models = models(ON_LOCAL, endpoints(), &[("other", "key")]);
         let unkeyed = Choice::of_value("local/m").unwrap();
         assert!(models.reaches(&unkeyed));
         let Err(unreached) = models.model(&unkeyed) else {
             panic!("a provider without its key gave a model");
         };
-        assert!(unreached.login);
+        assert!(unreached.configure);
         assert_eq!(
             unreached.why,
-            "provider `local` has no key: run `horizon-agent login`"
+            "provider `local` has no key: run `horizon-agent configure`"
         );
         assert!(models.model(&Choice::of_value("other/m").unwrap()).is_ok());
     }
 
     #[test]
-    fn a_default_model_on_a_provider_not_set_up_asks_for_a_login() {
+    fn a_default_model_on_a_provider_not_set_up_asks_to_be_configured() {
         let config = horizon_config::parse(ON_LOCAL).unwrap();
         let Err(unreached) = Models::read(&config, Vec::new(), &Held::default()) else {
             panic!("there were models with no provider set up");
         };
-        assert!(unreached.login);
+        assert!(unreached.configure);
         assert!(
             unreached
                 .why
@@ -558,7 +558,7 @@ mod tests {
         let Err(unreached) = Models::read(&unset, endpoints(), &Held::default()) else {
             panic!("there were models with no default_model");
         };
-        assert!(!unreached.login);
+        assert!(!unreached.configure);
     }
 
     #[tokio::test]

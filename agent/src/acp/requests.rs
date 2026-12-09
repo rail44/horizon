@@ -189,14 +189,14 @@ impl Agent {
 impl Answers<v2::InitializeRequest> for Arc<Agent> {
     /// What the agent is and takes, and, to a client that runs an
     /// agent's login in a terminal, how its providers are set up: by
-    /// `horizon-agent login`.
+    /// `horizon-agent configure`.
     fn answer(&self, request: v2::InitializeRequest) -> Result<v2::InitializeResponse, RpcError> {
         let in_terminal = (request.capabilities.auth).is_some_and(|auth| auth.terminal.is_some());
-        let login = v2::AuthMethodTerminal::new(crate::login::METHOD, "Set up providers")
+        let configure = v2::AuthMethodTerminal::new(crate::configure::METHOD, "Set up providers")
             .description(
                 "Chooses the providers the agent's models are of and stores their keys".to_string(),
             )
-            .args(vec![crate::login::COMMAND.to_string()]);
+            .args(vec![crate::configure::COMMAND.to_string()]);
         Ok(v2::InitializeResponse::new(
             ProtocolVersion::V2,
             v2::Implementation::new("horizon-agent", env!("CARGO_PKG_VERSION")),
@@ -207,7 +207,7 @@ impl Answers<v2::InitializeRequest> for Arc<Agent> {
             ),
         )
         .auth_methods(match in_terminal {
-            true => vec![v2::AuthMethod::Terminal(login)],
+            true => vec![v2::AuthMethod::Terminal(configure)],
             false => Vec::new(),
         }))
     }

@@ -60,10 +60,10 @@ Horizon reads one optional TOML file, `$XDG_CONFIG_HOME/horizon/config.toml`
 `HORIZON_CONFIG`); `config.example.toml` at the repository root is the
 reference for every key. Agent provider access is configured there: a
 top-level `default_model` names a provider and a model. The providers and
-their keys are set up by running `horizon-agent login` in a terminal, which
+their keys are set up by running `horizon-agent configure` in a terminal, which
 keeps each key in the operating system's keystore — no file holds one
 (`docs/provider-configuration.md`). The agent's `web_search` tool uses Exa:
-with a key the login stored its search API, without one Exa's public MCP
+with a key stored there its search API, without one Exa's public MCP
 server, which is rate-limited and asked
 about before the session first reaches it; `web_fetch` has no vendor key and
 asks before contacting each exact destination host.

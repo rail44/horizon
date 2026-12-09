@@ -10,7 +10,7 @@
 //! Models are chosen by three top-level `{ provider, model }` pairs:
 //! `default_model` for conversation sessions, `small_model` for titles, and
 //! `decision_model` for approval judgments and turn-continuation checks.
-//! The providers they name are not in this file: `horizon-agent login`
+//! The providers they name are not in this file: `horizon-agent configure`
 //! sets them up, beside it (docs/provider-configuration.md), and their
 //! keys are in the keystore.
 //! A missing file uses defaults. Invalid files warn at startup; reload errors
@@ -278,7 +278,7 @@ impl RawSandboxConfig {
 
 /// A top-level `{ provider, model }` pair as the file writes it
 /// (`default_model`, `small_model`, `decision_model`): the name of a
-/// provider `horizon-agent login` has set up, plus a model id.
+/// provider `horizon-agent configure` has set up, plus a model id.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct RawModelPair {
@@ -319,7 +319,7 @@ impl RawConfig {
     }
 
     /// The `decision_model` pair, or why there is none. Its provider names
-    /// a decision endpoint `horizon-agent login` has set up.
+    /// a decision endpoint `horizon-agent configure` has set up.
     pub fn resolved_decision_model(&self) -> Result<ResolvedModelPair, String> {
         resolve_pair(DECISION_MODEL_KEY, self.decision_model.as_ref())
     }

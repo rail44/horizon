@@ -544,7 +544,7 @@ content inward, and mutate nothing.
   fixed vendor," the narrow end of the risk. Because enforcing mode judges
   approval candidates rather than maintaining a side-channel classifier,
   this policy-auto path does not invoke the judge. The API key
-  is in the operating system's keystore (`horizon-agent login`), per the
+  is in the operating system's keystore (`horizon-agent configure`), per the
   config rule that secrets never come from the file; without it the tool reports
   unconfigured rather than failing cryptically.
 - **`web_fetch` (own implementation): exact-host session allowlist,

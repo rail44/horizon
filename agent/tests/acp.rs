@@ -326,7 +326,7 @@ fn configure_trusting(dir: &Path, base_url: &str, trusted: Option<&Path>) {
 }
 
 /// Sets up the provider `name`: an endpoint at `base_url` that is reached
-/// with a key, as `horizon-agent login` writes its file.
+/// with a key, as `horizon-agent configure` writes its file.
 fn endpoint(dir: &Path, name: &str, base_url: &str) {
     let providers = dir.join("providers");
     std::fs::create_dir_all(&providers).unwrap();
@@ -523,7 +523,7 @@ fn a_session_is_started_prompted_listed_and_resumed_by_another_process() {
 }
 
 #[test]
-fn a_turn_on_a_provider_without_its_key_asks_for_a_login() {
+fn a_turn_on_a_provider_without_its_key_asks_to_be_configured() {
     let dir = tempfile::tempdir().unwrap();
     configure(dir.path(), "http://127.0.0.1:9/v1");
     let mut agent = Agent::start(dir.path(), None);
@@ -537,9 +537,9 @@ fn a_turn_on_a_provider_without_its_key_asks_for_a_login() {
     );
     assert_eq!(
         initialized["authMethods"],
-        json!([{ "type": "terminal", "methodId": "horizon-login", "name": "Set up providers",
+        json!([{ "type": "terminal", "methodId": "horizon-configure", "name": "Set up providers",
                  "description": "Chooses the providers the agent's models are of and stores their keys",
-                 "args": ["login"] }]),
+                 "args": ["configure"] }]),
         "{initialized}"
     );
     let started = agent.ask(
@@ -568,7 +568,7 @@ fn a_turn_on_a_provider_without_its_key_asks_for_a_login() {
     assert_eq!(ended["error"]["code"], json!(-32000), "{ended}");
     assert_eq!(
         ended["error"]["message"],
-        json!("provider `local` has no key: run `horizon-agent login`")
+        json!("provider `local` has no key: run `horizon-agent configure`")
     );
     assert!(agent.end().success());
 }
