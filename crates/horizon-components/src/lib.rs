@@ -1,4 +1,5 @@
-//! What views are made of: a chip, an icon, a button and a menu button, a
+//! What views are made of: a chip, an icon (one with a badge on its
+//! corner too), a button and a menu button, a
 //! card, an alert dialog, a field's box, the controls a view places (a
 //! slider, a select, a color picker), and the way back through the links a
 //! pane followed. A control is built over a signal of
@@ -56,7 +57,7 @@ pub use dialog::Dialog;
 pub use field::{Field, Prompt};
 pub use floating::FLOATING;
 pub use gallery::gallery;
-pub use icon::{GivenIcon, Icon};
+pub use icon::{Badge, BadgedIcon, GivenIcon, Icon};
 pub use image::image_over;
 pub use link::LINK;
 pub use list_row::{LIST_ROW, ROW_SELECTED};

@@ -107,24 +107,13 @@ pub(crate) mod styles {
         .tab-label .title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap;
                             text-overflow: ellipsis; }
         /* Its panes, each by its icon, the one it is titled after before
-           the title and the others after it; a dot at an icon's corner
-           where its session is doing something, rimmed in the ground. */
-        .tab-label .pane-icon { position: relative; flex: none; align-self: center; display: flex;
+           the title and the others after it; a badge on an icon's corner
+           where its session is doing something. */
+        .tab-label .pane-icon { flex: none; align-self: center; display: flex;
                            margin-right: var(--u8); }
-        /* A size up from an icon's own, within the label's line. */
-        .tab-label .pane-icon > svg { width: calc(var(--u4) * 5); height: calc(var(--u4) * 5); }
         .tab-label .title + .pane-icon, .tab-label .pane-icon + .pane-icon, .tab-label .pane-icon + .more-panes {
             margin-left: var(--u8); margin-right: 0; }
         .tab-label .more-panes { flex: none; margin-left: var(--u4); font-size: var(--meta-size); }
-        .tab-label .dot { position: absolute; right: calc(var(--u2) * -1); top: calc(var(--u2) * -0.5);
-                          width: calc(var(--u2) * 3); height: calc(var(--u2) * 3);
-                          box-sizing: border-box;
-                          border-radius: 50%; border: calc(var(--line) * 1.5) solid var(--background); }
-        .tab-label .dot.waits { background: var(--chip-warning-text); }
-        .tab-label .dot.failed { background: var(--chip-danger-text); }
-        .tab-label .dot.unseen { background: var(--chip-accent-text); }
-        .tab-label .dot.working { background: var(--chip-info-text);
-                                  animation: fading 1s ease-in-out infinite alternate; }
         .tab-label .close { flex: none; width: var(--u16); text-align: center; border-radius: var(--radius);
                             opacity: 0; }
         /* Apart from the icons before it, as they are from each other. */
@@ -261,7 +250,6 @@ pub(crate) mod styles {
            this size too. */
         .picker { width: 560px; max-height: 400px; }
     }
-    @keyframes fading { from { opacity: 1; } to { opacity: 0.25; } }
 "}
 }
 

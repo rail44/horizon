@@ -20,8 +20,8 @@ use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use horizon_components::{
-    AlertDialog, Dialog, GivenIcon, Icon, LIST_ROW, MenuButton, MenuItem, MenuLabel, ROW_SELECTED,
-    when_keys_leave,
+    AlertDialog, Badge, BadgedIcon, Dialog, GivenIcon, Icon, LIST_ROW, MenuButton, MenuItem,
+    MenuLabel, ROW_SELECTED, Tone, when_keys_leave,
 };
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::guest::bindings::horizon::ui::session_control as control;
@@ -30,7 +30,7 @@ use horizon_ui::guest::bindings::horizon::ui::workspace;
 use horizon_ui::guest::{self, Close, CursorTarget, modal};
 use horizon_ui::keys::Key;
 use horizon_ui::{Accessor, Setter, effect, memo, on_cleanup, signal, untrack};
-use horizon_ui::{Callback, Class, Component, El, el};
+use horizon_ui::{Callback, Component, El, el};
 
 use crate::list::{self, Group, Row};
 
@@ -59,13 +59,8 @@ mod styles {
                 margin-left: var(--u8); }
         .actions { opacity: 0; }
         .row:hover .actions, .row.show-actions .actions { opacity: 1; }
-        .lead { flex: none; display: flex; width: var(--u16); color: var(--text-muted); }
-        .lead.warning { color: var(--chip-warning-text); }
-        .lead.accent { color: var(--chip-accent-text); }
-        .lead.info { color: var(--chip-info-text); }
-        .lead.danger { color: var(--chip-danger-text); }
-        /* At work, its icon turns. */
-        .turning { animation: turn 1s linear infinite; }
+        /* As wide as a badged icon (`horizon_components::BadgedIcon`). */
+        .lead { flex: none; display: flex; width: calc(var(--u4) * 5); color: var(--text-muted); }
         .label { flex: 1; min-width: 0; display: flex; flex-direction: column; }
         .line { display: flex; align-items: center; gap: var(--u8); min-width: 0; }
         .title { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap;
@@ -81,7 +76,6 @@ mod styles {
     /* Over the workspace, as large as the shell's lists there are. */
     .over { width: 560px; max-height: 400px; display: flex; flex-direction: column; }
     .over > .sessions { flex: 1; min-height: 0; }
-    @keyframes turn { to { transform: rotate(1turn); } }
     "}
 }
 
@@ -274,18 +268,20 @@ impl State {
     }
 }
 
-/// The color a session's state is said in.
-fn tone(session: &Session) -> Class {
-    match session
-        .activity
-        .as_ref()
-        .and_then(|activity| activity.attention)
-    {
-        Some(Attention::Failed) => styles::DANGER,
-        Some(Attention::Unseen) => styles::ACCENT,
-        Some(_) => styles::WARNING,
-        None => styles::INFO,
-    }
+/// The badge a session's state is said by on its icon, where it is in one:
+/// in a color of the state's, pulsing while it is at work.
+fn badge(session: &Session) -> Option<Badge> {
+    let word = list::chip(session)?;
+    let tone = match (session.activity.as_ref()).and_then(|activity| activity.attention) {
+        Some(Attention::Failed) => Tone::Danger,
+        Some(Attention::Unseen) => Tone::Accent,
+        Some(_) => Tone::Warning,
+        None => Tone::Info,
+    };
+    Some(Badge {
+        tone,
+        pulsing: word == "working",
+    })
 }
 
 /// A session's row (`this`). It is made once for a session and follows
@@ -342,29 +338,31 @@ fn row(state: State, this: Accessor<Row>, run: Run, within: El) -> El {
         within: Some(within),
     };
     // Two lines, each there whatever the session is doing, so a row is as
-    // tall whichever: its title, with what state it is in by an icon in
-    // the place of its kind's (its program's, where its host gives one);
-    // under it its kind, the state's word and its words. At the row's end its menu, and since when under it. A session
-    // no pane shows has its title muted.
-    let tone_of = move || this.with(|row| list::chip(&row.session).map(|_| tone(&row.session)));
+    // tall whichever: its title, after its kind's icon (its program's,
+    // where its host gives one) with what state it is in by a badge on its
+    // corner; under it its kind, the state's word and its words. At the
+    // row's end its menu, and since when under it. A session no pane shows
+    // has its title muted.
     let word = move || this.with(|row| list::chip(&row.session).map(str::to_string));
     let terminal = move || this.with(|row| row.session.kind == "terminal");
     let given = move || {
         this.with(|row| (row.session.activity.as_ref()).and_then(|activity| activity.icon.clone()))
     };
-    let lead = el("span").class(styles::LEAD).class(tone_of).children(
-        Accessor::from(move || vec![(word(), terminal(), given())]).map_keyed(|item| {
-            let (word, terminal, given) = &item.get();
+    let state_badge = move || this.with(|row| badge(&row.session));
+    let lead = el("span").class(styles::LEAD).children(
+        Accessor::from(move || vec![(terminal(), given())]).map_keyed(move |item| {
+            let (terminal, given) = &item.get();
             let given = given.as_ref().and_then(|svg| GivenIcon(svg.clone()).view());
-            match (word.as_deref(), terminal, given) {
-                (Some("working"), ..) => Icon::CircleNotch.view().class(styles::TURNING),
-                (Some("failed"), ..) => Icon::XCircle.view(),
-                (Some("unseen"), ..) => Icon::Circle.view(),
-                (Some(_), ..) => Icon::Warning.view(),
-                (None, _, Some(given)) => given,
-                (None, true, None) => Icon::TerminalWindow.view(),
-                (None, false, None) => Icon::Robot.view(),
+            let icon = match (terminal, given) {
+                (_, Some(given)) => given,
+                (true, None) => Icon::TerminalWindow.view(),
+                (false, None) => Icon::Robot.view(),
+            };
+            BadgedIcon {
+                icon,
+                badge: Accessor::from(state_badge),
             }
+            .view()
         }),
     );
     let title = el("span")

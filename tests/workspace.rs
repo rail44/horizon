@@ -1499,21 +1499,30 @@ impl<'a> Reporting<'a> {
     }
 
     /// The dots on the icons of the label of the tab at `index`, each by
-    /// what it says: `waits`, `failed`, `unseen` or `working`.
+    /// what it says: `waits`, `failed`, `unseen` or `working` (a badge in
+    /// the warning's tone, the danger's, the accent's, or the info's
+    /// pulsing).
     fn dots(&self, index: usize) -> Vec<String> {
         let opened = self.opened;
         let label = opened.all("tab-label")[index];
         let document = opened.app.document();
         let document = document.borrow();
-        (horizon_ui::testing::find(&opened.app, label, "dot").into_iter())
+        (horizon_ui::testing::find(&opened.app, label, "badge").into_iter())
             .filter_map(|dot| {
                 let element = document.get_node(dot)?.element_data()?;
                 let classes = element.attr(horizon_ui::blitz_dom::LocalName::from("class"))?;
                 // (A class is named with its sheet's mark after `--`.)
-                (classes.split_whitespace())
+                let classes: Vec<&str> = (classes.split_whitespace())
                     .filter_map(|class| class.split("--").next())
-                    .find(|class| ["waits", "failed", "unseen", "working"].contains(class))
-                    .map(str::to_string)
+                    .collect();
+                let said = match () {
+                    () if classes.contains(&"warning") => "waits",
+                    () if classes.contains(&"danger") => "failed",
+                    () if classes.contains(&"accent") => "unseen",
+                    () if classes.contains(&"info") && classes.contains(&"pulsing") => "working",
+                    () => return None,
+                };
+                Some(said.to_string())
             })
             .collect()
     }
@@ -1562,11 +1571,12 @@ fn a_dot_is_at_its_icons_corner() {
     opened.settle();
     let label = opened.all("tab-label")[0];
     let pane_icon = horizon_ui::testing::find(&opened.app, label, "pane-icon")[0];
-    let dot = horizon_ui::testing::find(&opened.app, label, "dot")[0];
+    let dot = horizon_ui::testing::find(&opened.app, label, "badge")[0];
+    let badged = horizon_ui::testing::find(&opened.app, pane_icon, "badged")[0];
     let document = opened.app.document();
     let document = document.borrow();
     let rect = |node| document.get_client_bounding_rect(node).expect("a box");
-    let icon = document.get_node(pane_icon).unwrap().children[0];
+    let icon = document.get_node(badged).unwrap().children[0];
     let (label, icon, dot) = (rect(label), rect(icon), rect(dot));
     let middle = (dot.x + dot.width / 2., dot.y + dot.height / 2.);
     let corner = (icon.x + icon.width, icon.y);

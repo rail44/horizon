@@ -2,6 +2,7 @@
 //! runtimes and as it shows it: the dot on its pane's icon on a tab's
 //! label, and the entry `horizon sessions` answers with.
 
+use horizon_components::{Badge, Tone};
 use horizon_control::contract::ActivityEntry;
 use horizon_terminal_core::{ProgramBlockedOn, TerminalProgramStatus};
 use horizon_workspace::types::{
@@ -50,12 +51,17 @@ pub(super) enum Dot {
 }
 
 impl Dot {
-    pub(super) fn class(self) -> horizon_ui::Class {
-        match self {
-            Self::Waits => super::styles::WAITS,
-            Self::Failed => super::styles::FAILED,
-            Self::Unseen => super::styles::UNSEEN,
-            Self::Working => super::styles::WORKING,
+    /// The badge it is drawn as.
+    pub(super) fn badge(self) -> Badge {
+        let tone = match self {
+            Self::Waits => Tone::Warning,
+            Self::Failed => Tone::Danger,
+            Self::Unseen => Tone::Accent,
+            Self::Working => Tone::Info,
+        };
+        Badge {
+            tone,
+            pulsing: self == Self::Working,
         }
     }
 }

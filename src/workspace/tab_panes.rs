@@ -3,7 +3,7 @@
 //! out, five at most and how many more; each by the icon of what it shows,
 //! with a dot where its session is doing something.
 
-use horizon_components::{GivenIcon, Icon};
+use horizon_components::{BadgedIcon, GivenIcon, Icon};
 use horizon_ui::{Component, El, el};
 use horizon_workspace::types::{Doing, PaneShows, TabPane};
 use horizon_workspace::{PaneId, SessionKind};
@@ -95,11 +95,11 @@ pub(super) fn view(drawn: Drawn) -> El {
         Glyph::Given(svg) => GivenIcon(svg).view().unwrap_or_else(|| Icon::Robot.view()),
         Glyph::View => Icon::AppWindow.view(),
     };
-    let made = el("span").class(styles::PANE_ICON).child(icon);
-    match dot {
-        Some(dot) => made.child(el("span").class(styles::DOT).class(dot.class())),
-        None => made,
-    }
+    let badged = BadgedIcon {
+        icon,
+        badge: horizon_ui::Accessor::value(dot.map(Dot::badge)),
+    };
+    el("span").class(styles::PANE_ICON).child(badged.view())
 }
 
 #[cfg(test)]

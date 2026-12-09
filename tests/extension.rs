@@ -1427,7 +1427,7 @@ fn a_views_pane_is_drawn_on_its_tab_by_the_icon_its_manifest_says() {
         let document = opened.app.document();
         let document = document.borrow();
         (labels.iter()).any(|label| {
-            let icons = horizon_ui::testing::find(&opened.app, *label, "pane-icon");
+            let icons = horizon_ui::testing::find(&opened.app, *label, "badged");
             (icons.iter()).any(|icon| {
                 let node = document.get_node(*icon).unwrap();
                 let svg = document.get_node(node.children[0]).unwrap();

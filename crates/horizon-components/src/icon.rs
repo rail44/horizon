@@ -7,11 +7,31 @@
 //! `currentColor` on a square of 256, so an icon here is that path on an
 //! `svg` element of the page.
 
-use horizon_ui::{Component, El, svg};
+use horizon_ui::{Accessor, Component, El, el, svg};
+
+use crate::Tone;
 
 mod styles {
     horizon_ui::css_module! {"
         .icon { flex: none; width: var(--u16); height: var(--u16); }
+        /* A size up from an icon's own; a badge on its top right corner,
+           rimmed in the ground, closer in than the corner so it stays
+           within a line as tall as the icon and a little more. */
+        .badged { position: relative; flex: none; display: flex; }
+        .badged > svg { width: calc(var(--u4) * 5); height: calc(var(--u4) * 5); }
+        .badge { display: none; position: absolute;
+                 right: calc(var(--u2) * -1); top: calc(var(--u2) * -0.5);
+                 width: calc(var(--u2) * 3); height: calc(var(--u2) * 3);
+                 box-sizing: border-box; border-radius: 50%;
+                 border: calc(var(--line) * 1.5) solid var(--background); }
+        .badge.muted { display: block; background: var(--chip-muted-text); }
+        .badge.accent { display: block; background: var(--chip-accent-text); }
+        .badge.success { display: block; background: var(--chip-success-text); }
+        .badge.info { display: block; background: var(--chip-info-text); }
+        .badge.warning { display: block; background: var(--chip-warning-text); }
+        .badge.danger { display: block; background: var(--chip-danger-text); }
+        .badge.pulsing { animation: pulsing 1s ease-in-out infinite alternate; }
+        @keyframes pulsing { from { opacity: 1; } to { opacity: 0.25; } }
     "}
 }
 
@@ -73,6 +93,41 @@ impl Component for Icon {
             .attr("viewBox", "0 0 256 256")
             .attr("fill", "currentColor")
             .child(svg("path").attr("d", self.path()))
+    }
+}
+
+/// A dot on an icon's corner: something said of what the icon stands for,
+/// in `tone`, pulsing while it is at work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Badge {
+    pub tone: Tone,
+    pub pulsing: bool,
+}
+
+/// `icon` a size up from an icon's own, with a [`Badge`] on its top right
+/// corner while `badge` says one.
+pub struct BadgedIcon {
+    pub icon: El,
+    pub badge: Accessor<Option<Badge>>,
+}
+
+impl Component for BadgedIcon {
+    fn view(self) -> El {
+        let BadgedIcon { icon, badge } = self;
+        let drawn = el("span").class(styles::BADGE).class(move || {
+            let badge = badge.get();
+            let tone = badge.map(|badge| match badge.tone {
+                Tone::Muted => styles::MUTED,
+                Tone::Accent => styles::ACCENT,
+                Tone::Success => styles::SUCCESS,
+                Tone::Info => styles::INFO,
+                Tone::Warning => styles::WARNING,
+                Tone::Danger => styles::DANGER,
+            });
+            let pulsing = (badge.is_some_and(|badge| badge.pulsing)).then_some(styles::PULSING);
+            (tone, pulsing)
+        });
+        el("span").class(styles::BADGED).child(icon).child(drawn)
     }
 }
 

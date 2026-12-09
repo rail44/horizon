@@ -2,11 +2,12 @@
 //! are looked at on (the `components` preview, `tests/components.rs`'s
 //! picture).
 
-use horizon_ui::{Callback, Component, El, el};
+use horizon_ui::{Accessor, Callback, Component, El, el};
 
 use super::{
-    AlertDialog, Button, ButtonKind, ButtonSize, CARD, CARD_SENT, Chip, Field, Icon, LINK,
-    LIST_ROW, MenuButton, MenuItem, MenuLabel, Notice, NoticeTone, Prompt, ROW_SELECTED, Tone,
+    AlertDialog, Badge, BadgedIcon, Button, ButtonKind, ButtonSize, CARD, CARD_SENT, Chip, Field,
+    Icon, LINK, LIST_ROW, MenuButton, MenuItem, MenuLabel, Notice, NoticeTone, Prompt,
+    ROW_SELECTED, Tone,
 };
 
 mod styles {
@@ -286,10 +287,33 @@ pub fn gallery() -> El {
         ))
         .child(entry(
             "icon",
-            vec![(
-                "Phosphor's, regular, in the color of the text around it",
-                vec![Icon::DotsThree.view(), Icon::DotsSixVertical.view()],
-            )],
+            vec![
+                (
+                    "Phosphor's, regular, in the color of the text around it",
+                    vec![Icon::DotsThree.view(), Icon::DotsSixVertical.view()],
+                ),
+                (
+                    "a size up, with a badge on its corner",
+                    [
+                        None,
+                        Some((Tone::Info, true)),
+                        Some((Tone::Warning, false)),
+                        Some((Tone::Danger, false)),
+                        Some((Tone::Accent, false)),
+                    ]
+                    .into_iter()
+                    .map(|badge| {
+                        BadgedIcon {
+                            icon: Icon::TerminalWindow.view(),
+                            badge: Accessor::value(
+                                badge.map(|(tone, pulsing)| Badge { tone, pulsing }),
+                            ),
+                        }
+                        .view()
+                    })
+                    .collect(),
+                ),
+            ],
         ))
         .child(buttons())
         .child(entry(

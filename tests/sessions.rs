@@ -774,30 +774,62 @@ fn each_row_says_what_its_session_is_and_does() {
     assert_eq!(rows[3], "shellterminal");
 }
 
-/// A session at rest is shown by its kind's icon, or by the one its host
-/// gives where it gives one; a state takes the icon's place.
+/// A session is shown by its kind's icon, or by the one its host gives
+/// where it gives one, whatever it is doing; its state by a badge on the
+/// icon's corner, in the state's color, pulsing while it is at work.
 #[test]
-fn a_row_at_rest_is_shown_by_the_icon_its_host_gives() {
+fn a_row_is_shown_by_its_kinds_icon_with_its_state_on_the_corner() {
     let (opened, _places, _) = listing("icons");
     let leads = opened.nodes("lead");
-    let drawn = |lead: NodeId| -> Vec<String> {
+    // What a lead draws: its shapes (a path by what it draws), and its
+    // badge's classes.
+    let drawn = |lead: NodeId| -> (Vec<String>, Vec<String>) {
         let document = opened.app.document();
         let document = document.borrow();
-        let mut names = Vec::new();
+        let (mut shapes, mut badge) = (Vec::new(), Vec::new());
         let mut next = vec![lead];
         while let Some(id) = next.pop() {
             let node = document.get_node(id).unwrap();
             if let Some(element) = node.element_data() {
-                names.push(element.name.local.to_string());
+                let attr = |name: &str| element.attr(horizon_ui::blitz_dom::LocalName::from(name));
+                let classes: Vec<String> = (attr("class").unwrap_or_default().split_whitespace())
+                    .filter_map(|class| class.split("--").next())
+                    .map(str::to_string)
+                    .collect();
+                match element.name.local.as_ref() {
+                    "path" => shapes.push(format!("path {}", attr("d").unwrap_or_default())),
+                    "circle" => shapes.push("circle".to_string()),
+                    _ if classes.iter().any(|class| class == "badge") => badge = classes,
+                    _ => {}
+                }
             }
             next.extend(node.children.iter().rev());
         }
-        names
+        badge.retain(|class| class != "badge");
+        (shapes, badge)
     };
     // (Each row has a lead on its first line and an empty one under it.)
-    let firsts: Vec<Vec<String>> = (leads.iter().step_by(2)).map(|lead| drawn(*lead)).collect();
-    assert_eq!(firsts[4], ["span", "svg", "circle"], "{firsts:?}");
-    assert_eq!(firsts[3], ["span", "svg", "path"], "{firsts:?}");
+    let firsts: Vec<_> = (leads.iter().step_by(2)).map(|lead| drawn(*lead)).collect();
+    let [build, tests, measure, shell, wiki] = &firsts[..] else {
+        panic!("{firsts:?}")
+    };
+    // Two agents, a terminal at rest and one whose program finished, by
+    // their kinds' icons; an agent at rest by the circle its host gives.
+    assert_eq!(build.0, tests.0);
+    assert_eq!(measure.0, shell.0);
+    assert_ne!(build.0, measure.0);
+    assert_eq!(wiki.0, ["circle"]);
+    let badges: Vec<&Vec<String>> = firsts.iter().map(|(_, badge)| badge).collect();
+    assert_eq!(
+        badges,
+        [
+            &vec!["warning".to_string()],
+            &vec!["info".to_string(), "pulsing".to_string()],
+            &vec!["accent".to_string()],
+            &vec![],
+            &vec![],
+        ]
+    );
 }
 
 #[test]
@@ -1391,42 +1423,34 @@ fn a_layout_with_no_place_for_the_workspace_closes_its_panes() {
 }
 
 #[test]
-fn a_working_sessions_icon_turns() {
+fn a_working_sessions_badge_pulses() {
     let opened = open();
-    let places = Places::made("turning");
+    let places = Places::made("pulsing");
     let _made = make(&opened, &places);
     opened.list();
     opened.until("the rows", || opened.titles().len() == 5);
-    // Only the session at work, "tests", has an icon that turns.
-    let turning = horizon_ui::testing::find(&opened.app, opened.root, "turning");
-    assert_eq!(turning.len(), 1);
+    // Only the session at work, "tests", has a badge that pulses.
+    let pulsing = horizon_ui::testing::find(&opened.app, opened.root, "pulsing");
+    assert_eq!(pulsing.len(), 1);
     let rows = opened.nodes("row");
     let within =
-        |row: NodeId| horizon_ui::testing::find(&opened.app, row, "turning").contains(&turning[0]);
-    assert!(within(rows[1]), "the icon is not on the row of \"tests\"");
-    // A turn a second: none at its start, a quarter of one a quarter of a
-    // second on.
-    let turned = |seconds: f64| {
+        |row: NodeId| horizon_ui::testing::find(&opened.app, row, "pulsing").contains(&pulsing[0]);
+    assert!(within(rows[1]), "the badge is not on the row of \"tests\"");
+    // Faded from whole to a quarter in a second, and back.
+    let opacity = |seconds: f64| {
         opened.app.resolve_at(seconds);
         let document = opened.app.document();
         let document = document.borrow();
-        let node = document.get_node(turning[0]).expect("the icon");
-        node.transform()
-            .as_deref()
-            .map_or([1., 0., 0., 1.], |transform| {
-                let [a, b, c, d, _, _] = transform.as_coeffs();
-                [a, b, c, d]
-            })
+        let node = document.get_node(pulsing[0]).expect("the badge");
+        node.primary_styles()
+            .expect("its style")
+            .get_effects()
+            .opacity
     };
-    let near = |got: [f64; 4], want: [f64; 4]| {
-        got.iter()
-            .zip(want)
-            .all(|(got, want)| (got - want).abs() < 1e-3)
-    };
-    let start = turned(0.0);
-    assert!(near(start, [1., 0., 0., 1.]), "{start:?}");
-    let quarter = turned(0.25);
-    assert!(near(quarter, [0., 1., -1., 0.]), "{quarter:?}");
+    let start = opacity(0.0);
+    assert!((start - 1.).abs() < 1e-3, "{start}");
+    let faded = opacity(1.0);
+    assert!((faded - 0.25).abs() < 1e-3, "{faded}");
 }
 
 /// Paints the list in a pane, in this machine's theme, to the file
