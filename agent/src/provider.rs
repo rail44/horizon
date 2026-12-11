@@ -14,7 +14,7 @@ pub(crate) mod setup;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use horizon_config::RawConfig;
+use crate::config::Config;
 use oi_kit_provider_types::base::Provider;
 use oi_kit_provider_types::canonical::{CanonicalModel, maybe_get_canonical_model};
 use oi_kit_provider_types::model::ModelConfig;
@@ -177,7 +177,7 @@ impl Models {
     /// or why there is none to run on: no `default_model`, or its provider
     /// not set up.
     pub(crate) fn read(
-        config: &RawConfig,
+        config: &Config,
         set_up: Vec<Definition>,
         keys: &dyn Keys,
     ) -> Result<Self, Unreached> {
@@ -448,7 +448,7 @@ mod tests {
     }
 
     fn models(text: &str, set_up: Vec<Definition>, keys: &[(&str, &str)]) -> Models {
-        let config = horizon_config::parse(text).unwrap();
+        let config = crate::config::parse(text).unwrap();
         Models::read(&config, set_up, &Held::of(keys)).unwrap()
     }
 
@@ -542,7 +542,7 @@ mod tests {
 
     #[test]
     fn a_default_model_on_a_provider_not_set_up_asks_to_be_configured() {
-        let config = horizon_config::parse(ON_LOCAL).unwrap();
+        let config = crate::config::parse(ON_LOCAL).unwrap();
         let Err(unreached) = Models::read(&config, Vec::new(), &Held::default()) else {
             panic!("there were models with no provider set up");
         };
@@ -554,7 +554,7 @@ mod tests {
             "{}",
             unreached.why
         );
-        let unset = horizon_config::parse("").unwrap();
+        let unset = crate::config::parse("").unwrap();
         let Err(unreached) = Models::read(&unset, endpoints(), &Held::default()) else {
             panic!("there were models with no default_model");
         };

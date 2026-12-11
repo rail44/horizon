@@ -107,7 +107,7 @@ async fn a_turn_answers_the_recorded_conversation_with_the_recorded_prompt_and_r
         model,
         decisions: None,
         tasks: None,
-        context: horizon_config::RawContextConfig::default(),
+        context: crate::config::Context::default(),
         services: crate::Services::default(),
         show: Arc::new(|_| {}),
     };

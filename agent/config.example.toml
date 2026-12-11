@@ -1,0 +1,174 @@
+# horizon-agent configuration (example / template).
+#
+# Location: the agent reads exactly one config file:
+#
+#     $XDG_CONFIG_HOME/horizon-agent/config.toml
+#     (falls back to ~/.config/horizon-agent/config.toml)
+#
+# or the file HORIZON_AGENT_CONFIG names. It is read when the agent's
+# process starts.
+#
+# Beside it, in the same directory, is what `horizon-agent configure` sets
+# up and writes: the providers the model pairs below name
+# (providers.toml, providers/), and their keys, which are in the
+# operating system's keystore (docs/provider-configuration.md). Secrets
+# never go in this file.
+#
+# An unrecognized key is warned about on stderr, naming the key, and
+# ignored. A file that fails to parse is warned about, and the agent runs
+# on its defaults.
+
+# ---------------------------------------------------------------------------
+# default_model / small_model / decision_model — which model runs when
+# nothing else chose one.
+#
+# All three are TOP-LEVEL keys, so they go before any table header. Each is an
+# inline table with two keys: provider (the name of a provider
+# `horizon-agent configure` set up) and model (the model id, written out).
+#
+# - default_model: what every agent session runs on. Unset, or naming a
+#   provider that is not set up, or one with no key stored: there is no
+#   model, and a turn fails at once saying why.
+# - default_model's effort: the reasoning effort a session starts with,
+#   when its model reasons; the agent's levels are off, low, medium, high
+#   and max (none, minimal and xhigh take the nearest). A session switches
+#   its model and effort from the agent's model picker, among the models
+#   each provider that is set up lists.
+# - decision_model: what the agent's approval judge and turn-continuation
+#   check ask, of a decision endpoint that is set up; read when the
+#   agent starts.
+#   With it a session runs in the auto approval mode (the judge decides a
+#   call before a person is asked) and checks whether a turn goes on;
+#   both are switched in the session's options. Without it
+#   every such call is put to a person
+#   (docs/agent-oikit-runtime-design.md, "judge と承認の方針").
+# - small_model: what a session's title is made with, from its first request
+#   (docs/agent-oikit-runtime-design.md, "タイトル"). Unset, or naming no
+#   provider that is reached: the session's own model makes it.
+#
+# default_model  = { provider = "deepseek", model = "deepseek-flash", effort = "high" }
+#
+# default_model also takes context_window, the model's window in tokens,
+# which the agent clears old tool results and compacts the conversation
+# by (docs/agent-oikit-runtime-design.md, "文脈の管理"). Unset, the
+# agent takes what the provider's /models listing declares for the
+# model, else oi-kit's model catalog; with neither, the context is not
+# managed. Set it when the provider does not declare it, or serves less
+# than it declares (a local Ollama's num_ctx, an OpenRouter route).
+# default_model  = { provider = "ollama", model = "gpt-oss:20b", context_window = 32768 }
+# small_model    = { provider = "deepseek", model = "deepseek-flash" }
+# decision_model = { provider = "liquid", model = "d1.3-ultra" }
+
+# ---------------------------------------------------------------------------
+# [sandbox] — the runtime a session's `bash` calls are contained by
+# (docs/sandbox-runtime-design.md). The agent uses Fence
+# (https://github.com/fencesandbox/fence), installed by you: Homebrew on
+# macOS, the release binary or `go install` on Linux, where it also needs
+# `bwrap` and `socat`. A contained call writes only its workspace (not its
+# `.git/hooks` or `.git/config`) and a private temporary directory, and
+# reaches only the session's allowed hosts; anything more is a call outside
+# the sandbox, which the judge and then you approve.
+#
+#   fence — the `fence` binary. Unset: `fence` on PATH, which an agent
+#           started from a desktop entry may not have Homebrew's directory
+#           on. A leading "~/" is expanded against $HOME.
+#
+# Read when the agent's process (horizon-agent) starts: Horizon starts it
+# again when it ends, which picks a change up. Without a working runtime
+# every `bash` call asks to run outside a sandbox.
+# [sandbox]
+# fence = "/opt/homebrew/bin/fence"
+
+# ---------------------------------------------------------------------------
+# [context] — what the agent does as a session's conversation nears its
+# model's window (docs/agent-oikit-runtime-design.md, "文脈の管理").
+#
+#   clearing   — old tool results are sent as a line saying what they were.
+#   compaction — the conversation's earlier part is summarized. Off, a
+#                request too long for the window ends the turn.
+#
+# Both default to on. Read when the agent starts.
+# [context]
+# clearing = true
+# compaction = true
+
+# ---------------------------------------------------------------------------
+# [grants] — per-project filesystem trees and network destinations
+# sessions start with.
+#
+# A contained `bash` call writes only its workspace. A build toolchain
+# reaches outside it on essentially every invocation (package caches, lock
+# files, compile caches), so a [[grants.project]] entry says, once, which
+# directories developing THIS project legitimately writes to, and which
+# hosts it reaches. Sessions of that project start with them, and reaching
+# them never asks.
+#
+#   root  — the project's main-repository toplevel (the directory `git
+#           rev-parse --show-toplevel` reports). A session working in an
+#           isolated worktree the agent created under `.horizon/worktrees/`
+#           resolves back to this same root, so isolated sessions inherit
+#           the project's grants automatically. Matched exactly: naming a
+#           parent directory does NOT cover the projects beneath it.
+#   trees — directories granted read-write, recursively. A leading "~/" is
+#           expanded against $HOME.
+#   network — what a contained call of this project may reach, by shape:
+#             - "ip:port" with an IPv4 loopback address and a non-zero port
+#               (e.g. "127.0.0.1:4226"): a service on this machine, by port.
+#             - Anything else is a domain name ("crates.io",
+#               "*.example.com") its proxy lets through. A host not listed
+#               is refused; a call names one it needs in its `domains`,
+#               approved for that call only. web_fetch reaches these
+#               hosts without asking, and a host a person lets it reach
+#               stays open for the session, for bash too.
+#
+# Refused with a warning on stderr (and ignored): a tree that is $HOME
+# itself, "/", or a system directory such as /usr, /etc, /var, /tmp; a
+# network entry shaped like "ip:port" that is not an IPv4 loopback address
+# with a non-zero port; or a network entry that looks like a URL, contains
+# "/", or contains whitespace.
+#
+# This lives here, in YOUR config file, and not in the repository: a tracked
+# project file would let a repository you cloned widen its own authority the
+# moment you opened a session in it. Nothing writes this section for you. Keep the list short and deliberate; a tree grant includes
+# any tool configuration living inside it, which can influence later runs of
+# that tool.
+#
+# Read when the agent's process starts, for the sessions whose working
+# directory is the entry's root: the trees are readable without asking and
+# writable by `bash` in the sandbox, the hosts reachable from it. Hosts
+# given as `ip:port` are not used by the agent on oi-kit yet.
+#
+# Commented out: there is no built-in default, and an active entry here
+# would grant real access to anyone who copied this file verbatim.
+# [[grants.project]]
+# root    = "/home/you/src/github.com/you/your-project"
+# trees   = ["~/.cargo"]
+# network = ["127.0.0.1:4226"]
+
+# ---------------------------------------------------------------------------
+# trusted_projects — repository trust gate.
+#
+# A top-level array of absolute repository toplevels. A session whose
+# project root is NOT listed here gets only the user's skills (~/.agents/skills)
+# and ~/.agents/AGENTS.md in its system prompt: none of the repository's skills
+# (.horizon/skills, .agents/skills) and none of its AGENTS.md instructions. A
+# session whose project root IS listed here gets both. Behavioral defense
+# (sandbox, approval) is unaffected either way — an untrusted session still
+# runs, just without repository-authored prompt content.
+#
+# Each entry is a project's main-repository toplevel (the directory `git
+# rev-parse --show-toplevel` reports) — the same semantics as [[grants.project]]
+# `root`. A session in a worktree of the project resolves back to this root,
+# so worktree sessions inherit the project's trust. Matched exactly: naming a
+# parent directory does NOT cover the projects beneath it.
+# A leading "~/" is expanded against $HOME.
+#
+# This lives here, in YOUR config file, for the same reason [grants] does: a
+# tracked project file would let a cloned repository inject its own
+# instructions and skills into the prompt the moment a session opened
+# it — the classic prompt-injection surface.
+#
+# Commented out: an empty list (the default) means every project is untrusted,
+# including this one — no AGENTS.md or repository skills load until you add an
+# entry. Add your own repository toplevel below to trust it.
+# trusted_projects = ["/home/you/src/github.com/you/your-project"]

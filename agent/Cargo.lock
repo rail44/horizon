@@ -1339,7 +1339,6 @@ dependencies = [
  "futures",
  "globset",
  "goose-acp-types",
- "horizon-config",
  "horizon-sandbox",
  "ignore",
  "keyring",
@@ -1361,15 +1360,6 @@ dependencies = [
  "toml",
  "unicode-normalization",
  "uuid",
-]
-
-[[package]]
-name = "horizon-config"
-version = "0.1.0"
-dependencies = [
- "horizon-sandbox",
- "serde",
- "toml",
 ]
 
 [[package]]

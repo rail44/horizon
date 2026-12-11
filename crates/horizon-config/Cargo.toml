@@ -1,5 +1,5 @@
-# Horizon's config-file loader (config.toml: agent, models, terminal,
-# theme, keybindings), with no UI framework in it.
+# Horizon's config-file loader (config.toml: terminal, theme,
+# keybindings, agents, extensions), with no UI framework in it.
 [package]
 name = "horizon-config"
 version = "0.1.0"
@@ -10,14 +10,6 @@ serde = { version = "1.0", features = ["derive"] }
 # `preserve_order`: `[agents.<name>]` entries are read in the file's own
 # order; indexmap is already in the dependency graph.
 toml = { version = "1", features = ["preserve_order"] }
-# `[grants]` validation only: the "which absolute paths are too broad to
-# hand out as a writable tree" rule is one security predicate, and the
-# sandbox crate that enforces it at spawn time owns it
-# (`horizon_sandbox::is_overbroad_tree`). Duplicating the list here so this
-# crate could stay dependency-free would let the file-validation and
-# enforcement halves drift apart silently. No sandbox type appears in this
-# crate's own public surface -- see `grants`' module doc.
-horizon-sandbox = { path = "../horizon-sandbox" }
 
 [lints]
 workspace = true

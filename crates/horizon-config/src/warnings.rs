@@ -35,22 +35,9 @@ const SECTIONS: &[Section] = &[
     },
     Section {
         name: "grants",
-        known_keys: &["project", "extension"],
-    },
-    Section {
-        name: "sandbox",
-        known_keys: &["fence"],
-    },
-    Section {
-        name: "context",
-        known_keys: &["clearing", "compaction"],
+        known_keys: &["extension"],
     },
 ];
-
-/// Keys a single `[[grants.project]]` entry recognizes. Checked separately
-/// from [`SECTIONS`], which only walks a top-level table's own keys and so
-/// can't see inside an array of tables.
-const PROJECT_GRANT_KEYS: &[&str] = &["root", "trees", "network"];
 
 /// Keys a single `[grants.extension.<name>]` entry recognizes.
 const EXTENSION_GRANT_KEYS: &[&str] = &["fetch", "start"];
@@ -63,34 +50,16 @@ const AGENT_ENTRY_KEYS: &[&str] = &["command", "registry"];
 /// level (including a removed key such as `default_provider` or
 /// `auxiliary_provider`) is a probable typo.
 const TOP_LEVEL_KEYS: &[&str] = &[
-    "default_model",
-    "small_model",
-    "decision_model",
     "terminal",
     "ui",
     "keybindings",
     "theme",
     "grants",
-    "sandbox",
     "agents",
-    "context",
-    "trusted_projects",
     "extensions",
     "layouts",
     "startup_layout",
 ];
-
-/// The top-level `{ provider, model }` pair keys, and the keys of their
-/// inline tables.
-const MODEL_PAIR_TOP_LEVEL_KEYS: &[&str] = &[
-    super::DEFAULT_MODEL_KEY,
-    super::SMALL_MODEL_KEY,
-    super::DECISION_MODEL_KEY,
-];
-const MODEL_PAIR_KEYS: &[&str] = &["provider", "model"];
-/// `default_model` also takes the effort a session starts with and the
-/// model's context window.
-const DEFAULT_MODEL_PAIR_KEYS: &[&str] = &["provider", "model", "effort", "context_window"];
 
 /// Pure collection of warning strings for `contents`, sorted -- so tests
 /// can assert on the returned strings instead of capturing stderr, mirroring
@@ -102,9 +71,7 @@ pub(crate) fn collect_warnings(contents: &str) -> Vec<String> {
         return Vec::new();
     };
     let mut warnings = top_level_key_warnings(&root);
-    warnings.extend(model_pair_warnings(&root));
     warnings.extend(section_key_warnings(&root));
-    warnings.extend(project_grant_warnings(&root));
     warnings.extend(extension_grant_warnings(&root));
     warnings.extend(agent_entry_warnings(&root));
     warnings.sort();
@@ -165,35 +132,6 @@ fn section_key_warnings(root: &toml::Table) -> Vec<String> {
     warnings
 }
 
-/// Shape warnings for the top-level model pairs: the value must be an
-/// inline table with exactly `provider` and `model`. A non-table value is
-/// dropped by the lenient deserializer, so it is named here.
-fn model_pair_warnings(root: &toml::Table) -> Vec<String> {
-    let mut warnings = Vec::new();
-    for key in MODEL_PAIR_TOP_LEVEL_KEYS {
-        match root.get(*key) {
-            None => {}
-            Some(toml::Value::Table(table)) => {
-                let known = match *key {
-                    super::DEFAULT_MODEL_KEY => DEFAULT_MODEL_PAIR_KEYS,
-                    _ => MODEL_PAIR_KEYS,
-                };
-                for inner in unrecognized_keys(table, known) {
-                    warnings.push(format!(
-                        "{key}: unrecognized key {inner:?}, ignoring (expected only {})",
-                        known.join(", ")
-                    ));
-                }
-            }
-            Some(_) => warnings.push(format!(
-                "{key}: expected an inline table {{ provider = \"...\", model = \"...\" }}, \
-                 ignoring this value"
-            )),
-        }
-    }
-    warnings
-}
-
 /// Probable-typo warnings for each `[agents.<name>]` entry: a key it does
 /// not read, or an entry that is not a table.
 fn agent_entry_warnings(root: &toml::Table) -> Vec<String> {
@@ -213,32 +151,6 @@ fn agent_entry_warnings(root: &toml::Table) -> Vec<String> {
             table,
             AGENT_ENTRY_KEYS,
             &format!("[agents.{name}]"),
-        );
-    }
-    warnings
-}
-
-/// Probable-typo warnings for keys inside each `[[grants.project]]` entry.
-/// A typo here is worth naming for the same reason it is in a plain
-/// section: serde's `#[serde(default)]` would otherwise turn a misspelled
-/// `tree = [...]` into a silently empty grant list.
-fn project_grant_warnings(root: &toml::Table) -> Vec<String> {
-    let Some(toml::Value::Table(grants)) = root.get("grants") else {
-        return Vec::new();
-    };
-    let Some(toml::Value::Array(entries)) = grants.get("project") else {
-        return Vec::new();
-    };
-    let mut warnings = Vec::new();
-    for entry in entries {
-        let toml::Value::Table(entry) = entry else {
-            continue;
-        };
-        push_unrecognized_keys(
-            &mut warnings,
-            entry,
-            PROJECT_GRANT_KEYS,
-            "[[grants.project]]",
         );
     }
     warnings
@@ -308,31 +220,19 @@ mod tests {
     #[test]
     fn warning_allowlists_match_deserialized_fields() {
         use crate::{
-            RawAgentConfig, RawConfig, RawContextConfig, RawExtensionGrant, RawGrantsConfig,
-            RawModelPair, RawProjectGrant, RawSandboxConfig, RawTerminalConfig, RawUiConfig,
+            RawAgentConfig, RawConfig, RawExtensionGrant, RawGrantsConfig, RawTerminalConfig,
+            RawUiConfig,
         };
         for (section, accepted) in [
             ("terminal", accepted_fields::<RawTerminalConfig>()),
             ("ui", accepted_fields::<RawUiConfig>()),
             ("grants", accepted_fields::<RawGrantsConfig>()),
-            ("sandbox", accepted_fields::<RawSandboxConfig>()),
-            ("context", accepted_fields::<RawContextConfig>()),
         ] {
             let warning = SECTIONS.iter().find(|entry| entry.name == section).unwrap();
             assert_same_keys(section, warning.known_keys, accepted);
         }
         for (section, warning, accepted) in [
             ("top level", TOP_LEVEL_KEYS, accepted_fields::<RawConfig>()),
-            (
-                "model pair",
-                DEFAULT_MODEL_PAIR_KEYS,
-                accepted_fields::<RawModelPair>(),
-            ),
-            (
-                "grants.project",
-                PROJECT_GRANT_KEYS,
-                accepted_fields::<RawProjectGrant>(),
-            ),
             (
                 "grants.extension",
                 EXTENSION_GRANT_KEYS,
@@ -380,23 +280,14 @@ mod tests {
     }
 
     #[test]
-    fn the_model_pairs_warn_about_nothing() {
+    fn the_agents_keys_warn_as_probable_typos() {
         let warnings = collect_warnings(
-            "default_model = { provider = \"openai\", model = \"m\" }\n\
-             small_model = { provider = \"openai\", model = \"s\" }\n\
-             decision_model = { provider = \"decider\", model = \"d\" }\n",
+            "default_model = { provider = \"x\", model = \"m\" }\n\
+             trusted_projects = []\n\
+             [[providers]]\nname = \"x\"\n[context]\nclearing = true\n",
         );
-        assert!(warnings.is_empty(), "warnings = {warnings:?}");
-    }
-
-    #[test]
-    fn removed_model_selection_keys_warn_as_probable_typos() {
-        let warnings = collect_warnings(
-            "default_provider = \"x\"\nauxiliary_provider = \"x\"\n\
-             [[providers]]\nname = \"x\"\n",
-        );
-        assert_eq!(warnings.len(), 3, "warnings = {warnings:?}");
-        for key in ["default_provider", "auxiliary_provider", "providers"] {
+        assert_eq!(warnings.len(), 4, "warnings = {warnings:?}");
+        for key in ["default_model", "trusted_projects", "providers", "context"] {
             assert!(
                 warnings
                     .iter()
@@ -404,24 +295,6 @@ mod tests {
                 "{key} must warn: {warnings:?}"
             );
         }
-    }
-
-    #[test]
-    fn a_model_pair_with_an_extra_key_or_a_non_table_value_warns() {
-        let warnings = collect_warnings(
-            "default_model = \"m\"\nsmall_model = { provider = \"p\", model = \"s\", effort = 1 }\n",
-        );
-        assert_eq!(warnings.len(), 2, "warnings = {warnings:?}");
-        assert!(
-            warnings
-                .iter()
-                .any(|w| w.starts_with("default_model:") && w.contains("inline table"))
-        );
-        assert!(
-            warnings
-                .iter()
-                .any(|w| w.starts_with("small_model:") && w.contains("\"effort\""))
-        );
     }
 
     #[test]
@@ -442,37 +315,10 @@ mod tests {
     }
 
     #[test]
-    fn a_well_formed_grants_section_warns_about_nothing() {
-        let warnings = collect_warnings(
-            "[[grants.project]]\nroot = \"/src/project\"\ntrees = [\"/src/cache\"]\n",
-        );
-        assert!(warnings.is_empty(), "warnings = {warnings:?}");
-    }
-
-    #[test]
-    fn a_grants_section_with_network_warns_about_nothing() {
-        let warnings = collect_warnings(
-            "[[grants.project]]\nroot = \"/src/project\"\n\
-             network = [\"127.0.0.1:4226\", \"build-cache.internal\"]\n",
-        );
-        assert!(warnings.is_empty(), "warnings = {warnings:?}");
-    }
-
-    #[test]
     fn an_unrecognized_key_inside_grants_warns_as_a_probable_typo() {
-        let warnings = collect_warnings("[grants]\nprojects = []\n");
+        let warnings = collect_warnings("[grants]\nextensions = {}\n");
         assert_eq!(warnings.len(), 1, "warnings = {warnings:?}");
-        assert!(warnings[0].contains("projects"));
-        assert!(warnings[0].contains("unrecognized"));
-    }
-
-    #[test]
-    fn an_unrecognized_key_inside_a_project_entry_warns_as_a_probable_typo() {
-        let warnings = collect_warnings(
-            "[[grants.project]]\nroot = \"/src/project\"\ntree = [\"/src/cache\"]\n",
-        );
-        assert_eq!(warnings.len(), 1, "warnings = {warnings:?}");
-        assert!(warnings[0].contains("tree"));
+        assert!(warnings[0].contains("extensions"));
         assert!(warnings[0].contains("unrecognized"));
     }
 

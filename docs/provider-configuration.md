@@ -1,10 +1,17 @@
 # Provider and model configuration
 
-The agent's models are of providers that `horizon-agent configure` sets up.
-`config.toml` names which of their models run: its top-level
-`default_model`, `small_model` and `decision_model` pairs
-(`config.example.toml`). How the agent reaches a provider and switches
-models is `docs/agent-oikit-runtime-design.md`, "実行時の切り替え".
+`horizon-agent` is configured apart from Horizon, in a directory of its
+own: `$XDG_CONFIG_HOME/horizon-agent/` (else `~/.config/horizon-agent/`),
+or the directory of the file `HORIZON_AGENT_CONFIG` names.
+
+- `config.toml` there is written by hand (`agent/config.example.toml`). It
+  names which models run, by its top-level `default_model`, `small_model`
+  and `decision_model` pairs, and holds the agent's other settings.
+- The providers those pairs name are set up by `horizon-agent configure`,
+  which writes beside it.
+
+How the agent reaches a provider and switches models is
+`docs/agent-oikit-runtime-design.md`, "実行時の切り替え".
 
 ## `horizon-agent configure`
 
@@ -28,7 +35,9 @@ first, and asks until `Done`:
   `decision_model`. System One's route is asked at `v1/systemone` under
   the host (`https://api.liquid.ai/decisions`, `https://ollama.com`,
   `https://api.deepinfra.com`), by oi-kit's client of it.
-- **Exa** takes the key `web_search` uses.
+- A **key one of the agent's parts takes** is stored by picking it. The
+  part says which it takes (`agent/src/assembly.rs`, `keys`); `web_search`
+  takes Exa's.
 
 Picking something that is set up stores a new key for it or removes it.
 
@@ -42,11 +51,12 @@ authentication method, of type `terminal`, with the argument
 
 ## What it writes
 
-Beside `config.toml` (its directory, wherever `HORIZON_CONFIG` puts it):
+Beside `config.toml`:
 
 - `providers.toml`: the built-in providers that are turned on, in the
   order the model picker lists them (after the endpoints that are not
-  built in), and the decision endpoints.
+  built in), the decision endpoints, and `keys = "file"` where the keys
+  are kept in a file ("Keys").
 
   ```toml
   enabled = ["deepseek", "openai"]
@@ -69,20 +79,29 @@ A model pair names a provider by its name here: `default_model =
 A key is kept in the operating system's keystore (the Secret Service on
 Linux, the Keychain on macOS), under the service `horizon` and the name
 of what it is the key of: a provider's name, a decision endpoint's name,
-`exa`. A provider and a decision endpoint of one name share one key, and
-removing one of them leaves it. No key is read from the environment or
-from a file of Horizon's.
+or a part's name and its key's (`web_search.exa`). A provider and a
+decision endpoint of one name share one key, and removing one of them
+leaves it. No key is read from the environment.
 
-`HORIZON_AGENT_KEYS` names a TOML file of `name = "key"` lines that
-stands in for the keystore, for a test's process and a machine without
-one.
+Where the keystore is not reached (a machine reached over SSH, a
+container), `horizon-agent configure` says so when it is given a key, and
+asks whether a file keeps the keys instead. Once a person says so,
+`providers.toml` records it (`keys = "file"`), and every key is read from
+and written to `keys.toml` beside it, a TOML file of `name = "key"` lines
+that only its owner reads (mode 0600). Nothing falls back to the file
+unasked.
 
 ## Removed forms
 
-`config.toml`'s `[[providers]]` entries (`name`, `vendor`, `base_url`,
-`api_key_env`, `decision_url`) and the older `[provider]` table are no
-longer read: like any other unrecognized key they are warned about and
-ignored. What an entry said is set up again with `horizon-agent configure`:
+Horizon's `config.toml` no longer holds anything of the agent's:
+`default_model`, `small_model`, `decision_model`, `[context]`,
+`[sandbox]`, `[[grants.project]]` and `trusted_projects` are the agent's
+`config.toml`'s, with the same keys, and are warned about and ignored
+where Horizon's still has them.
+
+Its `[[providers]]` entries (`name`, `vendor`, `base_url`, `api_key_env`,
+`decision_url`) and the older `[provider]` table are read by neither.
+What an entry said is set up again with `horizon-agent configure`:
 
 - an entry of `vendor = "openai"` with no `base_url` is the built-in
   `openai`; one of `vendor = "ollama"` with no `base_url`, the built-in

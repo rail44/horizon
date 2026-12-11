@@ -80,7 +80,7 @@ struct Agent {
     /// What the parts take from a session's client.
     takes: Vec<Take>,
     /// Whether clearing and compaction run.
-    context: horizon_config::RawContextConfig,
+    context: crate::config::Context,
     /// The MCP servers the client hands its sessions.
     servers: Arc<Servers>,
     out: Out,

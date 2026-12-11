@@ -32,21 +32,27 @@ impl AgentPaths {
 
 /// The `Command` that spawns the agent at `binary` on `paths`:
 ///
-/// * `HORIZON_CONFIG` at a path that does not exist, so the agent does not
-///   read this machine's `config.toml` (and has no model: a turn fails at
-///   once, which a test that only starts and stops it never reaches).
+/// * `HORIZON_AGENT_CONFIG` at a path that does not exist, in a directory
+///   of the test's own under its data home, so the agent does not read
+///   this machine's `config.toml` (and has no model: a turn fails at once,
+///   which a test that only starts and stops it never reaches). What is
+///   set up there says the keys are in a file beside it, so the machine's
+///   keystore is not asked.
 /// * `HORIZON_AGENT_SESSIONS_DIR` at the test's own directory, and
 ///   `HORIZON_DATA_HOME`/`XDG_DATA_HOME` at its data home, so no record of
 ///   the user's is read or written.
 /// * `HORIZON_SOCKET`/`HORIZON_SESSION_ID` removed: a test run from a
 ///   Horizon pane must not reach that Horizon.
 pub fn agent_hermetic_command(binary: &Path, paths: &AgentPaths) -> Command {
-    let missing_config_path = scratch_file("agent-no-such-config", "toml");
+    let config_dir = paths.data_home.join("agent-config");
+    std::fs::create_dir_all(&config_dir).expect("the agent's config directory");
+    std::fs::write(config_dir.join("providers.toml"), "keys = \"file\"\n")
+        .expect("what is set up for the agent");
     let mut command = Command::new(binary);
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .env("HORIZON_CONFIG", &missing_config_path)
+        .env("HORIZON_AGENT_CONFIG", config_dir.join("config.toml"))
         .env("HORIZON_AGENT_SESSIONS_DIR", &paths.sessions_dir)
         .env("HORIZON_DATA_HOME", &paths.data_home)
         .env("XDG_DATA_HOME", &paths.data_home)
@@ -157,8 +163,13 @@ mod tests {
             Some(paths.data_home.as_os_str())
         );
         assert!(
-            (environment[OsStr::new("HORIZON_CONFIG")])
+            (environment[OsStr::new("HORIZON_AGENT_CONFIG")])
                 .is_some_and(|config| !Path::new(config).exists())
+        );
+        let set_up = paths.data_home.join("agent-config/providers.toml");
+        assert_eq!(
+            std::fs::read_to_string(set_up).unwrap(),
+            "keys = \"file\"\n"
         );
         assert_eq!(environment[OsStr::new("HORIZON_SOCKET")], None);
     }

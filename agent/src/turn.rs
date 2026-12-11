@@ -402,7 +402,7 @@ pub(crate) struct Run {
     /// What runs the `task` and `task_stop` tools, when there is one.
     pub(crate) tasks: Option<Arc<dyn ToolProvider<Loaded>>>,
     /// Whether clearing and compaction run.
-    pub(crate) context: horizon_config::RawContextConfig,
+    pub(crate) context: crate::config::Context,
     /// The search service and where a prompt reads files from.
     pub(crate) services: Services,
     /// What shows the session's client what the turn's parts show: a skill

@@ -41,7 +41,6 @@ goose-acp-types = "=0.1.0-alpha.16"
 agent-client-protocol = { version = "=5.6.1", features = ["unstable_protocol_v2", "unstable_session_options", "stdio"] }
 # A session's last activity as `session/list` says it (RFC 3339).
 chrono = { version = "0.4", default-features = false, features = ["std"] }
-horizon-config = { path = "../crates/horizon-config" }
 # Where the providers' keys are kept: the Secret Service, the Keychain.
 keyring = "4"
 # What `horizon-agent login` asks a person with, in a terminal.
@@ -67,7 +66,7 @@ serde = { version = "1", features = ["derive"] }
 # version oi-kit uses.
 serde_yaml = "0.9"
 serde_json = "1"
-# The judge's definition; the version horizon-config uses.
+# `config.toml`, what is set up beside it, and the judge's definition.
 toml = "1"
 tokio = { version = "1.52", features = ["io-std", "io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
 tokio-util = "0.7"

@@ -121,7 +121,7 @@ when the session ends.
 
 The agent holds the runtime in use (`agent/src/tools/place.rs`) and asks
 whether it can contain a call. It is set at start from `[sandbox] fence`
-in `config.toml`, else `fence` on `PATH` (`agent/src/lib.rs`).
+in the agent's `config.toml`, else `fence` on `PATH` (`agent/src/lib.rs`).
 
 The `bash` tool keeps one execution path (`agent/src/tools/bash.rs`: process group,
 niceness, timeout, process-tree kill, bounded drain, output spill). A

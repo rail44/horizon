@@ -25,10 +25,8 @@ impl Agent {
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .env("HORIZON_CONFIG", dir.join("config.toml"))
+            .env("HORIZON_AGENT_CONFIG", dir.join("config.toml"))
             .env("HORIZON_AGENT_SESSIONS_DIR", dir.join("sessions"))
-            // The keys are the test's own file, not the machine's keystore.
-            .env("HORIZON_AGENT_KEYS", dir.join("keys.toml"))
             // The user's skills are the test's own.
             .env("HOME", dir.join("home"))
             // So is the git configuration the agent's tools read: the
@@ -37,6 +35,12 @@ impl Agent {
             // git in a fixture repository).
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null");
+        // The keys are a file of the test's own, not the machine's keystore.
+        let set_up = dir.join("providers.toml");
+        let written = std::fs::read_to_string(&set_up).unwrap_or_default();
+        if !written.starts_with("keys") {
+            std::fs::write(&set_up, format!("keys = \"file\"\n{written}")).unwrap();
+        }
         if let Some(key) = key {
             let keys = format!("local = \"{key}\"\nsmall = \"{key}\"\ndecider = \"{key}\"\n");
             std::fs::write(dir.join("keys.toml"), keys).unwrap();

@@ -2,14 +2,16 @@
 //! are of and for their keys, in the terminal it is run in
 //! (docs/provider-configuration.md). It turns a built-in provider on or
 //! off, writes the file of an endpoint that is not built in, names a
-//! decision endpoint, and stores each one's key in the keystore. An ACP
+//! decision endpoint, and stores each one's key, and the keys the agent's
+//! parts take, in the keystore (or, where that is not reached and the
+//! person says so, in a file beside what is set up). An ACP
 //! client that runs an agent's login in a terminal is told of it as the
 //! agent's one authentication method.
 
-use crate::keys::Keys;
+use crate::keys::{Kept, KeyFile, Keys};
+use crate::parts::KeyTaken;
 use crate::provider::known::{self, Definition, Key};
 use crate::provider::setup::{DecisionEndpoint, Home};
-use crate::tools::web::search::EXA_KEY;
 
 /// The argument that runs it.
 pub const COMMAND: &str = "configure";
@@ -78,14 +80,84 @@ enum Line {
         on: bool,
     },
     Decision(String),
-    Exa,
+    /// A key one of the agent's parts takes.
+    PartKey(&'static KeyTaken),
     AddEndpoint,
     AddDecision,
     Done,
 }
 
-/// Asks until the person is done; why it stopped before that.
-pub fn run(home: &Home, keys: &dyn Keys, ask: &mut dyn Ask) -> Result<(), String> {
+/// The keys as what is set up keeps them: in `keystore`, or in the file
+/// beside it once a person has said so.
+struct Stored<'a> {
+    home: &'a Home,
+    keystore: &'a dyn Keys,
+}
+
+impl Stored<'_> {
+    fn file(&self) -> Result<KeyFile, String> {
+        let file = self.home.keys_file();
+        file.map(KeyFile)
+            .ok_or_else(|| "there is no config directory".to_string())
+    }
+
+    /// Where the keys are kept now: the file, when that is said.
+    fn kept(&self) -> Result<Option<KeyFile>, String> {
+        match self.home.setup()?.keys {
+            Kept::File => self.file().map(Some),
+            Kept::Keystore => Ok(None),
+        }
+    }
+
+    /// Whether a key of `name` is stored. One that is not read is not.
+    fn has(&self, name: &str) -> bool {
+        let key = match self.kept() {
+            Ok(Some(file)) => file.get(name),
+            Ok(None) => self.keystore.get(name),
+            Err(why) => Err(why),
+        };
+        matches!(key, Ok(Some(key)) if !key.is_empty())
+    }
+
+    /// Stores the key of `name`. Where the keystore does not take it, the
+    /// person is asked whether a file keeps the keys from now on.
+    fn set(&self, ask: &mut dyn Ask, name: &str, key: &str) -> Result<(), String> {
+        if let Some(file) = self.kept()? {
+            return file.set(name, key);
+        }
+        let Err(why) = self.keystore.set(name, key) else {
+            return Ok(());
+        };
+        let file = self.file()?;
+        let choices = [
+            format!(
+                "Keep the keys in {} instead, which only you read",
+                file.0.display()
+            ),
+            "Do not store the key".to_string(),
+        ];
+        let unstored = format!("The key is not stored: {why}");
+        if ask.pick(&unstored, &choices)? != Some(0) {
+            return Err(unstored);
+        }
+        let mut setup = self.home.setup()?;
+        setup.keys = Kept::File;
+        self.home.save(&setup)?;
+        file.set(name, key)
+    }
+
+    fn remove(&self, name: &str) -> Result<(), String> {
+        match self.kept()? {
+            Some(file) => file.remove(name),
+            None => self.keystore.remove(name),
+        }
+    }
+}
+
+/// Asks until the person is done; why it stopped before that. `keystore`
+/// is the operating system's.
+pub fn run(home: &Home, keystore: &dyn Keys, ask: &mut dyn Ask) -> Result<(), String> {
+    let keys = &Stored { home, keystore };
     loop {
         let lines = lines(home, keys)?;
         let shown: Vec<String> = lines.iter().map(|(shown, _)| shown.clone()).collect();
@@ -96,7 +168,7 @@ pub fn run(home: &Home, keys: &dyn Keys, ask: &mut dyn Ask) -> Result<(), String
             Line::Done => return Ok(()),
             Line::Provider { known, file, on } => provider(home, keys, ask, known, *file, *on),
             Line::Decision(name) => decision(home, keys, ask, name),
-            Line::Exa => exa(keys, ask),
+            Line::PartKey(taken) => part_key(keys, ask, taken),
             Line::AddEndpoint => add_endpoint(home, keys, ask),
             Line::AddDecision => add_decision(home, keys, ask),
         };
@@ -107,12 +179,12 @@ pub fn run(home: &Home, keys: &dyn Keys, ask: &mut dyn Ask) -> Result<(), String
     }
 }
 
-/// The list: what is set up first, then what adds something, then the
-/// built-in providers that are off.
-fn lines(home: &Home, keys: &dyn Keys) -> Result<Vec<(String, Line)>, String> {
+/// The list: what is set up first, then the keys the agent's parts take,
+/// then what adds something, then the built-in providers that are off.
+fn lines(home: &Home, keys: &Stored) -> Result<Vec<(String, Line)>, String> {
     let setup = home.setup()?;
     let files = known::custom(home.custom()?);
-    let stored = |name: &str| matches!(keys.get(name), Ok(Some(key)) if !key.is_empty());
+    let stored = |name: &str| keys.has(name);
     let mut lines = Vec::new();
     let of_provider = |known: &Definition, on: bool| {
         let unkeyed = on && known.key == Key::Needed && !stored(&known.name);
@@ -160,8 +232,12 @@ fn lines(home: &Home, keys: &dyn Keys) -> Result<Vec<(String, Line)>, String> {
         let shown = format!("{mark}Decision endpoint [{name}] — {}", endpoint.host);
         lines.push((shown, Line::Decision(name.clone())));
     }
-    let mark = if stored(EXA_KEY) { "✓ " } else { "  " };
-    lines.push((format!("{mark}Exa [{EXA_KEY}] — web search"), Line::Exa));
+    for taken in crate::assembly::keys() {
+        let kept_as = taken.kept_as();
+        let mark = if stored(&kept_as) { "✓ " } else { "  " };
+        let shown = format!("{mark}{} [{kept_as}] — {}", taken.display, taken.about);
+        lines.push((shown, Line::PartKey(taken)));
+    }
     lines.push((
         "+ Add an endpoint that speaks OpenAI's chat-completions wire…".to_string(),
         Line::AddEndpoint,
@@ -202,8 +278,8 @@ fn change(ask: &mut dyn Ask, what: &str, key: bool) -> Result<Option<Change>, St
 
 /// Asks for the key of `name` and stores it; whether one is stored after.
 /// An empty answer keeps what is stored.
-fn ask_key(keys: &dyn Keys, ask: &mut dyn Ask, name: &str, shown: &str) -> Result<bool, String> {
-    let stored = keys.get(name)?.is_some_and(|key| !key.is_empty());
+fn ask_key(keys: &Stored, ask: &mut dyn Ask, name: &str, shown: &str) -> Result<bool, String> {
+    let stored = keys.has(name);
     let keeps = match stored {
         true => " (Enter keeps the one that is stored)",
         false => "",
@@ -212,12 +288,12 @@ fn ask_key(keys: &dyn Keys, ask: &mut dyn Ask, name: &str, shown: &str) -> Resul
     if key.is_empty() {
         return Ok(stored);
     }
-    keys.set(name, &key)?;
+    keys.set(ask, name, &key)?;
     Ok(true)
 }
 
 /// Forgets the key of `name`, unless something else set up is named so.
-fn forget_key(home: &Home, keys: &dyn Keys, name: &str) -> Result<(), String> {
+fn forget_key(home: &Home, keys: &Stored, name: &str) -> Result<(), String> {
     let setup = home.setup()?;
     let named = setup.enabled.iter().any(|on| on == name)
         || setup.decisions.contains_key(name)
@@ -230,7 +306,7 @@ fn forget_key(home: &Home, keys: &dyn Keys, name: &str) -> Result<(), String> {
 
 fn provider(
     home: &Home,
-    keys: &dyn Keys,
+    keys: &Stored,
     ask: &mut dyn Ask,
     known: &Definition,
     file: bool,
@@ -277,7 +353,7 @@ fn provider(
     Ok(())
 }
 
-fn decision(home: &Home, keys: &dyn Keys, ask: &mut dyn Ask, name: &str) -> Result<(), String> {
+fn decision(home: &Home, keys: &Stored, ask: &mut dyn Ask, name: &str) -> Result<(), String> {
     match change(ask, &format!("Decision endpoint {name}"), true)? {
         Some(Change::Key) => {
             ask_key(keys, ask, name, name)?;
@@ -294,14 +370,17 @@ fn decision(home: &Home, keys: &dyn Keys, ask: &mut dyn Ask, name: &str) -> Resu
     Ok(())
 }
 
-fn exa(keys: &dyn Keys, ask: &mut dyn Ask) -> Result<(), String> {
-    let stored = keys.get(EXA_KEY)?.is_some_and(|key| !key.is_empty());
-    if stored && matches!(change(ask, "Exa", true)?, Some(Change::Remove)) {
-        keys.remove(EXA_KEY)?;
-        ask.say("Exa's key is removed: web_search goes through Exa's public search.");
+fn part_key(keys: &Stored, ask: &mut dyn Ask, taken: &KeyTaken) -> Result<(), String> {
+    let kept_as = taken.kept_as();
+    if keys.has(&kept_as) && matches!(change(ask, taken.display, true)?, Some(Change::Remove)) {
+        keys.remove(&kept_as)?;
+        ask.say(&format!(
+            "{}'s key is removed: {}.",
+            taken.display, taken.without
+        ));
         return Ok(());
     }
-    ask_key(keys, ask, EXA_KEY, "Exa")?;
+    ask_key(keys, ask, &kept_as, taken.display)?;
     Ok(())
 }
 
@@ -318,8 +397,11 @@ fn name(ask: &mut dyn Ask) -> Result<String, String> {
             "`{name}` is not a name: letters, digits, `-`, `_` and `.` make one."
         ));
     }
-    if name == EXA_KEY {
-        return Err(format!("`{name}` is the name Exa's key is stored under."));
+    if let Some(taken) = (crate::assembly::keys().into_iter()).find(|key| key.kept_as() == name) {
+        return Err(format!(
+            "`{name}` is the name {}'s key is stored under.",
+            taken.display
+        ));
     }
     Ok(name)
 }
@@ -334,7 +416,7 @@ fn url(ask: &mut dyn Ask, prompt: &str) -> Result<String, String> {
     Ok(typed.trim_end_matches('/').to_string())
 }
 
-fn add_endpoint(home: &Home, keys: &dyn Keys, ask: &mut dyn Ask) -> Result<(), String> {
+fn add_endpoint(home: &Home, keys: &Stored, ask: &mut dyn Ask) -> Result<(), String> {
     let name = name(ask)?;
     if home.custom()?.iter().any(|file| file.name == name) {
         return Err(format!("There is a provider named `{name}` already."));
@@ -346,9 +428,9 @@ fn add_endpoint(home: &Home, keys: &dyn Keys, ask: &mut dyn Ask) -> Result<(), S
     let mut config = known::endpoint(&name, &base_url);
     let key = ask.secret("Key (Enter if it takes none, or keeps the one stored under the name)")?;
     if !key.is_empty() {
-        keys.set(&name, &key)?;
+        keys.set(ask, &name, &key)?;
     }
-    config.requires_auth = keys.get(&name)?.is_some_and(|key| !key.is_empty());
+    config.requires_auth = keys.has(&name);
     home.save_custom(&config)?;
     ask.say(&format!(
         "{name} is added: name it as `{name}` in config.toml's model pairs."
@@ -356,7 +438,7 @@ fn add_endpoint(home: &Home, keys: &dyn Keys, ask: &mut dyn Ask) -> Result<(), S
     Ok(())
 }
 
-fn add_decision(home: &Home, keys: &dyn Keys, ask: &mut dyn Ask) -> Result<(), String> {
+fn add_decision(home: &Home, keys: &Stored, ask: &mut dyn Ask) -> Result<(), String> {
     let name = name(ask)?;
     let mut setup = home.setup()?;
     if setup.decisions.contains_key(&name) {
@@ -517,7 +599,7 @@ mod tests {
             "Add an endpoint",
             "a/b",
             "Add an endpoint",
-            "exa",
+            "web_search.exa",
             "Add an endpoint",
             "local",
             "localhost:8080",
@@ -547,7 +629,7 @@ mod tests {
             "local",
             "http://127.0.0.1:8080/v1",
             "",
-            "Exa [exa]",
+            "Exa [web_search.exa]",
             "search-key",
             "Done",
         ]);
@@ -555,10 +637,74 @@ mod tests {
         let known = known::custom(home.custom().unwrap()).remove(0);
         assert_eq!(known.key, Key::None);
         assert!(known.provider(None).is_ok());
-        assert_eq!(keys.get(EXA_KEY), Ok(Some("search-key".to_string())));
+        assert_eq!(
+            keys.get("web_search.exa"),
+            Ok(Some("search-key".to_string()))
+        );
         let mut person = Scripted::of(&["✓ Exa", "Remove it", "Done"]);
         run(&home, &keys, &mut person).unwrap();
-        assert_eq!(keys.get(EXA_KEY), Ok(None));
+        assert_eq!(keys.get("web_search.exa"), Ok(None));
+        assert!(
+            person.said[0].contains("public search"),
+            "{:?}",
+            person.said
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A keystore that is not there, as on a machine reached over SSH.
+    struct Unreached;
+
+    impl Keys for Unreached {
+        fn get(&self, _name: &str) -> Result<Option<String>, String> {
+            Err("the keystore: no such service".to_string())
+        }
+
+        fn set(&self, _name: &str, _key: &str) -> Result<(), String> {
+            Err("the keystore: no such service".to_string())
+        }
+
+        fn remove(&self, _name: &str) -> Result<(), String> {
+            Err("the keystore: no such service".to_string())
+        }
+    }
+
+    #[test]
+    fn where_the_keystore_is_not_reached_a_file_keeps_the_keys_once_the_person_says_so() {
+        let (dir, home) = home("unreached");
+        // Asked, and refusing: nothing is stored or turned on.
+        let mut person = Scripted::of(&["[deepseek]", "secret", "Do not store", "Done"]);
+        run(&home, &Unreached, &mut person).unwrap();
+        assert!(home.setup().unwrap().enabled.is_empty());
+        assert!(!dir.join("keys.toml").exists());
+        assert!(
+            person.said[0].contains("no such service"),
+            "{:?}",
+            person.said
+        );
+
+        // Saying so: the key is in the file, and the next is put there
+        // unasked.
+        let mut person = Scripted::of(&[
+            "[deepseek]",
+            "secret",
+            "Keep the keys in",
+            "[groq]",
+            "other",
+            "Done",
+        ]);
+        run(&home, &Unreached, &mut person).unwrap();
+        let setup = home.setup().unwrap();
+        assert_eq!(setup.keys, Kept::File);
+        assert_eq!(setup.enabled, ["deepseek", "groq"]);
+        let keys = crate::keys::open(&home);
+        assert_eq!(keys.get("deepseek"), Ok(Some("secret".to_string())));
+        assert_eq!(keys.get("groq"), Ok(Some("other".to_string())));
+
+        // It is listed as keyed, and removed with its key.
+        let mut person = Scripted::of(&["✓ DeepSeek", "Remove it", "Done"]);
+        run(&home, &Unreached, &mut person).unwrap();
+        assert_eq!(keys.get("deepseek"), Ok(None));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

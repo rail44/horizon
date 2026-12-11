@@ -23,14 +23,14 @@ pub(crate) struct Grants {
 /// sandbox runtime, and where the sessions' temporary directories go.
 #[derive(Clone)]
 pub struct Places {
-    grants: Vec<horizon_config::ProjectGrant>,
+    grants: Vec<crate::config::ProjectGrant>,
     sandbox: Arc<dyn SandboxRuntime>,
     temp_root: PathBuf,
 }
 
 impl Places {
     pub fn new(
-        grants: Vec<horizon_config::ProjectGrant>,
+        grants: Vec<crate::config::ProjectGrant>,
         sandbox: Arc<dyn SandboxRuntime>,
         temp_root: PathBuf,
     ) -> Self {
@@ -46,8 +46,8 @@ impl Places {
     pub(crate) fn place(&self, id: &str, root: &Path, project: &Path) -> Place {
         let project = (project.canonicalize()).unwrap_or_else(|_| project.to_path_buf());
         let grants = Grants {
-            trees: horizon_config::grants::trees_for_project(&self.grants, &project),
-            domains: horizon_config::grants::domains_for_project(&self.grants, &project),
+            trees: crate::config::grants::trees_for_project(&self.grants, &project),
+            domains: crate::config::grants::domains_for_project(&self.grants, &project),
         };
         Place::new(root, grants, self.sandbox.clone(), self.temp_root.join(id))
     }

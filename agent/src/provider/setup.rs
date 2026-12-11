@@ -1,6 +1,7 @@
 //! What `horizon-agent configure` has set up, kept beside `config.toml`
 //! (docs/provider-configuration.md): `providers.toml`, which names the
-//! built-in providers that are turned on and the decision endpoints, and
+//! built-in providers that are turned on, the decision endpoints and where
+//! the keys are kept, and
 //! `providers/`, a file for each provider that is not built in, in
 //! oi-kit's own form.
 
@@ -10,10 +11,15 @@ use std::path::{Path, PathBuf};
 use oi_kit_providers::declarative::{DeclarativeProviderConfig, load_custom_providers};
 use serde::{Deserialize, Serialize};
 
+use crate::keys::Kept;
+
 /// `providers.toml`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Setup {
+    /// Where the keys are kept: the keystore, unless a person said a file.
+    #[serde(skip_serializing_if = "Kept::is_keystore")]
+    pub(crate) keys: Kept,
     /// The built-in providers that are turned on, by name.
     pub(crate) enabled: Vec<String>,
     /// The decision endpoints, by name.
@@ -45,6 +51,11 @@ impl Home {
 
     fn dir(&self) -> Result<&Path, String> {
         (self.0.as_deref()).ok_or_else(|| "there is no config directory".to_string())
+    }
+
+    /// The file that keeps the keys where the keystore does not.
+    pub(crate) fn keys_file(&self) -> Option<PathBuf> {
+        self.0.as_ref().map(|dir| dir.join("keys.toml"))
     }
 
     /// `providers.toml` as it is; one that is not there sets nothing up.
@@ -110,6 +121,7 @@ mod tests {
         assert_eq!(home.setup(), Ok(Setup::default()));
         assert!(home.custom().unwrap().is_empty());
         let setup = Setup {
+            keys: Kept::Keystore,
             enabled: vec!["openai".to_string(), "deepseek".to_string()],
             decisions: BTreeMap::from([(
                 "liquid".to_string(),

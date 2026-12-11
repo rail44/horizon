@@ -217,6 +217,29 @@ pub(crate) trait Settings: Send + Sync {
     fn set(&self, id: &str, set: Set<'_>) -> Option<Result<serde_json::Value, String>>;
 }
 
+/// A key a part takes from the person whose agent it is: `horizon-agent
+/// configure` asks for it, and it is kept under the part's name and its
+/// own.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct KeyTaken {
+    /// The part, as its tool is named.
+    pub(crate) part: &'static str,
+    pub(crate) name: &'static str,
+    /// Whose key it is, as a person reads it.
+    pub(crate) display: &'static str,
+    /// What the part does with it.
+    pub(crate) about: &'static str,
+    /// What the part does without it.
+    pub(crate) without: &'static str,
+}
+
+impl KeyTaken {
+    /// The name the key is kept under.
+    pub(crate) fn kept_as(&self) -> String {
+        format!("{}.{}", self.part, self.name)
+    }
+}
+
 /// One thing the agent's parts take from a session's client. The client is
 /// told the agent takes it, and what it gives of it is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

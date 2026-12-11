@@ -6,6 +6,7 @@ mod acp;
 mod approval;
 mod assembly;
 mod client_tools;
+pub mod config;
 pub mod configure;
 mod context;
 mod continuation;
@@ -45,7 +46,7 @@ pub struct Start {
     pub places: Places,
     pub services: Services,
     /// Whether clearing and compaction run.
-    pub context: horizon_config::RawContextConfig,
+    pub context: crate::config::Context,
 }
 
 /// What every session's turns are given beyond where they work: the search
@@ -67,7 +68,7 @@ impl Start {
     /// `config`, the environment `var` reads, what is set up at `home`,
     /// and `keys`.
     pub fn read(
-        config: &horizon_config::RawConfig,
+        config: &config::Config,
         var: impl Fn(&str) -> Option<String>,
         home: &Home,
         keys: &dyn Keys,
@@ -85,14 +86,14 @@ impl Start {
             provider::setup::Setup::default()
         });
         // A key that is not read is none: the search goes without one.
-        let exa = keys.get(tools::web::search::EXA_KEY).unwrap_or_default();
+        let exa = (keys.get(&tools::web::search::KEY.kept_as())).unwrap_or_default();
         Self {
             sessions: places::sessions_dir(&var),
             model: model.map(ModelChoice),
             decisions: decision::Decisions::read(config, &setup, keys, judge::TIMEOUT)
                 .map(|reached| reached.map(DecisionModel)),
             places: Places::new(
-                horizon_config::project_grants(config),
+                config::project_grants(config),
                 Arc::new(FenceRuntime::new(fence)),
                 std::env::temp_dir().join("horizon-agent"),
             ),
@@ -104,7 +105,7 @@ impl Start {
                 },
                 prompting: Arc::new(Prompting::new(
                     var("HOME").map(PathBuf::from),
-                    horizon_config::trusted_projects(config),
+                    config::trusted_projects(config),
                 )),
             },
             context: config.context,

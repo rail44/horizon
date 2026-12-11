@@ -335,7 +335,7 @@ mod tests {
     #[test]
     fn what_is_permitted_is_written_to_the_configuration_and_read_back() {
         let file = scratch("written").join("config.toml");
-        let before = "# Mine.\nextensions = [\"/x\"]\n\n[[grants.project]]\nroot = \"/p\" # kept\n";
+        let before = "# Mine.\nextensions = [\"/x\"]\n\n[terminal]\nfont_size = 14.0 # kept\n";
         std::fs::write(&file, before).unwrap();
         let permits = Permits::new(&BTreeMap::new(), Some(file.clone()));
         permits.permit("agent", &start(&["npx", "a"])).unwrap();
@@ -348,7 +348,7 @@ mod tests {
         assert!(written.starts_with(before), "{written}");
         assert!(written.contains("[grants.extension.agent]"), "{written}");
         let config = horizon_config::parse(&written).unwrap();
-        assert_eq!(config.grants.project.len(), 1);
+        assert_eq!(config.terminal.font_size, Some(14.0));
         assert_eq!(
             config.grants.extension["agent"],
             RawExtensionGrant {

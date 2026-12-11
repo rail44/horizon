@@ -2,20 +2,15 @@
 //!
 //! See `config.example.toml` at the repo root for every knob with its
 //! default. This module owns locating and parsing the TOML file into a
-//! [`RawConfig`]; `horizon-agent`'s `config` module and the shell
+//! [`RawConfig`]; the shell
 //! crate's `keymap`/`theme`/`terminal` modules each read the section
 //! relevant to them and apply their own env-var precedence and built-in
 //! defaults on top (env var > this file > built-in default).
 //!
-//! Models are chosen by three top-level `{ provider, model }` pairs:
-//! `default_model` for conversation sessions, `small_model` for titles, and
-//! `decision_model` for approval judgments and turn-continuation checks.
-//! The providers they name are not in this file: `horizon-agent configure`
-//! sets them up, beside it (docs/provider-configuration.md), and their
-//! keys are in the keystore.
+//! What `horizon-agent` reads is in a file of its own
+//! (`agent/config.example.toml`).
 //! A missing file uses defaults. Invalid files warn at startup; reload errors
-//! retain the previously applied configuration. Reload applies provider changes
-//! to new sessions and title calls, alongside theme and keybindings.
+//! retain the previously applied configuration.
 
 pub mod grants;
 pub mod layouts;
@@ -27,7 +22,7 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
-pub use grants::{ProjectGrant, RawExtensionGrant, RawGrantsConfig, RawProjectGrant};
+pub use grants::{RawExtensionGrant, RawGrantsConfig};
 pub use layouts::{Layout, LayoutAxis, LayoutError};
 
 /// Overrides the config file path outright, bypassing the XDG/home lookup
@@ -46,22 +41,6 @@ const HOME_VAR: &str = "HOME";
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct RawConfig {
-    /// `default_model = { provider, model }`: what a conversation session
-    /// runs when nothing else selected a model. `None` (or a pair that does
-    /// not resolve) means no model at all: sessions start without one.
-    #[serde(deserialize_with = "deserialize_lenient_model_pair")]
-    pub default_model: Option<RawModelPair>,
-    /// `small_model = { provider, model }`: the model titles run on;
-    /// `None` (or an invalid pair) has the session's own model make them.
-    #[serde(deserialize_with = "deserialize_lenient_model_pair")]
-    pub small_model: Option<RawModelPair>,
-    /// `decision_model = { provider, model }`: the System One decision model
-    /// approval judgments and turn-continuation checks ask. The provider
-    /// names a decision endpoint; `None` (or an invalid pair)
-    /// disables both: every call the containment tiers ask about is put to
-    /// a person, and a turn ends where the model ends it.
-    #[serde(deserialize_with = "deserialize_lenient_model_pair")]
-    pub decision_model: Option<RawModelPair>,
     pub terminal: RawTerminalConfig,
     pub ui: RawUiConfig,
     /// Key chord string (e.g. `"ctrl+shift+t"`) to `CommandId` string (e.g.
@@ -72,28 +51,12 @@ pub struct RawConfig {
     pub keybindings: HashMap<String, String>,
     /// `[theme]`: the app's one color scheme. See [`RawThemeConfig`].
     pub theme: RawThemeConfig,
-    /// `[grants]`: per-project filesystem trees and network destinations
-    /// agent sessions start with. See the [`grants`] module doc for why
-    /// this is user-owned config rather than anything the repository or
-    /// the approval flow can write.
+    /// `[grants]`: what each extension is permitted. See the [`grants`]
+    /// module.
     pub grants: RawGrantsConfig,
-    /// `[sandbox]`: the runtime the agent's `bash` calls are contained by.
-    /// See [`RawSandboxConfig`].
-    pub sandbox: RawSandboxConfig,
     /// `[agents.<name>]`: the ACP agents an agent session can be of,
     /// besides Horizon's own, in the file's order. See [`RawAgents`].
     pub agents: RawAgents,
-    /// `[context]`: what `horizon-agent` does as a session's conversation
-    /// nears its model's window. See [`RawContextConfig`].
-    pub context: RawContextConfig,
-    /// `trusted_projects`: absolute repository toplevels whose repository
-    /// content (its skills, its `AGENTS.md` instructions) an
-    /// agent session may load into its system prompt. A session whose
-    /// project root is NOT listed here gets the user's skills and
-    /// `~/.agents/AGENTS.md` only. Same semantics as `[[grants.project]]`
-    /// `root`: each entry is the project's main-repository toplevel, a
-    /// session in a worktree resolves back to it, and matching is exact.
-    pub trusted_projects: Vec<String>,
     /// `extensions`: the directories of the extension packages panes can
     /// show, each holding a `plugin.toml` and the component it names. Read
     /// at startup.
@@ -232,168 +195,6 @@ impl RawAgentConfig {
         let id = self.registry.as_deref()?.trim();
         (!id.is_empty()).then(|| id.to_string())
     }
-}
-
-/// `[context]`: what `horizon-agent` does as a session's conversation nears
-/// its model's window (docs/agent-oikit-runtime-design.md, "文脈の管理").
-/// Read when the agent starts.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(default)]
-pub struct RawContextConfig {
-    /// Whether old tool results are sent as a line saying what they were.
-    /// Default on.
-    pub clearing: bool,
-    /// Whether the conversation's earlier part is summarized. Default on.
-    pub compaction: bool,
-}
-
-impl Default for RawContextConfig {
-    fn default() -> Self {
-        Self {
-            clearing: true,
-            compaction: true,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(default)]
-pub struct RawSandboxConfig {
-    /// The `fence` binary. `None`: `fence` as found on `PATH`, which a
-    /// Horizon started from a desktop entry may not have Homebrew's
-    /// directory on. A leading `~/` is expanded against `$HOME`.
-    pub fence: Option<String>,
-}
-
-impl RawSandboxConfig {
-    /// The configured `fence` path, `~/` expanded; `None` when unset.
-    pub fn fence_path(&self) -> Option<PathBuf> {
-        let fence = self.fence.as_deref()?.trim();
-        if fence.is_empty() {
-            return None;
-        }
-        Some(expand_home(fence))
-    }
-}
-
-/// A top-level `{ provider, model }` pair as the file writes it
-/// (`default_model`, `small_model`, `decision_model`): the name of a
-/// provider `horizon-agent configure` has set up, plus a model id.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(default)]
-pub struct RawModelPair {
-    pub provider: String,
-    pub model: String,
-    /// The reasoning effort a session starts with (`"none"`, `"minimal"`,
-    /// ... `"max"`), read on `default_model` only; `horizon-agent` reads the
-    /// word.
-    pub effort: Option<String>,
-    /// The model's context window in tokens, read on `default_model` only:
-    /// what the agent sizes its context management by when the provider
-    /// does not say it, or says more than it serves.
-    pub context_window: Option<usize>,
-}
-
-/// A `{ provider, model }` pair that is set and names a model. Whether its
-/// provider is one that is set up is `horizon-agent`'s to say.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ResolvedModelPair {
-    pub provider: String,
-    pub model: String,
-    /// The pair's `effort`, as written.
-    pub effort: Option<String>,
-    /// The pair's `context_window`, as written.
-    pub context_window: Option<usize>,
-}
-
-impl RawConfig {
-    /// The `default_model` pair, or why there is none (absent, no model
-    /// id).
-    pub fn resolved_default_model(&self) -> Result<ResolvedModelPair, String> {
-        resolve_pair(DEFAULT_MODEL_KEY, self.default_model.as_ref())
-    }
-
-    /// The `small_model` pair, or why there is none.
-    pub fn resolved_small_model(&self) -> Result<ResolvedModelPair, String> {
-        resolve_pair(SMALL_MODEL_KEY, self.small_model.as_ref())
-    }
-
-    /// The `decision_model` pair, or why there is none. Its provider names
-    /// a decision endpoint `horizon-agent configure` has set up.
-    pub fn resolved_decision_model(&self) -> Result<ResolvedModelPair, String> {
-        resolve_pair(DECISION_MODEL_KEY, self.decision_model.as_ref())
-    }
-}
-
-/// The top-level key naming the conversation sessions' default model.
-pub const DEFAULT_MODEL_KEY: &str = "default_model";
-/// The top-level key naming the model titles, and approval judgments when
-/// no decision model is available, use.
-pub const SMALL_MODEL_KEY: &str = "small_model";
-/// The top-level key naming the decision model approval judgments and
-/// turn-continuation checks ask.
-pub const DECISION_MODEL_KEY: &str = "decision_model";
-
-/// What stops working while the pair under `key` is not there.
-fn pair_consequence(key: &str) -> &'static str {
-    match key {
-        DEFAULT_MODEL_KEY => "sessions start without a model",
-        DECISION_MODEL_KEY => {
-            "approval judgments and turn-continuation checks are disabled: calls are put to a \
-             person"
-        }
-        _ => "titles are disabled",
-    }
-}
-
-/// One top-level `{ provider, model }` pair, set and naming a provider and
-/// a model. The error names `key` and what runs instead.
-fn resolve_pair(key: &str, pair: Option<&RawModelPair>) -> Result<ResolvedModelPair, String> {
-    let consequence = pair_consequence(key);
-    let pair = pair.ok_or_else(|| {
-        format!(
-            "{key}: not set — {consequence} (set {key} = {{ provider = \"...\", model = \"...\" }})"
-        )
-    })?;
-    if pair.provider.is_empty() {
-        return Err(format!("{key}: names no provider — {consequence}"));
-    }
-    if pair.model.is_empty() {
-        return Err(format!("{key}: has no model id — {consequence}"));
-    }
-    Ok(ResolvedModelPair {
-        provider: pair.provider.clone(),
-        model: pair.model.clone(),
-        effort: pair.effort.clone(),
-        context_window: pair.context_window,
-    })
-}
-
-/// Deserializes a top-level `{ provider, model }` pair leniently: a value
-/// that is not such a table becomes `None` instead of failing the whole
-/// file's parse (the per-value policy [`deserialize_lenient_f64`] applies
-/// too). `warnings::model_pair_warnings` names the wrong shape.
-fn deserialize_lenient_model_pair<'de, D>(deserializer: D) -> Result<Option<RawModelPair>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let value = Option::<toml::Value>::deserialize(deserializer)?;
-    Ok(value.and_then(|value| match value {
-        toml::Value::Table(_) => value.try_into().ok(),
-        _ => None,
-    }))
-}
-
-/// Value-level warnings for the model pairs, beside the name-walking
-/// [`warnings`] module (same warn-and-continue policy, never fail startup).
-/// Collected once per parse alongside key-name warnings.
-pub fn provider_config_warnings(config: &RawConfig) -> Vec<String> {
-    let pairs = [
-        config.resolved_default_model(),
-        config.resolved_small_model(),
-        config.resolved_decision_model(),
-    ];
-    pairs.into_iter().filter_map(Result::err).collect()
 }
 
 /// `[terminal]`: cell rendering metrics for the spawned shell. See
@@ -580,55 +381,14 @@ fn non_empty(value: Option<String>) -> Option<String> {
     value.filter(|value| !value.is_empty())
 }
 
-/// This process's `$HOME`, for the `~` expansions in this file (`[grants]`'
-/// and [`expand_home`]'s). Borrowed from `horizon_sandbox` rather than
-/// re-read here so the expansions and the "is this tree `$HOME` itself?"
-/// refusal always agree about what `$HOME` is. Unlike [`resolve_config_path`]
-/// this is *not* `#[cfg(test)]`-gated: it never resolves the developer's real
-/// config file, and the pure `grants::resolve` (which every expansion test
-/// drives directly) takes `home` as an argument anyway.
-fn home_dir() -> Option<PathBuf> {
-    horizon_sandbox::home_dir()
-}
-
 /// `value` with a leading `~/` expanded against `$HOME`: as written when it
 /// has no `~/`, or when there is no `$HOME` to expand it against.
 fn expand_home(value: &str) -> PathBuf {
-    match value.strip_prefix("~/") {
-        Some(rest) => home_dir().map_or_else(|| PathBuf::from(value), |home| home.join(rest)),
-        None => PathBuf::from(value),
+    let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
+    match (value.strip_prefix("~/"), home) {
+        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+        _ => PathBuf::from(value),
     }
-}
-
-/// Every validated `[[grants.project]]` entry -- what decides which trees
-/// a session's project may write to (`grants::trees_for_project`), read
-/// when the agent starts. Entries this crate refused
-/// (over-broad, unexpandable) are already dropped, having warned on stderr
-/// when the file was read.
-pub fn project_grants(config: &RawConfig) -> Vec<ProjectGrant> {
-    grants::resolve(&config.grants.project, home_dir().as_deref()).0
-}
-
-/// Every validated `trusted_projects` entry — what decides whether
-/// repository skills and `AGENTS.md` instructions may be
-/// loaded into the prompt (`agent/src/prompting.rs`). Each
-/// entry is expanded the same way `[[grants.project]]` `root` is (a leading
-/// `~/` against `$HOME`, then required to be absolute); an entry that
-/// doesn't survive that expansion is warned about on stderr and dropped,
-/// matching `grants::resolve`'s warn-and-ignore policy.
-pub fn trusted_projects(config: &RawConfig) -> Vec<std::path::PathBuf> {
-    let home = home_dir();
-    let mut resolved = Vec::new();
-    for entry in &config.trusted_projects {
-        match grants::expand(entry, home.as_deref()) {
-            Some(path) => grants::push_unique(&mut resolved, &path),
-            None => warn(format!(
-                "trusted_projects: entry {entry:?} is not an absolute path (and no $HOME is set \
-                 to expand a leading \"~/\" against), ignoring it"
-            )),
-        }
-    }
-    resolved
 }
 
 /// The outcome of trying to read and parse the config file at some path,
@@ -669,7 +429,7 @@ fn read_config(path: Option<&Path>) -> ConfigRead {
     };
     match parse(&contents) {
         Ok(config) => {
-            warn_about(&contents, &config);
+            warn_about(&contents);
             ConfigRead::Parsed(Box::new(config))
         }
         Err(error) => {
@@ -678,16 +438,12 @@ fn read_config(path: Option<&Path>) -> ConfigRead {
     }
 }
 
-/// Says on stderr what a file that parsed as `config` gets wrong: keys
-/// nothing reads, grants refused, and model selections that do not resolve.
+/// Says on stderr what a file gets wrong: keys nothing reads.
 /// Called once per successful parse, so both [`load_from_path`] (startup) and
 /// [`reload_from_path`] (`Reload Config`) get them through this one call
 /// site.
-fn warn_about(contents: &str, config: &RawConfig) {
-    let mut warnings = warnings::collect_warnings(contents);
-    warnings.extend(grants::resolve(&config.grants.project, home_dir().as_deref()).1);
-    warnings.extend(provider_config_warnings(config));
-    for warning in warnings {
+fn warn_about(contents: &str) {
+    for warning in warnings::collect_warnings(contents) {
         warn(warning);
     }
 }

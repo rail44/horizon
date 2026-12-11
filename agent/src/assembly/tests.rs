@@ -47,7 +47,7 @@ fn store(dir: &Path, record: Record) -> Store {
 
 /// What a turn runs with: a decision model when `judging`, a `task` tool,
 /// and clearing and compaction as `context` has them.
-fn run(judging: bool, context: horizon_config::RawContextConfig) -> Run {
+fn run(judging: bool, context: crate::config::Context) -> Run {
     let provider = Arc::new(Answering {
         answer: "",
         systems: Mutex::default(),
@@ -77,8 +77,8 @@ fn turn<'a>(store: &'a Store, run: &'a Run, window: Option<usize>) -> Turn<'a> {
     }
 }
 
-fn context(clearing: bool, compaction: bool) -> horizon_config::RawContextConfig {
-    horizon_config::RawContextConfig {
+fn context(clearing: bool, compaction: bool) -> crate::config::Context {
+    crate::config::Context {
         clearing,
         compaction,
     }

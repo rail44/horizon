@@ -1687,8 +1687,8 @@ fn what_an_extensions_command_answers_or_refuses_is_the_answer() {
 
 /// The real agent's program (`horizon-agent`, built by
 /// `scripts/agent.sh build`), with a provider that has no key (a turn
-/// ends at once and says why) and a file of the test's own for its
-/// keystore, its places in a directory of the test's
+/// ends at once and says why) and its keys in a file of the test's own
+/// instead of the keystore, its places in a directory of the test's
 /// own, which is given too. The agent reads its places from the
 /// environment it inherits: a test that calls this is the only one in its
 /// process.
@@ -1716,12 +1716,11 @@ fn offline_agent() -> (PathBuf, Arc<horizon::agent_program::AgentProgram>) {
         .to_string(),
     )
     .unwrap();
-    std::fs::write(dir.join("keys.toml"), "").unwrap();
+    std::fs::write(dir.join("providers.toml"), "keys = \"file\"\n").unwrap();
     unsafe {
-        std::env::set_var("HORIZON_CONFIG", dir.join("config.toml"));
+        std::env::set_var("HORIZON_AGENT_CONFIG", dir.join("config.toml"));
         std::env::set_var("HORIZON_AGENT_SESSIONS_DIR", dir.join("sessions"));
         std::env::set_var("XDG_DATA_HOME", dir.join("data"));
-        std::env::set_var("HORIZON_AGENT_KEYS", dir.join("keys.toml"));
     }
     let program = Arc::new(horizon::agent_program::AgentProgram {
         log: Some(dir.join("agent.log")),

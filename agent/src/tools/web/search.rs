@@ -18,8 +18,14 @@ use super::{cut, read_capped};
 use crate::tools::input::WebSearch as Input;
 use crate::tools::output::{Response, SearchResult, WebSearch, error};
 
-/// The name Exa's key is stored under.
-pub(crate) const EXA_KEY: &str = "exa";
+/// Exa's key, which the search takes.
+pub(crate) const KEY: crate::parts::KeyTaken = crate::parts::KeyTaken {
+    part: "web_search",
+    name: "exa",
+    display: "Exa",
+    about: "searches with Exa's API",
+    without: "web_search goes through Exa's public search, which is limited",
+};
 
 const EXA_ENDPOINT: &str = "https://api.exa.ai/search";
 /// Exa's public MCP server, which answers without a key.

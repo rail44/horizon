@@ -1,18 +1,37 @@
 //! Where the agent's keys are kept: the operating system's keystore (the
-//! Secret Service on Linux, the Keychain on macOS), each key under the
-//! name of what it is the key of (docs/provider-configuration.md, "Keys").
-//! `horizon-agent configure` writes them; the agent reads them as it starts.
+//! Secret Service on Linux, the Keychain on macOS), or, where a person
+//! said so because there is none to reach, a file beside what is set up.
+//! Each key is under the name of what it is the key of
+//! (docs/provider-configuration.md, "Keys"). `horizon-agent configure`
+//! writes them; the agent reads them as it starts.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::provider::setup::Home;
 use std::sync::{Mutex, PoisonError};
 
 /// The service the keystore's entries are under.
 const SERVICE: &str = "horizon";
 
-/// The variable that names a file standing in for the keystore, where
-/// there is none to ask: a test's process, a machine without one.
-pub const FILE_VAR: &str = "HORIZON_AGENT_KEYS";
+/// Where the keys are kept, as `providers.toml` says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kept {
+    /// The operating system's keystore.
+    #[default]
+    Keystore,
+    /// `keys.toml` beside `providers.toml`, readable by its owner only.
+    File,
+}
+
+impl Kept {
+    pub(crate) fn is_keystore(&self) -> bool {
+        *self == Self::Keystore
+    }
+}
 
 /// The keys, each by the name of what it is the key of.
 pub trait Keys: Send + Sync {
@@ -23,12 +42,15 @@ pub trait Keys: Send + Sync {
     fn remove(&self, name: &str) -> Result<(), String>;
 }
 
-/// The keys the process reads and writes: the file `var` names
-/// ([`FILE_VAR`]), else the operating system's keystore.
-pub fn open(var: impl Fn(&str) -> Option<String>) -> Box<dyn Keys> {
-    match var(FILE_VAR).filter(|path| !path.is_empty()) {
-        Some(path) => Box::new(KeyFile(PathBuf::from(path))),
-        None => Box::new(Keystore),
+/// The keys the process reads, where what is set up at `home` keeps them.
+pub fn open(home: &Home) -> Box<dyn Keys> {
+    let kept = home.setup().map(|setup| setup.keys).unwrap_or_else(|why| {
+        eprintln!("horizon-agent: {why}");
+        Kept::default()
+    });
+    match (kept, home.keys_file()) {
+        (Kept::File, Some(file)) => Box::new(KeyFile(file)),
+        _ => Box::new(Keystore),
     }
 }
 
@@ -62,7 +84,8 @@ impl Keys for Keystore {
     }
 }
 
-/// A TOML file of `name = "key"` lines, read and written whole.
+/// A TOML file of `name = "key"` lines, read and written whole, which
+/// its owner alone reads.
 pub struct KeyFile(pub PathBuf);
 
 impl KeyFile {
@@ -78,7 +101,21 @@ impl KeyFile {
     fn write(&self, keys: &BTreeMap<String, String>) -> Result<(), String> {
         let failed = |error: &dyn std::fmt::Display| format!("{}: {error}", self.0.display());
         let text = toml::to_string(keys).map_err(|error| failed(&error))?;
-        std::fs::write(&self.0, text).map_err(|error| failed(&error))
+        // (The mode is given as the file is made: it is never there for
+        // others to read. One that was there is narrowed.)
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut file = (std::fs::OpenOptions::new())
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&self.0)
+            .map_err(|error| failed(&error))?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))
+            .map_err(|error| failed(&error))?;
+        file.write_all(text.as_bytes())
+            .map_err(|error| failed(&error))
     }
 }
 
@@ -154,8 +191,22 @@ mod tests {
     }
 
     #[test]
-    fn the_keys_are_the_named_file_or_else_the_keystore() {
-        let named = open(|name| (name == FILE_VAR).then(|| "/nowhere/keys.toml".to_string()));
-        assert_eq!(named.get("openai"), Ok(None));
+    fn the_keys_are_the_file_beside_what_is_set_up_once_it_says_so() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("horizon-agent-keys-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("providers.toml"), "keys = \"file\"\n").unwrap();
+        // One that others could read is narrowed as it is written.
+        std::fs::write(dir.join("keys.toml"), "").unwrap();
+        let open_to_all = std::fs::Permissions::from_mode(0o644);
+        std::fs::set_permissions(dir.join("keys.toml"), open_to_all).unwrap();
+        let home = Home::at(&dir);
+        open(&home).set("openai", "one").unwrap();
+        assert_eq!(open(&home).get("openai"), Ok(Some("one".to_string())));
+        let mode = std::fs::metadata(dir.join("keys.toml")).unwrap();
+        assert_eq!(mode.permissions().mode() & 0o777, 0o600);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

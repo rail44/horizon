@@ -58,13 +58,16 @@ pass CLI subcommand arguments after it, e.g. `just dev sessions`.
 Horizon reads one optional TOML file, `$XDG_CONFIG_HOME/horizon/config.toml`
 (falling back to `~/.config/horizon/config.toml`, and overridable with
 `HORIZON_CONFIG`); `config.example.toml` at the repository root is the
-reference for every key. Agent provider access is configured there: a
-top-level `default_model` names a provider and a model. The providers and
-their keys are set up by running `horizon-agent configure` in a terminal, which
-keeps each key in the operating system's keystore — no file holds one
-(`docs/provider-configuration.md`). The agent's `web_search` tool uses Exa:
-with a key stored there its search API, without one Exa's public MCP
-server, which is rate-limited and asked
+reference for every key.
+
+Horizon's own agent, `horizon-agent`, is a program of its own with a config
+file of its own, `$XDG_CONFIG_HOME/horizon-agent/config.toml`
+(`agent/config.example.toml`): its top-level `default_model` names a
+provider and a model. The providers and their keys are set up by running
+`horizon-agent configure` in a terminal, which keeps each key in the
+operating system's keystore (`docs/provider-configuration.md`). The agent's
+`web_search` tool uses Exa: with a key stored there its search API, without
+one Exa's public MCP server, which is rate-limited and asked
 about before the session first reaches it; `web_fetch` has no vendor key and
 asks before contacting each exact destination host.
 

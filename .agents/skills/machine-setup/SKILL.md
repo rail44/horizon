@@ -29,7 +29,7 @@ github.com/fencesandbox/fence/cmd/fence@latest`, plus `bwrap` and `socat`.
 
 Without it Horizon runs and every `bash` call asks to run outside a
 sandbox, and `crates/horizon-sandbox/tests/fence.rs` fails with a message
-saying so. `config.toml`'s `[sandbox] fence` names the binary when it is
+saying so. The agent's `config.toml`'s `[sandbox] fence` names the binary when it is
 not on the agent's `PATH`.
 
 ## The wasm32-wasip2 target (the extensions)

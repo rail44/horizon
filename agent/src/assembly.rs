@@ -139,6 +139,11 @@ pub(crate) fn takes() -> Vec<Take> {
     vec![Take::Files, client_tools::TAKES, Take::Instructions]
 }
 
+/// The keys the parts take, which `horizon-agent configure` asks for.
+pub(crate) fn keys() -> Vec<&'static crate::parts::KeyTaken> {
+    vec![&web::search::KEY]
+}
+
 /// The parts of a session a person started, of `store` and its `record`:
 /// the versions of the files it read, its jobs and children, its title
 /// (made with one of `models`) and its worktree.

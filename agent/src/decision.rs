@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use horizon_config::RawConfig;
+use crate::config::Config;
 use oi_kit_providers::api_client::{ApiClient, AuthMethod};
 use oi_kit_providers::decision::DecisionProvider;
 pub(crate) use oi_kit_providers::decision::{
@@ -29,7 +29,7 @@ impl Decisions {
     /// from `keys`; `None` when none is configured, why not when it is
     /// configured and not reached.
     pub(crate) fn read(
-        config: &RawConfig,
+        config: &Config,
         setup: &Setup,
         keys: &dyn Keys,
         timeout: Duration,
@@ -65,7 +65,7 @@ impl Decisions {
     }
 
     fn reach(
-        config: &RawConfig,
+        config: &Config,
         setup: &Setup,
         keys: &dyn Keys,
         timeout: Duration,
@@ -106,6 +106,7 @@ mod tests {
 
     fn setup() -> Setup {
         Setup {
+            keys: crate::keys::Kept::Keystore,
             enabled: Vec::new(),
             decisions: BTreeMap::from([(
                 "decider".to_string(),
@@ -118,10 +119,9 @@ mod tests {
 
     #[test]
     fn the_decision_model_is_asked_at_the_endpoint_its_pair_names() {
-        let config = horizon_config::parse(
-            "decision_model = { provider = \"decider\", model = \"clef\" }\n",
-        )
-        .unwrap();
+        let config =
+            crate::config::parse("decision_model = { provider = \"decider\", model = \"clef\" }\n")
+                .unwrap();
         let timeout = Duration::from_secs(1);
         let reached = Decisions::read(&config, &setup(), &Held::of(&[("decider", "key")]), timeout);
         assert_eq!(reached.unwrap().unwrap().model, "clef");
@@ -137,7 +137,7 @@ mod tests {
             why.contains("`decider` is not a decision endpoint"),
             "{why}"
         );
-        let unset = horizon_config::parse("").unwrap();
+        let unset = crate::config::parse("").unwrap();
         assert!(Decisions::read(&unset, &setup(), &Held::default(), timeout).is_none());
     }
 }
