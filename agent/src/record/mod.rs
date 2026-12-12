@@ -234,7 +234,7 @@ impl Record {
             match serde_json::from_str::<Line>(&text) {
                 Ok(line) => lines.push(line),
                 Err(error) => eprintln!(
-                    "horizon-agent: {} line {} left out: {error}",
+                    "rad-agent: {} line {} left out: {error}",
                     self.path.display(),
                     number + 1
                 ),

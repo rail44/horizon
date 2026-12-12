@@ -139,7 +139,7 @@ pub(crate) fn takes() -> Vec<Take> {
     vec![Take::Files, client_tools::TAKES, Take::Instructions]
 }
 
-/// The keys the parts take, which `horizon-agent configure` asks for.
+/// The keys the parts take, which `rad-agent configure` asks for.
 pub(crate) fn keys() -> Vec<&'static crate::parts::KeyTaken> {
     vec![&web::search::KEY]
 }

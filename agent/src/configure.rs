@@ -1,4 +1,4 @@
-//! `horizon-agent configure`: asks a person which providers the agent's models
+//! `rad-agent configure`: asks a person which providers the agent's models
 //! are of and for their keys, in the terminal it is run in
 //! (docs/provider-configuration.md). It turns a built-in provider on or
 //! off, writes the file of an endpoint that is not built in, names a
@@ -516,7 +516,7 @@ mod tests {
 
     fn home(about: &str) -> (std::path::PathBuf, Home) {
         let dir = std::env::temp_dir().join(format!(
-            "horizon-agent-configure-{about}-{}",
+            "rad-agent-configure-{about}-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);

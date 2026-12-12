@@ -8,7 +8,7 @@ history; the owner's decisions are on the board.
 
 The shell is drawn with Blitz, every view written against
 `crates/horizon-ui`. Terminals are hosted by `horizon-terminald` and
-survive a restart of the shell. The agent is `horizon-agent` (`agent/`),
+survive a restart of the shell. The agent is `rad-agent` (`agent/`),
 an ACP agent on goose's oi-kit that the agent extension (`plugins/agent`)
 starts as the shell's child; agents of other makers are started the same
 way. The board, the wiki, the Markdown and image views, the theme

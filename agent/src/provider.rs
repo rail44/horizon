@@ -71,7 +71,7 @@ pub(crate) struct Group {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unreached {
     pub why: String,
-    /// Whether `horizon-agent configure` is what gives it one: a provider that
+    /// Whether `rad-agent configure` is what gives it one: a provider that
     /// is not set up, or one whose key is not stored.
     pub configure: bool,
 }
@@ -86,7 +86,7 @@ impl Unreached {
 
     fn configure(why: impl std::fmt::Display) -> Self {
         Self {
-            why: format!("{why}: run `horizon-agent configure`"),
+            why: format!("{why}: run `rad-agent configure`"),
             configure: true,
         }
     }
@@ -116,9 +116,9 @@ pub(crate) fn set_up(home: &Home) -> Result<Vec<Definition>, String> {
         }
         match built_in.iter().find(|known| known.name == name) {
             Some(known) => set_up.push(known.clone()),
-            None => eprintln!(
-                "horizon-agent: providers.toml turns on `{name}`, which is not a provider"
-            ),
+            None => {
+                eprintln!("rad-agent: providers.toml turns on `{name}`, which is not a provider")
+            }
         }
     }
     Ok(set_up)
@@ -192,7 +192,7 @@ impl Models {
             .map(|known| Reached::of(known, keys))
             .collect();
         for unreached in reached.iter().filter_map(|at| at.provider.as_ref().err()) {
-            eprintln!("horizon-agent: {unreached}");
+            eprintln!("rad-agent: {unreached}");
         }
         let small = (config.resolved_small_model().ok())
             .map(|small| Choice {
@@ -535,7 +535,7 @@ mod tests {
         assert!(unreached.configure);
         assert_eq!(
             unreached.why,
-            "provider `local` has no key: run `horizon-agent configure`"
+            "provider `local` has no key: run `rad-agent configure`"
         );
         assert!(models.model(&Choice::of_value("other/m").unwrap()).is_ok());
     }
@@ -584,7 +584,7 @@ mod tests {
 
     #[test]
     fn the_providers_set_up_are_the_files_and_then_the_built_in_ones_turned_on() {
-        let dir = std::env::temp_dir().join(format!("horizon-agent-set-up-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rad-agent-set-up-{}", std::process::id()));
         let home = Home::at(&dir);
         home.save(&setup::Setup {
             enabled: vec![

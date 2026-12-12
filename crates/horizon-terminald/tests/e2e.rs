@@ -61,7 +61,7 @@ fn spawn_terminald() -> DaemonProcess {
     DaemonProcess::spawn(&mut command, socket_path)
 }
 
-/// The acceptance test's agent (`horizon-agent`), spawned through the
+/// The acceptance test's agent (`rad-agent`), spawned through the
 /// testkit's definition of its hermetic contract.
 ///
 /// The binary is resolved as a *sibling* of the terminald one: the agent's
@@ -69,7 +69,7 @@ fn spawn_terminald() -> DaemonProcess {
 /// target directory.
 fn spawn_agent() -> AgentProcess {
     AgentSpawn::new(
-        sibling_daemon_binary(&resolve_terminald_binary(), "horizon-agent"),
+        sibling_daemon_binary(&resolve_terminald_binary(), "rad-agent"),
         AgentPaths::scratch("agent-td-e2e"),
     )
     .spawn()

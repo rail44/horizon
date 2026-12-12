@@ -33,7 +33,7 @@ impl Default for Servers {
             manager: Arc::new(ExtensionManager::new(
                 Arc::new(Host),
                 Arc::new(ActionRequiredManager::new()),
-                ClientContext::new("horizon-agent", env!("CARGO_PKG_VERSION")),
+                ClientContext::new("rad-agent", env!("CARGO_PKG_VERSION")),
             )),
         }
     }

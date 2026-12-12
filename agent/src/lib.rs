@@ -82,7 +82,7 @@ impl Start {
             }),
         };
         let setup = home.setup().unwrap_or_else(|why| {
-            eprintln!("horizon-agent: {why}");
+            eprintln!("rad-agent: {why}");
             provider::setup::Setup::default()
         });
         // A key that is not read is none: the search goes without one.
@@ -95,7 +95,7 @@ impl Start {
             places: Places::new(
                 config::project_grants(config),
                 Arc::new(FenceRuntime::new(fence)),
-                std::env::temp_dir().join("horizon-agent"),
+                std::env::temp_dir().join("rad-agent"),
             ),
             services: Services {
                 search: match tools::web::search::Exa::with_key(exa) {

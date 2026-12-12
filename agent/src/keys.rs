@@ -2,7 +2,7 @@
 //! Secret Service on Linux, the Keychain on macOS), or, where a person
 //! said so because there is none to reach, a file beside what is set up.
 //! Each key is under the name of what it is the key of
-//! (docs/provider-configuration.md, "Keys"). `horizon-agent configure`
+//! (docs/provider-configuration.md, "Keys"). `rad-agent configure`
 //! writes them; the agent reads them as it starts.
 
 use std::collections::BTreeMap;
@@ -14,7 +14,7 @@ use crate::provider::setup::Home;
 use std::sync::{Mutex, PoisonError};
 
 /// The service the keystore's entries are under.
-const SERVICE: &str = "horizon";
+const SERVICE: &str = "rad-agent";
 
 /// Where the keys are kept, as `providers.toml` says.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,7 +45,7 @@ pub trait Keys: Send + Sync {
 /// The keys the process reads, where what is set up at `home` keeps them.
 pub fn open(home: &Home) -> Box<dyn Keys> {
     let kept = home.setup().map(|setup| setup.keys).unwrap_or_else(|why| {
-        eprintln!("horizon-agent: {why}");
+        eprintln!("rad-agent: {why}");
         Kept::default()
     });
     match (kept, home.keys_file()) {
@@ -176,7 +176,7 @@ mod tests {
 
     #[test]
     fn a_key_file_keeps_what_it_is_given_until_it_is_removed() {
-        let dir = std::env::temp_dir().join(format!("horizon-agent-keys-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rad-agent-keys-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let keys = KeyFile(dir.join("keys.toml"));
         assert_eq!(keys.get("openai"), Ok(None));
@@ -193,8 +193,7 @@ mod tests {
     #[test]
     fn the_keys_are_the_file_beside_what_is_set_up_once_it_says_so() {
         use std::os::unix::fs::PermissionsExt;
-        let dir =
-            std::env::temp_dir().join(format!("horizon-agent-keys-kept-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rad-agent-keys-kept-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("providers.toml"), "keys = \"file\"\n").unwrap();

@@ -1,12 +1,12 @@
-//! `horizon-agent`: Horizon's agent as an ACP agent over its standard input
+//! `rad-agent`: Horizon's agent as an ACP agent over its standard input
 //! and output. An ACP client starts it as its child, as Horizon's shell
 //! does. It ends when the client closes its input. Its
 //! diagnostics go to standard error.
 //!
-//! `horizon-agent configure` is run in a terminal instead: it sets up the
+//! `rad-agent configure` is run in a terminal instead: it sets up the
 //! providers the agent's models are of (docs/provider-configuration.md).
 
-use horizon_agent::{Home, config, configure};
+use rad_agent::{Home, config, configure};
 
 fn main() -> anyhow::Result<()> {
     let var = |name: &str| std::env::var(name).ok();
@@ -19,25 +19,25 @@ fn main() -> anyhow::Result<()> {
             use std::io::IsTerminal;
             if !(std::io::stdin().is_terminal() && std::io::stderr().is_terminal()) {
                 anyhow::bail!(
-                    "`horizon-agent {}` asks a person: run it in a terminal",
+                    "`rad-agent {}` asks a person: run it in a terminal",
                     configure::COMMAND
                 );
             }
-            let keystore = horizon_agent::keys::Keystore;
+            let keystore = rad_agent::keys::Keystore;
             return configure::run(&home, &keystore, &mut configure::Terminal)
                 .map_err(|why| anyhow::anyhow!(why));
         }
-        _ => anyhow::bail!("usage: horizon-agent [{}]", configure::COMMAND),
+        _ => anyhow::bail!("usage: rad-agent [{}]", configure::COMMAND),
     }
     // The keystore is asked before the runtime starts: it waits on its own.
-    let keys = horizon_agent::keys::open(&home);
+    let keys = rad_agent::keys::open(&home);
     let config = config::read(path.as_deref());
-    let start = horizon_agent::Start::read(&config, var, &home, keys.as_ref());
+    let start = rad_agent::Start::read(&config, var, &home, keys.as_ref());
     if let Err(unreached) = &start.model {
-        eprintln!("horizon-agent: no model to run on: {}", unreached.why);
+        eprintln!("rad-agent: no model to run on: {}", unreached.why);
     }
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?
-        .block_on(horizon_agent::serve_stdio(start))
+        .block_on(rad_agent::serve_stdio(start))
 }

@@ -17,7 +17,7 @@ cargo run
 `cargo run`, and `cargo build --workspace`, do not build everything
 Horizon runs:
 
-- `horizon-agent` is a workspace of its own (`agent/`), built only by
+- `rad-agent` is a workspace of its own (`agent/`), built only by
   `./scripts/agent.sh`; no root `cargo` command reaches it.
 - `horizon-terminald`, which owns every PTY, is not rebuilt by `cargo run`
   alone.
@@ -52,7 +52,7 @@ commits as they will be on `main`.
   `HORIZON_BLESS_WIRE_SCHEMA=1 cargo nextest run -p horizon-terminal-core wire_schema`.
 - While working, test with nextest's filters (`-E 'package(<crate>)'`,
   `rdeps(...)`). Some links are outside the dependency graph: the
-  extensions and the `horizon-agent` and `horizon-terminald` processes are
+  extensions and the `rad-agent` and `horizon-terminald` processes are
   tested by the root package's tests (`tests/extension.rs`,
   `tests/wiki.rs`, `tests/terminald.rs`, ...). The agent's own tests are
   `./scripts/agent.sh nextest run`.

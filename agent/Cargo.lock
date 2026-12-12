@@ -1327,42 +1327,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "horizon-agent"
-version = "0.1.0"
-dependencies = [
- "agent-client-protocol",
- "anyhow",
- "async-trait",
- "chrono",
- "dialoguer",
- "dom_smoothie",
- "futures",
- "globset",
- "goose-acp-types",
- "horizon-sandbox",
- "ignore",
- "keyring",
- "libc",
- "oi-kit-agent",
- "oi-kit-context-management",
- "oi-kit-provider-types",
- "oi-kit-providers",
- "regex",
- "reqwest",
- "rmcp",
- "schemars 1.2.3",
- "serde",
- "serde_json",
- "serde_yaml",
- "tempfile",
- "tokio",
- "tokio-util",
- "toml",
- "unicode-normalization",
- "uuid",
-]
-
-[[package]]
 name = "horizon-sandbox"
 version = "0.1.0"
 dependencies = [
@@ -2654,6 +2618,42 @@ name = "r-efi"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+
+[[package]]
+name = "rad-agent"
+version = "0.1.0"
+dependencies = [
+ "agent-client-protocol",
+ "anyhow",
+ "async-trait",
+ "chrono",
+ "dialoguer",
+ "dom_smoothie",
+ "futures",
+ "globset",
+ "goose-acp-types",
+ "horizon-sandbox",
+ "ignore",
+ "keyring",
+ "libc",
+ "oi-kit-agent",
+ "oi-kit-context-management",
+ "oi-kit-provider-types",
+ "oi-kit-providers",
+ "regex",
+ "reqwest",
+ "rmcp",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "unicode-normalization",
+ "uuid",
+]
 
 [[package]]
 name = "rand"

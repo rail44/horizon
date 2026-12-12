@@ -48,8 +48,8 @@ spawns interleave. `horizon sessions --json` lists sessions (id, role,
 attach state); `horizon state` dumps the workspace snapshot.
 
 **Observe live.** The agent records each session as one append-only
-JSONL file, `<id>.jsonl` under `<data home>/horizon/agent`
-(`HORIZON_AGENT_SESSIONS_DIR` overrides it; `agent/src/places.rs`).
+JSONL file, `<id>.jsonl` under `<data home>/rad-agent`
+(`RAD_AGENT_SESSIONS_DIR` overrides it; `agent/src/places.rs`).
 What its lines are and how to read them is
 `docs/agent-oikit-runtime-design.md`, "記録": the conversation, the
 approvals' requests and answers among it, are `message` lines.
@@ -98,7 +98,7 @@ output.
 
 - The agent's session records are the owner's real data — read
   freely, never write, never delete.
-- Do not end the agent's process (`horizon-agent`), or run
+- Do not end the agent's process (`rad-agent`), or run
   `reload-terminal-runtime` or `reload-config`, casually: they affect the
   owner's whole live instance.
   `reload-terminal-runtime` hands every PTY the owner has open to a new

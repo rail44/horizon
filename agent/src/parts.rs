@@ -217,7 +217,7 @@ pub(crate) trait Settings: Send + Sync {
     fn set(&self, id: &str, set: Set<'_>) -> Option<Result<serde_json::Value, String>>;
 }
 
-/// A key a part takes from the person whose agent it is: `horizon-agent
+/// A key a part takes from the person whose agent it is: `rad-agent
 /// configure` asks for it, and it is kept under the part's name and its
 /// own.
 #[derive(Debug, PartialEq, Eq)]

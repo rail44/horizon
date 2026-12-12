@@ -1,4 +1,4 @@
-//! What `horizon-agent configure` has set up, kept beside `config.toml`
+//! What `rad-agent configure` has set up, kept beside `config.toml`
 //! (docs/provider-configuration.md): `providers.toml`, which names the
 //! built-in providers that are turned on, the decision endpoints and where
 //! the keys are kept, and
@@ -116,7 +116,7 @@ mod tests {
 
     #[test]
     fn what_is_set_up_is_read_back_as_it_was_saved() {
-        let dir = std::env::temp_dir().join(format!("horizon-agent-setup-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rad-agent-setup-{}", std::process::id()));
         let home = Home::at(&dir);
         assert_eq!(home.setup(), Ok(Setup::default()));
         assert!(home.custom().unwrap().is_empty());

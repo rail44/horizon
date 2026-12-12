@@ -1,5 +1,5 @@
 //! Shared test support for driving Horizon's binaries
-//! (`horizon-agent`, `horizon-terminald`) as real child processes from an
+//! (`rad-agent`, `horizon-terminald`) as real child processes from an
 //! integration test.
 //!
 //! It exists because a `tests/*.rs` file is its own binary crate, so the

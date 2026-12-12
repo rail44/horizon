@@ -34,7 +34,7 @@ macro_rules! answers {
         of_session: [$($of_session:ty),* $(,)?],
         of_session_later: [$($of_session_later:ty),* $(,)?] $(,)?
     ) => {{
-        let builder = AcpAgent.v2().name("horizon-agent");
+        let builder = AcpAgent.v2().name("rad-agent");
         $(
             let agent = $agent.clone();
             let builder = builder.on_receive_request(
@@ -189,7 +189,7 @@ impl Agent {
 impl Answers<v2::InitializeRequest> for Arc<Agent> {
     /// What the agent is and takes, and, to a client that runs an
     /// agent's login in a terminal, how its providers are set up: by
-    /// `horizon-agent configure`.
+    /// `rad-agent configure`.
     fn answer(&self, request: v2::InitializeRequest) -> Result<v2::InitializeResponse, RpcError> {
         let in_terminal = (request.capabilities.auth).is_some_and(|auth| auth.terminal.is_some());
         let configure = v2::AuthMethodTerminal::new(crate::configure::METHOD, "Set up providers")
@@ -199,7 +199,7 @@ impl Answers<v2::InitializeRequest> for Arc<Agent> {
             .args(vec![crate::configure::COMMAND.to_string()]);
         Ok(v2::InitializeResponse::new(
             ProtocolVersion::V2,
-            v2::Implementation::new("horizon-agent", env!("CARGO_PKG_VERSION")),
+            v2::Implementation::new("rad-agent", env!("CARGO_PKG_VERSION")),
         )
         .capabilities(
             v2::AgentCapabilities::new().session(

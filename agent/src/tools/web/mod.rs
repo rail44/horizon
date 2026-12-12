@@ -137,7 +137,7 @@ impl Group for Web {
             Ok(WebCall::WebSearch(input)) => match &self.search {
                 Some(service) => search(service.as_ref(), &input).await,
                 None => error(
-                    "web_search is not configured; store a key of Exa's with `horizon-agent configure`",
+                    "web_search is not configured; store a key of Exa's with `rad-agent configure`",
                 ),
             },
             Ok(WebCall::WebFetch(input)) => fetch(working, &input).await,

@@ -35,7 +35,7 @@
 //! domain-free foundation, and `TerminalHub` itself is in
 //! `horizon_terminal_core::wire`.
 //! (`tests/e2e.rs` alone dev-depends on `horizon-agent`: the split's
-//! acceptance property is that restarting a *real* `horizon-agent`
+//! acceptance property is that restarting a *real* `rad-agent`
 //! leaves this daemon's PTYs alive.)
 
 mod handover;

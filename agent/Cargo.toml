@@ -13,18 +13,18 @@ all = { level = "warn", priority = -1 }
 unused_dependencies = "warn"
 
 [package]
-name = "horizon-agent"
+name = "rad-agent"
 version = "0.1.0"
 edition = "2024"
 publish = false
 
 [[bin]]
-name = "horizon-agent"
+name = "rad-agent"
 path = "src/main.rs"
 
 # A stdio MCP server the tests hand a session (tests/acp.rs).
 [[bin]]
-name = "horizon-agent-mcp-fixture"
+name = "rad-agent-mcp-fixture"
 path = "tests/fixtures/mcp_server.rs"
 test = false
 
@@ -43,7 +43,7 @@ agent-client-protocol = { version = "=5.6.1", features = ["unstable_protocol_v2"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 # Where the providers' keys are kept: the Secret Service, the Keychain.
 keyring = "4"
-# What `horizon-agent login` asks a person with, in a terminal.
+# What `rad-agent configure` asks a person with, in a terminal.
 dialoguer = { version = "0.12", default-features = false, features = ["fuzzy-select", "password"] }
 # The seam between `bash` and the runtime that contains it, and Fence.
 horizon-sandbox = { path = "../crates/horizon-sandbox" }

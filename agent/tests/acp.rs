@@ -21,12 +21,12 @@ struct Agent {
 
 impl Agent {
     fn start(dir: &Path, key: Option<&str>) -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_horizon-agent"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rad-agent"));
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .env("HORIZON_AGENT_CONFIG", dir.join("config.toml"))
-            .env("HORIZON_AGENT_SESSIONS_DIR", dir.join("sessions"))
+            .env("RAD_AGENT_CONFIG", dir.join("config.toml"))
+            .env("RAD_AGENT_SESSIONS_DIR", dir.join("sessions"))
             // The user's skills are the test's own.
             .env("HOME", dir.join("home"))
             // So is the git configuration the agent's tools read: the
@@ -45,7 +45,7 @@ impl Agent {
             let keys = format!("local = \"{key}\"\nsmall = \"{key}\"\ndecider = \"{key}\"\n");
             std::fs::write(dir.join("keys.toml"), keys).unwrap();
         }
-        let mut child = command.spawn().expect("start horizon-agent");
+        let mut child = command.spawn().expect("start rad-agent");
         let output = child.stdout.take().unwrap();
         let (said_tx, said) = mpsc::channel();
         std::thread::spawn(move || {
@@ -330,7 +330,7 @@ fn configure_trusting(dir: &Path, base_url: &str, trusted: Option<&Path>) {
 }
 
 /// Sets up the provider `name`: an endpoint at `base_url` that is reached
-/// with a key, as `horizon-agent configure` writes its file.
+/// with a key, as `rad-agent configure` writes its file.
 fn endpoint(dir: &Path, name: &str, base_url: &str) {
     let providers = dir.join("providers");
     std::fs::create_dir_all(&providers).unwrap();
@@ -572,7 +572,7 @@ fn a_turn_on_a_provider_without_its_key_asks_to_be_configured() {
     assert_eq!(ended["error"]["code"], json!(-32000), "{ended}");
     assert_eq!(
         ended["error"]["message"],
-        json!("provider `local` has no key: run `horizon-agent configure`")
+        json!("provider `local` has no key: run `rad-agent configure`")
     );
     assert!(agent.end().success());
 }
@@ -1628,7 +1628,7 @@ fn fixture_server(name: &str, args: &[&str]) -> Value {
     json!({
         "type": "stdio",
         "name": name,
-        "command": env!("CARGO_BIN_EXE_horizon-agent-mcp-fixture"),
+        "command": env!("CARGO_BIN_EXE_rad-agent-mcp-fixture"),
         "args": args,
     })
 }

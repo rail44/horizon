@@ -1,6 +1,6 @@
 //! `web_search` through a search service, behind [`Search`] so another can
 //! stand in. Exa answers it: through its search API with the key
-//! `horizon-agent configure` stored for it, read when the agent starts, or
+//! `rad-agent configure` stored for it, read when the agent starts, or
 //! without a key through its public MCP server ([`ExaPublic`]), which a
 //! person lets the session reach first. What one call returns of the
 //! results' excerpts is capped in all ([`MAX_TOTAL_CONTENT_CHARACTERS`]).
@@ -224,7 +224,7 @@ impl Search for ExaPublic {
 
 /// What lifts the public server's limits, told with each of its failures.
 const KEY_HINT: &str = "Searching without a key is limited by Exa; with a key of Exa's \
-                        stored by `horizon-agent configure` it is not.";
+                        stored by `rad-agent configure` it is not.";
 
 /// The results an answer of Exa's public server gives, or why there are
 /// none.

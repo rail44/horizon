@@ -20,7 +20,7 @@ pub(crate) enum Stop {
     Cancelled,
     /// It failed; why, as the person is told.
     Failed(String),
-    /// It has no model to run on until `horizon-agent configure` gives it
+    /// It has no model to run on until `rad-agent configure` gives it
     /// one; why, as the person is told.
     Unauthenticated(String),
 }

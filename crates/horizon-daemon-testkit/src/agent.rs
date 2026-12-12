@@ -1,4 +1,4 @@
-//! Spawning the agent runtime (`horizon-agent`, the `agent/` workspace) for
+//! Spawning the agent runtime (`rad-agent`, the `agent/` workspace) for
 //! a test, hermetically: [`agent_hermetic_command`] is the one definition of
 //! what keeps a spawned agent away from the running user's configuration
 //! and session records.
@@ -32,15 +32,15 @@ impl AgentPaths {
 
 /// The `Command` that spawns the agent at `binary` on `paths`:
 ///
-/// * `HORIZON_AGENT_CONFIG` at a path that does not exist, in a directory
+/// * `RAD_AGENT_CONFIG` at a path that does not exist, in a directory
 ///   of the test's own under its data home, so the agent does not read
 ///   this machine's `config.toml` (and has no model: a turn fails at once,
 ///   which a test that only starts and stops it never reaches). What is
 ///   set up there says the keys are in a file beside it, so the machine's
 ///   keystore is not asked.
-/// * `HORIZON_AGENT_SESSIONS_DIR` at the test's own directory, and
-///   `HORIZON_DATA_HOME`/`XDG_DATA_HOME` at its data home, so no record of
-///   the user's is read or written.
+/// * `RAD_AGENT_SESSIONS_DIR` at the test's own directory, and
+///   `XDG_DATA_HOME` at its data home, so no record of the user's is read
+///   or written.
 /// * `HORIZON_SOCKET`/`HORIZON_SESSION_ID` removed: a test run from a
 ///   Horizon pane must not reach that Horizon.
 pub fn agent_hermetic_command(binary: &Path, paths: &AgentPaths) -> Command {
@@ -52,9 +52,8 @@ pub fn agent_hermetic_command(binary: &Path, paths: &AgentPaths) -> Command {
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .env("HORIZON_AGENT_CONFIG", config_dir.join("config.toml"))
-        .env("HORIZON_AGENT_SESSIONS_DIR", &paths.sessions_dir)
-        .env("HORIZON_DATA_HOME", &paths.data_home)
+        .env("RAD_AGENT_CONFIG", config_dir.join("config.toml"))
+        .env("RAD_AGENT_SESSIONS_DIR", &paths.sessions_dir)
         .env("XDG_DATA_HOME", &paths.data_home)
         .env_remove("HORIZON_SOCKET")
         .env_remove("HORIZON_SESSION_ID");
@@ -152,10 +151,10 @@ mod tests {
     fn the_spawned_agent_reads_and_writes_only_the_tests_own_paths() {
         let paths = AgentPaths::scratch("hermetic");
         assert_ne!(paths.data_home, AgentPaths::scratch("hermetic").data_home);
-        let command = agent_hermetic_command(Path::new("horizon-agent"), &paths);
+        let command = agent_hermetic_command(Path::new("rad-agent"), &paths);
         let environment: std::collections::HashMap<_, _> = command.get_envs().collect();
         assert_eq!(
-            environment[OsStr::new("HORIZON_AGENT_SESSIONS_DIR")],
+            environment[OsStr::new("RAD_AGENT_SESSIONS_DIR")],
             Some(paths.sessions_dir.as_os_str())
         );
         assert_eq!(
@@ -163,7 +162,7 @@ mod tests {
             Some(paths.data_home.as_os_str())
         );
         assert!(
-            (environment[OsStr::new("HORIZON_AGENT_CONFIG")])
+            (environment[OsStr::new("RAD_AGENT_CONFIG")])
                 .is_some_and(|config| !Path::new(config).exists())
         );
         let set_up = paths.data_home.join("agent-config/providers.toml");

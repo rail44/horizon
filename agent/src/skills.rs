@@ -431,7 +431,7 @@ pub(crate) fn step<'a>(turn: &crate::assembly::Turn<'a>) -> Option<crate::assemb
     let told = turn.store.data.get_or_default::<Told>();
     for unread in told.first(scan.unread) {
         eprintln!(
-            "horizon-agent: skill {} left out: {}",
+            "rad-agent: skill {} left out: {}",
             unread.path.display(),
             unread.why
         );

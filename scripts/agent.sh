@@ -2,7 +2,7 @@
 # Runs a cargo command over the agent runtime (`agent/`), a workspace of its
 # own that `cargo build --workspace` does not build
 # (docs/agent-oikit-runtime-design.md). It builds into the repository's
-# `target/`, so its binary, `horizon-agent`, lands beside Horizon's.
+# `target/`, so its binary, `rad-agent`, lands beside Horizon's.
 #
 #   scripts/agent.sh build              # beside a debug Horizon
 #   scripts/agent.sh build --release    # beside a release one

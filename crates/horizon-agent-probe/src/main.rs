@@ -1,8 +1,8 @@
-//! `horizon-agent-probe`: runs the agent in a `horizon-agent` of its
+//! `horizon-agent-probe`: runs the agent in a `rad-agent` of its
 //! own and prints what it does, so a change to the agent can be seen
 //! without restarting the running Horizon and without a window.
 //!
-//! The agent is the `horizon-agent` beside this binary (the same build),
+//! The agent is the `rad-agent` beside this binary (the same build),
 //! started as this process's child with its session records
 //! under a data home of its own; it reads the user's `config.toml` like any
 //! other. One session is started in `--dir`, each prompt is sent once the
@@ -18,7 +18,7 @@
 //! An approval is answered by the probe: denied by default, with a reason
 //! the model reads, or approved with `--approve` -- which runs what the
 //! agent asked for on this machine. `--home` keeps the agent's files (its
-//! session records are in `<home>/data/horizon/agent`, its diagnostics in
+//! session records are in `<home>/data/rad-agent`, its diagnostics in
 //! `<home>/agent.log`) where given, otherwise in a fresh directory under the
 //! temp directory, printed first.
 
@@ -130,10 +130,10 @@ fn run(args: Args) -> Result<(), String> {
     print(json!({
         "home": home,
         "dir": dir,
-        "sessions": data.join("horizon/agent"),
+        "sessions": data.join("rad-agent"),
     }));
 
-    let program = horizon_wire::spawn::resolve_daemon_binary("horizon-agent");
+    let program = horizon_wire::spawn::resolve_daemon_binary("rad-agent");
     let mut agent = acp::Agent::start(&program, &control, &home.join("agent.log"))?;
     let outcome = drive(&mut agent, &dir, &args);
     agent.stop();

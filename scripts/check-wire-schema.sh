@@ -12,7 +12,7 @@
 # A step of the quality gate (scripts/gate.sh).
 #
 # There is one artifact per wire: the terminal hub's (terminal). Each
-# carries its own version, so a bump of one never drains another's daemon. The line between the shell and horizon-agent is
+# carries its own version, so a bump of one never drains another's daemon. The line between the shell and rad-agent is
 # standard ACP v2 alone and has none.
 # The set is *discovered*, not
 # listed, so a third runtime (the WASM plugin view is the expected next

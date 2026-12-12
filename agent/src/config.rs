@@ -5,7 +5,7 @@
 //! are trusted to add to the prompt.
 //!
 //! The providers the model pairs name are not in this file:
-//! `horizon-agent configure` sets them up beside it
+//! `rad-agent configure` sets them up beside it
 //! (docs/provider-configuration.md).
 //!
 //! A missing file is the defaults. What a file gets wrong is said on
@@ -22,10 +22,10 @@ pub use grants::{ProjectGrant, RawGrantsConfig, RawProjectGrant};
 
 /// The variable that names the file, in place of the one in the config
 /// directory.
-pub const PATH_VAR: &str = "HORIZON_AGENT_CONFIG";
+pub const PATH_VAR: &str = "RAD_AGENT_CONFIG";
 
 /// The agent's directory under the user's config directory.
-const DIRECTORY: &str = "horizon-agent";
+const DIRECTORY: &str = "rad-agent";
 
 /// The file: the one [`PATH_VAR`] names, else `config.toml` of the agent's
 /// directory under `XDG_CONFIG_HOME`, else under `~/.config`. `var` reads
@@ -119,7 +119,7 @@ impl Sandbox {
 }
 
 /// A top-level `{ provider, model }` pair as the file writes it: the name
-/// of a provider `horizon-agent configure` has set up, plus a model id.
+/// of a provider `rad-agent configure` has set up, plus a model id.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct RawModelPair {
@@ -158,7 +158,7 @@ impl Config {
     }
 
     /// The `decision_model` pair, or why there is none. Its provider names
-    /// a decision endpoint `horizon-agent configure` has set up.
+    /// a decision endpoint `rad-agent configure` has set up.
     pub fn resolved_decision_model(&self) -> Result<ResolvedModelPair, String> {
         resolve_pair(DECISION_MODEL_KEY, self.decision_model.as_ref())
     }
@@ -311,7 +311,7 @@ pub fn read(path: Option<&Path>) -> Config {
 }
 
 fn warn(message: impl std::fmt::Display) {
-    eprintln!("horizon-agent config: {message}");
+    eprintln!("rad-agent config: {message}");
 }
 
 /// What a file that parsed as `config` gets wrong: keys nothing reads,

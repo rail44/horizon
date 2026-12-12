@@ -7,7 +7,7 @@
 //! relevant to them and apply their own env-var precedence and built-in
 //! defaults on top (env var > this file > built-in default).
 //!
-//! What `horizon-agent` reads is in a file of its own
+//! What `rad-agent` reads is in a file of its own
 //! (`agent/config.example.toml`).
 //! A missing file uses defaults. Invalid files warn at startup; reload errors
 //! retain the previously applied configuration.

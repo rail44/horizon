@@ -1,14 +1,14 @@
-# horizon-agent configuration (example / template).
+# rad-agent configuration (example / template).
 #
 # Location: the agent reads exactly one config file:
 #
-#     $XDG_CONFIG_HOME/horizon-agent/config.toml
-#     (falls back to ~/.config/horizon-agent/config.toml)
+#     $XDG_CONFIG_HOME/rad-agent/config.toml
+#     (falls back to ~/.config/rad-agent/config.toml)
 #
-# or the file HORIZON_AGENT_CONFIG names. It is read when the agent's
+# or the file RAD_AGENT_CONFIG names. It is read when the agent's
 # process starts.
 #
-# Beside it, in the same directory, is what `horizon-agent configure` sets
+# Beside it, in the same directory, is what `rad-agent configure` sets
 # up and writes: the providers the model pairs below name
 # (providers.toml, providers/), and their keys, which are in the
 # operating system's keystore (docs/provider-configuration.md). Secrets
@@ -24,7 +24,7 @@
 #
 # All three are TOP-LEVEL keys, so they go before any table header. Each is an
 # inline table with two keys: provider (the name of a provider
-# `horizon-agent configure` set up) and model (the model id, written out).
+# `rad-agent configure` set up) and model (the model id, written out).
 #
 # - default_model: what every agent session runs on. Unset, or naming a
 #   provider that is not set up, or one with no key stored: there is no
@@ -73,7 +73,7 @@
 #           started from a desktop entry may not have Homebrew's directory
 #           on. A leading "~/" is expanded against $HOME.
 #
-# Read when the agent's process (horizon-agent) starts: Horizon starts it
+# Read when the agent's process (rad-agent) starts: Horizon starts it
 # again when it ends, which picks a change up. Without a working runtime
 # every `bash` call asks to run outside a sandbox.
 # [sandbox]

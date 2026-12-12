@@ -17,8 +17,8 @@
 #
 # What Horizon's own agent reads (its models, its providers and their keys,
 # its sandbox, what a project's sessions are granted and trusted with) is
-# not in this file: horizon-agent has a config file of its own
-# (agent/config.example.toml) and `horizon-agent configure`.
+# not in this file: rad-agent has a config file of its own
+# (agent/config.example.toml) and `rad-agent configure`.
 #
 # Reload Config applies theme and keybindings live. [terminal]/[ui] need a
 # restart, except the runtime-only font zoom commands and [ui]
@@ -218,7 +218,7 @@ cyan = "#56b6c2"
 #             program is expanded against $HOME; a program named
 #             without a directory is looked for on PATH.
 #
-# Horizon's own, `horizon` (horizon-agent, beside the horizon executable),
+# Horizon's own, `horizon` (rad-agent, beside the horizon executable),
 # is always there and the default: the first in the list, and what the
 # wiki's sessions are of. An entry named `horizon` starts it from its
 # command instead. With more than one agent, a new agent session asks
@@ -257,13 +257,14 @@ cyan = "#56b6c2"
 # ---------------------------------------------------------------------------
 # Environment-only overrides:
 #
-#   HORIZON_AGENT_SESSIONS_DIR overrides the directory of the agent's session
+#   RAD_AGENT_SESSIONS_DIR overrides the directory of the agent's session
 #                             records, one JSONL file per session
-#                             (default: horizon/agent under the data home)
+#                             (default: rad-agent under $XDG_DATA_HOME,
+#                             else under ~/.local/share)
 #   HORIZON_DATA_HOME         names the data home for Horizon's own data
 #                             alone, ahead of $XDG_DATA_HOME (falling back
-#                             to ~/.local/share): the agent's records, the
-#                             board's log and the wiki
+#                             to ~/.local/share): the board's log and the
+#                             wiki
 #
 # ---------------------------------------------------------------------------
 

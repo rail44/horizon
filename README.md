@@ -17,7 +17,7 @@ sessions, and extension views run as sessions attached to panes.
     with emulation and the session loop in `crates/horizon-terminal-core`
     over libghostty-vt, whose encoder also writes the keys
     (`docs/terminald-split-design.md`).
-  - AI Agent: `horizon-agent` (`agent/`, a workspace of its own), an ACP
+  - AI Agent: `rad-agent` (`agent/`, a workspace of its own), an ACP
     agent over its standard input and output whose loop is goose's oi-kit,
     its sessions recorded as JSONL (`docs/agent-oikit-runtime-design.md`).
     Its pane and ACP client are the agent extension (`plugins/agent`,
@@ -43,7 +43,7 @@ cargo run
 
 `cargo run` alone only rebuilds the root `horizon` binary; terminal sessions
 run in `horizon-terminald` (`crates/horizon-terminald`), which Horizon spawns
-on demand, and agent sessions in `horizon-agent` (`agent/`, a workspace
+on demand, and agent sessions in `rad-agent` (`agent/`, a workspace
 of its own), which Horizon starts as its child. Run `cargo build --workspace`
 and `./scripts/agent.sh build` at least once (and again after touching the
 runtimes) or panes will fail to find a runtime to spawn. Horizon's views are
@@ -60,11 +60,11 @@ Horizon reads one optional TOML file, `$XDG_CONFIG_HOME/horizon/config.toml`
 `HORIZON_CONFIG`); `config.example.toml` at the repository root is the
 reference for every key.
 
-Horizon's own agent, `horizon-agent`, is a program of its own with a config
-file of its own, `$XDG_CONFIG_HOME/horizon-agent/config.toml`
+Horizon's own agent, `rad-agent`, is a program of its own with a config
+file of its own, `$XDG_CONFIG_HOME/rad-agent/config.toml`
 (`agent/config.example.toml`): its top-level `default_model` names a
 provider and a model. The providers and their keys are set up by running
-`horizon-agent configure` in a terminal, which keeps each key in the
+`rad-agent configure` in a terminal, which keeps each key in the
 operating system's keystore (`docs/provider-configuration.md`). The agent's
 `web_search` tool uses Exa: with a key stored there its search API, without
 one Exa's public MCP server, which is rate-limited and asked

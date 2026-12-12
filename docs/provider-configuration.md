@@ -1,19 +1,19 @@
 # Provider and model configuration
 
-`horizon-agent` is configured apart from Horizon, in a directory of its
-own: `$XDG_CONFIG_HOME/horizon-agent/` (else `~/.config/horizon-agent/`),
-or the directory of the file `HORIZON_AGENT_CONFIG` names.
+`rad-agent` is configured apart from Horizon, in a directory of its
+own: `$XDG_CONFIG_HOME/rad-agent/` (else `~/.config/rad-agent/`),
+or the directory of the file `RAD_AGENT_CONFIG` names.
 
 - `config.toml` there is written by hand (`agent/config.example.toml`). It
   names which models run, by its top-level `default_model`, `small_model`
   and `decision_model` pairs, and holds the agent's other settings.
-- The providers those pairs name are set up by `horizon-agent configure`,
+- The providers those pairs name are set up by `rad-agent configure`,
   which writes beside it.
 
 How the agent reaches a provider and switches models is
 `docs/agent-oikit-runtime-design.md`, "実行時の切り替え".
 
-## `horizon-agent configure`
+## `rad-agent configure`
 
 Run in a terminal, it lists what there is to set up, with what is set up
 first, and asks until `Done`:
@@ -84,7 +84,7 @@ decision endpoint of one name share one key, and removing one of them
 leaves it. No key is read from the environment.
 
 Where the keystore is not reached (a machine reached over SSH, a
-container), `horizon-agent configure` says so when it is given a key, and
+container), `rad-agent configure` says so when it is given a key, and
 asks whether a file keeps the keys instead. Once a person says so,
 `providers.toml` records it (`keys = "file"`), and every key is read from
 and written to `keys.toml` beside it, a TOML file of `name = "key"` lines
@@ -101,7 +101,7 @@ where Horizon's still has them.
 
 Its `[[providers]]` entries (`name`, `vendor`, `base_url`, `api_key_env`,
 `decision_url`) and the older `[provider]` table are read by neither.
-What an entry said is set up again with `horizon-agent configure`:
+What an entry said is set up again with `rad-agent configure`:
 
 - an entry of `vendor = "openai"` with no `base_url` is the built-in
   `openai`; one of `vendor = "ollama"` with no `base_url`, the built-in

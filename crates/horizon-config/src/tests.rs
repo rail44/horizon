@@ -301,7 +301,7 @@ fn text_contrast_wrong_type_falls_back_to_none_without_failing_the_whole_file() 
 /// `horizon` starts Horizon's own from its command.
 #[test]
 fn the_agents_are_horizons_own_then_the_files_in_order() {
-    let own = PathBuf::from("/opt/horizon/horizon-agent");
+    let own = PathBuf::from("/opt/horizon/rad-agent");
     let agent = |name: &str, program: &str, args: &[&str]| {
         let args = args.iter().map(|arg| arg.to_string()).collect();
         ConfiguredAgent::command(name, PathBuf::from(program), args)
@@ -316,7 +316,7 @@ fn the_agents_are_horizons_own_then_the_files_in_order() {
     assert_eq!(
         config.agents.agents(own.clone()),
         vec![
-            agent("horizon", "/opt/horizon/horizon-agent", &[]),
+            agent("horizon", "/opt/horizon/rad-agent", &[]),
             agent("zeta", "/opt/acp/zeta", &["--acp", "-v"]),
             agent("alpha", "pnpm", &["dlx", "alpha@1.0.0"]),
             ConfiguredAgent {
@@ -327,7 +327,7 @@ fn the_agents_are_horizons_own_then_the_files_in_order() {
     );
     assert_eq!(
         parse("").unwrap().agents.agents(own.clone()),
-        vec![agent("horizon", "/opt/horizon/horizon-agent", &[])]
+        vec![agent("horizon", "/opt/horizon/rad-agent", &[])]
     );
     assert_eq!(
         parse("[agents.horizon]\ncommand = [\"/opt/other\"]\n")

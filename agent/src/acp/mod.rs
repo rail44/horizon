@@ -40,7 +40,7 @@ pub async fn serve(start: Start) -> anyhow::Result<()> {
     let decisions = match start.decisions {
         Some(Ok(DecisionModel(decisions))) => Some(decisions),
         Some(Err(why)) => {
-            eprintln!("horizon-agent: no decision model: {why}");
+            eprintln!("rad-agent: no decision model: {why}");
             None
         }
         None => None,

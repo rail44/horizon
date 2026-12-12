@@ -494,7 +494,7 @@ extension's own word and its person's.
   start = ["npx"]
   ```
 - **Every extension, every program.** None is permitted by being
-  Horizon's own, and Horizon's own agent (`horizon-agent`) is a program
+  Horizon's own, and Horizon's own agent (`rad-agent`) is a program
   its person permits as any other.
 
 At the boundary (`crates/horizon-ui/wit/plugin.wit`):

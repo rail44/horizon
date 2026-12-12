@@ -13,7 +13,7 @@ fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> +
 /// A file of the test's own, named for what the test is about.
 fn written(about: &str, contents: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!(
-        "horizon-agent-config-{about}-{}.toml",
+        "rad-agent-config-{about}-{}.toml",
         std::process::id()
     ));
     std::fs::write(&path, contents).unwrap();
@@ -31,11 +31,11 @@ fn the_file_is_the_named_one_or_the_one_of_the_agents_config_directory() {
     );
     assert_eq!(
         path(env(&[("XDG_CONFIG_HOME", "/xdg"), ("HOME", "/home/a")])),
-        Some(PathBuf::from("/xdg/horizon-agent/config.toml"))
+        Some(PathBuf::from("/xdg/rad-agent/config.toml"))
     );
     assert_eq!(
         path(env(&[(PATH_VAR, ""), ("HOME", "/home/a")])),
-        Some(PathBuf::from("/home/a/.config/horizon-agent/config.toml"))
+        Some(PathBuf::from("/home/a/.config/rad-agent/config.toml"))
     );
     assert_eq!(path(env(&[])), None);
 }

@@ -73,7 +73,7 @@ running: find it by its socket under the temp directory's `hzb-<pid>` and
 stop that process only.
 
 `tests/extension.rs` runs the agent extension over the real
-`horizon-agent` (`./scripts/agent.sh build` first) with a provider whose
+`rad-agent` (`./scripts/agent.sh build` first) with a provider whose
 key is unset, so a turn fails at once and says why. The agent's own
 `agent/tests/acp.rs` runs its binary over ACP against an endpoint the test
 serves on OpenAI's wire.
