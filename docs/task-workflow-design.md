@@ -69,7 +69,7 @@ prompt = "ブランチを main に fast-forward で取り込む。人の承認�
 ## 進め方
 
 1. 段階に来たら、その段階のセッションに依頼を送る。セッションがまだなければ起こす。依頼は、フロー全体への依頼の文章、段階の `prompt`、直前の段階のセッションの最後の発言をつなげたものである。
-2. セッションのターンが終わったら、decision model に、段階の `on` の終わり方のどれに当たるかを聞く(`agent/src/decision.rs` の `choice`。approval の judge とターン継続の判定が使っているのと同じ仕組み)。選択肢には、どの段階にも「判断を求めて止まっている」「想定外のことが起きて止まっている」が加わる。
+2. セッションのターンが終わったら、decision model に、段階の `on` の終わり方のどれに当たるかを聞く(System One の `choice`。`rad-agent` の approval の judge とターン継続の判定が使っているのと同じ種類の問い)。選択肢には、どの段階にも「判断を求めて止まっている」「想定外のことが起きて止まっている」が加わる。
 3. 終わり方が決まったら、その遷移先へ進む。
 
 **ハーネスとモデルの選択。** `config.toml` に、ハーネスとモデルの組(route)を、どんな仕事に向くかの文章つきで並べる。セッションを `route` なしで起こすときは、依頼の内容から decision model が 1 つ選ぶ。選べなければ、先頭の組を使う。
@@ -90,26 +90,65 @@ prompt = "ブランチを main に fast-forward で取り込む。人の承認�
 
 - 拡張がエージェントのセッションを動かす経路は、すでにある。`horizon-ext:agent/sessions` で、起こす、依頼を送る、メッセージの流れを読む。wiki の拡張が、コメントへの返答に使っている(`plugins/wiki/src/answer.rs`)。
 - フロー 1 本を、拡張がホストするセッション(`horizon:ui/hosted-sessions`)にする。ワークスペースが保持している間は拡張が動き、再起動の後は `resume` で戻り、セッションの一覧に今の段階と、人を待っていること(`attention`)が出て、終了の操作が中止になる。
-- `horizon-agent` には置かない。1 つのエージェント実装であり、他のハーネスのセッションを動かせない。シェル本体にも置かない。
+- `rad-agent`(以前の名前は `horizon-agent`)には置かない。1 つのエージェント実装であり、他のハーネスのセッションを動かせない。シェル本体にも置かない。
 
-**decision model は、拡張が、シェルの `horizon:ui/network` を通して自分で呼ぶ。** `horizon-agent` を経由しない(オーナー: 「workflowを使いたいだけなのにhorizon-agentの存在を必要とするのはなんだか変」「horizon-agentの側から見ても、acpの境界を越えた機能のためになにかを公開するのはおかしい」)。
+**decision model は、拡張が自分で呼ぶ。** `rad-agent` を経由しない(オーナー: 「workflowを使いたいだけなのにhorizon-agentの存在を必要とするのはなんだか変」「horizon-agentの側から見ても、acpの境界を越えた機能のためになにかを公開するのはおかしい」)。`rad-agent` の設定(`~/.config/rad-agent/`)も読まない。接続先、モデル、鍵は、`plugins/flows` が自分のものを持つ(オーナーの選択、2026-12-12)。
 
-- decision model は、`config.toml` の `decision_url` に JSON を POST して答えを受け取る HTTP のサービスである(`agent/src/decision.rs`)。
-- 拡張が外へ出る経路は `network.fetch(url)` で、シェルが代わりに https の GET を行い、行き先のホストごとに人が許可する(`docs/extension-boundary-design.md` の "What an extension reaches outside, and who permits it"、`src/fetch.rs`)。
-- 今の `fetch` には、POST、本文、ヘッダーがない。`network` に、それらを渡せる呼び出しを足す。
-- 未決: 鍵(`Authorization` ヘッダーに入れる、環境変数の値)をどう渡すか。
+- 接続先とモデルは、ユーザーの設定ディレクトリの `flows.toml` に書く。形は `rad-agent` の decision endpoint と同じで、ホストとモデルの名前。System One の経路 `v1/systemone` は、ホストの下に付ける。
+
+  ```toml
+  [decision]
+  host = "https://api.liquid.ai/decisions"
+  model = "d1.3-ultra"
+  ```
+
+- リクエストは、拡張が自分で組み立てる。oi-kit のクライアント(`oi_kit_providers` の `ApiClient`)は reqwest の上にあり、拡張の中では使わない。
+
+### 拡張が外へ出る経路と鍵
+
+**拡張は、標準の `wasi:http` でリクエストを出す。許可と鍵の差し込みは、シェルが `wasmtime-wasi-http` のフックで行う。** 鍵は拡張に渡らない(オーナー: 「秘密を拡張に渡さずに済むのならその方が望ましい」)。独自の `horizon:ui/network` の `fetch` は、これに置き換える。標準のインターフェースを捨てることは、オーナーは承認していなかった(2026-12-12)。
+
+フックは `WasiHttpHooks`(`wasmtime-wasi-http` 51.0.1 の `src/ctx.rs`。Horizon の wasmtime と同じ版)で、シェルが実装する。
+
+- `send_request` は、拡張が出した `http::Request`(URL、メソッド、ヘッダー、本文)を送る直前に受け取り、Future を返す。この中で、宛先のホストが許可されているかを見て、されていなければ人に聞いて待つ。答えは今と同じく `config.toml` の `[grants.extension.<名前>]` の `fetch` に残す。実際に送るのは、同じクレートの `default_send_request` に任せる。
+- `forbidden_header_filter` で、拡張が `Authorization` を付けることを禁じる。
+- `is_supported_scheme` で、https だけを通す。
+- `default_send_request` はリダイレクトを追わない。拡張が次の URL に出し直すので、行き先のホストごとの許可は、そのたびにフックを通ることで保たれる。
+
+鍵は、OS のキーストアに、拡張の名前の下で、名前を付けて持つ(`keyring` クレート。`rad-agent` が使っているのと同じもの)。どのホストにどの鍵を送るかは、許可の隣に、ホストごとに書く。設定にあるのは鍵の名前だけである。
+
+```toml
+[grants.extension.flows]
+fetch = ["api.liquid.ai", "api.deepinfra.com"]
+
+[grants.extension.flows.keys]
+"api.liquid.ai" = "liquid"
+"api.deepinfra.com" = "deepinfra"
+```
+
+シェルは、宛先のホストでこの表を引き、載っていれば、その鍵を `Authorization: Bearer` に入れる。次の 2 つは、要る拡張が出るまで作らない。
+
+- 同じホストに、用途で別の鍵を送ること。拡張がリクエストごとに鍵の名前を伝える口が要る。
+- `Authorization: Bearer` 以外の入れ方(`x-api-key` など)。
+
+確かめていないこと:
+
+- 拡張は p3 の形(`async func`、`stream`)で書かれている。`wasmtime-wasi-http` には p2 と p3 の実装があり、どちらも `WasiHttpView` を通して同じフックを使う(`src/p2/mod.rs` の `add_only_http_to_linker_async`、`src/p3/mod.rs` の `add_to_linker`)。拡張の側で、どちらの版の `wasi:http` を、どのバインディングで呼ぶかは、作って確かめる。
+- `default_send_request` は tokio の `rt-multi-thread`、`net`、`time` を求める。シェルのランタイムの上で動くかは、ビルドして確かめる。
+- 依存に `wasmtime-wasi-http` と、hyper、tokio-rustls、rustls が加わる。
 
 ### 順番
 
-1. **`network` に POST を足す。** メソッド、ヘッダー、本文。鍵の渡し方を決めてから。
-2. **`horizon-ext:agent/sessions` の `session-start` に、ハーネスを選ぶ欄を足す。** `hosted-sessions` の `session-start` には、すでに `variant` がある。
-3. **`crates/horizon-flow` と `plugins/flows`。** 直列の段階、`on` の分岐、`max` を持つフローを、最後まで進める。テストは、台本どおりに動くエージェント(`crates/horizon-scripted-agent`)で行う。
-4. **始める経路。** CLI と、エージェント向けの MCP のツール。
-5. **止まったとき。** 一覧に出し、人が答えた後に判定し直す。
-6. **並行と合流。**
-7. **ハーネスとモデルの選択(route)。**
-8. **フローをまたぐセッション(`sessions.toml`)。**
-9. **上流のエージェントへの通知。** MCP サーバーは、自分がどのセッションに付いているかを知らない(`src/agent_program.rs` が `HORIZON_SESSION_ID` を外している)。フローを始めたセッションを特定する仕組みが要る。それまでは、止まったフローには人が答える。
+1. **`wasi:http` をフックつきでリンクする。** ホストごとの許可をフックに移し、`network.fetch` を使っている拡張(`plugins/agent` のレジストリの取得)を `wasi:http` に書き換え、`horizon:ui/network` と `src/fetch.rs` を消す。
+2. **鍵。** キーストアでの保管、鍵を入れる CLI のコマンド、`[grants.extension.<名前>.keys]` の表、フックでの差し込み。
+3. **`horizon-ext:agent/sessions` の `session-start` に、ハーネスを選ぶ欄を足す。** `hosted-sessions` の `session-start` には、すでに `variant` がある。
+4. **`crates/horizon-flow` と `plugins/flows`。** 直列の段階、`on` の分岐、`max` を持つフローを、最後まで進める。テストは、台本どおりに動くエージェント(`crates/horizon-scripted-agent`)で行う。
+5. **始める経路。** CLI と、エージェント向けの MCP のツール。
+6. **止まったとき。** 一覧に出し、人が答えた後に判定し直す。
+7. **並行と合流。**
+8. **ハーネスとモデルの選択(route)。**
+9. **フローをまたぐセッション(`sessions.toml`)。**
+10. **上流のエージェントへの通知。** MCP サーバーは、自分がどのセッションに付いているかを知らない(`src/agent_program.rs` が `HORIZON_SESSION_ID` を外している)。フローを始めたセッションを特定する仕組みが要る。それまでは、止まったフローには人が答える。
 
 ## 前提にしたオーナーの言葉
 
@@ -137,6 +176,6 @@ prompt = "ブランチを main に fast-forward で取り込む。人の承認�
 ## 確かめた事実
 
 - ACP(`agent-client-protocol-schema` 1.22.0)には、セッションが作業ディレクトリを移ったことをクライアントに伝える欄がない。Horizon は、セッションがどの worktree にいるかを標準の経路では知れない。
-- horizon-agent の `auto` モードでは、承認の要る呼び出しを先に judge が判定し、通せば人に聞かない(`agent/src/approval.rs` の `check`)。取り込みを必ず人に聞かせたいなら、そのセッションを `ask` モードにする。
-- horizon-agent の `worktree_enter` は、新しい worktree を作るだけで、既存の worktree には入れない(`agent/src/tools/worktree.rs` の `enter`)。Claude Code の `EnterWorktree` は `path` で既存の worktree に入れる。別のセッションが作った worktree でレビューや修正をするフローは、horizon-agent では今は書けない(差分を読むだけなら、主チェックアウトから `git diff` で読める)。
+- `rad-agent` の `auto` モードでは、承認の要る呼び出しを先に judge が判定し、通せば人に聞かない(`agent/src/approval.rs` の `check`)。取り込みを必ず人に聞かせたいなら、そのセッションを `ask` モードにする。
+- `rad-agent` の `worktree_enter` は、新しい worktree を作るだけで、既存の worktree には入れない(`agent/src/tools/worktree.rs` の `enter`)。Claude Code の `EnterWorktree` は `path` で既存の worktree に入れる。別のセッションが作った worktree でレビューや修正をするフローは、`rad-agent` では今は書けない(差分を読むだけなら、主チェックアウトから `git diff` で読める)。
 - `horizon-ext:agent/sessions` の `session-start` には、ハーネスを選ぶ欄がない(`plugins/agent/wit/sessions.wit`)。足す必要がある。
