@@ -92,7 +92,7 @@ prompt = "ブランチを main に fast-forward で取り込む。人の承認�
 - フロー 1 本を、拡張がホストするセッション(`horizon:ui/hosted-sessions`)にする。ワークスペースが保持している間は拡張が動き、再起動の後は `resume` で戻り、セッションの一覧に今の段階と、人を待っていること(`attention`)が出て、終了の操作が中止になる。
 - `rad-agent`(以前の名前は `horizon-agent`)には置かない。1 つのエージェント実装であり、他のハーネスのセッションを動かせない。シェル本体にも置かない。
 
-**decision model は、拡張が自分で呼ぶ。** `rad-agent` を経由しない(オーナー: 「workflowを使いたいだけなのにhorizon-agentの存在を必要とするのはなんだか変」「horizon-agentの側から見ても、acpの境界を越えた機能のためになにかを公開するのはおかしい」)。`rad-agent` の設定(`~/.config/rad-agent/`)も読まない。接続先、モデル、鍵は、`plugins/flows` が自分のものを持つ(オーナーの選択、2026-12-12)。
+**decision model は、拡張が自分で呼ぶ。** `rad-agent` を経由しない(オーナー: 「workflowを使いたいだけなのにhorizon-agentの存在を必要とするのはなんだか変」「horizon-agentの側から見ても、acpの境界を越えた機能のためになにかを公開するのはおかしい」)。`rad-agent` の設定(`~/.config/rad-agent/`)も読まない。接続先とモデルは、`plugins/flows` が自分のものを持つ(オーナーの選択、2026-12-12)。鍵は鍵管理の拡張が扱う(次の節)。
 
 - 接続先とモデルは、ユーザーの設定ディレクトリの `flows.toml` に書く。形は `rad-agent` の decision endpoint と同じで、ホストとモデルの名前。System One の経路 `v1/systemone` は、ホストの下に付ける。
 
@@ -102,45 +102,80 @@ prompt = "ブランチを main に fast-forward で取り込む。人の承認�
   model = "d1.3-ultra"
   ```
 
-- リクエストは、拡張が自分で組み立てる。oi-kit のクライアント(`oi_kit_providers` の `ApiClient`)は reqwest の上にあり、拡張の中では使わない。
+- リクエストは、拡張が自分で組み立て、鍵管理の拡張に送らせる。oi-kit のクライアント(`oi_kit_providers` の `ApiClient`)は reqwest の上にあり、拡張の中では使わない。
 
 ### 拡張が外へ出る経路と鍵
 
-**拡張は、標準の `wasi:http` でリクエストを出す。許可と鍵の差し込みは、シェルが `wasmtime-wasi-http` のフックで行う。** 鍵は拡張に渡らない(オーナー: 「秘密を拡張に渡さずに済むのならその方が望ましい」)。独自の `horizon:ui/network` の `fetch` は、これに置き換える。標準のインターフェースを捨てることは、オーナーは承認していなかった(2026-12-12)。
+**鍵の保管と利用は、鍵管理の拡張に置く。シェル本体には置かない**(オーナー: 「鍵の保管とか利用も、horizonのコアの機能ではなく、用途によって必要なので拡張に置きたい」)。**鍵管理の拡張は、鍵を返さず、リクエストを代わりに送る**(オーナーの選択、2026-12-13。「秘密を拡張に渡さずに済むのならその方が望ましい」)。`plugins/flows` は鍵を見ず、外へ出る許可も持たない。
+
+決まっていること:
+
+- 鍵そのものは、人が使っている保管庫にある。拡張は保管庫を作らない(暗号化したファイルを拡張が持つ形は、オーナー: 「ただの保管庫の再発明でしかない」。平文のファイルも不可)。
+- 鍵管理の拡張は、設定に書かれたコマンドを `process.start` で実行し、標準出力を鍵として使う。restic、borg、msmtp、AWS の `credential_process` と同じ慣習である。保管庫を開く作業(パスワードや生体認証を尋ねること)は、保管庫の側が行う(オーナー: 「保管庫に任せる形でもよい」)。非公式のクライアントは前提にしない(オーナー: 「非公式クライアントは使いたくない」)。
+- 鍵ごとにコマンドを使い分けることは、今は要らない(オーナー: 「キーごとにコマンドを使い分けるようなユースケースは一旦無い」)。
+- 使う拡張は、宛先と本文を渡す。鍵管理の拡張が、宛先のホストに対応づけた鍵を載せて送り、応答を返す。鍵とホストの対応は鍵管理の拡張の設定にあり、使う側が宛先を変えても、鍵は別のホストへ出ない。
+
+以下は、上を満たすように私が組んだ形で、オーナーはまだ見ていない。名前はどれも仮である。
+
+- 拡張は `plugins/credentials`。提供する interface は `horizon-ext:credentials/http` で、関数は 1 つ。
+
+  ```wit
+  record request  { method: string, url: string, headers: list<tuple<string, string>>, body: string }
+  record response { status: u16, headers: list<tuple<string, string>>, body: string }
+  send: async func(request: request) -> result<response, string>;
+  ```
+
+  本文は値で渡す。拡張の間で運べる stream は文字列のものだけである(`src/provided.rs`)。decision model の要求と応答は小さい JSON なので足りる。
+- 設定は、ユーザーの設定ディレクトリの `credentials.toml`。コマンドは 1 つで、鍵の名前を最後の引数として足して実行する。ホストごとに、鍵の名前を書く。
+
+  ```toml
+  command = ["sh", "-c", 'bw get password "$1" --session "$(bw unlock --raw)"', "sh"]
+
+  [hosts]
+  "api.liquid.ai" = "liquid"
+  "api.deepinfra.com" = "deepinfra"
+  ```
+
+- 鍵は `Authorization: Bearer` に入れる。使う側が `Authorization` を付けていたら、送らずに断る。表に無いホストへは送らない。リダイレクトは追わない。https だけを送る。
+- コマンドの出力は持ち越さず、送るたびに実行する。持ち越すのは、尋ねられる回数が実際に困るとわかってからにする。
+- `process` には終了コードを知る手段がない(`crates/horizon-ui/wit/plugin.wit`)。出力が空なら失敗として扱う。
+
+**鍵管理の拡張は、標準の `wasi:http` でリクエストを出す。宛先ごとの許可は、シェルが `wasmtime-wasi-http` のフックで行う。** 独自の `horizon:ui/network` の `fetch`(https の GET だけ)は、これに置き換える。標準のインターフェースを捨てることは、オーナーは承認していなかった(2026-12-12)。鍵の差し込みは、フックでは行わない。
 
 フックは `WasiHttpHooks`(`wasmtime-wasi-http` 51.0.1 の `src/ctx.rs`。Horizon の wasmtime と同じ版)で、シェルが実装する。
 
 - `send_request` は、拡張が出した `http::Request`(URL、メソッド、ヘッダー、本文)を送る直前に受け取り、Future を返す。この中で、宛先のホストが許可されているかを見て、されていなければ人に聞いて待つ。答えは今と同じく `config.toml` の `[grants.extension.<名前>]` の `fetch` に残す。実際に送るのは、同じクレートの `default_send_request` に任せる。
-- `forbidden_header_filter` で、拡張が `Authorization` を付けることを禁じる。
 - `is_supported_scheme` で、https だけを通す。
 - `default_send_request` はリダイレクトを追わない。拡張が次の URL に出し直すので、行き先のホストごとの許可は、そのたびにフックを通ることで保たれる。
 
-鍵は、OS のキーストアに、拡張の名前の下で、名前を付けて持つ(`keyring` クレート。`rad-agent` が使っているのと同じもの)。どのホストにどの鍵を送るかは、許可の隣に、ホストごとに書く。設定にあるのは鍵の名前だけである。
+許可は、鍵管理の拡張の下に付く。
 
 ```toml
-[grants.extension.flows]
+[grants.extension.credentials]
 fetch = ["api.liquid.ai", "api.deepinfra.com"]
-
-[grants.extension.flows.keys]
-"api.liquid.ai" = "liquid"
-"api.deepinfra.com" = "deepinfra"
+start = ["sh"]
 ```
 
-シェルは、宛先のホストでこの表を引き、載っていれば、その鍵を `Authorization: Bearer` に入れる。次の 2 つは、要る拡張が出るまで作らない。
+わかっている制約:
 
-- 同じホストに、用途で別の鍵を送ること。拡張がリクエストごとに鍵の名前を伝える口が要る。
-- `Authorization: Bearer` 以外の入れ方(`x-api-key` など)。
+- 提供する側は、呼び出した拡張がどれかを知らされない(`src/provided.rs`)。`uses` に `credentials` を書いた拡張は、どれも同じ鍵で、その鍵のホストへ送れる。拡張ごとに使える鍵を分けるなら、シェルが呼び出し元を伝える仕組みが要る。要る拡張が出るまで作らない。
+- 起動の許可はプログラムの名前の単位である。上の例では `sh` を許すので、鍵管理の拡張は `sh` で何でも実行できる。`command` を `["bw-key", …]` のような自分のスクリプトにすれば、許可はそのスクリプトに絞れる。
+- `Authorization: Bearer` 以外の入れ方(`x-api-key` など)、同じホストに用途で別の鍵を送ることは、要る拡張が出るまで作らない。
 
 確かめていないこと:
 
+- 保管庫のコマンドを `process.start` から実行して、保管庫が尋ねる窓が出ること。`process.start` で起こしたプログラムは Horizon の環境変数を引き継ぐので、デスクトップの窓は出せるはずだが、動かしていない。端末に尋ねるコマンドは、尋ねる先が無く失敗する。
+- Bitwarden の公式 CLI は、`bw unlock` をパスワード無しで実行すると、起動中のデスクトップアプリ経由で開くことを先に試みる(`bitwarden/clients` の `apps/cli/README.md` と `apps/cli/src/key-management/commands/unlock.command.ts`、main、2026-12-13 に読んだ。Bitwarden Desktop 2026.9.0 以上で biometric unlock が有効なこと。端末の有無は見ていない)。どの CLI のリリースから入っているか、Linux で biometric unlock を有効にする条件、実行のたびにデスクトップアプリが尋ねるかは見ていない。
 - 拡張は p3 の形(`async func`、`stream`)で書かれている。`wasmtime-wasi-http` には p2 と p3 の実装があり、どちらも `WasiHttpView` を通して同じフックを使う(`src/p2/mod.rs` の `add_only_http_to_linker_async`、`src/p3/mod.rs` の `add_to_linker`)。拡張の側で、どちらの版の `wasi:http` を、どのバインディングで呼ぶかは、作って確かめる。
 - `default_send_request` は tokio の `rt-multi-thread`、`net`、`time` を求める。シェルのランタイムの上で動くかは、ビルドして確かめる。
 - 依存に `wasmtime-wasi-http` と、hyper、tokio-rustls、rustls が加わる。
 
+保管庫と、鍵を差し込む既製品の調査は [research/extension-credentials-2026-12-13.md](research/extension-credentials-2026-12-13.md) にある。
+
 ### 順番
 
 1. **`wasi:http` をフックつきでリンクする。** ホストごとの許可をフックに移し、`network.fetch` を使っている拡張(`plugins/agent` のレジストリの取得)を `wasi:http` に書き換え、`horizon:ui/network` と `src/fetch.rs` を消す。
-2. **鍵。** キーストアでの保管、鍵を入れる CLI のコマンド、`[grants.extension.<名前>.keys]` の表、フックでの差し込み。
+2. **鍵管理の拡張。** 設定のコマンドで鍵を得て、対応づけたホストへのリクエストに載せて送る。
 3. **`horizon-ext:agent/sessions` の `session-start` に、ハーネスを選ぶ欄を足す。** `hosted-sessions` の `session-start` には、すでに `variant` がある。
 4. **`crates/horizon-flow` と `plugins/flows`。** 直列の段階、`on` の分岐、`max` を持つフローを、最後まで進める。テストは、台本どおりに動くエージェント(`crates/horizon-scripted-agent`)で行う。
 5. **始める経路。** CLI と、エージェント向けの MCP のツール。
@@ -166,6 +201,7 @@ fetch = ["api.liquid.ai", "api.deepinfra.com"]
 - 「コマンドという種別を消したほうがいいのでは」
 - 「一旦仕様としてはミニマルにしたい」「全体的に作ろうとしているものに対して話が大げさすぎる印象」
 - 「今、タスクの話が出てくる段階でない」
+- 「鍵の保管とか利用も、horizonのコアの機能ではなく、用途によって必要なので拡張に置きたい」「秘密を拡張に渡さずに済むのならその方が望ましい」「非公式クライアントは使いたくない」「保管庫に任せる形でもよい」
 
 ## まだ決めていないこと
 
