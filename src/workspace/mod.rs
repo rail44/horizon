@@ -354,6 +354,9 @@ pub struct Opening {
     /// Writes a theme's seed to the config file, in place of
     /// `horizon-theme`'s own writing of it: a test's.
     pub save_theme: Option<SaveTheme>,
+    /// The configuration's file, which what an extension puts in its own
+    /// settings is written to; with none, the shell alone keeps it.
+    pub settings_file: Option<PathBuf>,
     /// Told the model whenever it has changed, to keep it for the next
     /// run.
     pub save: Option<Save>,
@@ -380,6 +383,7 @@ impl Default for Opening {
             fetcher: None,
             reload_terminals: None,
             save_theme: None,
+            settings_file: None,
             save: None,
             extensions: Vec::new(),
             read_extensions: None,
@@ -600,6 +604,10 @@ struct Kept {
     /// read.
     startup_layout_applied: Cell<bool>,
     save_theme: Option<SaveTheme>,
+    settings_file: Option<PathBuf>,
+    /// Each extension's own settings, as its instances are given them, by
+    /// its name.
+    settings: RefCell<HashMap<String, Arc<crate::plugin_host::SettingsFeed>>>,
     /// What threads came back with, to take in on the UI thread.
     arrived: Arc<Mutex<Vec<Arrived>>>,
     owner: Owner,
@@ -1286,6 +1294,11 @@ impl Shell {
         kept.configured_size.set(theme.font_size);
         *kept.keymap.borrow_mut() = Keymap::from_config(config);
         kept.permits.set(&config.grants.extension);
+        for (extension, feed) in kept.settings.borrow().iter() {
+            feed.set(crate::extension_settings::json_of(
+                config.extension.get(extension),
+            ));
+        }
         self.set_theme.set(theme);
         self.reload_extensions(config.extensions.clone());
     }
@@ -1514,6 +1527,8 @@ fn open(spawn: Spawn, opening: Opening) -> Shell {
             config: RefCell::new(opening.config.clone()),
             startup_layout_applied: Cell::new(false),
             save_theme: opening.save_theme,
+            settings_file: opening.settings_file,
+            settings: RefCell::default(),
             arrived: Arc::default(),
             owner: Owner::current().expect("an owner"),
         })),

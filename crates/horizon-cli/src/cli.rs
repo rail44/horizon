@@ -170,7 +170,8 @@ Subcommands:\n  \
       new terminal\n  \
       new agent [--agent <name>] [--prompt <text>]\n  \
           an agent session of the agent named (`horizon`, or one of\n  \
-          config.toml's [agents.<name>]); unnamed, asked when there are several\n  \
+          config.toml's [extension.agent.agents.<name>]); unnamed, asked when\n  \
+          there are several\n  \
       new markdown <path>\n  \
       new wiki [<page>]\n  \
       new preview <extension.wasm> [<argument>...]\n  \

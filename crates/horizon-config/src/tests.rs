@@ -295,45 +295,21 @@ fn text_contrast_wrong_type_falls_back_to_none_without_failing_the_whole_file() 
     );
 }
 
-/// `[agents.<name>] command` names a program Horizon can start as an ACP
-/// agent, then its arguments. The agents are Horizon's own first, then the
-/// file's in its order; one with no command is left out, and one named
-/// `horizon` starts Horizon's own from its command.
+/// `[extension.<name>]` is an extension's own settings: a table kept as
+/// it is written, its keys in the file's order.
 #[test]
-fn the_agents_are_horizons_own_then_the_files_in_order() {
-    let own = PathBuf::from("/opt/horizon/rad-agent");
-    let agent = |name: &str, program: &str, args: &[&str]| {
-        let args = args.iter().map(|arg| arg.to_string()).collect();
-        ConfiguredAgent::command(name, PathBuf::from(program), args)
-    };
+fn an_extensions_settings_are_its_table_in_the_files_order() {
     let config = parse(
-        "[agents.zeta]\ncommand = [\"/opt/acp/zeta\", \"--acp\", \"-v\"]\n\
-         [agents.alpha]\ncommand = [\"pnpm\", \"dlx\", \"alpha@1.0.0\"]\n\
-         [agents.listed]\nregistry = \"claude-acp\"\n\
-         [agents.empty]\ncommand = []\n",
+        "[extension.agent.agents.zeta]\ncommand = [\"/opt/acp/zeta\"]\n\
+         [extension.agent.agents.alpha]\nregistry = \"claude-acp\"\n",
     )
     .unwrap();
+    let agents = config.extension["agent"]["agents"].as_table().unwrap();
+    assert_eq!(agents.keys().collect::<Vec<_>>(), ["zeta", "alpha"]);
     assert_eq!(
-        config.agents.agents(own.clone()),
-        vec![
-            agent("horizon", "/opt/horizon/rad-agent", &[]),
-            agent("zeta", "/opt/acp/zeta", &["--acp", "-v"]),
-            agent("alpha", "pnpm", &["dlx", "alpha@1.0.0"]),
-            ConfiguredAgent {
-                name: "listed".to_string(),
-                start: AgentStart::Registry("claude-acp".to_string()),
-            },
-        ]
+        agents["alpha"]["registry"].as_str(),
+        Some("claude-acp"),
+        "the table is kept as written"
     );
-    assert_eq!(
-        parse("").unwrap().agents.agents(own.clone()),
-        vec![agent("horizon", "/opt/horizon/rad-agent", &[])]
-    );
-    assert_eq!(
-        parse("[agents.horizon]\ncommand = [\"/opt/other\"]\n")
-            .unwrap()
-            .agents
-            .agents(own),
-        vec![agent("horizon", "/opt/other", &[])]
-    );
+    assert!(parse("").unwrap().extension.is_empty());
 }

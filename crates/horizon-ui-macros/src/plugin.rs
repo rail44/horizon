@@ -1362,6 +1362,7 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
                     "horizon:ui/keys": ::horizon_ui::guest::bindings::horizon::ui::keys,
                     "horizon:ui/jobs": ::horizon_ui::guest::bindings::horizon::ui::jobs,
                     "horizon:ui/agent-program": ::horizon_ui::guest::bindings::horizon::ui::agent_program,
+                    "horizon:ui/settings": ::horizon_ui::guest::bindings::horizon::ui::settings,
                     "horizon:ui/process": ::horizon_ui::guest::bindings::horizon::ui::process,
                     "horizon:ui/network": ::horizon_ui::guest::bindings::horizon::ui::network,
                     // (A listing holds a stream, so the finder is bound

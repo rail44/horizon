@@ -66,6 +66,9 @@ wasmtime::component::bindgen!({
         "horizon:ui/files.changes": store | trappable,
         "horizon:ui/theme.theme": store | trappable,
         "horizon:ui/theme.save": async | store | trappable,
+        "horizon:ui/settings.settings": store | trappable,
+        "horizon:ui/settings.set": async | store | trappable,
+        "horizon:ui/settings.remove": async | store | trappable,
         "horizon:ui/workspace.workspace": store | trappable,
         "horizon:ui/document.size": store | trappable,
         "horizon:ui/document.scrolled": store | trappable,
@@ -210,7 +213,8 @@ const USED: &[(&str, &[&str])] = &[
     ("modal", &["modal"]),
     ("workspace", &["workspace", "set-cursor"]),
     ("keys", &["focused"]),
-    ("agent-program", &["agents", "mcp-servers", "platform"]),
+    ("agent-program", &["own-agent", "mcp-servers", "platform"]),
+    ("settings", &["settings", "set", "remove"]),
     ("process", &["start", "process"]),
     ("network", &["fetch"]),
     ("finder", &["list-files", "read-file"]),
@@ -297,6 +301,8 @@ pub struct State {
     /// The theme's seed and the file one is saved to, if whoever shows it
     /// gives it the theme.
     theme: Option<(Arc<ThemeFeed>, Option<PathBuf>)>,
+    /// Its own settings, if whoever shows it gives it them.
+    settings: Option<Arc<SettingsFeed>>,
     /// Whether whoever shows it does to the workspace's sessions what
     /// the plugin asks.
     sessions: bool,

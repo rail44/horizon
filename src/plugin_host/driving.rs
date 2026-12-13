@@ -431,6 +431,7 @@ pub fn instantiate(
             limits: StoreLimitsBuilder::new().memory_size(limits.memory).build(),
             owned: Owned::default(),
             theme: (asks.theme.as_ref()).map(|theme| (theme.feed.clone(), theme.path.clone())),
+            settings: (asks.settings.as_ref()).map(|settings| settings.feed.clone()),
             sessions: asks.sessions.is_some(),
             modal: asks.modal.is_some(),
             workspace: (asks.workspace.as_ref()).map(|workspace| workspace.feed.clone()),

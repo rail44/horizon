@@ -25,7 +25,7 @@ use `./target/debug/horizon-agent-probe` instead (`agent/AGENTS.md`): it needs n
 
 **Spawn.** `horizon new agent --agent horizon --prompt "<prompt>"`
 creates a session of Horizon's own agent and sends the prompt (without
-`--agent`, a Horizon with other agents in `[agents.<name>]` asks the
+`--agent`, a Horizon with other agents in `[extension.agent.agents.<name>]` asks the
 owner which, and the command waits on that). The session starts in the issuing
 terminal's directory — its shell's cwd as `horizon-terminald` last
 published it, so a `cd` inside a program running in that shell (e.g. a

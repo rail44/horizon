@@ -68,11 +68,9 @@ fn run_window() {
         &horizon_wire::socket::default_terminald_socket_path(),
         &control_socket,
     );
-    // The ACP agents a session can be of, Horizon's own first, then those
-    // the configuration names, for the extension that is their client
+    // Horizon's own agent, for the extension that is the agents' client
     // (`docs/agent-as-extension-design.md`).
-    let agents = (horizon_config::load().agents)
-        .agents(horizon_wire::spawn::resolve_daemon_binary("rad-agent"));
+    let own = horizon_wire::spawn::resolve_daemon_binary("rad-agent");
     // Every session has the board and the wiki of its project, served by
     // this binary (`horizon mcp board`, `horizon mcp wiki`).
     let mcp_servers = (std::env::current_exe().ok().into_iter())
@@ -89,10 +87,10 @@ fn run_window() {
         })
         .collect();
     let agent_program = std::sync::Arc::new(horizon::agent_program::AgentProgram {
-        agents,
         mcp_servers,
         control_socket: Some(control_socket.clone()),
         log: Some(control_socket.with_file_name("agent.log")),
+        ..horizon::agent_program::AgentProgram::own(own)
     });
     let store = WorkspaceStateStore::from_environment();
     let wake = horizon::wake::Wake::default();
@@ -103,6 +101,7 @@ fn run_window() {
         })),
         config: horizon_config::load().clone(),
         reload: Some(Box::new(horizon_config::reload)),
+        settings_file: horizon_config::resolved_path(),
         extensions: horizon::extension::own(),
         open_url: Some(std::rc::Rc::new(open_url)),
         agent_program: Some(agent_program),

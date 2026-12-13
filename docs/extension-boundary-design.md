@@ -501,8 +501,9 @@ At the boundary (`crates/horizon-ui/wit/plugin.wit`):
 
 - `process.start(name, command)` starts the command the extension gives,
   its program and then its arguments; `name` is the agent its standard
-  error is logged as. `agent-program.agents` gives the configuration's
-  agents, each with its command.
+  error is logged as; a leading `~/` in its program is the person's
+  home. `agent-program.own-agent` gives Horizon's own agent with its
+  command; the others are the agent extension's own settings (below).
 - `files.set-executable(path)` makes a file in a directory the extension
   is lent to write in one that can be run, as WASI's files cannot; it is
   refused anywhere else.
@@ -510,3 +511,37 @@ At the boundary (`crates/horizon-ui/wit/plugin.wit`):
   not opened to the component. Redirects are followed by the host, at
   most ten, each host asked for; the body comes as a stream of bytes, and
   ends where the connection does if it ends first.
+
+## An extension's own settings
+
+Status: built (board #152).
+
+An extension's settings are its table of `config.toml`,
+`[extension.<name>]`: the extension reads it and writes it with no one's
+leave, as it is its own, and its person writes it by hand in the same
+place. No other extension is given it.
+
+At the boundary (`horizon:ui/settings`, named in `uses` as any interface
+of the host's is):
+
+- `settings()` gives the table as JSON, a state: an object, its keys in
+  the file's order, and a stream that gives it again when the extension
+  changes it and when the configuration is read again (`Reload Config`).
+  JSON because WIT has no type for a value of any shape, and extensions
+  read JSON already.
+- `set(key, value)` puts a value, JSON, at a path of keys from the table
+  down, in place of what is there; `remove(key)` takes what is there
+  away. Each writes the configuration's file, edited in place
+  (`src/extension_settings.rs`, `toml_edit`): every other table, key and
+  comment stays as it is written. A table put at a key is written as a
+  table of its own (`[extension.agent.agents.claude]`).
+
+The shell keeps one feed of each extension's settings
+(`Shell::settings_asks`), so every instance of the extension is told what
+one of them put. An extension shown where the shell lends nothing beyond
+the document (a preview pane), and an extension's second instance, are
+not given their settings.
+
+The first use is the agent extension's agents
+(`[extension.agent.agents.<name>]`, `plugins/agent/src/agents.rs`), which
+the shell read from `[agents.<name>]` and handed over before.

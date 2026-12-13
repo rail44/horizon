@@ -7,6 +7,7 @@ pub mod background;
 pub mod control;
 pub mod desktop_notify;
 pub mod extension;
+pub mod extension_settings;
 pub mod fetch;
 pub mod finder;
 pub mod host_state;

@@ -5,7 +5,7 @@ use horizon_ui::{El, dispatched, el, stop_propagation};
 use horizon_ui::{Setter, signal};
 use keyboard_types::Key;
 
-pub const NAMES: [&str; 20] = [
+pub const NAMES: [&str; 21] = [
     "heard",
     "fetched",
     "fetched-elsewhere",
@@ -26,6 +26,7 @@ pub const NAMES: [&str; 20] = [
     "pasted",
     "summed",
     "drawn-in-background",
+    "settings",
 ];
 
 pub fn view(name: &str) -> Option<El> {
@@ -39,6 +40,7 @@ pub fn view(name: &str) -> Option<El> {
         "pasted" => Some(pasted()),
         "tally" | "tally-dropped" | "added" => Some(provided(name)),
         "summed" | "drawn-in-background" => Some(in_background(name)),
+        "settings" => Some(settings()),
         "program" => Some(program()),
         // What a host the manifest names gives, and one it does not.
         "fetched" => Some(fetched("https://first.example/thing")),
@@ -421,7 +423,7 @@ fn in_background(name: &str) -> El {
 fn program() -> El {
     use horizon_ui::guest::bindings::horizon::ui::{agent_program, process};
     let (said, set_said) = signal("starting".to_string());
-    let default = agent_program::agents().into_iter().next();
+    let default = agent_program::own_agent();
     horizon_ui::guest::spawn(async move {
         let Some(default) = default else {
             return set_said.set("no agent".to_string());
@@ -500,4 +502,23 @@ fn agent() -> El {
         drop(session);
     });
     el("div").text(move || said.get())
+}
+
+/// The fixture's own settings, said as they are and as they come to be:
+/// once, where they have no `seen`, `seen.times` is put there and
+/// `greeting` taken away.
+fn settings() -> El {
+    use horizon_ui::guest::bindings::horizon::ui::settings;
+    let own = horizon_ui::guest::state(settings::settings());
+    if !own.get_untracked().contains("\"seen\"") {
+        horizon_ui::guest::spawn(async move {
+            let key = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+            let put = settings::set(key(&["seen", "times"]), "1".to_string()).await;
+            let taken = settings::remove(key(&["greeting"])).await;
+            if let Err(error) = put.and(taken) {
+                horizon_ui::guest::bindings::horizon::ui::desktop::open_url(&error);
+            }
+        });
+    }
+    el("div").text(move || format!("settings {}", own.get()))
 }

@@ -13,8 +13,8 @@ use horizon_terminal_core::{
 };
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
-/// A configuration whose person has permitted `extension` to start each
-/// of `program`'s agents.
+/// A configuration whose person has permitted `extension` to start
+/// `program`'s own agent.
 #[allow(dead_code, reason = "each test file uses what it needs of it")]
 pub fn permitting(
     extension: &str,
@@ -22,18 +22,22 @@ pub fn permitting(
 ) -> horizon_config::RawConfig {
     let mut config = horizon_config::RawConfig::default();
     let grant = horizon_config::RawExtensionGrant {
-        start: (program.agents.iter())
-            .filter_map(|agent| match &agent.start {
-                horizon_config::AgentStart::Command { program, .. } => {
-                    Some(program.to_string_lossy().into_owned())
-                }
-                horizon_config::AgentStart::Registry(_) => None,
-            })
-            .collect(),
+        start: vec![program.own.program.to_string_lossy().into_owned()],
         ..Default::default()
     };
     config.grants.extension.insert(extension.to_string(), grant);
     config
+}
+
+/// Names the agent `name` in the agent extension's settings of `config`
+/// (`[extension.agent.agents.<name>]`), its entry `entry` as TOML writes
+/// it.
+#[allow(dead_code, reason = "each test file uses what it needs of it")]
+pub fn name_agent(config: &mut horizon_config::RawConfig, name: &str, entry: &str) {
+    let entry: toml::Table = toml::from_str(entry).expect("an entry");
+    let own = config.extension.entry("agent".to_string()).or_default();
+    let agents = (own.entry("agents")).or_insert_with(|| toml::Value::Table(Default::default()));
+    (agents.as_table_mut().expect("a table")).insert(name.to_string(), toml::Value::Table(entry));
 }
 
 /// The shell's view on a page `width` by `height`, over `opening`, each of

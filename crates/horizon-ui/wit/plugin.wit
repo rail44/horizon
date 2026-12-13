@@ -654,20 +654,18 @@ interface status-bar {
     mount: func() -> u64;
 }
 
-/// The agents' programs, as the configuration names them: Horizon's own,
-/// and those of `[agents.<name>]` (`docs/agent-as-extension-design.md`).
-/// A process of one is started with `process`; what it speaks over its
-/// standard input and output is the extension's: JSON-RPC, ACP.
+/// Horizon's own agent's program, and what each agent session is to be
+/// named (`docs/agent-as-extension-design.md`). The other agents are the
+/// agent extension's own settings (`settings`). A process of one is
+/// started with `process`; what it speaks over its standard input and
+/// output is the extension's: JSON-RPC, ACP.
 interface agent-program {
     /// An agent a session can be of.
     record agent {
-        /// What it is named by: `horizon` for Horizon's own.
+        /// What it is named by: `horizon`.
         name: string,
-        /// Its program, then its arguments; none for one of the registry.
+        /// Its program, then its arguments.
         command: list<string>,
-        /// The id of the ACP registry's entry it is started as
-        /// (`docs/agent-as-extension-design.md`).
-        registry: option<string>,
     }
 
     /// An MCP server each session is to be named (ACP's `mcpServers`).
@@ -681,12 +679,32 @@ interface agent-program {
         trusted-descriptions: bool,
     }
 
-    /// The agents, Horizon's own (the default) first.
-    agents: func() -> list<agent>;
+    /// Horizon's own agent; none where the shell has no program for it.
+    own-agent: func() -> option<agent>;
     /// The machine as the ACP registry names a binary's target
     /// (`linux-x86_64`, `darwin-aarch64`, ...).
     platform: func() -> string;
     mcp-servers: func() -> list<mcp-server>;
+}
+
+/// The extension's own settings: its table of the configuration,
+/// `[extension.<name>]`, which it reads and writes with no one's leave,
+/// and which its person writes by hand in the same place
+/// (`docs/extension-boundary-design.md`, "An extension's own settings").
+/// What crosses is JSON: a table is an object, its keys in the file's
+/// order.
+interface settings {
+    /// The table, a state: told again when the extension changes it, and
+    /// when the configuration is read again.
+    settings: func() -> tuple<string, stream<string>>;
+
+    /// Puts `value`, JSON, at `key`, a path of keys from the table down,
+    /// in place of what is there, and writes the configuration; the rest
+    /// of the file stays as it is written.
+    set: async func(key: list<string>, value: string) -> result<_, string>;
+
+    /// Takes what is at `key` away, and writes the configuration.
+    remove: async func(key: list<string>) -> result<_, string>;
 }
 
 /// The processes an extension starts, each of a command it gives, as the
@@ -893,6 +911,7 @@ world imports {
     import keys;
     import jobs;
     import agent-program;
+    import settings;
     import process;
     import network;
 }

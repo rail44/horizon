@@ -50,10 +50,7 @@ fn scripted() -> std::path::PathBuf {
 
 /// The arguments Horizon's own agent of `agents` is started with.
 fn args_of(agents: &mut horizon::agent_program::AgentProgram) -> &mut Vec<String> {
-    match &mut agents.agents[0].start {
-        horizon_config::AgentStart::Command { args, .. } => args,
-        horizon_config::AgentStart::Registry(_) => panic!("Horizon's own is a command"),
-    }
+    &mut agents.own.args
 }
 
 /// A shell with the extensions it comes with, its agent the scripted one
@@ -1475,18 +1472,38 @@ fn a_restored_agent_pane_and_workspace_follow_the_same_session() {
     std::fs::remove_file(log).unwrap();
 }
 
-/// Horizon's own agent and another, `other`, both the scripted agent: the
-/// other names its session `session` and begins its answers `other: `.
-fn two_agents(session: &str) -> horizon::agent_program::AgentProgram {
-    let mut agents = horizon::agent_program::AgentProgram::own(scripted());
-    agents.agents.push(horizon::agent_program::Agent::command(
-        "other",
-        scripted(),
-        ["--name", "other", "--session", session]
-            .map(String::from)
-            .to_vec(),
-    ));
-    agents
+/// Horizon's own agent, the scripted agent, and a configuration whose
+/// agent extension's settings name another, `other`, the scripted agent
+/// too: the other names its session `session` and begins its answers
+/// `other: `.
+fn two_agents(
+    session: &str,
+) -> (
+    horizon::agent_program::AgentProgram,
+    horizon_config::RawConfig,
+) {
+    let mut config = horizon_config::RawConfig::default();
+    name_other(&mut config, session);
+    let agents = horizon::agent_program::AgentProgram::own(scripted());
+    (agents, config)
+}
+
+/// Names `other` in the agent extension's settings of `config`
+/// ([`two_agents`]).
+fn name_other(config: &mut horizon_config::RawConfig, session: &str) {
+    let command = [
+        scripted().to_string_lossy().into_owned(),
+        "--name".to_string(),
+        "other".to_string(),
+        "--session".to_string(),
+        session.to_string(),
+    ];
+    let entry = toml::to_string(&toml::Table::from_iter([(
+        "command".to_string(),
+        toml::Value::from(command.to_vec()),
+    )]))
+    .unwrap();
+    support::name_agent(config, "other", &entry);
 }
 
 /// The session a `new` request answered is named.
@@ -1507,7 +1524,8 @@ fn named(answer: EnvelopeBody) -> String {
 #[test]
 fn a_new_session_asks_which_agent_it_is_of_when_there_are_several() {
     use horizon::workspace::Modal;
-    let mut opened = open_shell_with(two_agents("other-session"), Workspace::mvp());
+    let (agents, config) = two_agents("other-session");
+    let mut opened = open_shell_in(agents, Workspace::mvp(), config);
     // (Answered once the session is named: after the pick.)
     let (answer, answers) = std::sync::mpsc::channel();
     let request = ControlRequest::Invoke(Invoke {
@@ -1548,7 +1566,8 @@ fn a_new_session_asks_which_agent_it_is_of_when_there_are_several() {
 #[test]
 fn a_new_session_of_the_agent_named_is_not_asked_about() {
     use horizon::workspace::Modal;
-    let mut opened = open_shell_with(two_agents("other-session"), Workspace::mvp());
+    let (agents, config) = two_agents("other-session");
+    let mut opened = open_shell_in(agents, Workspace::mvp(), config);
     let session = named(opened.answered(
         "new",
         serde_json::json!({
@@ -1631,17 +1650,18 @@ fn another_agents_program_is_started_once_its_person_permits_it() {
     let permits = horizon::permits::Permits::new(&Default::default(), Some(file.clone()));
     // (A picture for a person is in this machine's theme.)
     let dump = std::env::var_os("HORIZON_TEST_DUMP");
-    let config = match &dump {
+    let mut config = match &dump {
         Some(_) => horizon_config::RawConfig {
             theme: horizon_config::load().theme.clone(),
             ..Default::default()
         },
         None => Default::default(),
     };
+    name_other(&mut config, "other-session");
     let mut opened = open_shell_opening(
         &[],
         Opening {
-            agent_program: Some(Arc::new(two_agents("other-session"))),
+            agent_program: Some(Arc::new(two_agents("other-session").0)),
             permits: Some(Arc::new(permits)),
             config,
             ..Opening::default()
@@ -1694,11 +1714,13 @@ fn another_agents_program_is_started_once_its_person_permits_it() {
 fn another_agents_program_refused_is_not_started_and_is_asked_for_again() {
     use horizon::workspace::Modal;
     let permits = horizon::permits::Permits::new(&Default::default(), None);
+    let (agents, config) = two_agents("other-session");
     let opened = open_shell_opening(
         &[],
         Opening {
-            agent_program: Some(Arc::new(two_agents("other-session"))),
+            agent_program: Some(Arc::new(agents)),
             permits: Some(Arc::new(permits)),
+            config,
             ..Opening::default()
         },
     );
@@ -1730,11 +1752,13 @@ fn another_agents_program_refused_is_not_started_and_is_asked_for_again() {
 fn sessions_of_an_agent_asked_for_at_once_are_refused_together() {
     use horizon::workspace::Modal;
     let permits = horizon::permits::Permits::new(&Default::default(), None);
+    let (agents, config) = two_agents("other-session");
     let opened = open_shell_opening(
         &[],
         Opening {
-            agent_program: Some(Arc::new(two_agents("other-session"))),
+            agent_program: Some(Arc::new(agents)),
             permits: Some(Arc::new(permits)),
+            config,
             ..Opening::default()
         },
     );
@@ -1813,12 +1837,9 @@ fn with_an_agent_of_the_registry_counted(
         }
         Ok(Fetched::Body(given))
     });
-    let mut agents = horizon::agent_program::AgentProgram::own(scripted());
-    agents.agents.push(horizon::agent_program::Agent {
-        name: "other".to_string(),
-        start: horizon_config::AgentStart::Registry("scripted-acp".to_string()),
-    });
+    let agents = horizon::agent_program::AgentProgram::own(scripted());
     let mut config = support::permitting("agent", &agents);
+    support::name_agent(&mut config, "other", "registry = \"scripted-acp\"");
     let grant = config.grants.extension.get_mut("agent").unwrap();
     grant.fetch = ["cdn.agentclientprotocol.com", "dl.example"]
         .map(String::from)
@@ -1936,7 +1957,8 @@ fn a_kept_session_is_resumed_from_the_agent_that_has_it() {
     let mut model = Workspace::mvp();
     model.register_detached_session(SessionKind::hosted("agent"), session);
     let id = session.as_uuid().to_string();
-    let opened = open_shell_with(two_agents(&id), model);
+    let (agents, config) = two_agents(&id);
+    let opened = open_shell_in(agents, model, config);
     opened.until("the session's title", || {
         opened.shell.model.with_untracked(|model| {
             (model.session_summaries().into_iter())

@@ -15,6 +15,7 @@ mod views;
         "modal",
         "workspace",
         "agent-program",
+        "settings",
         "process",
         "network",
         "horizon-ext:fixture-provider/counter",

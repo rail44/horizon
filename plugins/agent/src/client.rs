@@ -61,16 +61,6 @@ pub fn known(agent: &str, own: &str) -> String {
     }
 }
 
-/// The agents a session can be of, the default first.
-pub fn agents() -> Vec<agent_program::Agent> {
-    agent_program::agents()
-}
-
-/// The default agent's name: Horizon's own.
-pub fn default_agent() -> String {
-    (agents().into_iter().next()).map_or_else(|| "horizon".to_string(), |agent| agent.name)
-}
-
 #[derive(Default)]
 struct Agent {
     /// Each agent's processes, by its name, oldest first; the last takes
@@ -245,7 +235,7 @@ async fn current(name: &str) -> Result<Rc<Generation>, String> {
 /// A new process of the agent `name`, once it has answered `initialize`.
 async fn start_agent(name: String) -> Result<Rc<Generation>, String> {
     let name = name.as_str();
-    let agent = (agents().into_iter())
+    let agent = (crate::agents::agents().into_iter())
         .find(|agent| agent.name == name)
         .ok_or_else(|| format!("no agent is named `{name}`"))?;
     let command = match &agent.registry {
@@ -522,7 +512,7 @@ pub struct Start {
 
 /// A new session, once the agent has named it.
 pub async fn start(start: Start) -> Result<Rc<Session>, String> {
-    let agent = start.agent.unwrap_or_else(default_agent);
+    let agent = start.agent.unwrap_or_else(crate::agents::default_agent);
     let generation = current(&agent).await?;
     let (servers, left) = generation.mcp_servers(&start.directory);
     let mut request =
@@ -606,7 +596,7 @@ pub async fn resume(id: &str) -> Result<Rc<Session>, String> {
 async fn find_and_resume(id: String) -> Result<Rc<Session>, String> {
     let id = id.as_str();
     let mut refused = Vec::new();
-    for agent in agents() {
+    for agent in crate::agents::agents() {
         let listed = match current(&agent.name).await {
             Ok(generation) => listed(&generation, None).await.map(|all| (generation, all)),
             Err(error) => Err(error),

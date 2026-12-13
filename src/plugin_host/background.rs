@@ -172,6 +172,7 @@ async fn driven(
             limits: StoreLimitsBuilder::new().memory_size(memory).build(),
             owned: Owned::default(),
             theme: None,
+            settings: None,
             sessions: false,
             modal: false,
             workspace: None,

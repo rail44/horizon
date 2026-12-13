@@ -187,6 +187,7 @@ impl Shell {
                 shell.show_view(&shown, show, from);
             })),
             theme: Some(self.theme_asks()),
+            settings: Some(self.settings_asks(extension.name)),
             sessions: Some(self.session_asks()),
             modal: Some(self.modal_asks(Some(extension.clone()))),
             workspace: Some(self.workspace_asks()),

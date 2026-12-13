@@ -42,10 +42,6 @@ const SECTIONS: &[Section] = &[
 /// Keys a single `[grants.extension.<name>]` entry recognizes.
 const EXTENSION_GRANT_KEYS: &[&str] = &["fetch", "start"];
 
-/// Keys a single `[agents.<name>]` entry recognizes: checked apart, as
-/// `SECTIONS` walks only a section's own keys, here the agents' names.
-const AGENT_ENTRY_KEYS: &[&str] = &["command", "registry"];
-
 /// Every top-level key [`super::RawConfig`] reads. Anything else at the top
 /// level (including a removed key such as `default_provider` or
 /// `auxiliary_provider`) is a probable typo.
@@ -55,7 +51,7 @@ const TOP_LEVEL_KEYS: &[&str] = &[
     "keybindings",
     "theme",
     "grants",
-    "agents",
+    "extension",
     "extensions",
     "layouts",
     "startup_layout",
@@ -73,7 +69,6 @@ pub(crate) fn collect_warnings(contents: &str) -> Vec<String> {
     let mut warnings = top_level_key_warnings(&root);
     warnings.extend(section_key_warnings(&root));
     warnings.extend(extension_grant_warnings(&root));
-    warnings.extend(agent_entry_warnings(&root));
     warnings.sort();
     warnings
 }
@@ -127,30 +122,6 @@ fn section_key_warnings(root: &toml::Table) -> Vec<String> {
             table,
             section.known_keys,
             &format!("[{}]", section.name),
-        );
-    }
-    warnings
-}
-
-/// Probable-typo warnings for each `[agents.<name>]` entry: a key it does
-/// not read, or an entry that is not a table.
-fn agent_entry_warnings(root: &toml::Table) -> Vec<String> {
-    let Some(toml::Value::Table(agents)) = root.get("agents") else {
-        return Vec::new();
-    };
-    let mut warnings = Vec::new();
-    for (name, entry) in agents {
-        let toml::Value::Table(table) = entry else {
-            warnings.push(format!(
-                "[agents.{name}]: expected a table with `command`, ignoring this value"
-            ));
-            continue;
-        };
-        push_unrecognized_keys(
-            &mut warnings,
-            table,
-            AGENT_ENTRY_KEYS,
-            &format!("[agents.{name}]"),
         );
     }
     warnings
@@ -220,8 +191,7 @@ mod tests {
     #[test]
     fn warning_allowlists_match_deserialized_fields() {
         use crate::{
-            RawAgentConfig, RawConfig, RawExtensionGrant, RawGrantsConfig, RawTerminalConfig,
-            RawUiConfig,
+            RawConfig, RawExtensionGrant, RawGrantsConfig, RawTerminalConfig, RawUiConfig,
         };
         for (section, accepted) in [
             ("terminal", accepted_fields::<RawTerminalConfig>()),
@@ -238,11 +208,6 @@ mod tests {
                 EXTENSION_GRANT_KEYS,
                 accepted_fields::<RawExtensionGrant>(),
             ),
-            (
-                "agents",
-                AGENT_ENTRY_KEYS,
-                accepted_fields::<RawAgentConfig>(),
-            ),
         ] {
             assert_same_keys(section, warning, accepted);
         }
@@ -254,28 +219,6 @@ mod tests {
             warning.iter().collect::<BTreeSet<_>>(),
             accepted.iter().collect::<BTreeSet<_>>(),
             "[{section}] warnings must recognize exactly the deserialized keys",
-        );
-    }
-
-    #[test]
-    fn an_agent_entry_warns_of_a_key_it_does_not_read_and_of_a_value_not_a_table() {
-        let warnings = collect_warnings(
-            "[agents.claude]\ncommand = [\"claude-agent-acp\"]\n\
-             [agents.codex]\ncomand = [\"codex-acp\"]\n",
-        );
-        assert_eq!(
-            warnings,
-            vec![
-                "[agents.codex]: unrecognized key \"comand\", ignoring (see config.example.toml for the recognized names)"
-                    .to_string()
-            ]
-        );
-        let warnings = collect_warnings("[agents]\nclaude = \"claude-agent-acp\"\n");
-        assert_eq!(
-            warnings,
-            vec![
-                "[agents.claude]: expected a table with `command`, ignoring this value".to_string()
-            ]
         );
     }
 

@@ -159,8 +159,11 @@ Decided (the owner, #120):
 
 - **Several agents in the configuration, picked as a session starts**
   ("設定で複数のコマンドを置けるようにした上で、エージェントビューの起動時に
-  選択できるようにしましょう"). `config.toml`'s `[agents.<name>] command`
-  names each, in the file's order; `[agent] command` is gone. Horizon's
+  選択できるようにしましょう"). The agent extension's settings,
+  `config.toml`'s `[extension.agent.agents.<name>] command`
+  (`docs/extension-boundary-design.md`, "An extension's own settings"),
+  name each, in the file's order, read as each agent is asked for;
+  `[agent] command` is gone. Horizon's
   own, `horizon`, is always the first and the default (an entry of that
   name starts it from its command), and the board's and the wiki's
   sessions are of it.
@@ -213,7 +216,8 @@ with its `sha256` (`binary`), or more than one of them. The registry's
 own job rewrites an entry's version each hour as its agent is released.
 An entry does not say which version of ACP its agent speaks.
 
-- **An agent named by its id.** `[agents.<name>]` has `registry = "<id>"`
+- **An agent named by its id.** `[extension.agent.agents.<name>]` has
+  `registry = "<id>"`
   in place of `command`; the entry's distribution says how it is started,
   and its name and icon are what the session shows. An agent the registry
   does not have keeps `command`. The chooser lists the agents the

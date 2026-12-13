@@ -952,6 +952,46 @@ fn the_shells_reset_command_lets_go_of_what_is_used_from_files() {
     });
 }
 
+/// An extension reads its own settings, the configuration's table of its
+/// name, and is told them again as they change: what it puts there and
+/// takes away is written to the configuration's file, and what the
+/// configuration read again says is told too
+/// (`docs/extension-boundary-design.md`, "An extension's own settings").
+#[test]
+fn an_extension_reads_and_writes_its_own_settings() {
+    let dir = std::env::temp_dir().join(format!("horizon-settings-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file = dir.join("config.toml");
+    let read = |text: &str| -> horizon_config::RawConfig { toml::from_str(text).unwrap() };
+    let opened = open_with(Opening {
+        extensions: vec![fixture()],
+        config: read(
+            "[extension.fixture]\ngreeting = \"hi\"\nkept = \"yes\"\n\
+             [extension.other]\nnot = \"its\"\n",
+        ),
+        settings_file: Some(file.clone()),
+        ..Opening::default()
+    });
+    opened.new_fixture("settings");
+    opened.until("what it put and took away", || {
+        opened
+            .shown()
+            .contains(r#"settings {"kept":"yes","seen":{"times":1}}"#)
+    });
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "[extension.fixture.seen]\ntimes = 1\n",
+        "the file is made, with what was put"
+    );
+    opened
+        .shell
+        .apply_config(&read("[extension.fixture]\nagain = true\n"));
+    opened.until("the configuration read again", || {
+        opened.shown().contains(r#"settings {"again":true}"#)
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The fixture's `over` view in a pane, which puts a view over the
 /// workspace by its command, `show-over`: the shell, once that view is
 /// there and laid out, with the keys.
@@ -1735,14 +1775,17 @@ fn offline_agent() -> (PathBuf, Arc<horizon::agent_program::AgentProgram>) {
 /// with it from the command line, told `hello`: the shell, the agent's
 /// directory, the agent's name for the session and the workspace's.
 fn an_agent_session() -> (Opened, PathBuf, String, SessionId) {
-    let (dir, mut program) = offline_agent();
-    let program_config = Arc::get_mut(&mut program).unwrap();
-    let mut configured = program_config.agents[0].clone();
-    configured.name = "offline-acp".to_string();
-    program_config.agents.push(configured);
+    let (dir, program) = offline_agent();
+    let mut config = support::permitting("agent", &program);
+    let entry = toml::to_string(&toml::Table::from_iter([(
+        "command".to_string(),
+        toml::Value::from(vec![program.own.program.to_string_lossy().into_owned()]),
+    )]))
+    .unwrap();
+    support::name_agent(&mut config, "offline-acp", &entry);
     let opened = open_with(Opening {
         extensions: vec![built("agent"), built("sessions")],
-        config: support::permitting("agent", &program),
+        config,
         agent_program: Some(program),
         ..Opening::default()
     });

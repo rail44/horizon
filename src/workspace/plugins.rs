@@ -27,7 +27,7 @@ use super::instances::Hold;
 use crate::background::Background;
 use crate::extension::Extension;
 use crate::plugin::{Given, Plugin};
-use crate::plugin_host::{Failure, Limits, ThemeAsks};
+use crate::plugin_host::{Failure, Limits, SettingsAsks, ThemeAsks};
 use crate::preview::{Preview, PreviewPlugin, PreviewView, Target};
 use crate::terminal::plugin::TerminalPlugin;
 use horizon_theme::seed::{ResolvedFallback, Seed};
@@ -211,6 +211,39 @@ impl Shell {
             save: Rc::new(move |seed| match &save {
                 Some(save) => save(seed),
                 None => crate::theme_save::save(seed).map_err(|error| error.to_string()),
+            }),
+        }
+    }
+
+    /// What this shell does with the settings of the extension `name`:
+    /// its table of the configuration in use, and what it puts there
+    /// written to the configuration's file.
+    pub(super) fn settings_asks(&self, name: &'static str) -> SettingsAsks {
+        let shell = *self;
+        let kept = self.kept();
+        let feed = (kept.settings.borrow_mut().entry(name.to_string()))
+            .or_insert_with(|| {
+                let own =
+                    crate::extension_settings::json_of(kept.config.borrow().extension.get(name));
+                Arc::new(crate::plugin_host::SettingsFeed::new(own))
+            })
+            .clone();
+        let told = feed.clone();
+        SettingsAsks {
+            feed,
+            put: Rc::new(move |key, value| {
+                let kept = shell.kept();
+                // (Tried on what is kept first: what cannot be put is not
+                // written.)
+                let mut config = kept.config.borrow().clone();
+                let own = config.extension.entry(name.to_string()).or_default();
+                crate::extension_settings::put(own, key, value.clone())?;
+                if let Some(file) = &kept.settings_file {
+                    crate::extension_settings::write(file, name, key, value)?;
+                }
+                told.set(crate::extension_settings::json_of(Some(own)));
+                *kept.config.borrow_mut() = config;
+                Ok(())
             }),
         }
     }

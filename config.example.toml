@@ -207,7 +207,14 @@ magenta = "#c678dd"
 cyan = "#56b6c2"
 
 # ---------------------------------------------------------------------------
-# [agents.<name>] — the ACP agents an agent session can be of, besides
+# [extension.<name>] — each extension's own settings: a table only that
+# extension reads, and writes too (docs/extension-boundary-design.md, "An
+# extension's own settings"). What is written here by hand and what the
+# extension writes are the same keys; the rest of the file stays as it is
+# written. Read at startup and by `Reload Config`.
+#
+# [extension.agent.agents.<name>] — the agent extension's: the ACP agents
+# an agent session can be of, besides
 # Horizon's own (docs/agent-as-extension-design.md, "Agents of other
 # makers"). Horizon starts each as its child and speaks ACP v2 over its
 # standard input and output; any agent that does, with sessions, can be
@@ -227,10 +234,12 @@ cyan = "#56b6c2"
 # its version: unpinned, each start resolves it again, and a new release
 # is taken without a word.
 #
-# Read when Horizon starts; a restart picks a change up.
-# [agents.claude]
+#   registry — in place of a command, the id of the ACP registry's
+#              entry the agent is started as (docs/agent-as-extension-
+#              design.md, "Agents from the ACP registry").
+# [extension.agent.agents.claude]
 # command = ["pnpm", "dlx", "@agentclientprotocol/claude-agent-acp@0.114.0"]
-# [agents.codex]
+# [extension.agent.agents.codex]
 # command = ["pnpm", "dlx", "@agentclientprotocol/codex-acp@2.13.0"]
 
 # ---------------------------------------------------------------------------

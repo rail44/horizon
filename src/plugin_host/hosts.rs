@@ -127,6 +127,58 @@ impl<T: Send> super::horizon::ui::theme::HostWithStore<T> for HasSelf<State> {
     }
 }
 
+impl super::horizon::ui::settings::Host for State {}
+
+/// Leaves `value` to be put at `key` in the plugin's settings, and waits
+/// for how that went.
+async fn put_setting<T: Send>(
+    accessor: &Accessor<T, HasSelf<State>>,
+    item: &str,
+    key: Vec<String>,
+    value: Option<toml::Value>,
+) -> wasmtime::Result<Result<(), String>> {
+    let (answer, answered) = tokio::sync::oneshot::channel();
+    accessor.with(|mut access| -> wasmtime::Result<()> {
+        let state = access.get();
+        state.may("settings", item)?;
+        state.ask(Asked::PutSetting(key, value, answer));
+        Ok(())
+    })?;
+    Ok(answered
+        .await
+        .unwrap_or_else(|_| Err("its settings are not given to this plugin".to_string())))
+}
+
+impl<T: Send> super::horizon::ui::settings::HostWithStore<T> for HasSelf<State> {
+    fn settings(
+        mut host: wasmtime::component::Access<'_, T, Self>,
+    ) -> wasmtime::Result<(String, StreamReader<String>)> {
+        let state = host.get();
+        state.may("settings", "settings")?;
+        let feed = (state.settings.clone())
+            .ok_or_else(|| wasmtime::Error::msg("its settings are not given to this plugin"))?;
+        feed.given(&mut host)
+    }
+
+    async fn set(
+        accessor: &Accessor<T, Self>,
+        key: Vec<String>,
+        value: String,
+    ) -> wasmtime::Result<Result<(), String>> {
+        match crate::extension_settings::value_of(&value) {
+            Ok(value) => put_setting(accessor, "set", key, Some(value)).await,
+            Err(error) => Ok(Err(error)),
+        }
+    }
+
+    async fn remove(
+        accessor: &Accessor<T, Self>,
+        key: Vec<String>,
+    ) -> wasmtime::Result<Result<(), String>> {
+        put_setting(accessor, "remove", key, None).await
+    }
+}
+
 impl State {
     pub(super) fn agent_program(
         &self,
@@ -139,30 +191,17 @@ impl State {
 }
 
 impl super::horizon::ui::agent_program::Host for State {
-    fn agents(&mut self) -> wasmtime::Result<Vec<super::horizon::ui::agent_program::Agent>> {
-        self.may("agent-program", "agents")?;
+    fn own_agent(&mut self) -> wasmtime::Result<Option<super::horizon::ui::agent_program::Agent>> {
+        self.may("agent-program", "own-agent")?;
         // (None where no program is given: `start` says so.)
-        let Some(program) = self.agent_program.as_ref() else {
-            return Ok(Vec::new());
-        };
-        Ok((program.agents.iter())
-            .map(|agent| {
-                use horizon_config::AgentStart;
-                let (command, registry) = match &agent.start {
-                    AgentStart::Command { program, args } => {
-                        let program = program.to_string_lossy().into_owned();
-                        let command = std::iter::once(program).chain(args.iter().cloned());
-                        (command.collect(), None)
-                    }
-                    AgentStart::Registry(id) => (Vec::new(), Some(id.clone())),
-                };
-                super::horizon::ui::agent_program::Agent {
-                    name: agent.name.clone(),
-                    command,
-                    registry,
-                }
-            })
-            .collect())
+        Ok(self.agent_program.as_ref().map(|program| {
+            let own = &program.own;
+            let program = own.program.to_string_lossy().into_owned();
+            super::horizon::ui::agent_program::Agent {
+                name: own.name.clone(),
+                command: (std::iter::once(program).chain(own.args.iter().cloned())).collect(),
+            }
+        }))
     }
 
     fn platform(&mut self) -> wasmtime::Result<String> {

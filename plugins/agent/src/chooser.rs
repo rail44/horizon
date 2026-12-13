@@ -8,9 +8,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use horizon_components::{Picker, PickerRow};
-use horizon_ui::guest::bindings::horizon::ui::agent_program::Agent;
 use horizon_ui::{Callback, el, on_cleanup};
 
+use crate::agents::Agent;
 use crate::wait::Slot;
 
 mod styles {

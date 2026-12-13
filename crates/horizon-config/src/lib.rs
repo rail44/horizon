@@ -54,9 +54,11 @@ pub struct RawConfig {
     /// `[grants]`: what each extension is permitted. See the [`grants`]
     /// module.
     pub grants: RawGrantsConfig,
-    /// `[agents.<name>]`: the ACP agents an agent session can be of,
-    /// besides Horizon's own, in the file's order. See [`RawAgents`].
-    pub agents: RawAgents,
+    /// `[extension.<name>]`: each extension's own settings, a table only
+    /// that extension reads and writes, its keys in the file's order
+    /// (`docs/extension-boundary-design.md`, "An extension's own
+    /// settings").
+    pub extension: BTreeMap<String, toml::Table>,
     /// `extensions`: the directories of the extension packages panes can
     /// show, each holding a `plugin.toml` and the component it names. Read
     /// at startup.
@@ -80,122 +82,6 @@ impl RawConfig {
 
 /// The name of Horizon's own agent, which every list of agents has first.
 pub const OWN_AGENT: &str = "horizon";
-
-/// `[agents.<name>]`: the ACP agents Horizon can start for an agent
-/// session, each by its name, in the file's order
-/// (`docs/agent-as-extension-design.md`, "Agents of other makers").
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct RawAgents(pub Vec<(String, RawAgentConfig)>);
-
-impl<'de> Deserialize<'de> for RawAgents {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Entries;
-        impl<'de> serde::de::Visitor<'de> for Entries {
-            type Value = RawAgents;
-
-            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-                formatter.write_str("a table of agents, each by its name")
-            }
-
-            fn visit_map<A: serde::de::MapAccess<'de>>(
-                self,
-                mut map: A,
-            ) -> Result<RawAgents, A::Error> {
-                let mut entries = Vec::new();
-                while let Some((name, entry)) = map.next_entry::<String, RawAgentConfig>()? {
-                    entries.push((name, entry));
-                }
-                Ok(RawAgents(entries))
-            }
-        }
-        deserializer.deserialize_map(Entries)
-    }
-}
-
-/// An agent Horizon can start for a session.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ConfiguredAgent {
-    pub name: String,
-    pub start: AgentStart,
-}
-
-/// How an agent is started.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum AgentStart {
-    /// By a program, then its arguments.
-    Command { program: PathBuf, args: Vec<String> },
-    /// As the ACP registry's entry of this id says
-    /// (`docs/agent-as-extension-design.md`, "Agents from the ACP
-    /// registry").
-    Registry(String),
-}
-
-impl ConfiguredAgent {
-    /// An agent started by `program` and `args`.
-    pub fn command(name: &str, program: PathBuf, args: Vec<String>) -> Self {
-        Self {
-            name: name.to_string(),
-            start: AgentStart::Command { program, args },
-        }
-    }
-}
-
-impl RawAgents {
-    /// The agents a session can be of: Horizon's own first, started from
-    /// `own` unless the file names a command for `horizon`, then the
-    /// file's others in its order. An entry with neither a program nor a
-    /// registry's id is left out; one with both is started by its program.
-    pub fn agents(&self, own: PathBuf) -> Vec<ConfiguredAgent> {
-        let mut agents = vec![ConfiguredAgent::command(OWN_AGENT, own, Vec::new())];
-        for (name, entry) in &self.0 {
-            let start = match (entry.program(), entry.registry()) {
-                (Some((program, args)), _) => AgentStart::Command { program, args },
-                (None, Some(id)) => AgentStart::Registry(id),
-                (None, None) => continue,
-            };
-            let agent = ConfiguredAgent {
-                name: name.clone(),
-                start,
-            };
-            match agents.iter_mut().find(|known| known.name == *name) {
-                Some(known) => *known = agent,
-                None => agents.push(agent),
-            }
-        }
-        agents
-    }
-}
-
-/// `[agents.<name>]`: one ACP agent, which Horizon starts as its child and
-/// speaks ACP v2 to over its standard input and output.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(default)]
-pub struct RawAgentConfig {
-    /// The program, then its arguments.
-    pub command: Option<Vec<String>>,
-    /// The id of the ACP registry's entry it is started as, in place of a
-    /// command.
-    pub registry: Option<String>,
-}
-
-impl RawAgentConfig {
-    /// The program and its arguments, `~/` expanded in the program; `None`
-    /// when unset or empty.
-    pub fn program(&self) -> Option<(PathBuf, Vec<String>)> {
-        let (program, args) = self.command.as_deref()?.split_first()?;
-        let program = program.trim();
-        if program.is_empty() {
-            return None;
-        }
-        Some((expand_home(program), args.to_vec()))
-    }
-
-    /// The registry's id; `None` when unset or empty.
-    pub fn registry(&self) -> Option<String> {
-        let id = self.registry.as_deref()?.trim();
-        (!id.is_empty()).then(|| id.to_string())
-    }
-}
 
 /// `[terminal]`: cell rendering metrics for the spawned shell. See
 /// `terminal::font_size` (the shell crate) for the built-in default
@@ -383,7 +269,7 @@ fn non_empty(value: Option<String>) -> Option<String> {
 
 /// `value` with a leading `~/` expanded against `$HOME`: as written when it
 /// has no `~/`, or when there is no `$HOME` to expand it against.
-fn expand_home(value: &str) -> PathBuf {
+pub fn expand_home(value: &str) -> PathBuf {
     let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
     match (value.strip_prefix("~/"), home) {
         (Some(rest), Some(home)) => PathBuf::from(home).join(rest),

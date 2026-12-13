@@ -2269,6 +2269,7 @@ dependencies = [
  "sha2 0.10.9",
  "termwiz",
  "tokio",
+ "toml",
  "toml_edit",
  "unicode-width",
  "ureq",

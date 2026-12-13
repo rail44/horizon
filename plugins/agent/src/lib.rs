@@ -6,6 +6,7 @@
 //! and to its own view (`horizon-ext:agent/sessions`).
 #![cfg(target_family = "wasm")]
 
+mod agents;
 mod chooser;
 mod client;
 mod options;
@@ -24,6 +25,7 @@ mod wait;
     access(write = ["{data}/agent/registry"], fetch = ["*"], start = true),
     uses = [
         "agent-program",
+        "settings",
         "process",
         "network",
         "modal",
@@ -309,7 +311,7 @@ mod agent {
             let agent = match start.variant {
                 Some(agent) => Some(agent),
                 None => {
-                    let agents = client::agents();
+                    let agents = crate::agents::agents();
                     match agents.len() > 1 {
                         true => Some(
                             (crate::chooser::ask(agents).await)

@@ -178,6 +178,8 @@ pub struct Asks {
     pub show: Option<Rc<dyn Fn(Show)>>,
     /// The shell's theme.
     pub theme: Option<ThemeAsks>,
+    /// The plugin's own settings.
+    pub settings: Option<SettingsAsks>,
     /// The workspace's sessions.
     pub sessions: Option<SessionAsks>,
     /// A view of the plugin's over the workspace.
@@ -250,6 +252,25 @@ impl ThemeFeed {
     }
 }
 
+/// What the host does with a plugin's own settings
+/// (`crate::extension_settings`).
+#[derive(Clone)]
+pub struct SettingsAsks {
+    /// The plugin's table of the configuration, as JSON.
+    pub feed: Arc<SettingsFeed>,
+    /// Puts a value at a path of keys in the table, or with none takes
+    /// what is there away, and writes the configuration.
+    pub put: PutSetting,
+}
+
+/// Puts a value at a path of keys in a plugin's settings, or with none
+/// takes what is there away.
+pub type PutSetting = Rc<dyn Fn(&[String], Option<toml::Value>) -> Result<(), String>>;
+
+/// A plugin's own settings as it is given them, a state: the shell says
+/// what they are whenever they change.
+pub type SettingsFeed = crate::host_state::Feed<String>;
+
 /// Writes a seed to the configuration, and says where.
 pub type SaveSeed = Rc<dyn Fn(&Seed) -> Result<PathBuf, String>>;
 
@@ -267,6 +288,14 @@ pub(super) enum Asked {
     ApplyTheme(Seed),
     /// The answer goes back to the plugin's task that waits for it.
     SaveTheme(Seed, tokio::sync::oneshot::Sender<Result<String, String>>),
+    /// A value put at a path of keys in the plugin's settings, or with
+    /// none what is there taken away; the answer goes back to the task
+    /// that waits for it.
+    PutSetting(
+        Vec<String>,
+        Option<toml::Value>,
+        tokio::sync::oneshot::Sender<Result<(), String>>,
+    ),
     /// The listing of a session's directory, its answer going back to the
     /// plugin's task that waits for it.
     ListFiles(
@@ -377,6 +406,11 @@ impl Loaded {
                 if let Some(theme) = &self.asks.theme {
                     let saved = (theme.save)(&seed);
                     let _ = answer.send(saved.map(|path| path.to_string_lossy().into_owned()));
+                }
+            }
+            Asked::PutSetting(key, value, answer) => {
+                if let Some(settings) = &self.asks.settings {
+                    let _ = answer.send((settings.put)(&key, value));
                 }
             }
             // (With no finder given, the answer is dropped, which the

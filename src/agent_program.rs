@@ -1,6 +1,7 @@
-//! The agents' programs as the shell gives them to an extension
-//! (`horizon:ui/agent-program`, `docs/agent-as-extension-design.md`): each
-//! started by its agent's name as the shell's child (`horizon:ui/process`),
+//! Horizon's own agent's program as the shell gives it to an extension
+//! (`horizon:ui/agent-program`, `docs/agent-as-extension-design.md`), and
+//! the processes an extension starts (`horizon:ui/process`): each of a
+//! command it gives, started as the shell's child under its agent's name,
 //! its standard input and output piped and handed to the extension as
 //! bytes. What crosses them -- ACP's JSON-RPC, a message to a line -- and
 //! which sessions go to which process are the extension's; the shell says
@@ -13,14 +14,21 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
-pub use horizon_config::ConfiguredAgent as Agent;
+/// An agent: its name, and the program it is started by with its
+/// arguments.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Agent {
+    pub name: String,
+    pub program: PathBuf,
+    pub args: Vec<String>,
+}
 
-/// The agents' programs and what each session they are asked for is to
-/// be named.
+/// Horizon's own agent's program and what each session an agent is asked
+/// for is to be named.
 #[derive(Clone, Debug)]
 pub struct AgentProgram {
-    /// The agents a session can be of, Horizon's own (the default) first.
-    pub agents: Vec<Agent>,
+    /// Horizon's own agent.
+    pub own: Agent,
     pub mcp_servers: Vec<McpServer>,
     /// The control socket its processes reach the shell at
     /// (`HORIZON_SOCKET`).
@@ -34,11 +42,11 @@ impl AgentProgram {
     /// Horizon's own agent alone, started from `program`.
     pub fn own(program: PathBuf) -> Self {
         Self {
-            agents: vec![Agent::command(
-                horizon_config::OWN_AGENT,
+            own: Agent {
+                name: horizon_config::OWN_AGENT.to_string(),
                 program,
-                Vec::new(),
-            )],
+                args: Vec::new(),
+            },
             mcp_servers: Vec::new(),
             control_socket: None,
             log: None,
@@ -133,7 +141,10 @@ impl AgentProgram {
         let (program, args) = command
             .split_first()
             .ok_or("a command names its program first")?;
-        let located = located(Path::new(program));
+        // (A leading `~/` is the person's home, as a configuration
+        // writes a program.)
+        let program = &horizon_config::expand_home(program.trim());
+        let located = located(program);
         let stamp = Stamp::of(&located);
         let mut started = std::process::Command::new(program);
         started
@@ -147,7 +158,7 @@ impl AgentProgram {
         }
         let mut child = started
             .spawn()
-            .map_err(|error| format!("could not start {program}: {error}"))?;
+            .map_err(|error| format!("could not start {}: {error}", program.display()))?;
         let stdin = child.stdin.take();
         let stdout = child.stdout.take();
         let (read, output) = tokio::sync::mpsc::unbounded_channel();

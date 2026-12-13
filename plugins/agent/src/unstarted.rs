@@ -149,13 +149,13 @@ impl Unstarted {
         let agent = match known {
             Some(agent) => agent,
             None => {
-                let agents = client::agents();
+                let agents = crate::agents::agents();
                 match fresh && agents.len() > 1 {
                     true => match crate::chooser::ask(agents).await {
                         Some(agent) => agent,
                         None => return control::terminate(&self.was),
                     },
-                    false => client::default_agent(),
+                    false => crate::agents::default_agent(),
                 }
             }
         };
