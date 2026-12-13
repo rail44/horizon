@@ -9,6 +9,7 @@ use super::*;
 pub(super) fn linker(
     engine: &Engine,
     component: &Component,
+    background: &[String],
     provided: impl Fn(&str) -> bool,
 ) -> wasmtime::Result<Linker<State>> {
     let mut linker = Linker::<State>::new(engine);
@@ -16,7 +17,7 @@ pub(super) fn linker(
     View::add_to_linker::<_, HasSelf<State>>(&mut linker, |state| state)?;
     // (The finder is a world of its own: its listing holds a stream.)
     finder_imports::FinderImports::add_to_linker::<_, HasSelf<State>>(&mut linker, |state| state)?;
-    for (interface, resources, functions) in crate::provided::imported(component) {
+    for (interface, resources, functions) in crate::provided::imported(component, background) {
         if provided(&interface) {
             link_provided(&mut linker, &interface, &resources, &functions)?;
         }

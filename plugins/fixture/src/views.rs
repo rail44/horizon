@@ -397,14 +397,17 @@ fn provided(name: &str) -> El {
 /// `summed` says a sum worked out there over 600 ms without a pause, and
 /// `drawn-in-background` has it make an element, which it cannot.
 fn in_background(name: &str) -> El {
-    use crate::fixture::horizon_ext::fixture::heavy;
+    use crate::fixture::{draw, sum};
     let (said, set_said) = signal("waiting".to_string());
     let summed = name == "summed";
     horizon_ui::guest::spawn(async move {
         match summed {
-            true => set_said.set(format!("summed {}", heavy::sum(10, 600).await)),
+            true => set_said.set(match sum(10, 600).await {
+                Ok(summed) => format!("summed {} of {}", summed.sum, summed.of.len()),
+                Err(error) => error,
+            }),
             false => {
-                heavy::draw().await;
+                draw().await;
                 set_said.set("drawn".to_string());
             }
         }

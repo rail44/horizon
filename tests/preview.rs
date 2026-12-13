@@ -507,7 +507,7 @@ fn what_an_extension_asks_of_its_background_is_answered_past_the_limit_on_a_call
     };
     let opened = open_with(&fixture(), &["summed"], false, limits);
     opened.until("the call made", || opened.text().contains("waiting"));
-    opened.until("the sum", || opened.text().contains("summed 45"));
+    opened.until("the sum", || opened.text().contains("summed 45 of 10"));
     assert!(opened.all("failed").is_empty(), "{}", opened.text());
 }
 

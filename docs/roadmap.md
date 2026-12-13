@@ -40,8 +40,9 @@ the `horizon` command line.
   session list (board #149).
 - **Extensions off the UI thread.** An extension's tasks run from, and
   are paced by, the UI thread's loop. What is of the UI stays there;
-  heavy work goes to a second instance of the extension on a thread of
-  its own, awaited through an interface it provides, first the agent's
+  heavy work is an `async` function marked `#[background]`, run today in
+  a second instance of the extension on a thread of its own, first the
+  agent's
   fetching and unpacking ([design](extension-threads-design.md)). Built;
   open: telling which extension holds the UI thread, and whether the
   agent's ACP client moves too.

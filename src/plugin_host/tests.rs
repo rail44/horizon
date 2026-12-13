@@ -42,7 +42,7 @@ fn offered_to(name: &str, component: &str) -> Result<(), String> {
     std::fs::write(&file, wat::parse_str(component).unwrap()).unwrap();
     let compiled = compile(&file);
     let _ = std::fs::remove_file(&file);
-    offered(&compiled.unwrap_or_else(|error| panic!("{error}")))
+    offered(&compiled.unwrap_or_else(|error| panic!("{error}")), &[])
 }
 
 #[test]

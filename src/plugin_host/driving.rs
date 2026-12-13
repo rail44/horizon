@@ -369,11 +369,12 @@ fn compiled_cache() -> Option<wasmtime::Cache> {
 /// Holds what `compiled` imports to what the host offers: an import the
 /// host does not have, or has with another type, is said. A component
 /// that asks for less than is offered is taken.
-pub fn offered(compiled: &Compiled) -> Result<(), String> {
+pub fn offered(compiled: &Compiled, background: &[String]) -> Result<(), String> {
     let said = |error: wasmtime::Error| format!("{error:#}");
     // (An interface another extension provides is linked whatever it is:
     // its provider's is held to it as each call is made.)
-    let linker = linker(&compiled.engine, &compiled.component, |_| true).map_err(said)?;
+    let linker =
+        linker(&compiled.engine, &compiled.component, background, |_| true).map_err(said)?;
     (linker.instantiate_pre(&compiled.component))
         .map(drop)
         .map_err(said)
@@ -411,9 +412,12 @@ pub fn instantiate(
     wake: Wake,
     failed: Failure,
 ) -> wasmtime::Result<Rc<Loaded>> {
-    let linker = linker(&compiled.engine, &compiled.component, |interface| {
-        uses.provided(interface)
-    })?;
+    let linker = linker(
+        &compiled.engine,
+        &compiled.component,
+        uses.backgrounds(),
+        |interface| uses.provided(interface),
+    )?;
     let left = Arc::new(Mutex::new(Left::default()));
     let held = Arc::new(Mutex::new(HashSet::new()));
     let laid_out = LaidOut::default();

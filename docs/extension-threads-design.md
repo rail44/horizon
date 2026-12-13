@@ -20,51 +20,70 @@ turns of the loop, while the UI thread was busy for under a second of
 them. Reading and writing a megabyte at a time (`1fa3a333`) cut that to
 some 300 turns; the work is still paced by, and done on, the UI thread.
 
+Measured in a window (2026-12-12, branch `extension-loop-measure`): a task
+of a view writing 200 MiB a mebibyte at a time and reading it back took
+4.5 to 7 s over some 800 polls, of which the UI thread spent some 250 ms
+polling; a wake from another thread waited 15 ms at the median for the
+poll after it, and those waits were some 94% of the whole.
+
 ## The shape
 
 - **What is of the UI stays on the UI thread, as it is written now.** An
   extension's views, its handlers, `prevent_default()`, `Key::when`,
   `each_layout`, and its tasks that only wait. The host asks and is
   answered during dispatch, as today.
-- **Heavy work is done by a second instance of the same component, in a
-  store driven on a thread of its own.** It has no views. The extension
-  reaches it as it reaches another extension's interface: a WIT interface
-  it provides, imported and awaited from a task (`horizon_ui::spawn`).
-  What the call gives is set into signals, and from there the path is
-  today's: the view's effects write what changed to the document.
-- **Only `async` functions cross.** A function that is not `async` is
-  answered by polling the provider there and then, on the caller's thread
-  (`crate::provided::POLLED`); across threads the UI thread would wait
-  for as long as the other instance computes.
+- **Heavy work, and work that is to go on faster than the frames, is an
+  `async` function marked `#[background]`**, called and awaited from a
+  task (`horizon_ui::spawn`) as it is written. What the call gives is set
+  into signals, and from there the path is today's: the view's effects
+  write what changed to the document.
+- **What such a function is promised is what a function handed to a
+  thread is.** Its arguments and its result cross by value; nothing else
+  is shared with what called it, and nothing is kept from one call to the
+  next. Nothing checks this: a `static` written there is not the caller's,
+  and may or may not be there at the next call.
+- **Today it runs in a second instance of the same component, in a store
+  driven on a thread of its own**, which has no views. The macro writes
+  the WIT interface the two instances meet at, from the functions'
+  signatures and from the structs marked `#[background]`, which are its
+  records; the extension writes no WIT for it and names nothing in its
+  manifest.
 
 Wasm has no other way to compute beside the UI thread today:
 shared-everything-threads is at phase 1 and not in wasmtime, the component
 model's threads are cooperative, and wasi-threads does not work with
 components (read 2026-12-09). Once an instance can start a thread, the
-awaited call becomes a computation on a thread of the same instance, and
-what crosses is no longer copied; the code that awaits it stays.
+awaited call becomes a computation on a thread of the same instance, what
+crosses is no longer copied, and the attribute gives way to the
+language's own way of starting one; the function and the code that awaits
+it stay, which is why the promise above is no more than a thread's.
 
-An extension names such an interface in its manifest's `background`
-(`horizon_ui::plugin(background = ["registry"])`), beside `provides`:
-its second instance serves it, and only the extension itself uses it, with
-no `uses` entry of its own. What it `provides` to others is served by the
-instance its views are in, as now.
+What an extension `provides` to others is served by the instance its
+views are in, as now.
 
 The first use is the agent extension's fetching and unpacking of an agent
-(`plugins/agent/src/registry.rs`), served by the second instance. The ACP client and the views stay in the one instance
-they are in.
+(`plugins/agent/src/registry.rs`). The ACP client and the views stay in
+the one instance they are in.
 
 ## How it is built
 
-In the macro (`crates/horizon-ui-macros/src/plugin.rs`), `background`
-puts each interface in the world as an import and as an export, and in
-the manifest.
+In the macro (`crates/horizon-ui-macros/src/plugin.rs`), the functions
+marked `#[background]` are one interface of the world's own package
+(`horizon-plugin:<name>/background`), imported and exported, with their
+records in another both use (`background-types`), so that a record is one
+type on both sides. Each function is written out twice: its body as the
+export, and under its own name a function that calls the import. The
+manifest's `background` names the interface.
 
 In the host:
 
 - **Read** (`src/extension.rs`). An interface the manifest names in
-  `background` is one the component exports, may be imported with no
-  `uses` entry, and is refused if one of its functions is not `async`.
+  `background` is one the component exports and imports, with no `uses`
+  entry, and is refused if one of its functions is not `async`: a
+  function that is not is answered by polling the provider there and
+  then, on the caller's thread (`crate::provided::POLLED`), and across
+  threads the UI thread would wait for as long as the other instance
+  computes.
   It is not among what the extension `provides`: the shell knows nothing
   of it.
 - **The second instance** (`src/plugin_host/background.rs`). The
@@ -92,10 +111,11 @@ In the host:
   said, which ends the first instance as an unanswered call into a
   provider does.
 
-In the agent extension, `plugins/agent/wit/registry.wit` has `make-ready`
-and `refresh`; `registry.rs`'s `command` and `refresh` await them, and
-keep what a session is shown as (the entry's name and icon) in the first
-instance from what `make-ready` gives.
+In the agent extension, `make_ready` and `fetch_index` are marked
+(`plugins/agent/src/lib.rs`); `registry.rs`'s `command` and `refresh`
+await them. What is kept between calls is the caller's: what a session is
+shown as (the entry's name and icon), and which fetches and which entries
+are under way, so that each is done once at a time.
 
 Tested by `tests/preview.rs` (work in the second instance that goes on
 past a call's limit is answered; a change to the page there is refused
@@ -116,6 +136,8 @@ Open:
   1 to 6 ms an update (below).
 - The download and unpacking of the problem above have not been measured
   again with the second instance.
+- A resource, which would keep something in the second instance from one
+  call to the next, has no way to be written.
 - What the second instance asks of the shell beyond the page (a URL
   opened, a session shown) is done as the first's is; nothing holds it to
   less.

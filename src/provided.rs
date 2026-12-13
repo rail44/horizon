@@ -390,11 +390,14 @@ pub fn resource_type(interface: &str, resource: &str) -> u32 {
 /// it is `async`.
 pub type Imported = (String, Vec<String>, Vec<(String, bool)>);
 
-/// The interfaces of others `component` imports.
-pub fn imported(component: &Component) -> Vec<Imported> {
+/// The interfaces of others `component` imports, and those of its own
+/// `background` names.
+pub fn imported(component: &Component, background: &[String]) -> Vec<Imported> {
     let engine = component.engine();
     (component.component_type().imports(engine))
-        .filter(|(name, _)| name.starts_with(PROVIDED))
+        .filter(|(name, _)| {
+            name.starts_with(PROVIDED) || background.iter().any(|named| named == name)
+        })
         .filter_map(|(name, item)| {
             let ComponentItem::ComponentInstance(instance) = item.ty else {
                 return None;

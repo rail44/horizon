@@ -72,12 +72,15 @@
 //! whole is the SDK's, which the host uses: `"horizon:ui/hosted-sessions"`
 //! (`exports::horizon::ui::hosted_sessions::Guest`).
 //!
-//! `background = [..]` names interfaces of the plugin's own, written as
-//! those it provides, that it uses itself for work kept off the UI thread
-//! (`docs/extension-threads-design.md`): the world exports and imports
-//! each, the host has a second instance of the plugin, on a thread of its
-//! own and without views, answer what the first calls, and no other
-//! extension is given them. Every function of one is `async`.
+//! An `async` function marked `#[background]` beside the views is work
+//! kept off the UI thread (`docs/extension-threads-design.md`): called
+//! and awaited as it is written, it runs apart from the plugin's views,
+//! given its arguments and giving its result by value, with nothing else
+//! shared with what called it and nothing kept from one call to the next.
+//! A struct marked `#[background]` is a record such a function takes or
+//! gives. (The world imports and exports an interface of them,
+//! `background`, which the host has a second instance of the plugin
+//! answer, on a thread of its own and without views.)
 //!
 //! ```ignore
 //! #[horizon_ui::plugin(name = "notes", title = "Notes", access(read = ["/"]))]
@@ -138,9 +141,6 @@ struct About {
     uses: Vec<String>,
     /// The interfaces it provides to other extensions (`provides = [..]`).
     provides: Vec<String>,
-    /// The interfaces of its own it uses in the background
-    /// (`background = [..]`).
-    background: Vec<String>,
 }
 
 /// What the name of an interface an extension provides begins with: the
@@ -230,6 +230,11 @@ fn kebab(name: &str) -> String {
 
 /// A Rust type as the WIT type that carries it.
 fn wit(ty: &Type) -> syn::Result<String> {
+    carried(ty, &[])
+}
+
+/// [`wit`], where the structs `records` names are records.
+fn carried(ty: &Type, records: &[String]) -> syn::Result<String> {
     let none = || error(ty.span(), "a type the boundary has no way to carry");
     let Type::Path(path) = ty else {
         return Err(none());
@@ -237,12 +242,20 @@ fn wit(ty: &Type) -> syn::Result<String> {
     let last = path.path.segments.last().ok_or_else(none)?;
     let inner = || match &last.arguments {
         syn::PathArguments::AngleBracketed(arguments) => match arguments.args.first() {
-            Some(syn::GenericArgument::Type(inner)) => wit(inner),
+            // (Nothing given, or a refusal.)
+            Some(syn::GenericArgument::Type(Type::Tuple(unit))) if unit.elems.is_empty() => {
+                Ok("_".to_string())
+            }
+            Some(syn::GenericArgument::Type(inner)) => carried(inner, records),
             _ => Err(none()),
         },
         _ => Err(none()),
     };
-    Ok(match last.ident.to_string().as_str() {
+    let named = last.ident.to_string();
+    if records.contains(&named) {
+        return Ok(kebab_of_camel(&named));
+    }
+    Ok(match named.as_str() {
         "String" => "string".to_string(),
         "bool" => "bool".to_string(),
         "State" => "pane-state".to_string(),
@@ -260,8 +273,25 @@ fn wit(ty: &Type) -> syn::Result<String> {
     })
 }
 
+/// A type's name as WIT writes it: `AgentEntry` is `agent-entry`.
+fn kebab_of_camel(name: &str) -> String {
+    let mut written = String::new();
+    for character in name.chars() {
+        if character.is_uppercase() && !written.is_empty() {
+            written.push('-');
+        }
+        written.extend(character.to_lowercase());
+    }
+    written
+}
+
 /// A function's parameter names, and its WIT signature.
 fn signature(function: &ItemFn) -> syn::Result<(Vec<syn::Ident>, String)> {
+    signature_with(function, &[])
+}
+
+/// [`signature`], where the structs `records` names are records.
+fn signature_with(function: &ItemFn, records: &[String]) -> syn::Result<(Vec<syn::Ident>, String)> {
     let mut names = Vec::new();
     let mut parameters = Vec::new();
     for argument in &function.sig.inputs {
@@ -277,13 +307,13 @@ fn signature(function: &ItemFn) -> syn::Result<(Vec<syn::Ident>, String)> {
         parameters.push(format!(
             "{}: {}",
             kebab(&name.ident.to_string()),
-            wit(&argument.ty)?
+            carried(&argument.ty, records)?
         ));
         names.push(name.ident.clone());
     }
     let result = match &function.sig.output {
         ReturnType::Default => String::new(),
-        ReturnType::Type(_, ty) => format!(" -> {}", wit(ty)?),
+        ReturnType::Type(_, ty) => format!(" -> {}", carried(ty, records)?),
     };
     let asynchronous = match function.sig.asyncness {
         Some(_) => "async ",
@@ -405,6 +435,122 @@ impl Commands {
                 (kebab(&command.function.to_string()), said)
             })
             .collect()
+    }
+}
+
+/// The name of the interface of a plugin's `#[background]` functions, in
+/// the world's own package, and of the one its records are in.
+const BACKGROUND: &str = "background";
+const BACKGROUND_TYPES: &str = "background-types";
+
+/// What is marked `#[background]`: the functions kept off the UI thread,
+/// and the records they take and give.
+#[derive(Default)]
+struct Background {
+    /// The structs that are records, by their names.
+    records: Vec<String>,
+    /// Each record as the interface declares it.
+    declared: Vec<String>,
+    /// What is derived for the records.
+    derives: Vec<syn::Path>,
+    /// Each function as a line of the interface.
+    lines: Vec<String>,
+    /// Each function as it is written, for the bindings' trait.
+    functions: Vec<Tokens>,
+}
+
+impl Background {
+    /// Whether `attributes` mark what they are on `#[background]`.
+    fn marks(attributes: &[Attribute]) -> bool {
+        (attributes.iter()).any(|attribute| attribute.path().is_ident("background"))
+    }
+
+    /// Takes in a struct marked `#[background]`, and gives the record of
+    /// the bindings' under its name in its place.
+    fn record(&mut self, mut record: ItemStruct, package: &syn::Ident) -> syn::Result<Item> {
+        take(&mut record.attrs, "background");
+        let mut fields = Vec::new();
+        for field in &record.fields {
+            fields.push(format!(
+                "        {}: {},",
+                kebab(&field_name(field)?.to_string()),
+                carried(&field.ty, &self.records)?
+            ));
+        }
+        self.declared.push(format!(
+            "    record {} {{\n{}\n    }}\n",
+            kebab_of_camel(&record.ident.to_string()),
+            fields.join("\n")
+        ));
+        self.derives.extend(derives_of(Some(&record))?);
+        let (visibility, name) = (&record.vis, &record.ident);
+        Ok(syn::parse_quote! {
+            #visibility use horizon_plugin::#package::background_types::#name;
+        })
+    }
+
+    /// Takes in a function marked `#[background]`, and gives the function
+    /// that calls it where it runs in its place.
+    fn function(&mut self, mut function: ItemFn, package: &syn::Ident) -> syn::Result<Item> {
+        take(&mut function.attrs, "background");
+        if function.sig.asyncness.is_none() {
+            return Err(error(
+                function.sig.ident.span(),
+                "a `#[background]` function is `async`",
+            ));
+        }
+        let (names, shape) = signature_with(&function, &self.records)?;
+        let written = kebab(&function.sig.ident.to_string());
+        self.lines.push(format!("    {written}: {shape};"));
+        let (signature, body) = (&function.sig, &function.block);
+        self.functions.push(quote! { #signature #body });
+        let (attributes, visibility, name) = (&function.attrs, &function.vis, &signature.ident);
+        Ok(syn::parse_quote! {
+            #(#attributes)*
+            #visibility #signature {
+                horizon_plugin::#package::background::#name(#(#names),*).await
+            }
+        })
+    }
+
+    fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
+    /// The interfaces, as the world's package declares them.
+    fn interfaces(&self) -> String {
+        if self.is_empty() {
+            return String::new();
+        }
+        let mut text = String::new();
+        let mut used = String::new();
+        if !self.declared.is_empty() {
+            text.push_str(&format!(
+                "interface {BACKGROUND_TYPES} {{\n{}}}\n\n",
+                self.declared.join("\n")
+            ));
+            let names: Vec<String> = (self.records.iter())
+                .map(|record| kebab_of_camel(record))
+                .collect();
+            used = format!("    use {BACKGROUND_TYPES}.{{{}}};\n\n", names.join(", "));
+        }
+        text.push_str(&format!(
+            "interface {BACKGROUND} {{\n{used}{}\n}}\n\n",
+            self.lines.join("\n")
+        ));
+        text
+    }
+
+    /// The export that answers them.
+    fn export(&self, package: &syn::Ident) -> Option<Tokens> {
+        let functions = &self.functions;
+        (!self.is_empty()).then(|| {
+            quote! {
+                impl exports::horizon_plugin::#package::background::Guest for HorizonPlugin {
+                    #(#functions)*
+                }
+            }
+        })
     }
 }
 
@@ -841,21 +987,41 @@ struct Parts {
     opener: Option<Opener>,
     /// The module and the component of the view the status bar shows.
     status_bar: Option<(syn::Ident, syn::Ident)>,
+    background: Background,
 }
 
 impl Parts {
-    /// Reads the module's items, taking in each thing the plugin has.
-    fn of(items: Vec<Item>) -> syn::Result<Self> {
+    /// Reads the module's items, taking in each thing the plugin has;
+    /// `package` is the bindings' module of the world's package.
+    fn of(items: Vec<Item>, package: &syn::Ident) -> syn::Result<Self> {
         let mut parts = Self {
             kept: Vec::new(),
             panes: Vec::new(),
             commands: Commands::default(),
             opener: None,
             status_bar: None,
+            background: Background::default(),
         };
+        // (A function may be written before a record it takes.)
+        parts.background.records = (items.iter())
+            .filter_map(|item| match item {
+                Item::Struct(record) if Background::marks(&record.attrs) => {
+                    Some(record.ident.to_string())
+                }
+                _ => None,
+            })
+            .collect();
         for item in items {
             match item {
                 Item::Mod(module) => parts.view(module)?,
+                Item::Struct(record) if Background::marks(&record.attrs) => {
+                    let record = parts.background.record(record, package)?;
+                    parts.kept.push(record);
+                }
+                Item::Fn(function) if Background::marks(&function.attrs) => {
+                    let function = parts.background.function(function, package)?;
+                    parts.kept.push(function);
+                }
                 Item::Fn(function) => parts.function(function)?,
                 other => parts.kept.push(other),
             }
@@ -931,6 +1097,7 @@ impl Parts {
             && self.commands.said.is_empty()
             && self.opener.is_none()
             && self.status_bar.is_none()
+            && self.background.is_empty()
     }
 }
 
@@ -940,8 +1107,14 @@ fn world(about: &About, parts: &Parts, package: &str) -> syn::Result<(String, Ve
     let crate_directory = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
     let mut wit = vec![concat!(env!("CARGO_MANIFEST_DIR"), "/../horizon-ui/wit").to_string()];
     let mut text = format!(
-        "package horizon-plugin:{package};\n\nworld plugin {{\n    include horizon:ui/imports;\n    include horizon:ui/finder-imports;\n"
+        "package horizon-plugin:{package};\n\n{}world plugin {{\n    include horizon:ui/imports;\n    include horizon:ui/finder-imports;\n",
+        parts.background.interfaces()
     );
+    if !parts.background.is_empty() {
+        text.push_str(&format!(
+            "\n    import {BACKGROUND};\n\n    export {BACKGROUND};\n"
+        ));
+    }
     let (interfaces, directories) = extensions(about, package, &crate_directory)?;
     text.push_str(&interfaces);
     wit.extend(directories);
@@ -995,11 +1168,6 @@ fn extensions(
             text.push_str(&format!("\n    export {PROVIDED}{package}/{provided};\n"));
         }
     }
-    for background in &about.background {
-        own = true;
-        text.push_str(&format!("\n    import {PROVIDED}{package}/{background};\n"));
-        text.push_str(&format!("\n    export {PROVIDED}{package}/{background};\n"));
-    }
     if own {
         wit.push(format!("{crate_directory}/wit"));
     }
@@ -1022,6 +1190,11 @@ fn distinct(directories: Vec<String>) -> Vec<String> {
 
 /// The manifest: what the component's type does not carry, as JSON.
 fn manifest(about: &About, parts: &Parts, name: &str, title: &str) -> String {
+    // (The interface its second instance answers, by its whole name.)
+    let background: Vec<String> = (!parts.background.is_empty())
+        .then(|| format!("horizon-plugin:{}/{BACKGROUND}", kebab(name)))
+        .into_iter()
+        .collect();
     let mut manifest = serde_json::json!({
         "plugin": { "name": name, "title": title },
         "commands": parts.commands.described(),
@@ -1033,7 +1206,7 @@ fn manifest(about: &About, parts: &Parts, name: &str, title: &str) -> String {
         },
         "uses": about.uses,
         "provides": about.provides,
-        "background": about.background,
+        "background": background,
     });
     if let Some(opener) = &parts.opener {
         manifest["opens"] = serde_json::json!(opener.types);
@@ -1110,10 +1283,10 @@ fn exports(parts: &Parts) -> Exports {
 }
 
 /// What is derived for every record of the bindings': once each.
-fn derived(panes: &[Pane]) -> Vec<&syn::Path> {
+fn derived<'a>(panes: &'a [Pane], background: &'a Background) -> Vec<&'a syn::Path> {
     let mut said = HashSet::new();
     let mut derives = Vec::new();
-    for derive in panes.iter().flat_map(|pane| &pane.derives) {
+    for derive in (panes.iter().flat_map(|pane| &pane.derives)).chain(&background.derives) {
         if said.insert(quote!(#derive).to_string()) {
             derives.push(derive);
         }
@@ -1133,31 +1306,28 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
     let (_, items) = module
         .content
         .ok_or_else(|| error(module.ident.span(), "a module with its items in it"))?;
-    let parts = Parts::of(items)?;
-    if parts.is_empty() && about.provides.is_empty() && about.background.is_empty() {
-        return Err(error(
-            module.ident.span(),
-            "a module marked `#[view(..)]`, a function marked `#[command(..)]` or \
-             `#[open(..)]`, or `provides = [..]`",
-        ));
-    }
-
     // (The world's package is not the plugin's `horizon-ext:<name>`, which
     // the plugin's own `wit` directory declares when it provides
     // interfaces.)
     let package = kebab(name);
+    let package_module = syn::Ident::new(&package.replace('-', "_"), Span::call_site());
+    let parts = Parts::of(items, &package_module)?;
+    if parts.is_empty() && about.provides.is_empty() {
+        return Err(error(
+            module.ident.span(),
+            "a module marked `#[view(..)]`, a function marked `#[command(..)]`, \
+             `#[open(..)]` or `#[background]`, or `provides = [..]`",
+        ));
+    }
+
     let (text, wit) = world(&about, &parts, &package)?;
     let manifest = manifest(&about, &parts, name, title);
     let length = manifest.len();
     let manifest = LitByteStr::new(manifest.as_bytes(), Span::call_site());
 
     // Another extension's interface has its bindings made here.
-    let background: Vec<String> = (about.background.iter())
-        .map(|background| format!("{PROVIDED}{package}/{background}"))
-        .collect();
     let generated: Vec<&String> = (about.uses.iter())
         .filter(|used| used.starts_with(PROVIDED))
-        .chain(&background)
         .collect();
     // (The boundary's own WIT is the SDK's, beside this crate.)
     let world_name = format!("horizon-plugin:{package}/plugin");
@@ -1166,7 +1336,8 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
         opener: opener_export,
         status_bar: status_bar_export,
     } = exports(&parts);
-    let derives = derived(&parts.panes);
+    let derives = derived(&parts.panes, &parts.background);
+    let background_export = parts.background.export(&package_module);
     let kept = &parts.kept;
     let pane = parts.panes.iter().map(|pane| &pane.module);
     let (visibility, ident, attributes) = (&module.vis, &module.ident, &module.attrs);
@@ -1213,6 +1384,7 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
 
             #status_bar_export
 
+            #background_export
 
             export!(HorizonPlugin);
             // What every plugin exports.
@@ -1256,13 +1428,10 @@ pub(crate) fn plugin(arguments: TokenStream, input: TokenStream) -> TokenStream 
             about.uses = strings(&meta.value()?.parse::<ExprArray>()?)?;
         } else if meta.path.is_ident("provides") {
             about.provides = strings(&meta.value()?.parse::<ExprArray>()?)?;
-        } else if meta.path.is_ident("background") {
-            about.background = strings(&meta.value()?.parse::<ExprArray>()?)?;
         } else {
-            return Err(meta.error(
-                "`name`, `title`, `access(..)`, `uses = [..]`, `provides = [..]` or \
-                 `background = [..]`",
-            ));
+            return Err(
+                meta.error("`name`, `title`, `access(..)`, `uses = [..]` or `provides = [..]`")
+            );
         }
         Ok(())
     });

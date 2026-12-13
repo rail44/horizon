@@ -19,24 +19,35 @@ mod views;
         "network",
         "horizon-ext:fixture-provider/counter",
         "horizon-ext:agent/sessions"
-    ],
-    background = ["heavy"]
+    ]
 )]
 mod fixture {
-    // What its second instance answers, off the thread its views are on.
-    impl exports::horizon_ext::fixture::heavy::Guest for HorizonPlugin {
-        async fn sum(n: u64, milliseconds: u32) -> u64 {
-            let began = std::time::Instant::now();
-            let mut turns = 0u64;
-            while began.elapsed().as_millis() < u128::from(milliseconds) {
-                turns = std::hint::black_box(turns.wrapping_add(1));
-            }
-            (0..n).sum()
-        }
+    /// What a sum was worked out over.
+    #[background]
+    pub struct Summed {
+        pub sum: u64,
+        pub of: Vec<u64>,
+    }
 
-        async fn draw() {
-            let _ = horizon_ui::el("div");
+    /// The sum of what is below `n`, worked out over `milliseconds`
+    /// without a pause.
+    #[background]
+    pub async fn sum(n: u64, milliseconds: u32) -> Result<Summed, String> {
+        let began = std::time::Instant::now();
+        let mut turns = 0u64;
+        while began.elapsed().as_millis() < u128::from(milliseconds) {
+            turns = std::hint::black_box(turns.wrapping_add(1));
         }
+        Ok(Summed {
+            sum: (0..n).sum(),
+            of: (0..n).collect(),
+        })
+    }
+
+    /// Makes an element, which what is in the background cannot.
+    #[background]
+    pub async fn draw() {
+        let _ = horizon_ui::el("div");
     }
 
     #[command(

@@ -7,11 +7,11 @@
 //! where the entry has one, and unpacked beside the index, where it is
 //! kept until the index names another version.
 //!
-//! The fetching and the unpacking are done in the extension's second
-//! instance (`background`, `wit/registry.wit`), off the thread its views
-//! are on: [`command`] and [`refresh`] ask it, and wait. The work there
-//! is done in pieces, each yielding, so that what else is asked of that
-//! instance goes on beside it.
+//! The fetching and the unpacking are done off the thread the
+//! extension's views are on (`crate::agent`'s `#[background]`
+//! functions): [`command`] and [`refresh`] call them, and wait. The work
+//! there is done in pieces, each yielding, so that what else is asked
+//! there goes on beside it.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -21,8 +21,7 @@ use std::path::{Component, Path, PathBuf};
 use horizon_ui::guest::bindings::horizon::ui::{agent_program, files, network};
 use serde::Deserialize;
 
-use crate::agent::exports::horizon_ext::agent::registry as answered;
-use crate::agent::horizon_ext::agent::registry as background;
+use crate::agent::Ready;
 use crate::wait::Doing;
 
 /// Where the registry's index is.
@@ -91,12 +90,11 @@ pub struct Shown {
 thread_local! {
     /// By the configuration's name of the agent, as each was last started.
     static SHOWN: RefCell<BTreeMap<String, Shown>> = RefCell::default();
-    /// In the second instance, the index being fetched: one fetch at a
-    /// time, as it is written to one place.
+    /// The index being fetched: one fetch at a time, as it is written to
+    /// one place.
     static FETCHING: Doing<(), Result<String, String>> = Doing::default();
-    /// In the second instance, the entries being made ready to start, by
-    /// their ids: one at a time each, as what an entry gives is written
-    /// to places of its id.
+    /// The entries being made ready to start, by their ids: one at a time
+    /// each, as what an entry gives is written to places of its id.
     static READYING: Doing<String, Result<Ready, String>> = Doing::default();
 }
 
@@ -152,16 +150,12 @@ async fn download(url: &str, file: &Path) -> Result<[u8; 32], String> {
 /// Fetches the registry's index again, and keeps it in place of the one
 /// kept: what an agent of it is started as from now.
 pub async fn refresh() -> Result<String, String> {
-    background::refresh().await
-}
-
-/// [`refresh`], as the second instance does it.
-pub async fn fetch_again() -> Result<String, String> {
     let fetching = FETCHING.with(Doing::clone);
-    fetching.once((), fetch_index).await
+    fetching.once((), crate::agent::fetch_index).await
 }
 
-async fn fetch_index() -> Result<String, String> {
+/// [`refresh`], as it is done in the background.
+pub async fn fetch_index() -> Result<String, String> {
     let place = place()?;
     let fetched = place.join("registry.json.fetched");
     download(INDEX, &fetched).await?;
@@ -172,12 +166,9 @@ async fn fetch_index() -> Result<String, String> {
     Ok(format!("{} agents listed", index.agents.len()))
 }
 
-/// The index as it is kept; fetched first where none is.
-async fn index() -> Result<Index, String> {
+/// The index as it is kept.
+fn index() -> Result<Index, String> {
     let kept = place()?.join("registry.json");
-    if !kept.is_file() {
-        fetch_again().await?;
-    }
     let read = std::fs::read(&kept).map_err(|error| format!("{}: {error}", kept.display()))?;
     serde_json::from_slice(&read).map_err(|error| format!("{}: {error}", kept.display()))
 }
@@ -187,45 +178,37 @@ async fn index() -> Result<Index, String> {
 /// where it has one the shell can start, else its package, run with `npx`
 /// or `uvx`. What its sessions are shown as is taken from the entry.
 pub async fn command(agent: &str, id: &str) -> Result<Vec<String>, String> {
-    let background::Ready {
+    // (Fetched first where none is kept.)
+    if !place()?.join("registry.json").is_file() {
+        refresh().await?;
+    }
+    let readying = READYING.with(Doing::clone);
+    let made = id.to_string();
+    let Ready {
         name,
         icon,
         command,
-    } = background::make_ready(id.to_string()).await?;
+    } = (readying.once(id.to_string(), move || crate::agent::make_ready(made))).await?;
     let shown = Shown { name, icon };
     SHOWN.with(|kept| kept.borrow_mut().insert(agent.to_string(), shown));
     Ok(command)
 }
 
-/// The registry's entry `id` made ready to start, as the second instance
-/// does it.
-pub async fn make_ready(id: String) -> Result<answered::Ready, String> {
-    let index = index().await?;
-    let entry = (index.agents.into_iter())
+/// The registry's entry `id` made ready to start, as it is done in the
+/// background: its icon fetched, and its binary unpacked where it is
+/// started from that.
+pub async fn make_ready(id: String) -> Result<Ready, String> {
+    let entry = (index()?.agents.into_iter())
         .find(|entry| entry.id == id)
         .ok_or_else(|| format!("the ACP registry has no agent `{id}`"))?;
-    let readying = READYING.with(Doing::clone);
-    let Ready { shown, command } = readying.once(id, move || ready(entry)).await?;
-    Ok(answered::Ready {
-        name: shown.name,
-        icon: shown.icon,
-        command,
-    })
-}
-
-/// An entry ready to start.
-#[derive(Clone)]
-struct Ready {
-    shown: Shown,
-    command: Vec<String>,
-}
-
-/// `entry` made ready to start: its icon fetched, and its binary unpacked
-/// where it is started from that.
-async fn ready(entry: Entry) -> Result<Ready, String> {
     let shown = Shown {
         name: Some(entry.name.clone()),
         icon: icon(&entry).await,
+    };
+    let ready = |command| Ready {
+        name: shown.name.clone(),
+        icon: shown.icon.clone(),
+        command,
     };
     let id = &entry.id;
     let platform = agent_program::platform();
@@ -233,7 +216,7 @@ async fn ready(entry: Entry) -> Result<Ready, String> {
     // (The shell starts a command with its own environment.)
     if let Some(binary) = binary.filter(|binary| binary.env.is_empty()) {
         let command = unpacked(&entry, binary).await?;
-        return Ok(Ready { shown, command });
+        return Ok(ready(command));
     }
     let run = |runner: &str, package: &Package| {
         (std::iter::once(runner.to_string()))
@@ -242,12 +225,10 @@ async fn ready(entry: Entry) -> Result<Ready, String> {
             .collect()
     };
     if let Some(package) = &entry.distribution.npx {
-        let command = run("npx", package);
-        return Ok(Ready { shown, command });
+        return Ok(ready(run("npx", package)));
     }
     if let Some(package) = &entry.distribution.uvx {
-        let command = run("uvx", package);
-        return Ok(Ready { shown, command });
+        return Ok(ready(run("uvx", package)));
     }
     Err(match binary {
         Some(_) => format!("`{id}` is started with an environment of its own, not yet given"),

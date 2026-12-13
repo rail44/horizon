@@ -32,21 +32,33 @@ mod wait;
         "session-control.begin",
         "session-control.terminate"
     ],
-    provides = ["sessions", "horizon:ui/hosted-sessions"],
-    background = ["registry"]
+    provides = ["sessions", "horizon:ui/hosted-sessions"]
 )]
 mod agent {
-    // What the extension's second instance answers (`crate::registry`).
-    impl exports::horizon_ext::agent::registry::Guest for HorizonPlugin {
-        async fn make_ready(
-            id: String,
-        ) -> Result<exports::horizon_ext::agent::registry::Ready, String> {
-            crate::registry::make_ready(id).await
-        }
+    /// An entry of the ACP registry ready to start.
+    #[background]
+    pub struct Ready {
+        /// Its name.
+        pub name: Option<String>,
+        /// Its icon, an SVG's text.
+        pub icon: Option<String>,
+        /// The command it is started with.
+        pub command: Vec<String>,
+    }
 
-        async fn refresh() -> Result<String, String> {
-            crate::registry::fetch_again().await
-        }
+    /// Makes the ACP registry's entry `id` ready to start: its icon
+    /// fetched, and its binary downloaded and unpacked where it is
+    /// started from one.
+    #[background]
+    pub async fn make_ready(id: String) -> Result<Ready, String> {
+        crate::registry::make_ready(id).await
+    }
+
+    /// Fetches the ACP registry's index again, and says how many agents
+    /// it lists.
+    #[background]
+    pub async fn fetch_index() -> Result<String, String> {
+        crate::registry::fetch_index().await
     }
 
     use std::rc::Rc;

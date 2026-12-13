@@ -1,7 +1,7 @@
 //! An extension's second instance (`docs/extension-threads-design.md`):
 //! the same component in a store of its own, with no views, driven on a
 //! thread of its own. It answers the calls the first instance makes into
-//! the interfaces the manifest's `background` names, as a provider
+//! the interface the manifest's `background` names, as a provider
 //! answers another extension's (`crate::provided`), and is made by the
 //! first such call.
 //!
@@ -154,9 +154,12 @@ async fn driven(
         woken,
         says: _,
     } = making;
-    let linker = linker(&compiled.engine, &compiled.component, |interface| {
-        uses.provided(interface)
-    })?;
+    let linker = linker(
+        &compiled.engine,
+        &compiled.component,
+        uses.backgrounds(),
+        |interface| uses.provided(interface),
+    )?;
     let exported = crate::provided::exported(&compiled.component, &interfaces)
         .map_err(wasmtime::Error::msg)?;
     let page = woken.page.clone();

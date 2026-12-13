@@ -661,7 +661,7 @@ impl Extension {
         let compiled = compile(file)?;
         // (Before a pane is made of it: an extension built for a host
         // that offered something else is not one a pane can show.)
-        offered(&compiled).map_err(|error| {
+        offered(&compiled, &manifest.background).map_err(|error| {
             format!("it asks of the host what this Horizon does not offer: {error}")
         })?;
         let Shape {
@@ -680,14 +680,13 @@ impl Extension {
             })
             .collect();
         let provides = crate::provided::exported(&compiled.component, &provided)?;
-        // What its second instance answers is of its own package too, and
-        // exported; no other extension is given it.
-        let background: Vec<String> = (manifest.background.iter())
-            .map(|interface| format!("{PROVIDED}{package}/{interface}"))
-            .collect();
+        // What its second instance answers is exported, by the name the
+        // manifest gives whole; no other extension is given it.
+        let background = manifest.background;
         crate::provided::exported(&compiled.component, &background)?;
         // An interface of another's it imports is one its manifest uses.
-        for (interface, _, functions) in crate::provided::imported(&compiled.component) {
+        for (interface, _, functions) in crate::provided::imported(&compiled.component, &background)
+        {
             if !background.contains(&interface) {
                 if !manifest.uses.contains(&interface) {
                     return Err(format!(
