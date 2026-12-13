@@ -215,8 +215,8 @@ them back to the thread that owns the document.
 
 ## Measured
 
-`spikes/extension-threads` (a workspace of its own; `./run.sh`), without
-Horizon, on wasmtime 51 with component-model-async: one component
+A spike without Horizon (`4f1b9156`, `ea706372`, `b33b7003`; removed
+since), on wasmtime 51 with component-model-async: one component
 instantiated twice, one store called from the thread that made it and one
 driven on a `std::thread` by a current-thread runtime.
 
@@ -236,11 +236,11 @@ driven on a `std::thread` by a current-thread runtime.
 The agent's fold over four real logs, in a wasm instance (the spike
 removed below, whose figures include wording each unit as a string):
 opening a log of 241 KiB, 1.1 MiB, 3.8 MiB and 4.4 MiB held the thread
-1.8, 8.3, 22 and 25 ms; one more message, some 1 to 6 ms.
-`spikes/extension-threads/fold` times the same fold by its parts.
+1.8, 8.3, 22 and 25 ms; one more message, some 1 to 6 ms. The spike
+timed the same fold by its parts (`b33b7003`).
 
 Tried and removed: a host deciding input from keys, filters and
-placements an extension declared ahead (`a521032c`), which changed how a
+placements an extension declared ahead (`65abfcf0`), which changed how a
 view is written; a forwarder of an imported interface to an instance on
-another thread (`b466a4e2`, `2149627c`), which `src/provided.rs` already
+another thread (`d4db0b9d`, `23bf4572`), which `src/provided.rs` already
 is.
