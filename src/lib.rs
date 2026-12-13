@@ -11,6 +11,7 @@ pub mod fetch;
 pub mod finder;
 pub mod host_state;
 pub mod media_type;
+mod momentum;
 pub mod permits;
 pub mod plugin;
 pub mod plugin_host;

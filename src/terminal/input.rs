@@ -11,7 +11,7 @@ use horizon_terminal_core::{
     TerminalMouseReport, TerminalScroll, TerminalSelectionKind, TerminalSelectionPoint,
 };
 use horizon_ui::blitz_traits::events::{
-    BlitzImeEvent, BlitzKeyEvent, BlitzWheelDelta, DomEventData, MouseEventButton,
+    BlitzImeEvent, BlitzKeyEvent, BlitzWheelDelta, BlitzWheelSource, DomEventData, MouseEventButton,
 };
 use horizon_ui::prevent_default;
 use keyboard_types::{Key, NamedKey};
@@ -176,7 +176,14 @@ pub(super) fn wheel(state: &State, data: &DomEventData) {
         prevent_default();
         return;
     }
-    // The wheel is the program's (or the peer's): whole rows, told to it.
+    // The wheel is the program's (or the peer's). A scroll carrying on
+    // after the fingers lift is not told to it: it would go on moving by
+    // what it was sent while it worked through it.
+    if wheel.source == BlitzWheelSource::Momentum {
+        prevent_default();
+        return;
+    }
+    // Whole rows are told to it.
     // A program that asked for the mouse is told of each notch once, and
     // moves by what it chooses to; one that is sent arrow keys for the
     // wheel moves a row for each, three to the notch.

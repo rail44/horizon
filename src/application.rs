@@ -26,6 +26,9 @@
 //!   [`crate::window::animation_every_nth_refresh`]th refresh of the
 //!   display, not on every one: the whole window is drawn for it. A frame
 //!   for anything else is drawn as soon as it is asked for.
+//! - A touchpad scroll carries on after the fingers lift
+//!   ([`crate::momentum`]), as wheel events sent at each frame until it
+//!   has slowed to a stop or something else is done in the window.
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -39,17 +42,20 @@ use blitz_dom::{Document, NodeId};
 use blitz_paint::paint_scene;
 use blitz_shell::{BlitzApplication, BlitzShellEvent, BlitzShellProvider, BlitzShellProxy, View};
 use blitz_shell::{WindowConfig, create_default_event_loop};
-use blitz_traits::events::UiEvent;
+use blitz_traits::events::{BlitzWheelDelta, BlitzWheelEvent, BlitzWheelSource, UiEvent};
 use blitz_traits::shell::{ClipboardError, FileDialogFilter, ShellProvider};
+use keyboard_types::Modifiers;
 use winit::application::ApplicationHandler;
 use winit::cursor::CursorIcon;
 use winit::data_transfer::{DataTransferSendBuilder, TransferType, TypeHint};
 use winit::dpi::{LogicalPosition, LogicalSize};
-use winit::event::WindowEvent;
+use winit::event::{MouseScrollDelta, ScrollSource, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, AsyncRequestSerial, ControlFlow};
 use winit::window::{
     ImeCapabilities, ImeEnableRequest, ImeHint, ImePurpose, ImeRequest, ImeRequestData, WindowId,
 };
+
+use crate::momentum::{Momentum, Step};
 
 type Renderer = VelloWindowRenderer;
 
@@ -66,6 +72,7 @@ pub fn run(document: Box<dyn Document>) {
         primary_reads: HashMap::new(),
         image_reads: HashMap::new(),
         animation_frames: HashMap::new(),
+        momentum: HashMap::new(),
     };
     event_loop.run_app(application).expect("the event loop");
 }
@@ -112,6 +119,8 @@ struct Application {
     /// When each window whose page is animating draws its next frame for
     /// the animation, if nothing has it drawn before then.
     animation_frames: HashMap<WindowId, Instant>,
+    /// Each window's touchpad scroll, and what carries on of it.
+    momentum: HashMap<WindowId, Momentum>,
 }
 
 /// An image asked of the clipboard: the window and the field it was
@@ -192,6 +201,59 @@ impl Application {
 
     /// Forgets the images asked for that were never answered: the clipboard
     /// is free not to answer one, and nothing else would let go of it.
+    /// Follows the fingers' scroll on a touchpad, for it to carry on from
+    /// where they lift, and stops one carrying on at whatever is done in
+    /// the window next: another scroll, the pointer moved or pressed, a
+    /// key, the focus gone.
+    fn follow_scroll(&mut self, window_id: WindowId, event: &WindowEvent) {
+        let stops = match event {
+            WindowEvent::MouseWheel { .. }
+            | WindowEvent::PointerMoved { .. }
+            | WindowEvent::PointerLeft { .. }
+            | WindowEvent::Focused(false) => true,
+            WindowEvent::PointerButton { state, .. } => state.is_pressed(),
+            WindowEvent::KeyboardInput { event, .. } => event.state.is_pressed(),
+            _ => false,
+        };
+        if !stops {
+            return;
+        }
+        let Some(view) = self.inner.windows.get_mut(&window_id) else {
+            return;
+        };
+        let momentum = self.momentum.entry(window_id).or_default();
+        if let Some(step) = momentum.stop() {
+            carry_on(view, step);
+        }
+        let WindowEvent::MouseWheel {
+            delta,
+            phase,
+            source: ScrollSource::Finger,
+            ..
+        } = event
+        else {
+            return;
+        };
+        // macOS carries the scroll on itself.
+        if cfg!(target_os = "macos") {
+            return;
+        }
+        if matches!(phase, TouchPhase::Started | TouchPhase::Cancelled) {
+            momentum.touched();
+        }
+        let now = Instant::now();
+        // (The event that tells of the lift moves nothing: it is not the
+        // fingers still moving.)
+        if let MouseScrollDelta::PixelDelta(moved) = delta
+            && (moved.x != 0. || moved.y != 0.)
+        {
+            momentum.moved(now, (moved.x, moved.y));
+        }
+        if *phase == TouchPhase::Ended && momentum.lifted(now) {
+            view.request_redraw();
+        }
+    }
+
     fn forget_stale_reads(&mut self) {
         let now = Instant::now();
         self.image_reads
@@ -301,12 +363,20 @@ impl ApplicationHandler for Application {
             WindowEvent::RedrawRequested => {
                 if let Some(view) = self.inner.windows.get_mut(&window_id) {
                     let started = Instant::now();
-                    if redraw(view) {
-                        let next = started + animation_interval(refresh_millihertz(view));
-                        self.animation_frames.insert(window_id, next);
-                    } else {
-                        self.animation_frames.remove(&window_id);
+                    let momentum = self.momentum.entry(window_id).or_default();
+                    if let Some(step) = momentum.advance(started) {
+                        carry_on(view, step);
                     }
+                    let rate = refresh_millihertz(view);
+                    let animation = redraw(view).then(|| animation_interval(rate));
+                    // A scroll carrying on moves at every refresh.
+                    let glide = momentum.gliding().then(|| every_nth_refresh(rate, 1));
+                    match animation.into_iter().chain(glide).min() {
+                        Some(interval) => {
+                            self.animation_frames.insert(window_id, started + interval)
+                        }
+                        None => self.animation_frames.remove(&window_id),
+                    };
                 }
                 (self.inner.proxy).send_event(BlitzShellEvent::Poll { window_id });
                 return;
@@ -315,7 +385,7 @@ impl ApplicationHandler for Application {
             WindowEvent::Focused(focused) => crate::window::set_active(*focused),
             event if self.image_arrived(event) => return,
             event if self.primary_arrived(event) => return,
-            _ => {}
+            event => self.follow_scroll(window_id, event),
         }
         self.inner.window_event(event_loop, window_id, event);
     }
@@ -503,6 +573,27 @@ fn redraw(view: &mut View<Renderer>) -> bool {
     drop(inner);
 
     !is_blocked && is_visible && is_animating
+}
+
+/// Sends the window's document a part of a scroll carrying on, as the
+/// wheel event of a system that carries a scroll on: at the pointer, like
+/// the fingers' own.
+fn carry_on(view: &mut View<Renderer>, step: Step) {
+    let held = view.keyboard_modifiers.state();
+    let mut mods = Modifiers::default();
+    mods.set(Modifiers::CONTROL, held.control_key());
+    mods.set(Modifiers::ALT, held.alt_key());
+    mods.set(Modifiers::SHIFT, held.shift_key());
+    mods.set(Modifiers::META, held.meta_key());
+    view.doc.handle_ui_event(UiEvent::Wheel(BlitzWheelEvent {
+        delta: BlitzWheelDelta::Pixels(step.delta.0, step.delta.1),
+        phase: step.phase,
+        source: BlitzWheelSource::Momentum,
+        coords: view.pointer_coords(view.pointer_pos),
+        buttons: view.buttons,
+        mods,
+        element: Default::default(),
+    }));
 }
 
 /// The display's refresh rate under the window, in millihertz, if the
