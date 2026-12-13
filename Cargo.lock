@@ -5472,9 +5472,9 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "remoc"
-version = "0.20.9"
+version = "0.20.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "87a0ebdebb5305342780fb2addd7ccf28434a100fae3753dd6ab56d3ee23152d"
+checksum = "b58ab8d142422f53ff7efbf8f91c00038a1be287816beed7fb03c8805b37defd"
 dependencies = [
  "byteorder",
  "bytes",
@@ -5492,9 +5492,9 @@ dependencies = [
 
 [[package]]
 name = "remoc_macro"
-version = "0.20.9"
+version = "0.20.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02a059d2e28ce03852a8f37332ea14c4e05e1d45abdc31475d60cc7850151add"
+checksum = "4667993a6b6d7bb7210c841066f0aaa6b06334390c51818581622a336a394766"
 dependencies = [
  "proc-macro2",
  "quote",
