@@ -2,7 +2,7 @@
 //! go through the document's own hit testing and dispatch, and a test
 //! waits for what follows them as the page does, running its effects.
 
-use blitz_traits::events::UiEvent;
+use blitz_traits::events::UiEventData;
 
 use crate::app::App;
 
@@ -53,10 +53,10 @@ pub fn pointer_with(app: &App, x: f32, y: f32, step: Pointer, secondary: bool) {
         active_pointers: Default::default(),
     };
     app.dispatch(match step {
-        Pointer::Move => UiEvent::PointerMove(event(MouseEventButtons::None)),
-        Pointer::Down => UiEvent::PointerDown(event(held)),
-        Pointer::Drag => UiEvent::PointerMove(event(held)),
-        Pointer::Up => UiEvent::PointerUp(event(MouseEventButtons::None)),
+        Pointer::Move => UiEventData::PointerMove(event(MouseEventButtons::None)),
+        Pointer::Down => UiEventData::PointerDown(event(held)),
+        Pointer::Drag => UiEventData::PointerMove(event(held)),
+        Pointer::Up => UiEventData::PointerUp(event(MouseEventButtons::None)),
     });
 }
 
@@ -84,7 +84,7 @@ pub fn move_to(app: &App, x: f32, y: f32) {
 /// The wheel turned by `delta` with the pointer at a point of the page.
 pub fn wheel(app: &App, x: f32, y: f32, delta: blitz_traits::events::BlitzWheelDelta) {
     move_to(app, x, y);
-    app.dispatch(UiEvent::Wheel(blitz_traits::events::BlitzWheelEvent {
+    app.dispatch(UiEventData::Wheel(blitz_traits::events::BlitzWheelEvent {
         delta,
         phase: Default::default(),
         source: Default::default(),
@@ -314,7 +314,7 @@ fn press(app: &App, key: keyboard_types::Key, modifiers: keyboard_types::Modifie
         Key::Character(text) if typing => Some(text.as_str().into()),
         _ => None,
     };
-    app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
+    app.dispatch(UiEventData::KeyDown(BlitzKeyEvent {
         text,
         key,
         code: keyboard_types::Code::Unidentified,
@@ -372,9 +372,9 @@ pub trait Driven {
     /// Text as an input method commits it into the field with the focus,
     /// and the page settled.
     fn commit(&self, text: &str) {
-        (self.app()).dispatch(UiEvent::Ime(blitz_traits::events::BlitzImeEvent::Commit(
-            text.to_string(),
-        )));
+        (self.app()).dispatch(UiEventData::Ime(
+            blitz_traits::events::BlitzImeEvent::Commit(text.to_string()),
+        ));
         self.settle();
     }
 

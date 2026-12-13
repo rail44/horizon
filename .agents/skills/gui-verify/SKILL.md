@@ -16,8 +16,8 @@ The tests under `tests/` build a view into a document with
 `horizon_ui::App::new(width, height, title, css, || view)`, feed it the document's
 own input events, and assert on the document.
 
-- Keys, the input method, a paste: `app.dispatch(UiEvent::KeyDown(..))`,
-  `UiEvent::Ime(BlitzImeEvent::Commit(..))`, `UiEvent::Paste(..)`.
+- Keys, the input method, a paste: `app.dispatch(UiEventData::KeyDown(..))`,
+  `UiEventData::Ime(BlitzImeEvent::Commit(..))`, `UiEventData::Paste(..)`.
 - The mouse: `horizon_ui::testing::{pointer, click_at, move_to, select}`.
 - After a change made outside a handler (a signal set from the test, a
   command run through `Shell::execute`): `app.run_effects()` then

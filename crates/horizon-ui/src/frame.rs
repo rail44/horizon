@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use any_spawner::Executor;
 use blitz_dom::{BaseDocument, NodeId};
+use blitz_traits::time::Timestamp;
 
 use crate::display_scale::{restyle_on_a_new_scale, round_to_device_pixels};
 use crate::el::El;
@@ -78,23 +79,23 @@ pub fn relayout() {
 }
 
 /// Lays the current app's document out for a frame at the animation clock
-/// `seconds`: what a shell calls before it paints, in place of resolving
+/// `now`: what a shell calls before it paints, in place of resolving
 /// the document itself.
-pub fn frame(seconds: f64) {
+pub fn frame(now: Timestamp) {
     if let Some(shared) = current() {
-        frame_of(&shared, seconds);
+        frame_of(&shared, now);
     }
 }
 
-pub(crate) fn frame_of(shared: &Rc<Shared>, seconds: f64) {
+pub(crate) fn frame_of(shared: &Rc<Shared>, now: Timestamp) {
     enter(shared);
-    shared.clock.set(seconds);
-    lay_out(shared, seconds);
+    shared.clock.set(now);
+    lay_out(shared, now);
     before_paint(shared, &mut shared.document.borrow_mut());
     flush_pending_events(shared);
     // What a handler wrote is laid out before it is painted.
     if shared.written_since_layout.get() {
-        lay_out(shared, seconds);
+        lay_out(shared, now);
     }
 }
 
@@ -117,13 +118,13 @@ pub(crate) fn lay_out_if_written(shared: &Rc<Shared>) {
 /// wrote to it or asked for it. Blitz paints from lists a layout builds,
 /// so the document is painted only as last laid out: a node removed after
 /// a layout is still in those lists, and painting it panics (board #115).
-fn lay_out(shared: &Rc<Shared>, seconds: f64) {
+fn lay_out(shared: &Rc<Shared>, now: Timestamp) {
     for _ in 0..LAYOUTS_A_FRAME {
         shared.written_since_layout.set(false);
         {
             let mut document = shared.document.borrow_mut();
             restyle_on_a_new_scale(&mut document, &shared.styled_at);
-            document.resolve(seconds);
+            document.resolve_frame(now);
             round_to_device_pixels(&mut document);
             after_layout(shared, &mut document);
         }
@@ -141,7 +142,7 @@ fn lay_out(shared: &Rc<Shared>, seconds: f64) {
     // it, so what is painted is what is there.
     if shared.written_since_layout.replace(false) {
         let mut document = shared.document.borrow_mut();
-        document.resolve(seconds);
+        document.resolve_frame(now);
         round_to_device_pixels(&mut document);
     }
 }

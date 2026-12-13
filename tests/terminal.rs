@@ -14,7 +14,9 @@ use horizon_terminal_core::TerminalUpdate;
 use horizon_theme_css::TerminalLook;
 use horizon_theme_css::Theme;
 use horizon_ui::App;
-use horizon_ui::blitz_traits::events::{BlitzImeEvent, BlitzWheelDelta, PointerCoords, UiEvent};
+use horizon_ui::blitz_traits::events::{
+    BlitzImeEvent, BlitzWheelDelta, PointerCoords, UiEventData,
+};
 use horizon_ui::blitz_traits::shell::{ColorScheme, Viewport};
 use horizon_ui::testing::Picture;
 use horizon_ui::testing::{Pointer, pointer};
@@ -119,7 +121,7 @@ impl Opened {
     }
 
     fn ime(&self, event: BlitzImeEvent) {
-        self.app.dispatch(UiEvent::Ime(event));
+        self.app.dispatch(UiEventData::Ime(event));
     }
 
     /// The row whose text is exactly `text`.
@@ -276,7 +278,7 @@ fn a_paste_goes_to_the_shell() {
     let opened = open();
     opened
         .app
-        .dispatch(UiEvent::Paste("echo pasted-$((2*3))".to_string()));
+        .dispatch(UiEventData::Paste("echo pasted-$((2*3))".to_string()));
     opened.enter();
     opened.wait("what the pasted command prints", |text| {
         text.contains("pasted-6")
@@ -552,8 +554,8 @@ fn press_with(
         element: Default::default(),
         active_pointers: Default::default(),
     };
-    app.dispatch(UiEvent::PointerDown(event(MouseEventButtons::Primary)));
-    app.dispatch(UiEvent::PointerUp(event(MouseEventButtons::None)));
+    app.dispatch(UiEventData::PointerDown(event(MouseEventButtons::Primary)));
+    app.dispatch(UiEventData::PointerUp(event(MouseEventButtons::None)));
 }
 
 #[test]

@@ -21,7 +21,7 @@ use horizon_control::host::executor::ControlRequest;
 use horizon_ui::App;
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{
-    BlitzKeyEvent, BlitzWheelDelta, BlitzWheelEvent, KeyState, PointerCoords, UiEvent,
+    BlitzKeyEvent, BlitzWheelDelta, BlitzWheelEvent, KeyState, PointerCoords, UiEventData,
 };
 use horizon_ui::testing::{click_at, move_to};
 use horizon_workspace::{SessionId, Workspace};
@@ -261,7 +261,7 @@ impl Opened {
             client_y: 300.,
         };
         move_to(&self.app, 400., 300.);
-        self.app.dispatch(UiEvent::Wheel(BlitzWheelEvent {
+        self.app.dispatch(UiEventData::Wheel(BlitzWheelEvent {
             delta: BlitzWheelDelta::Pixels(0., -down),
             phase: Default::default(),
             source: Default::default(),
@@ -279,7 +279,7 @@ impl Opened {
         if shift {
             modifiers |= Modifiers::SHIFT;
         }
-        self.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
+        self.app.dispatch(UiEventData::KeyDown(BlitzKeyEvent {
             key: Key::Named(key),
             code,
             modifiers,
@@ -294,7 +294,7 @@ impl Opened {
 
     /// Permits what the question over the workspace asks, with its key.
     fn permit(&self) {
-        self.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
+        self.app.dispatch(UiEventData::KeyDown(BlitzKeyEvent {
             key: Key::Character("y".into()),
             code: Code::KeyY,
             modifiers: Modifiers::default(),
@@ -1155,7 +1155,7 @@ fn keys_move_between_the_field_and_the_view() {
                 .is_some()
         );
     }
-    opened.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
+    opened.app.dispatch(UiEventData::KeyDown(BlitzKeyEvent {
         key: Key::Character("x".into()),
         code: Code::KeyX,
         modifiers: Modifiers::default(),
@@ -1225,7 +1225,7 @@ fn what_is_selected_in_the_conversation_is_copied() {
         (horizon_ui::El(paragraph), 0),
         (horizon_ui::El(paragraph), 6),
     );
-    opened.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
+    opened.app.dispatch(UiEventData::KeyDown(BlitzKeyEvent {
         key: Key::Character("c".into()),
         code: Code::KeyC,
         modifiers: Modifiers::CONTROL,
@@ -1659,7 +1659,7 @@ fn another_agents_program_is_started_once_its_person_permits_it() {
         horizon_ui::testing::paint(&opened.app).write_ppm(path);
     }
     assert!(text.contains(&format!("{program} --name other")), "{text}");
-    opened.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
+    opened.app.dispatch(UiEventData::KeyDown(BlitzKeyEvent {
         key: Key::Character("y".into()),
         code: Code::KeyY,
         modifiers: Modifiers::default(),

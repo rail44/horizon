@@ -20,7 +20,8 @@ use horizon::workspace::{Opening, Shell};
 use horizon_ui::App;
 use horizon_ui::blitz_dom::{NodeId, local_name};
 use horizon_ui::blitz_traits::events::{
-    BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, PointerCoords, UiEvent,
+    BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, PointerCoords,
+    UiEventData,
 };
 use keyboard_types::{Key, Modifiers, NamedKey};
 
@@ -267,9 +268,9 @@ fn a_link_to_an_image_clicked_in_a_terminal_with_the_platform_s_key_opens_it() {
         element: Default::default(),
         active_pointers: Default::default(),
     };
-    (opened.app).dispatch(UiEvent::PointerMove(event(MouseEventButtons::None)));
-    (opened.app).dispatch(UiEvent::PointerDown(event(MouseEventButtons::Primary)));
-    (opened.app).dispatch(UiEvent::PointerUp(event(MouseEventButtons::None)));
+    (opened.app).dispatch(UiEventData::PointerMove(event(MouseEventButtons::None)));
+    (opened.app).dispatch(UiEventData::PointerDown(event(MouseEventButtons::Primary)));
+    (opened.app).dispatch(UiEventData::PointerUp(event(MouseEventButtons::None)));
     opened.until("the image", || opened.images().len() == 1);
     assert!(
         opened

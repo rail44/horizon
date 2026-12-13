@@ -39,7 +39,7 @@ use blitz_dom::{Document, NodeId};
 use blitz_paint::paint_scene;
 use blitz_shell::{BlitzApplication, BlitzShellEvent, BlitzShellProvider, BlitzShellProxy, View};
 use blitz_shell::{WindowConfig, create_default_event_loop};
-use blitz_traits::events::UiEvent;
+use blitz_traits::events::{UiEvent, UiEventData};
 use blitz_traits::shell::{ClipboardError, FileDialogFilter, ShellProvider};
 use winit::application::ApplicationHandler;
 use winit::cursor::CursorIcon;
@@ -67,7 +67,9 @@ pub fn run(document: Box<dyn Document>) {
         image_reads: HashMap::new(),
         animation_frames: HashMap::new(),
     };
-    event_loop.run_app(application).expect("the event loop");
+    event_loop
+        .run_app(Box::new(application))
+        .expect("the event loop");
 }
 
 thread_local! {
@@ -250,7 +252,8 @@ impl Application {
         if let Ok(text) = text
             && let Some(view) = self.inner.windows.get_mut(&window_id)
         {
-            view.doc.handle_ui_event(UiEvent::Paste(text));
+            view.doc
+                .handle_ui_event(UiEvent::new(UiEventData::Paste(text), view.now()));
             self.draw_again(window_id);
         }
         true
@@ -335,10 +338,19 @@ impl ApplicationHandler for Application {
                 view.request_redraw();
             }
         }
-        event_loop.set_control_flow(match self.animation_frames.values().min() {
-            Some(next) => ControlFlow::WaitUntil(*next),
-            None => ControlFlow::Wait,
-        });
+        let mut next = self.animation_frames.values().copied().min();
+        for view in self.inner.windows.values() {
+            if let Some(at) = view.doc.inner().needs_wakeup_at() {
+                let remaining = at - view.now();
+                if remaining.is_zero() {
+                    view.request_redraw();
+                } else {
+                    let deadline = now + remaining;
+                    next = Some(next.map_or(deadline, |next| next.min(deadline)));
+                }
+            }
+        }
+        event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
     fn proxy_wake_up(&mut self, event_loop: &dyn ActiveEventLoop) {
@@ -390,7 +402,7 @@ fn complete_resume(view: &mut View<Renderer>) -> bool {
 
     // Resync the renderer to the current viewport: resizes that arrived
     // while the renderer was pending did not reach it.
-    let animation_time = view.current_animation_time();
+    let animation_time = view.now();
     horizon_ui::frame(animation_time);
     let mut inner = view.doc.inner_mut();
     let (width, height) = inner.viewport().window_size;
@@ -463,7 +475,7 @@ fn redraw(view: &mut View<Renderer>) -> bool {
         return false;
     }
 
-    let animation_time = view.current_animation_time();
+    let animation_time = view.now();
     horizon_ui::frame(animation_time);
 
     let is_visible = view.is_visible;

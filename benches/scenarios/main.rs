@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 use anyrender::PaintScene;
 use horizon_ui::blitz_traits::events::{
     BlitzImeEvent, BlitzKeyEvent, BlitzWheelDelta, BlitzWheelEvent, KeyState, PointerCoords,
-    UiEvent,
+    UiEventData,
 };
 use horizon_ui::{App, El};
 use keyboard_types::{Key, Modifiers, NamedKey};
@@ -226,7 +226,7 @@ pub fn key(app: &App, key: Key, modifiers: Modifiers) {
         }
         _ => None,
     };
-    app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
+    app.dispatch(UiEventData::KeyDown(BlitzKeyEvent {
         text,
         key,
         code: keyboard_types::Code::Unidentified,
@@ -252,13 +252,13 @@ pub fn named(app: &App, named: NamedKey) {
 
 /// Text as an input method commits it into the focused field.
 pub fn commit(app: &App, text: &str) {
-    app.dispatch(UiEvent::Ime(BlitzImeEvent::Commit(text.to_string())));
+    app.dispatch(UiEventData::Ime(BlitzImeEvent::Commit(text.to_string())));
 }
 
 /// The wheel turned at a point of the page, `up` pixels towards the top.
 pub fn wheel(app: &App, at: (f32, f32), up: f64) {
     horizon_ui::testing::move_to(app, at.0, at.1);
-    app.dispatch(UiEvent::Wheel(BlitzWheelEvent {
+    app.dispatch(UiEventData::Wheel(BlitzWheelEvent {
         delta: BlitzWheelDelta::Pixels(0., up),
         phase: Default::default(),
         source: Default::default(),

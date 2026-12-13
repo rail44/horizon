@@ -6,9 +6,10 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use any_spawner::Executor;
-use blitz_dom::{BaseDocument, Document, DocumentConfig, EventDriver, NodeId, UserAgentStylesheet};
-use blitz_traits::events::UiEvent;
+use blitz_dom::{BaseDocument, Document, DocumentConfig, EventDriver, UserAgentStylesheet};
+use blitz_traits::events::{UiEvent, UiEventData};
 use blitz_traits::shell::{ColorScheme, Viewport};
+use blitz_traits::time::Timestamp;
 use reactive_graph::owner::Owner;
 
 use crate::dispatch::Dispatch;
@@ -105,7 +106,10 @@ impl App {
     /// [`resolve`](Self::resolve) with the clock CSS animations run on at
     /// `seconds`.
     pub fn resolve_at(&self, seconds: f64) {
-        frame_of(&self.shared, seconds);
+        frame_of(
+            &self.shared,
+            Timestamp::from_duration(std::time::Duration::from_secs_f64(seconds)),
+        );
     }
 
     /// How many things the layer keeps by element (handlers, and what
@@ -131,22 +135,12 @@ impl App {
 
     /// Hands the document an input event, runs the handlers it reaches and
     /// then the effects of what they wrote.
-    pub fn dispatch(&self, event: UiEvent) {
-        // Where a button went down or came up, and whether it went down.
-        let pressed = match &event {
-            UiEvent::PointerDown(pointer) => Some((pointer.page_x(), pointer.page_y(), true)),
-            UiEvent::PointerUp(pointer) => Some((pointer.page_x(), pointer.page_y(), false)),
-            _ => None,
-        };
-        // A release of a captured pointer is the capturing element's, not
-        // that of what is under it.
-        let captured = match &event {
-            UiEvent::PointerUp(pointer) => {
-                (self.shared.document.borrow()).pointer_capture_target(pointer.id)
-            }
-            _ => None,
-        };
-        if let UiEvent::Paste(text) = &event {
+    pub fn dispatch(&self, data: UiEventData) {
+        self.dispatch_event(UiEvent::new(data, self.shared.clock.get()));
+    }
+
+    fn dispatch_event(&self, event: UiEvent) {
+        if let UiEventData::Paste(text) = &event.data {
             let focused = self.shared.document.borrow().get_focussed_node_id();
             let taker = focused.and_then(|id| self.shared.pastes.borrow().get(&id).cloned());
             if let Some(taker) = taker {
@@ -159,33 +153,39 @@ impl App {
         // (What finds its target from the layout, as a pointer's events
         // do, is handed a document laid out as it is.)
         if matches!(
-            event,
-            UiEvent::PointerMove(_)
-                | UiEvent::PointerUp(_)
-                | UiEvent::PointerDown(_)
-                | UiEvent::PointerCancel(_)
-                | UiEvent::PointerLeave(_)
-                | UiEvent::Wheel(_)
-                | UiEvent::DragOver(_)
-                | UiEvent::DragLeave(_)
-                | UiEvent::Drop(_)
+            event.data,
+            UiEventData::PointerMove(_)
+                | UiEventData::PointerUp(_)
+                | UiEventData::PointerDown(_)
+                | UiEventData::PointerCancel(_)
+                | UiEventData::PointerLeave(_)
+                | UiEventData::Wheel(_)
+                | UiEventData::DragOver(_)
+                | UiEventData::DragLeave(_)
+                | UiEventData::Drop(_)
         ) {
             crate::frame::lay_out_if_written(&self.shared);
         }
         let mut document = self.shared.document.clone();
         let handler = Dispatch(self.shared.clone());
-        self.shared.prevented.set(false);
-        let released = matches!(event, UiEvent::PointerUp(_) | UiEvent::PointerCancel(_));
+        let previous_focus = matches!(event.data, UiEventData::PointerDown(_))
+            .then(|| document.borrow().get_focussed_node_id())
+            .flatten();
+        let released = matches!(
+            event.data,
+            UiEventData::PointerUp(_) | UiEventData::PointerCancel(_)
+        );
         EventDriver::new(&mut document as &mut dyn Document, handler).handle_ui_event(event);
         // (The click of the release, if any, was heard in it.)
         if released {
             self.shared.pressed.take();
         }
-        let prevented = self.shared.prevented.replace(false);
-        match pressed {
-            Some((x, y, true)) if !prevented => self.focus_on_press(x, y),
-            Some((x, y, false)) => self.focus_from(x, y, captured),
-            _ => {}
+        // Keep keys routed to the current view when a press lands on the page background.
+        if let Some(id) = previous_focus {
+            let mut doc = document.borrow_mut();
+            if doc.get_focussed_node_id().is_none() && doc.get_node(id).is_some() {
+                doc.set_focus_to(id);
+            }
         }
         crate::frame::flush_pending_events(&self.shared);
         enter(&self.shared);
@@ -196,71 +196,12 @@ impl App {
         self.run_effects();
     }
 
-    /// A press gives the focus to the nearest thing around it that can
-    /// take it, as a browser does when the button goes down. blitz-dom
-    /// moves the focus on a press only into a text field it lands on, so a
-    /// field would keep the focus through a press, or a drag selecting
-    /// text, anywhere else. DioxusLabs/blitz#1213 (open) moves the focus
-    /// this way in blitz-dom itself; this goes once a Blitz with it is in.
-    /// A handler that prevents the press's default keeps the focus where it
-    /// is, as there. Unlike there, so does a press with nothing around it
-    /// that can take the focus: with the page itself focused, keys reach
-    /// no view and not the shell either.
-    fn focus_on_press(&self, x: f32, y: f32) {
-        let mut document = self.shared.document.borrow_mut();
-        let Some(found) = nearest_focusable(&document, x, y) else {
-            return;
-        };
-        if document.get_focussed_node_id() != Some(found) {
-            document.set_focus_to(found);
-        }
-    }
-
-    /// A click on something that cannot take focus leaves the page itself
-    /// focused (blitz-dom drops the focus then), and keys then go to the
-    /// page and to no view. A browser gives the focus to the nearest thing
-    /// around the press that can take it; this does that. Around the
-    /// element that had the pointer captured, where it had: the release of
-    /// a drag is that element's, wherever the pointer went.
-    fn focus_from(&self, x: f32, y: f32, captured: Option<NodeId>) {
-        let mut document = self.shared.document.borrow_mut();
-        let on_a_view = document.get_focussed_node_id().is_some_and(|id| {
-            let tag = document.get_node(id).and_then(|node| node.element_data());
-            tag.is_some_and(|element| !matches!(&*element.name.local, "html" | "body"))
-        });
-        if on_a_view {
-            return;
-        }
-        let from = captured.or_else(|| document.hit(x, y).map(|hit| hit.node_id));
-        if let Some(found) = focusable_around(&document, from) {
-            document.set_focus_to(found);
-        }
-    }
-
     /// Where the text being edited is, in the page's CSS pixels: the text
     /// being composed if there is some, the caret otherwise. `None` unless
     /// a text input has focus.
     pub fn ime_cursor_area(&self) -> Option<(f32, f32, f32, f32)> {
         ime_cursor_area(&self.shared.document.borrow())
     }
-}
-
-/// The element at `(x, y)`, or the nearest one around it, that can take
-/// the focus.
-fn nearest_focusable(document: &BaseDocument, x: f32, y: f32) -> Option<NodeId> {
-    focusable_around(document, document.hit(x, y).map(|hit| hit.node_id))
-}
-
-/// `node`, or the nearest element around it, that can take the focus.
-fn focusable_around(document: &BaseDocument, mut node: Option<NodeId>) -> Option<NodeId> {
-    while let Some(id) = node {
-        let found = document.get_node(id)?;
-        if found.is_focussable() {
-            return Some(id);
-        }
-        node = found.parent;
-    }
-    None
 }
 
 /// An [`App`] as the document a shell shows: input goes through the
@@ -277,7 +218,7 @@ impl Document for Live {
     }
 
     fn handle_ui_event(&mut self, event: UiEvent) {
-        self.0.dispatch(event);
+        self.0.dispatch_event(event);
     }
 
     /// Whether there is something to draw: the document was written to,

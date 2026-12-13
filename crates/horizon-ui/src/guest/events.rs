@@ -248,6 +248,7 @@ pub(super) fn dom_event(name: &str, target: NodeId, data: &EventData) -> Option<
         ("focusout", EventData::Focus) => DomEventData::FocusOut(BlitzFocusEvent),
         ("wheel", EventData::Wheel(wheel)) => DomEventData::Wheel(wheel_event(wheel)),
         ("scroll", EventData::Scroll(scroll)) => DomEventData::Scroll(scroll_event(scroll)),
+        ("scrollend", EventData::Scroll(scroll)) => DomEventData::ScrollEnd(scroll_event(scroll)),
         ("resize", EventData::Resize(resize)) => DomEventData::Resize(resize_event(resize)),
         ("composition", EventData::Ime(ime)) => DomEventData::Ime(ime_event(ime)),
         (_, EventData::Drag(drag)) => drag_data(name, drag)?,
@@ -257,5 +258,10 @@ pub(super) fn dom_event(name: &str, target: NodeId, data: &EventData) -> Option<
         (_, EventData::Pointer(pointer)) => pointer_data(name, pointer)?,
         _ => return None,
     };
-    Some(DomEvent::new(target, data, EventDispatchSource::Input))
+    Some(DomEvent::new(
+        target,
+        data,
+        EventDispatchSource::Input,
+        blitz_traits::time::Timestamp::ZERO,
+    ))
 }

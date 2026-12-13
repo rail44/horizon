@@ -71,7 +71,7 @@ remoc = { version = "=0.20.9", default-features = false, features = ["rtc"] }
 agent-client-protocol = { version = "=5.6.1", features = ["unstable_protocol_v2", "unstable_session_fork", "unstable_session_cursors", "unstable_session_options"] }
 # The UI stack: Blitz is a beta,
 # pinned to one release, and patched past it below only while a fix it
-# needs is not released. 0.3.0-beta.6 has every fix this needs (the
+# needs is not released. 0.3.0-beta.7 has every fix this needs (the
 # handling of a cancelled `pointerdown`, DioxusLabs/blitz#1641, and of a
 # resize between an element's creation and its first style, #1751): none
 # is patched in. Upstream's fix for hit testing through a clip
@@ -84,31 +84,16 @@ agent-client-protocol = { version = "=5.6.1", features = ["unstable_protocol_v2"
 # `taffy` below to the version the new one takes. Once upstream's own
 # rounding to the display's pixels is in (DioxusLabs/blitz#902),
 # `crates/horizon-ui/src/display_scale.rs` rounds no more.
-blitz-dom = "=0.3.0-beta.6"
-blitz-traits = "=0.3.0-beta.6"
-blitz-paint = { version = "=0.3.0-beta.6", features = ["custom-widget"] }
-blitz-shell = "=0.3.0-beta.6"
+blitz-dom = "=0.3.0-beta.7"
+blitz-traits = "=0.3.0-beta.7"
+blitz-paint = { version = "=0.3.0-beta.7", features = ["custom-widget"] }
+blitz-shell = "=0.3.0-beta.7"
 # The layout engine blitz-dom lays out with, at the version the Blitz
 # release above takes: `horizon-ui` rounds its layout again with it
 # (`crates/horizon-ui/src/display_scale.rs`), so moving Blitz moves this too.
-taffy = { version = "0.16.0", default-features = false, features = ["std", "content_size"] }
+taffy = { version = "0.16.1", default-features = false, features = ["std", "content_size"] }
 reactive_graph = { version = "0.2", features = ["effects"] }
 any_spawner = { version = "0.3", features = ["futures-executor"] }
-
-[patch.crates-io]
-# winit at upstream's master (2026-11-24), past its fix for Wayland
-# clipboard text (rust-windowing/winit db09864, "winit-wayland: fix some
-# text not being copied due to missing mime types"), not in a release yet. 0.31.0-beta.4 offers copied text as
-# `text/plain; charset=utf-8` and `text/plain` only, without the standard
-# `text/plain;charset=utf-8` or `UTF8_STRING`, so an application that reads
-# one of those pastes nothing of what Horizon copied. The crates move
-# together: winit-wayland alone leaves two winit-cores in the graph. Drop
-# these once a release has the fix.
-winit = { git = "https://github.com/rust-windowing/winit", rev = "b1a0534633c3afffd604c8ed7156e7d8617b266d" }
-winit-core = { git = "https://github.com/rust-windowing/winit", rev = "b1a0534633c3afffd604c8ed7156e7d8617b266d" }
-winit-common = { git = "https://github.com/rust-windowing/winit", rev = "b1a0534633c3afffd604c8ed7156e7d8617b266d" }
-winit-wayland = { git = "https://github.com/rust-windowing/winit", rev = "b1a0534633c3afffd604c8ed7156e7d8617b266d" }
-winit-x11 = { git = "https://github.com/rust-windowing/winit", rev = "b1a0534633c3afffd604c8ed7156e7d8617b266d" }
 
 [package]
 name = "horizon"
@@ -131,8 +116,8 @@ horizon-wire = { path = "crates/horizon-wire" }
 horizon-theme = { path = "crates/horizon-theme" }
 horizon-shell-runtime = { path = "crates/horizon-shell-runtime" }
 horizon-terminal-core = { path = "crates/horizon-terminal-core" }
-anyrender = "0.15"
-anyrender_vello = "0.16"
+anyrender = "0.16"
+anyrender_vello = "0.17"
 # A terminal draws the rows it keeps as pixels with Vello itself, on the
 # window's device (`src/terminal/store.rs`).
 vello = "0.12"
@@ -145,7 +130,7 @@ blitz-paint = { workspace = true }
 blitz-shell = { workspace = true, features = ["custom-widget"] }
 blitz-traits = { workspace = true }
 # The window's event loop around blitz-shell's (`src/application.rs`).
-winit = "=0.31.0-beta.4"
+winit = "=0.31.0-beta.5"
 crossbeam-channel = "0.5"
 ignore = "0.4"
 # Whether a `file://` link names a file on this machine (`src/workspace/links.rs`).
@@ -162,7 +147,7 @@ notify = "9"
 # `complex-scripts`: the word breaker with its dictionary for Chinese and
 # Japanese. Without it a debug build writes a warning to stderr for each
 # such run of text it shapes.
-parley = { version = "0.13", features = ["complex-scripts"] }
+parley = { version = "0.14", features = ["complex-scripts"] }
 peniko = "0.6"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

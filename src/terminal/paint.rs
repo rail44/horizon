@@ -458,7 +458,7 @@ fn glyphs(
         scene.draw_glyphs(
             font.font(),
             font.font_size(),
-            true,
+            anyrender::GlyphPixelSnap::Hinted,
             &[],
             kurbo::Vec2::default(),
             Fill::NonZero,

@@ -470,14 +470,16 @@ pub(super) fn payload(event: &DomEvent) -> EventData {
             buttons: wheel.buttons.bits(),
             modifiers: wheel.mods.bits(),
         }),
-        DomEventData::Scroll(scroll) => EventData::Scroll(dispatched::ScrollEvent {
-            top: scroll.scroll_top,
-            left: scroll.scroll_left,
-            width: scroll.scroll_width,
-            height: scroll.scroll_height,
-            client_width: scroll.client_width,
-            client_height: scroll.client_height,
-        }),
+        DomEventData::Scroll(scroll) | DomEventData::ScrollEnd(scroll) => {
+            EventData::Scroll(dispatched::ScrollEvent {
+                top: scroll.scroll_top,
+                left: scroll.scroll_left,
+                width: scroll.scroll_width,
+                height: scroll.scroll_height,
+                client_width: scroll.client_width,
+                client_height: scroll.client_height,
+            })
+        }
         DomEventData::Resize(resize) => EventData::Resize(dispatched::ResizeEvent {
             border_width: resize.border_box_width,
             border_height: resize.border_box_height,

@@ -11,7 +11,7 @@ use horizon_components::{
 };
 use horizon_theme_css::{Theme, themed};
 use horizon_ui::blitz_dom::NodeId;
-use horizon_ui::blitz_traits::events::{BlitzImeEvent, BlitzKeyEvent, KeyState, UiEvent};
+use horizon_ui::blitz_traits::events::{BlitzImeEvent, BlitzKeyEvent, KeyState, UiEventData};
 use horizon_ui::signal;
 use horizon_ui::testing::{Pointer, click_at, pointer};
 use horizon_ui::{App, Callback, Component, El, el};
@@ -79,7 +79,7 @@ fn click(app: &App, node: NodeId, across: f32, down: f32) {
 }
 
 fn key(app: &App, key: Key, modifiers: Modifiers) {
-    app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
+    app.dispatch(UiEventData::KeyDown(BlitzKeyEvent {
         key,
         code: keyboard_types::Code::Unidentified,
         modifiers,
@@ -551,7 +551,7 @@ fn a_picker_narrows_its_rows_by_what_is_typed_and_picks_one_by_key_or_click() {
     let heard = Rc::new(RefCell::new(Vec::new()));
     let app = open_with(|| words(heard.clone()));
     let typed = |text: &str| {
-        app.dispatch(UiEvent::Ime(BlitzImeEvent::Commit(text.to_string())));
+        app.dispatch(UiEventData::Ime(BlitzImeEvent::Commit(text.to_string())));
         app.run_effects();
         app.resolve();
     };
@@ -889,7 +889,7 @@ fn a_field_holds_its_value_and_sets_it_as_it_is_typed_in() {
 
     // Typed in, the value follows.
     click(&app, input.0, 0.9, 0.5);
-    app.dispatch(UiEvent::Ime(BlitzImeEvent::Commit("!".to_string())));
+    app.dispatch(UiEventData::Ime(BlitzImeEvent::Commit("!".to_string())));
     app.run_effects();
     app.resolve();
     assert_eq!(value.get_untracked(), "draft!");

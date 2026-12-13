@@ -119,7 +119,6 @@ impl Dispatch {
         captured(event, document);
         if PREVENTED.replace(false) {
             state.prevent_default();
-            self.0.prevented.set(true);
         }
         STOPPED.replace(false)
     }

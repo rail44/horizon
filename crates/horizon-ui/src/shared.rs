@@ -57,9 +57,6 @@ pub(crate) struct Shared {
     pub(crate) focus: Cell<Option<Focus>>,
     /// The elements to bring into view once the document is laid out.
     pub(crate) revealing: RefCell<Vec<NodeId>>,
-    /// Whether a handler of the input event being dispatched asked the
-    /// document not to do what it would have done with it.
-    pub(crate) prevented: Cell<bool>,
     /// Whether work done after a layout asked for another.
     pub(crate) relayout: Cell<bool>,
     /// The elements that take text without being text fields.
@@ -109,7 +106,7 @@ pub(crate) struct Shared {
     pub(crate) styled_at: Cell<f32>,
     /// The animation clock the last frame was laid out at: what a layout
     /// between frames (before an input event) runs at.
-    pub(crate) clock: Cell<f64>,
+    pub(crate) clock: Cell<blitz_traits::time::Timestamp>,
     /// The elements the main button's press went to, innermost first,
     /// until the button comes up: what a click is heard by is in them too.
     pub(crate) pressed: RefCell<Option<Vec<NodeId>>>,
@@ -119,7 +116,7 @@ impl Shared {
     pub(crate) fn new(document: BaseDocument) -> Self {
         Self {
             styled_at: Cell::new(document.viewport().scale()),
-            clock: Cell::new(0.0),
+            clock: Cell::default(),
             pressed: RefCell::default(),
             document: Rc::new(RefCell::new(document)),
             handlers: RefCell::default(),
@@ -128,7 +125,6 @@ impl Shared {
             dispatched: RefCell::default(),
             focus: Cell::new(None),
             revealing: RefCell::default(),
-            prevented: Cell::new(false),
             relayout: Cell::new(false),
             text_targets: RefCell::default(),
             composing_for: Cell::new(None),
