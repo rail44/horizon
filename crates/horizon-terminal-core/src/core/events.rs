@@ -85,15 +85,17 @@ impl EventSink {
         self.events.borrow_mut().title = Some(title).filter(|title| !title.is_empty());
     }
 
-    pub(super) fn clipboard_write(&self, text: &[u8]) {
+    pub(super) fn clipboard_write(&self, text: &[u8]) -> bool {
         if text.len() > OSC52_CLIPBOARD_WRITE_CAP {
-            return;
+            return false;
         }
         if let Ok(text) = std::str::from_utf8(text) {
             self.events
                 .borrow_mut()
                 .clipboard_writes
                 .push(text.to_string());
+            return true;
         }
+        false
     }
 }

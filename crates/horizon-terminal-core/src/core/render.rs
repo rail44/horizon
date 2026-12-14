@@ -20,15 +20,15 @@ use crate::types::{
     TerminalSelection, TerminalSelectionPoint, TerminalSize, TerminalStyle, TerminalUnderline,
 };
 
-pub(super) type Engine = Terminal<'static, 'static>;
+pub(super) type Engine = Terminal<'static>;
 
 /// Whether a mode is set, and not where the engine cannot say.
-pub(super) fn mode(terminal: &Engine, mode: Mode) -> bool {
+pub(super) fn mode(terminal: &Terminal<'_>, mode: Mode) -> bool {
     terminal.mode(mode).unwrap_or(false)
 }
 
 /// Whether the program asked for the mouse, in any of the ways there are.
-pub(super) fn mouse_mode(terminal: &Engine) -> bool {
+pub(super) fn mouse_mode(terminal: &Terminal<'_>) -> bool {
     [
         Mode::X10_MOUSE,
         Mode::NORMAL_MOUSE,
@@ -39,17 +39,17 @@ pub(super) fn mouse_mode(terminal: &Engine) -> bool {
     .any(|asked| mode(terminal, asked))
 }
 
-pub(super) fn alternate_screen(terminal: &Engine) -> bool {
+pub(super) fn alternate_screen(terminal: &Terminal<'_>) -> bool {
     matches!(terminal.active_screen(), Ok(Screen::Alternate))
 }
 
 /// How many rows of history there are above the live screen.
-fn history_rows(terminal: &Engine) -> usize {
+fn history_rows(terminal: &Terminal<'_>) -> usize {
     terminal.scrollback_rows().unwrap_or(0)
 }
 
 /// How many rows above the bottom the viewport is.
-pub(super) fn display_offset(terminal: &Engine) -> usize {
+pub(super) fn display_offset(terminal: &Terminal<'_>) -> usize {
     let Ok(bar) = terminal.scrollbar() else {
         return 0;
     };
@@ -94,7 +94,7 @@ impl Draw {
 }
 
 pub(super) fn snapshot_frame(
-    terminal: &Engine,
+    terminal: &Terminal<'_>,
     draw: &RefCell<Draw>,
     size: TerminalSize,
     shaped: Shaped,
@@ -139,7 +139,7 @@ pub(super) fn snapshot_frame(
 /// the engine does not mark changed, or one only the viewport moved to
 /// with nothing written since, is the row read before under its id.
 fn drawn(
-    terminal: &Engine,
+    terminal: &Terminal<'_>,
     draw: &mut Draw,
     rows: usize,
     top: usize,
@@ -262,7 +262,7 @@ fn drawn(
 /// The selection as the rows from `top` down show it: clamped to them, and
 /// none where it lies outside them.
 fn selection_in_rows(
-    terminal: &Engine,
+    terminal: &Terminal<'_>,
     top: usize,
     size: TerminalSize,
 ) -> Option<TerminalSelection> {
@@ -303,7 +303,7 @@ fn selection_in_rows(
 /// The colors the program has set over the defaults (OSC 4/10/11/12), by
 /// their place in the palette: what is set now, where it is not the
 /// default.
-fn palette_overrides(terminal: &Engine) -> Vec<(u16, [u8; 3])> {
+fn palette_overrides(terminal: &Terminal<'_>) -> Vec<(u16, [u8; 3])> {
     let mut set = Vec::new();
     if let (Ok(now), Ok(default)) = (terminal.color_palette(), terminal.default_color_palette()) {
         for index in 0..256usize {
@@ -337,7 +337,7 @@ fn palette_overrides(terminal: &Engine) -> Vec<(u16, [u8; 3])> {
 /// The styled spans of `row_count` rows from `top` down, `top` counted from
 /// the top of the whole buffer (history first).
 fn styled_rows(
-    terminal: &Engine,
+    terminal: &Terminal<'_>,
     top: usize,
     row_count: usize,
     columns: usize,
