@@ -1829,7 +1829,7 @@ fn with_an_agent_of_the_registry(digest: Option<&str>) -> (Opened, PathBuf) {
 fn with_an_agent_of_the_registry_counted(
     digest: Option<&str>,
 ) -> (Opened, PathBuf, Arc<std::sync::atomic::AtomicUsize>) {
-    let registry = with_a_registry(digest, true);
+    let registry = with_a_registry(digest, &["other"]);
     (registry.opened, registry.data, registry.downloads)
 }
 
@@ -1850,8 +1850,8 @@ struct Registry {
 }
 
 /// [`with_an_agent_of_the_registry`], the configuration naming the agent
-/// only where `named`.
-fn with_a_registry(digest: Option<&str>, named: bool) -> Registry {
+/// by each of `named`.
+fn with_a_registry(digest: Option<&str>, named: &[&str]) -> Registry {
     let downloads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let downloaded = downloads.clone();
     let version = Arc::new(std::sync::Mutex::new("1.0.0".to_string()));
@@ -1917,8 +1917,8 @@ fn with_a_registry(digest: Option<&str>, named: bool) -> Registry {
     });
     let agents = horizon::agent_program::AgentProgram::own(scripted());
     let mut config = support::permitting("agent", &agents);
-    if named {
-        support::name_agent(&mut config, "other", "registry = \"scripted-acp\"");
+    for name in named {
+        support::name_agent(&mut config, name, "registry = \"scripted-acp\"");
     }
     let grant = config.grants.extension.get_mut("agent").unwrap();
     grant.fetch = ["cdn.agentclientprotocol.com", "dl.example"]
@@ -2021,7 +2021,7 @@ impl Registry {
 /// unpacked taken away.
 #[test]
 fn an_agent_of_the_registry_is_installed_and_removed_from_the_list() {
-    let registry = with_a_registry(None, false);
+    let registry = with_a_registry(None, &[]);
     registry.list();
     registry.says("The ACP registry's index has not been fetched.");
     registry.key("u", false);
@@ -2051,7 +2051,7 @@ fn an_agent_of_the_registry_is_installed_and_removed_from_the_list() {
 #[test]
 fn an_agent_in_a_tarball_naming_its_root_is_installed() {
     use std::os::unix::fs::PermissionsExt;
-    let registry = with_a_registry(None, false);
+    let registry = with_a_registry(None, &[]);
     (registry.tarball).store(true, std::sync::atomic::Ordering::SeqCst);
     registry.list();
     registry.key("u", false);
@@ -2064,20 +2064,98 @@ fn an_agent_in_a_tarball_naming_its_root_is_installed() {
     assert_eq!(mode & 0o111, 0o111, "{mode:o}");
 }
 
+/// An agent of the registry that cannot be made ready is not named in the
+/// settings: its row says why, and offers it to install again.
+#[test]
+fn an_agent_that_fails_to_install_is_not_named_and_says_why() {
+    let registry = with_a_registry(Some(&"0".repeat(64)), &[]);
+    registry.list();
+    registry.key("u", false);
+    registry.says("An agent the test scripts");
+    registry.key("j", false);
+    registry.key("enter", false);
+    registry.says("its digest is not the registry's");
+    let written = std::fs::read_to_string(&registry.settings).unwrap_or_default();
+    assert!(!written.contains("scripted-acp"), "{written}");
+    let text = registry.opened.text();
+    assert!(
+        text.contains("Install") && !text.contains("Remove"),
+        "{text}"
+    );
+    assert!(!registry.unpacked().exists());
+}
+
+/// The list shows what was done to the registry elsewhere: the index a
+/// session's start fetched, and the agent it unpacked.
+#[test]
+fn the_list_shows_what_a_start_elsewhere_did_to_the_registry() {
+    use horizon::workspace::Modal;
+    let registry = with_a_registry(None, &["other"]);
+    registry.list();
+    registry.says("The ACP registry's index has not been fetched.");
+    let opened = &registry.opened;
+    let (answer, answers) = std::sync::mpsc::channel();
+    let request = ControlRequest::Invoke(Invoke {
+        command: "new".to_string(),
+        args: serde_json::json!({
+            "plugin": "agent", "directory": "/tmp", "activate": false,
+            "named": { "agent": "other" },
+        }),
+    });
+    (opened.shell).control_answering(&request, move |body| _ = answer.send(body));
+    opened.until("the question", || {
+        matches!(opened.shell.modal(), Some(Modal::Permit(_)))
+    });
+    opened.settle();
+    opened.permit();
+    named(the_answer(opened, &answers));
+    registry.says("An agent the test scripts");
+    let text = opened.text();
+    assert!(
+        text.contains("v1.0.0") && text.contains("as other"),
+        "{text}"
+    );
+    assert!(!text.contains("not unpacked"), "{text}");
+}
+
+/// An entry of the registry the settings name twice is listed under each
+/// name.
+#[test]
+fn an_agent_named_twice_is_listed_twice() {
+    let registry = with_a_registry(None, &["other", "another"]);
+    registry.list();
+    registry.key("u", false);
+    let both = || {
+        let text = registry.opened.text();
+        text.matches("An agent the test scripts").count() == 2
+            && text.contains("as other")
+            && text.contains("as another")
+    };
+    registry.opened.until("both rows", both);
+    // (Each row is chosen by itself.)
+    for _ in 0..2 {
+        registry.key("j", false);
+        registry.opened.settle();
+        assert_eq!(registry.opened.all("selected").len(), 1);
+    }
+}
+
 /// The index fetched to look at leaves the one kept, and what was
 /// unpacked, as they are, and says the version an installed agent would
 /// come to; updating keeps it, and unpacks the agent again as it says.
 #[test]
 fn the_list_says_what_an_update_brings_and_takes_it_when_asked() {
-    let registry = with_a_registry(None, true);
+    let registry = with_a_registry(None, &["other"]);
     registry.list();
     registry.key("u", false);
     registry.says("v1.0.0");
+    assert!(registry.opened.text().contains("binary · not unpacked"));
     registry.key("j", false);
     // (Unpacked once started, or made ready: here by an update of no
     // newer index.)
     registry.key("u", true);
     registry.says("Updated");
+    assert!(!registry.opened.text().contains("not unpacked"));
     let version = || std::fs::read_to_string(registry.unpacked().join(".version")).unwrap();
     assert_eq!(version(), "1.0.0");
     let downloads = || registry.downloads.load(std::sync::atomic::Ordering::SeqCst);
@@ -2085,8 +2163,8 @@ fn the_list_says_what_an_update_brings_and_takes_it_when_asked() {
 
     *registry.version.lock().unwrap() = "1.1.0".to_string();
     registry.key("u", false);
-    registry.says("→ v1.1.0");
-    assert!(registry.opened.text().contains("1 of the installed"));
+    registry.says("1 of the installed");
+    assert!(registry.opened.text().contains("→ v1.1.0"));
     assert_eq!((version().as_str(), downloads()), ("1.0.0", 1));
 
     registry.key("u", true);

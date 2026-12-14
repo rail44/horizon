@@ -12,20 +12,28 @@
 //!
 //! The fetching and the unpacking are done off the thread the
 //! extension's views are on (`crate::agent`'s `#[background]`
-//! functions): [`command`] and [`refresh`] call them, and wait. The work
-//! there is done in pieces, each yielding, so that what else is asked
-//! there goes on beside it.
+//! functions), where what is asked goes on side by side. The functions
+//! here that call them are on the views' thread, and do what changes an
+//! entry's files in turn, by entry, and what changes the index in turn
+//! ([`Turns`]): where two would write one file, the second waits. What is
+//! being done, and why the last of an entry failed, is kept there too
+//! ([`status`]), and each change of it or of the files told ([`moved`]),
+//! so every list shows it as it is. The work off the thread is done in
+//! pieces, each yielding, so that what else is asked there goes on
+//! beside it.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 
 use horizon_ui::guest::bindings::horizon::ui::{agent_program, files, network};
 use serde::Deserialize;
 
 use crate::agent::Ready;
-use crate::wait::Doing;
+use crate::wait::{Changes, Doing, Turns};
 
 /// Where the registry's index is.
 const INDEX: &str = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
@@ -98,9 +106,88 @@ thread_local! {
     /// The index being fetched: one fetch at a time, as it is written to
     /// one place.
     static FETCHING: Doing<(), Result<String, String>> = Doing::default();
-    /// The entries being made ready to start, by their ids: one at a time
-    /// each, as what an entry gives is written to places of its id.
+    /// The entries being made ready to start, by their ids: whoever asks
+    /// while one is is given how it ends.
     static READYING: Doing<String, Result<Ready, String>> = Doing::default();
+    /// What changes the files, in turn.
+    static TURNS: Turns<Lane> = Turns::default();
+    static STATUS: RefCell<Status> = RefCell::default();
+    /// Moved by each change of [`STATUS`], or of the files.
+    static MOVED: Rc<Changes> = Rc::default();
+}
+
+/// What is done in turn: what writes an entry's files, the index, or the
+/// icons.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Lane {
+    Entry(String),
+    Index,
+    Icons,
+}
+
+/// What is being done to the registry's files, and how it went.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Status {
+    /// By entry: what is being done to it, in a word.
+    pub doing: BTreeMap<String, &'static str>,
+    /// By entry: why the last that was done to it failed.
+    pub failed: BTreeMap<String, String>,
+    /// What is being done to the index, in a word.
+    pub index: Option<&'static str>,
+}
+
+/// What is being done, and how it went.
+pub fn status() -> Status {
+    STATUS.with(|status| status.borrow().clone())
+}
+
+/// The count of the changes of [`status`] and of the files.
+pub fn moved() -> Rc<Changes> {
+    MOVED.with(Rc::clone)
+}
+
+/// Changes the status, and says so.
+fn change(how: impl FnOnce(&mut Status)) {
+    STATUS.with(|status| how(&mut status.borrow_mut()));
+    MOVED.with(|moved| moved.moved());
+}
+
+/// Does `work` to the entry `id` in its turn, saying `word` of it
+/// meanwhile: how it ends is kept as why it failed, or clears that.
+async fn on_entry<T: 'static>(
+    id: &str,
+    word: &'static str,
+    work: impl Future<Output = Result<T, String>> + 'static,
+) -> Result<T, String> {
+    let id = id.to_string();
+    let turns = TURNS.with(Turns::clone);
+    turns
+        .take(Lane::Entry(id.clone()), move || async move {
+            change(|status| _ = status.doing.insert(id.clone(), word));
+            let how = work.await;
+            change(|status| {
+                status.doing.remove(&id);
+                match &how {
+                    Ok(_) => _ = status.failed.remove(&id),
+                    Err(error) => _ = status.failed.insert(id, error.clone()),
+                }
+            });
+            how
+        })
+        .await
+}
+
+/// Does `work` to the index in its turn, saying `word` of it meanwhile.
+async fn on_index<T: 'static>(word: &'static str, work: impl Future<Output = T> + 'static) -> T {
+    let turns = TURNS.with(Turns::clone);
+    turns
+        .take(Lane::Index, move || async move {
+            change(|status| status.index = Some(word));
+            let how = work.await;
+            change(|status| status.index = None);
+            how
+        })
+        .await
 }
 
 /// What a session of the agent the configuration names `agent` is shown
@@ -162,7 +249,7 @@ async fn download(url: &str, file: &Path) -> Result<[u8; 32], String> {
 /// kept: what an agent of it is started as from now.
 pub async fn refresh() -> Result<String, String> {
     let fetching = FETCHING.with(Doing::clone);
-    fetching.once((), crate::agent::fetch_index).await
+    (fetching.once((), || on_index("Fetching…", crate::agent::fetch_index()))).await
 }
 
 /// [`refresh`], as it is done in the background.
@@ -182,7 +269,7 @@ const LOOKED_AT: &str = "registry.json.next";
 async fn fetched_as(named: &str) -> Result<Index, String> {
     let place = place()?;
     std::fs::create_dir_all(&place).map_err(|error| error.to_string())?;
-    let fetched = place.join("registry.json.fetched");
+    let fetched = place.join(format!("{named}.fetched"));
     download(INDEX, &fetched).await?;
     let read = std::fs::read(&fetched).map_err(|error| error.to_string())?;
     let index: Index =
@@ -239,6 +326,8 @@ pub struct Listed {
     /// Its icon, an SVG's text, where it is kept.
     pub icon: Option<String>,
     pub start: Start,
+    /// The version of it unpacked, where one is.
+    pub unpacked: Option<String>,
 }
 
 /// Whether an index is kept.
@@ -249,9 +338,12 @@ pub fn kept() -> bool {
 /// The entries of the index kept, in its order.
 pub fn listed() -> Result<Vec<Listed>, String> {
     let platform = agent_program::platform();
+    let place = place()?;
     let entries = index()?.agents.into_iter().map(|entry| Listed {
         start: entry.start(&platform),
         icon: kept_icon(&entry.id),
+        unpacked: (inside(&entry.id).ok())
+            .and_then(|id| std::fs::read_to_string(place.join(id).join(".version")).ok()),
         id: entry.id,
         name: entry.name,
         version: entry.version,
@@ -276,43 +368,71 @@ pub fn newer() -> BTreeMap<String, String> {
 }
 
 /// Fetches the index to look at beside the one kept, which stays what
-/// agents are started as: as it is done in the background.
+/// agents are started as.
 pub async fn look() -> Result<(), String> {
+    on_index("Fetching…", crate::agent::look_at_index()).await
+}
+
+/// [`look`], as it is done in the background.
+pub async fn look_at_index() -> Result<(), String> {
     fetched_as(LOOKED_AT).await.map(|_| ())
 }
 
 /// Keeps the index looked at in place of the one kept, and makes each of
-/// `ids`, the entries in use, ready to start as it says: as it is done in
-/// the background. What could not be made ready is said, the rest done.
+/// `ids`, the entries in use, ready to start as it says. What could not
+/// be made ready is said, the rest done.
 pub async fn take(ids: Vec<String>) -> Result<(), String> {
+    on_index("Updating…", async move {
+        crate::agent::keep_looked_at().await?;
+        let mut failed = Vec::new();
+        for id in ids {
+            let made = crate::agent::make_ready(id.clone());
+            if let Err(error) = on_entry(&id, "Updating…", made).await {
+                failed.push(error);
+            }
+        }
+        match failed.is_empty() {
+            true => Ok(()),
+            false => Err(failed.join("; ")),
+        }
+    })
+    .await
+}
+
+/// Keeps the index looked at, where there is one, in place of the one
+/// kept: as it is done in the background.
+pub async fn keep_looked_at() -> Result<(), String> {
     let place = place()?;
     let looked_at = place.join(LOOKED_AT);
-    if looked_at.is_file() {
-        std::fs::rename(&looked_at, place.join(KEPT)).map_err(|error| error.to_string())?;
-    }
-    let mut failed = Vec::new();
-    for id in ids {
-        if let Err(error) = make_ready(id).await {
-            failed.push(error);
-        }
-    }
-    match failed.is_empty() {
-        true => Ok(()),
-        false => Err(failed.join("; ")),
+    match looked_at.is_file() {
+        true => std::fs::rename(&looked_at, place.join(KEPT)).map_err(|error| error.to_string()),
+        false => Ok(()),
     }
 }
 
-/// Fetches the icon of each entry of the index kept that has none kept:
-/// as it is done in the background.
+/// Fetches the icon of each entry of the index kept that has none kept.
 pub async fn fetch_icons() {
+    let turns = TURNS.with(Turns::clone);
+    let fetched = turns.take(Lane::Icons, crate::agent::fetch_icons).await;
+    if fetched.is_ok() {
+        change(|_| ());
+    }
+}
+
+/// [`fetch_icons`], as it is done in the background.
+pub async fn fetch_missing_icons() {
     for entry in index().map(|index| index.agents).unwrap_or_default() {
         icon(&entry).await;
     }
 }
 
-/// Takes away what was unpacked of the entry `id`: as it is done in the
-/// background.
-pub async fn discard(id: String) -> Result<(), String> {
+/// Takes away what was unpacked of the entry `id`.
+pub async fn discard(id: &str) -> Result<(), String> {
+    on_entry(id, "Removing…", crate::agent::discard(id.to_string())).await
+}
+
+/// [`discard`], as it is done in the background.
+pub async fn discard_unpacked(id: String) -> Result<(), String> {
     let directory = place()?.join(inside(&id)?);
     match std::fs::remove_dir_all(&directory) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
@@ -335,18 +455,22 @@ pub async fn command(agent: &str, id: &str) -> Result<Vec<String>, String> {
         name,
         icon,
         command,
-    } = ready(id).await?;
+    } = ready(id, "Starting…").await?;
     let shown = Shown { name, icon };
     SHOWN.with(|kept| kept.borrow_mut().insert(agent.to_string(), shown));
     Ok(command)
 }
 
-/// Makes the registry's entry `id` ready to start, and gives what it is
-/// started as.
-pub async fn ready(id: &str) -> Result<Ready, String> {
+/// Makes the registry's entry `id` ready to start, saying `word` of it
+/// meanwhile, and gives what it is started as.
+pub async fn ready(id: &str, word: &'static str) -> Result<Ready, String> {
     let readying = READYING.with(Doing::clone);
     let made = id.to_string();
-    (readying.once(id.to_string(), move || crate::agent::make_ready(made))).await
+    let work = move || async move {
+        let making = crate::agent::make_ready(made.clone());
+        on_entry(&made, word, making).await
+    };
+    (readying.once(id.to_string(), work)).await
 }
 
 /// The registry's entry `id` made ready to start, as it is done in the

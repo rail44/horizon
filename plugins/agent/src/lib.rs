@@ -67,28 +67,26 @@ mod agent {
     /// Fetches the ACP registry's index to look at beside the one kept.
     #[background]
     pub async fn look_at_index() -> Result<(), String> {
-        crate::registry::look().await
+        crate::registry::look_at_index().await
     }
 
-    /// Keeps the ACP registry's index looked at in place of the one
-    /// kept, and makes each of `ids`, its entries in use, ready to start
-    /// as it says.
+    /// Keeps the ACP registry's index looked at in place of the one kept.
     #[background]
-    pub async fn take_index(ids: Vec<String>) -> Result<(), String> {
-        crate::registry::take(ids).await
+    pub async fn keep_looked_at() -> Result<(), String> {
+        crate::registry::keep_looked_at().await
     }
 
     /// Fetches the icons of the ACP registry's entries that are not kept.
     #[background]
     pub async fn fetch_icons() -> Result<(), String> {
-        crate::registry::fetch_icons().await;
+        crate::registry::fetch_missing_icons().await;
         Ok(())
     }
 
     /// Takes away what was unpacked of the ACP registry's entry `id`.
     #[background]
     pub async fn discard(id: String) -> Result<(), String> {
-        crate::registry::discard(id).await
+        crate::registry::discard_unpacked(id).await
     }
 
     use std::rc::Rc;

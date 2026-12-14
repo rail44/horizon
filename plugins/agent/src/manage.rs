@@ -2,11 +2,15 @@
 //! (`docs/agent-as-extension-design.md`, "Agents from the ACP registry"):
 //! those the settings name, Horizon's own first, and under them the rest
 //! of the ACP registry's index as it is kept. One of the registry is
-//! installed -- named in the settings by its id, and made ready to start
-//! -- or removed, its settings' entry and what was unpacked of it taken
-//! away. The index is fetched again to look at beside the one kept, which
-//! says what versions the installed would come to, and kept in its place,
-//! with each installed made ready as it says, only when asked.
+//! installed -- made ready to start, and then named in the settings by
+//! its id -- or removed, its settings' entry and what was unpacked of it
+//! taken away. The index is fetched again to look at beside the one kept,
+//! which says what versions the installed would come to, and kept in its
+//! place, with each installed made ready as it says, only when asked.
+//! What is being done to the registry's files, wherever it was asked,
+//! and why the last of an entry failed, are the registry's
+//! ([`registry::status`]): each list shows them, and reads the files
+//! again as they change.
 
 use std::collections::BTreeMap;
 
@@ -20,7 +24,7 @@ use horizon_ui::keys::Key;
 use horizon_ui::{Accessor, Callback, Component, El, Keyed, Setter, effect, el, memo, signal};
 
 use crate::agents::Agent;
-use crate::registry::{self, Listed, Start};
+use crate::registry::{self, Listed, Start, Status};
 
 mod styles {
     horizon_ui::css_module! {"
@@ -61,6 +65,7 @@ mod styles {
         .about { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap;
                  text-overflow: ellipsis; font-size: var(--meta-size);
                  line-height: var(--meta-line); color: var(--text-muted); }
+        .about.failed { color: var(--danger); }
         .under { flex: none; white-space: nowrap; font-size: var(--micro-size);
                  line-height: var(--micro-line); color: var(--text-subtle); }
         .side { flex: none; display: flex; align-items: center; min-height: var(--body-line);
@@ -114,6 +119,8 @@ struct Row {
     kind: Kind,
     /// What is being done to it, in a word.
     doing: Option<&'static str>,
+    /// Why the last that was done to it failed.
+    failed: Option<String>,
 }
 
 impl Keyed for Row {
@@ -140,8 +147,7 @@ struct Read<'a> {
     listed: &'a [Listed],
     /// The versions the index looked at names, by entry.
     newer: &'a BTreeMap<String, String>,
-    /// What is being done, by entry.
-    doing: &'a BTreeMap<String, &'static str>,
+    status: &'a Status,
 }
 
 /// How an entry of the registry is said to start.
@@ -156,8 +162,13 @@ fn runs(start: Start) -> &'static str {
 /// The agents a session can be of, and then the rest of the registry's.
 fn rows(read: &Read) -> (Vec<Row>, Vec<Row>) {
     let entry = |id: &str| read.listed.iter().find(|listed| listed.id == id);
+    let doing = |id: &str| read.status.doing.get(id).copied();
+    let failed = |id: &str| read.status.failed.get(id).cloned();
+    // (The settings name each agent once; the registry's entry may be
+    // named by more than one.)
+    let named_key = |name: &str| format!("agent:{name}");
     let of_entry = |listed: &Listed, kind: Kind, named: Option<&str>| Row {
-        key: format!("registry:{}", listed.id),
+        key: named.map_or_else(|| format!("registry:{}", listed.id), named_key),
         id: Some(listed.id.clone()),
         icon: listed.icon.clone(),
         name: listed.name.clone(),
@@ -166,10 +177,20 @@ fn rows(read: &Read) -> (Vec<Row>, Vec<Row>) {
             .filter(|_| kind == Kind::Installed)
             .cloned(),
         about: listed.description.clone(),
-        under: format!("{} · {}", listed.id, runs(listed.start)),
+        under: {
+            let unpacked = match (kind, listed.start, &listed.unpacked) {
+                (Kind::Installed, Start::Binary, None) => " · not unpacked".to_string(),
+                (Kind::Installed, Start::Binary, Some(unpacked)) if *unpacked != listed.version => {
+                    format!(" · v{unpacked} unpacked")
+                }
+                _ => String::new(),
+            };
+            format!("{} · {}{unpacked}", listed.id, runs(listed.start))
+        },
         named: named.map(String::from),
         kind,
-        doing: read.doing.get(&listed.id).copied(),
+        doing: doing(&listed.id),
+        failed: failed(&listed.id),
     };
     let mut ours = Vec::new();
     for agent in read.agents {
@@ -177,7 +198,7 @@ fn rows(read: &Read) -> (Vec<Row>, Vec<Row>) {
             Some(id) => match entry(id) {
                 Some(listed) => of_entry(listed, Kind::Installed, Some(&agent.name)),
                 None => Row {
-                    key: format!("registry:{id}"),
+                    key: named_key(&agent.name),
                     id: Some(id.to_string()),
                     icon: None,
                     name: crate::agents::display_name(&agent.name).to_string(),
@@ -187,13 +208,14 @@ fn rows(read: &Read) -> (Vec<Row>, Vec<Row>) {
                     under: id.to_string(),
                     named: Some(agent.name.clone()),
                     kind: Kind::Installed,
-                    doing: read.doing.get(id).copied(),
+                    doing: doing(id),
+                    failed: failed(id),
                 },
             },
             None => {
                 let own = agent.name == read.own;
                 Row {
-                    key: format!("command:{}", agent.name),
+                    key: named_key(&agent.name),
                     id: None,
                     icon: None,
                     name: crate::agents::display_name(&agent.name).to_string(),
@@ -207,6 +229,7 @@ fn rows(read: &Read) -> (Vec<Row>, Vec<Row>) {
                     named: None,
                     kind: if own { Kind::Own } else { Kind::Command },
                     doing: None,
+                    failed: None,
                 }
             }
         });
@@ -224,7 +247,7 @@ fn rows(read: &Read) -> (Vec<Row>, Vec<Row>) {
 /// What the list is asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Act {
-    /// Names the registry's entry in the settings, and makes it ready.
+    /// Makes the registry's entry ready, and names it in the settings.
     Install(String),
     /// Takes the registry's entry out of the settings, and what was
     /// unpacked of it away.
@@ -246,11 +269,8 @@ struct State {
     set_listed: Setter<Vec<Listed>>,
     /// The versions the index looked at names, by entry.
     set_newer: Setter<BTreeMap<String, String>>,
-    /// What is being done, by entry.
-    set_doing: Setter<BTreeMap<String, &'static str>>,
-    /// What is being done to the index, in a word.
-    set_working: Setter<Option<&'static str>>,
-    /// How the last thing done went, and whether it failed.
+    set_status: Setter<Status>,
+    /// How the last thing done here went, and whether it failed.
     set_said: Setter<Option<(String, bool)>>,
     /// The row the keys act on, by its key: the first, where none was
     /// picked or the one picked is gone.
@@ -259,10 +279,26 @@ struct State {
 }
 
 impl State {
-    /// Reads the index kept, and the one looked at, again.
+    /// Reads the index kept, the one looked at, and what is being done,
+    /// again.
     fn read(self) {
         self.set_listed.set(registry::listed().unwrap_or_default());
         self.set_newer.set(registry::newer());
+        self.set_status.set(registry::status());
+    }
+
+    /// Reads again each time the registry's files, or what is being done
+    /// to them, change.
+    fn follow(self) {
+        let moved = registry::moved();
+        let mut seen = moved.now();
+        horizon_ui::guest::spawn(async move {
+            loop {
+                moved.past(seen).await;
+                seen = moved.now();
+                self.read();
+            }
+        });
     }
 
     fn agents(self) -> Vec<Agent> {
@@ -291,9 +327,9 @@ async fn install(state: State, id: String) -> Result<String, String> {
     if agents.iter().any(|agent| agent.name == id) {
         return Err(format!("the settings name an agent `{id}` already"));
     }
+    registry::ready(&id, "Installing…").await?;
     let entry = serde_json::json!({ "registry": id }).to_string();
     settings::set(vec!["agents".to_string(), id.clone()], entry).await?;
-    registry::ready(&id).await?;
     Ok(format!("Installed {id}"))
 }
 
@@ -304,7 +340,7 @@ async fn remove(state: State, id: String) -> Result<String, String> {
             settings::remove(vec!["agents".to_string(), agent.name]).await?;
         }
     }
-    crate::agent::discard(id.clone()).await?;
+    registry::discard(&id).await?;
     Ok(format!("Removed {id}"))
 }
 
@@ -312,7 +348,7 @@ async fn look(state: State) -> Result<String, String> {
     if !registry::kept() {
         return registry::refresh().await;
     }
-    crate::agent::look_at_index().await?;
+    registry::look().await?;
     let newer = registry::newer();
     let ours = state.installed();
     let ours = ours.iter().filter(|id| newer.contains_key(*id)).count();
@@ -324,37 +360,29 @@ async fn look(state: State) -> Result<String, String> {
 }
 
 async fn update(state: State) -> Result<String, String> {
-    crate::agent::take_index(state.installed()).await?;
+    registry::take(state.installed()).await?;
     Ok("Updated".to_string())
 }
 
 /// Does `act`, and says how it went.
 fn run(state: State, act: Act) {
-    let of_entry = match &act {
-        Act::Install(id) => Some((id.clone(), "Installing…")),
-        Act::Remove(id) => Some((id.clone(), "Removing…")),
-        Act::Look | Act::Update => None,
-    };
-    match &of_entry {
-        Some((id, doing)) => state
-            .set_doing
-            .update(|all| _ = all.insert(id.clone(), doing)),
-        None => state.set_working.set(Some(match act {
-            Act::Update => "Updating…",
-            _ => "Fetching…",
-        })),
-    }
     state.set_said.set(None);
     horizon_ui::guest::spawn(async move {
-        let how = match act {
-            Act::Install(id) => install(state, id).await,
-            Act::Remove(id) => remove(state, id).await,
-            Act::Look => look(state).await,
-            Act::Update => update(state).await,
+        // (The row the entry moves to stays chosen.)
+        let (how, moved_to) = match act {
+            Act::Install(id) => (
+                install(state, id.clone()).await,
+                Some(format!("agent:{id}")),
+            ),
+            Act::Remove(id) => (
+                remove(state, id.clone()).await,
+                Some(format!("registry:{id}")),
+            ),
+            Act::Look => (look(state).await, None),
+            Act::Update => (update(state).await, None),
         };
-        match of_entry {
-            Some((id, _)) => state.set_doing.update(|all| _ = all.remove(&id)),
-            None => state.set_working.set(None),
+        if let Some(moved_to) = moved_to.filter(|_| how.is_ok()) {
+            state.set_picked.set(Some(moved_to));
         }
         state.read();
         state.ended(how);
@@ -455,7 +483,16 @@ fn row(state: State, row: Accessor<Row>) -> El {
                 .child(
                     el("span")
                         .class(styles::ABOUT)
-                        .text(move || row.with(|row| row.about.clone())),
+                        .class(move || {
+                            row.with(|row| row.failed.is_some())
+                                .then_some(styles::FAILED)
+                        })
+                        .text(move || {
+                            row.with(|row| match &row.failed {
+                                Some(failed) => failed.clone(),
+                                None => row.about.clone(),
+                            })
+                        }),
                 )
                 .child(
                     el("span")
@@ -514,8 +551,8 @@ pub fn view() -> El {
     let settings = horizon_ui::guest::state(settings::settings());
     let (listed, set_listed) = signal(Vec::new());
     let (newer, set_newer) = signal(BTreeMap::new());
-    let (doing, set_doing) = signal(BTreeMap::new());
-    let (working, set_working) = signal(None);
+    let (status, set_status) = signal(Status::default());
+    let working = memo(move |_| status.with(|status| status.index));
     let (said, set_said) = signal(None);
     let (picked, set_picked) = signal(None::<String>);
     let (order, set_order) = signal(Vec::<Row>::new());
@@ -531,19 +568,16 @@ pub fn view() -> El {
         settings,
         set_listed,
         set_newer,
-        set_doing,
-        set_working,
+        set_status,
         set_said,
         chosen,
         set_picked,
     };
     state.read();
+    state.follow();
     // (The icons not kept yet are fetched, and the rows read again.)
     if listed.with_untracked(|listed| listed.iter().any(|listed| listed.icon.is_none())) {
-        horizon_ui::guest::spawn(async move {
-            let _ = crate::agent::fetch_icons().await;
-            state.read();
-        });
+        horizon_ui::guest::spawn(registry::fetch_icons());
     }
     let (query, set_query) = signal(String::new());
     let own = crate::agents::default_agent();
@@ -553,7 +587,7 @@ pub fn view() -> El {
             agents: &state.agents(),
             listed: &listed.get(),
             newer: &newer.get(),
-            doing: &doing.get(),
+            status: &status.get(),
         });
         let query = query.get();
         let narrowed = |rows: Vec<Row>| -> Vec<Row> {

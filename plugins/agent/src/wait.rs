@@ -1,5 +1,5 @@
 //! What the extension's tasks wait on: a value to come once, a count that
-//! moves, and how what another task does ends.
+//! moves, how what another task does ends, and a turn after the others'.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -160,5 +160,51 @@ impl<K: Eq + Hash + Clone + 'static, T: Clone + 'static> Doing<K, T> {
             }
         };
         outcome.ended().await
+    }
+}
+
+/// What is done in turn, by what it is done to: each waits for the one
+/// asked before it, for the same key, to end. Each is done as a task of
+/// its own, so a turn ends even where whoever asked no longer waits.
+pub struct Turns<K>(Rc<RefCell<HashMap<K, Rc<Outcome<()>>>>>);
+
+impl<K> Clone for Turns<K> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<K> Default for Turns<K> {
+    fn default() -> Self {
+        Self(Rc::default())
+    }
+}
+
+impl<K: Eq + Hash + Clone + 'static> Turns<K> {
+    /// What `work` makes, begun once what was asked before it for `key`
+    /// has ended.
+    pub async fn take<F, T>(&self, key: K, work: impl FnOnce() -> F) -> T
+    where
+        F: Future<Output = T> + 'static,
+        T: 'static,
+    {
+        let mine = Rc::new(Outcome::new());
+        let before = self.0.borrow_mut().insert(key.clone(), mine.clone());
+        let given = Slot::new();
+        let (turns, giving, work) = (self.0.clone(), given.clone(), work());
+        horizon_ui::guest::spawn_unowned(async move {
+            if let Some(before) = before {
+                before.ended().await;
+            }
+            let how = work.await;
+            let mut turns = turns.borrow_mut();
+            if turns.get(&key).is_some_and(|last| Rc::ptr_eq(last, &mine)) {
+                turns.remove(&key);
+            }
+            drop(turns);
+            mine.end(());
+            giving.fill(how);
+        });
+        given.take().await
     }
 }
