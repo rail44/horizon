@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use libghostty_vt::Terminal;
 use libghostty_vt::color as engine_color;
+use libghostty_vt::effect;
 use libghostty_vt::fmt::{Format, Formatter};
 use libghostty_vt::grid_ref::TrackedGridRef;
 use libghostty_vt::mode::Mode;
@@ -73,7 +74,73 @@ pub struct TerminalCore {
     /// whether one was let go since it was last asked.
     held_since: Rc<Cell<Option<Instant>>>,
     /// Where a selection began, kept on the text it began on, and its kind.
-    anchor: Option<(TrackedGridRef, TerminalSelectionKind)>,
+    anchor: Option<(TrackedGridRef<'static>, TerminalSelectionKind)>,
+}
+
+struct TerminalEffects {
+    events: EventSink,
+    size: Rc<Cell<TerminalSize>>,
+    render: Rc<RefCell<render::Draw>>,
+    held_frame: Rc<RefCell<Option<TerminalFrame>>>,
+    held_since: Rc<Cell<Option<Instant>>>,
+    shaped: Rc<Cell<render::Shaped>>,
+}
+
+impl effect::OnPtyWrite for TerminalEffects {
+    fn on_pty_write(&mut self, _: &Terminal<'_>, data: &[u8]) {
+        self.events.pty_write(data);
+    }
+}
+impl effect::OnBell for TerminalEffects {
+    fn on_bell(&mut self, _: &Terminal<'_>) {
+        self.events.bell();
+    }
+}
+impl effect::OnTitleChanged for TerminalEffects {
+    fn on_title_changed(&mut self, terminal: &Terminal<'_>) {
+        self.events.title(terminal.title().unwrap_or_default());
+    }
+}
+impl effect::OnClipboardWrite for TerminalEffects {
+    fn on_clipboard_write<'t>(
+        &mut self,
+        _: &'t Terminal<'_>,
+        write: effect::ClipboardWrite<'t>,
+    ) -> effect::Replied {
+        let result = match write.contents().next() {
+            Some(content) if self.events.clipboard_write(content.data) => Ok(()),
+            _ => Err(effect::ClipboardWriteError::InvalidData),
+        };
+        write.reply(result).finish()
+    }
+}
+impl effect::OnSize for TerminalEffects {
+    fn on_size(&mut self, _: &Terminal<'_>) -> Option<SizeReportSize> {
+        let size = self.size.get();
+        let (cell_width, cell_height) = cell_pixels(size);
+        Some(SizeReportSize {
+            rows: size.rows,
+            columns: size.cols,
+            cell_width,
+            cell_height,
+        })
+    }
+}
+impl effect::OnRenderHold for TerminalEffects {
+    fn on_render_hold(&mut self, terminal: &Terminal<'_>, holding: bool) {
+        if holding {
+            self.held_since.set(Some(Instant::now()));
+            *self.held_frame.borrow_mut() = Some(render::snapshot_frame(
+                terminal,
+                &self.render,
+                self.size.get(),
+                self.shaped.get(),
+            ));
+        } else {
+            self.held_since.set(None);
+            self.held_frame.borrow_mut().take();
+        }
+    }
 }
 
 impl TerminalCore {
@@ -157,51 +224,26 @@ impl TerminalCore {
         let size = Rc::new(Cell::new(size));
         let held_since = Rc::new(Cell::new(None));
 
-        let sink = events.clone();
-        let _ = terminal.on_pty_write(move |_, bytes| sink.pty_write(bytes));
-        let sink = events.clone();
-        let _ = terminal.on_bell(move |_| sink.bell());
-        let sink = events.clone();
-        let _ = terminal.on_title_changed(move |terminal| {
-            sink.title(terminal.title().unwrap_or_default());
-        });
-        // OSC 52 writes only: with no callback for a read, the engine
-        // refuses one.
-        let sink = events.clone();
-        let _ = terminal.on_clipboard_write(move |_, write| {
-            if let Some(content) = write.contents().next() {
-                sink.clipboard_write(content.data);
-            }
-        });
-        // CSI 14 t and its kin: the size in cells and pixels.
-        let asked = size.clone();
-        let _ = terminal.on_size(move |_| {
-            let size = asked.get();
-            let (cell_width, cell_height) = cell_pixels(size);
-            Some(SizeReportSize {
-                rows: size.rows,
-                columns: size.cols,
-                cell_width,
-                cell_height,
-            })
-        });
         let render = Rc::new(RefCell::new(render::Draw::new()));
         let held_frame = Rc::new(RefCell::new(None));
         let shaped: Rc<Cell<render::Shaped>> = Rc::new(Cell::new(|_| false));
-        let held = held_since.clone();
-        let (drawn, kept, sized) = (render.clone(), held_frame.clone(), size.clone());
-        let shapes = shaped.clone();
-        let _ = terminal.on_render_hold(move |terminal, holding| match holding {
-            true => {
-                held.set(Some(Instant::now()));
-                let frame = render::snapshot_frame(terminal, &drawn, sized.get(), shapes.get());
-                *kept.borrow_mut() = Some(frame);
-            }
-            false => {
-                held.set(None);
-                kept.borrow_mut().take();
-            }
-        });
+        let handler = TerminalEffects {
+            events: events.clone(),
+            size: size.clone(),
+            render: render.clone(),
+            held_frame: held_frame.clone(),
+            held_since: held_since.clone(),
+            shaped: shaped.clone(),
+        };
+        terminal
+            .register_effects(handler)
+            .and_then(|effects| effects.with_on_pty_write())
+            .and_then(|effects| effects.with_on_bell())
+            .and_then(|effects| effects.with_on_title_changed())
+            .and_then(|effects| effects.with_on_clipboard_write())
+            .and_then(|effects| effects.with_on_size())
+            .and_then(|effects| effects.with_on_render_hold())
+            .expect("register terminal effects");
 
         let mut core = Self {
             terminal,

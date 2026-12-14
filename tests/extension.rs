@@ -166,8 +166,8 @@ impl Opened {
     /// views, with the keys.
     /// Permits what the question over the workspace asks, with its key.
     fn permit(&self) {
-        use horizon_ui::blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
-        self.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
+        use horizon_ui::blitz_traits::events::{BlitzKeyEvent, KeyState, UiEventData};
+        self.app.dispatch(UiEventData::KeyDown(BlitzKeyEvent {
             key: Key::Character("y".into()),
             code: keyboard_types::Code::KeyY,
             modifiers: Modifiers::default(),

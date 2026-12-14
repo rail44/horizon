@@ -235,7 +235,7 @@ fn the_shell_reads_the_kind_of_text_of_what_has_the_focus() {
 
 #[test]
 fn the_input_methods_area_follows_what_is_typed() {
-    use horizon_ui::blitz_traits::events::{BlitzImeEvent, UiEvent};
+    use horizon_ui::blitz_traits::events::{BlitzImeEvent, UiEventData};
 
     let app = App::new(800, 600, "Test", CSS, || {
         el("div")
@@ -251,10 +251,10 @@ fn the_input_methods_area_follows_what_is_typed() {
     app.resolve();
     let last = |areas: &Areas| *areas.0.lock().unwrap().last().expect("an area");
     let focused = last(&areas);
-    app.dispatch(UiEvent::Ime(BlitzImeEvent::Commit("日本語".to_owned())));
+    app.dispatch(UiEventData::Ime(BlitzImeEvent::Commit("日本語".to_owned())));
     app.resolve();
     let once = last(&areas);
-    app.dispatch(UiEvent::Ime(BlitzImeEvent::Commit("入力".to_owned())));
+    app.dispatch(UiEventData::Ime(BlitzImeEvent::Commit("入力".to_owned())));
     app.resolve();
     let twice = last(&areas);
 
@@ -281,6 +281,42 @@ fn the_input_methods_area_follows_what_is_typed() {
         "{twice:?} in {:?}",
         (bounds.x, bounds.y, bounds.width, bounds.height)
     );
+}
+
+#[test]
+fn a_click_places_the_caret_on_a_wrapped_line_at_fractional_scales() {
+    use horizon_ui::blitz_traits::events::{BlitzImeEvent, UiEventData};
+    use horizon_ui::blitz_traits::shell::{ColorScheme, Viewport};
+
+    let css = "body { margin: 0 } textarea { padding: 0; border: 0; width: 120px;
+        height: 140px; font: 16px/20px monospace; }";
+    for scale in [1.25, 1.5] {
+        let app = App::new(400, 300, "Test", css, || el("textarea"));
+        app.document().borrow_mut().set_viewport(Viewport::new(
+            400,
+            300,
+            scale,
+            ColorScheme::Light,
+        ));
+        app.resolve();
+        click_at(&app, 4., 4.);
+        app.dispatch(UiEventData::Ime(BlitzImeEvent::Commit(
+            "one two three four five six seven eight nine ten eleven twelve".into(),
+        )));
+        app.resolve_at(1.);
+        click_at(&app, 45., 49.);
+        app.resolve_at(1.);
+        let doc = app.document_cell().borrow();
+        let node = doc.get_node(doc.get_focussed_node_id().unwrap()).unwrap();
+        let input = node.element_data().unwrap().text_input_data().unwrap();
+        let caret = input.editor.cursor_geometry(1.).unwrap();
+        let scale = f64::from(scale);
+        assert!(
+            (caret.x0 / scale - 45.).abs() < 6.
+                && (caret.y0 / scale..=caret.y1 / scale).contains(&49.),
+            "scale {scale}: caret {caret:?}"
+        );
+    }
 }
 
 #[test]

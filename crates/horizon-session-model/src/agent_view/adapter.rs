@@ -201,22 +201,32 @@ fn plan_view(model: &AgentModel) -> Option<PlanView> {
 /// then the cost when there is one.
 fn usage_view(model: &AgentModel) -> Option<UsageView> {
     let usage = model.usage.as_ref()?;
-    let percent = match usage.size {
-        0 => 0,
-        size => (usage.used.saturating_mul(100) / size).min(100),
-    };
-    let mut text = format!(
-        "{}/{} ({percent}%)",
-        chrome::tokens(usage.used),
-        chrome::tokens(usage.size)
-    );
-    if let Some((amount, currency)) = &usage.cost {
-        text.push_str(" · ");
-        text.push_str(&chrome::cost(*amount, currency));
+    let mut parts = Vec::new();
+    let mut warning = false;
+    match (usage.used, usage.size) {
+        (Some(used), Some(size)) => {
+            let percent = used
+                .saturating_mul(100)
+                .checked_div(size)
+                .unwrap_or(0)
+                .min(100);
+            warning = percent >= 85;
+            parts.push(format!(
+                "{}/{} ({percent}%)",
+                chrome::tokens(used),
+                chrome::tokens(size)
+            ));
+        }
+        (Some(used), None) => parts.push(format!("{} tokens used", chrome::tokens(used))),
+        (None, Some(size)) => parts.push(format!("{} token limit", chrome::tokens(size))),
+        (None, None) => {}
     }
-    Some(UsageView {
-        text,
-        warning: percent >= 85,
+    if let Some((amount, currency)) = &usage.cost {
+        parts.push(chrome::cost(*amount, currency));
+    }
+    (!parts.is_empty()).then(|| UsageView {
+        text: parts.join(" · "),
+        warning,
     })
 }
 

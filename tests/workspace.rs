@@ -10,7 +10,7 @@ use horizon_control::contract::{EnvelopeBody, Invoke, Query};
 use horizon_control::host::executor::ControlRequest;
 use horizon_ui::App;
 use horizon_ui::blitz_dom::NodeId;
-use horizon_ui::blitz_traits::events::{BlitzKeyEvent, BlitzPointerId, KeyState, UiEvent};
+use horizon_ui::blitz_traits::events::{BlitzKeyEvent, BlitzPointerId, KeyState, UiEventData};
 use horizon_ui::testing::{Picture, Pointer, click_at, pointer, pointer_with, right_click_at};
 use horizon_workspace::{Cursor, PaneId, Workspace};
 use keyboard_types::{Key, Modifiers, NamedKey};
@@ -2240,7 +2240,7 @@ fn a_shell_with_nothing_happening_has_nothing_to_draw() {
         assert!(!turn(&mut live));
     }
     // A frame from the session is something to draw.
-    live.0.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
+    live.0.dispatch(UiEventData::KeyDown(BlitzKeyEvent {
         text: Some("a".into()),
         key: Key::Character("a".into()),
         code: keyboard_types::Code::Unidentified,

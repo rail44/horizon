@@ -327,18 +327,16 @@ impl AgentModel {
                 self.plans.retain(|plan| plan.id != id);
             }
             v2::SessionUpdate::UsageUpdate(update) => {
-                let cost = match update.cost {
-                    MaybeUndefined::Undefined => {
-                        (self.usage.as_ref()).and_then(|usage| usage.cost.clone())
-                    }
-                    MaybeUndefined::Null => None,
-                    MaybeUndefined::Value(cost) => Some((cost.amount, cost.currency)),
-                };
-                self.usage = Some(Usage {
-                    used: update.used,
-                    size: update.size,
-                    cost,
-                });
+                let usage = self.usage.get_or_insert_with(Usage::default);
+                if !update.used.is_undefined() {
+                    usage.used = update.used.take();
+                }
+                if !update.size.is_undefined() {
+                    usage.size = update.size.take();
+                }
+                if !update.cost.is_undefined() {
+                    usage.cost = update.cost.take().map(|cost| (cost.amount, cost.currency));
+                }
             }
             // Every update carries the whole list.
             v2::SessionUpdate::AvailableCommandsUpdate(update) => {

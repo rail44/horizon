@@ -74,12 +74,12 @@ fn what_the_engine_says_of_rows_as_output_scrolls() {
     use libghostty_vt::Terminal;
     use libghostty_vt::render::{RenderState, RowIterator};
 
-    let mut terminal: Terminal<'static, 'static> = Terminal::new(40, 10).unwrap();
+    let mut terminal: Terminal<'static> = Terminal::new(40, 10).unwrap();
     let mut state: RenderState<'static> = RenderState::new().unwrap();
     let mut rows: RowIterator<'static> = RowIterator::new().unwrap();
     // The ids of the viewport's rows top to bottom, and which are marked
     // changed; everything is then marked clean.
-    let mut read = |terminal: &Terminal<'static, 'static>| {
+    let mut read = |terminal: &Terminal<'static>| {
         let snapshot = state.update(terminal).unwrap();
         let whole = snapshot.dirty().unwrap();
         let mut seen = Vec::new();
@@ -167,7 +167,7 @@ fn how_much_crosses_to_a_view() {
     // The whole state of a terminal with a full history, as it would be
     // handed to a view that attaches.
     for (columns, rows, history) in [(120u16, 40u16, 10_000usize), (240, 70, 10_000)] {
-        let mut terminal: Terminal<'static, 'static> = Terminal::new(columns, rows).unwrap();
+        let mut terminal: Terminal<'static> = Terminal::new(columns, rows).unwrap();
         terminal.set_scrollback_max_bytes(Some(usize::MAX)).unwrap();
         terminal.set_scrollback_max_lines(Some(history)).unwrap();
         let mut written = 0usize;
@@ -207,7 +207,7 @@ fn a_state_handed_over_and_the_bytes_after_it_make_the_same_terminal() {
     use libghostty_vt::mode::Mode;
     use libghostty_vt::snapshot::Decoder;
 
-    type Engine = Terminal<'static, 'static>;
+    type Engine = Terminal<'static>;
 
     // What a program might write: text in colors, the cursor moved about,
     // the screen cleared, the other screen entered and left, a title,
@@ -540,11 +540,11 @@ fn what_the_engine_says_of_rows_as_the_viewport_scrolls() {
         at_bottom: bool,
     }
 
-    let mut terminal: Terminal<'static, 'static> = Terminal::new(40, 10).unwrap();
+    let mut terminal: Terminal<'static> = Terminal::new(40, 10).unwrap();
     terminal.set_scrollback_max_lines(Some(1000)).unwrap();
     let mut state: RenderState<'static> = RenderState::new().unwrap();
     let mut row_it: RowIterator<'static> = RowIterator::new().unwrap();
-    let mut read = |terminal: &Terminal<'static, 'static>, state: &mut RenderState<'static>| {
+    let mut read = |terminal: &Terminal<'static>, state: &mut RenderState<'static>| {
         let snapshot = state.update(terminal).unwrap();
         let whole = snapshot.dirty().unwrap();
         let overscan = snapshot.overscan().unwrap();

@@ -18,7 +18,6 @@ use horizon_ui::blitz_dom::{
 };
 use winit::dpi::PhysicalSize;
 use winit::event_loop::EventLoop;
-use winit::event_loop::pump_events::EventLoopExtPumpEvents;
 use winit::window::WindowAttributes;
 
 /// What the window holds as its own document: nothing. The scenarios'
@@ -45,8 +44,11 @@ thread_local! {
 }
 
 impl Shown {
-    fn pump(&mut self) {
-        let _ = (self.event_loop).pump_app_events(Some(Duration::ZERO), &mut self.application);
+    fn pump(&mut self, timeout: Duration) {
+        self.event_loop
+            .pump_events_ext()
+            .expect("the window benchmark needs event pumping")
+            .pump_app_events(Some(timeout), &mut self.application);
     }
 
     fn active(&self) -> bool {
@@ -84,8 +86,7 @@ pub fn open() {
             started.elapsed() < Duration::from_secs(20),
             "the window's renderer did not start"
         );
-        let _ = (shown.event_loop)
-            .pump_app_events(Some(Duration::from_millis(10)), &mut shown.application);
+        shown.pump(Duration::from_millis(10));
     }
     SHOWN.set(Some(shown));
 }
@@ -124,8 +125,7 @@ pub fn fit(width: u32, height: u32) -> (u32, u32) {
             // The desktop's answer arrives as events.
             let started = Instant::now();
             while size(shown) != (width, height) && started.elapsed() < Duration::from_millis(300) {
-                let _ = (shown.event_loop)
-                    .pump_app_events(Some(Duration::from_millis(10)), &mut shown.application);
+                shown.pump(Duration::from_millis(10));
             }
         }
         let fitted = size(shown);
@@ -147,7 +147,7 @@ pub fn fit(width: u32, height: u32) -> (u32, u32) {
 pub fn render(document: &Rc<RefCell<BaseDocument>>, width: u32, height: u32) -> Duration {
     SHOWN.with_borrow_mut(|shown| {
         let shown = shown.as_mut().expect("the window");
-        shown.pump();
+        shown.pump(Duration::ZERO);
         let view = (shown.application.windows.values_mut().next()).expect("the window's view");
         let surface = view.window.surface_size();
         view.renderer.set_size(surface.width, surface.height);

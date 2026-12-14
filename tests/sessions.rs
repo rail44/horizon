@@ -14,7 +14,7 @@ use horizon_control::contract::{EnvelopeBody, Invoke};
 use horizon_control::host::executor::ControlRequest;
 use horizon_ui::App;
 use horizon_ui::blitz_dom::NodeId;
-use horizon_ui::blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
+use horizon_ui::blitz_traits::events::{BlitzKeyEvent, KeyState, UiEventData};
 use horizon_workspace::types::{Doing, ProgramState, ProgramStatus};
 use horizon_workspace::{SessionId, SessionKind, Workspace};
 use keyboard_types::{Key, Modifiers, NamedKey};
@@ -586,7 +586,7 @@ fn the_chosen_sessions_tab_in_another_group_is_shown() {
         model.pane_location_for_session(model.active_terminal_session_id().expect("the terminal"))
     });
     let terminal = terminal.expect("its pane");
-    opened.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
+    opened.app.dispatch(UiEventData::KeyDown(BlitzKeyEvent {
         text: None,
         key: Key::Character("'".into()),
         code: keyboard_types::Code::Unidentified,
@@ -599,7 +599,7 @@ fn the_chosen_sessions_tab_in_another_group_is_shown() {
     opened.shell.set_model.update(|model| {
         model.commit_workspace_mode_to(terminal);
     });
-    opened.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
+    opened.app.dispatch(UiEventData::KeyDown(BlitzKeyEvent {
         text: None,
         key: Key::Character("'".into()),
         code: keyboard_types::Code::Unidentified,
@@ -626,7 +626,7 @@ fn the_chosen_sessions_tab_in_another_group_is_shown() {
         .find(|pane| opened.model(|model| model.group_of(*pane) != model.group_of(hidden)))
         .expect("the list");
     // The keys the list's, as workspace mode gives them.
-    opened.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
+    opened.app.dispatch(UiEventData::KeyDown(BlitzKeyEvent {
         text: None,
         key: Key::Character("'".into()),
         code: keyboard_types::Code::Unidentified,
@@ -640,7 +640,7 @@ fn the_chosen_sessions_tab_in_another_group_is_shown() {
         .shell
         .set_model
         .update(|model| model.commit_workspace_mode_to(list));
-    opened.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
+    opened.app.dispatch(UiEventData::KeyDown(BlitzKeyEvent {
         text: None,
         key: Key::Character("'".into()),
         code: keyboard_types::Code::Unidentified,
@@ -691,7 +691,7 @@ fn over_the_workspace_in_the_mode_the_lists_cursor_is_the_one_shown() {
         }
     };
     // In the mode, its cursor on the terminal.
-    opened.app.dispatch(UiEvent::KeyDown(BlitzKeyEvent {
+    opened.app.dispatch(UiEventData::KeyDown(BlitzKeyEvent {
         text: None,
         key: Key::Character("'".into()),
         code: keyboard_types::Code::Unidentified,
