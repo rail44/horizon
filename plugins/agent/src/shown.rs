@@ -22,6 +22,24 @@ use crate::agent::exports::horizon_ext::agent::sessions::GuestSession;
 use crate::client::Carried;
 use crate::view::{AgentView, Asked, Attached, Files};
 
+/// What the prompt `attached` is sent with: each file under `directory`,
+/// the one the files were listed from.
+pub fn carried(attached: Vec<Attached>, directory: &str) -> Vec<Carried> {
+    (attached.into_iter())
+        .map(|attached| match attached {
+            Attached::File(path) => Carried::File {
+                directory: directory.to_string(),
+                path,
+            },
+            Attached::Image { mime_type, url } => Carried::Image {
+                mime_type,
+                // (What follows the `data:` URL's comma.)
+                data: url.split_once(',').map_or("", |(_, data)| data).to_string(),
+            },
+        })
+        .collect()
+}
+
 /// The session a pane shows, once it is held: what its commands and its
 /// model picker reach it by.
 #[derive(Clone)]
@@ -138,20 +156,9 @@ pub fn live(id: String) -> (AgentView, Showing) {
         match asked {
             Asked::Send(text, attached) => {
                 let directory = from.borrow().clone();
-                let carried = (attached.into_iter())
-                    .map(|attached| match attached {
-                        Attached::File(path) => Carried::File {
-                            directory: directory.clone(),
-                            path,
-                        },
-                        Attached::Image { mime_type, url } => Carried::Image {
-                            mime_type,
-                            // (What follows the `data:` URL's comma.)
-                            data: url.split_once(',').map_or("", |(_, data)| data).to_string(),
-                        },
-                    })
-                    .collect();
-                session.session().prompt_with(text, carried);
+                session
+                    .session()
+                    .prompt_with(text, carried(attached, &directory));
             }
             Asked::ListFiles => list_files(listed.clone(), from.clone(), set_files),
             Asked::Approve(id) => {

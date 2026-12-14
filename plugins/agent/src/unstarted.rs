@@ -21,8 +21,8 @@ use horizon_ui::guest::bindings::horizon::ui::session_control as control;
 use horizon_ui::{Callback, Setter, signal};
 
 use crate::client::{self, Carried};
-use crate::shown::{Choices, Chosen, Showing, list_files};
-use crate::view::{AgentView, Asked, Attached, Files};
+use crate::shown::{Choices, Chosen, Showing, carried, list_files};
+use crate::view::{AgentView, Asked, Files};
 
 thread_local! {
     /// The agent each session not started is to be of, by the workspace's
@@ -227,19 +227,7 @@ pub fn view(was: String, directory: String, project: String, fresh: bool) -> (Ag
     let ask = Callback::new(move |asked: Asked| match asked {
         Asked::Send(text, attached) => {
             let directory = from.borrow().clone();
-            let carried = (attached.into_iter())
-                .map(|attached| match attached {
-                    Attached::File(path) => Carried::File {
-                        directory: directory.clone(),
-                        path,
-                    },
-                    Attached::Image { mime_type, url } => Carried::Image {
-                        mime_type,
-                        data: url.split_once(',').map_or("", |(_, data)| data).to_string(),
-                    },
-                })
-                .collect();
-            horizon_ui::guest::spawn(unstarted.clone().start(text, carried));
+            horizon_ui::guest::spawn(unstarted.clone().start(text, carried(attached, &directory)));
         }
         Asked::ListFiles => list_files(was.clone(), from.clone(), set_files),
         Asked::SwitchModel => crate::picker::open(&picking, false),
