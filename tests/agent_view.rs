@@ -1825,7 +1825,6 @@ fn with_a_registry(digest: Option<&str>, named: bool) -> Registry {
     let served = version.clone();
     let tarball = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let in_tarball = tarball.clone();
-    use horizon::fetch::Fetched;
     use sha2::Digest;
     let binary = std::fs::read(scripted()).unwrap();
     let packed = tarball_of(&binary);
@@ -1861,9 +1860,9 @@ fn with_a_registry(digest: Option<&str>, named: bool) -> Registry {
         serde_json::to_vec(&index).unwrap()
     };
     let icon = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>"#.to_vec();
-    let fetcher: horizon::fetch::Fetcher = Arc::new(move |url| {
+    let sender: horizon::outbound::Sender = Arc::new(move |request, _| {
         let index = index();
-        let body = match url {
+        let body = match request.uri().to_string().as_str() {
             "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json" => &index,
             "https://cdn.agentclientprotocol.com/registry/v1/latest/scripted-acp.svg" => &icon,
             "https://dl.example/scripted-agent" => {
@@ -1874,13 +1873,10 @@ fn with_a_registry(digest: Option<&str>, named: bool) -> Registry {
                 downloaded.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 &packed
             }
-            _ => return Err(format!("{url}: not there")),
+            _ => return Box::pin(async { Ok(horizon::outbound::answer(404, &[], vec![])) }),
         };
-        let (sent, given) = tokio::sync::mpsc::unbounded_channel();
-        for piece in body.chunks(256 * 1024) {
-            sent.send(piece.to_vec()).unwrap();
-        }
-        Ok(Fetched::Body(given))
+        let answered = horizon::outbound::answer(200, &[], body.clone());
+        Box::pin(async move { Ok(answered) })
     });
     let agents = horizon::agent_program::AgentProgram::own(scripted());
     let mut config = support::permitting("agent", &agents);
@@ -1899,7 +1895,7 @@ fn with_a_registry(digest: Option<&str>, named: bool) -> Registry {
         &[],
         Opening {
             agent_program: Some(Arc::new(agents)),
-            fetcher: Some(fetcher),
+            sender: Some(sender),
             config,
             settings_file: Some(settings.clone()),
             ..Opening::default()

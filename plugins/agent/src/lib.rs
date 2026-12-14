@@ -28,7 +28,6 @@ mod wait;
         "agent-program",
         "settings",
         "process",
-        "network",
         "modal",
         "finder.list-files",
         "finder.read-file",

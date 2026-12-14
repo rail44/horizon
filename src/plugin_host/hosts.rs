@@ -231,28 +231,46 @@ async fn permitted<T: Send>(
     accessor: &Accessor<T, HasSelf<State>>,
     reach: crate::permits::Reach,
 ) -> Result<(), String> {
-    use crate::permits::Standing;
-    let asked = accessor.with(|mut access| {
+    let asking = accessor.with(|mut access| {
         let state = access.get();
-        let Some(reaching) = &state.permits else {
-            return Err("nobody is there to permit this plugin".to_string());
-        };
-        let standing = (reaching.permits).standing(&reaching.extension, &reaching.declared, &reach);
-        match standing {
-            Standing::Permitted => Ok(None),
-            Standing::Unsaid(why) => Err(why),
-            Standing::Unasked => {
-                let (answer, answered) = tokio::sync::oneshot::channel();
-                state.ask(Asked::Permit(reach, answer));
-                Ok(Some(answered))
-            }
-        }
+        asking(state.permits.as_ref(), reach, |asked| state.ask(asked))
     })?;
-    match asked {
+    answered(asking).await
+}
+
+/// Whether a plugin that may reach what `reaching` says may `reach`: at
+/// once (none), or once its person has answered what `ask` leaves to be
+/// asked of them. An error is why it may not.
+pub(super) fn asking(
+    reaching: Option<&Reaching>,
+    reach: crate::permits::Reach,
+    ask: impl FnOnce(Asked),
+) -> Result<Option<Answer>, String> {
+    use crate::permits::Standing;
+    let Some(reaching) = reaching else {
+        return Err("nobody is there to permit this plugin".to_string());
+    };
+    match (reaching.permits).standing(&reaching.extension, &reaching.declared, &reach) {
+        Standing::Permitted => Ok(None),
+        Standing::Unsaid(why) => Err(why),
+        Standing::Unasked => {
+            let (answer, answered) = tokio::sync::oneshot::channel();
+            ask(Asked::Permit(reach, answer));
+            Ok(Some(answered))
+        }
+    }
+}
+
+/// A person's answer, as it comes.
+pub(super) type Answer = tokio::sync::oneshot::Receiver<Result<(), String>>;
+
+/// Whether what [`asking`] gave is permitted, once it is answered.
+pub(super) async fn answered(asking: Option<Answer>) -> Result<(), String> {
+    match asking {
         None => Ok(()),
         // (Whoever shows the plugin asks its person once the poll this
         // was asked in is over.)
-        Some(answered) => (answered.await)
+        Some(answer) => (answer.await)
             .unwrap_or_else(|_| Err("nobody is there to permit this plugin".to_string())),
     }
 }
@@ -286,54 +304,6 @@ impl<T: Send> super::horizon::ui::process::HostWithStore<T> for HasSelf<State> {
             Ok(process) => Ok(Ok(access.get().table.push(process)?)),
             Err(error) => Ok(Err(error)),
         })
-    }
-}
-
-impl super::horizon::ui::network::Host for State {}
-
-impl<T: Send> super::horizon::ui::network::HostWithStore<T> for HasSelf<State> {
-    async fn fetch(
-        accessor: &Accessor<T, Self>,
-        url: String,
-    ) -> wasmtime::Result<Result<StreamReader<u8>, String>> {
-        use crate::fetch::Fetched;
-        let fetcher = accessor.with(|mut access| -> wasmtime::Result<_> {
-            let state = access.get();
-            state.may("network", "fetch")?;
-            Ok((state.permits.as_ref()).map(|reaching| reaching.fetcher.clone()))
-        })?;
-        let Some(fetcher) = fetcher else {
-            return Ok(Err("nobody is there to permit this plugin".to_string()));
-        };
-        let mut url = url;
-        for _ in 0..=crate::fetch::MOST_REDIRECTS {
-            // Each host it goes to is permitted, a redirect's too.
-            let reach = match crate::permits::Reach::fetch(&url) {
-                Ok(reach) => reach,
-                Err(why) => return Ok(Err(why)),
-            };
-            if let Err(why) = permitted(accessor, reach).await {
-                return Ok(Err(why));
-            }
-            let (answer, answered) = tokio::sync::oneshot::channel();
-            let (fetching, asked) = (fetcher.clone(), url.clone());
-            std::thread::spawn(move || _ = answer.send(fetching(&asked)));
-            let fetched = (answered.await).unwrap_or_else(|_| Err(format!("{url}: no answer")));
-            match fetched {
-                Ok(Fetched::Body(body)) => {
-                    return accessor.with(|access| {
-                        let body = process_streams::OutputBytes(Some(body));
-                        Ok(Ok(StreamReader::new(access, body)?))
-                    });
-                }
-                Ok(Fetched::Moved(to)) => match crate::fetch::moved_to(&url, &to) {
-                    Ok(to) => url = to,
-                    Err(why) => return Ok(Err(why)),
-                },
-                Err(why) => return Ok(Err(why)),
-            }
-        }
-        Ok(Err(format!("{url}: too many redirects")))
     }
 }
 

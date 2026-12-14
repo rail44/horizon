@@ -736,16 +736,6 @@ interface process {
     start: async func(name: string, command: list<string>) -> result<process, string>;
 }
 
-/// What a URL names, fetched by the shell for an extension: an https GET,
-/// each host it goes to permitted by its person, a redirect's too
-/// (`docs/extension-boundary-design.md`).
-interface network {
-    /// The body of what `url` names, as it comes, or why there is none: a
-    /// host refused, or an answer that is not a success. The stream ends
-    /// where the body does, or where the connection does before it.
-    fetch: async func(url: string) -> result<stream<u8>, string>;
-}
-
 /// Sessions an extension hosts, as the workspace keeps them
 /// (`docs/agent-as-extension-design.md`): an extension that hosts
 /// sessions exports this, and the workspace holds a `session` for each
@@ -896,6 +886,14 @@ world finder-imports {
     import finder;
 }
 
+/// What a plugin imports of `wasi:http` (WASI 0.3): requests to the
+/// network, each host it goes to permitted by its person
+/// (`docs/extension-boundary-design.md`). It is a world of its own, as
+/// `finder-imports` is: its types are WASI's, not this package's.
+world http-imports {
+    import wasi:http/client@0.3.0;
+}
+
 /// What a plugin imports: a plugin's world includes it, and declares
 /// only what is its own.
 world imports {
@@ -913,7 +911,6 @@ world imports {
     import agent-program;
     import settings;
     import process;
-    import network;
 }
 
 /// The shared exports with the imports: what the SDK's bindings are made

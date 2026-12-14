@@ -207,8 +207,8 @@ pub struct PermitAsks {
     /// What its manifest says it reaches.
     pub declared: crate::permits::Declared,
     pub permits: Arc<crate::permits::Permits>,
-    /// What makes a request for what a URL names.
-    pub fetcher: crate::fetch::Fetcher,
+    /// What sends the requests it makes.
+    pub sender: crate::outbound::Sender,
     /// Asks its person whether it may, and answers once they have said.
     pub ask: Rc<dyn Fn(crate::permits::Reach, Permitted)>,
 }

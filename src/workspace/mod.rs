@@ -347,9 +347,9 @@ pub struct Opening {
     /// the file what is permitted later is written to. None: what
     /// `config` permits, with what is permitted later kept nowhere.
     pub permits: Option<Arc<crate::permits::Permits>>,
-    /// What makes the requests extensions fetch with, in place of the
+    /// What sends the requests extensions make, in place of the
     /// network: a test's.
-    pub fetcher: Option<crate::fetch::Fetcher>,
+    pub sender: Option<crate::outbound::Sender>,
     pub reload_terminals: Option<ReloadTerminals>,
     /// Writes a theme's seed to the config file, in place of
     /// `horizon-theme`'s own writing of it: a test's.
@@ -380,7 +380,7 @@ impl Default for Opening {
             notify: None,
             agent_program: None,
             permits: None,
-            fetcher: None,
+            sender: None,
             reload_terminals: None,
             save_theme: None,
             settings_file: None,
@@ -574,7 +574,7 @@ struct Kept {
     permits: Arc<crate::permits::Permits>,
     permit_asking: RefCell<std::collections::VecDeque<permit::Asking>>,
     permit_asked: Cell<u64>,
-    fetcher: crate::fetch::Fetcher,
+    sender: crate::outbound::Sender,
     /// The view an extension has over the workspace, and how many were
     /// asked for.
     over: RefCell<Option<Over>>,
@@ -1514,7 +1514,7 @@ fn open(spawn: Spawn, opening: Opening) -> Shell {
             }),
             permit_asking: RefCell::default(),
             permit_asked: Cell::new(0),
-            fetcher: opening.fetcher.unwrap_or_else(crate::fetch::fetcher),
+            sender: opening.sender.unwrap_or_else(crate::outbound::network),
             over: RefCell::default(),
             over_asked: Cell::new(0),
             context_menu_asked: Cell::new(0),

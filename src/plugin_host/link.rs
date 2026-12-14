@@ -3,9 +3,10 @@
 
 use super::*;
 
-/// What the host offers a plugin: WASI, the interfaces of `horizon:ui`,
-/// and those of the interfaces other extensions provide that `component`
-/// imports and `provided` lets it have.
+/// What the host offers a plugin: WASI, `wasi:http` (`outbound`), the
+/// interfaces of `horizon:ui`, and those of the interfaces other
+/// extensions provide that `component` imports and `provided` lets it
+/// have.
 pub(super) fn linker(
     engine: &Engine,
     component: &Component,
@@ -14,6 +15,7 @@ pub(super) fn linker(
 ) -> wasmtime::Result<Linker<State>> {
     let mut linker = Linker::<State>::new(engine);
     wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
+    wasmtime_wasi_http::p3::add_to_linker(&mut linker)?;
     View::add_to_linker::<_, HasSelf<State>>(&mut linker, |state| state)?;
     // (The finder is a world of its own: its listing holds a stream.)
     finder_imports::FinderImports::add_to_linker::<_, HasSelf<State>>(&mut linker, |state| state)?;

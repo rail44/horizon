@@ -40,6 +40,7 @@ use crate::value::{ClassList, Given, Value};
 
 mod effects;
 mod events;
+pub mod http;
 mod pane;
 mod tasks;
 
@@ -71,6 +72,17 @@ pub mod finder_bindings {
     wit_bindgen::generate!({
         path: "wit",
         world: "finder-imports",
+    });
+}
+
+/// The network's `wasi:http` (WASI 0.3), generated from a world of its
+/// own: its types are WASI's.
+#[doc(hidden)]
+pub mod http_bindings {
+    wit_bindgen::generate!({
+        path: "wit",
+        world: "http-imports",
+        generate_all,
     });
 }
 

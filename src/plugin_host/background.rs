@@ -163,6 +163,9 @@ async fn driven(
     let exported = crate::provided::exported(&compiled.component, &interfaces)
         .map_err(wasmtime::Error::msg)?;
     let page = woken.page.clone();
+    let woken = Waker::from(woken);
+    let outbound =
+        super::outbound::Outbound::new(permits.clone(), left.clone(), Some(woken.clone()));
     let mut store = Store::new(
         &compiled.engine,
         State {
@@ -185,9 +188,11 @@ async fn driven(
             agent_program,
             writable,
             permits,
-            background: Some(Waker::from(woken)),
+            background: Some(woken),
             // (It has no second instance of its own.)
             background_ended: tokio::sync::watch::channel(None).1,
+            http: wasmtime_wasi_http::WasiHttpCtx::new(),
+            outbound,
         },
     );
     store.limiter(|state| &mut state.limits);

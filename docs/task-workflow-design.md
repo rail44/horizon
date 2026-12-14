@@ -1,6 +1,6 @@
 # ワークフロー
 
-Status: 草案。オーナーが通読し「この書いている内容には違和感ありません」(2026-12-09)。実装の計画(下の「実装の計画」)は、どこで動かすか、decision model の呼び方、鍵の扱いまでオーナーと合意した(2026-12-15)。実装は始めていない。
+Status: 草案。オーナーが通読し「この書いている内容には違和感ありません」(2026-12-09)。実装の計画(下の「実装の計画」)は、どこで動かすか、decision model の呼び方、鍵の扱いまでオーナーと合意した(2026-12-15)。順番の 1 は作った(2026-12-15)。
 
 人が繰り返している手順(エージェントを選ぶ、指示する、止まったら答える、レビューさせる、直させる)を、フローとして書いて Horizon に進めさせる。
 
@@ -166,15 +166,18 @@ start = ["sh"]
 
 - 保管庫のコマンドを `process.start` から実行して、保管庫が尋ねる窓が出ること。`process.start` で起こしたプログラムは Horizon の環境変数を引き継ぐので、デスクトップの窓は出せるはずだが、動かしていない。端末に尋ねるコマンドは、尋ねる先が無く失敗する。
 - Bitwarden の公式 CLI は、`bw unlock` をパスワード無しで実行すると、起動中のデスクトップアプリ経由で開くことを先に試みる(`bitwarden/clients` の `apps/cli/README.md` と `apps/cli/src/key-management/commands/unlock.command.ts`、main、2026-12-13 に読んだ。Bitwarden Desktop 2026.9.0 以上で biometric unlock が有効なこと。端末の有無は見ていない)。どの CLI のリリースから入っているか、Linux で biometric unlock を有効にする条件、実行のたびにデスクトップアプリが尋ねるかは見ていない。
-- 拡張は p3 の形(`async func`、`stream`)で書かれている。`wasmtime-wasi-http` には p2 と p3 の実装があり、どちらも `WasiHttpView` を通して同じフックを使う(`src/p2/mod.rs` の `add_only_http_to_linker_async`、`src/p3/mod.rs` の `add_to_linker`)。拡張の側で、どちらの版の `wasi:http` を、どのバインディングで呼ぶかは、作って確かめる。
-- `default_send_request` は tokio の `rt-multi-thread`、`net`、`time` を求める。シェルのランタイムの上で動くかは、ビルドして確かめる。
-- 依存に `wasmtime-wasi-http` と、hyper、tokio-rustls、rustls が加わる。
+
+確かめたこと:
+
+- 拡張は p3 の `wasi:http`(`wasi:http/client@0.3.0`)を、wit-bindgen 0.64 の生成で呼ぶ(SDK の `crates/horizon-ui/src/guest/http.rs`)。シェルは `wasmtime_wasi_http::p3::add_to_linker` でリンクする(`src/plugin_host/link.rs`)。作って確かめた(2026-12-15)。
+- シェルは拡張を tokio のランタイムなしで poll する。`default_send_request` は専用のランタイムの上で動かし、接続もそこで進める(`src/outbound.rs`)。tokio のランタイムが無いスレッドから、実際の https の GET が通ることを、使い捨てのホストで確かめた(2026-12-15)。
+- 依存に `wasmtime-wasi-http` と、hyper、tokio-rustls、rustls が加わり、`ureq` が外れた。
 
 保管庫と、鍵を差し込む既製品の調査は [research/extension-credentials-2026-12-13.md](research/extension-credentials-2026-12-13.md) にある。
 
 ### 順番
 
-1. **`wasi:http` をフックつきでリンクする。** ホストごとの許可をフックに移し、`network.fetch` を使っている拡張(`plugins/agent` のレジストリの取得)を `wasi:http` に書き換え、`horizon:ui/network` と `src/fetch.rs` を消す。
+1. **`wasi:http` をフックつきでリンクする。** ホストごとの許可をフックに移し、`network.fetch` を使っている拡張(`plugins/agent` のレジストリの取得)を `wasi:http` に書き換え、`horizon:ui/network` と `src/fetch.rs` を消す。作った(2026-12-15)。拒んだ要求は `wasi:http` の `http-request-denied` で失敗し、理由は拡張に伝わらない。
 2. **鍵管理の拡張。** 設定のコマンドで鍵を得て、対応づけたホストへのリクエストに載せて送る。
 3. **`horizon-ext:agent/sessions` の `session-start` に、ハーネスを選ぶ欄を足す。** `hosted-sessions` の `session-start` には、すでに `variant` がある。
 4. **`crates/horizon-flow` と `plugins/flows`。** 直列の段階、`on` の分岐、`max` を持つフローを、最後まで進める。テストは、台本どおりに動くエージェント(`crates/horizon-scripted-agent`)で行う。

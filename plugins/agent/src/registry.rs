@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
-use horizon_ui::guest::bindings::horizon::ui::{agent_program, files, network};
+use horizon_ui::guest::bindings::horizon::ui::{agent_program, files};
 use serde::Deserialize;
 
 use crate::agent::Ready;
@@ -144,7 +144,7 @@ fn place() -> Result<PathBuf, String> {
 async fn download(url: &str, file: &Path) -> Result<[u8; 32], String> {
     use sha2::Digest;
     let said = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
-    let mut body = network::fetch(url.to_string()).await?;
+    let mut body = horizon_ui::guest::http::get(url).await?;
     let mut written = std::fs::File::create(file).map_err(|error| said(&error))?;
     let mut digest = sha2::Sha256::new();
     loop {

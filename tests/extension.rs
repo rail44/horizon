@@ -1359,16 +1359,16 @@ fn what_an_extension_reaches_for_twice_is_asked_once() {
 /// `first.example` sends them on to `second.example`, which answers
 /// `hello`. The fixture's person has permitted `first.example`.
 fn the_fixture_fetching() -> Opened {
-    use horizon::fetch::Fetched;
-    let fetcher: horizon::fetch::Fetcher = Arc::new(|url| match url {
-        "https://first.example/thing" => Ok(Fetched::Moved("https://second.example/other".into())),
-        "https://second.example/other" => {
-            let (sent, body) = tokio::sync::mpsc::unbounded_channel();
-            sent.send(b"hel".to_vec()).unwrap();
-            sent.send(b"lo".to_vec()).unwrap();
-            Ok(Fetched::Body(body))
-        }
-        _ => Err(format!("{url}: not there")),
+    use horizon::outbound::answer;
+    let sender: horizon::outbound::Sender = Arc::new(|request, _| {
+        let answered = match request.uri().to_string().as_str() {
+            "https://first.example/thing" => {
+                answer(302, &[("location", "https://second.example/other")], vec![])
+            }
+            "https://second.example/other" => answer(200, &[], b"hello".to_vec()),
+            _ => answer(404, &[], vec![]),
+        };
+        Box::pin(async move { Ok(answered) })
     });
     let mut config = horizon_config::RawConfig::default();
     let grant = horizon_config::RawExtensionGrant {
@@ -1378,7 +1378,7 @@ fn the_fixture_fetching() -> Opened {
     config.grants.extension.insert("fixture".to_string(), grant);
     open_with(Opening {
         extensions: vec![fixture()],
-        fetcher: Some(fetcher),
+        sender: Some(sender),
         config,
         ..Opening::default()
     })
@@ -1414,10 +1414,7 @@ fn a_host_an_extension_does_not_name_is_refused_unasked() {
     opened.new_fixture("fetched-elsewhere");
     opened.until("the refusal", || opened.text().contains("not fetched"));
     let text = opened.text();
-    assert!(
-        text.contains("elsewhere.example is not in this plugin's access.fetch"),
-        "{text}"
-    );
+    assert!(text.contains("HttpRequestDenied"), "{text}");
     assert!(opened.shell.modal().is_none());
 }
 

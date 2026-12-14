@@ -459,10 +459,13 @@ live; a command's parameters beyond the one file a pane is made on.
 ## What an extension reaches outside, and who permits it
 
 Status: decided 2026-12-08 (board #149); built
-(`src/permits.rs`, `src/fetch.rs`, `src/workspace/permit.rs`).
+(`src/permits.rs`, `src/plugin_host/outbound.rs`, `src/outbound.rs`,
+`src/workspace/permit.rs`). The network is WASI's `wasi:http` since
+2026-12-15 (`docs/task-workflow-design.md`, "拡張が外へ出る経路と鍵"),
+in place of the shell's own `network.fetch`.
 
 An extension reaches two things outside the page and the directories it
-is lent: the network, to fetch what a URL names, and the machine's
+is lent: the network, to send a request to a host, and the machine's
 programs, to start one as the shell's child. Each takes two steps, the
 extension's own word and its person's.
 
@@ -479,8 +482,9 @@ extension's own word and its person's.
   file the program's name resolves to. A fetch is permitted by its
   host's name, each host a redirect goes to as well; a start by its
   program's name as the command writes it. The person permits or
-  refuses; a refusal is not kept, and the extension is told why its call
-  failed. What the extension reaches for again before the answer (the
+  refuses; a refusal is not kept. A start refused is told why; a
+  request refused fails with `wasi:http`'s `http-request-denied`, which
+  says no why. What the extension reaches for again before the answer (the
   same host or program) is not asked again: the answer, a refusal too, is
   given to each call that waits for it, and a refused one is asked again
   only once the extension reaches for it after that.
@@ -508,10 +512,15 @@ At the boundary (`crates/horizon-ui/wit/plugin.wit`):
 - `files.set-executable(path)` makes a file in a directory the extension
   is lent to write in one that can be run, as WASI's files cannot; it is
   refused anywhere else.
-- `network.fetch(url)` is an https GET the host makes, the network itself
-  not opened to the component. Redirects are followed by the host, at
-  most ten, each host asked for; the body comes as a stream of bytes, and
-  ends where the connection does if it ends first.
+- `wasi:http/client@0.3.0`'s `send` sends a request the extension
+  makes, any method, its headers and body as it gives them; the network
+  itself is not opened to the component (no `wasi:sockets`). The shell
+  sees each request before it is sent, in `wasmtime-wasi-http`'s hooks
+  (`src/plugin_host/outbound.rs`): only https, and only to a host
+  permitted as above. A redirect is not followed by the shell: it is
+  answered to the extension, which sends the next request itself, asked
+  for as the first was. The SDK's `horizon_ui::guest::http::get` does
+  that for a GET, at most ten redirects.
 
 ## An extension's own settings
 

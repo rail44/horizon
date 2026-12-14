@@ -80,7 +80,6 @@ wasmtime::component::bindgen!({
         "horizon:ui/process.[method]process.read": store | trappable,
         "horizon:ui/process.[method]process.write": store | trappable,
         "horizon:ui/process.[method]process.superseded": async | store | trappable,
-        "horizon:ui/network.fetch": async | store | trappable,
         default: trappable,
     },
     // Every call is made through the accessor, beside the plugin's tasks.
@@ -152,6 +151,7 @@ mod driving;
 mod finder;
 mod hosts;
 mod link;
+mod outbound;
 mod process_streams;
 #[cfg(test)]
 mod tests;
@@ -216,7 +216,6 @@ const USED: &[(&str, &[&str])] = &[
     ("agent-program", &["own-agent", "mcp-servers", "platform"]),
     ("settings", &["settings", "set", "remove"]),
     ("process", &["start", "process"]),
-    ("network", &["fetch"]),
     ("finder", &["list-files", "read-file"]),
 ];
 
@@ -337,6 +336,10 @@ pub struct State {
     /// What its second instance said as it ended, if it trapped: none
     /// while it runs, and closed once it has gone.
     background_ended: Ended,
+    /// Its requests to the network (`wasi:http`).
+    http: wasmtime_wasi_http::WasiHttpCtx,
+    /// What permits and sends each of them.
+    outbound: outbound::Outbound,
 }
 
 /// What an extension's second instance said as it ended, as its first
@@ -345,12 +348,13 @@ type Ended = tokio::sync::watch::Receiver<Option<String>>;
 
 /// What a plugin may reach outside the page (`crate::permits`): what its
 /// manifest says, and what its person has permitted.
+#[derive(Clone)]
 struct Reaching {
     extension: String,
     declared: crate::permits::Declared,
     permits: Arc<crate::permits::Permits>,
-    /// What makes a request.
-    fetcher: crate::fetch::Fetcher,
+    /// What sends a request.
+    sender: crate::outbound::Sender,
 }
 
 /// What a plugin leaves for this shell to do once the poll it was left in
@@ -369,6 +373,17 @@ struct Left {
     done: bool,
 }
 
+/// Leaves `asked` in `left` for this shell to do once the poll it was made
+/// in is over; `background` wakes the thread that does it, where the
+/// plugin is an extension's second instance.
+fn leave(left: &Mutex<Left>, background: Option<&Waker>, asked: Asked) {
+    (left.lock().unwrap().asked).push(asked);
+    // (No poll on the thread that does it is under way to end.)
+    if let Some(wake) = background {
+        wake.wake_by_ref();
+    }
+}
+
 const BUSY: &str = "the document cannot be changed from work after a layout or an event";
 
 impl WasiView for State {
@@ -376,6 +391,16 @@ impl WasiView for State {
         WasiCtxView {
             ctx: &mut self.wasi,
             table: &mut self.table,
+        }
+    }
+}
+
+impl wasmtime_wasi_http::WasiHttpView for State {
+    fn http(&mut self) -> wasmtime_wasi_http::WasiHttpCtxView<'_> {
+        wasmtime_wasi_http::WasiHttpCtxView {
+            ctx: &mut self.http,
+            table: &mut self.table,
+            hooks: &mut self.outbound,
         }
     }
 }
@@ -403,11 +428,7 @@ impl State {
     /// Leaves `asked` for this shell to do once the poll it was made in is
     /// over.
     fn ask(&self, asked: Asked) {
-        (self.left.lock().unwrap().asked).push(asked);
-        // (No poll on the thread that does it is under way to end.)
-        if let Some(wake) = &self.background {
-            wake.wake_by_ref();
-        }
+        leave(&self.left, self.background.as_ref(), asked);
     }
 
     /// Nothing, but for an instance with no views: the page is not its

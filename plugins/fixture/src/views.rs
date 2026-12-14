@@ -453,10 +453,9 @@ fn program() -> El {
 
 /// What `url` names, fetched: its body as text, or why there is none.
 fn fetched(url: &'static str) -> El {
-    use horizon_ui::guest::bindings::horizon::ui::network;
     let (said, set_said) = signal("fetching".to_string());
     horizon_ui::guest::spawn(async move {
-        let mut body = match network::fetch(url.to_string()).await {
+        let mut body = match horizon_ui::guest::http::get(url).await {
             Ok(body) => body,
             Err(error) => return set_said.set(format!("not fetched: {error}")),
         };

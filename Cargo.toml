@@ -151,14 +151,11 @@ parley = { version = "0.14", features = ["complex-scripts"] }
 peniko = "0.6"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-tokio = { version = "1.52", features = ["rt", "net", "time", "macros", "io-util", "sync"] }
+tokio = { version = "1.52", features = ["rt", "rt-multi-thread", "net", "time", "macros", "io-util", "sync"] }
 termwiz = { version = "0.23.3", features = ["use_serde"] }
 unicode-width = "0.2"
 toml = { version = "1", features = ["preserve_order"] }
 toml_edit = "0.25"
-# What an extension fetches, over https (`src/fetch.rs`).
-ureq = "3.6"
-url = "2.5"
 uuid = { version = "1.18", features = ["v4"] }
 # The desktop's notification service (`src/desktop_notify.rs`).
 notify-rust = "4"
@@ -174,6 +171,17 @@ wasmtime = { version = "51", default-features = false, features = [
     "wave",
 ] }
 wasmtime-wasi = "51"
+# Extensions' requests to the network, as `wasi:http` (WASI 0.3): the
+# plugin host's hooks permit each host, and the requests are sent on a
+# runtime of their own (`src/outbound.rs`).
+wasmtime-wasi-http = { version = "51", default-features = false, features = [
+    "p3",
+    "default-send-request",
+    "component-model-async",
+] }
+http = "1"
+http-body-util = "0.1"
+bytes = "1"
 
 [dev-dependencies]
 # The terminal view's tests run the terminal core over a PTY of their own.

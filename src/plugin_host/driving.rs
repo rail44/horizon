@@ -396,7 +396,7 @@ fn reaching(asks: &Asks) -> Option<Reaching> {
         extension: permits.extension.clone(),
         declared: permits.declared.clone(),
         permits: permits.permits.clone(),
-        fetcher: permits.fetcher.clone(),
+        sender: permits.sender.clone(),
     })
 }
 
@@ -445,6 +445,8 @@ pub fn instantiate(
             permits: reaching(&asks),
             background: None,
             background_ended: ended,
+            http: wasmtime_wasi_http::WasiHttpCtx::new(),
+            outbound: super::outbound::Outbound::new(reaching(&asks), left.clone(), None),
         },
     );
     store.limiter(|state| &mut state.limits);

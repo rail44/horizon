@@ -39,6 +39,8 @@ blitz-paint = { workspace = true, optional = true }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 wit-bindgen = { version = "0.64", features = ["async", "async-spawn", "inter-task-wakeup"] }
+# Where a redirect goes, from the URL it came from (`src/guest/http.rs`).
+url = "2.5"
 
 [lints]
 workspace = true

@@ -17,7 +17,6 @@ mod views;
         "agent-program",
         "settings",
         "process",
-        "network",
         "horizon-ext:fixture-provider/counter",
         "horizon-ext:agent/sessions"
     ]

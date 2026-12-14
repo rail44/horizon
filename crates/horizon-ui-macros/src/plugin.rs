@@ -1128,7 +1128,7 @@ fn world(about: &About, parts: &Parts, package: &str) -> syn::Result<(String, Ve
     let crate_directory = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
     let mut wit = vec![concat!(env!("CARGO_MANIFEST_DIR"), "/../horizon-ui/wit").to_string()];
     let mut text = format!(
-        "package horizon-plugin:{package};\n\n{}world plugin {{\n    include horizon:ui/imports;\n    include horizon:ui/finder-imports;\n",
+        "package horizon-plugin:{package};\n\n{}world plugin {{\n    include horizon:ui/imports;\n    include horizon:ui/finder-imports;\n    include horizon:ui/http-imports;\n",
         parts.background.interfaces()
     );
     if !parts.background.is_empty() {
@@ -1386,7 +1386,11 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
                     "horizon:ui/agent-program": ::horizon_ui::guest::bindings::horizon::ui::agent_program,
                     "horizon:ui/settings": ::horizon_ui::guest::bindings::horizon::ui::settings,
                     "horizon:ui/process": ::horizon_ui::guest::bindings::horizon::ui::process,
-                    "horizon:ui/network": ::horizon_ui::guest::bindings::horizon::ui::network,
+                    // (`wasi:http` is bound from a world of its own in
+                    // the SDK, as the finder is.)
+                    "wasi:http/types@0.3.0": ::horizon_ui::guest::http::types,
+                    "wasi:http/client@0.3.0": ::horizon_ui::guest::http::client,
+                    "wasi:clocks/types@0.3.0": ::horizon_ui::guest::http_bindings::wasi::clocks::types,
                     // (A listing holds a stream, so the finder is bound
                     // from a world of its own in the SDK.)
                     "horizon:ui/finder": ::horizon_ui::guest::finder,
