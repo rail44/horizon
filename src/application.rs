@@ -368,14 +368,15 @@ impl ApplicationHandler for Application {
             WindowEvent::RedrawRequested => {
                 if let Some(view) = self.inner.windows.get_mut(&window_id) {
                     let started = Instant::now();
+                    let rate = refresh_millihertz(view);
+                    let refresh = every_nth_refresh(rate, 1);
                     let momentum = self.momentum.entry(window_id).or_default();
-                    if let Some(step) = momentum.advance(started) {
+                    if let Some(step) = momentum.advance(started, refresh) {
                         carry_on(view, step);
                     }
-                    let rate = refresh_millihertz(view);
                     let animation = redraw(view).then(|| animation_interval(rate));
                     // A scroll carrying on moves at every refresh.
-                    let glide = momentum.gliding().then(|| every_nth_refresh(rate, 1));
+                    let glide = momentum.gliding().then_some(refresh);
                     match animation.into_iter().chain(glide).min() {
                         Some(interval) => {
                             self.animation_frames.insert(window_id, started + interval)

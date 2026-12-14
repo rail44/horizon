@@ -4,7 +4,9 @@
 //!
 //! [`Momentum`] is told of the fingers' scroll as it arrives and of the
 //! lift, and is asked at each frame how far the scroll goes on
-//! ([`Momentum::advance`]). What it answers is sent on by
+//! ([`Momentum::advance`]). A frame is shown at a refresh of the display,
+//! so the scroll goes on by whole refreshes: each frame by the same
+//! distance as the speed falls, whenever in the refresh it was drawn. What it answers is sent on by
 //! `crate::application` as the wheel events a system that continues the
 //! scroll would send (`BlitzWheelSource::Momentum`), so everything that
 //! scrolls by the wheel carries on by them.
@@ -14,8 +16,10 @@ use std::time::{Duration, Instant};
 
 use blitz_traits::events::BlitzWheelPhase;
 
-/// How far back the fingers' movement counts for the speed they lift at.
-const RECENT: Duration = Duration::from_millis(100);
+/// How far back the fingers' movement counts for the speed they lift at:
+/// a few refreshes, so fingers that slow before they lift carry on at the
+/// speed they slowed to.
+const RECENT: Duration = Duration::from_millis(25);
 
 /// Fingers that have not moved for this long before they lift were at
 /// rest: nothing carries on.
@@ -51,11 +55,11 @@ pub struct Momentum {
 
 /// A scroll carrying on.
 struct Glide {
-    /// Pixels a second on each axis, at `at`.
+    /// Pixels a second on each axis.
     velocity: (f64, f64),
-    at: Instant,
-    /// Whether any of it has been told ([`Momentum::advance`]).
-    told: bool,
+    /// When the last part of it was told ([`Momentum::advance`]), if any
+    /// was.
+    told: Option<Instant>,
 }
 
 /// A part of a scroll carrying on: how far it goes, and where in the
@@ -103,8 +107,7 @@ impl Momentum {
         self.moved.clear();
         self.glide = velocity.map(|velocity| Glide {
             velocity,
-            at,
-            told: false,
+            told: None,
         });
         self.glide.is_some()
     }
@@ -136,33 +139,43 @@ impl Momentum {
         self.glide.is_some()
     }
 
-    /// How far the scroll carrying on has gone by `now`, since the last
-    /// time this was asked. None where none is.
-    pub fn advance(&mut self, now: Instant) -> Option<Step> {
+    /// How far the scroll carrying on goes in the frame drawn at `now`, on
+    /// a display that refreshes every `refresh`. None where none is.
+    ///
+    /// The first frame goes a refresh's way; each after it the refreshes
+    /// since the one before, counted from when the two were drawn: one
+    /// for a frame drawn early or late in its refresh, more for a refresh
+    /// that was missed.
+    pub fn advance(&mut self, now: Instant, refresh: Duration) -> Option<Step> {
         let glide = self.glide.as_mut()?;
-        if glide.told && glide.velocity.0.hypot(glide.velocity.1) < STOP {
-            self.glide = None;
-            return Some(Step::LAST);
-        }
+        let phase = match glide.told {
+            Some(_) if glide.velocity.0.hypot(glide.velocity.1) < STOP => {
+                self.glide = None;
+                return Some(Step::LAST);
+            }
+            Some(_) => BlitzWheelPhase::Moved,
+            None => BlitzWheelPhase::Started,
+        };
+        let refresh = refresh.as_secs_f64();
+        let refreshes = match glide.told {
+            Some(told) => (now.duration_since(told).as_secs_f64() / refresh).round(),
+            None => 1.,
+        };
         // The speed falls off exponentially, so what is gone in a time is
         // the same however many frames the time is cut into.
-        let elapsed = now.duration_since(glide.at).as_secs_f64();
+        let elapsed = refreshes.max(1.) * refresh;
         let kept = (-elapsed / TIME_CONSTANT).exp();
         let gone = TIME_CONSTANT * (1. - kept);
         let delta = (glide.velocity.0 * gone, glide.velocity.1 * gone);
         glide.velocity = (glide.velocity.0 * kept, glide.velocity.1 * kept);
-        glide.at = now;
-        let phase = match std::mem::replace(&mut glide.told, true) {
-            true => BlitzWheelPhase::Moved,
-            false => BlitzWheelPhase::Started,
-        };
+        glide.told = Some(now);
         Some(Step { delta, phase })
     }
 
     /// Stops the scroll carrying on. The step that ends it, if any of it
     /// was told.
     pub fn stop(&mut self) -> Option<Step> {
-        (self.glide.take()?.told).then_some(Step::LAST)
+        (self.glide.take()?.told).map(|_| Step::LAST)
     }
 }
 
@@ -186,12 +199,13 @@ mod tests {
         start + 200 * MS
     }
 
-    /// Every step of the scroll carrying on, asked each `frame` from `from`.
+    /// Every step of the scroll carrying on, drawn at each refresh of a
+    /// display refreshing every `frame`, from `from`.
     fn steps(momentum: &mut Momentum, from: Instant, frame: Duration) -> Vec<Step> {
         let mut now = from;
         std::iter::from_fn(|| {
             now += frame;
-            momentum.advance(now)
+            momentum.advance(now, frame)
         })
         .collect()
     }
@@ -239,7 +253,7 @@ mod tests {
         // Lifted a while after the last movement.
         let last = scrolled(&mut momentum, Instant::now(), 10.);
         assert!(!momentum.lifted(last + 60 * MS));
-        assert_eq!(momentum.advance(last + 80 * MS), None);
+        assert_eq!(momentum.advance(last + 80 * MS, 16 * MS), None);
         // 0.5 pixels every 10 ms: 50 pixels a second.
         let last = scrolled(&mut momentum, last + 500 * MS, 0.5);
         assert!(!momentum.lifted(last));
@@ -268,7 +282,7 @@ mod tests {
         // 200 pixels in no time: taken as made in a frame, and held to
         // the fastest, in the direction they went.
         assert!(momentum.lifted(now));
-        let step = momentum.advance(now + MS).expect("a step");
+        let step = momentum.advance(now, MS).expect("a step");
         let speed = step.delta.0.hypot(step.delta.1) / 0.001;
         assert!(speed < FASTEST && speed > FASTEST * 0.99, "{speed}");
         assert!((step.delta.0 / step.delta.1 - 0.75).abs() < 1e-9);
@@ -285,9 +299,70 @@ mod tests {
 
         let last = scrolled(&mut momentum, last + 500 * MS, 10.);
         momentum.lifted(last);
-        momentum.advance(last + 16 * MS);
+        momentum.advance(last + 16 * MS, 16 * MS);
         assert_eq!(momentum.stop(), Some(Step::LAST));
         assert_eq!(momentum.stop(), None);
-        assert_eq!(momentum.advance(last + 32 * MS), None);
+        assert_eq!(momentum.advance(last + 32 * MS, 16 * MS), None);
+    }
+
+    #[test]
+    fn fingers_that_slow_before_they_lift_carry_on_at_the_speed_they_slowed_to() {
+        let mut momentum = Momentum::default();
+        let start = Instant::now();
+        // 12 pixels every 8 ms (1500 pixels a second), then slowing.
+        momentum.touched();
+        let moved = [[12.; 12].as_slice(), &[6., 4., 3., 2.]].concat();
+        for (at, pixels) in moved.iter().enumerate() {
+            momentum.moved(start + 8 * at as u32 * MS, (0., *pixels));
+        }
+        let last = start + 8 * (moved.len() as u32 - 1) * MS;
+        assert!(momentum.lifted(last + 8 * MS));
+        let step = momentum.advance(last + 8 * MS, MS).expect("a step");
+        let speed = step.delta.1 / 0.001;
+        assert!(speed > 400. && speed < 600., "{speed}");
+    }
+
+    /// A frame is shown at a refresh, whenever in it it was drawn: the
+    /// scroll goes as far in each, and twice as far in one shown after a
+    /// refresh that was missed.
+    #[test]
+    fn a_scroll_goes_on_by_the_refreshes_its_frames_are_shown_at() {
+        let refresh = Duration::from_micros(8333);
+        let glide = || {
+            let mut momentum = Momentum::default();
+            let last = scrolled(&mut momentum, Instant::now(), 10.);
+            momentum.lifted(last);
+            (momentum, last)
+        };
+        let (mut even, lifted) = glide();
+        let even: Vec<f64> = (0..8)
+            .map(|frame| {
+                let now = lifted + refresh * frame;
+                even.advance(now, refresh).expect("a step").delta.1
+            })
+            .collect();
+
+        // The first frame drawn just after the lift, the others early and
+        // late in their refreshes, and the fifth refresh missed.
+        let (mut uneven, lifted) = glide();
+        let early_and_late: [i64; 8] = [0, 2500, -1500, 1500, 0, -1000, 2000, 0];
+        let mut steps = Vec::new();
+        for (frame, off) in early_and_late.iter().enumerate() {
+            if frame == 4 {
+                continue;
+            }
+            let at = refresh * frame as u32;
+            let now = match *off < 0 {
+                true => lifted + at - Duration::from_micros(off.unsigned_abs()),
+                false => lifted + at + Duration::from_micros(*off as u64),
+            };
+            let now = now.max(lifted + Duration::from_micros(50));
+            steps.push(uneven.advance(now, refresh).expect("a step").delta.1);
+        }
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        assert!(close(steps[0], even[0]), "{steps:?} {even:?}");
+        assert!((0..4).all(|frame| close(steps[frame], even[frame])));
+        assert!(close(steps[4], even[4] + even[5]), "{steps:?} {even:?}");
+        assert!((5..7).all(|frame| close(steps[frame], even[frame + 1])));
     }
 }
