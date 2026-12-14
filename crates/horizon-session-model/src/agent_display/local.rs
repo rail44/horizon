@@ -2,6 +2,8 @@
 //! target or an image's: its path, whether it is under the session's
 //! directory, and whether it is an image a view draws.
 
+use crate::uri::unescaped;
+
 /// The path of the file `target` names: a `file:` URI of this machine's,
 /// an absolute path, or one from `directory`, the session's, where that is
 /// known. None for what names no file here (another scheme, a fragment, a
@@ -85,30 +87,6 @@ fn plain(path: &str) -> String {
         }
     }
     format!("/{}", parts.join("/"))
-}
-
-/// `text` with each `%XX` as the byte it stands for; as it is, where that
-/// is not UTF-8.
-fn unescaped(text: &str) -> String {
-    let mut bytes = Vec::with_capacity(text.len());
-    let mut rest = text.as_bytes();
-    while let Some((&byte, after)) = rest.split_first() {
-        let escaped = (byte == b'%' && after.len() >= 2)
-            .then(|| std::str::from_utf8(&after[..2]).ok())
-            .flatten()
-            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
-        match escaped {
-            Some(escaped) => {
-                bytes.push(escaped);
-                rest = &after[2..];
-            }
-            None => {
-                bytes.push(byte);
-                rest = after;
-            }
-        }
-    }
-    String::from_utf8(bytes).unwrap_or_else(|_| text.to_string())
 }
 
 #[cfg(test)]
