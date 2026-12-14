@@ -396,7 +396,7 @@ pub async fn make_ready(id: String) -> Result<Ready, String> {
 async fn unpacked(entry: &Entry, binary: &Binary) -> Result<Vec<String>, String> {
     let place = place()?;
     let directory = place.join(&entry.id);
-    let program = directory.join(inside(&binary.cmd)?);
+    let program = directory.join(program_of(&binary.cmd)?);
     let command = |program: &Path| {
         (std::iter::once(program.to_string_lossy().into_owned()))
             .chain(binary.args.iter().cloned())
@@ -432,7 +432,8 @@ async fn unpacked(entry: &Entry, binary: &Binary) -> Result<Vec<String>, String>
     Ok(command(&program))
 }
 
-/// `path` as a path inside a directory: refused where it would leave it.
+/// `path` as a path inside a directory, empty where it names the directory
+/// itself (an archive's `./`): refused where it would leave it.
 fn inside(path: &str) -> Result<PathBuf, String> {
     let mut made = PathBuf::new();
     for component in Path::new(path).components() {
@@ -442,8 +443,15 @@ fn inside(path: &str) -> Result<PathBuf, String> {
             _ => return Err(format!("{path}: not inside what is unpacked")),
         }
     }
+    Ok(made)
+}
+
+/// The program `cmd` names, inside what is unpacked: refused where it
+/// names the directory itself.
+fn program_of(cmd: &str) -> Result<PathBuf, String> {
+    let made = inside(cmd)?;
     match made.as_os_str().is_empty() {
-        true => Err(format!("{path}: names nothing")),
+        true => Err(format!("{cmd}: names nothing")),
         false => Ok(made),
     }
 }
@@ -462,7 +470,7 @@ async fn unpack(url: &str, cmd: &str, archive: &Path, into: &Path) -> Result<(),
     } else if named.ends_with(".zip") {
         unzip(file, into).await
     } else {
-        let program = into.join(inside(cmd)?);
+        let program = into.join(program_of(cmd)?);
         write_out(file, &program, true).await
     }
     .map_err(|error| said(&error))

@@ -192,6 +192,9 @@ png = "0.18"
 wat = "1"
 # The digest an agent of the ACP registry is checked against.
 sha2 = "0.10"
+# An agent of the ACP registry served as a tarball.
+tar = "0.4"
+bzip2 = "0.6"
 
 # Scenarios that time the views a frame at a time, with no window
 # (`docs/performance-scenarios.md`). Not a test and not in the gate.

@@ -1809,6 +1809,9 @@ struct Registry {
     downloads: Arc<std::sync::atomic::AtomicUsize>,
     /// The version the index names of its agent, as it is fetched next.
     version: Arc<std::sync::Mutex<String>>,
+    /// Whether the index names the binary in a tarball, as it is fetched
+    /// next: one whose first entry is its root, `./`.
+    tarball: Arc<std::sync::atomic::AtomicBool>,
     /// The file the extension's settings are written to.
     settings: PathBuf,
 }
@@ -1820,14 +1823,25 @@ fn with_a_registry(digest: Option<&str>, named: bool) -> Registry {
     let downloaded = downloads.clone();
     let version = Arc::new(std::sync::Mutex::new("1.0.0".to_string()));
     let served = version.clone();
+    let tarball = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let in_tarball = tarball.clone();
     use horizon::fetch::Fetched;
     use sha2::Digest;
     let binary = std::fs::read(scripted()).unwrap();
-    let own: String = (sha2::Sha256::digest(&binary).iter())
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let packed = tarball_of(&binary);
+    let digest_of = |bytes: &[u8]| -> String {
+        (sha2::Sha256::digest(bytes).iter())
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    };
+    let own = digest_of(&binary);
     let digest = digest.unwrap_or(&own).to_string();
+    let packed_digest = digest_of(&packed);
     let index = move || {
+        let (archive, digest) = match in_tarball.load(std::sync::atomic::Ordering::SeqCst) {
+            true => ("https://dl.example/scripted-agent.tar.bz2", &packed_digest),
+            false => ("https://dl.example/scripted-agent", &digest),
+        };
         let index = serde_json::json!({
             "version": "1.0.0",
             "agents": [{
@@ -1837,7 +1851,7 @@ fn with_a_registry(digest: Option<&str>, named: bool) -> Registry {
                 "description": "An agent the test scripts",
                 "icon": "https://cdn.agentclientprotocol.com/registry/v1/latest/scripted-acp.svg",
                 "distribution": { "binary": { horizon::agent_program::platform(): {
-                    "archive": "https://dl.example/scripted-agent",
+                    "archive": archive,
                     "cmd": "./scripted-agent",
                     "args": ["--name", "other", "--session", "other-session"],
                     "sha256": digest,
@@ -1855,6 +1869,10 @@ fn with_a_registry(digest: Option<&str>, named: bool) -> Registry {
             "https://dl.example/scripted-agent" => {
                 downloaded.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 &binary
+            }
+            "https://dl.example/scripted-agent.tar.bz2" => {
+                downloaded.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                &packed
             }
             _ => return Err(format!("{url}: not there")),
         };
@@ -1894,8 +1912,37 @@ fn with_a_registry(digest: Option<&str>, named: bool) -> Registry {
         data,
         downloads,
         version,
+        tarball,
         settings,
     }
+}
+
+/// `binary` as `scripted-agent` in a tarball compressed with bzip2, its
+/// entries named as `tar -C dir .` names them: first `./`, then
+/// `./scripted-agent`.
+fn tarball_of(binary: &[u8]) -> Vec<u8> {
+    let header = |name: &str, kind: tar::EntryType, mode: u32, size: usize| {
+        let mut header = tar::Header::new_gnu();
+        header.as_gnu_mut().unwrap().name[..name.len()].copy_from_slice(name.as_bytes());
+        header.set_entry_type(kind);
+        header.set_mode(mode);
+        header.set_size(size as u64);
+        header.set_cksum();
+        header
+    };
+    let mut packed = tar::Builder::new(Vec::new());
+    (packed.append(&header("./", tar::EntryType::Directory, 0o755, 0), &[][..])).unwrap();
+    let program = header(
+        "./scripted-agent",
+        tar::EntryType::Regular,
+        0o755,
+        binary.len(),
+    );
+    packed.append(&program, binary).unwrap();
+    let tar = packed.into_inner().unwrap();
+    let mut compressed = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::fast());
+    std::io::Write::write_all(&mut compressed, &tar).unwrap();
+    compressed.finish().unwrap()
 }
 
 impl Registry {
@@ -1964,6 +2011,24 @@ fn an_agent_of_the_registry_is_installed_and_removed_from_the_list() {
     assert!(!written().contains("scripted-acp"), "{}", written());
     assert!(!registry.unpacked().exists());
     assert!(registry.opened.text().contains("Install"));
+}
+
+/// An agent of the registry whose binary is in a tarball naming its root,
+/// `./`, as its first entry is unpacked there and installed.
+#[test]
+fn an_agent_in_a_tarball_naming_its_root_is_installed() {
+    use std::os::unix::fs::PermissionsExt;
+    let registry = with_a_registry(None, false);
+    (registry.tarball).store(true, std::sync::atomic::Ordering::SeqCst);
+    registry.list();
+    registry.key("u", false);
+    registry.says("An agent the test scripts");
+    registry.key("j", false);
+    registry.key("enter", false);
+    registry.says("Installed scripted-acp");
+    let program = registry.unpacked().join("scripted-agent");
+    let mode = std::fs::metadata(&program).unwrap().permissions().mode();
+    assert_eq!(mode & 0o111, 0o111, "{mode:o}");
 }
 
 /// The index fetched to look at leaves the one kept, and what was
