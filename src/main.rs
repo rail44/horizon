@@ -70,7 +70,7 @@ fn run_window() {
     );
     // Horizon's own agent, for the extension that is the agents' client
     // (`docs/agent-as-extension-design.md`).
-    let own = horizon_wire::spawn::resolve_daemon_binary("rad-agent");
+    let own = horizon_wire::spawn::resolve_daemon_binary(horizon_config::OWN_AGENT);
     // Every session has the board and the wiki of its project, served by
     // this binary (`horizon mcp board`, `horizon mcp wiki`).
     let mcp_servers = (std::env::current_exe().ok().into_iter())

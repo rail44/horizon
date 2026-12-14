@@ -11,7 +11,7 @@ use serde::Deserialize;
 /// An agent a session can be of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Agent {
-    /// What it is named by: `horizon` for Horizon's own.
+    /// What it is named by: `rad-agent` for Horizon's own.
     pub name: String,
     /// Its program, then its arguments; none for one of the registry.
     pub command: Vec<String>,
@@ -80,6 +80,23 @@ impl Entry {
     }
 }
 
+/// The short name shown in pickers and session summaries.
+pub fn display_name(name: &str) -> &str {
+    match name {
+        "rad-agent" => "rad",
+        other => other,
+    }
+}
+
+/// Older configurations and CLI invocations named the bundled agent `horizon`.
+pub fn canonical_name(name: String) -> String {
+    if name == "horizon" {
+        default_agent()
+    } else {
+        name
+    }
+}
+
 /// The agents `settings`, JSON, name, after `own`: Horizon's own first,
 /// started as the shell gives it unless the settings name a command for
 /// its name, then the settings' others in their order.
@@ -97,7 +114,7 @@ fn listed(own: Option<agent_program::Agent>, settings: &str) -> Vec<Agent> {
             continue;
         };
         let agent = Agent {
-            name,
+            name: canonical_name(name),
             command,
             registry,
         };
@@ -126,5 +143,5 @@ pub fn agents() -> Vec<Agent> {
 
 /// The default agent's name: Horizon's own.
 pub fn default_agent() -> String {
-    agent_program::own_agent().map_or_else(|| "horizon".to_string(), |own| own.name)
+    agent_program::own_agent().map_or_else(|| "rad-agent".to_string(), |own| own.name)
 }

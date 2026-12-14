@@ -30,7 +30,7 @@ fn rows(agents: &[Agent], query: &str) -> Vec<PickerRow<String>> {
         .filter(|agent| holds(&agent.name, query))
         .map(|agent| PickerRow {
             value: agent.name.clone(),
-            name: agent.name.clone(),
+            name: crate::agents::display_name(&agent.name).to_string(),
             about: agent.command.join(" "),
             danger: false,
             disabled: false,

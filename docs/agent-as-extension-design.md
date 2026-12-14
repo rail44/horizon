@@ -164,7 +164,7 @@ Decided (the owner, #120):
   (`docs/extension-boundary-design.md`, "An extension's own settings"),
   name each, in the file's order, read as each agent is asked for;
   `[agent] command` is gone. Horizon's
-  own, `horizon`, is always the first and the default (an entry of that
+  own, `rad-agent`, is always the first and the default (an entry of that
   name starts it from its command), and the board's and the wiki's
   sessions are of it.
 - **Picked over the workspace**: a new agent session, from the view

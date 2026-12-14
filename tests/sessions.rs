@@ -331,7 +331,7 @@ fn make(opened: &Opened, places: &Places) -> Made {
             SessionKind::Hosted("agent"),
             "build",
             &letters,
-            agent("waiting-for-approval", Some("horizon")),
+            agent("waiting-for-approval", Some("rad")),
             Some("Run bash"),
             100,
         );
@@ -758,7 +758,7 @@ fn each_row_says_what_its_session_is_and_does() {
     let (opened, _places, _) = listing("rows");
     let rows = opened.texts("label");
     assert!(
-        rows[0].starts_with("build") && rows[0].ends_with("horizon · approval · Run bash"),
+        rows[0].starts_with("build") && rows[0].ends_with("rad · approval · Run bash"),
         "{rows:?}"
     );
     assert!(rows[1].ends_with("claude · working"), "{rows:?}");

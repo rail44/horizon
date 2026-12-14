@@ -662,7 +662,7 @@ interface status-bar {
 interface agent-program {
     /// An agent a session can be of.
     record agent {
-        /// What it is named by: `horizon`.
+        /// What it is named by: `rad-agent`.
         name: string,
         /// Its program, then its arguments.
         command: list<string>,

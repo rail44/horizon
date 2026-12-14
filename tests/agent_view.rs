@@ -1537,7 +1537,7 @@ fn a_new_session_asks_which_agent_it_is_of_when_there_are_several() {
         matches!(opened.shell.modal(), Some(Modal::Extension(_))) && opened.text().contains("other")
     });
     opened.settle();
-    assert!(opened.text().contains("horizon"), "{}", opened.text());
+    assert!(opened.text().contains("rad"), "{}", opened.text());
     // Horizon's own is first; the other is the next.
     opened.press(NamedKey::ArrowDown, Code::ArrowDown, false);
     opened.press(NamedKey::Enter, Code::Enter, false);
@@ -1559,6 +1559,39 @@ fn a_new_session_asks_which_agent_it_is_of_when_there_are_several() {
     opened.until("the other agent's answer", || {
         opened.text().contains("other: answer to: hi")
     });
+}
+
+#[test]
+fn both_names_start_the_same_overridden_bundled_agent() {
+    for (configured, requested) in [("horizon", "rad-agent"), ("rad-agent", "horizon")] {
+        let agents = horizon::agent_program::AgentProgram::own(scripted());
+        let mut config = horizon_config::RawConfig::default();
+        let entry = format!("command = [{:?}, '--name', 'override']", scripted());
+        support::name_agent(&mut config, configured, &entry);
+        let mut opened = open_shell_in(agents, Workspace::mvp(), config);
+        opened.session = named(opened.answered(
+            "new",
+            serde_json::json!({
+                "plugin": "agent", "directory": "/tmp", "activate": true,
+                "named": { "agent": requested },
+            }),
+        ));
+        opened.until("the view", || !opened.all("composer").is_empty());
+        opened.send("hi");
+        opened.until("the configured agent's answer", || {
+            opened.text().contains("override: answer to: hi")
+        });
+        let id = horizon_workspace::SessionId::from_uuid(opened.session.parse().unwrap());
+        opened.until("the bundled agent's short name", || {
+            opened.model(|model| {
+                matches!(
+                    model.session_activity(id).map(|activity| &activity.doing),
+                    Some(horizon_workspace::types::Doing::Hosted(hosted))
+                        if hosted.app.as_deref() == Some("rad")
+                )
+            })
+        });
+    }
 }
 
 /// An agent named for a new session is not asked about; Escape on the

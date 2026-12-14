@@ -169,7 +169,7 @@ Subcommands:\n  \
       a new pane of a plugin, made from what the plugin takes:\n  \
       new terminal\n  \
       new agent [--agent <name>] [--prompt <text>]\n  \
-          an agent session of the agent named (`horizon`, or one of\n  \
+          an agent session of the agent named (`rad-agent`, or one of\n  \
           config.toml's [extension.agent.agents.<name>]); unnamed, asked when\n  \
           there are several\n  \
       new markdown <path>\n  \

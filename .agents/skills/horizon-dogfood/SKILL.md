@@ -23,7 +23,7 @@ use `./target/debug/horizon-agent-probe` instead (`agent/AGENTS.md`): it needs n
 
 ## The loop
 
-**Spawn.** `horizon new agent --agent horizon --prompt "<prompt>"`
+**Spawn.** `horizon new agent --agent rad-agent --prompt "<prompt>"`
 creates a session of Horizon's own agent and sends the prompt (without
 `--agent`, a Horizon with other agents in `[extension.agent.agents.<name>]` asks the
 owner which, and the command waits on that). The session starts in the issuing

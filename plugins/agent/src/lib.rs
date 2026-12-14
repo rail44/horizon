@@ -295,9 +295,9 @@ mod agent {
             title,
             directory,
             app: Some(
-                shown
-                    .name
-                    .unwrap_or_else(|| session.agent_name().to_string()),
+                shown.name.unwrap_or_else(|| {
+                    crate::agents::display_name(session.agent_name()).to_string()
+                }),
             ),
             icon: shown.icon,
             attention,
@@ -337,7 +337,7 @@ mod agent {
         ) -> Result<hosted_sessions::Session, String> {
             // The agent named, else the one picked when there are several.
             let agent = match start.variant {
-                Some(agent) => Some(agent),
+                Some(agent) => Some(crate::agents::canonical_name(agent)),
                 None => {
                     let agents = crate::agents::agents();
                     match agents.len() > 1 {

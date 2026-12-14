@@ -275,7 +275,9 @@ mod tests {
     #[test]
     fn a_process_is_written_to_and_read_and_ends_when_closed() {
         let program = AgentProgram::own(PathBuf::from("cat"));
-        let mut process = program.start("horizon", &["cat".to_string()]).unwrap();
+        let mut process = program
+            .start(&program.own.name, &["cat".to_string()])
+            .unwrap();
         let input = process.input().unwrap();
         input.send(Some(b"{\"jsonrpc\":".to_vec())).unwrap();
         input.send(Some(b"\"2.0\"}\n".to_vec())).unwrap();
@@ -289,7 +291,9 @@ mod tests {
     #[test]
     fn a_process_ends_when_dropped() {
         let program = AgentProgram::own(PathBuf::from("cat"));
-        let process = program.start("horizon", &["cat".to_string()]).unwrap();
+        let process = program
+            .start(&program.own.name, &["cat".to_string()])
+            .unwrap();
         let output = process.output().unwrap();
         drop(process);
         assert_eq!(all_of(output), "", "its output ends with it");
@@ -305,7 +309,7 @@ mod tests {
         std::fs::copy("/bin/cat", &file).unwrap();
         let program = AgentProgram::own(file.clone());
         let command = [file.to_string_lossy().into_owned()];
-        let process = program.start("horizon", &command).unwrap();
+        let process = program.start(&program.own.name, &command).unwrap();
         assert!(!process.superseded());
         let fresh = dir.join("agent.new");
         std::fs::copy("/bin/cat", &fresh).unwrap();
