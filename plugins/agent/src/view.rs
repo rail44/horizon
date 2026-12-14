@@ -9,8 +9,12 @@
 //! and a turn's element follows the turn as it goes on: a part that
 //! changed is built again, and what the turn does now is said on one line
 //! at its end, in one place from its start to its end.
+//!
+//! Here is the view put together: the conversation's column, with the
+//! footer under it, and the view's root. The composer and what is offered
+//! over it is `composer`, a turn's card and what is in it is `turn`, and
+//! the sheet is `styles`.
 
-use std::collections::HashSet;
 use std::rc::Rc;
 
 use horizon_ui::Accessor;
@@ -20,143 +24,23 @@ use horizon_ui::{Callback, Component, El, el, prevent_default, stop_propagation}
 use horizon_ui::{Setter, memo, signal};
 
 use horizon_components::{
-    self as components, Button, ButtonKind, ButtonSize, Chip, FLOATING, Field,
-    Notice as NoticeView, NoticeTone, PickerList, PickerRow, Prompt, markdown, stepped,
+    self as components, Button, Notice as NoticeView, NoticeTone, markdown, stepped,
 };
 use horizon_ui::keys::Key;
 use keyboard_types::Key as Pressed;
 
-use horizon_session_model::agent_display::{
-    Approval, ApprovalKind, Call, CallBody, CallStatus, ComposerMode, DiffKind, Live, Notice,
-    PlanMark, PlanView, PlanViewBody, Receipt, SlashCommand, Status, Stoppable, Task, Tone,
-    Transcript, Turn, TurnPart, TurnState, Unit, UsageView,
-};
 use horizon_session_model::agent_display::{Attachment, Message, chrome, local, mention, slash};
+use horizon_session_model::agent_display::{
+    ComposerMode, Notice, PlanView, SlashCommand, Status, Stoppable, Task, Tone, Transcript, Turn,
+    Unit, UsageView,
+};
 
-const COMPOSER_MAX_ROWS: u32 = 8;
+mod composer;
+mod styles;
+mod turn;
 
-pub(crate) mod styles {
-    horizon_ui::css_module! {"
-    .agent { display: flex; flex-direction: column; height: 100%; min-width: 240px;
-             outline: none; background: var(--background); color: var(--text);
-             font-family: var(--font-family); font-size: var(--body-size);
-             line-height: var(--body-line);
-        .column { flex: 1; min-height: 0; overflow-y: scroll;
-                  padding: var(--u24) var(--u8) var(--u32) var(--u8); }
-        .unit { padding-bottom: var(--u8); }
-        .user { margin-left: auto; width: fit-content; max-width: 80%;
-                white-space: pre-wrap; }
-        .user.muted { color: var(--text-muted); }
-        .turn { display: flex; flex-direction: column; gap: var(--u4); }
-        .notice { padding: 0 var(--u8); }
-        .task { padding: 0 var(--u8); font-size: var(--meta-size);
-                line-height: var(--meta-line); color: var(--text-muted); }
-        .footer { display: flex; flex-direction: column; gap: var(--u8); }
-        .unstarted { display: flex; flex-direction: column; align-items: center;
-                     gap: var(--u12); padding: var(--u32) var(--u8);
-                     color: var(--text-muted); }
-        .plan { padding: 0 var(--u8) var(--u8) var(--u8); display: flex; flex-direction: column; gap: var(--u4);
-                font-size: var(--meta-size); line-height: var(--meta-line); }
-        .plan-line { display: flex; align-items: center; gap: var(--u8); cursor: pointer;
-                     color: var(--text-muted); }
-        .plan-items { display: flex; flex-direction: column; gap: var(--u2);
-                      margin-left: var(--u8); padding-left: var(--u16);
-                      border-left: var(--line) solid var(--border); }
-        .plan-done { color: var(--text-muted); text-decoration: line-through; }
-        .usage.full { color: var(--warning); }
-        .line { display: flex; align-items: center; gap: var(--u8); }
-        .spacer { flex: 1; min-width: 0; }
-        .receipt { display: flex; flex-direction: column; gap: var(--u4); }
-        .receipt-line { display: flex; align-items: center; gap: var(--u8); cursor: pointer;
-                        font-size: var(--meta-size); line-height: var(--meta-line);
-                        color: var(--text-muted); }
-        .calls { display: flex; flex-direction: column; gap: var(--u4);
-                 margin-left: var(--u8); padding-left: var(--u16);
-                 border-left: var(--line) solid var(--border); }
-        .call { display: flex; flex-direction: column; gap: var(--u4); }
-        .call-row { display: flex; align-items: center; gap: var(--u8);
-                    font-size: var(--meta-size); line-height: var(--meta-line); }
-        .call-row.opens { cursor: pointer; }
-        .dot-cell { flex: none; width: var(--u16); display: flex; align-items: center;
-                    justify-content: center; }
-        .dot { width: var(--u8); height: var(--u8); border-radius: var(--u4);
-               background: var(--text-muted); }
-        .dot.failed { background: var(--danger); }
-        .dot.running { background: var(--accent); }
-        .dot.denied { background: var(--warning); }
-        .dot.unfinished { background: none; border: var(--line) solid var(--text-muted); }
-        .target { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
-                  white-space: nowrap; }
-        .mono { font-size: var(--meta-size); line-height: var(--meta-line);
-                min-height: var(--meta-line); white-space: pre; }
-        .diff-line { display: flex; color: var(--text-muted); }
-        .diff-line.added { background: var(--diff-added-surface);
-                           color: var(--diff-added-text); }
-        .diff-line.removed { background: var(--diff-removed-surface);
-                             color: var(--diff-removed-text); }
-        .mark { flex: none; width: var(--u16); }
-        .output { overflow-x: scroll; color: var(--text-muted); }
-        .more { font-size: var(--micro-size); line-height: var(--micro-line);
-                color: var(--text-muted); }
-        .live { font-size: var(--meta-size); line-height: var(--meta-line); }
-        .now { flex: 1; min-width: 0; display: flex; align-items: center; }
-        .approval { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center;
-                    gap: var(--u8); font-size: var(--meta-size); line-height: var(--meta-line); }
-        .reason { flex: 1; min-width: 0; }
-        .asked { flex-basis: 100%; display: flex; flex-direction: column; gap: var(--u2);
-                 white-space: pre-wrap; overflow-wrap: anywhere; }
-        .where { color: var(--text-muted); }
-        .end { display: flex; justify-content: flex-end; align-items: baseline;
-               gap: var(--u8); font-size: var(--meta-size); line-height: var(--meta-line);
-               color: var(--text-muted); }
-        .thinking { display: flex; font-size: var(--micro-size);
-                    line-height: var(--micro-line); color: var(--text-muted); }
-        .thinking .d { animation: thinking 1.2s linear infinite; }
-        .thinking .d1 { animation-delay: -0.8s; }
-        .thinking .d2 { animation-delay: -0.4s; }
-        .composer { flex: none; position: relative; padding: 0 var(--u8) var(--u12) var(--u8); }
-        .slash-commands { position: absolute; z-index: 60; left: var(--u8); right: var(--u8);
-                          bottom: 100%; margin-bottom: var(--u4); display: flex;
-                          flex-direction: column; max-height: calc(var(--u32) * 8); }
-        .box { display: flex; flex-direction: column; gap: var(--u4);
-               padding: var(--u8) var(--u16); border: var(--line) solid var(--border);
-               border-radius: var(--radius); }
-        .field { padding: 6px var(--u12); }
-        .hints { display: flex; align-items: center; gap: var(--u4);
-                 font-size: var(--micro-size); line-height: var(--micro-line);
-                 color: var(--text-muted); }
-        .model { cursor: pointer; }
-        .attachments { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--u4);
-                       font-size: var(--meta-size); line-height: var(--meta-line); }
-        .box > .attachments { padding: 0 var(--u12); }
-        .user > .attachments { margin-bottom: var(--u4); }
-        .attachment { display: flex; align-items: center; gap: var(--u4);
-                      padding: 0 var(--u8); border: var(--line) solid var(--border);
-                      border-radius: var(--radius); }
-        .attachment .remove { color: var(--text-muted); cursor: pointer; }
-        .thumb.inline, .attachment.inline { display: inline-flex; vertical-align: middle; }
-        .opened { cursor: pointer; }
-        .call-pictures { padding: var(--u4) 0 var(--u4) var(--u24); }
-        .thumb { position: relative; display: flex; cursor: pointer; }
-        .thumb img { height: calc(var(--u32) * 1.5); border-radius: var(--radius);
-                     border: var(--line) solid var(--border); }
-        .thumb .remove { position: absolute; top: var(--u2); right: var(--u2);
-                         padding: 0 var(--u4); border-radius: var(--radius);
-                         background: var(--background); color: var(--text-muted);
-                         cursor: pointer; }
-        .link-target { position: absolute; z-index: 50; left: var(--u8); bottom: 100%;
-                       max-width: 90%; padding: 0 var(--u8); font-size: var(--micro-size);
-                       line-height: var(--micro-line); color: var(--text-muted);
-                       background: var(--background); border: var(--line) solid var(--border);
-                       border-radius: var(--radius); overflow: hidden;
-                       text-overflow: ellipsis; white-space: nowrap; }
-        .refused { padding: 0 var(--u12); font-size: var(--meta-size);
-                   line-height: var(--meta-line); color: var(--warning); }
-        .usage { white-space: nowrap; }
-    }
-    @keyframes thinking { from { opacity: 1; } to { opacity: 0.25; } }
-"}
-}
+use composer::composer;
+use turn::{Opened, approval_block, turn_card};
 
 /// What is attached to the prompt being written.
 #[derive(Clone, Debug, PartialEq)]
@@ -549,30 +433,6 @@ impl Shape {
     }
 }
 
-/// What the column has opened: the receipts whose calls are shown, by
-/// receipt key, and the call bodies shown, by receipt key and call index.
-#[derive(Clone, Copy)]
-struct Opened {
-    receipts: Accessor<HashSet<usize>>,
-    set_receipts: Setter<HashSet<usize>>,
-    bodies: Accessor<HashSet<(usize, usize)>>,
-    set_bodies: Setter<HashSet<(usize, usize)>>,
-}
-
-impl Opened {
-    /// Nothing open.
-    fn new() -> Self {
-        let (receipts, set_receipts) = signal(HashSet::new());
-        let (bodies, set_bodies) = signal(HashSet::new());
-        Self {
-            receipts,
-            set_receipts,
-            bodies,
-            set_bodies,
-        }
-    }
-}
-
 /// Builds the view, empty until `shown` is. Only the units near what is
 /// in view are elements.
 fn build(view: AgentView) -> El {
@@ -706,167 +566,6 @@ fn footer(state: Agent) -> El {
         )
 }
 
-/// Builds the composer: the field the prompt is written in, with its keys
-/// and the images pasted into it, the plan last changed and where the link
-/// under the pointer goes above it, what is attached, what was refused, the
-/// hints, and the commands and files offered over it.
-fn composer(state: Agent, listed: Accessor<Files>, takes_images: Accessor<bool>, root: El) -> El {
-    let (chosen, set_chosen) = signal(0usize);
-    let (plan_open, set_plan_open) = signal(false);
-    // The field is as tall as its lines, up to a bound; the lines are the
-    // editor's own, so a wrapped line counts.
-    let lines = state.field.lines();
-    state
-        .field
-        .attr("rows", "1")
-        .attr("style", move || {
-            let rows = lines.get().unwrap_or(1).clamp(1, COMPOSER_MAX_ROWS);
-            format!("height: calc(var(--body-line) * {rows})")
-        })
-        // Waiting on an approval with nothing typed, Enter approves it and
-        // Escape denies it; otherwise Enter sends what is typed and Escape
-        // leaves the field for the view. The bar says which. While the
-        // agent's commands are offered, the keys are theirs: the arrows
-        // choose one, Enter or Tab puts it in the field, and Escape puts
-        // them away.
-        .keys(move || {
-            if state.offering() {
-                let complete = move || state.complete(chosen.get_untracked());
-                return vec![
-                    Key::group("↑/↓", "choose")
-                        .bind("down", move || state.step(chosen, set_chosen, 1))
-                        .bind("up", move || state.step(chosen, set_chosen, -1)),
-                    Key::group("enter/tab", "complete")
-                        .bind("enter", complete)
-                        .bind("tab", complete),
-                    Key::new("esc", "close", move || state.set_dismissed.set(true)),
-                ];
-            }
-            let answering = state.answering();
-            vec![
-                // (Shift+Enter is a line.)
-                Key::new(
-                    "enter",
-                    if answering { "approve" } else { "send" },
-                    move || state.submit(),
-                ),
-                Key::new("esc", if answering { "deny" } else { "leave" }, move || {
-                    if !state.deny_pending() {
-                        root.focus();
-                    }
-                }),
-            ]
-        });
-
-    let composer = el("div").class(styles::COMPOSER);
-    // The plan the agent changed last, kept above the composer.
-    composer.children(built(
-        move || state.plan.get(),
-        move |plan| plan_block(plan, plan_open, set_plan_open),
-    ));
-    // Where the link under the pointer goes, said over the composer's left
-    // end while its text does not say it.
-    let composer = composer.children(built(
-        move || state.link_target.get(),
-        |target| el("div").class(styles::LINK_TARGET).text(target),
-    ));
-    // An image pasted is attached, where the agent takes one; where it
-    // takes none, or the image is too large, that is said until something
-    // is typed.
-    state.field.on_paste_image(move |pasted| {
-        if takes_images.get_untracked() {
-            match Attached::pasted(pasted) {
-                Some(image) => state.attach(image),
-                None => state.set_refused.set(Some(chrome::IMAGE_TOO_LARGE)),
-            }
-        } else {
-            state.set_refused.set(Some(chrome::NO_IMAGES));
-        }
-    });
-    let composer = composer.child(
-        el("div")
-            .class(styles::BOX)
-            .children(built(
-                move || Some(state.attached.get()).filter(|attached| !attached.is_empty()),
-                move |attached| {
-                    let chips = attached.into_iter().enumerate().map(|(index, attached)| {
-                        let remove = Callback::new(move |()| {
-                            let mut all = state.attached.get_untracked();
-                            if index < all.len() {
-                                all.remove(index);
-                                state.set_attached.set(all);
-                            }
-                            state.field.focus();
-                        });
-                        attachment(&attached.shown(), Some(remove))
-                    });
-                    el("div")
-                        .class(styles::ATTACHMENTS)
-                        .children(chips.collect::<Vec<_>>())
-                },
-            ))
-            .children(built(
-                move || state.refused.get(),
-                |refused| el("div").class(styles::REFUSED).text(refused),
-            ))
-            .child(el("div").class(styles::FIELD).child(Field {
-                input: state.field,
-                prompt: Some(Prompt {
-                    text: Accessor::from(move || placeholder(state.status.get()).to_string()),
-                    shown: Accessor::from(move || state.typed.get().is_empty()),
-                }),
-                value: Some(state.typed),
-                on_input: Some(Callback::new(move |typed: String| {
-                    // The files are listed again each time an `@` begins a
-                    // path.
-                    let began = mention::typed_path(&typed).is_some()
-                        && (state.typed).with_untracked(|was| mention::typed_path(was).is_none());
-                    if began {
-                        state.ask(Asked::ListFiles);
-                    }
-                    state.set_refused.set(None);
-                    state.set_typed.set(typed);
-                    state.set_dismissed.set(false);
-                    set_chosen.set(0);
-                })),
-            }))
-            .child(
-                el("div")
-                    .class(styles::HINTS)
-                    .child(
-                        el("span")
-                            .class(("chip", styles::MODEL))
-                            .text(move || state.model.get())
-                            .on("click", move |_| state.ask(Asked::SwitchModel)),
-                    )
-                    .child(el("span").class(styles::SPACER))
-                    .children(built(
-                        move || state.usage.get(),
-                        |usage| {
-                            el("span")
-                                .class((styles::USAGE, usage.warning.then_some(styles::FULL)))
-                                .text(format!("{} ·", usage.text))
-                        },
-                    ))
-                    .child(el("span").class("chip").text("Enter"))
-                    .child(el("span").text(chrome::SEND_HINT)),
-            ),
-    );
-    let composer = composer.when(
-        move || state.offered.with(|offered| !offered.is_empty()),
-        move || commands_offered(state, chosen),
-    );
-    // The files after an `@`, or what there is to say of them while none
-    // is offered.
-    let naming = move || {
-        !state.dismissed.get()
-            && state
-                .typed
-                .with(|typed| mention::typed_path(typed).is_some())
-    };
-    composer.when(naming, move || files_offered(state, listed, chosen))
-}
-
 /// Builds the view's root: the view itself, which takes the focus so that a
 /// press on the conversation leaves the field and Ctrl+C copies what is
 /// selected there; a character key or Enter goes back into the field, and
@@ -906,67 +605,6 @@ fn root(element: El, column: El, composer: El, state: Agent) -> El {
         .child(composer)
 }
 
-/// The agent's commands offered over the composer, floating above it.
-fn commands_offered(state: Agent, chosen: Accessor<usize>) -> El {
-    let rows = Accessor::from(move || {
-        state.offered.with(|offered| {
-            (offered.iter())
-                .map(|command| PickerRow {
-                    value: (),
-                    name: format!("/{}", command.name),
-                    about: command.description.clone(),
-                    danger: false,
-                    disabled: false,
-                })
-                .collect::<Vec<_>>()
-        })
-    });
-    el("div")
-        .class((FLOATING, styles::SLASH_COMMANDS))
-        // A press here would take the focus from the field.
-        .on("mousedown", |_| prevent_default())
-        .child(PickerList {
-            rows,
-            chosen,
-            on_pick: Callback::new(move |index| state.complete(index)),
-            nothing: None,
-        })
-}
-
-/// The session's files offered over the composer, as the agent's commands
-/// are: each by its whole path.
-fn files_offered(state: Agent, listed: Accessor<Files>, chosen: Accessor<usize>) -> El {
-    let rows = Accessor::from(move || {
-        state.files.with(|files| {
-            (files.iter())
-                .map(|path| PickerRow {
-                    value: (),
-                    name: path.clone(),
-                    about: String::new(),
-                    danger: false,
-                    disabled: false,
-                })
-                .collect::<Vec<_>>()
-        })
-    });
-    let nothing = Accessor::from(move || {
-        listed.with(|listed| match (&listed.refused, listed.listing) {
-            (Some(why), _) => why.clone(),
-            (None, true) => chrome::LISTING_FILES.to_string(),
-            (None, false) => chrome::NO_FILES.to_string(),
-        })
-    });
-    el("div")
-        .class((FLOATING, styles::SLASH_COMMANDS))
-        .on("mousedown", |_| prevent_default())
-        .child(PickerList {
-            rows,
-            chosen,
-            on_pick: Callback::new(move |index| state.complete(index)),
-            nothing: Some(nothing),
-        })
-}
-
 /// A file or an image attached: a file by its name, an image by itself,
 /// small; with what takes it away beside it, where `remove` does.
 fn attachment(attached: &Attachment, remove: Option<Callback<()>>) -> El {
@@ -988,14 +626,6 @@ fn attachment(attached: &Attachment, remove: Option<Callback<()>>) -> El {
                 }),
         ),
         None => shown,
-    }
-}
-
-fn placeholder(status: Status) -> &'static str {
-    match status {
-        Status::Terminated => chrome::PLACEHOLDER_ENDED,
-        Status::Unreachable => chrome::PLACEHOLDER_UNREACHABLE,
-        _ => chrome::PLACEHOLDER,
     }
 }
 
@@ -1023,30 +653,6 @@ fn notice_line(notice: &Notice) -> El {
         text: notice.text.as_str().into(),
     }
     .class(styles::NOTICE)
-}
-
-fn stop_button(state: Agent) -> El {
-    Button {
-        label: chrome::STOP.into(),
-        size: ButtonSize::Small,
-        on_press: Some(Callback::new(move |()| {
-            stop_propagation();
-            state.ask(Asked::Stop);
-        })),
-        ..Default::default()
-    }
-    .view()
-}
-
-fn thinking() -> El {
-    // (The first dot has no delay of its own.)
-    el("div")
-        .class(styles::THINKING)
-        .text(chrome::THINKING)
-        .children(
-            [None, Some(styles::D1), Some(styles::D2)]
-                .map(|dot| el("span").class((styles::D, dot)).text("・")),
-        )
 }
 
 /// A value at a version: one that changed is another, built again.
@@ -1094,33 +700,12 @@ where
     .map_keyed(move |versioned| view(versioned.with_untracked(|versioned| versioned.1.clone())))
 }
 
-/// A part of a turn where it is in the turn: the place keeps its element
-/// while what it holds changes.
-#[derive(Clone, PartialEq)]
-struct Part(usize, TurnPart);
-
-impl horizon_ui::Keyed for Part {
-    type Key = (usize, bool);
-
-    fn key(&self) -> Self::Key {
-        (self.0, matches!(self.1, TurnPart::Text(_)))
-    }
-}
-
 fn open_link() -> Callback<String> {
     Callback::new(|url: String| horizon_ui::guest::open_url(&url))
 }
 
 fn with_urls(into: El, text: &str) -> El {
     markdown::linkify_text(into, text, open_link())
-}
-
-/// Images in a row, each drawn small and opened over the workspace by a
-/// press.
-fn pictures(images: &[std::sync::Arc<str>]) -> El {
-    el("div")
-        .class(styles::ATTACHMENTS)
-        .children(images.iter().map(picture))
 }
 
 /// An image drawn small, which a press opens over the workspace.
@@ -1133,311 +718,6 @@ fn picture(url: &std::sync::Arc<str>) -> El {
             let opened = opened.clone();
             horizon_ui::guest::modal(move |_| components::image_over(&opened));
         })
-}
-
-/// What an image the agent's Markdown names is drawn as, by its target.
-/// One held in the target itself is drawn small, and so is one in a file
-/// under the session's directory; a file elsewhere is not read until it
-/// is opened (ACP: no `file:` URI outside the session's roots is read
-/// without the person's action), so it is a chip of its name. A press
-/// opens each. None for what is no image here: one on the web, which is
-/// not fetched, is drawn as a link is.
-fn said_image(target: &str, state: Agent) -> Option<El> {
-    if target.starts_with("data:") {
-        let (kind, _) = target.split_once(';')?;
-        let url = Attachment::image("", kind.strip_prefix("data:")?, || target.into()).image?;
-        return Some(picture(&url).class(styles::INLINE));
-    }
-    let path = state.local(target).filter(|path| local::is_image(path))?;
-    let under = (state.directory).with_untracked(|directory| {
-        directory
-            .as_deref()
-            .is_some_and(|d| local::within(&path, d))
-    });
-    let shown = match under {
-        true => el("span")
-            .class(styles::THUMB)
-            .child(el("img").attr("src", local::url(&path))),
-        false => {
-            let name = path.rsplit('/').next().unwrap_or(&path);
-            (el("span").class(styles::ATTACHMENT)).child(el("span").text(name))
-        }
-    };
-    Some(
-        shown
-            .class((styles::INLINE, styles::OPENED))
-            .on("click", move |_| horizon_ui::guest::open_file(&path)),
-    )
-}
-
-/// One whole turn, following it as it goes on: its text and its receipt
-/// lines in order; while it runs, the line that says what it does now,
-/// with `Stop`; once it has ended, how, and how long it took, at the right.
-fn turn_card(turn: Accessor<Turn>, state: Agent, opened: Opened) -> El {
-    let parts = move || {
-        turn.with(|turn| {
-            (turn.parts.iter().cloned().enumerate())
-                .map(|(index, part)| Part(index, part))
-                .collect::<Vec<_>>()
-        })
-    };
-    el("div")
-        .class((styles::TURN, components::CARD))
-        .children(Accessor::from(parts).map_keyed(move |part| {
-            let part = move || part.with(|Part(_, part)| part.clone());
-            match part() {
-                TurnPart::Text(_) => el("div").class("text").children(built(
-                    move || match part() {
-                        TurnPart::Text(text) => Some(text),
-                        _ => None,
-                    },
-                    move |text| {
-                        markdown::render_with_bare_urls(
-                            &text,
-                            markdown::Headings::Scaled,
-                            markdown::Links {
-                                open: Callback::new(move |target: String| {
-                                    match state.local(&target) {
-                                        Some(path) => horizon_ui::guest::open_file(&path),
-                                        None => horizon_ui::guest::open_url(&target),
-                                    }
-                                }),
-                                target: Callback::new(move |target| {
-                                    state.set_link_target.set(target);
-                                }),
-                                also: Callback::new(move |target: String| {
-                                    state.local(&target).is_some()
-                                }),
-                                image: Callback::new(move |target: String| {
-                                    said_image(&target, state)
-                                }),
-                            },
-                        )
-                    },
-                )),
-                TurnPart::Images(_) => el("div").children(built(
-                    move || match part() {
-                        TurnPart::Images(images) => Some(images),
-                        _ => None,
-                    },
-                    |images| pictures(&images),
-                )),
-                TurnPart::Receipt(_) => el("div").children(built(
-                    move || match part() {
-                        TurnPart::Receipt(receipt) => Some(receipt),
-                        _ => None,
-                    },
-                    move |receipt| receipt_block(receipt, opened),
-                )),
-            }
-        }))
-        .children(built(
-            move || turn.with(|turn| turn.live.is_some().then_some(())),
-            move |()| live_line(turn, state),
-        ))
-        .children(built(move || turn.with(turn_end), turn_end_line))
-}
-
-/// The line of a turn in progress: what it does now, and `Stop` at the
-/// right. It is there from the turn's start to its end, in one place; only
-/// what is in it changes.
-fn live_line(turn: Accessor<Turn>, state: Agent) -> El {
-    let live = move || turn.with(|turn| turn.live.clone());
-    el("div")
-        .class((styles::LINE, styles::LIVE))
-        .child(Chip {
-            tone: components::Tone::Accent.into(),
-            text: (move || match live() {
-                Some(Live::Approving(_)) => chrome::APPROVAL_NEEDED.to_string(),
-                Some(Live::Unknown) => chrome::UNKNOWN.to_string(),
-                Some(Live::Busy) => chrome::BUSY.to_string(),
-                _ => chrome::RUNNING.to_string(),
-            })
-            .into(),
-        })
-        .child(
-            el("div")
-                .class(styles::NOW)
-                .children(built(live, move |live| match live {
-                    Live::Thinking => thinking(),
-                    Live::Calling(title) => el("span").class(styles::TARGET).text(title),
-                    Live::Approving(approval) => approval_answer(&approval, state),
-                    Live::Working | Live::Unknown | Live::Busy => el("span"),
-                })),
-        )
-        .child(stop_button(state))
-}
-
-/// How a turn that has ended ended, and how long it took: none for one in
-/// progress, or one done with no time.
-type Ended = (Option<TurnState>, Option<String>);
-
-fn turn_end(turn: &Turn) -> Option<Ended> {
-    let label = (!matches!(turn.state, TurnState::Done | TurnState::Running)).then_some(turn.state);
-    let elapsed = (turn.elapsed.clone()).filter(|_| turn.state == TurnState::Done);
-    (label.is_some() || elapsed.is_some()).then_some((label, elapsed))
-}
-
-fn turn_end_line((label, elapsed): Ended) -> El {
-    let end = el("div").class(styles::END);
-    let label = label.map(|state| match state {
-        TurnState::Failed => (components::Tone::Danger, chrome::FAILED),
-        TurnState::TokenLimit => (components::Tone::Warning, chrome::TOKEN_LIMIT),
-        TurnState::RequestLimit => (components::Tone::Warning, chrome::REQUEST_LIMIT),
-        TurnState::Refused => (components::Tone::Muted, chrome::REFUSED),
-        _ => (components::Tone::Muted, chrome::STOPPED),
-    });
-    if let Some((tone, label)) = label {
-        end.child(Chip {
-            tone: tone.into(),
-            text: label.into(),
-        });
-    }
-    if let Some(elapsed) = elapsed {
-        end.child(el("span").text(elapsed));
-    }
-    end
-}
-
-/// A plan: a line that says where it is, and, once a click has opened it,
-/// its entries, each with a dot as a call's (done, under way, waiting), or
-/// its Markdown.
-fn plan_block(plan: PlanView, plan_open: Accessor<bool>, set_plan_open: Setter<bool>) -> El {
-    let line = el("div")
-        .class(styles::PLAN_LINE)
-        .on("click", move |_| {
-            set_plan_open.update(|open| *open = !*open)
-        })
-        .child(el("span").class(styles::TARGET).text(&plan.summary));
-    if let Some(left) = &plan.left {
-        line.child(el("span").text(left));
-    }
-    let body = plan.body.clone();
-    el("div")
-        .class(styles::PLAN)
-        .child(line)
-        .when(move || plan_open.get(), move || plan_body(&body))
-}
-
-fn plan_body(body: &PlanViewBody) -> El {
-    match body {
-        PlanViewBody::Items(items) => {
-            el("div")
-                .class(styles::PLAN_ITEMS)
-                .children((items.iter()).map(|(text, mark)| {
-                    let (dot, done) = match mark {
-                        PlanMark::Completed => (None, true),
-                        PlanMark::Cancelled => (None, true),
-                        PlanMark::InProgress => (Some(styles::RUNNING), false),
-                        PlanMark::Pending => (Some(styles::UNFINISHED), false),
-                    };
-                    el("div")
-                        .class(styles::CALL_ROW)
-                        .child(
-                            el("span")
-                                .class(styles::DOT_CELL)
-                                .child(el("span").class((styles::DOT, dot))),
-                        )
-                        .child(
-                            el("span")
-                                .class((styles::TARGET, done.then_some(styles::PLAN_DONE)))
-                                .text(text),
-                        )
-                }))
-        }
-        PlanViewBody::Markdown(text) => {
-            el("div")
-                .class(styles::PLAN_ITEMS)
-                .child(horizon_components::markdown::render(
-                    text,
-                    horizon_components::markdown::Headings::Scaled,
-                    None,
-                ))
-        }
-    }
-}
-
-/// A receipt's line and, once a click has opened it, its calls.
-fn receipt_block(receipt: Receipt, opened: Opened) -> El {
-    let key = receipt.key;
-    let failed = (receipt.calls.iter())
-        .filter(|call| call.status == CallStatus::Failed)
-        .count();
-    let line = el("div")
-        .class(styles::RECEIPT_LINE)
-        .on("click", move |_| {
-            opened.set_receipts.update(|expanded| {
-                if !expanded.remove(&key) {
-                    expanded.insert(key);
-                }
-            });
-        })
-        .child(el("span").text(&receipt.summary));
-    if failed > 0 {
-        line.child(Chip {
-            tone: components::Tone::Danger.into(),
-            text: chrome::failed_calls(failed).into(),
-        });
-    }
-    el("div").class(styles::RECEIPT).child(line).when(
-        move || opened.receipts.get().contains(&key),
-        move || {
-            el("div").class(styles::CALLS).children(
-                (receipt.calls.iter().enumerate())
-                    .map(|(index, call)| call_row(key, index, call, opened)),
-            )
-        },
-    )
-}
-
-fn call_row(receipt: usize, index: usize, call: &Call, opened: Opened) -> El {
-    let row = el("div")
-        .class((
-            styles::CALL_ROW,
-            (call.body.is_some() || !call.images.is_empty()).then_some(styles::OPENS),
-        ))
-        .child(el("span").class(styles::DOT_CELL).child(el("span").class((
-            styles::DOT,
-            match call.status {
-                CallStatus::Done | CallStatus::Cancelled => None,
-                CallStatus::Failed => Some(styles::FAILED),
-                CallStatus::Running => Some(styles::RUNNING),
-                CallStatus::Denied => Some(styles::DENIED),
-                CallStatus::Paused | CallStatus::Unfinished => Some(styles::UNFINISHED),
-            },
-        ))))
-        .child(el("span").class(styles::TARGET).text(&call.title));
-    if call.status == CallStatus::Paused {
-        row.child(Chip {
-            tone: components::Tone::Muted.into(),
-            text: chrome::PAUSED.into(),
-        });
-    }
-    let block = el("div").class(styles::CALL).child(row);
-    let (body, images) = (call.body.clone(), call.images.clone());
-    if body.is_some() || !images.is_empty() {
-        row.on("click", move |_| {
-            opened.set_bodies.update(|open| {
-                if !open.remove(&(receipt, index)) {
-                    open.insert((receipt, index));
-                }
-            });
-        });
-        block.when(
-            move || opened.bodies.get().contains(&(receipt, index)),
-            move || {
-                let produced = el("div");
-                if let Some(body) = &body {
-                    produced.child(call_body(body));
-                }
-                if !images.is_empty() {
-                    produced.child(pictures(&images).class(styles::CALL_PICTURES));
-                }
-                produced
-            },
-        );
-    }
-    block
 }
 
 /// What stops background work from its line.
@@ -1455,108 +735,4 @@ fn stop_background(stoppable: Stoppable, state: Agent) -> El {
         ..Default::default()
     }
     .class(class)
-}
-
-/// A pending approval, on one line: for a background task's line.
-fn approval_block(approval: &Approval, state: Agent) -> El {
-    el("div")
-        .class(styles::LINE)
-        .child(Chip {
-            tone: components::Tone::Accent.into(),
-            text: chrome::APPROVAL_NEEDED.into(),
-        })
-        .child(approval_answer(approval, state))
-}
-
-/// What an approval asks, and what answers it: why it is asked, the
-/// command it would run, in full, and where, and a button for each answer
-/// the agent offers, by its name, the first that allows the primary one.
-/// (Its keys, Enter and Esc, are said by the bar at the bottom: Enter with
-/// nothing typed is still an approval, and a reason typed a denial.)
-fn approval_answer(approval: &Approval, state: Agent) -> El {
-    let answer = el("div")
-        .class(styles::APPROVAL)
-        .child(el("span").class(styles::REASON).text(&approval.reason));
-    if let Some((command, cwd)) = &approval.command {
-        answer.child(
-            el("div")
-                .class(styles::ASKED)
-                .child(el("code").text(command))
-                .child(
-                    el("span")
-                        .class(styles::WHERE)
-                        .text(chrome::in_directory(cwd)),
-                ),
-        );
-    }
-    let primary = (approval.options.iter()).position(|option| option.kind == ApprovalKind::Allow);
-    for (index, option) in approval.options.iter().enumerate() {
-        let (id, chosen) = (approval.id.clone(), option.id.clone());
-        answer.child(
-            Button {
-                label: option.name.clone().into(),
-                kind: match Some(index) == primary {
-                    true => ButtonKind::Primary,
-                    false => ButtonKind::default(),
-                },
-                on_press: Some(Callback::new(move |()| {
-                    stop_propagation();
-                    state.ask(Asked::Choose(id.clone(), chosen.clone()));
-                })),
-                ..Default::default()
-            }
-            .class(match option.kind {
-                ApprovalKind::Allow => "approve",
-                ApprovalKind::Reject => "deny",
-                ApprovalKind::Other => "answer",
-            }),
-        );
-    }
-    answer
-}
-
-fn call_body(body: &CallBody) -> El {
-    match body {
-        CallBody::Diff(lines) => {
-            let diff = el("div").class("diff");
-            for line in lines {
-                let (kind, mark) = match line.kind {
-                    DiffKind::Added => (Some(styles::ADDED), "+"),
-                    DiffKind::Removed => (Some(styles::REMOVED), "−"),
-                    DiffKind::Context => (None, ""),
-                };
-                diff.child(
-                    el("div")
-                        .class((styles::DIFF_LINE, kind))
-                        .child(el("span").class((styles::MONO, styles::MARK)).text(mark))
-                        .child(with_urls(el("span").class(styles::MONO), &line.text)),
-                );
-            }
-            diff
-        }
-        CallBody::Output { lines, omitted } => {
-            let output = el("div").class(styles::OUTPUT).children(
-                lines
-                    .iter()
-                    .map(|line| with_urls(el("div").class(styles::MONO), line)),
-            );
-            let block = el("div").child(output);
-            if *omitted > 0 {
-                block.child(
-                    el("div")
-                        .class(styles::MORE)
-                        .text(chrome::more_lines(*omitted)),
-                );
-            }
-            block
-        }
-        CallBody::Text(text) => with_urls(
-            NoticeView {
-                tone: NoticeTone::Muted,
-                text: "".into(),
-            }
-            .class(styles::NOTICE),
-            text,
-        ),
-    }
 }
