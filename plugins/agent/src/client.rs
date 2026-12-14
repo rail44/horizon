@@ -23,6 +23,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use agent_client_protocol_schema::v2::{self, AGENT_METHOD_NAMES, CLIENT_METHOD_NAMES};
+use horizon_session_model::agent_display::local;
 use horizon_session_model::agent_model::{
     AgentEvent, AgentModel, OptionValue, Permission, PermissionDecision, SessionStatus,
     ToolCallIdentity,
@@ -110,21 +111,6 @@ fn image_type(name: &str) -> Option<&'static str> {
         "webp" => Some("image/webp"),
         _ => None,
     }
-}
-
-/// The `file:` URI of the absolute `path`: each byte but the unreserved
-/// ones and `/` as `%XX`.
-fn file_uri(path: &str) -> String {
-    let mut written = String::from("file://");
-    for byte in path.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
-                written.push(byte as char);
-            }
-            other => written.push_str(&format!("%{other:02X}")),
-        }
-    }
-    written
 }
 
 /// One process of an agent's program.
@@ -965,7 +951,7 @@ impl Session {
         use horizon_ui::guest::finder;
 
         let name = path.rsplit('/').next().unwrap_or(path).to_string();
-        let uri = file_uri(&format!("{}/{path}", directory.trim_end_matches('/')));
+        let uri = local::url(&format!("{}/{path}", directory.trim_end_matches('/')));
         let link =
             || v2::ContentBlock::ResourceLink(v2::ResourceLink::new(name.clone(), uri.clone()));
         let read = |most: u64| finder::read_file(self.id.clone(), path.to_string(), most);
