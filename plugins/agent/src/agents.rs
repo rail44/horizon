@@ -109,13 +109,19 @@ fn listed(own: Option<agent_program::Agent>, settings: &str) -> Vec<Agent> {
     agents
 }
 
+/// The agents a session can be of, the default first, as `settings`,
+/// JSON, has them.
+pub fn of(settings: &str) -> Vec<Agent> {
+    listed(agent_program::own_agent(), settings)
+}
+
 /// The agents a session can be of, the default first, as the settings
 /// are now.
 pub fn agents() -> Vec<Agent> {
     // (The stream of what they come to be is let go of: each asking reads
     // them again.)
     let (now, _) = settings::settings();
-    listed(agent_program::own_agent(), &now)
+    of(&now)
 }
 
 /// The default agent's name: Horizon's own.

@@ -90,6 +90,9 @@ struct ManifestView {
     /// Its icon, an SVG's text.
     #[serde(default)]
     icon: Option<String>,
+    /// Whether it is the one of several the extension's name names.
+    #[serde(default)]
+    main: bool,
     /// How each parameter of `create` is asked for, by the parameter's name.
     #[serde(default)]
     create: BTreeMap<String, ManifestParameter>,
@@ -260,8 +263,10 @@ pub struct View {
     /// Its name among the extension's.
     pub name: &'static str,
     /// What the workspace names a pane's plugin by: the extension's own
-    /// name for its one view, else `<extension>.<view>`.
+    /// name for its one view, or its main one, else `<extension>.<view>`.
     pub named: &'static str,
+    /// Whether it is the one of several the extension's name names.
+    main: bool,
     /// What it is called: its own title, else the extension's.
     pub title: String,
     /// Its icon, an SVG's text, where its manifest says one.
@@ -296,7 +301,8 @@ impl View {
 }
 
 /// The extension and the view a pane's plugin name names: `<extension>`
-/// for an extension's one view, `<extension>.<view>` for one of several.
+/// for an extension's one view, or its main one, `<extension>.<view>` for
+/// another of several.
 pub fn view_named(name: &str) -> (&str, Option<&str>) {
     match name.split_once('.') {
         Some((extension, view)) => (extension, Some(view)),
@@ -599,12 +605,13 @@ fn matched_views(
                 "the view `{name}`'s `create` has no file parameter `{parameter}`"
             ));
         }
-        let named = match several {
+        let named = match several && !of_view.main {
             true => kept(format!("{}.{name}", plugin.name)),
             false => kept(plugin.name.clone()),
         };
         matched.push(View {
             named,
+            main: of_view.main,
             name: kept(name),
             title: of_view.title.unwrap_or_else(|| plugin.title.clone()),
             icon: of_view.icon,
@@ -822,13 +829,14 @@ impl Extension {
         Ok(wasi.build())
     }
 
-    /// Its view of a pane `named` names (`None`: its one view).
+    /// Its view of a pane `named` names (`None`: its one view, or the one
+    /// of several that is its main one).
     pub fn view(&self, named: Option<&str>) -> Option<&View> {
         match named {
             Some(named) => (self.views.iter()).find(|view| view.name == named),
             None => match self.views.as_slice() {
                 [one] => Some(one),
-                _ => None,
+                several => several.iter().find(|view| view.main),
             },
         }
     }

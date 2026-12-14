@@ -5,7 +5,9 @@
 //! - modules marked `#[view(pane)]` (with a `title = ".."` where there
 //!   are several, and an `icon = ".."`, an SVG file by its path from the
 //!   crate's directory, where it has one): each a view a pane shows, named
-//!   by the module, and what is that view's --
+//!   by the module -- but one of several marked `#[view(pane, main)]`,
+//!   which is named by the plugin as its one view would be -- and what is
+//!   that view's --
 //!   - its component: the one type of the module's that is a
 //!     `horizon_ui::Component`, given of a pane's props those its struct
 //!     declares: `state: Accessor<State>`, what the workspace keeps of the
@@ -563,6 +565,8 @@ struct Pane {
     /// Its icon, an SVG's text (`icon = ".."`, the file's path from the
     /// crate's directory).
     icon: Option<String>,
+    /// Whether it is the one of several the plugin's name names (`main`).
+    main: bool,
     /// The module as it is written out: its own items, and the exports
     /// that hand its functions on.
     module: Tokens,
@@ -586,6 +590,8 @@ struct Said {
     title: Option<String>,
     /// The icon's file, by its path from the crate's directory.
     icon: Option<LitStr>,
+    /// Whether it is the one of several the plugin's name names.
+    main: bool,
 }
 
 /// The place `module`'s `#[view(..)]` says, and what it says of the view,
@@ -605,8 +611,10 @@ fn view_of(module: &mut ItemMod) -> syn::Result<Option<(Place, Said)>> {
             said.title = Some(meta.value()?.parse::<LitStr>()?.value());
         } else if meta.path.is_ident("icon") {
             said.icon = Some(meta.value()?.parse::<LitStr>()?);
+        } else if meta.path.is_ident("main") {
+            said.main = true;
         } else {
-            return Err(meta.error("`pane` or `status_bar`, a `title` and an `icon`"));
+            return Err(meta.error("`pane` or `status_bar`, a `title`, an `icon` and `main`"));
         }
         Ok(())
     })?;
@@ -906,7 +914,12 @@ fn record_declared(record: Option<&ItemStruct>) -> syn::Result<String> {
     ))
 }
 
-fn pane_of(module: ItemMod, title: Option<String>, icon: Option<String>) -> syn::Result<Pane> {
+fn pane_of(
+    module: ItemMod,
+    title: Option<String>,
+    icon: Option<String>,
+    main: bool,
+) -> syn::Result<Pane> {
     let span = module.ident.span();
     let name = kebab(&module.ident.to_string());
     let interface_name = format!("pane-{name}");
@@ -970,6 +983,7 @@ fn pane_of(module: ItemMod, title: Option<String>, icon: Option<String>) -> syn:
         name,
         title,
         icon,
+        main,
         module,
         interface,
         asked,
@@ -1046,7 +1060,14 @@ impl Parts {
                         const _: &[u8] = include_bytes!(#file);
                     });
                 }
-                self.panes.push(pane_of(module, said.title, icon)?)
+                if said.main && self.panes.iter().any(|pane| pane.main) {
+                    return Err(error(
+                        module.ident.span(),
+                        "one view of a pane is `main`: another is already",
+                    ));
+                }
+                self.panes
+                    .push(pane_of(module, said.title, icon, said.main)?)
             }
             Some((Place::StatusBar, _)) => {
                 if self.status_bar.is_some() {
@@ -1229,6 +1250,7 @@ fn views(panes: &[Pane]) -> serde_json::Map<String, serde_json::Value> {
             let said = serde_json::json!({
                 "title": pane.title,
                 "icon": pane.icon,
+                "main": pane.main,
                 "create": created,
             });
             (pane.name.clone(), said)

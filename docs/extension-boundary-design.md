@@ -88,7 +88,8 @@ it shows and tells what it would change (`crates/horizon-ui/src/component.rs`).
 At the bottom of the window, nothing. Another place is another value of
 the attribute. A view is named by the extension and its module
 (`board.thread`); an extension with one view of a place is named by
-itself (`horizon new markdown`). Which view is at the bottom of the
+itself (`horizon new markdown`), as is the one of several an extension
+marks `main` (`horizon new agent`, beside `agent.agents`; board #152). Which view is at the bottom of the
 window is the configuration's (`<extension>.<view>`), else the one
 Horizon comes with.
 

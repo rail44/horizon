@@ -1796,32 +1796,59 @@ fn with_an_agent_of_the_registry(digest: Option<&str>) -> (Opened, PathBuf) {
 fn with_an_agent_of_the_registry_counted(
     digest: Option<&str>,
 ) -> (Opened, PathBuf, Arc<std::sync::atomic::AtomicUsize>) {
+    let registry = with_a_registry(digest, true);
+    (registry.opened, registry.data, registry.downloads)
+}
+
+/// A shell over a registry the test serves.
+struct Registry {
+    opened: Opened,
+    /// The data home the registry is kept in.
+    data: PathBuf,
+    /// How many times the binary was asked for.
+    downloads: Arc<std::sync::atomic::AtomicUsize>,
+    /// The version the index names of its agent, as it is fetched next.
+    version: Arc<std::sync::Mutex<String>>,
+    /// The file the extension's settings are written to.
+    settings: PathBuf,
+}
+
+/// [`with_an_agent_of_the_registry`], the configuration naming the agent
+/// only where `named`.
+fn with_a_registry(digest: Option<&str>, named: bool) -> Registry {
     let downloads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let downloaded = downloads.clone();
+    let version = Arc::new(std::sync::Mutex::new("1.0.0".to_string()));
+    let served = version.clone();
     use horizon::fetch::Fetched;
     use sha2::Digest;
     let binary = std::fs::read(scripted()).unwrap();
     let own: String = (sha2::Sha256::digest(&binary).iter())
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    let index = serde_json::json!({
-        "version": "1.0.0",
-        "agents": [{
-            "id": "scripted-acp",
-            "name": "Scripted",
+    let digest = digest.unwrap_or(&own).to_string();
+    let index = move || {
+        let index = serde_json::json!({
             "version": "1.0.0",
-            "icon": "https://cdn.agentclientprotocol.com/registry/v1/latest/scripted-acp.svg",
-            "distribution": { "binary": { horizon::agent_program::platform(): {
-                "archive": "https://dl.example/scripted-agent",
-                "cmd": "./scripted-agent",
-                "args": ["--name", "other", "--session", "other-session"],
-                "sha256": digest.unwrap_or(&own),
-            } } },
-        }],
-    });
-    let index = serde_json::to_vec(&index).unwrap();
+            "agents": [{
+                "id": "scripted-acp",
+                "name": "Scripted",
+                "version": *served.lock().unwrap(),
+                "description": "An agent the test scripts",
+                "icon": "https://cdn.agentclientprotocol.com/registry/v1/latest/scripted-acp.svg",
+                "distribution": { "binary": { horizon::agent_program::platform(): {
+                    "archive": "https://dl.example/scripted-agent",
+                    "cmd": "./scripted-agent",
+                    "args": ["--name", "other", "--session", "other-session"],
+                    "sha256": digest,
+                } } },
+            }],
+        });
+        serde_json::to_vec(&index).unwrap()
+    };
     let icon = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>"#.to_vec();
     let fetcher: horizon::fetch::Fetcher = Arc::new(move |url| {
+        let index = index();
         let body = match url {
             "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json" => &index,
             "https://cdn.agentclientprotocol.com/registry/v1/latest/scripted-acp.svg" => &icon,
@@ -1839,23 +1866,135 @@ fn with_an_agent_of_the_registry_counted(
     });
     let agents = horizon::agent_program::AgentProgram::own(scripted());
     let mut config = support::permitting("agent", &agents);
-    support::name_agent(&mut config, "other", "registry = \"scripted-acp\"");
+    if named {
+        support::name_agent(&mut config, "other", "registry = \"scripted-acp\"");
+    }
     let grant = config.grants.extension.get_mut("agent").unwrap();
     grant.fetch = ["cdn.agentclientprotocol.com", "dl.example"]
         .map(String::from)
         .to_vec();
+    let settings = std::env::temp_dir()
+        .join(format!("horizon-agents-list-{}", std::process::id()))
+        .join("config.toml");
+    let _ = std::fs::remove_file(&settings);
     let opened = open_shell_opening(
         &[],
         Opening {
             agent_program: Some(Arc::new(agents)),
             fetcher: Some(fetcher),
             config,
+            settings_file: Some(settings.clone()),
             ..Opening::default()
         },
     );
     let data = PathBuf::from(std::env::var_os("HORIZON_DATA_HOME").unwrap());
     let _ = std::fs::remove_dir_all(data.join("horizon/agent/registry"));
-    (opened, data, downloads)
+    Registry {
+        opened,
+        data,
+        downloads,
+        version,
+        settings,
+    }
+}
+
+impl Registry {
+    /// A pane of the list of agents, with the keys.
+    fn list(&self) {
+        let answer = self.opened.shell.control(&ControlRequest::Invoke(Invoke {
+            command: "new".to_string(),
+            args: serde_json::json!({ "plugin": "agent.agents", "directory": "/", "activate": true }),
+        }));
+        std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+        self.opened
+            .until("the list", || self.opened.text().contains("Agents"));
+    }
+
+    /// A key, to the list.
+    fn key(&self, key: &str, shift: bool) {
+        let modifiers = match shift {
+            true => keyboard_types::Modifiers::SHIFT,
+            false => keyboard_types::Modifiers::empty(),
+        };
+        let key = match key {
+            "enter" => keyboard_types::Key::Named(NamedKey::Enter),
+            key => keyboard_types::Key::Character(key.into()),
+        };
+        horizon_ui::testing::key_with(&self.opened.app, key, modifiers);
+    }
+
+    /// Waits until the list says `text`.
+    fn says(&self, text: &str) {
+        self.opened
+            .until(text, || self.opened.text().contains(text));
+    }
+
+    /// Where the agent's binary is unpacked.
+    fn unpacked(&self) -> PathBuf {
+        self.data.join("horizon/agent/registry/scripted-acp")
+    }
+}
+
+/// The list of agents has the registry's index fetched where none is
+/// kept, installs the chosen agent of it -- named in the settings by its
+/// id, its binary unpacked -- and removes it: its entry and what was
+/// unpacked taken away.
+#[test]
+fn an_agent_of_the_registry_is_installed_and_removed_from_the_list() {
+    let registry = with_a_registry(None, false);
+    registry.list();
+    registry.says("The ACP registry's index has not been fetched.");
+    registry.key("u", false);
+    registry.says("An agent the test scripts");
+    assert!(registry.opened.text().contains("Install"));
+    // (Horizon's own is first: the registry's is under it.)
+    registry.key("j", false);
+    registry.key("enter", false);
+    registry.says("Installed scripted-acp");
+    assert!(registry.opened.text().contains("Remove"));
+    assert!(registry.unpacked().join("scripted-agent").is_file());
+    let written = || std::fs::read_to_string(&registry.settings).unwrap_or_default();
+    assert_eq!(
+        written(),
+        "[extension.agent.agents.scripted-acp]\nregistry = \"scripted-acp\"\n"
+    );
+
+    registry.key("x", false);
+    registry.says("Removed scripted-acp");
+    assert!(!written().contains("scripted-acp"), "{}", written());
+    assert!(!registry.unpacked().exists());
+    assert!(registry.opened.text().contains("Install"));
+}
+
+/// The index fetched to look at leaves the one kept, and what was
+/// unpacked, as they are, and says the version an installed agent would
+/// come to; updating keeps it, and unpacks the agent again as it says.
+#[test]
+fn the_list_says_what_an_update_brings_and_takes_it_when_asked() {
+    let registry = with_a_registry(None, true);
+    registry.list();
+    registry.key("u", false);
+    registry.says("v1.0.0");
+    registry.key("j", false);
+    // (Unpacked once started, or made ready: here by an update of no
+    // newer index.)
+    registry.key("u", true);
+    registry.says("Updated");
+    let version = || std::fs::read_to_string(registry.unpacked().join(".version")).unwrap();
+    assert_eq!(version(), "1.0.0");
+    let downloads = || registry.downloads.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(downloads(), 1);
+
+    *registry.version.lock().unwrap() = "1.1.0".to_string();
+    registry.key("u", false);
+    registry.says("→ v1.1.0");
+    assert!(registry.opened.text().contains("1 of the installed"));
+    assert_eq!((version().as_str(), downloads()), ("1.0.0", 1));
+
+    registry.key("u", true);
+    registry.says("Updated");
+    assert_eq!((version().as_str(), downloads()), ("1.1.0", 2));
+    assert!(!registry.opened.text().contains("→"));
 }
 
 /// Sessions of an agent of the registry asked for at once, as a workspace
@@ -2729,4 +2868,53 @@ fn paint_a_session_not_started() {
     });
     opened.settle();
     horizon_ui::testing::paint(&opened.app).write_ppm(out.join("past.ppm"));
+}
+
+/// Paints the list of agents in this machine's theme,
+/// to the file `HORIZON_AGENTS_OUT` names (a PPM), over the registry's
+/// index, icons and index to look at that the directory
+/// `HORIZON_AGENTS_REGISTRY` holds: a picture for a person to look at.
+/// Run by hand.
+#[test]
+#[ignore = "writes a picture for a person: set HORIZON_AGENTS_OUT and HORIZON_AGENTS_REGISTRY"]
+fn paint_the_list_of_agents() {
+    let out = std::env::var_os("HORIZON_AGENTS_OUT").expect("HORIZON_AGENTS_OUT");
+    let from = PathBuf::from(std::env::var_os("HORIZON_AGENTS_REGISTRY").expect("a registry"));
+    let agents = horizon::agent_program::AgentProgram::own(scripted());
+    let mut config = support::permitting("agent", &agents);
+    config.theme = horizon_config::load().theme.clone();
+    support::name_agent(&mut config, "claude", "registry = \"claude-acp\"");
+    support::name_agent(&mut config, "codex", "registry = \"codex-acp\"");
+    support::name_agent(
+        &mut config,
+        "local",
+        "command = [\"~/bin/my-agent\", \"--acp\"]",
+    );
+    let opened = open_shell_opening(
+        &[],
+        Opening {
+            agent_program: Some(Arc::new(agents)),
+            config,
+            ..Opening::default()
+        },
+    );
+    let data = PathBuf::from(std::env::var_os("HORIZON_DATA_HOME").unwrap());
+    let kept = data.join("horizon/agent/registry");
+    let _ = std::fs::remove_dir_all(&kept);
+    std::fs::create_dir_all(kept.join("icons")).unwrap();
+    for file in ["registry.json", "registry.json.next"] {
+        std::fs::copy(from.join(file), kept.join(file)).unwrap();
+    }
+    for icon in std::fs::read_dir(from.join("icons")).unwrap() {
+        let icon = icon.unwrap();
+        std::fs::copy(icon.path(), kept.join("icons").join(icon.file_name())).unwrap();
+    }
+    let answer = opened.shell.control(&ControlRequest::Invoke(Invoke {
+        command: "new".to_string(),
+        args: serde_json::json!({ "plugin": "agent.agents", "directory": "/", "activate": true }),
+    }));
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.until("the list", || opened.text().contains("ACP Registry"));
+    opened.settle();
+    horizon_ui::testing::paint(&opened.app).write_ppm(out);
 }

@@ -236,6 +236,19 @@ An entry does not say which version of ACP its agent speaks.
   extension's command `Refresh the Agent Registry` fetches it again; an
   agent whose version rose is then started at the new one, and asking for
   the index again is its person's consent to that.
+- **A list of the agents, in a pane** (`horizon new agent.agents`,
+  `plugins/agent/src/manage.rs`; board #152): those the settings name,
+  Horizon's own first, then the rest of the index kept, searched by what
+  is typed. An agent of the registry is installed -- named in the
+  settings by its id (`[extension.agent.agents.<id>]`, `registry =
+  "<id>"`), and made ready to start at once, its archive unpacked -- or
+  removed: each entry of the settings that names it, and what was
+  unpacked of it, taken away. An agent with a `command` is listed, and
+  changed in the configuration. Checking for updates fetches the index
+  to look at beside the one kept (`registry.json.next`), which stays
+  what agents are started as, and each installed agent whose version
+  differs says both; updating keeps that index in place of the one kept
+  and makes each installed agent ready as it says, all of them at once.
 - **All three distributions**, each started as the registry says: an
   `npx` package with `npx`, a `uvx` package with `uvx`. An entry with
   both an archive and a package for this machine (`agent-program.platform`,

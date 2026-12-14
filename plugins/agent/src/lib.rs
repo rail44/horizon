@@ -9,6 +9,7 @@
 mod agents;
 mod chooser;
 mod client;
+mod manage;
 mod options;
 mod past;
 mod picker;
@@ -61,6 +62,33 @@ mod agent {
     #[background]
     pub async fn fetch_index() -> Result<String, String> {
         crate::registry::fetch_index().await
+    }
+
+    /// Fetches the ACP registry's index to look at beside the one kept.
+    #[background]
+    pub async fn look_at_index() -> Result<(), String> {
+        crate::registry::look().await
+    }
+
+    /// Keeps the ACP registry's index looked at in place of the one
+    /// kept, and makes each of `ids`, its entries in use, ready to start
+    /// as it says.
+    #[background]
+    pub async fn take_index(ids: Vec<String>) -> Result<(), String> {
+        crate::registry::take(ids).await
+    }
+
+    /// Fetches the icons of the ACP registry's entries that are not kept.
+    #[background]
+    pub async fn fetch_icons() -> Result<(), String> {
+        crate::registry::fetch_icons().await;
+        Ok(())
+    }
+
+    /// Takes away what was unpacked of the ACP registry's entry `id`.
+    #[background]
+    pub async fn discard(id: String) -> Result<(), String> {
+        crate::registry::discard(id).await
     }
 
     use std::rc::Rc;
@@ -467,7 +495,7 @@ mod agent {
 
     /// The view of an agent session: the workspace's pane of it.
     /// A pane's view of one of the agent's sessions.
-    #[view(pane)]
+    #[view(pane, main)]
     pub mod session {
         use horizon_session_model::agent_model::actionable_pending_approval_identities_in;
         use horizon_ui::commands::Command;
@@ -580,6 +608,22 @@ mod agent {
             let held = showing.session.borrow();
             if let (Some(session), Some(identity)) = (held.as_ref(), pending.first()) {
                 answer(session, &identity.occurrence_id);
+            }
+        }
+    }
+
+    /// The agents a session can be of, to install, remove and update.
+    #[view(
+        pane,
+        title = "Agents",
+        icon = "../../crates/horizon-components/icons/phosphor/robot.svg"
+    )]
+    pub mod agents {
+        pub struct Agents;
+
+        impl horizon_ui::Component for Agents {
+            fn view(self) -> horizon_ui::El {
+                crate::manage::view()
             }
         }
     }

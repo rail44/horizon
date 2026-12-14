@@ -5,7 +5,10 @@
 //! (`refresh`), so a start never takes a release unseen; an agent the
 //! entry gives as a binary is downloaded, checked against its digest
 //! where the entry has one, and unpacked beside the index, where it is
-//! kept until the index names another version.
+//! kept until the index names another version. The list of agents
+//! (`manage.rs`) reads the index's entries ([`listed`]), fetches one to
+//! look at beside the one kept ([`look`]), and keeps that in its place
+//! ([`take`]).
 //!
 //! The fetching and the unpacking are done off the thread the
 //! extension's views are on (`crate::agent`'s `#[background]`
@@ -44,6 +47,8 @@ struct Entry {
     id: String,
     name: String,
     version: String,
+    #[serde(default)]
+    description: String,
     /// Where its icon is: an SVG.
     icon: Option<String>,
     #[serde(default)]
@@ -105,16 +110,22 @@ pub fn shown(agent: &str) -> Shown {
     SHOWN.with(|shown| shown.borrow().get(agent).cloned().unwrap_or_default())
 }
 
+/// The icon of the entry `id` as it is kept beside the index.
+fn kept_icon(id: &str) -> Option<String> {
+    let kept = place().ok()?.join("icons").join(format!("{id}.svg"));
+    std::fs::read_to_string(kept).ok()
+}
+
 /// The icon of `entry`, kept beside the index: fetched where it was not.
 /// None where it cannot be had: the session is shown without it.
 async fn icon(entry: &Entry) -> Option<String> {
+    if let Some(svg) = kept_icon(&entry.id) {
+        return Some(svg);
+    }
     let kept = place()
         .ok()?
         .join("icons")
         .join(format!("{}.svg", entry.id));
-    if let Ok(svg) = std::fs::read_to_string(&kept) {
-        return Some(svg);
-    }
     std::fs::create_dir_all(kept.parent()?).ok()?;
     download(entry.icon.as_deref()?, &kept).await.ok()?;
     std::fs::read_to_string(&kept).ok()
@@ -156,21 +167,159 @@ pub async fn refresh() -> Result<String, String> {
 
 /// [`refresh`], as it is done in the background.
 pub async fn fetch_index() -> Result<String, String> {
+    let index = fetched_as(KEPT).await?;
+    Ok(format!("{} agents listed", index.agents.len()))
+}
+
+/// The index's file, as it is kept.
+const KEPT: &str = "registry.json";
+/// The index fetched to look at beside the one kept ([`look`]), until it
+/// is kept in its place ([`take`]).
+const LOOKED_AT: &str = "registry.json.next";
+
+/// Fetches the index, and keeps it as the file `named`, once it reads as
+/// one.
+async fn fetched_as(named: &str) -> Result<Index, String> {
     let place = place()?;
+    std::fs::create_dir_all(&place).map_err(|error| error.to_string())?;
     let fetched = place.join("registry.json.fetched");
     download(INDEX, &fetched).await?;
     let read = std::fs::read(&fetched).map_err(|error| error.to_string())?;
     let index: Index =
         serde_json::from_slice(&read).map_err(|error| format!("{INDEX}: {error}"))?;
-    std::fs::rename(&fetched, place.join("registry.json")).map_err(|error| error.to_string())?;
-    Ok(format!("{} agents listed", index.agents.len()))
+    std::fs::rename(&fetched, place.join(named)).map_err(|error| error.to_string())?;
+    Ok(index)
 }
 
 /// The index as it is kept.
 fn index() -> Result<Index, String> {
-    let kept = place()?.join("registry.json");
+    index_of(KEPT)
+}
+
+/// The index in the file `named`.
+fn index_of(named: &str) -> Result<Index, String> {
+    let kept = place()?.join(named);
     let read = std::fs::read(&kept).map_err(|error| format!("{}: {error}", kept.display()))?;
     serde_json::from_slice(&read).map_err(|error| format!("{}: {error}", kept.display()))
+}
+
+/// How an entry is started on this machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Start {
+    /// From its binary, downloaded and unpacked.
+    Binary,
+    /// As a package the named runner runs (`npx`, `uvx`).
+    Package(&'static str),
+    /// It has nothing to start here.
+    None,
+}
+
+impl Entry {
+    fn start(&self, platform: &str) -> Start {
+        let binary = self.distribution.binary.get(platform);
+        if binary.is_some_and(|binary| binary.env.is_empty()) {
+            Start::Binary
+        } else if self.distribution.npx.is_some() {
+            Start::Package("npx")
+        } else if self.distribution.uvx.is_some() {
+            Start::Package("uvx")
+        } else {
+            Start::None
+        }
+    }
+}
+
+/// An entry of the index, as a list of them says it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    /// Its icon, an SVG's text, where it is kept.
+    pub icon: Option<String>,
+    pub start: Start,
+}
+
+/// Whether an index is kept.
+pub fn kept() -> bool {
+    place().is_ok_and(|place| place.join(KEPT).is_file())
+}
+
+/// The entries of the index kept, in its order.
+pub fn listed() -> Result<Vec<Listed>, String> {
+    let platform = agent_program::platform();
+    let entries = index()?.agents.into_iter().map(|entry| Listed {
+        start: entry.start(&platform),
+        icon: kept_icon(&entry.id),
+        id: entry.id,
+        name: entry.name,
+        version: entry.version,
+        description: entry.description,
+    });
+    Ok(entries.collect())
+}
+
+/// The versions the index looked at ([`look`]) names, by entry, where
+/// they are not the kept index's.
+pub fn newer() -> BTreeMap<String, String> {
+    let (Ok(kept), Ok(looked_at)) = (index(), index_of(LOOKED_AT)) else {
+        return BTreeMap::new();
+    };
+    let kept: BTreeMap<&str, &str> = (kept.agents.iter())
+        .map(|entry| (entry.id.as_str(), entry.version.as_str()))
+        .collect();
+    (looked_at.agents.into_iter())
+        .filter(|entry| kept.get(entry.id.as_str()) != Some(&entry.version.as_str()))
+        .map(|entry| (entry.id, entry.version))
+        .collect()
+}
+
+/// Fetches the index to look at beside the one kept, which stays what
+/// agents are started as: as it is done in the background.
+pub async fn look() -> Result<(), String> {
+    fetched_as(LOOKED_AT).await.map(|_| ())
+}
+
+/// Keeps the index looked at in place of the one kept, and makes each of
+/// `ids`, the entries in use, ready to start as it says: as it is done in
+/// the background. What could not be made ready is said, the rest done.
+pub async fn take(ids: Vec<String>) -> Result<(), String> {
+    let place = place()?;
+    let looked_at = place.join(LOOKED_AT);
+    if looked_at.is_file() {
+        std::fs::rename(&looked_at, place.join(KEPT)).map_err(|error| error.to_string())?;
+    }
+    let mut failed = Vec::new();
+    for id in ids {
+        if let Err(error) = make_ready(id).await {
+            failed.push(error);
+        }
+    }
+    match failed.is_empty() {
+        true => Ok(()),
+        false => Err(failed.join("; ")),
+    }
+}
+
+/// Fetches the icon of each entry of the index kept that has none kept:
+/// as it is done in the background.
+pub async fn fetch_icons() {
+    for entry in index().map(|index| index.agents).unwrap_or_default() {
+        icon(&entry).await;
+    }
+}
+
+/// Takes away what was unpacked of the entry `id`: as it is done in the
+/// background.
+pub async fn discard(id: String) -> Result<(), String> {
+    let directory = place()?.join(inside(&id)?);
+    match std::fs::remove_dir_all(&directory) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("{}: {error}", directory.display()))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The command the agent the configuration names `agent`, the registry's
@@ -179,19 +328,25 @@ fn index() -> Result<Index, String> {
 /// or `uvx`. What its sessions are shown as is taken from the entry.
 pub async fn command(agent: &str, id: &str) -> Result<Vec<String>, String> {
     // (Fetched first where none is kept.)
-    if !place()?.join("registry.json").is_file() {
+    if !kept() {
         refresh().await?;
     }
-    let readying = READYING.with(Doing::clone);
-    let made = id.to_string();
     let Ready {
         name,
         icon,
         command,
-    } = (readying.once(id.to_string(), move || crate::agent::make_ready(made))).await?;
+    } = ready(id).await?;
     let shown = Shown { name, icon };
     SHOWN.with(|kept| kept.borrow_mut().insert(agent.to_string(), shown));
     Ok(command)
+}
+
+/// Makes the registry's entry `id` ready to start, and gives what it is
+/// started as.
+pub async fn ready(id: &str) -> Result<Ready, String> {
+    let readying = READYING.with(Doing::clone);
+    let made = id.to_string();
+    (readying.once(id.to_string(), move || crate::agent::make_ready(made))).await
 }
 
 /// The registry's entry `id` made ready to start, as it is done in the

@@ -176,6 +176,9 @@ Subcommands:\n  \
       new wiki [<page>]\n  \
       new preview <extension.wasm> [<argument>...]\n  \
       new board.list | board.thread <task> | theme-settings | sessions\n  \
+      new agent.agents\n  \
+          the list of agents, to install, remove and update those of\n  \
+          the ACP registry\n  \
       new <extension's name> [<argument>...]\n  \
   attach <session-id> [--active]\n  \
   terminate-session <session-id>\n  \
