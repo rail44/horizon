@@ -20,6 +20,7 @@ pub mod preview;
 pub mod primary;
 pub mod provided;
 pub mod restore;
+mod streams;
 pub mod terminal;
 pub mod terminald;
 pub mod theme_save;
