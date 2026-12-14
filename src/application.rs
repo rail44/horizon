@@ -210,16 +210,9 @@ impl Application {
     /// the window next: another scroll, the pointer moved or pressed, a
     /// key, the focus gone.
     fn follow_scroll(&mut self, window_id: WindowId, event: &WindowEvent) {
-        let stops = match event {
-            WindowEvent::MouseWheel { .. }
-            | WindowEvent::PointerMoved { .. }
-            | WindowEvent::PointerLeft { .. }
-            | WindowEvent::Focused(false) => true,
-            WindowEvent::PointerButton { state, .. } => state.is_pressed(),
-            WindowEvent::KeyboardInput { event, .. } => event.state.is_pressed(),
-            _ => false,
-        };
-        if !stops {
+        // macOS carries the scroll on itself.
+        let news = scroll_news(event, cfg!(target_os = "macos"));
+        if !news.stops {
             return;
         }
         let Some(view) = self.inner.windows.get_mut(&window_id) else {
@@ -229,31 +222,17 @@ impl Application {
         if let Some(step) = momentum.stop() {
             carry_on(view, step);
         }
-        let WindowEvent::MouseWheel {
-            delta,
-            phase,
-            source: ScrollSource::Finger,
-            ..
-        } = event
-        else {
+        let Some(fingers) = news.fingers else {
             return;
         };
-        // macOS carries the scroll on itself.
-        if cfg!(target_os = "macos") {
-            return;
-        }
-        if matches!(phase, TouchPhase::Started | TouchPhase::Cancelled) {
+        let now = Instant::now();
+        if fingers.touched {
             momentum.touched();
         }
-        let now = Instant::now();
-        // (The event that tells of the lift moves nothing: it is not the
-        // fingers still moving.)
-        if let MouseScrollDelta::PixelDelta(moved) = delta
-            && (moved.x != 0. || moved.y != 0.)
-        {
-            momentum.moved(now, (moved.x, moved.y));
+        if let Some(moved) = fingers.moved {
+            momentum.moved(now, moved);
         }
-        if *phase == TouchPhase::Ended && momentum.lifted(now) {
+        if fingers.lifted && momentum.lifted(now) {
             view.request_redraw();
         }
     }
@@ -590,9 +569,73 @@ fn redraw(view: &mut View<Renderer>) -> bool {
     !is_blocked && is_visible && is_animating
 }
 
+/// What a window event is to the touchpad scroll in the window.
+#[derive(Debug, PartialEq)]
+struct ScrollNews {
+    /// A scroll carrying on stops: something else is done in the window.
+    stops: bool,
+    /// The fingers on the touchpad, where the window is to carry their
+    /// scroll on.
+    fingers: Option<Fingers>,
+}
+
+/// The fingers' scroll on a touchpad, as an event tells of it.
+#[derive(Debug, PartialEq)]
+struct Fingers {
+    /// They touched down, or their scroll was cancelled: what they moved
+    /// before is another scroll's.
+    touched: bool,
+    /// How far they moved the scroll, in pixels. Not where they moved it
+    /// by nothing: the event that tells of the lift moves nothing, and is
+    /// not the fingers still moving.
+    moved: Option<(f64, f64)>,
+    lifted: bool,
+}
+
+/// What `event` is to the window's touchpad scroll, on a system that
+/// carries a scroll on after the lift itself, or (`system_carries_on`
+/// false) leaves it to the window. Another scroll, the pointer moved or
+/// pressed, a key pressed or the focus gone stop a scroll carrying on.
+fn scroll_news(event: &WindowEvent, system_carries_on: bool) -> ScrollNews {
+    let stops = match event {
+        WindowEvent::MouseWheel { .. }
+        | WindowEvent::PointerMoved { .. }
+        | WindowEvent::PointerLeft { .. }
+        | WindowEvent::Focused(false) => true,
+        WindowEvent::PointerButton { state, .. } => state.is_pressed(),
+        WindowEvent::KeyboardInput { event, .. } => event.state.is_pressed(),
+        _ => false,
+    };
+    let fingers = match event {
+        WindowEvent::MouseWheel {
+            delta,
+            phase,
+            source: ScrollSource::Finger,
+            ..
+        } if !system_carries_on => Some(Fingers {
+            touched: matches!(phase, TouchPhase::Started | TouchPhase::Cancelled),
+            moved: match delta {
+                MouseScrollDelta::PixelDelta(moved) if moved.x != 0. || moved.y != 0. => {
+                    Some((moved.x, moved.y))
+                }
+                _ => None,
+            },
+            lifted: *phase == TouchPhase::Ended,
+        }),
+        _ => None,
+    };
+    ScrollNews { stops, fingers }
+}
+
 /// Sends the window's document a part of a scroll carrying on, as the
 /// wheel event of a system that carries a scroll on: at the pointer, like
 /// the fingers' own.
+///
+/// The event is made as blitz-shell makes the window's own wheel events
+/// (`View::handle_winit_event`, `WindowEvent::MouseWheel`, at the version
+/// `Cargo.toml` pins), the modifiers turned as its private
+/// `winit_modifiers_to_kbt_modifiers` turns them: compare it with the new
+/// version's when Blitz is moved.
 fn carry_on(view: &mut View<Renderer>, step: Step) {
     let held = view.keyboard_modifiers.state();
     let mut mods = Modifiers::default();
@@ -821,6 +864,104 @@ mod tests {
     use winit::window::ImePurpose;
 
     use super::Told;
+
+    /// What stops a scroll carrying on, and what of the fingers' scroll
+    /// the window follows. (A key, which stops it too, is not made here:
+    /// winit's key event cannot be made outside it.)
+    #[test]
+    fn a_scroll_carries_on_from_the_fingers_alone_until_something_else_is_done() {
+        use winit::dpi::PhysicalPosition;
+        use winit::event::{
+            ButtonSource, ElementState, MouseButton, MouseScrollDelta, PointerKind, PointerSource,
+            ScrollSource, TouchPhase, WindowEvent,
+        };
+
+        use super::{Fingers, ScrollNews, scroll_news};
+
+        let wheel = |delta, phase, source| WindowEvent::MouseWheel {
+            device_id: None,
+            delta,
+            phase,
+            source,
+        };
+        let pixels = |x, y| MouseScrollDelta::PixelDelta(PhysicalPosition::new(x, y));
+        let fingers = |touched, moved, lifted| ScrollNews {
+            stops: true,
+            fingers: Some(Fingers {
+                touched,
+                moved,
+                lifted,
+            }),
+        };
+        let stops = ScrollNews {
+            stops: true,
+            fingers: None,
+        };
+        let nothing = ScrollNews {
+            stops: false,
+            fingers: None,
+        };
+        let news = |event: &WindowEvent| scroll_news(event, false);
+
+        // The fingers touch down, move the scroll and lift: each of their
+        // events stops what carries on of a scroll before.
+        let (started, moved, ended) = (TouchPhase::Started, TouchPhase::Moved, TouchPhase::Ended);
+        let finger = ScrollSource::Finger;
+        let touch = wheel(pixels(0., 12.), started, finger);
+        assert_eq!(news(&touch), fingers(true, Some((0., 12.)), false));
+        let slide = wheel(pixels(-3., 0.), moved, finger);
+        assert_eq!(news(&slide), fingers(false, Some((-3., 0.)), false));
+        let lift = wheel(pixels(0., 0.), ended, finger);
+        assert_eq!(news(&lift), fingers(false, None, true));
+        let cancel = wheel(pixels(0., 0.), TouchPhase::Cancelled, finger);
+        assert_eq!(news(&cancel), fingers(true, None, false));
+        // A scroll by lines is not one the window follows.
+        let lines = wheel(MouseScrollDelta::LineDelta(0., 1.), moved, finger);
+        assert_eq!(news(&lines), fingers(false, None, false));
+
+        // A mouse's wheel, and a scroll the system carries on itself.
+        let mouse = wheel(
+            MouseScrollDelta::LineDelta(0., 1.),
+            moved,
+            ScrollSource::Wheel,
+        );
+        assert_eq!(news(&mouse), stops);
+        let system = wheel(pixels(0., 4.), moved, ScrollSource::Momentum);
+        assert_eq!(news(&system), stops);
+        // Where the system carries the fingers' scroll on, the window
+        // does not.
+        assert_eq!(scroll_news(&touch, true), stops);
+
+        // The pointer moved, pressed or gone, and the focus gone.
+        let at = PhysicalPosition::new(10., 10.);
+        let pointer_moved = WindowEvent::PointerMoved {
+            device_id: None,
+            position: at,
+            primary: true,
+            source: PointerSource::Mouse,
+        };
+        assert_eq!(news(&pointer_moved), stops);
+        let left = WindowEvent::PointerLeft {
+            device_id: None,
+            position: None,
+            primary: true,
+            kind: PointerKind::Mouse,
+        };
+        assert_eq!(news(&left), stops);
+        let button = |state| WindowEvent::PointerButton {
+            device_id: None,
+            state,
+            position: at,
+            primary: true,
+            button: ButtonSource::Mouse(MouseButton::Left),
+            is_macos_activation_click: false,
+        };
+        assert_eq!(news(&button(ElementState::Pressed)), stops);
+        assert_eq!(news(&button(ElementState::Released)), nothing);
+        assert_eq!(news(&WindowEvent::Focused(false)), stops);
+        assert_eq!(news(&WindowEvent::Focused(true)), nothing);
+        assert_eq!(news(&WindowEvent::RedrawRequested), nothing);
+    }
 
     #[test]
     fn the_input_method_is_told_what_changed_and_again_once_turned_on() {

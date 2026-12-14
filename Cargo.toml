@@ -79,8 +79,9 @@ agent-client-protocol = { version = "=5.9.0", features = ["unstable_protocol_v2"
 # a list take the clicks meant for what is drawn over them.
 # What Horizon needs of the window beyond blitz-shell is done around it,
 # in `src/application.rs`, which also holds copies of blitz-shell's
-# `View::redraw` and `View::complete_resume` at this release: moving
-# Blitz means comparing those copies with the new one's, and moving
+# `View::redraw` and `View::complete_resume` at this release, and makes
+# wheel events as its `View::handle_winit_event` does (`carry_on`):
+# moving Blitz means comparing those with the new one's, and moving
 # `taffy` below to the version the new one takes. Once upstream's own
 # rounding to the display's pixels is in (DioxusLabs/blitz#902),
 # `crates/horizon-ui/src/display_scale.rs` rounds no more.
