@@ -4,14 +4,9 @@
 //! narrows the rows; Enter or a click picks one; Escape, or anything else
 //! that takes the list away, picks none.
 
-use std::cell::Cell;
-use std::rc::Rc;
-
-use horizon_components::{Picker, PickerRow};
-use horizon_ui::{Callback, el, on_cleanup};
+use horizon_components::PickerRow;
 
 use crate::agents::Agent;
-use crate::wait::Slot;
 
 mod styles {
     horizon_ui::css_module! {"
@@ -41,34 +36,12 @@ fn rows(agents: &[Agent], query: &str) -> Vec<PickerRow<String>> {
 /// The name of the agent picked among `agents`; none when the list is
 /// taken away without one.
 pub async fn ask(agents: Vec<Agent>) -> Option<String> {
-    let picked = Slot::new();
-    let waited = picked.clone();
-    // The answer is the first given: a pick, or none as the list goes.
-    let given = Rc::new(Cell::new(false));
-    let answer = move |name: Option<String>| {
-        if !given.replace(true) {
-            picked.fill(name);
-        }
-    };
-    horizon_ui::guest::modal(move |close| {
-        let left = answer.clone();
-        on_cleanup(move || left(None));
-        let (choosing, leaving) = (close.clone(), close);
-        let picker = Picker {
-            rows: Callback::new(move |query: String| rows(&agents, &query)),
-            on_pick: Callback::new(move |name: String| {
-                answer(Some(name));
-                choosing.close();
-            }),
-            enter: "start".to_string(),
-            prompt: "agent".into(),
-            nothing: Some("No agent matches".into()),
-            escape: (
-                "close".to_string(),
-                Some(Callback::new(move |()| leaving.close())),
-            ),
-        };
-        el("div").class(styles::AGENT_CHOOSER).child(picker)
-    });
-    waited.take().await
+    crate::modal::ask(
+        styles::AGENT_CHOOSER,
+        move |query: String| rows(&agents, &query),
+        "start",
+        "agent",
+        Some("No agent matches"),
+    )
+    .await
 }

@@ -10,6 +10,7 @@ mod agents;
 mod chooser;
 mod client;
 mod manage;
+mod modal;
 mod options;
 mod past;
 mod picker;
