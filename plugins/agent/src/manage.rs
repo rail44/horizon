@@ -538,77 +538,166 @@ fn run_on_chosen(
     }
 }
 
+/// The list's state, and what it reads: the registry's entries as the
+/// index kept has them, the versions the index looked at names, how it is
+/// being made ready, and what was last said of what was done here.
+#[derive(Clone, Copy)]
+struct Listing {
+    state: List,
+    /// The registry's entries, as the index kept has them.
+    listed: Accessor<Vec<Listed>>,
+    /// The versions the index looked at names, by entry.
+    newer: Accessor<BTreeMap<String, String>>,
+    /// How the registry is being made ready.
+    status: Accessor<Status>,
+    /// How the last thing done here went, and whether it failed.
+    said: Accessor<Option<(String, bool)>>,
+    /// The rows in the order the keys step through them.
+    order: Accessor<Vec<Row>>,
+    set_order: Setter<Vec<Row>>,
+}
+
+impl Listing {
+    /// The list's state: the signals the rows are read from, following the
+    /// registry's files and the settings, and fetching the icons not kept
+    /// yet.
+    fn new() -> Self {
+        let settings = horizon_ui::guest::state(settings::settings());
+        let (listed, set_listed) = signal(Vec::new());
+        let (newer, set_newer) = signal(BTreeMap::new());
+        let (status, set_status) = signal(Status::default());
+        let (said, set_said) = signal(None);
+        let (picked, set_picked) = signal(None::<String>);
+        let (order, set_order) = signal(Vec::<Row>::new());
+        let chosen = memo(move |_| {
+            let picked = picked.get();
+            order.with(|order| {
+                let stands = |key: &&String| order.iter().any(|row| &row.key == *key);
+                (picked.as_ref().filter(stands).cloned())
+                    .or_else(|| order.first().map(|row| row.key.clone()))
+            })
+        });
+        let state = List {
+            settings,
+            set_listed,
+            set_newer,
+            set_status,
+            set_said,
+            chosen,
+            set_picked,
+        };
+        registry::follow();
+        state.read();
+        state.follow();
+        // (The icons not kept yet are fetched, and the rows read again.)
+        if listed.with_untracked(|listed| listed.iter().any(|listed| listed.icon.is_none())) {
+            horizon_ui::guest::spawn(registry::fetch_icons());
+        }
+        Self {
+            state,
+            listed,
+            newer,
+            status,
+            said,
+            order,
+            set_order,
+        }
+    }
+}
+
+/// The rows as the list shows them: those the settings name, and the rest
+/// of the registry's, each narrowed by the search; and how many of the
+/// registry's the index looked at changed, and how many of the installed
+/// that is.
+#[derive(Clone, Copy)]
+struct Shown {
+    /// Both lists as the rows are read from them.
+    both: Accessor<(Vec<Row>, Vec<Row>)>,
+    /// Those the settings name.
+    ours: Accessor<Vec<Row>>,
+    /// The rest of the registry's.
+    rest: Accessor<Vec<Row>>,
+    /// How many entries the index looked at changed, and how many of the
+    /// installed that is.
+    updates: Accessor<(usize, usize)>,
+}
+
+impl Shown {
+    /// The rows, from the state `listing` reads and the search `query`:
+    /// the two lists, the order the keys step through them, and what the
+    /// index looked at says of the installed.
+    fn new(listing: Listing, query: Accessor<String>) -> Self {
+        let own = crate::agents::default_agent();
+        let both = memo(move |_| {
+            // (What each entry is changes with what is being done.)
+            listing.status.track();
+            let (ours, rest) = rows(&Read {
+                own: &own,
+                agents: &listing.state.agents(),
+                listed: &listing.listed.get(),
+                newer: &listing.newer.get(),
+            });
+            let query = query.get();
+            let narrowed = |rows: Vec<Row>| -> Vec<Row> {
+                rows.into_iter().filter(|row| holds(row, &query)).collect()
+            };
+            (narrowed(ours), narrowed(rest))
+        });
+        let ours = Accessor::from(move || both.get().0);
+        let rest = Accessor::from(move || both.get().1);
+        effect(move |_| {
+            let (ours, rest) = both.get();
+            listing
+                .set_order
+                .set(ours.into_iter().chain(rest).collect());
+        });
+        let updates = memo(move |_| {
+            let newer = listing.newer.get();
+            let agents = listing.state.agents();
+            let ours = (agents.iter())
+                .filter_map(|agent| agent.registry.as_ref())
+                .filter(|id| newer.contains_key(*id));
+            (newer.len(), ours.count())
+        });
+        Self {
+            both,
+            ours,
+            rest,
+            updates,
+        }
+    }
+}
+
 /// The list, in a pane.
 pub fn view() -> El {
-    let settings = horizon_ui::guest::state(settings::settings());
-    let (listed, set_listed) = signal(Vec::new());
-    let (newer, set_newer) = signal(BTreeMap::new());
-    let (status, set_status) = signal(Status::default());
-    let working = memo(move |_| status.with(|status| status.index));
-    let (said, set_said) = signal(None);
-    let (picked, set_picked) = signal(None::<String>);
-    let (order, set_order) = signal(Vec::<Row>::new());
-    let chosen = memo(move |_| {
-        let picked = picked.get();
-        order.with(|order| {
-            let stands = |key: &&String| order.iter().any(|row| &row.key == *key);
-            (picked.as_ref().filter(stands).cloned())
-                .or_else(|| order.first().map(|row| row.key.clone()))
-        })
-    });
-    let state = List {
-        settings,
-        set_listed,
-        set_newer,
-        set_status,
-        set_said,
-        chosen,
-        set_picked,
-    };
-    registry::follow();
-    state.read();
-    state.follow();
-    // (The icons not kept yet are fetched, and the rows read again.)
-    if listed.with_untracked(|listed| listed.iter().any(|listed| listed.icon.is_none())) {
-        horizon_ui::guest::spawn(registry::fetch_icons());
-    }
+    let listing = Listing::new();
     let (query, set_query) = signal(String::new());
-    let own = crate::agents::default_agent();
-    let both = memo(move |_| {
-        // (What each entry is changes with what is being done.)
-        status.track();
-        let (ours, rest) = rows(&Read {
-            own: &own,
-            agents: &state.agents(),
-            listed: &listed.get(),
-            newer: &newer.get(),
-        });
-        let query = query.get();
-        let narrowed = |rows: Vec<Row>| -> Vec<Row> {
-            rows.into_iter().filter(|row| holds(row, &query)).collect()
-        };
-        (narrowed(ours), narrowed(rest))
-    });
-    let ours = Accessor::from(move || both.get().0);
-    let rest = Accessor::from(move || both.get().1);
-    effect(move |_| {
-        let (ours, rest) = both.get();
-        set_order.set(ours.into_iter().chain(rest).collect());
-    });
+    let shown = Shown::new(listing, query);
+    // The root is made before the header: the search field's keys come out
+    // to it.
+    let element = el("div");
+    let (header, field) = header(listing, shown, query, set_query, element);
+    let body = body(listing, shown, query);
+    let keys = keys(listing, field);
+    root(listing, element, keys, header, body)
+}
 
-    let updates = memo(move |_| {
-        let newer = newer.get();
-        let agents = state.agents();
-        let ours = (agents.iter())
-            .filter_map(|agent| agent.registry.as_ref())
-            .filter(|id| newer.contains_key(*id));
-        (newer.len(), ours.count())
-    });
+/// Builds the header: what was last said of what was done here, the Update
+/// and the Check buttons at its right, and the search field under it; and
+/// the field's element, for the key that focuses it.
+fn header(
+    listing: Listing,
+    shown: Shown,
+    query: Accessor<String>,
+    set_query: Setter<String>,
+    root: El,
+) -> (El, El) {
+    let working = memo(move |_| listing.status.with(|status| status.index));
     let button = move |label: Accessor<String>, kind: ButtonKind, act: Act| {
         Button {
             label,
             kind,
-            on_press: Some(Callback::new(move |()| run(state, act.clone()))),
+            on_press: Some(Callback::new(move |()| run(listing.state, act.clone()))),
             ..Default::default()
         }
         .view()
@@ -619,20 +708,22 @@ pub fn view() -> El {
             el("div")
                 .class(styles::SAID)
                 .class(move || {
-                    said.get()
+                    listing
+                        .said
+                        .get()
                         .is_some_and(|(_, failed)| failed)
                         .then_some(styles::FAILED)
                 })
-                .text(move || match (working.get(), said.get()) {
+                .text(move || match (working.get(), listing.said.get()) {
                     (Some(working), _) => working.to_string(),
                     (None, Some((said, _))) => said,
                     (None, None) => String::new(),
                 }),
         )
         .when(
-            move || working.get().is_none() && updates.get().0 > 0,
+            move || working.get().is_none() && shown.updates.get().0 > 0,
             move || {
-                let label = Accessor::from(move || match updates.get().1 {
+                let label = Accessor::from(move || match shown.updates.get().1 {
                     0 => "Update".to_string(),
                     ours => format!("Update {ours}"),
                 });
@@ -642,14 +733,13 @@ pub fn view() -> El {
         .when(
             move || working.get().is_none(),
             move || {
-                let label = Accessor::from(move || match listed.with(Vec::is_empty) {
+                let label = Accessor::from(move || match listing.listed.with(Vec::is_empty) {
                     true => "Fetch the Registry".to_string(),
                     false => "Check for Updates".to_string(),
                 });
                 button(label, ButtonKind::Plain, Act::Look)
             },
         );
-    let root = el("div");
     let field = el("input").attr("type", "text").keys(vec![
         Key::new("enter", "done", move || _ = root.focus()),
         Key::when("esc", "clear", move || {
@@ -676,55 +766,80 @@ pub fn view() -> El {
                 .child(right),
         )
         .child(search);
+    (header, field)
+}
 
+/// Builds the body: the two sections, those the settings name and the rest
+/// of the registry's, and a line for each kind of nothing to show.
+fn body(listing: Listing, shown: Shown, query: Accessor<String>) -> El {
     let section = |title: &'static str, rows: Accessor<Vec<Row>>| {
         el("div")
             .when(
                 move || rows.with(|rows| !rows.is_empty()),
                 move || el("div").class(styles::SECTION).text(title),
             )
-            .children(rows.map_keyed(move |item| row(state, item)))
+            .children(rows.map_keyed(move |item| row(listing.state, item)))
     };
-    let body = el("div")
+    el("div")
         .class(styles::LIST)
-        .child(section("In the Settings", ours))
-        .child(section("ACP Registry", rest))
+        .child(section("In the Settings", shown.ours))
+        .child(section("ACP Registry", shown.rest))
         .when(
-            move || both.with(|(ours, rest)| ours.is_empty() && rest.is_empty()),
+            move || {
+                shown
+                    .both
+                    .with(|(ours, rest)| ours.is_empty() && rest.is_empty())
+            },
             || el("div").class(styles::NONE).text("No agent matches"),
         )
         .when(
-            move || listed.with(Vec::is_empty) && query.with(|query| query.trim().is_empty()),
+            move || {
+                listing.listed.with(Vec::is_empty) && query.with(|query| query.trim().is_empty())
+            },
             || {
                 el("div")
                     .class(styles::NONE)
                     .text("The ACP registry's index has not been fetched.")
             },
-        );
-    let keys = vec![
+        )
+}
+
+/// Builds the keys: j/k and the arrows to step through the rows, Enter to
+/// install or retry the chosen, x to remove it, u and U for the index, and
+/// `/` for the search field.
+fn keys(listing: Listing, field: El) -> Vec<Key> {
+    vec![
         Key::group("j/k", "move")
-            .bind("j", move || step(order, state, 1))
-            .bind("down", move || step(order, state, 1))
-            .bind("k", move || step(order, state, -1))
-            .bind("up", move || step(order, state, -1)),
+            .bind("j", move || step(listing.order, listing.state, 1))
+            .bind("down", move || step(listing.order, listing.state, 1))
+            .bind("k", move || step(listing.order, listing.state, -1))
+            .bind("up", move || step(listing.order, listing.state, -1)),
         Key::new("enter", "install", move || {
-            run_on_chosen(order, state, |of, id| match of {
+            run_on_chosen(listing.order, listing.state, |of, id| match of {
                 registry::State::Available => Some(Act::Install(id)),
                 registry::State::Failed(_) => Some(Act::Retry(id)),
                 _ => None,
             })
         }),
         Key::new("x", "remove", move || {
-            run_on_chosen(order, state, |of, id| match of {
+            run_on_chosen(listing.order, listing.state, |of, id| match of {
                 registry::State::Ready | registry::State::Failed(_) => Some(Act::Remove(id)),
                 _ => None,
             })
         }),
-        Key::new("u", "check for updates", move || run(state, Act::Look)),
-        Key::group("U", "update").bind("shift+u", move || run(state, Act::Update)),
+        Key::new("u", "check for updates", move || {
+            run(listing.state, Act::Look)
+        }),
+        Key::group("U", "update").bind("shift+u", move || run(listing.state, Act::Update)),
         Key::new("/", "search", move || _ = field.focus()),
-    ];
-    root.class(styles::AGENTS)
+    ]
+}
+
+/// Builds the root: the list itself, which takes the focus, with its keys,
+/// the header and the body, and the commands the header's buttons do.
+fn root(listing: Listing, element: El, keys: Vec<Key>, header: El, body: El) -> El {
+    element
+        .class(styles::AGENTS)
         .attr("tabindex", "0")
         .keys(keys)
         .child(header)
@@ -734,14 +849,14 @@ pub fn view() -> El {
             Command::new(
                 "check-for-agent-updates",
                 "Check for Agent Updates",
-                move || run(state, Act::Look),
+                move || run(listing.state, Act::Look),
             )
             .description(
                 "Fetch the ACP registry's index to look at beside the one kept: \
                  what the installed agents would come to.",
             ),
             Command::new("update-agents", "Update Agents", move || {
-                run(state, Act::Update)
+                run(listing.state, Act::Update)
             })
             .description(
                 "Keep the ACP registry's index last looked at, and make each \
