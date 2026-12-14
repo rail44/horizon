@@ -117,6 +117,9 @@ horizon-wire = { path = "crates/horizon-wire" }
 horizon-theme = { path = "crates/horizon-theme" }
 horizon-shell-runtime = { path = "crates/horizon-shell-runtime" }
 horizon-terminal-core = { path = "crates/horizon-terminal-core" }
+# Where Horizon keeps its data, for what an extension is lent of it
+# (`src/extension.rs`).
+horizon-project = { path = "crates/horizon-project" }
 anyrender = "0.16"
 anyrender_vello = "0.17"
 # A terminal draws the rows it keeps as pixels with Vello itself, on the
@@ -183,7 +186,6 @@ portable-pty = "0.9.0"
 horizon-ui = { path = "crates/horizon-ui", features = ["paint"] }
 # The wiki a test of the wiki's extension is shown over.
 horizon-wiki = { path = "crates/horizon-wiki" }
-horizon-project = { path = "crates/horizon-project" }
 # A board's store, written for the board extension's tests and scenarios.
 horizon-board = { path = "crates/horizon-board" }
 # An image larger than the window, written for the image viewer's test.

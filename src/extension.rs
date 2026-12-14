@@ -148,22 +148,12 @@ struct Access {
 /// environment puts that.
 const DATA: &str = "{data}";
 
-/// `$HORIZON_DATA_HOME`, else `$XDG_DATA_HOME`, else `~/.local/share`: as
-/// the board, the agent and the wiki resolve theirs.
-fn data_home() -> Option<PathBuf> {
-    let named = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
-    match named("HORIZON_DATA_HOME").or_else(|| named("XDG_DATA_HOME")) {
-        Some(value) => Some(PathBuf::from(value)),
-        None => named("HOME").map(|home| PathBuf::from(home).join(".local").join("share")),
-    }
-}
-
 /// A directory the manifest names, as it is on this machine, and whether
 /// it is in Horizon's data.
 fn lent(named: &str) -> Result<(PathBuf, bool), String> {
     match named.strip_prefix(DATA) {
         Some(rest) => {
-            let home = data_home().ok_or("no data home to lend from")?;
+            let home = horizon_project::data_home().ok_or("no data home to lend from")?;
             let rest = rest.trim_start_matches('/');
             Ok((home.join("horizon").join(rest), true))
         }
@@ -823,7 +813,7 @@ impl Extension {
         }
         // What is lent of Horizon's data is where the extension would
         // look for it: it reads the data home as Horizon's own code does.
-        if let Some(home) = data_home().filter(|_| in_data) {
+        if let Some(home) = horizon_project::data_home().filter(|_| in_data) {
             wasi.env("HORIZON_DATA_HOME", home.to_string_lossy());
         }
         Ok(wasi.build())
