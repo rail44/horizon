@@ -2411,6 +2411,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "horizon-credentials-plugin"
+version = "0.1.0"
+dependencies = [
+ "horizon-ui",
+ "serde",
+ "serde_json",
+ "url",
+ "wit-bindgen 0.64.1",
+]
+
+[[package]]
 name = "horizon-daemon-testkit"
 version = "0.1.0"
 dependencies = [

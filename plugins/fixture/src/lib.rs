@@ -18,7 +18,8 @@ mod views;
         "settings",
         "process",
         "horizon-ext:fixture-provider/counter",
-        "horizon-ext:agent/sessions"
+        "horizon-ext:agent/sessions",
+        "horizon-ext:credentials/http"
     ]
 )]
 mod fixture {

@@ -5,10 +5,12 @@ use horizon_ui::{El, dispatched, el, stop_propagation};
 use horizon_ui::{Setter, signal};
 use keyboard_types::Key;
 
-pub const NAMES: [&str; 21] = [
+pub const NAMES: [&str; 23] = [
     "heard",
     "fetched",
     "fetched-elsewhere",
+    "credentialed",
+    "credentialed-elsewhere",
     "agent",
     "program",
     "terminated",
@@ -45,6 +47,10 @@ pub fn view(name: &str) -> Option<El> {
         // What a host the manifest names gives, and one it does not.
         "fetched" => Some(fetched("https://first.example/thing")),
         "fetched-elsewhere" => Some(fetched("https://elsewhere.example/thing")),
+        // A request sent with a key put on it by the credentials
+        // extension, to a host it has a key of and to one it has none of.
+        "credentialed" => Some(credentialed("https://api.example/ask")),
+        "credentialed-elsewhere" => Some(credentialed("https://elsewhere.example/ask")),
         "agent" => Some(agent()),
         // What the provider's hosted sessions were terminated.
         "terminated" => Some(el("div").text(format!(
@@ -468,6 +474,27 @@ fn fetched(url: &'static str) -> El {
             all.extend(bytes);
         }
         set_said.set(format!("fetched {}", String::from_utf8_lossy(&all)));
+    });
+    el("div").text(move || said.get())
+}
+
+/// What a POST to `url` is answered with, sent by the credentials
+/// extension with the key of its host: the status and the body, or why
+/// it was not sent.
+fn credentialed(url: &'static str) -> El {
+    use crate::fixture::horizon_ext::credentials::http;
+    let (said, set_said) = signal("sending".to_string());
+    horizon_ui::guest::spawn(async move {
+        let request = http::Request {
+            method: "POST".to_string(),
+            url: url.to_string(),
+            headers: vec![("content-type".to_string(), "text/plain".to_string())],
+            body: "question".to_string(),
+        };
+        set_said.set(match http::send(request).await {
+            Ok(answer) => format!("answered {} {}", answer.status, answer.body),
+            Err(error) => format!("not sent: {error}"),
+        });
     });
     el("div").text(move || said.get())
 }

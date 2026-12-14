@@ -1214,7 +1214,7 @@ fn root_of(loaded: &Rc<Loaded>, within: &str, given: Vec<Val>) -> Option<u64> {
 
 /// The components of the extensions that come with the shell, by their
 /// files' names and the packages they are built from.
-const OWN: [(&str, &str); 8] = [
+const OWN: [(&str, &str); 9] = [
     ("horizon_markdown_plugin.wasm", "horizon-markdown-plugin"),
     (
         "horizon_theme_settings_plugin.wasm",
@@ -1231,6 +1231,12 @@ const OWN: [(&str, &str); 8] = [
     ),
     // The agent's client and its view (`docs/agent-as-extension-design.md`).
     ("horizon_agent_plugin.wasm", "horizon-agent-plugin"),
+    // Requests sent for other extensions with a key put on them
+    // (`docs/task-workflow-design.md`).
+    (
+        "horizon_credentials_plugin.wasm",
+        "horizon-credentials-plugin",
+    ),
 ];
 
 /// The files of the extensions that come with the shell: each beside the

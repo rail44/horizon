@@ -830,7 +830,7 @@ fn with_a_markdown_of_another_build() -> (Opened, PathBuf) {
     let named = fixture().to_string_lossy().into_owned();
     let extensions = own();
     assert_eq!(extensions.first(), Some(&component()));
-    assert_eq!(extensions.len(), 8, "{extensions:?}");
+    assert_eq!(extensions.len(), 9, "{extensions:?}");
     let opened = open_with(Opening {
         extensions,
         reload: Some(Box::new(move || {
@@ -883,7 +883,7 @@ fn an_extension_used_from_a_file_is_in_place_of_the_one_of_its_name() {
         Some(("temporary".to_string(), tried))
     );
     assert!(opened.in_chooser("Notebook") && !opened.in_chooser("Markdown"));
-    assert_eq!(opened.extensions().len(), 8);
+    assert_eq!(opened.extensions().len(), 9);
 }
 
 /// A file that is no extension is refused, and nothing changes.
@@ -1415,6 +1415,89 @@ fn a_host_an_extension_does_not_name_is_refused_unasked() {
     opened.until("the refusal", || opened.text().contains("not fetched"));
     let text = opened.text();
     assert!(text.contains("HttpRequestDenied"), "{text}");
+    assert!(opened.shell.modal().is_none());
+}
+
+/// A shell with the fixture and the credentials extension, whose requests
+/// are answered by the test: `api.example` answers what it was sent, the
+/// Authorization it came with and its body. The credentials extension
+/// gives `api.example` the key `api`, which its command writes as
+/// `key-of-api`; its person has permitted the host and the command's
+/// program.
+fn the_fixture_with_credentials() -> Opened {
+    use horizon::outbound::answer;
+    let sender: horizon::outbound::Sender = Arc::new(|request, _| {
+        use http_body_util::BodyExt;
+        let said = format!(
+            "{} {} {}",
+            request.method(),
+            request.uri(),
+            (request.headers().get("authorization"))
+                .map(|value| value.to_str().unwrap().to_string())
+                .unwrap_or_default(),
+        );
+        Box::pin(async move {
+            let body = request.into_body().collect().await?.to_bytes();
+            let body = format!("{said} {}", String::from_utf8_lossy(&body));
+            Ok(answer(200, &[], body.into_bytes()))
+        })
+    });
+    let mut config = horizon_config::RawConfig::default();
+    let grant = horizon_config::RawExtensionGrant {
+        fetch: vec!["api.example".to_string()],
+        start: vec!["sh".to_string()],
+    };
+    config
+        .grants
+        .extension
+        .insert("credentials".to_string(), grant);
+    let settings: toml::Table = toml::from_str(
+        r#"
+        command = ["sh", "-c", "printf 'key-of-%s\n' \"$1\"", "sh"]
+        hosts = { "api.example" = "api" }
+        "#,
+    )
+    .expect("the settings");
+    config.extension.insert("credentials".to_string(), settings);
+    open_with(Opening {
+        extensions: vec![fixture(), built("credentials")],
+        agent_program: Some(Arc::new(horizon::agent_program::AgentProgram::own(
+            PathBuf::from("cat"),
+        ))),
+        sender: Some(sender),
+        config,
+        ..Opening::default()
+    })
+}
+
+/// A request another extension gives the credentials extension is sent
+/// with the key its command gives for the host, the extension that gave
+/// it having no leave to reach the network of its own.
+#[test]
+fn the_credentials_extension_sends_a_request_with_the_key_of_its_host() {
+    let opened = the_fixture_with_credentials();
+    opened.new_fixture("credentialed");
+    opened.until("the answer", || opened.text().contains("answered"));
+    let text = opened.text();
+    assert!(
+        text.contains("answered 200 POST https://api.example/ask Bearer key-of-api question"),
+        "{text}"
+    );
+    assert!(opened.shell.modal().is_none());
+}
+
+/// A host the credentials extension has no key of is refused, and nothing
+/// is asked of its person.
+#[test]
+fn the_credentials_extension_refuses_a_host_it_has_no_key_of() {
+    let opened = the_fixture_with_credentials();
+    opened.new_fixture("credentialed-elsewhere");
+    opened.until("the refusal", || opened.text().contains("not sent"));
+    let text = opened.text();
+    assert!(
+        text.contains("elsewhere.example has no key in [extension.credentials.hosts]"),
+        "{text}"
+    );
     assert!(opened.shell.modal().is_none());
 }
 

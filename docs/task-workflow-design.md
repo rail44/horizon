@@ -1,6 +1,6 @@
 # ワークフロー
 
-Status: 草案。オーナーが通読し「この書いている内容には違和感ありません」(2026-12-09)。実装の計画(下の「実装の計画」)は、どこで動かすか、decision model の呼び方、鍵の扱いまでオーナーと合意した(2026-12-15)。順番の 1 は作った(2026-12-15)。
+Status: 草案。オーナーが通読し「この書いている内容には違和感ありません」(2026-12-09)。実装の計画(下の「実装の計画」)は、どこで動かすか、decision model の呼び方、鍵の扱いまでオーナーと合意した(2026-12-15)。順番の 1 と 2 は作った(2026-12-15)。
 
 人が繰り返している手順(エージェントを選ぶ、指示する、止まったら答える、レビューさせる、直させる)を、フローとして書いて Horizon に進めさせる。
 
@@ -126,12 +126,13 @@ prompt = "ブランチを main に fast-forward で取り込む。人の承認�
   ```
 
   本文は値で渡す。拡張の間で運べる stream は文字列のものだけである(`src/provided.rs`)。decision model の要求と応答は小さい JSON なので足りる。
-- 設定は、ユーザーの設定ディレクトリの `credentials.toml`。コマンドは 1 つで、鍵の名前を最後の引数として足して実行する。ホストごとに、鍵の名前を書く。
+- 設定は、拡張自身の設定(`config.toml` の `[extension.credentials]`、`docs/extension-boundary-design.md` の「An extension's own settings」)。合意の時点では `credentials.toml` としていたが、作るときに既存の拡張の設定に置いた。ユーザーの設定ディレクトリのファイルを拡張に読ませる仕組みは無く、拡張自身の設定はほかの拡張に渡らないため。コマンドは 1 つで、鍵の名前を最後の引数として足して実行する。ホストごとに、鍵の名前を書く。
 
   ```toml
+  [extension.credentials]
   command = ["sh", "-c", 'bw get password "$1" --session "$(bw unlock --raw)"', "sh"]
 
-  [hosts]
+  [extension.credentials.hosts]
   "api.liquid.ai" = "liquid"
   "api.deepinfra.com" = "deepinfra"
   ```
@@ -178,7 +179,7 @@ start = ["sh"]
 ### 順番
 
 1. **`wasi:http` をフックつきでリンクする。** ホストごとの許可をフックに移し、`network.fetch` を使っている拡張(`plugins/agent` のレジストリの取得)を `wasi:http` に書き換え、`horizon:ui/network` と `src/fetch.rs` を消す。作った(2026-12-15)。拒んだ要求は `wasi:http` の `http-request-denied` で失敗し、理由は拡張に伝わらない。
-2. **鍵管理の拡張。** 設定のコマンドで鍵を得て、対応づけたホストへのリクエストに載せて送る。
+2. **鍵管理の拡張。** 設定のコマンドで鍵を得て、対応づけたホストへのリクエストに載せて送る。作った(2026-12-15、`plugins/credentials`。使う側の SDK に `horizon_ui::guest::http::send` を足した)。
 3. **`horizon-ext:agent/sessions` の `session-start` に、ハーネスを選ぶ欄を足す。** `hosted-sessions` の `session-start` には、すでに `variant` がある。
 4. **`crates/horizon-flow` と `plugins/flows`。** 直列の段階、`on` の分岐、`max` を持つフローを、最後まで進める。テストは、台本どおりに動くエージェント(`crates/horizon-scripted-agent`)で行う。
 5. **始める経路。** CLI と、エージェント向けの MCP のツール。
