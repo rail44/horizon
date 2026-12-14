@@ -229,7 +229,8 @@ pub enum Asked {
 }
 
 /// The view's state: what it reads of the session it is given, and what
-/// is its own (which receipts and call bodies are open, what is typed).
+/// is its own (what is typed and attached, and what is offered over the
+/// composer).
 #[derive(Clone, Copy)]
 struct Agent {
     units: Accessor<Vec<Rc<Unit>>>,
@@ -238,17 +239,9 @@ struct Agent {
     tasks: Accessor<Vec<Task>>,
     /// The plan the footer shows, and whether its entries are open.
     plan: Accessor<Option<PlanView>>,
-    plan_open: Accessor<bool>,
-    set_plan_open: Setter<bool>,
     /// The session's context and cost.
     usage: Accessor<Option<UsageView>>,
     composer: Accessor<ComposerMode>,
-    /// Receipts opened by a click, by their key.
-    expanded: Accessor<HashSet<usize>>,
-    set_expanded: Setter<HashSet<usize>>,
-    /// Call bodies opened by a click, by receipt key and call index.
-    open_bodies: Accessor<HashSet<(usize, usize)>>,
-    set_open_bodies: Setter<HashSet<(usize, usize)>>,
     /// What the composer holds.
     typed: Accessor<String>,
     set_typed: Setter<String>,
@@ -258,21 +251,21 @@ struct Agent {
     /// The session's files that match the path being typed after an `@`,
     /// until Escape puts them away.
     files: Accessor<Vec<String>>,
+    /// Escape put the commands away; typing brings them back.
+    dismissed: Accessor<bool>,
+    set_dismissed: Setter<bool>,
     /// The target of the link the pointer is on, where the link's text is
     /// not its target.
+    link_target: Accessor<Option<String>>,
     set_link_target: Setter<Option<String>>,
     /// Why an image pasted was not attached, until something is typed.
+    refused: Accessor<Option<&'static str>>,
     set_refused: Setter<Option<&'static str>>,
     /// The directory the session works in, once it is known.
     directory: Accessor<Option<String>>,
     /// The agent's commands whose names hold the one being typed after a
     /// leading `/`, until Escape puts them away (`docs/agent-pane-design.md`).
     offered: Accessor<Vec<SlashCommand>>,
-    /// Which of them the keys are on.
-    chosen: Accessor<usize>,
-    set_chosen: Setter<usize>,
-    /// Escape put the commands away; typing brings them back.
-    set_dismissed: Setter<bool>,
     ask: Callback<Asked>,
     /// The column, and the composer's field: what takes the focus when the
     /// view is given it.
@@ -281,6 +274,96 @@ struct Agent {
 }
 
 impl Agent {
+    /// The view's state, from what the view is given: what it reads of the
+    /// session `shown` and of the files `listed`, and what is its own (what
+    /// is typed and attached, and what is offered over the composer).
+    fn new(
+        shown: Shown,
+        ask: Callback<Asked>,
+        listed: Accessor<Files>,
+        directory: Accessor<Option<String>>,
+    ) -> Self {
+        // What the view reads of the session: each tells its readers only of
+        // a change of its own.
+        let (typed, set_typed) = signal(String::new());
+        let (dismissed, set_dismissed) = signal(false);
+        let (attached, set_attached) = signal(Vec::<Attached>::new());
+        let (refused, set_refused) = signal(None::<&'static str>);
+        let (link_target, set_link_target) = signal(None::<String>);
+        let commands = memo(move |_| {
+            shown
+                .with(|shown| (shown.as_ref()).map(|shown| shown.commands.clone()))
+                .unwrap_or_default()
+        });
+        let files = memo(move |_| match dismissed.get() {
+            true => Vec::new(),
+            false => typed.with(|typed| match mention::typed_path(typed) {
+                Some(path) => {
+                    listed.with(|listed| mention::matching(&listed.paths, path, FILES_OFFERED))
+                }
+                None => Vec::new(),
+            }),
+        });
+        let offered = memo(move |_| match dismissed.get() {
+            true => Vec::new(),
+            false => typed.with(|typed| match slash::typed_name(typed) {
+                Some(name) => commands.with(|commands| slash::matching(commands, name)),
+                None => Vec::new(),
+            }),
+        });
+        Self {
+            units: (move || {
+                shown.with(|shown| {
+                    shown
+                        .as_ref()
+                        .map(|shown| shown.units.clone())
+                        .unwrap_or_default()
+                })
+            })
+            .into(),
+            status: memo(move |_| {
+                shown.with(|shown| shown.as_ref().map_or(Status::Idle, |shown| shown.status))
+            }),
+            model: memo(move |_| {
+                shown
+                    .with(|shown| (shown.as_ref()).map(|shown| shown.model.clone()))
+                    .unwrap_or_default()
+            }),
+            tasks: memo(move |_| {
+                shown
+                    .with(|shown| (shown.as_ref()).map(|shown| shown.tasks.clone()))
+                    .unwrap_or_default()
+            }),
+            plan: memo(move |_| {
+                shown.with(|shown| (shown.as_ref()).and_then(|shown| shown.plan.clone()))
+            }),
+            usage: memo(move |_| {
+                shown.with(|shown| (shown.as_ref()).and_then(|shown| shown.usage.clone()))
+            }),
+            composer: memo(move |_| {
+                shown.with(|shown| {
+                    (shown.as_ref()).map_or(ComposerMode::Idle, |shown| shown.composer.clone())
+                })
+            }),
+            typed,
+            set_typed,
+            attached,
+            set_attached,
+            files,
+            dismissed,
+            set_dismissed,
+            link_target,
+            set_link_target,
+            refused,
+            set_refused,
+            directory,
+            offered,
+            ask,
+            column: el("div").class(styles::COLUMN),
+            field: el("textarea"),
+        }
+    }
+
     /// The path of the file on this machine `target` names, a link's or an
     /// image's in what the agent wrote.
     fn local(&self, target: &str) -> Option<String> {
@@ -323,12 +406,13 @@ impl Agent {
             || self.files.with(|files| !files.is_empty())
     }
 
-    /// Moves the choice among the commands or the files offered.
-    fn step(&self, by: isize) {
+    /// Moves the choice among the commands or the files offered, `chosen`
+    /// being the one it is on.
+    fn step(&self, chosen: Accessor<usize>, set_chosen: Setter<usize>, by: isize) {
         let count =
             (self.offered.with_untracked(Vec::len)).max(self.files.with_untracked(Vec::len));
-        let at = self.chosen.get_untracked().min(count.saturating_sub(1));
-        self.set_chosen.set(stepped(at, count, by));
+        let at = chosen.get_untracked().min(count.saturating_sub(1));
+        set_chosen.set(stepped(at, count, by));
     }
 
     /// Puts the command offered at `index` in the composer, for what it
@@ -405,8 +489,6 @@ impl Component for AgentView {
     }
 }
 
-/// Builds the view, empty until `shown` is. Only the units near what is
-/// in view are elements.
 /// A task's line, told apart by what it says and the approval it carries:
 /// a line whose approval comes or goes is built again.
 #[derive(Clone, PartialEq)]
@@ -467,6 +549,32 @@ impl Shape {
     }
 }
 
+/// What the column has opened: the receipts whose calls are shown, by
+/// receipt key, and the call bodies shown, by receipt key and call index.
+#[derive(Clone, Copy)]
+struct Opened {
+    receipts: Accessor<HashSet<usize>>,
+    set_receipts: Setter<HashSet<usize>>,
+    bodies: Accessor<HashSet<(usize, usize)>>,
+    set_bodies: Setter<HashSet<(usize, usize)>>,
+}
+
+impl Opened {
+    /// Nothing open.
+    fn new() -> Self {
+        let (receipts, set_receipts) = signal(HashSet::new());
+        let (bodies, set_bodies) = signal(HashSet::new());
+        Self {
+            receipts,
+            set_receipts,
+            bodies,
+            set_bodies,
+        }
+    }
+}
+
+/// Builds the view, empty until `shown` is. Only the units near what is
+/// in view are elements.
 fn build(view: AgentView) -> El {
     let AgentView {
         shown,
@@ -476,93 +584,20 @@ fn build(view: AgentView) -> El {
         directory,
         unstarted,
     } = view;
-    // What the view reads of the session: each tells its readers only of
-    // a change of its own.
-    let (expanded, set_expanded) = signal(HashSet::new());
-    let (plan_open, set_plan_open) = signal(false);
-    let (open_bodies, set_open_bodies) = signal(HashSet::new());
-    let (typed, set_typed) = signal(String::new());
-    let (chosen, set_chosen) = signal(0usize);
-    let (dismissed, set_dismissed) = signal(false);
-    let (attached, set_attached) = signal(Vec::<Attached>::new());
-    let (refused, set_refused) = signal(None::<&'static str>);
-    let (link_target, set_link_target) = signal(None::<String>);
-    let commands = memo(move |_| {
-        shown
-            .with(|shown| (shown.as_ref()).map(|shown| shown.commands.clone()))
-            .unwrap_or_default()
-    });
-    let state = Agent {
-        units: (move || {
-            shown.with(|shown| {
-                shown
-                    .as_ref()
-                    .map(|shown| shown.units.clone())
-                    .unwrap_or_default()
-            })
-        })
-        .into(),
-        status: memo(move |_| {
-            shown.with(|shown| shown.as_ref().map_or(Status::Idle, |shown| shown.status))
-        }),
-        model: memo(move |_| {
-            shown
-                .with(|shown| (shown.as_ref()).map(|shown| shown.model.clone()))
-                .unwrap_or_default()
-        }),
-        tasks: memo(move |_| {
-            shown
-                .with(|shown| (shown.as_ref()).map(|shown| shown.tasks.clone()))
-                .unwrap_or_default()
-        }),
-        plan: memo(move |_| {
-            shown.with(|shown| (shown.as_ref()).and_then(|shown| shown.plan.clone()))
-        }),
-        plan_open,
-        set_plan_open,
-        usage: memo(move |_| {
-            shown.with(|shown| (shown.as_ref()).and_then(|shown| shown.usage.clone()))
-        }),
-        composer: memo(move |_| {
-            shown.with(|shown| {
-                (shown.as_ref()).map_or(ComposerMode::Idle, |shown| shown.composer.clone())
-            })
-        }),
-        expanded,
-        set_expanded,
-        open_bodies,
-        set_open_bodies,
-        typed,
-        set_typed,
-        attached,
-        set_attached,
-        files: memo(move |_| match dismissed.get() {
-            true => Vec::new(),
-            false => typed.with(|typed| match mention::typed_path(typed) {
-                Some(path) => {
-                    listed.with(|listed| mention::matching(&listed.paths, path, FILES_OFFERED))
-                }
-                None => Vec::new(),
-            }),
-        }),
-        set_link_target,
-        set_refused,
-        directory,
-        offered: memo(move |_| match dismissed.get() {
-            true => Vec::new(),
-            false => typed.with(|typed| match slash::typed_name(typed) {
-                Some(name) => commands.with(|commands| slash::matching(commands, name)),
-                None => Vec::new(),
-            }),
-        }),
-        chosen,
-        set_chosen,
-        set_dismissed,
-        ask,
-        column: el("div").class(styles::COLUMN),
-        field: el("textarea"),
-    };
+    let state = Agent::new(shown, ask, listed, directory);
+    // The view is made before the field: Escape in the field comes out to
+    // it again.
+    let element = el("div").attr("tabindex", "0");
+    let column = conversation(state, unstarted).child(footer(state));
+    let composer = composer(state, listed, takes_images, element);
+    root(element, column, composer, state)
+}
 
+/// Builds the conversation column: each unit where it is in the
+/// conversation, as an element of the document near what is in view, and,
+/// for a session not started, what starts one.
+fn conversation(state: Agent, unstarted: bool) -> El {
+    let opened = Opened::new();
     let units = move || {
         (state.units.get().into_iter().enumerate())
             .map(|(index, unit)| Placed { index, unit })
@@ -602,6 +637,7 @@ fn build(view: AgentView) -> El {
                     turn_card(
                         Accessor::from(move || turn.with(|turn| turn.clone().expect("a turn"))),
                         state,
+                        opened,
                     )
                 }
             },
@@ -625,53 +661,58 @@ fn build(view: AgentView) -> El {
             },
         );
     }
-    state.column.child(
-        el("div")
-            .class(styles::FOOTER)
-            // How the session ended, built again as that changes.
-            .children(
-                Accessor::from(move || {
-                    (session_end(state.status.get()).into_iter())
-                        .map(|notice| notice.text.to_string())
-                        .collect::<Vec<_>>()
-                })
-                .map_keyed(move |_| {
-                    match session_end(state.status.get_untracked()) {
-                        Some(notice) => notice_line(&notice),
-                        None => el("div"),
-                    }
-                }),
-            )
-            .children(
-                Accessor::from(move || state.tasks.get().into_iter().map(TaskLine).collect())
-                    .map_keyed(move |line| {
-                        let TaskLine(task) = &line.get();
-                        let text = el("div").text(chrome::task_line(task));
-                        // Background work that can be stopped, with what
-                        // stops it beside it.
-                        let first = match &task.stop {
-                            Some(stoppable) => el("div")
-                                .class(styles::LINE)
-                                .child(text)
-                                .child(stop_background(stoppable.clone(), state)),
-                            None => text,
-                        };
-                        let line = el("div").class(styles::TASK).child(first);
-                        // A child's approval, shown here and answered to the
-                        // child.
-                        if let Some(approval) = &task.approval {
-                            line.child(approval_block(approval, state));
-                        }
-                        line
-                    }),
-            ),
-    );
+    state.column
+}
 
-    // The view itself takes the focus, so that a press on the conversation
-    // leaves the field and Ctrl+C copies what is selected there. A
-    // character key or Enter goes back into the field, and Escape in it
-    // comes out again.
-    let root = el("div").attr("tabindex", "0");
+/// Builds the footer of the column: how the session ended, and each task's
+/// line, with what stops its background work and the approval it waits on.
+fn footer(state: Agent) -> El {
+    el("div")
+        .class(styles::FOOTER)
+        // How the session ended, built again as that changes.
+        .children(
+            Accessor::from(move || {
+                (session_end(state.status.get()).into_iter())
+                    .map(|notice| notice.text.to_string())
+                    .collect::<Vec<_>>()
+            })
+            .map_keyed(move |_| match session_end(state.status.get_untracked()) {
+                Some(notice) => notice_line(&notice),
+                None => el("div"),
+            }),
+        )
+        .children(
+            Accessor::from(move || state.tasks.get().into_iter().map(TaskLine).collect())
+                .map_keyed(move |line| {
+                    let TaskLine(task) = &line.get();
+                    let text = el("div").text(chrome::task_line(task));
+                    // Background work that can be stopped, with what
+                    // stops it beside it.
+                    let first = match &task.stop {
+                        Some(stoppable) => el("div")
+                            .class(styles::LINE)
+                            .child(text)
+                            .child(stop_background(stoppable.clone(), state)),
+                        None => text,
+                    };
+                    let line = el("div").class(styles::TASK).child(first);
+                    // A child's approval, shown here and answered to the
+                    // child.
+                    if let Some(approval) = &task.approval {
+                        line.child(approval_block(approval, state));
+                    }
+                    line
+                }),
+        )
+}
+
+/// Builds the composer: the field the prompt is written in, with its keys
+/// and the images pasted into it, the plan last changed and where the link
+/// under the pointer goes above it, what is attached, what was refused, the
+/// hints, and the commands and files offered over it.
+fn composer(state: Agent, listed: Accessor<Files>, takes_images: Accessor<bool>, root: El) -> El {
+    let (chosen, set_chosen) = signal(0usize);
+    let (plan_open, set_plan_open) = signal(false);
     // The field is as tall as its lines, up to a bound; the lines are the
     // editor's own, so a wrapped line counts.
     let lines = state.field.lines();
@@ -690,11 +731,11 @@ fn build(view: AgentView) -> El {
         // them away.
         .keys(move || {
             if state.offering() {
-                let complete = move || state.complete(state.chosen.get_untracked());
+                let complete = move || state.complete(chosen.get_untracked());
                 return vec![
                     Key::group("↑/↓", "choose")
-                        .bind("down", move || state.step(1))
-                        .bind("up", move || state.step(-1)),
+                        .bind("down", move || state.step(chosen, set_chosen, 1))
+                        .bind("up", move || state.step(chosen, set_chosen, -1)),
                     Key::group("enter/tab", "complete")
                         .bind("enter", complete)
                         .bind("tab", complete),
@@ -721,12 +762,12 @@ fn build(view: AgentView) -> El {
     // The plan the agent changed last, kept above the composer.
     composer.children(built(
         move || state.plan.get(),
-        move |plan| plan_block(plan, state),
+        move |plan| plan_block(plan, plan_open, set_plan_open),
     ));
     // Where the link under the pointer goes, said over the composer's left
     // end while its text does not say it.
     let composer = composer.children(built(
-        move || link_target.get(),
+        move || state.link_target.get(),
         |target| el("div").class(styles::LINK_TARGET).text(target),
     ));
     // An image pasted is attached, where the agent takes one; where it
@@ -736,10 +777,10 @@ fn build(view: AgentView) -> El {
         if takes_images.get_untracked() {
             match Attached::pasted(pasted) {
                 Some(image) => state.attach(image),
-                None => set_refused.set(Some(chrome::IMAGE_TOO_LARGE)),
+                None => state.set_refused.set(Some(chrome::IMAGE_TOO_LARGE)),
             }
         } else {
-            set_refused.set(Some(chrome::NO_IMAGES));
+            state.set_refused.set(Some(chrome::NO_IMAGES));
         }
     });
     let composer = composer.child(
@@ -765,7 +806,7 @@ fn build(view: AgentView) -> El {
                 },
             ))
             .children(built(
-                move || refused.get(),
+                move || state.refused.get(),
                 |refused| el("div").class(styles::REFUSED).text(refused),
             ))
             .child(el("div").class(styles::FIELD).child(Field {
@@ -786,7 +827,7 @@ fn build(view: AgentView) -> El {
                     state.set_refused.set(None);
                     state.set_typed.set(typed);
                     state.set_dismissed.set(false);
-                    state.set_chosen.set(0);
+                    set_chosen.set(0);
                 })),
             }))
             .child(
@@ -813,19 +854,26 @@ fn build(view: AgentView) -> El {
     );
     let composer = composer.when(
         move || state.offered.with(|offered| !offered.is_empty()),
-        move || commands_offered(state),
+        move || commands_offered(state, chosen),
     );
     // The files after an `@`, or what there is to say of them while none
     // is offered.
     let naming = move || {
-        !dismissed.get()
+        !state.dismissed.get()
             && state
                 .typed
                 .with(|typed| mention::typed_path(typed).is_some())
     };
-    let composer = composer.when(naming, move || files_offered(state, listed));
+    composer.when(naming, move || files_offered(state, listed, chosen))
+}
 
-    root.class(styles::AGENT)
+/// Builds the view's root: the view itself, which takes the focus so that a
+/// press on the conversation leaves the field and Ctrl+C copies what is
+/// selected there; a character key or Enter goes back into the field, and
+/// Escape in it comes out again.
+fn root(element: El, column: El, composer: El, state: Agent) -> El {
+    element
+        .class(styles::AGENT)
         // (Escape denies an approval waited on with nothing typed, and is
         // said while it does.)
         .keys(move || {
@@ -845,7 +893,7 @@ fn build(view: AgentView) -> El {
                 return;
             };
             let chord = key.modifiers.ctrl() || key.modifiers.alt() || key.modifiers.meta();
-            if event.target == root.0
+            if event.target == element.0
                 && !key.is_composing
                 && !chord
                 && matches!(key.key, Pressed::Character(_))
@@ -854,12 +902,12 @@ fn build(view: AgentView) -> El {
                 state.field.focus();
             }
         })
-        .child(state.column)
+        .child(column)
         .child(composer)
 }
 
 /// The agent's commands offered over the composer, floating above it.
-fn commands_offered(state: Agent) -> El {
+fn commands_offered(state: Agent, chosen: Accessor<usize>) -> El {
     let rows = Accessor::from(move || {
         state.offered.with(|offered| {
             (offered.iter())
@@ -879,7 +927,7 @@ fn commands_offered(state: Agent) -> El {
         .on("mousedown", |_| prevent_default())
         .child(PickerList {
             rows,
-            chosen: state.chosen,
+            chosen,
             on_pick: Callback::new(move |index| state.complete(index)),
             nothing: None,
         })
@@ -887,7 +935,7 @@ fn commands_offered(state: Agent) -> El {
 
 /// The session's files offered over the composer, as the agent's commands
 /// are: each by its whole path.
-fn files_offered(state: Agent, listed: Accessor<Files>) -> El {
+fn files_offered(state: Agent, listed: Accessor<Files>, chosen: Accessor<usize>) -> El {
     let rows = Accessor::from(move || {
         state.files.with(|files| {
             (files.iter())
@@ -913,7 +961,7 @@ fn files_offered(state: Agent, listed: Accessor<Files>) -> El {
         .on("mousedown", |_| prevent_default())
         .child(PickerList {
             rows,
-            chosen: state.chosen,
+            chosen,
             on_pick: Callback::new(move |index| state.complete(index)),
             nothing: Some(nothing),
         })
@@ -1125,7 +1173,7 @@ fn said_image(target: &str, state: Agent) -> Option<El> {
 /// One whole turn, following it as it goes on: its text and its receipt
 /// lines in order; while it runs, the line that says what it does now,
 /// with `Stop`; once it has ended, how, and how long it took, at the right.
-fn turn_card(turn: Accessor<Turn>, state: Agent) -> El {
+fn turn_card(turn: Accessor<Turn>, state: Agent, opened: Opened) -> El {
     let parts = move || {
         turn.with(|turn| {
             (turn.parts.iter().cloned().enumerate())
@@ -1179,7 +1227,7 @@ fn turn_card(turn: Accessor<Turn>, state: Agent) -> El {
                         TurnPart::Receipt(receipt) => Some(receipt),
                         _ => None,
                     },
-                    move |receipt| receipt_block(receipt, state),
+                    move |receipt| receipt_block(receipt, opened),
                 )),
             }
         }))
@@ -1254,11 +1302,11 @@ fn turn_end_line((label, elapsed): Ended) -> El {
 /// A plan: a line that says where it is, and, once a click has opened it,
 /// its entries, each with a dot as a call's (done, under way, waiting), or
 /// its Markdown.
-fn plan_block(plan: PlanView, state: Agent) -> El {
+fn plan_block(plan: PlanView, plan_open: Accessor<bool>, set_plan_open: Setter<bool>) -> El {
     let line = el("div")
         .class(styles::PLAN_LINE)
         .on("click", move |_| {
-            state.set_plan_open.update(|open| *open = !*open)
+            set_plan_open.update(|open| *open = !*open)
         })
         .child(el("span").class(styles::TARGET).text(&plan.summary));
     if let Some(left) = &plan.left {
@@ -1268,7 +1316,7 @@ fn plan_block(plan: PlanView, state: Agent) -> El {
     el("div")
         .class(styles::PLAN)
         .child(line)
-        .when(move || state.plan_open.get(), move || plan_body(&body))
+        .when(move || plan_open.get(), move || plan_body(&body))
 }
 
 fn plan_body(body: &PlanViewBody) -> El {
@@ -1310,7 +1358,7 @@ fn plan_body(body: &PlanViewBody) -> El {
 }
 
 /// A receipt's line and, once a click has opened it, its calls.
-fn receipt_block(receipt: Receipt, state: Agent) -> El {
+fn receipt_block(receipt: Receipt, opened: Opened) -> El {
     let key = receipt.key;
     let failed = (receipt.calls.iter())
         .filter(|call| call.status == CallStatus::Failed)
@@ -1318,7 +1366,7 @@ fn receipt_block(receipt: Receipt, state: Agent) -> El {
     let line = el("div")
         .class(styles::RECEIPT_LINE)
         .on("click", move |_| {
-            state.set_expanded.update(|expanded| {
+            opened.set_receipts.update(|expanded| {
                 if !expanded.remove(&key) {
                     expanded.insert(key);
                 }
@@ -1332,17 +1380,17 @@ fn receipt_block(receipt: Receipt, state: Agent) -> El {
         });
     }
     el("div").class(styles::RECEIPT).child(line).when(
-        move || state.expanded.get().contains(&key),
+        move || opened.receipts.get().contains(&key),
         move || {
             el("div").class(styles::CALLS).children(
                 (receipt.calls.iter().enumerate())
-                    .map(|(index, call)| call_row(key, index, call, state)),
+                    .map(|(index, call)| call_row(key, index, call, opened)),
             )
         },
     )
 }
 
-fn call_row(receipt: usize, index: usize, call: &Call, state: Agent) -> El {
+fn call_row(receipt: usize, index: usize, call: &Call, opened: Opened) -> El {
     let row = el("div")
         .class((
             styles::CALL_ROW,
@@ -1369,14 +1417,14 @@ fn call_row(receipt: usize, index: usize, call: &Call, state: Agent) -> El {
     let (body, images) = (call.body.clone(), call.images.clone());
     if body.is_some() || !images.is_empty() {
         row.on("click", move |_| {
-            state.set_open_bodies.update(|open| {
+            opened.set_bodies.update(|open| {
                 if !open.remove(&(receipt, index)) {
                     open.insert((receipt, index));
                 }
             });
         });
         block.when(
-            move || state.open_bodies.get().contains(&(receipt, index)),
+            move || opened.bodies.get().contains(&(receipt, index)),
             move || {
                 let produced = el("div");
                 if let Some(body) = &body {
