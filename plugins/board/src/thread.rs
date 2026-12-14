@@ -934,7 +934,6 @@ fn mark_read(
     column: El,
     elements: Elements<String>,
 ) {
-    let laid = elements.clone();
     each_layout(move |page| {
         // (Not drawn, the column's box is whatever it last was.)
         if state.item.with_untracked(Option::is_none) {
@@ -945,7 +944,7 @@ fn mark_read(
         };
         let posts: Vec<(String, El)> = state.item.with_untracked(|item| {
             let ids = item.iter().flat_map(|item| &item.comments);
-            ids.filter_map(|comment| Some((comment.id.clone(), laid.get(&comment.id)?)))
+            ids.filter_map(|comment| Some((comment.id.clone(), elements.get(&comment.id)?)))
                 .collect()
         });
         let read = state.item.with_untracked(|item| {
