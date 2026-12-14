@@ -9,7 +9,7 @@ publish = false
 # ACP's types alone (serde), not the SDK, which brings tokio: an extension
 # builds this crate for wasm. The same version the SDK in the workspace
 # uses, so the types are the shell's too.
-agent-client-protocol-schema = { version = "=1.22.0", default-features = false, features = ["unstable_protocol_v2", "unstable_session_fork", "unstable_session_cursors", "unstable_session_options"] }
+agent-client-protocol-schema = { version = "=1.25.0", default-features = false, features = ["unstable_protocol_v2", "unstable_session_fork", "unstable_session_cursors", "unstable_session_options"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 

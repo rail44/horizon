@@ -347,12 +347,12 @@ pub enum PlanItemStatus {
 
 /// How much of its context the session uses, and what it has cost, as the
 /// agent last reported it (`usage_update`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Usage {
     /// Tokens in the context now.
-    pub used: u64,
+    pub used: Option<u64>,
     /// The context's size in tokens.
-    pub size: u64,
+    pub size: Option<u64>,
     /// The session's cost so far, and its unit (`USD`, `credits`, ...).
     pub cost: Option<(f64, String)>,
 }

@@ -1150,6 +1150,21 @@ fn the_usage_says_the_context_and_the_cost_and_warns_near_the_end() {
         ),
     );
     assert_eq!(adapted(&model).usage.expect("usage").text, "950/200k (0%)");
+    apply(
+        &mut model,
+        wire(json!({ "sessionUpdate": "usage_update", "size": null })),
+    );
+    assert_eq!(adapted(&model).usage.unwrap().text, "950 tokens used");
+    apply(
+        &mut model,
+        wire(json!({ "sessionUpdate": "usage_update", "used": null })),
+    );
+    assert!(adapted(&model).usage.is_none());
+    apply(
+        &mut model,
+        wire(json!({ "sessionUpdate": "usage_update", "size": 1000 })),
+    );
+    assert_eq!(adapted(&model).usage.unwrap().text, "1k token limit");
 }
 
 /// An image an agent says is kept where it is among the message's text,
