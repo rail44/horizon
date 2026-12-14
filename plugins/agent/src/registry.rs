@@ -13,7 +13,17 @@
 //! The fetching and the unpacking are done off the thread the
 //! extension's views are on (`crate::agent`'s `#[background]`
 //! functions), where what is asked goes on side by side. The functions
-//! here that call them are on the views' thread, and do what changes an
+//! here that call them are on the views' thread.
+//!
+//! The settings say which entries are to be there, and the files follow
+//! them ([`follow`]): an entry they name whose binary is not unpacked as
+//! the index kept says is made ready, and what is unpacked of an entry
+//! they do not name is taken away, as the settings are first read and as
+//! they change, whoever changed them. What an entry is to its person is
+//! one [`State`], told from the settings, the files and what is being
+//! done.
+//!
+//! The functions on the views' thread do what changes an
 //! entry's files in turn, by entry, and what changes the index in turn
 //! ([`Turns`]): where two would write one file, the second waits. What is
 //! being done, and why the last of an entry failed, is kept there too
@@ -23,13 +33,13 @@
 //! beside it.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
-use horizon_ui::guest::bindings::horizon::ui::{agent_program, files, network};
+use horizon_ui::guest::bindings::horizon::ui::{agent_program, files, network, settings};
 use serde::Deserialize;
 
 use crate::agent::Ready;
@@ -112,6 +122,8 @@ thread_local! {
     /// What changes the files, in turn.
     static TURNS: Turns<Lane> = Turns::default();
     static STATUS: RefCell<Status> = RefCell::default();
+    /// The entries the settings name, once they are followed ([`follow`]).
+    static WANTED: RefCell<Option<BTreeSet<String>>> = RefCell::default();
     /// Moved by each change of [`STATUS`], or of the files.
     static MOVED: Rc<Changes> = Rc::default();
 }
@@ -139,6 +151,135 @@ pub struct Status {
 /// What is being done, and how it went.
 pub fn status() -> Status {
     STATUS.with(|status| status.borrow().clone())
+}
+
+/// What an entry of the registry is to its person.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum State {
+    /// The settings do not name it: it can be installed.
+    Available,
+    /// The settings do not name it, and it has nothing to start on this
+    /// machine.
+    Unavailable,
+    /// Its files are being changed: what is being done, in a word.
+    Doing(&'static str),
+    /// The settings name it, and it could not be made ready: why.
+    Failed(String),
+    /// The settings name it, and it can be started.
+    Ready,
+}
+
+/// Whether the settings name the entry `id`.
+fn wanted(id: &str) -> bool {
+    WANTED.with(|wanted| (wanted.borrow().as_ref()).is_some_and(|wanted| wanted.contains(id)))
+}
+
+/// The version unpacked of the entry `id`, where one is.
+fn unpacked_version(id: &str) -> Option<String> {
+    let directory = place().ok()?.join(inside(id).ok()?);
+    std::fs::read_to_string(directory.join(".version")).ok()
+}
+
+/// Whether the entry `id`, which the settings name, is yet to be made
+/// ready: started as `start`, of `version`, as the index kept says it;
+/// neither where the index has no such entry.
+fn to_ready(id: &str, start: Option<Start>, version: Option<&str>) -> bool {
+    match start {
+        Some(Start::Package(_)) => false,
+        Some(Start::Binary) => unpacked_version(id).as_deref() != version,
+        Some(Start::None) | None => true,
+    }
+}
+
+fn state_in(status: &Status, id: &str, start: Option<Start>, version: Option<&str>) -> State {
+    if let Some(word) = status.doing.get(id) {
+        return State::Doing(word);
+    }
+    if !wanted(id) {
+        return match start {
+            Some(Start::None) => State::Unavailable,
+            _ => State::Available,
+        };
+    }
+    if let Some(why) = status.failed.get(id) {
+        return State::Failed(why.clone());
+    }
+    match to_ready(id, start, version) {
+        // (About to be: the files follow the settings.)
+        true => State::Doing("Installing…"),
+        false => State::Ready,
+    }
+}
+
+/// The state of the entry `id`, one the index kept does not have.
+pub fn state_unlisted(id: &str) -> State {
+    state_in(&status(), id, None, None)
+}
+
+/// Has the files follow the settings from now on: begun by the first to
+/// ask.
+pub fn follow() {
+    if WANTED.with(|wanted| wanted.borrow().is_some()) {
+        return;
+    }
+    let (now, mut changes) = settings::settings();
+    want(&now);
+    horizon_ui::guest::spawn_unowned(async move {
+        while let Some(now) = changes.next().await {
+            want(&now);
+        }
+    });
+}
+
+/// Takes `settings`, JSON, as what names the entries to be there, and has
+/// the files come to that.
+fn want(settings: &str) {
+    let named: BTreeSet<String> = (crate::agents::of(settings).into_iter())
+        .filter_map(|agent| agent.registry)
+        .collect();
+    change(|status| status.failed.retain(|id, _| named.contains(id)));
+    WANTED.with(|wanted| *wanted.borrow_mut() = Some(named));
+    horizon_ui::guest::spawn_unowned(reconcile());
+}
+
+/// Has the files come to what the settings name: each entry named and
+/// not ready made so, unless it failed before ([`ready`] tries one again),
+/// and what is unpacked of an entry not named taken away.
+async fn reconcile() {
+    let Some(named) = WANTED.with(|wanted| wanted.borrow().clone()) else {
+        return;
+    };
+    if !named.is_empty() && !kept() && refresh().await.is_err() {
+        return;
+    }
+    let status = status();
+    let platform = agent_program::platform();
+    let entries = index().map(|index| index.agents).unwrap_or_default();
+    for id in &named {
+        if status.doing.contains_key(id) || status.failed.contains_key(id) {
+            continue;
+        }
+        let entry = entries.iter().find(|entry| entry.id == *id);
+        let start = entry.map(|entry| entry.start(&platform));
+        if to_ready(id, start, entry.map(|entry| entry.version.as_str())) {
+            let id = id.clone();
+            horizon_ui::guest::spawn_unowned(async move {
+                let _ = ready(&id, "Installing…").await;
+            });
+        }
+    }
+    let Ok(place) = place() else {
+        return;
+    };
+    for kept in std::fs::read_dir(&place).into_iter().flatten().flatten() {
+        let id = kept.file_name().to_string_lossy().into_owned();
+        let unpacked = kept.path().join(".version").is_file();
+        if unpacked && !named.contains(&id) && !status.doing.contains_key(&id) {
+            horizon_ui::guest::spawn_unowned(async move {
+                let _ = discard(&id).await;
+            });
+        }
+    }
 }
 
 /// The count of the changes of [`status`] and of the files.
@@ -249,7 +390,12 @@ async fn download(url: &str, file: &Path) -> Result<[u8; 32], String> {
 /// kept: what an agent of it is started as from now.
 pub async fn refresh() -> Result<String, String> {
     let fetching = FETCHING.with(Doing::clone);
-    (fetching.once((), || on_index("Fetching…", crate::agent::fetch_index()))).await
+    let fetched = (fetching.once((), || on_index("Fetching…", crate::agent::fetch_index()))).await;
+    // (The index says what each entry is to be unpacked as.)
+    if fetched.is_ok() {
+        horizon_ui::guest::spawn_unowned(reconcile());
+    }
+    fetched
 }
 
 /// [`refresh`], as it is done in the background.
@@ -326,8 +472,7 @@ pub struct Listed {
     /// Its icon, an SVG's text, where it is kept.
     pub icon: Option<String>,
     pub start: Start,
-    /// The version of it unpacked, where one is.
-    pub unpacked: Option<String>,
+    pub state: State,
 }
 
 /// Whether an index is kept.
@@ -338,12 +483,14 @@ pub fn kept() -> bool {
 /// The entries of the index kept, in its order.
 pub fn listed() -> Result<Vec<Listed>, String> {
     let platform = agent_program::platform();
-    let place = place()?;
+    let status = status();
     let entries = index()?.agents.into_iter().map(|entry| Listed {
         start: entry.start(&platform),
         icon: kept_icon(&entry.id),
-        unpacked: (inside(&entry.id).ok())
-            .and_then(|id| std::fs::read_to_string(place.join(id).join(".version")).ok()),
+        state: {
+            let start = Some(entry.start(&platform));
+            state_in(&status, &entry.id, start, Some(&entry.version))
+        },
         id: entry.id,
         name: entry.name,
         version: entry.version,
@@ -447,6 +594,7 @@ pub async fn discard_unpacked(id: String) -> Result<(), String> {
 /// where it has one the shell can start, else its package, run with `npx`
 /// or `uvx`. What its sessions are shown as is taken from the entry.
 pub async fn command(agent: &str, id: &str) -> Result<Vec<String>, String> {
+    follow();
     // (Fetched first where none is kept.)
     if !kept() {
         refresh().await?;

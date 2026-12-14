@@ -2,15 +2,15 @@
 //! (`docs/agent-as-extension-design.md`, "Agents from the ACP registry"):
 //! those the settings name, Horizon's own first, and under them the rest
 //! of the ACP registry's index as it is kept. One of the registry is
-//! installed -- made ready to start, and then named in the settings by
-//! its id -- or removed, its settings' entry and what was unpacked of it
-//! taken away. The index is fetched again to look at beside the one kept,
-//! which says what versions the installed would come to, and kept in its
-//! place, with each installed made ready as it says, only when asked.
-//! What is being done to the registry's files, wherever it was asked,
-//! and why the last of an entry failed, are the registry's
-//! ([`registry::status`]): each list shows them, and reads the files
-//! again as they change.
+//! installed by naming it in the settings by its id, and removed by
+//! taking its entries out of them: the registry's files follow the
+//! settings (`registry::follow`), whoever changed them. What an entry is
+//! -- ready, being made so, failed, or not named -- is the registry's to
+//! say ([`registry::State`]), and each list draws it, reading it again as
+//! it changes. The index is fetched again to look at beside the one
+//! kept, which says what versions the installed would come to, and kept
+//! in its place, with each installed made ready as it says, only when
+//! asked.
 
 use std::collections::BTreeMap;
 
@@ -69,6 +69,7 @@ mod styles {
         .under { flex: none; white-space: nowrap; font-size: var(--micro-size);
                  line-height: var(--micro-line); color: var(--text-subtle); }
         .side { flex: none; display: flex; align-items: center; min-height: var(--body-line);
+                gap: var(--u4);
                 font-size: var(--micro-size); line-height: var(--micro-line);
                 color: var(--text-muted); }
     }
@@ -76,18 +77,14 @@ mod styles {
 }
 
 /// What an agent is to the list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Kind {
     /// Horizon's own.
     Own,
     /// One the settings name by its command.
     Command,
-    /// One of the registry the settings name.
-    Installed,
-    /// One of the registry they do not name.
-    Available,
-    /// One of the registry with nothing to start on this machine.
-    Unavailable,
+    /// One of the registry, as the registry says it is.
+    Of(registry::State),
 }
 
 /// A kind is what it is.
@@ -95,7 +92,7 @@ impl Keyed for Kind {
     type Key = Self;
 
     fn key(&self) -> Self {
-        *self
+        self.clone()
     }
 }
 
@@ -117,10 +114,16 @@ struct Row {
     /// What the settings name it, one of the registry they name.
     named: Option<String>,
     kind: Kind,
-    /// What is being done to it, in a word.
-    doing: Option<&'static str>,
-    /// Why the last that was done to it failed.
-    failed: Option<String>,
+}
+
+impl Row {
+    /// Why it could not be made ready, where it could not.
+    fn failed(&self) -> Option<&str> {
+        match &self.kind {
+            Kind::Of(registry::State::Failed(why)) => Some(why),
+            _ => None,
+        }
+    }
 }
 
 impl Keyed for Row {
@@ -147,7 +150,6 @@ struct Read<'a> {
     listed: &'a [Listed],
     /// The versions the index looked at names, by entry.
     newer: &'a BTreeMap<String, String>,
-    status: &'a Status,
 }
 
 /// How an entry of the registry is said to start.
@@ -159,44 +161,31 @@ fn runs(start: Start) -> &'static str {
     }
 }
 
-/// The agents a session can be of, and then the rest of the registry's.
+/// The agents the settings name, and then the rest of the registry's.
 fn rows(read: &Read) -> (Vec<Row>, Vec<Row>) {
     let entry = |id: &str| read.listed.iter().find(|listed| listed.id == id);
-    let doing = |id: &str| read.status.doing.get(id).copied();
-    let failed = |id: &str| read.status.failed.get(id).cloned();
     // (The settings name each agent once; the registry's entry may be
     // named by more than one.)
     let named_key = |name: &str| format!("agent:{name}");
-    let of_entry = |listed: &Listed, kind: Kind, named: Option<&str>| Row {
+    let of_entry = |listed: &Listed, named: Option<&str>| Row {
         key: named.map_or_else(|| format!("registry:{}", listed.id), named_key),
         id: Some(listed.id.clone()),
         icon: listed.icon.clone(),
         name: listed.name.clone(),
         version: listed.version.clone(),
         newer: (read.newer.get(&listed.id))
-            .filter(|_| kind == Kind::Installed)
+            .filter(|_| named.is_some())
             .cloned(),
         about: listed.description.clone(),
-        under: {
-            let unpacked = match (kind, listed.start, &listed.unpacked) {
-                (Kind::Installed, Start::Binary, None) => " · not unpacked".to_string(),
-                (Kind::Installed, Start::Binary, Some(unpacked)) if *unpacked != listed.version => {
-                    format!(" · v{unpacked} unpacked")
-                }
-                _ => String::new(),
-            };
-            format!("{} · {}{unpacked}", listed.id, runs(listed.start))
-        },
+        under: format!("{} · {}", listed.id, runs(listed.start)),
         named: named.map(String::from),
-        kind,
-        doing: doing(&listed.id),
-        failed: failed(&listed.id),
+        kind: Kind::Of(listed.state.clone()),
     };
     let mut ours = Vec::new();
     for agent in read.agents {
         ours.push(match agent.registry.as_deref() {
             Some(id) => match entry(id) {
-                Some(listed) => of_entry(listed, Kind::Installed, Some(&agent.name)),
+                Some(listed) => of_entry(listed, Some(&agent.name)),
                 None => Row {
                     key: named_key(&agent.name),
                     id: Some(id.to_string()),
@@ -204,12 +193,10 @@ fn rows(read: &Read) -> (Vec<Row>, Vec<Row>) {
                     name: crate::agents::display_name(&agent.name).to_string(),
                     version: String::new(),
                     newer: None,
-                    about: "The registry's index has no such entry.".to_string(),
+                    about: String::new(),
                     under: id.to_string(),
                     named: Some(agent.name.clone()),
-                    kind: Kind::Installed,
-                    doing: doing(id),
-                    failed: failed(id),
+                    kind: Kind::Of(registry::state_unlisted(id)),
                 },
             },
             None => {
@@ -228,8 +215,6 @@ fn rows(read: &Read) -> (Vec<Row>, Vec<Row>) {
                     },
                     named: None,
                     kind: if own { Kind::Own } else { Kind::Command },
-                    doing: None,
-                    failed: None,
                 }
             }
         });
@@ -237,21 +222,19 @@ fn rows(read: &Read) -> (Vec<Row>, Vec<Row>) {
     let named = |id: &str| (read.agents.iter()).any(|agent| agent.registry.as_deref() == Some(id));
     let rest = (read.listed.iter())
         .filter(|listed| !named(&listed.id))
-        .map(|listed| match listed.start {
-            Start::None => of_entry(listed, Kind::Unavailable, None),
-            _ => of_entry(listed, Kind::Available, None),
-        });
+        .map(|listed| of_entry(listed, None));
     (ours, rest.collect())
 }
 
 /// What the list is asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Act {
-    /// Makes the registry's entry ready, and names it in the settings.
+    /// Names the registry's entry in the settings: its files follow.
     Install(String),
-    /// Takes the registry's entry out of the settings, and what was
-    /// unpacked of it away.
+    /// Takes the registry's entry out of the settings: its files follow.
     Remove(String),
+    /// Makes ready again an entry that could not be.
+    Retry(String),
     /// Fetches the index to look at beside the one kept; where none is
     /// kept, to keep.
     Look,
@@ -262,7 +245,7 @@ enum Act {
 
 /// What the list holds.
 #[derive(Clone, Copy)]
-struct State {
+struct List {
     /// The extension's settings, JSON.
     settings: Accessor<String>,
     /// The registry's entries, as the index kept has them.
@@ -278,7 +261,7 @@ struct State {
     set_picked: Setter<Option<String>>,
 }
 
-impl State {
+impl List {
     /// Reads the index kept, the one looked at, and what is being done,
     /// again.
     fn read(self) {
@@ -322,29 +305,38 @@ impl State {
     }
 }
 
-async fn install(state: State, id: String) -> Result<String, String> {
+async fn install(state: List, id: String) -> Result<String, String> {
     let agents = crate::agents::of(&state.settings.get_untracked());
     if agents.iter().any(|agent| agent.name == id) {
         return Err(format!("the settings name an agent `{id}` already"));
     }
-    registry::ready(&id, "Installing…").await?;
     let entry = serde_json::json!({ "registry": id }).to_string();
     settings::set(vec!["agents".to_string(), id.clone()], entry).await?;
+    // (The row it is now stays chosen.)
+    state.set_picked.set(Some(format!("agent:{id}")));
+    // (As the files following the settings make it: how that ends.)
+    registry::ready(&id, "Installing…").await?;
     Ok(format!("Installed {id}"))
 }
 
-async fn remove(state: State, id: String) -> Result<String, String> {
+async fn retry(id: String) -> Result<String, String> {
+    registry::ready(&id, "Installing…").await?;
+    Ok(format!("Installed {id}"))
+}
+
+async fn remove(state: List, id: String) -> Result<String, String> {
     let agents = crate::agents::of(&state.settings.get_untracked());
     for agent in agents {
         if agent.registry.as_deref() == Some(&id) {
             settings::remove(vec!["agents".to_string(), agent.name]).await?;
         }
     }
+    state.set_picked.set(Some(format!("registry:{id}")));
     registry::discard(&id).await?;
     Ok(format!("Removed {id}"))
 }
 
-async fn look(state: State) -> Result<String, String> {
+async fn look(state: List) -> Result<String, String> {
     if !registry::kept() {
         return registry::refresh().await;
     }
@@ -359,47 +351,39 @@ async fn look(state: State) -> Result<String, String> {
     })
 }
 
-async fn update(state: State) -> Result<String, String> {
+async fn update(state: List) -> Result<String, String> {
     registry::take(state.installed()).await?;
     Ok("Updated".to_string())
 }
 
 /// Does `act`, and says how it went.
-fn run(state: State, act: Act) {
+fn run(state: List, act: Act) {
     state.set_said.set(None);
     horizon_ui::guest::spawn(async move {
-        // (The row the entry moves to stays chosen.)
-        let (how, moved_to) = match act {
-            Act::Install(id) => (
-                install(state, id.clone()).await,
-                Some(format!("agent:{id}")),
-            ),
-            Act::Remove(id) => (
-                remove(state, id.clone()).await,
-                Some(format!("registry:{id}")),
-            ),
-            Act::Look => (look(state).await, None),
-            Act::Update => (update(state).await, None),
+        let how = match act {
+            Act::Install(id) => install(state, id).await,
+            Act::Remove(id) => remove(state, id).await,
+            Act::Retry(id) => retry(id).await,
+            Act::Look => look(state).await,
+            Act::Update => update(state).await,
         };
-        if let Some(moved_to) = moved_to.filter(|_| how.is_ok()) {
-            state.set_picked.set(Some(moved_to));
-        }
         state.read();
         state.ended(how);
     });
 }
 
 /// What is at a row's end: what can be done to it, or what is being.
-fn side(state: State, row: Accessor<Row>) -> El {
+fn side(state: List, row: Accessor<Row>) -> El {
+    use registry::State;
     let side = el("div").class(styles::SIDE);
-    let shown = memo(move |_| row.with(|row| (row.kind, row.doing, row.id.clone())));
+    let shown = memo(move |_| row.with(|row| (row.kind.clone(), row.id.clone())));
     side.children(Accessor::from(move || vec![shown.get()]).map_keyed(
-        move |shown: Accessor<(Kind, Option<&'static str>, Option<String>)>| {
-            let (kind, doing, id) = shown.get_untracked();
-            let button = |label: &str, kind: ButtonKind, act: Act| {
+        move |shown: Accessor<(Kind, Option<String>)>| {
+            let (kind, id) = shown.get_untracked();
+            let button = |label: &str, act: Act| {
                 Button {
                     label: label.into(),
-                    kind,
+                    kind: ButtonKind::Plain,
                     size: ButtonSize::Small,
                     on_press: Some(Callback::new(move |()| run(state, act.clone()))),
                     ..Default::default()
@@ -407,19 +391,23 @@ fn side(state: State, row: Accessor<Row>) -> El {
                 .view()
             };
             let id = id.unwrap_or_default();
-            match (doing, kind) {
-                (Some(doing), _) => el("span").text(doing),
-                (None, Kind::Installed) => button("Remove", ButtonKind::Plain, Act::Remove(id)),
-                (None, Kind::Available) => button("Install", ButtonKind::Plain, Act::Install(id)),
-                (None, Kind::Unavailable) => el("span").text("Unavailable"),
-                (None, Kind::Own | Kind::Command) => el("span"),
+            let all = el("span").class(styles::SIDE);
+            match kind {
+                Kind::Of(State::Doing(doing)) => all.text(doing),
+                Kind::Of(State::Ready) => all.child(button("Remove", Act::Remove(id))),
+                Kind::Of(State::Failed(_)) => all
+                    .child(button("Retry", Act::Retry(id.clone())))
+                    .child(button("Remove", Act::Remove(id))),
+                Kind::Of(State::Available) => all.child(button("Install", Act::Install(id))),
+                Kind::Of(State::Unavailable) => all.text("Unavailable"),
+                Kind::Own | Kind::Command => all,
             }
         },
     ))
 }
 
 /// One agent's row.
-fn row(state: State, row: Accessor<Row>) -> El {
+fn row(state: List, row: Accessor<Row>) -> El {
     let icon = memo(move |_| row.with(|row| row.icon.clone()));
     let lead =
         el("div")
@@ -443,26 +431,25 @@ fn row(state: State, row: Accessor<Row>) -> El {
             row.with(|row| (row.newer.as_ref()).map_or_else(String::new, |to| format!(" → v{to}")))
         }));
     let chip = el("span").children(
-        Accessor::from(move || row.with(|row| vec![(row.kind, row.named.clone())])).map_keyed(
-            |chip: Accessor<(Kind, Option<String>)>| {
+        Accessor::from(move || row.with(|row| vec![(row.kind.clone(), row.named.clone())]))
+            .map_keyed(|chip: Accessor<(Kind, Option<String>)>| {
+                use registry::State;
                 let (kind, named) = chip.get_untracked();
-                let (tone, text) = match kind {
-                    Kind::Own => (Tone::Accent, "built in".to_string()),
-                    Kind::Command => (Tone::Muted, "command".to_string()),
-                    Kind::Installed => (
-                        Tone::Success,
-                        named
-                            .map_or_else(|| "installed".to_string(), |named| format!("as {named}")),
-                    ),
-                    Kind::Available | Kind::Unavailable => return el("span"),
+                let named = named.map(|named| format!("as {named}"));
+                let (tone, text) = match (kind, named) {
+                    (Kind::Own, _) => (Tone::Accent, "built in".to_string()),
+                    (Kind::Command, _) => (Tone::Muted, "command".to_string()),
+                    (Kind::Of(State::Ready), Some(named)) => (Tone::Success, named),
+                    (Kind::Of(State::Failed(_)), Some(named)) => (Tone::Danger, named),
+                    (Kind::Of(State::Doing(_)), Some(named)) => (Tone::Muted, named),
+                    (Kind::Of(_), _) => return el("span"),
                 };
                 Chip {
                     tone: tone.into(),
                     text: text.into(),
                 }
                 .view()
-            },
-        ),
+            }),
     );
     let label = el("div")
         .class(styles::LABEL)
@@ -484,12 +471,12 @@ fn row(state: State, row: Accessor<Row>) -> El {
                     el("span")
                         .class(styles::ABOUT)
                         .class(move || {
-                            row.with(|row| row.failed.is_some())
+                            row.with(|row| row.failed().is_some())
                                 .then_some(styles::FAILED)
                         })
                         .text(move || {
-                            row.with(|row| match &row.failed {
-                                Some(failed) => failed.clone(),
+                            row.with(|row| match row.failed() {
+                                Some(failed) => failed.to_string(),
                                 None => row.about.clone(),
                             })
                         }),
@@ -522,7 +509,7 @@ fn row(state: State, row: Accessor<Row>) -> El {
 }
 
 /// Steps the choice `by` rows, stopping at the list's ends.
-fn step(order: Accessor<Vec<Row>>, state: State, by: isize) {
+fn step(order: Accessor<Vec<Row>>, state: List, by: isize) {
     let rows = order.get_untracked();
     let Some(at) = (state.chosen.get_untracked())
         .and_then(|chosen| rows.iter().position(|row| row.key == chosen))
@@ -533,16 +520,21 @@ fn step(order: Accessor<Vec<Row>>, state: State, by: isize) {
     state.set_picked.set(Some(rows[next].key.clone()));
 }
 
-/// Does to the chosen row what `act` makes of its entry, where it is of
-/// the `kind` that is done to.
-fn run_on_chosen(order: Accessor<Vec<Row>>, state: State, kind: Kind, act: fn(String) -> Act) {
+/// Does to the chosen row what `act` makes of its entry, as the registry
+/// says it is, where it makes something of it.
+fn run_on_chosen(
+    order: Accessor<Vec<Row>>,
+    state: List,
+    act: fn(&registry::State, String) -> Option<Act>,
+) {
     let rows = order.get_untracked();
     let chosen = state.chosen.get_untracked();
     let row = rows.iter().find(|row| Some(&row.key) == chosen.as_ref());
-    if let Some(row) = row.filter(|row| row.kind == kind && row.doing.is_none())
-        && let Some(id) = &row.id
+    if let Some(row) = row
+        && let (Kind::Of(of), Some(id)) = (&row.kind, &row.id)
+        && let Some(act) = act(of, id.clone())
     {
-        run(state, act(id.clone()));
+        run(state, act);
     }
 }
 
@@ -564,7 +556,7 @@ pub fn view() -> El {
                 .or_else(|| order.first().map(|row| row.key.clone()))
         })
     });
-    let state = State {
+    let state = List {
         settings,
         set_listed,
         set_newer,
@@ -573,6 +565,7 @@ pub fn view() -> El {
         chosen,
         set_picked,
     };
+    registry::follow();
     state.read();
     state.follow();
     // (The icons not kept yet are fetched, and the rows read again.)
@@ -582,12 +575,13 @@ pub fn view() -> El {
     let (query, set_query) = signal(String::new());
     let own = crate::agents::default_agent();
     let both = memo(move |_| {
+        // (What each entry is changes with what is being done.)
+        status.track();
         let (ours, rest) = rows(&Read {
             own: &own,
             agents: &state.agents(),
             listed: &listed.get(),
             newer: &newer.get(),
-            status: &status.get(),
         });
         let query = query.get();
         let narrowed = |rows: Vec<Row>| -> Vec<Row> {
@@ -693,7 +687,7 @@ pub fn view() -> El {
     };
     let body = el("div")
         .class(styles::LIST)
-        .child(section("Installed", ours))
+        .child(section("In the Settings", ours))
         .child(section("ACP Registry", rest))
         .when(
             move || both.with(|(ours, rest)| ours.is_empty() && rest.is_empty()),
@@ -714,10 +708,17 @@ pub fn view() -> El {
             .bind("k", move || step(order, state, -1))
             .bind("up", move || step(order, state, -1)),
         Key::new("enter", "install", move || {
-            run_on_chosen(order, state, Kind::Available, Act::Install)
+            run_on_chosen(order, state, |of, id| match of {
+                registry::State::Available => Some(Act::Install(id)),
+                registry::State::Failed(_) => Some(Act::Retry(id)),
+                _ => None,
+            })
         }),
         Key::new("x", "remove", move || {
-            run_on_chosen(order, state, Kind::Installed, Act::Remove)
+            run_on_chosen(order, state, |of, id| match of {
+                registry::State::Ready | registry::State::Failed(_) => Some(Act::Remove(id)),
+                _ => None,
+            })
         }),
         Key::new("u", "check for updates", move || run(state, Act::Look)),
         Key::group("U", "update").bind("shift+u", move || run(state, Act::Update)),

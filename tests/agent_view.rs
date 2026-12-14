@@ -2064,58 +2064,52 @@ fn an_agent_in_a_tarball_naming_its_root_is_installed() {
     assert_eq!(mode & 0o111, 0o111, "{mode:o}");
 }
 
-/// An agent of the registry that cannot be made ready is not named in the
-/// settings: its row says why, and offers it to install again.
+/// An agent of the registry that cannot be made ready stays named in the
+/// settings, its row saying why and offering to try again or to remove
+/// it; removed, the settings name it no more.
 #[test]
-fn an_agent_that_fails_to_install_is_not_named_and_says_why() {
+fn an_agent_that_fails_to_install_says_why_and_is_removed_when_asked() {
     let registry = with_a_registry(Some(&"0".repeat(64)), &[]);
     registry.list();
     registry.key("u", false);
     registry.says("An agent the test scripts");
     registry.key("j", false);
     registry.key("enter", false);
-    registry.says("its digest is not the registry's");
-    let written = std::fs::read_to_string(&registry.settings).unwrap_or_default();
-    assert!(!written.contains("scripted-acp"), "{written}");
+    registry.says("Retry");
+    let text = registry.opened.text();
+    assert!(text.contains("its digest is not the registry's"), "{text}");
+    assert!(!text.contains("An agent the test scripts"), "{text}");
+    let written = || std::fs::read_to_string(&registry.settings).unwrap_or_default();
+    assert!(written().contains("scripted-acp"), "{}", written());
+    assert!(!registry.unpacked().exists());
+
+    registry.key("x", false);
+    registry.says("Removed scripted-acp");
+    assert!(!written().contains("scripted-acp"), "{}", written());
     let text = registry.opened.text();
     assert!(
-        text.contains("Install") && !text.contains("Remove"),
+        text.contains("Install") && !text.contains("Retry"),
         "{text}"
     );
-    assert!(!registry.unpacked().exists());
 }
 
-/// The list shows what was done to the registry elsewhere: the index a
-/// session's start fetched, and the agent it unpacked.
+/// The registry's files follow the settings: an agent they name is made
+/// ready with nobody asking for it, the index fetched for it, and what is
+/// unpacked of an agent they do not name is taken away.
 #[test]
-fn the_list_shows_what_a_start_elsewhere_did_to_the_registry() {
-    use horizon::workspace::Modal;
+fn the_registrys_files_follow_the_settings() {
     let registry = with_a_registry(None, &["other"]);
+    let stray = registry.data.join("horizon/agent/registry/stray-acp");
+    std::fs::create_dir_all(&stray).unwrap();
+    std::fs::write(stray.join(".version"), "1.0.0").unwrap();
     registry.list();
-    registry.says("The ACP registry's index has not been fetched.");
-    let opened = &registry.opened;
-    let (answer, answers) = std::sync::mpsc::channel();
-    let request = ControlRequest::Invoke(Invoke {
-        command: "new".to_string(),
-        args: serde_json::json!({
-            "plugin": "agent", "directory": "/tmp", "activate": false,
-            "named": { "agent": "other" },
-        }),
-    });
-    (opened.shell).control_answering(&request, move |body| _ = answer.send(body));
-    opened.until("the question", || {
-        matches!(opened.shell.modal(), Some(Modal::Permit(_)))
-    });
-    opened.settle();
-    opened.permit();
-    named(the_answer(opened, &answers));
     registry.says("An agent the test scripts");
-    let text = opened.text();
-    assert!(
-        text.contains("v1.0.0") && text.contains("as other"),
-        "{text}"
-    );
-    assert!(!text.contains("not unpacked"), "{text}");
+    let program = registry.unpacked().join("scripted-agent");
+    (registry.opened).until("the agent, unpacked", || program.is_file());
+    registry.says("Remove");
+    (registry.opened).until("the stray agent, gone", || !stray.exists());
+    let downloads = registry.downloads.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(downloads, 1);
 }
 
 /// An entry of the registry the settings name twice is listed under each
@@ -2149,13 +2143,11 @@ fn the_list_says_what_an_update_brings_and_takes_it_when_asked() {
     registry.list();
     registry.key("u", false);
     registry.says("v1.0.0");
-    assert!(registry.opened.text().contains("binary · not unpacked"));
     registry.key("j", false);
     // (Unpacked once started, or made ready: here by an update of no
     // newer index.)
     registry.key("u", true);
     registry.says("Updated");
-    assert!(!registry.opened.text().contains("not unpacked"));
     let version = || std::fs::read_to_string(registry.unpacked().join(".version")).unwrap();
     assert_eq!(version(), "1.0.0");
     let downloads = || registry.downloads.load(std::sync::atomic::Ordering::SeqCst);

@@ -239,22 +239,28 @@ An entry does not say which version of ACP its agent speaks.
 - **A list of the agents, in a pane** (`horizon new agent.agents`,
   `plugins/agent/src/manage.rs`; board #152): those the settings name,
   Horizon's own first, then the rest of the index kept, searched by what
-  is typed. An agent of the registry is installed -- made ready to start
-  at once, its archive unpacked, and then named in the settings by its
-  id (`[extension.agent.agents.<id>]`, `registry = "<id>"`); one that
-  cannot be made ready is not named -- or removed: each entry of the
-  settings that names it, and what was unpacked of it, taken away. What
-  is being done to an agent's files, wherever it was asked (a list, a
-  session's start), and why the last of it failed, are shown on its
-  row in every list, and each list reads the index again as it changes;
-  what writes one agent's files, or the index, is done one at a time.
-  An installed agent started from an archive says where none is
-  unpacked, or one of another version. An agent with a `command` is listed, and
-  changed in the configuration. Checking for updates fetches the index
+  is typed. An agent with a `command` is listed, and changed in the
+  configuration. Checking for updates fetches the index
   to look at beside the one kept (`registry.json.next`), which stays
   what agents are started as, and each installed agent whose version
   differs says both; updating keeps that index in place of the one kept
   and makes each installed agent ready as it says, all of them at once.
+- **The settings say which agents of the registry are there, and the
+  files follow them** (`registry.rs`'s `follow`; board #152). An agent
+  the settings name (`[extension.agent.agents.<name>]`, `registry =
+  "<id>"`) whose archive is not unpacked as the index kept says is made
+  ready, the index fetched where none is kept, and what is unpacked of
+  an agent they do not name is taken away: as the extension first reads
+  the settings (its first view or session), and as they change, whether
+  the list or a person's edit of the file changed them. The list
+  installs an agent by naming it in the settings and removes one by
+  taking its entries out. What an agent of the registry is has one
+  state, the registry module's to say: not named (to install, or with
+  nothing to start on this machine), being made ready or removed, failed
+  with why, or ready. Every list draws that state on the agent's row,
+  wherever the work was asked; one that failed stays named, and is
+  tried again or removed from its row. What writes one agent's files,
+  or the index, is done one at a time.
 - **All three distributions**, each started as the registry says: an
   `npx` package with `npx`, a `uvx` package with `uvx`. An entry with
   both an archive and a package for this machine (`agent-program.platform`,
