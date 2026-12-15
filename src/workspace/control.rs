@@ -8,6 +8,7 @@ use horizon_control::contract::{
 use horizon_control::host::executor::{ControlRequest, error_body};
 use horizon_shell_runtime::control_invoke::{self, Command};
 use horizon_workspace::commands::{CommandId, core_commands};
+use horizon_workspace::types::{Attention, SessionActivity};
 use horizon_workspace::{PaneId, PluginPane, SessionId, SessionKind, Workspace, parse_session_id};
 
 use super::{Shell, Start, plugins};
@@ -390,22 +391,15 @@ impl Shell {
             }),
             "state" => {
                 let state = self.command_state();
-                // (What the agent on the cursor's pane is doing, as the
+                // (What the session on the cursor's pane is doing, as the
                 // workspace knows it.)
-                let doing = self.model.with_untracked(|model| {
-                    let session = model.active_session_id()?;
-                    model
-                        .session_activity(session)
-                        .map(|activity| activity.doing.clone())
+                let (pending_approval, turn_in_flight) = self.model.with_untracked(|model| {
+                    state_flags(
+                        model
+                            .active_session_id()
+                            .and_then(|session| model.session_activity(session)),
+                    )
                 });
-                use horizon_workspace::types::{Attention, Doing};
-                let hosted = match doing {
-                    Some(Doing::Hosted(hosted)) => Some(hosted),
-                    _ => None,
-                };
-                let pending_approval = (hosted.as_ref())
-                    .is_some_and(|hosted| hosted.attention == Some(Attention::Approval));
-                let turn_in_flight = hosted.is_some_and(|hosted| hosted.working);
                 EnvelopeBody::State(State {
                     tab_count: state.tab_count,
                     visible_pane_count: state.visible_pane_count,
@@ -425,6 +419,17 @@ impl Shell {
     }
 }
 
+/// Whether the active session waits on its owner to allow or refuse
+/// something, and whether it is at work, as `state` answers with them:
+/// `(has_pending_approval, has_turn_in_flight)`.
+fn state_flags(activity: Option<&SessionActivity>) -> (bool, bool) {
+    let attention = activity.and_then(SessionActivity::attention);
+    (
+        attention == Some(Attention::Approval),
+        activity.is_some_and(SessionActivity::working),
+    )
+}
+
 /// The destructive commands by their external names.
 fn destructive_commands() -> Vec<String> {
     (core_commands().into_iter())
@@ -435,4 +440,61 @@ fn destructive_commands() -> Vec<String> {
         })
         .chain(std::iter::once("terminate-session".to_string()))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horizon_workspace::types::{BlockedOn, Doing, HostedActivity, ProgramState, ProgramStatus};
+
+    fn activity(doing: Doing) -> SessionActivity {
+        SessionActivity {
+            doing,
+            detail: None,
+            since_ms: 0,
+            seen: false,
+        }
+    }
+
+    fn program(state: ProgramState, blocked_on: Option<BlockedOn>) -> SessionActivity {
+        activity(Doing::Program(ProgramStatus {
+            state,
+            blocked_on,
+            app: Some("claude-code".into()),
+        }))
+    }
+
+    /// An agent session's activity, as the agent extension reads its
+    /// status.
+    fn agent(word: &str) -> SessionActivity {
+        activity(Doing::Hosted(HostedActivity {
+            app: None,
+            icon: None,
+            state: word.to_string(),
+            attention: (word == "waiting-for-approval").then_some(Attention::Approval),
+            working: matches!(word, "running" | "running-a-tool"),
+            present: true,
+            finished: false,
+        }))
+    }
+
+    /// A terminal's program blocked on a permission, or at work, is read
+    /// as an agent waiting for an approval, or with a turn in flight.
+    #[test]
+    fn a_program_waits_for_approval_and_is_at_work_as_an_agent_does() {
+        assert_eq!(state_flags(None), (false, false));
+        let blocked = program(ProgramState::Blocked, Some(BlockedOn::Permission));
+        assert_eq!(state_flags(Some(&blocked)), (true, false));
+        let working = program(ProgramState::Working, None);
+        assert_eq!(state_flags(Some(&working)), (false, true));
+        let asking = program(ProgramState::Blocked, Some(BlockedOn::Question));
+        assert_eq!(state_flags(Some(&asking)), (false, false));
+        let idle = program(ProgramState::Idle, None);
+        assert_eq!(state_flags(Some(&idle)), (false, false));
+
+        let approving = agent("waiting-for-approval");
+        assert_eq!(state_flags(Some(&approving)), (true, false));
+        let running = agent("running-a-tool");
+        assert_eq!(state_flags(Some(&running)), (false, true));
+    }
 }
