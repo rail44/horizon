@@ -1,9 +1,12 @@
-//! What is shown of a flow: the lines its pane shows, and what the
-//! session list is told of it.
+//! What is shown of a flow: the lines its pane shows, the steps it is at
+//! as rows of that pane, and what the session list is told of it.
 
-use horizon_flow::{Flow, Record, Why};
+use std::collections::{HashMap, HashSet};
 
-use crate::running;
+use horizon_flow::{Flow, Place, Record, Why};
+use horizon_ui::Keyed;
+
+use crate::running::{self, Running};
 
 /// Why a flow stopped, as a person reads it.
 pub fn why(why: &Why) -> String {
@@ -19,22 +22,84 @@ pub fn why(why: &Why) -> String {
     }
 }
 
-/// What the flow waits on its person for, and where that is given: an
-/// answer to the session of the step it stopped at, or an approval that
-/// session asks for (`approving`).
-fn waits(approving: &bool, flow: &Flow) -> Option<String> {
-    let step = flow.step()?;
-    let session = &flow.definition().steps[step].session;
-    match (flow.stopped(), approving) {
-        (Some(Why::Failed { .. }), _) => None,
-        (Some(_), _) => Some(format!(
-            "It goes on once its session `{session}` has been answered: Enter opens the session."
-        )),
-        (None, true) => Some(format!(
-            "Its session `{session}` waits for an approval: Enter opens the session."
-        )),
-        (None, false) => None,
+/// Whether the flow waits on its person at `place`: for an answer to the
+/// session of the step it stopped at, or for an approval that session
+/// asks for.
+pub fn waits(running: &Running, place: &Place) -> bool {
+    match place.stopped() {
+        Some(Why::Failed { .. }) => false,
+        Some(_) => true,
+        None => running.approving(place.step()),
     }
+}
+
+/// What the flow is doing at `place`, in a few words; none where the
+/// step's turn is under way and nothing waits.
+pub fn doing(running: &Running, place: &Place) -> Option<String> {
+    match place.stopped() {
+        Some(stopped) => Some(why(stopped)),
+        None if place.joining() => Some("waits for the steps beside it".to_string()),
+        None if running.approving(place.step()) => {
+            Some("its session waits for an approval".to_string())
+        }
+        None => None,
+    }
+}
+
+/// A step a flow is at, as its pane shows it: a row to choose, whose
+/// session is the one opened.
+#[derive(Clone, PartialEq)]
+pub struct Row {
+    pub step: String,
+    pub line: String,
+    /// Whether the flow waits on its person here.
+    pub waits: bool,
+}
+
+impl Keyed for Row {
+    type Key = String;
+
+    fn key(&self) -> String {
+        self.step.clone()
+    }
+}
+
+/// The steps the flow `id` is at, a row each, in the order they were
+/// started in. (A `join` step several have come to is one row.)
+pub fn rows(id: &str) -> Vec<Row> {
+    let Some(running) = running::running(id) else {
+        return Vec::new();
+    };
+    let flow = running.flow.borrow();
+    let mut rows: Vec<Row> = Vec::new();
+    for place in flow.places() {
+        let step = place.step();
+        if rows.iter().any(|row| row.step == step) {
+            continue;
+        }
+        let session = &flow.definition().steps[step].session;
+        let waits = waits(&running, place);
+        let line = match (place.stopped(), doing(&running, place)) {
+            (Some(Why::Failed { .. }), Some(error)) => {
+                format!("{step} ({session}): failed, {error}.")
+            }
+            (Some(_), Some(why)) => format!(
+                "{step} ({session}): stopped, {why}. It goes on once its session has been \
+                 answered: Enter opens the session."
+            ),
+            (None, Some(doing)) if waits => {
+                format!("{step} ({session}): {doing}: Enter opens the session.")
+            }
+            (None, Some(doing)) => format!("{step} ({session}): {doing}."),
+            (_, None) => format!("{step} ({session}): under way."),
+        };
+        rows.push(Row {
+            step: step.to_string(),
+            line,
+            waits,
+        });
+    }
+    rows
 }
 
 /// The first line of `text` that says anything.
@@ -51,8 +116,9 @@ pub fn title(flow: &Flow) -> String {
         .to_string()
 }
 
-/// The lines the pane of the flow `id` shows: what it does, what was
-/// asked of it, and each step it has come to with how its turn ended.
+/// The lines the pane of the flow `id` shows above the steps it is at:
+/// what it does, what was asked of it, and each step it has come to with
+/// how its turn ended.
 pub fn text(id: &str) -> String {
     let Some(running) = running::running(id) else {
         return "This flow is not being carried out.".to_string();
@@ -67,40 +133,41 @@ pub fn text(id: &str) -> String {
     }
     lines.push(String::new());
     let mut steps = 0;
-    let mut was_stopped = false;
-    for record in running.records.borrow().iter() {
+    // The line of each step's last run, and the steps stopped at.
+    let mut run_at: HashMap<&str, usize> = HashMap::new();
+    let mut stopped_at: HashSet<&str> = HashSet::new();
+    let records = running.records.borrow();
+    for record in records.iter() {
         match record {
             Record::Prompted { step } => {
                 steps += 1;
                 let session = &flow.definition().steps[step].session;
+                run_at.insert(step, lines.len());
                 lines.push(format!("{steps}. {step} ({session})"));
             }
             Record::Moved {
+                step,
                 outcome,
                 confidence,
                 ..
             } => {
-                if let Some(line) = lines.last_mut() {
+                if let Some(line) = run_at.get(step.as_str()).and_then(|at| lines.get_mut(*at)) {
                     line.push_str(&format!(" -> {outcome} ({confidence:.2})"));
                 }
             }
-            Record::Stopped { why: stopped } => {
-                lines.push(format!("Stopped: {}.", why(stopped)));
-                was_stopped = true;
+            Record::Stopped { step, why: stopped } => {
+                lines.push(format!("Stopped at {step}: {}.", why(stopped)));
+                stopped_at.insert(step);
             }
             // (A turn that ended after a stop: the session was answered.)
-            Record::Ended { .. } if std::mem::take(&mut was_stopped) => {
-                lines.push("Answered".to_string());
+            Record::Ended { step, .. } if stopped_at.remove(step.as_str()) => {
+                lines.push(format!("Answered at {step}."));
             }
             Record::Started { .. } | Record::Session { .. } | Record::Ended { .. } => {}
         }
     }
     if flow.finished() {
         lines.push("Finished.".to_string());
-    }
-    if let Some(waits) = waits(&running.approving(), &flow) {
-        lines.push(String::new());
-        lines.push(waits);
     }
     lines.join("\n")
 }

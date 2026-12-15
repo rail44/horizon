@@ -12,6 +12,8 @@ crate-type = ["cdylib"]
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 horizon-ui = { path = "../../crates/horizon-ui" }
+# The look of the rows that show the steps a flow is at.
+horizon-components = { path = "../../crates/horizon-components" }
 # A flow as it is written, and where one being carried out is.
 horizon-flow = { path = "../../crates/horizon-flow" }
 # How a turn's end is read from what its session's agent sent.

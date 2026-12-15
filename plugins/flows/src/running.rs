@@ -4,12 +4,12 @@
 //! from its log when it is resumed.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::Write;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use horizon_flow::{Flow, Record, Why};
+use horizon_flow::{Flow, Place, Record, Why};
 use horizon_ui::{Accessor, Owner, Setter};
 
 use crate::flows::horizon_ext::agent::sessions::Session;
@@ -40,9 +40,9 @@ pub struct Running {
     /// each from when a step first asks it, for as long as the flow is
     /// kept, stopped or not.
     pub sessions: RefCell<HashMap<String, Rc<Session>>>,
-    /// Whether the session of the step it is at waits for an approval
-    /// (a `session/request_permission` not answered).
-    approving: Cell<bool>,
+    /// The steps it is at whose sessions wait for an approval (a
+    /// `session/request_permission` not answered).
+    approving: RefCell<BTreeSet<String>>,
     /// How many of the workspace's sessions of it are held.
     holders: Cell<usize>,
     /// What carries it out is started under: it stops when this goes.
@@ -51,30 +51,42 @@ pub struct Running {
 
 impl Running {
     /// Keeps `record` in the flow's log and takes it in. One that cannot
-    /// be kept stops the flow, here if not in its log.
+    /// be kept stops the flow at every step it is at, here if not in its
+    /// log.
     pub fn note(&self, record: Record) {
         let id = self.flow.borrow().id().to_string();
-        let record = match append(&id, &record) {
-            Ok(()) => record,
+        let records = match append(&id, &record) {
+            Ok(()) => vec![record],
             Err(error) => {
                 eprintln!("flows: the flow {id}: {error}");
-                Record::Stopped {
-                    why: Why::Failed { error },
-                }
+                let failed = |place: &Place| Record::Stopped {
+                    step: place.step().to_string(),
+                    why: Why::Failed {
+                        error: error.clone(),
+                    },
+                };
+                self.flow.borrow().places().iter().map(failed).collect()
             }
         };
-        self.flow.borrow_mut().take_in(&record);
-        self.records.borrow_mut().push(record);
+        for record in records {
+            self.flow.borrow_mut().take_in(&record);
+            self.records.borrow_mut().push(record);
+        }
         changed();
     }
 
-    /// Whether the session of the step it is at waits for an approval.
-    pub fn approving(&self) -> bool {
-        self.approving.get()
+    /// Whether the session of `step`, which the flow is at, waits for an
+    /// approval.
+    pub fn approving(&self, step: &str) -> bool {
+        self.approving.borrow().contains(step)
     }
 
-    pub fn set_approving(&self, approving: bool) {
-        if self.approving.replace(approving) != approving {
+    pub fn set_approving(&self, step: &str, approving: bool) {
+        let was = match approving {
+            true => !self.approving.borrow_mut().insert(step.to_string()),
+            false => self.approving.borrow_mut().remove(step),
+        };
+        if was != approving {
             changed();
         }
     }
@@ -126,7 +138,7 @@ where
         flow: RefCell::new(flow),
         records: RefCell::new(records),
         sessions: RefCell::new(HashMap::new()),
-        approving: Cell::new(false),
+        approving: RefCell::default(),
         holders: Cell::new(1),
         owner: RefCell::new(None),
     });

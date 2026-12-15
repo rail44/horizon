@@ -53,6 +53,42 @@ next = "review"
 max = 2
 "#;
 
+/// A flow whose first step starts two side by side, each of a session of
+/// its own, which a last step waits for.
+const SIDE_BY_SIDE: &str = r#"
+description = "Change both sides and put them together."
+start = "plan"
+
+[sessions.lead]
+role = "Plans the change and puts it together."
+
+[sessions.front]
+role = "Changes the front."
+
+[sessions.back]
+role = "Changes the back."
+
+[steps.plan]
+session = "lead"
+prompt = "Plan the change."
+next = ["front", "back"]
+
+[steps.front]
+session = "front"
+prompt = "Change the front."
+next = "merge"
+
+[steps.back]
+session = "back"
+prompt = "Change the back."
+next = "merge"
+
+[steps.merge]
+session = "lead"
+prompt = "Put the two together."
+join = true
+"#;
+
 /// What the test's decision model was asked, in order: each request's
 /// URL, its `Authorization`, and its body.
 type Asked = Arc<Mutex<Vec<(String, String, Value)>>>;
@@ -346,6 +382,21 @@ impl Opened {
         )
     }
 
+    /// Runs the flows extension's `open-session` for the flow `flow`:
+    /// the session of `step`, or with none named, the one the flow picks.
+    fn open_session(&self, flow: &str, step: Option<&str>) -> EnvelopeBody {
+        let quoted = |text: &str| Value::String(text.to_string()).to_string();
+        // (The arguments are WAVE: a step not named is `none`.)
+        let step = step.map_or("none".to_string(), quoted);
+        self.answered(
+            "plugin-command",
+            json!({
+                "extension": "flows", "name": "open-session",
+                "arguments": [quoted(flow), step],
+            }),
+        )
+    }
+
     /// Whether a pane shows the agent's session `id`.
     fn shows(&self, id: &str) -> bool {
         let id = SessionId::from_uuid(uuid::Uuid::parse_str(id).unwrap());
@@ -441,7 +492,7 @@ fn a_flow_stops_where_its_session_asks() {
     assert_eq!(detail.as_deref(), Some("write: its session stopped to ask"));
     let text = opened.text();
     assert!(
-        text.contains("Stopped: its session stopped to ask."),
+        text.contains("Stopped at write: its session stopped to ask."),
         "{text}"
     );
     assert_eq!(opened.asked.lock().unwrap().len(), 1);
@@ -649,7 +700,7 @@ fn a_stopped_flow_goes_on_once_its_session_is_answered() {
     assert!(!opened.shows(&writer));
 
     let flow = session.as_uuid().to_string();
-    let answer = opened.run("flows", "open-session", &[&flow]);
+    let answer = opened.open_session(&flow, None);
     std::assert_matches!(answer, EnvelopeBody::Answered { ref text } if text == "writer", "{answer:?}");
     opened.until("the session's pane", || opened.shows(&writer));
     // (The workspace keeps it where the flow works.)
@@ -724,7 +775,7 @@ fn a_stopped_flow_resumed_waits_to_be_answered() {
     // (The scripted agent lists no sessions, so one nothing holds cannot
     // be held again: the workspace holds this one, in its pane.)
     let flow = session.as_uuid().to_string();
-    opened.run("flows", "open-session", &[&flow]);
+    opened.open_session(&flow, None);
     opened.until("the session's pane", || opened.shows(&writer));
     // The workspace lets go of the flow and keeps it again.
     opened.shell.let_go_of_hosted(session);
@@ -734,4 +785,137 @@ fn a_stopped_flow_resumed_waits_to_be_answered() {
     let answer = opened.run("agent", "send", &[&writer, "go on"]);
     std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
     opened.until_doing(session, "finished");
+}
+
+/// Steps a step starts side by side are under way at once. One that
+/// stops leaves the other to go on to the step that waits for both, which
+/// is run, with what each ended with, once the one that stopped has been
+/// answered.
+#[test]
+fn steps_side_by_side_are_carried_out_at_once_and_waited_for() {
+    // The front asks until it has been told the colour; every other turn
+    // is done.
+    let decides = |body: &Value, _: usize| {
+        let said = body["state"]["said"].as_str().unwrap_or_default();
+        match body["state"]["step"] == "Change the front." && !said.contains("blue") {
+            true => ("asks", 0.9),
+            false => ("done", 0.9),
+        }
+    };
+    let opened = open("side-by-side", Kept::InProject, SIDE_BY_SIDE, decides);
+    let session = opened.started("change both");
+    let moved_from = |step: &str| {
+        (opened.log(session).iter())
+            .find(|record| record["record"] == "moved" && record["step"] == step)
+            .cloned()
+    };
+    opened.until("the back to come to the last step", || {
+        moved_from("back").is_some()
+    });
+    let (hosted, detail) = opened.until_doing(session, "stopped");
+    assert_eq!(hosted.attention, Some(Attention::Input));
+    assert!(!hosted.working && !hosted.finished, "{hosted:?}");
+    assert_eq!(detail.as_deref(), Some("front: its session stopped to ask"));
+    assert_eq!(moved_from("plan").unwrap()["to"], json!(["front", "back"]));
+    assert_eq!(moved_from("back").unwrap()["to"], json!(["merge"]));
+
+    // The two were asked before either's turn was told to have ended.
+    let log = opened.log(session);
+    let prompted: Vec<usize> = (log.iter().enumerate())
+        .filter(|(_, record)| record["record"] == "prompted")
+        .map(|(at, _)| at)
+        .collect();
+    let steps: Vec<&str> = (prompted.iter())
+        .map(|at| log[*at]["step"].as_str().unwrap())
+        .collect();
+    // (The last step waits: it has not been asked.)
+    assert_eq!(steps, ["plan", "front", "back"]);
+    assert_eq!(prompted[2], prompted[1] + 1, "{log:?}");
+
+    // The pane has a row for each step the flow is at.
+    let text = opened.text();
+    for line in [
+        "front (front): stopped, its session stopped to ask.",
+        "Enter opens the session.",
+        "merge (lead): waits for the steps beside it.",
+    ] {
+        assert!(text.contains(line), "no {line:?} in {text}");
+    }
+
+    // The session opened with no step named is the one the flow waits on
+    // its person at.
+    let front = opened.session_of(session, "front");
+    let flow = session.as_uuid().to_string();
+    let answer = opened.open_session(&flow, None);
+    std::assert_matches!(answer, EnvelopeBody::Answered { ref text } if text == "front", "{answer:?}");
+    opened.until("the session's pane", || opened.shows(&front));
+    let answer = opened.run("agent", "send", &[&front, "blue"]);
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+    opened.until_doing(session, "finished");
+
+    // The last step was asked with what each of the two ended with.
+    let asked = opened.asked.lock().unwrap();
+    let merged = (asked.iter())
+        .find(|(_, _, body)| body["state"]["step"] == "Put the two together.")
+        .expect("the last step's turn told");
+    let said = merged.2["state"]["said"].as_str().unwrap_or_default();
+    for part in [
+        "What the steps before ended with:",
+        "`front`:",
+        "`back`:",
+        "blue",
+    ] {
+        assert!(said.contains(part), "no {part:?} in {said}");
+    }
+    drop(asked);
+    opened.until("the sessions ended", || opened.closed() == 3);
+}
+
+/// The session of a step named is the one opened, of those the flow is
+/// at side by side.
+#[test]
+fn the_session_of_a_step_named_is_opened() {
+    let opened = open(
+        "named-step",
+        Kept::InProject,
+        SIDE_BY_SIDE,
+        |body, _| match body["state"]["step"] == "Plan the change." {
+            true => ("done", 0.9),
+            false => ("asks", 0.9),
+        },
+    );
+    let session = opened.started("");
+    opened.until("both to have stopped", || {
+        let stopped = (opened.log(session).iter())
+            .filter(|record| record["record"] == "stopped")
+            .count();
+        stopped == 2
+    });
+    let (hosted, detail) = opened.until_doing(session, "stopped");
+    assert_eq!(hosted.attention, Some(Attention::Input));
+    let detail = detail.unwrap_or_default();
+    for part in [
+        "front: its session stopped to ask",
+        "back: its session stopped to ask",
+    ] {
+        assert!(detail.contains(part), "no {part:?} in {detail}");
+    }
+    let (front, back) = (
+        opened.session_of(session, "front"),
+        opened.session_of(session, "back"),
+    );
+    // In the flow's pane, the row chosen is the first the flow waits at;
+    // `j` chooses the next, and Enter opens its session.
+    opened.key(keyboard_types::Key::Character("j".into()));
+    opened.key(keyboard_types::Key::Named(keyboard_types::NamedKey::Enter));
+    opened.until("the session's pane", || opened.shows(&back));
+    assert!(!opened.shows(&front));
+    // And the command opens the one it is told.
+    let flow = session.as_uuid().to_string();
+    let answer = opened.open_session(&flow, Some("front"));
+    std::assert_matches!(answer, EnvelopeBody::Answered { ref text } if text == "front", "{answer:?}");
+    opened.until("the session's pane", || opened.shows(&front));
+    // A step the flow is not at has no session to open.
+    let answer = opened.open_session(&flow, Some("merge"));
+    std::assert_matches!(answer, EnvelopeBody::Error { .. }, "{answer:?}");
 }

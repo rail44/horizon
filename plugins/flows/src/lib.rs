@@ -31,6 +31,9 @@ mod styles {
         .flow { height: 100%; overflow: auto; padding: var(--u12) var(--u16);
             color: var(--text); font-size: var(--body-size); line-height: var(--body-line);
             white-space: pre-wrap; }
+        .places { display: flex; flex-direction: column; gap: var(--u4);
+            margin-top: var(--u12); }
+        .place { padding: var(--u4) var(--u8); }
     "}
 }
 
@@ -47,7 +50,7 @@ mod styles {
     provides = ["horizon:ui/hosted-sessions"]
 )]
 mod flows {
-    use horizon_flow::{Record, Why};
+    use horizon_flow::{Place, Record, Why};
 
     use crate::{drive, found, running, shown};
     use exports::horizon::ui::hosted_sessions;
@@ -64,23 +67,26 @@ mod flows {
         serde_json::to_string(&found::all(&directory)).map_err(|error| error.to_string())
     }
 
-    /// Shows the session of the step the flow `flow` (the workspace's id
-    /// of it) is at, in a pane of its own: where a flow that stopped is
-    /// answered, and where what its session asks to do is approved.
+    /// Shows the session of `step`, which the flow `flow` (the
+    /// workspace's id of it) is at, in a pane of its own: where a flow
+    /// that stopped is answered, and where what its session asks to do is
+    /// approved. With no step named, the first the flow waits on its
+    /// person at, else the first it is at.
     #[command(
         title = "Open Flow's Session",
-        description = "Show the session of the step a flow is at, to answer or approve it."
+        description = "Show the session of a step a flow is at, to answer or approve it."
     )]
-    pub fn open_session(flow: String) -> Result<String, String> {
-        drive::open(&flow)
+    pub fn open_session(flow: String, step: Option<String>) -> Result<String, String> {
+        drive::open(&flow, step.as_deref())
     }
 
     /// A pane's view of a flow: what it does, what was asked of it, and
     /// the steps it has come to.
     #[view(pane)]
     pub mod flow {
+        use horizon_components::{LIST_ROW, ROW_SELECTED};
         use horizon_ui::keys::Key;
-        use horizon_ui::{Accessor, Component, El, el};
+        use horizon_ui::{Accessor, Component, El, el, memo, signal};
 
         use crate::{drive, running, shown, styles};
 
@@ -114,19 +120,71 @@ mod flows {
                         .text("No flow was started here.".to_string())
                         .title("Flow".to_string());
                 }
-                let (titled, opened) = (session.clone(), session.clone());
+                let (titled, opened, at) = (session.clone(), session.clone(), session.clone());
+                // The steps the flow is at, a row each. The one chosen is
+                // the one picked, while the flow is at it; else the first
+                // the flow waits on its person at, else the first.
+                let rows = Accessor::from(move || {
+                    running::follow();
+                    shown::rows(&at)
+                });
+                let (picked, set_picked) = signal(None::<String>);
+                let chosen = memo(move |_| {
+                    let rows = rows.get();
+                    (picked.get())
+                        .filter(|picked| rows.iter().any(|row| row.step == *picked))
+                        .or_else(|| {
+                            let waits = rows.iter().find(|row| row.waits);
+                            waits.or(rows.first()).map(|row| row.step.clone())
+                        })
+                });
+                let step = move |by: isize| {
+                    let rows = rows.get_untracked();
+                    let chosen = chosen.get_untracked();
+                    let at = (rows
+                        .iter()
+                        .position(|row| Some(&row.step) == chosen.as_ref()))
+                    .unwrap_or_default();
+                    let to = at
+                        .saturating_add_signed(by)
+                        .min(rows.len().saturating_sub(1));
+                    if let Some(row) = rows.get(to) {
+                        set_picked.set(Some(row.step.clone()));
+                    }
+                };
+                let places = rows.map_keyed(move |row| {
+                    let step = row.with_untracked(|row| row.step.clone());
+                    let (ours, picks) = (step.clone(), step);
+                    el("div")
+                        .class((styles::PLACE, LIST_ROW))
+                        .class(move || {
+                            (chosen.get().as_deref() == Some(&ours)).then_some(ROW_SELECTED)
+                        })
+                        .text(move || row.with(|row| row.line.clone()))
+                        .on("pointerdown", move |_| set_picked.set(Some(picks.clone())))
+                });
                 el("div")
                     .class(styles::FLOW)
                     .attr("tabindex", "0")
-                    .keys(vec![Key::new("enter", "open session", move || {
-                        if let Err(error) = drive::open(&opened) {
-                            eprintln!("flows: {error}");
-                        }
-                    })])
-                    .text(move || {
+                    .keys(vec![
+                        Key::group("j/k", "move")
+                            .bind("j", move || step(1))
+                            .bind("down", move || step(1))
+                            .bind("k", move || step(-1))
+                            .bind("up", move || step(-1)),
+                        Key::new("enter", "open session", move || {
+                            let chosen = chosen.get_untracked();
+                            if let Err(error) = drive::open(&opened, chosen.as_deref()) {
+                                eprintln!("flows: {error}");
+                            }
+                        }),
+                    ])
+                    .child(el("div").text(move || {
                         running::follow();
                         shown::text(&session)
-                    })
+                    }))
+                    .child(el("div").class(styles::PLACES).children(places))
+                    .focus()
                     .title(move || {
                         running::follow();
                         (running::running(&titled))
@@ -161,9 +219,8 @@ mod flows {
 
     /// What the session list shows of the flow `id`.
     fn summary_of(id: &str) -> hosted_sessions::Summary {
-        let running = running::running(id);
-        let flow = running.as_ref().map(|running| running.flow.borrow());
-        let Some(flow) = flow else {
+        use hosted_sessions::Attention;
+        let Some(running) = running::running(id) else {
             return hosted_sessions::Summary {
                 title: None,
                 directory: None,
@@ -177,30 +234,61 @@ mod flows {
                 finished: false,
             };
         };
-        let stopped = flow.stopped();
-        let approving = running.as_ref().is_some_and(|running| running.approving());
-        let doing = match (flow.step(), stopped) {
-            (_, Some(_)) => "stopped".to_string(),
-            (Some(step), None) => step.to_string(),
-            (None, None) => "finished".to_string(),
-        };
-        let detail = match (flow.step(), stopped) {
-            (Some(step), Some(why)) => Some(format!("{step}: {}", shown::why(why))),
-            (Some(step), None) if approving => {
-                Some(format!("{step}: its session waits for an approval"))
+        let flow = running.flow.borrow();
+        let places = flow.places();
+        let stopped = places.iter().any(|place| place.stopped().is_some());
+        let doing = match (places, stopped) {
+            ([], _) => "finished".to_string(),
+            (_, true) => "stopped".to_string(),
+            // (The steps under way; a `join` step that waits for them
+            // is not.)
+            (places, false) => {
+                let under_way: Vec<&str> = (places.iter())
+                    .filter(|place| !place.joining())
+                    .map(Place::step)
+                    .collect();
+                under_way.join(", ")
             }
-            (Some(step), None) => {
-                let prompt = &flow.definition().steps[step].prompt;
-                prompt.lines().next().map(str::to_string)
-            }
-            (None, _) => None,
         };
-        let attention = stopped.map(|why| match why {
-            Why::Asks => hosted_sessions::Attention::Input,
-            Why::Unexpected | Why::Unsure { .. } | Why::Max => hosted_sessions::Attention::Blocked,
-            Why::Failed { .. } => hosted_sessions::Attention::Failed,
-        });
-        let attention = attention.or(approving.then_some(hosted_sessions::Attention::Input));
+        let detail = match places {
+            [] => None,
+            // The one step it is at: what keeps it there, else what the
+            // step asks.
+            [place] => {
+                let step = place.step();
+                match shown::doing(&running, place) {
+                    Some(doing) => Some(format!("{step}: {doing}")),
+                    None => {
+                        let prompt = &flow.definition().steps[step].prompt;
+                        prompt.lines().next().map(str::to_string)
+                    }
+                }
+            }
+            // The steps side by side: what keeps each where it is.
+            places => {
+                let each: Vec<String> = (places.iter())
+                    .filter(|place| !place.joining())
+                    .map(|place| {
+                        let doing = shown::doing(&running, place);
+                        let doing = doing.unwrap_or_else(|| "under way".to_string());
+                        format!("{}: {doing}", place.step())
+                    })
+                    .collect();
+                Some(each.join("; "))
+            }
+        };
+        // What most asks for its person, of the steps it is at.
+        let asks = |place: &Place| match place.stopped() {
+            Some(Why::Failed { .. }) => Some((0, Attention::Failed)),
+            Some(Why::Asks) => Some((1, Attention::Input)),
+            Some(Why::Unexpected | Why::Unsure { .. } | Why::Max) => Some((2, Attention::Blocked)),
+            None if running.approving(place.step()) => Some((1, Attention::Input)),
+            None => None,
+        };
+        let attention = (places.iter().filter_map(asks))
+            .min_by_key(|(order, _)| *order)
+            .map(|(_, attention)| attention);
+        let under_way = |place: &Place| place.stopped().is_none() && !place.joining();
         hosted_sessions::Summary {
             title: Some(shown::title(&flow)),
             directory: Some(flow.directory().to_string()),
@@ -209,7 +297,7 @@ mod flows {
             doing,
             detail,
             attention,
-            working: stopped.is_none() && !flow.finished(),
+            working: places.iter().any(under_way),
             present: true,
             finished: flow.finished(),
         }

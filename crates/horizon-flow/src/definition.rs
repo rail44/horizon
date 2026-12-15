@@ -37,10 +37,11 @@ pub struct Step {
     /// has seen.
     pub session: String,
     pub prompt: String,
-    /// The step that follows whatever the turn came to. A step with
-    /// neither this nor `on` ends the flow.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next: Option<String>,
+    /// The step that follows whatever the turn came to, written as its
+    /// name; or the steps that do, side by side, written as a list of
+    /// theirs. A step with neither this nor `on` ends the flow.
+    #[serde(default, with = "steps", skip_serializing_if = "Vec::is_empty")]
+    pub next: Vec<String>,
     /// The ways the turn can end that the flow tells apart, by name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub on: BTreeMap<String, Outcome>,
@@ -48,6 +49,36 @@ pub struct Step {
     /// be run once more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max: Option<u32>,
+    /// Whether it waits for the steps started side by side with those it
+    /// is come to from: it is run once each of them has come to it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub join: bool,
+}
+
+/// Steps written as one's name, or as a list of names.
+mod steps {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Written {
+        One(String),
+        Many(Vec<String>),
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<String>, D::Error> {
+        Ok(match Written::deserialize(from)? {
+            Written::One(step) => vec![step],
+            Written::Many(steps) => steps,
+        })
+    }
+
+    pub fn serialize<S: Serializer>(steps: &Vec<String>, to: S) -> Result<S::Ok, S::Error> {
+        match steps.as_slice() {
+            [one] => to.serialize_str(one),
+            many => many.serialize(to),
+        }
+    }
 }
 
 /// A way a step's turn can end.
@@ -56,17 +87,24 @@ pub struct Step {
 pub struct Outcome {
     /// What tells that the turn ended this way.
     pub when: String,
-    /// The step that follows. None: the flow ends.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next: Option<String>,
+    /// The step that follows, or the steps that do, side by side, as a
+    /// step's own `next` says them. None: the flow ends.
+    #[serde(default, with = "steps", skip_serializing_if = "Vec::is_empty")]
+    pub next: Vec<String>,
 }
 
 impl Step {
     /// The steps that can follow it.
     fn follow(&self) -> impl Iterator<Item = &str> {
-        (self.next.iter())
-            .chain(self.on.values().filter_map(|outcome| outcome.next.as_ref()))
-            .map(String::as_str)
+        self.ways().flatten().map(String::as_str)
+    }
+
+    /// Where it can go on to, each way its turn can end: the steps that
+    /// follow, none where the flow ends.
+    fn ways(&self) -> impl Iterator<Item = &Vec<String>> {
+        let own = self.on.is_empty().then_some(&self.next);
+        own.into_iter()
+            .chain(self.on.values().map(|outcome| &outcome.next))
     }
 }
 
@@ -101,7 +139,7 @@ impl Definition {
                     step.session
                 ));
             }
-            if step.next.is_some() && !step.on.is_empty() {
+            if !step.next.is_empty() && !step.on.is_empty() {
                 wrong.push(format!(
                     "the step `{name}` has both `next` and `on`: where it goes is said by one"
                 ));
@@ -144,10 +182,118 @@ impl Definition {
                     .join(" -> ")
             ));
         }
+        self.check_side_by_side(&mut wrong);
         match wrong.is_empty() {
             true => Ok(()),
             false => Err(wrong.join("\n")),
         }
+    }
+
+    /// What is wrong with the steps started side by side, added to
+    /// `wrong`. Those a step starts are each the first of a branch: the
+    /// steps come to from it before a `join` step. The branches are to
+    /// come to one `join` step, and to nothing else outside themselves;
+    /// they share no step and no session, and start no steps side by
+    /// side of their own.
+    fn check_side_by_side(&self, wrong: &mut Vec<String>) {
+        let mut joined = BTreeSet::new();
+        for (from, step) in &self.steps {
+            for started in step.ways().filter(|way| way.len() > 1) {
+                joined.extend(self.check_branches(from, started, wrong));
+            }
+        }
+        for (name, step) in &self.steps {
+            if step.join && !joined.contains(name.as_str()) {
+                wrong.push(format!(
+                    "the step `{name}` has `join`, and no steps started side by side come to it"
+                ));
+            }
+        }
+    }
+
+    /// Checks the branches `from` starts, whose first steps are
+    /// `started`: the `join` steps they come to.
+    fn check_branches<'a>(
+        &'a self,
+        from: &str,
+        started: &'a [String],
+        wrong: &mut Vec<String>,
+    ) -> BTreeSet<&'a str> {
+        let mut joins = BTreeSet::new();
+        let mut branches: Vec<(&str, BTreeSet<&str>)> = Vec::new();
+        for first in started {
+            if self.steps[first].join {
+                wrong.push(format!(
+                    "the step `{from}` starts `{first}` beside other steps, and `{first}` is \
+                     the `join` step that waits for them"
+                ));
+                continue;
+            }
+            let mut branch = BTreeSet::new();
+            let mut ahead = vec![first.as_str()];
+            while let Some(name) = ahead.pop() {
+                let step = &self.steps[name];
+                if step.join {
+                    joins.insert(name);
+                    continue;
+                }
+                if !branch.insert(name) {
+                    continue;
+                }
+                if step.ways().any(Vec::is_empty) {
+                    wrong.push(format!(
+                        "the flow can end at the step `{name}`, come to from `{first}`, which \
+                         `{from}` starts beside other steps: they are to come to a `join` step"
+                    ));
+                }
+                if step.ways().any(|way| way.len() > 1) {
+                    wrong.push(format!(
+                        "the step `{name}` starts steps side by side, and is come to from \
+                         `{first}`, which `{from}` starts beside other steps"
+                    ));
+                    continue;
+                }
+                ahead.extend(step.follow());
+            }
+            branches.push((first, branch));
+        }
+        match joins.len() {
+            1 => {}
+            0 => wrong.push(format!(
+                "the steps `{from}` starts side by side come to no `join` step"
+            )),
+            _ => wrong.push(format!(
+                "the steps `{from}` starts side by side come to more than one `join` step: {}",
+                named(&joins)
+            )),
+        }
+        for (at, (first, branch)) in branches.iter().enumerate() {
+            for (other, beside) in &branches[..at] {
+                let shared: BTreeSet<&str> = branch.intersection(beside).copied().collect();
+                if !shared.is_empty() {
+                    wrong.push(format!(
+                        "`{from}` starts `{other}` and `{first}` side by side, and both come \
+                         to {}",
+                        named(&shared)
+                    ));
+                }
+                let sessions = |branch: &BTreeSet<&'a str>| -> BTreeSet<&'a str> {
+                    (branch.iter())
+                        .map(|name| self.steps[*name].session.as_str())
+                        .collect()
+                };
+                let (ours, theirs) = (sessions(branch), sessions(beside));
+                let asked: BTreeSet<&str> = ours.intersection(&theirs).copied().collect();
+                if !asked.is_empty() {
+                    wrong.push(format!(
+                        "`{from}` starts `{other}` and `{first}` side by side, and the steps \
+                         after both ask the session {}: a session has one turn at a time",
+                        named(&asked)
+                    ));
+                }
+            }
+        }
+        joins
     }
 
     /// The steps the flow can come to from its start.
@@ -206,6 +352,12 @@ impl Definition {
         done.insert(name);
         None
     }
+}
+
+/// `names`, each as code, in a line.
+fn named(names: &BTreeSet<&str>) -> String {
+    let names: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
+    names.join(", ")
 }
 
 #[cfg(test)]
@@ -268,11 +420,8 @@ pub(crate) mod tests {
         let flow = Definition::from_toml(REVIEWED).expect("the flow");
         assert_eq!(flow.start, "implement");
         assert_eq!(flow.steps["fix"].max, Some(3));
-        assert_eq!(
-            flow.steps["review"].on["pass"].next.as_deref(),
-            Some("gate")
-        );
-        assert_eq!(flow.steps["land"].next, None);
+        assert_eq!(flow.steps["review"].on["pass"].next, ["gate"]);
+        assert!(flow.steps["land"].next.is_empty());
     }
 
     #[test]
@@ -353,5 +502,143 @@ pub(crate) mod tests {
             "[steps.a]\nsession = \"t\"\nprompt = \"\"\nnext = \"b\"\nmax = 0",
         ));
         assert_eq!(said.lines().count(), 3, "{said}");
+    }
+
+    /// A flow whose first step starts `front` and `back` side by side,
+    /// which come to `merge`.
+    pub const SIDE_BY_SIDE: &str = r#"
+        description = "Change both sides and put them together."
+        start = "plan"
+
+        [sessions.lead]
+        role = "Plans the change and puts it together."
+
+        [sessions.front]
+        role = "Changes the front."
+
+        [sessions.back]
+        role = "Changes the back."
+
+        [steps.plan]
+        session = "lead"
+        prompt = "Plan the change."
+        next = ["front", "back"]
+
+        [steps.front]
+        session = "front"
+        prompt = "Change the front."
+        next = "merge"
+
+        [steps.back]
+        session = "back"
+        prompt = "Change the back."
+        on.done = { when = "The back is changed.", next = "merge" }
+        on.more = { when = "There is more to change.", next = "back" }
+        max = 3
+
+        [steps.merge]
+        session = "lead"
+        prompt = "Put the two together."
+        join = true
+    "#;
+
+    /// A flow whose step `a` starts `b` and `c` side by side, with
+    /// `rest` after them.
+    fn beside(rest: &str) -> String {
+        format!(
+            "description = \"\"\nstart = \"a\"\n\
+             [sessions.s]\nrole = \"\"\n[sessions.t]\nrole = \"\"\n[sessions.u]\nrole = \"\"\n\
+             [steps.a]\nsession = \"s\"\nprompt = \"\"\nnext = [\"b\", \"c\"]\n{rest}"
+        )
+    }
+
+    #[test]
+    fn steps_started_side_by_side_that_come_to_a_join_are_read() {
+        let flow = Definition::from_toml(SIDE_BY_SIDE).expect("the flow");
+        assert_eq!(flow.steps["plan"].next, ["front", "back"]);
+        assert!(flow.steps["merge"].join);
+        let json = serde_json::to_string(&flow).expect("as JSON");
+        assert!(json.contains(r#""next":["front","back"]"#), "{json}");
+        assert!(json.contains(r#""next":"merge""#), "{json}");
+        assert_eq!(Definition::from_json(&json), Ok(flow));
+    }
+
+    #[test]
+    fn steps_an_outcome_starts_side_by_side_are_read() {
+        let text = of("[sessions.t]\nrole = \"\"\n[sessions.u]\nrole = \"\"\n\
+             [steps.a]\nsession = \"s\"\nprompt = \"\"\n\
+             on.go = { when = \"\", next = [\"b\", \"c\"] }\non.no = { when = \"\" }\n\
+             [steps.b]\nsession = \"t\"\nprompt = \"\"\nnext = \"d\"\n\
+             [steps.c]\nsession = \"u\"\nprompt = \"\"\nnext = \"d\"\n\
+             [steps.d]\nsession = \"s\"\nprompt = \"\"\njoin = true");
+        assert_eq!(Definition::from_toml(&text).map(|_| ()), Ok(()));
+    }
+
+    #[test]
+    fn steps_side_by_side_that_come_to_no_join_are_refused() {
+        let said = refused(&beside(
+            "[steps.b]\nsession = \"t\"\nprompt = \"\"\nnext = \"d\"\n\
+             [steps.c]\nsession = \"u\"\nprompt = \"\"\nnext = \"d\"\n\
+             [steps.d]\nsession = \"s\"\nprompt = \"\"",
+        ));
+        assert!(said.contains("come to no `join` step"), "{said}");
+        // (And `d`, which both come to, is where the flow could end.)
+        assert!(said.contains("both come to `d`"), "{said}");
+    }
+
+    #[test]
+    fn a_branch_the_flow_can_end_in_is_refused() {
+        let said = refused(&beside(
+            "[steps.b]\nsession = \"t\"\nprompt = \"\"\nnext = \"d\"\n\
+             [steps.c]\nsession = \"u\"\nprompt = \"\"\n\
+             on.ok = { when = \"\", next = \"d\" }\non.no = { when = \"\" }\n\
+             [steps.d]\nsession = \"s\"\nprompt = \"\"\njoin = true",
+        ));
+        assert!(said.contains("the flow can end at the step `c`"), "{said}");
+    }
+
+    #[test]
+    fn branches_that_ask_one_session_are_refused() {
+        let said = refused(&beside(
+            "[steps.b]\nsession = \"t\"\nprompt = \"\"\nnext = \"d\"\n\
+             [steps.c]\nsession = \"t\"\nprompt = \"\"\nnext = \"d\"\n\
+             [steps.d]\nsession = \"s\"\nprompt = \"\"\njoin = true",
+        ));
+        assert!(said.contains("ask the session `t`"), "{said}");
+    }
+
+    #[test]
+    fn a_branch_that_starts_steps_side_by_side_is_refused() {
+        let said = refused(&beside(
+            "[steps.b]\nsession = \"t\"\nprompt = \"\"\nnext = \"d\"\n\
+             [steps.c]\nsession = \"u\"\nprompt = \"\"\nnext = \"a\"\nmax = 2\n\
+             [steps.d]\nsession = \"s\"\nprompt = \"\"\njoin = true",
+        ));
+        assert!(
+            said.contains("the step `a` starts steps side by side, and is come to from `c`"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn branches_that_come_to_two_joins_are_refused() {
+        let said = refused(&beside(
+            "[steps.b]\nsession = \"t\"\nprompt = \"\"\nnext = \"d\"\n\
+             [steps.c]\nsession = \"u\"\nprompt = \"\"\nnext = \"e\"\n\
+             [steps.d]\nsession = \"s\"\nprompt = \"\"\njoin = true\nnext = \"e\"\n\
+             [steps.e]\nsession = \"s\"\nprompt = \"\"\njoin = true",
+        ));
+        assert!(
+            said.contains("more than one `join` step: `d`, `e`"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_join_nothing_side_by_side_comes_to_is_refused() {
+        let said = refused(&of(
+            "[steps.a]\nsession = \"s\"\nprompt = \"\"\njoin = true",
+        ));
+        assert!(said.contains("`a` has `join`"), "{said}");
     }
 }

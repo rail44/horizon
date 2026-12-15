@@ -18,7 +18,8 @@ pub const UNEXPECTED: &str = "unexpected";
 
 /// Something that happened to a flow. A flow is what its records fold
 /// into ([`Flow::read`]): kept in order, they are all there is to keep of
-/// it.
+/// it. A record of a step is of the place the flow is at that step: of
+/// the steps under way side by side, no two are the same.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "record", rename_all = "snake_case")]
 pub enum Record {
@@ -36,24 +37,27 @@ pub enum Record {
     /// (Written before the prompt is sent, which is sent again if it is
     /// not in the session.)
     Prompted { step: String },
-    /// The turn of the step under way ended, the session's last message
-    /// being `said`; or, where the flow had stopped, a turn after the stop
-    /// did, which is told again as the step's.
-    Ended { said: String },
-    /// The turn ended as `outcome`, and the flow went on to `to`, or
-    /// ended where that is none.
+    /// The turn of `step` ended, the session's last message being `said`;
+    /// or, where the flow had stopped there, a turn after the stop did,
+    /// which is told again as the step's.
+    Ended { step: String, said: String },
+    /// The turn of `step` ended as `outcome`, and the flow went on from
+    /// it to `to`: one step, or several side by side, or none, which ends
+    /// the flow.
     Moved {
+        step: String,
         outcome: String,
         confidence: f64,
-        to: Option<String>,
+        to: Vec<String>,
     },
-    /// The flow stopped at the step under way.
-    Stopped { why: Why },
+    /// The flow stopped at `step`. What else is under way side by side
+    /// goes on.
+    Stopped { step: String, why: Why },
 }
 
-/// Why a flow stopped. All but a failure leave the step's session to be
-/// answered: the next turn of it that ends is told as the step's
-/// ([`Do::Await`]).
+/// Why a flow stopped at a step. All but a failure leave the step's
+/// session to be answered: the next turn of it that ends is told as the
+/// step's ([`Do::Await`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "why", rename_all = "snake_case")]
 pub enum Why {
@@ -69,23 +73,66 @@ pub enum Why {
     Failed { error: String },
 }
 
-/// Where a flow is.
+/// What a flow is doing at a step it is at.
 #[derive(Clone, Debug, PartialEq)]
-enum At {
-    /// Come to a step, not yet run this time.
-    Entering(String),
+enum State {
+    /// Come to the step, not yet run this time.
+    Entering,
     /// The step's turn is under way, or about to be.
-    Working(String),
+    Working,
     /// The step's turn has ended, and how is to be told.
-    Deciding(String),
-    Stopped {
-        step: String,
-        why: Why,
-    },
-    Finished,
+    Deciding,
+    Stopped(Why),
+    /// Come to the step, a `join`, which waits for the steps under way
+    /// side by side to come to it too.
+    Joining,
 }
 
-/// What is to be done next for a flow.
+/// A step a flow is at. A flow is at one, or, where a step started
+/// several side by side, at one for each of those until they have all
+/// come to their `join` step.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    step: String,
+    state: State,
+    /// What the turns of the steps it was come to from ended with, by
+    /// the steps' names: one, or, for a `join` step, one of each of the
+    /// steps that came to it.
+    before: Vec<(String, String)>,
+    /// What the step's turn that ended last ended with.
+    said: Option<String>,
+}
+
+impl Place {
+    fn entered(step: &str, state: State, before: Vec<(String, String)>) -> Self {
+        Self {
+            step: step.to_string(),
+            state,
+            before,
+            said: None,
+        }
+    }
+
+    pub fn step(&self) -> &str {
+        &self.step
+    }
+
+    /// Why the flow stopped here, where it has.
+    pub fn stopped(&self) -> Option<&Why> {
+        match &self.state {
+            State::Stopped(why) => Some(why),
+            _ => None,
+        }
+    }
+
+    /// Whether the step waits here for the others under way to come to
+    /// it.
+    pub fn joining(&self) -> bool {
+        self.state == State::Joining
+    }
+}
+
+/// What is to be done next at a step a flow is at.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Do {
     /// Nothing outside the flow: the record is to be kept and taken in.
@@ -115,8 +162,6 @@ pub enum Do {
         marker: String,
         turn: usize,
     },
-    /// Nothing: the flow failed, or finished.
-    Rest,
 }
 
 /// What is asked to tell how a step's turn ended: one of `criteria`'s
@@ -140,13 +185,13 @@ pub struct Flow {
     sessions: BTreeMap<String, String>,
     /// How many times each step has been run.
     runs: BTreeMap<String, u32>,
-    /// What the last turn that ended ended with.
-    said: Option<String>,
     /// The last prompt sent to each session, by the session's name: its
     /// marker, and how many of the session's turns from that prompt's on
     /// the flow has been told the end of.
     asked: BTreeMap<String, (String, usize)>,
-    at: At,
+    /// The steps it is at, in the order they were started in. None: it
+    /// has finished.
+    places: Vec<Place>,
 }
 
 impl Flow {
@@ -165,13 +210,16 @@ impl Flow {
         definition.check()?;
         let mut flow = Self {
             id: id.to_string(),
-            at: At::Entering(definition.start.clone()),
+            places: vec![Place::entered(
+                &definition.start,
+                State::Entering,
+                Vec::new(),
+            )],
             definition,
             request,
             directory,
             sessions: BTreeMap::new(),
             runs: BTreeMap::new(),
-            said: None,
             asked: BTreeMap::new(),
         };
         for record in records {
@@ -180,62 +228,84 @@ impl Flow {
         Ok(flow)
     }
 
+    /// Which of its places is at `step` doing what `doing` holds of.
+    fn place(&self, step: &str, doing: impl Fn(&State) -> bool) -> Option<usize> {
+        (self.places.iter()).position(|place| place.step == step && doing(&place.state))
+    }
+
     /// Takes in what happened. A record that does not follow from where
     /// the flow is leaves it there.
     pub fn take_in(&mut self, record: &Record) {
-        match (record, &self.at) {
-            (Record::Session { name, id }, _) => {
+        match record {
+            Record::Started { .. } => {}
+            Record::Session { name, id } => {
                 self.sessions.insert(name.clone(), id.clone());
             }
-            (Record::Prompted { step }, At::Entering(at)) if step == at => {
+            Record::Prompted { step } => {
+                let Some(at) = self.place(step, |state| *state == State::Entering) else {
+                    return;
+                };
                 *self.runs.entry(step.clone()).or_default() += 1;
                 let session = self.definition.steps[step].session.clone();
                 self.asked.insert(session, (self.marker(step), 0));
-                self.at = At::Working(step.clone());
+                self.places[at].state = State::Working;
             }
-            (Record::Ended { said }, At::Working(step)) => {
-                self.said = Some(said.clone());
-                let step = step.clone();
-                self.told(&step);
-                self.at = At::Deciding(step);
-            }
-            (Record::Moved { to, .. }, At::Deciding(_)) => {
-                self.at = match to {
-                    Some(step) => At::Entering(step.clone()),
-                    None => At::Finished,
+            Record::Ended { step, said } => {
+                // The turn under way; or, where the flow stopped, the
+                // turn its session was answered with.
+                let awaited = |state: &State| match state {
+                    State::Working => true,
+                    State::Stopped(why) => !matches!(why, Why::Failed { .. }),
+                    _ => false,
                 };
-            }
-            (Record::Ended { said }, At::Stopped { step, why })
-                if !matches!(why, Why::Failed { .. }) =>
-            {
-                self.said = Some(said.clone());
-                let step = step.clone();
-                self.told(&step);
-                self.at = At::Deciding(step);
-            }
-            (
-                Record::Stopped { why },
-                At::Entering(step)
-                | At::Working(step)
-                | At::Deciding(step)
-                | At::Stopped { step, .. },
-            ) => {
-                self.at = At::Stopped {
-                    step: step.clone(),
-                    why: why.clone(),
+                let Some(at) = self.place(step, awaited) else {
+                    return;
                 };
+                let session = &self.definition.steps[step].session;
+                if let Some((_, told)) = self.asked.get_mut(session) {
+                    *told += 1;
+                }
+                self.places[at].said = Some(said.clone());
+                self.places[at].state = State::Deciding;
             }
-            _ => {}
+            Record::Moved { step, to, .. } => {
+                let Some(at) = self.place(step, |state| *state == State::Deciding) else {
+                    return;
+                };
+                let from = self.places.remove(at);
+                let before = vec![(from.step, from.said.unwrap_or_default())];
+                for (nth, next) in to.iter().enumerate() {
+                    let state = match self.definition.steps.get(next) {
+                        Some(step) if step.join => State::Joining,
+                        _ => State::Entering,
+                    };
+                    (self.places).insert(at + nth, Place::entered(next, state, before.clone()));
+                }
+                self.join();
+            }
+            Record::Stopped { step, why } => {
+                let Some(at) = self.place(step, |state| *state != State::Joining) else {
+                    return;
+                };
+                self.places[at].state = State::Stopped(why.clone());
+            }
         }
     }
 
-    /// The flow has been told the end of one more turn of the session of
-    /// `step`.
-    fn told(&mut self, step: &str) {
-        let session = &self.definition.steps[step].session;
-        if let Some((_, told)) = self.asked.get_mut(session) {
-            *told += 1;
+    /// Where every step under way has come to the `join` step, the flow
+    /// is at that step alone, which has what each of them ended with.
+    fn join(&mut self) {
+        let Some(first) = self.places.first() else {
+            return;
+        };
+        if !self.places.iter().all(Place::joining) {
+            return;
         }
+        let step = first.step.clone();
+        let before = (self.places.drain(..))
+            .flat_map(|place| place.before)
+            .collect();
+        self.places = vec![Place::entered(&step, State::Entering, before)];
     }
 
     pub fn id(&self) -> &str {
@@ -261,30 +331,14 @@ impl Flow {
         self.sessions.get(name).map(String::as_str)
     }
 
-    /// The step it is at; none once it has finished.
-    pub fn step(&self) -> Option<&str> {
-        match &self.at {
-            At::Entering(step) | At::Working(step) | At::Deciding(step) => Some(step),
-            At::Stopped { step, .. } => Some(step),
-            At::Finished => None,
-        }
-    }
-
-    /// Why it stopped, where it has.
-    pub fn stopped(&self) -> Option<&Why> {
-        match &self.at {
-            At::Stopped { why, .. } => Some(why),
-            _ => None,
-        }
+    /// The steps it is at, in the order they were started in: one, or
+    /// those under way side by side; none once it has finished.
+    pub fn places(&self) -> &[Place] {
+        &self.places
     }
 
     pub fn finished(&self) -> bool {
-        self.at == At::Finished
-    }
-
-    /// What the last turn that ended ended with.
-    pub fn said(&self) -> Option<&str> {
-        self.said.as_deref()
+        self.places.is_empty()
     }
 
     /// How many times `step` has been run.
@@ -292,44 +346,50 @@ impl Flow {
         self.runs.get(step).copied().unwrap_or_default()
     }
 
-    /// What is to be done next.
-    pub fn next(&self) -> Do {
-        match &self.at {
-            At::Entering(step) => {
+    /// What is to be done next, at each step it is at where anything is,
+    /// by the step's name. Nothing is where the flow failed, where a
+    /// `join` step waits for the others, and once the flow has finished.
+    pub fn next(&self) -> Vec<(String, Do)> {
+        (self.places.iter())
+            .filter_map(|place| Some((place.step.clone(), self.next_at(place)?)))
+            .collect()
+    }
+
+    fn next_at(&self, place: &Place) -> Option<Do> {
+        let step = &place.step;
+        let session = || self.definition.steps[step].session.clone();
+        Some(match &place.state {
+            State::Entering => {
                 let used_up =
                     (self.definition.steps[step].max).is_some_and(|max| self.runs(step) >= max);
                 Do::Note(match used_up {
-                    true => Record::Stopped { why: Why::Max },
+                    true => Record::Stopped {
+                        step: step.clone(),
+                        why: Why::Max,
+                    },
                     false => Record::Prompted { step: step.clone() },
                 })
             }
-            At::Working(step) => {
+            State::Working => {
                 let marker = self.marker(step);
                 Do::Ask {
-                    session: self.definition.steps[step].session.clone(),
-                    prompt: self.prompt(step, &marker),
+                    session: session(),
+                    prompt: self.prompt(place, &marker),
                     marker,
                 }
             }
-            At::Deciding(step) => Do::Decide(self.question(step)),
-            At::Stopped {
-                why: Why::Failed { .. },
-                ..
-            }
-            | At::Finished => Do::Rest,
-            At::Stopped { step, .. } => {
-                let session = self.definition.steps[step].session.clone();
-                match self.asked.get(&session).cloned() {
-                    Some((marker, turn)) => Do::Await {
-                        session,
-                        marker,
-                        turn,
-                    },
-                    // (A session never asked has no turn to await.)
-                    None => Do::Rest,
+            State::Deciding => Do::Decide(self.question(place)),
+            State::Stopped(Why::Failed { .. }) | State::Joining => return None,
+            State::Stopped(_) => {
+                // (A session never asked has no turn to await.)
+                let (marker, turn) = self.asked.get(&session()).cloned()?;
+                Do::Await {
+                    session: session(),
+                    marker,
+                    turn,
                 }
             }
-        }
+        })
     }
 
     /// The line that ends the prompt of `step` as it is run this time:
@@ -338,9 +398,10 @@ impl Flow {
         format!("(flow {} {step} #{})", self.id, self.runs(step))
     }
 
-    /// What the session of `step` is asked: what was asked of the flow,
-    /// the step's own prompt, and what the turn before ended with.
-    fn prompt(&self, step: &str, marker: &str) -> String {
+    /// What the session of the step at `place` is asked: what was asked
+    /// of the flow, the step's own prompt, and what the turns before
+    /// ended with.
+    fn prompt(&self, place: &Place, marker: &str) -> String {
         let mut parts = Vec::new();
         if !self.request.trim().is_empty() {
             parts.push(format!(
@@ -350,22 +411,35 @@ impl Flow {
         }
         parts.push(format!(
             "This step:\n\n{}",
-            self.definition.steps[step].prompt.trim()
+            self.definition.steps[&place.step].prompt.trim()
         ));
-        if let Some(said) = self.said.as_deref().filter(|said| !said.trim().is_empty()) {
-            parts.push(format!(
+        let before: Vec<&(String, String)> = (place.before.iter())
+            .filter(|(_, said)| !said.trim().is_empty())
+            .collect();
+        match before.as_slice() {
+            [] => {}
+            // (One step before, unless this one waited for several: then
+            // each is said by its name, even where only one said
+            // anything.)
+            [(_, said)] if place.before.len() == 1 => parts.push(format!(
                 "What the step before ended with:\n\n{}",
                 said.trim()
-            ));
+            )),
+            several => {
+                parts.push("What the steps before ended with:".to_string());
+                for (step, said) in several {
+                    parts.push(format!("`{step}`:\n\n{}", said.trim()));
+                }
+            }
         }
         parts.push(marker.to_string());
         parts.join("\n\n")
     }
 
-    /// The ways the turn of `step` can end, each with what tells it: the
-    /// step's own, and the two every step has.
-    fn question(&self, step: &str) -> Question {
-        let step = &self.definition.steps[step];
+    /// The ways the turn of the step at `place` can end, each with what
+    /// tells it: the step's own, and the two every step has.
+    fn question(&self, place: &Place) -> Question {
+        let step = &self.definition.steps[&place.step];
         let mut criteria: BTreeMap<String, String> = (step.on.iter())
             .map(|(name, outcome)| (name.clone(), outcome.when.clone()))
             .collect();
@@ -394,31 +468,36 @@ impl Flow {
             state: json!({
                 "request": self.request,
                 "step": step.prompt,
-                "said": self.said.as_deref().unwrap_or_default(),
+                "said": place.said.as_deref().unwrap_or_default(),
             }),
             criteria,
         }
     }
 
-    /// The record of the turn under way having been told to end as
-    /// `outcome`, that sure (`confidence`, of 1): the flow goes on where
-    /// that is one of the step's own and at least as sure as `threshold`,
-    /// and stops otherwise.
-    pub fn decided(&self, outcome: &str, confidence: f64, threshold: f64) -> Record {
-        let At::Deciding(step) = &self.at else {
-            return Record::Stopped {
-                why: Why::Failed {
-                    error: "no turn's end was to be told".to_string(),
-                },
-            };
+    /// The record of the turn of `step` having been told to end as
+    /// `outcome`, that sure (`confidence`, of 1): the flow goes on from
+    /// the step where that is one of the step's own and at least as sure
+    /// as `threshold`, and stops there otherwise.
+    pub fn decided(&self, step: &str, outcome: &str, confidence: f64, threshold: f64) -> Record {
+        let stopped = |why| Record::Stopped {
+            step: step.to_string(),
+            why,
         };
-        let step = &self.definition.steps[step];
-        let to = match step.on.get(outcome) {
+        if self
+            .place(step, |state| *state == State::Deciding)
+            .is_none()
+        {
+            return stopped(Why::Failed {
+                error: format!("no turn's end was to be told at `{step}`"),
+            });
+        }
+        let written = &self.definition.steps[step];
+        let to = match written.on.get(outcome) {
             Some(own) => Some(own.next.clone()),
-            None if step.on.is_empty() && outcome == DONE => Some(step.next.clone()),
+            None if written.on.is_empty() && outcome == DONE => Some(written.next.clone()),
             None => None,
         };
-        let why = match (outcome, to) {
+        stopped(match (outcome, to) {
             (ASKS, _) => Why::Asks,
             (UNEXPECTED, _) => Why::Unexpected,
             (_, None) => Why::Failed {
@@ -430,23 +509,23 @@ impl Flow {
             },
             (_, Some(to)) => {
                 return Record::Moved {
+                    step: step.to_string(),
                     outcome: outcome.to_string(),
                     confidence,
                     to,
                 };
             }
-        };
-        Record::Stopped { why }
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::definition::tests::REVIEWED;
+    use crate::definition::tests::{REVIEWED, SIDE_BY_SIDE};
 
-    fn started(request: &str) -> Flow {
-        let definition = Definition::from_toml(REVIEWED).expect("the flow");
+    fn started_as(definition: &str, request: &str) -> Flow {
+        let definition = Definition::from_toml(definition).expect("the flow");
         Flow::read(
             "f1",
             [Record::Started {
@@ -458,33 +537,73 @@ mod tests {
         .expect("a flow")
     }
 
-    /// Runs the step the flow is at: its turn ends with `said` and is told
-    /// to end as `outcome`, surely. The records made, in order.
-    fn run(flow: &mut Flow, said: &str, outcome: &str) -> Vec<Record> {
-        let mut made = Vec::new();
-        let mut note = |flow: &mut Flow, record: Record| {
-            flow.take_in(&record);
-            made.push(record);
-        };
-        let Do::Note(entered) = flow.next() else {
-            panic!("the flow is not at a step to enter: {:?}", flow.next());
-        };
-        let stopped = matches!(entered, Record::Stopped { .. });
-        note(flow, entered);
-        if stopped {
-            return made;
+    fn started(request: &str) -> Flow {
+        started_as(REVIEWED, request)
+    }
+
+    /// The steps the flow is at.
+    fn at(flow: &Flow) -> Vec<&str> {
+        flow.places().iter().map(Place::step).collect()
+    }
+
+    /// What is to be done next at `step`.
+    fn next_at(flow: &Flow, step: &str) -> Option<Do> {
+        (flow.next().into_iter()).find_map(|(at, next)| (at == step).then_some(next))
+    }
+
+    /// What is to be done next at the one step the flow is at.
+    fn next(flow: &Flow) -> Option<Do> {
+        let mut next = flow.next();
+        assert!(next.len() <= 1, "more than one step is under way: {next:?}");
+        next.pop().map(|(_, next)| next)
+    }
+
+    fn ended(step: &str, said: &str) -> Record {
+        Record::Ended {
+            step: step.to_string(),
+            said: said.to_string(),
         }
-        std::assert_matches!(flow.next(), Do::Ask { .. });
-        note(
-            flow,
-            Record::Ended {
-                said: said.to_string(),
-            },
-        );
-        std::assert_matches!(flow.next(), Do::Decide(_));
-        let decided = flow.decided(outcome, 0.95, 0.8);
-        note(flow, decided);
-        made
+    }
+
+    fn stopped(step: &str, why: Why) -> Record {
+        Record::Stopped {
+            step: step.to_string(),
+            why,
+        }
+    }
+
+    /// Enters `step`: the record made, taken in.
+    fn enter(flow: &mut Flow, step: &str) -> Record {
+        let Some(Do::Note(entered)) = next_at(flow, step) else {
+            panic!("the flow is not at `{step}` to enter: {:?}", flow.next());
+        };
+        flow.take_in(&entered);
+        entered
+    }
+
+    /// Runs `step`, which the flow is at: its turn ends with `said` and
+    /// is told to end as `outcome`, surely. The records made, in order.
+    fn run_at(flow: &mut Flow, step: &str, said: &str, outcome: &str) -> Vec<Record> {
+        let entered = enter(flow, step);
+        if matches!(entered, Record::Stopped { .. }) {
+            return vec![entered];
+        }
+        std::assert_matches!(next_at(flow, step), Some(Do::Ask { .. }));
+        let ended = ended(step, said);
+        flow.take_in(&ended);
+        std::assert_matches!(next_at(flow, step), Some(Do::Decide(_)));
+        let decided = flow.decided(step, outcome, 0.95, 0.8);
+        flow.take_in(&decided);
+        vec![entered, ended, decided]
+    }
+
+    /// Runs the one step the flow is at ([`run_at`]).
+    fn run(flow: &mut Flow, said: &str, outcome: &str) -> Vec<Record> {
+        let [step] = at(flow)[..] else {
+            panic!("the flow is not at one step: {:?}", at(flow));
+        };
+        let step = step.to_string();
+        run_at(flow, &step, said, outcome)
     }
 
     #[test]
@@ -499,7 +618,7 @@ mod tests {
             ("green", "ok"),
             ("landed", DONE),
         ] {
-            passed.push(flow.step().expect("a step").to_string());
+            passed.extend(at(&flow).iter().map(|step| step.to_string()));
             run(&mut flow, said, outcome);
         }
         assert_eq!(
@@ -507,7 +626,7 @@ mod tests {
             ["implement", "review", "fix", "review", "gate", "land"]
         );
         assert!(flow.finished());
-        assert_eq!(flow.next(), Do::Rest);
+        assert_eq!(flow.next(), []);
         assert_eq!(flow.runs("review"), 2);
     }
 
@@ -515,15 +634,12 @@ mod tests {
     fn a_step_is_asked_with_the_request_its_prompt_and_what_came_before() {
         let mut flow = started("add a flag");
         run(&mut flow, "committed on branch x", DONE);
-        let Do::Note(entered) = flow.next() else {
-            panic!("not entering");
-        };
-        flow.take_in(&entered);
-        let Do::Ask {
+        enter(&mut flow, "review");
+        let Some(Do::Ask {
             session,
             marker,
             prompt,
-        } = flow.next()
+        }) = next(&flow)
         else {
             panic!("not asking");
         };
@@ -544,13 +660,10 @@ mod tests {
         for (said, outcome) in [("", DONE), ("", "findings"), ("", DONE)] {
             run(&mut flow, said, outcome);
         }
-        let Do::Note(entered) = flow.next() else {
-            panic!("not entering");
-        };
-        flow.take_in(&entered);
+        enter(&mut flow, "review");
         std::assert_matches!(
-            flow.next(),
-            Do::Ask { marker, .. } if marker == "(flow f1 review #2)"
+            next(&flow),
+            Some(Do::Ask { marker, .. }) if marker == "(flow f1 review #2)"
         );
     }
 
@@ -558,17 +671,9 @@ mod tests {
     fn the_end_of_a_turn_is_told_among_the_steps_own_and_every_steps() {
         let mut flow = started("add a flag");
         run(&mut flow, "committed", DONE);
-        for record in [
-            Record::Prompted {
-                step: "review".to_string(),
-            },
-            Record::Ended {
-                said: "looks right".to_string(),
-            },
-        ] {
-            flow.take_in(&record);
-        }
-        let Do::Decide(question) = flow.next() else {
+        enter(&mut flow, "review");
+        flow.take_in(&ended("review", "looks right"));
+        let Some(Do::Decide(question)) = next(&flow) else {
             panic!("not deciding");
         };
         let names: Vec<&str> = question.criteria.keys().map(String::as_str).collect();
@@ -581,14 +686,9 @@ mod tests {
     #[test]
     fn a_step_with_no_outcomes_of_its_own_can_be_done() {
         let mut flow = started("");
-        let Do::Note(entered) = flow.next() else {
-            panic!("not entering");
-        };
-        flow.take_in(&entered);
-        flow.take_in(&Record::Ended {
-            said: String::new(),
-        });
-        let Do::Decide(question) = flow.next() else {
+        enter(&mut flow, "implement");
+        flow.take_in(&ended("implement", ""));
+        let Some(Do::Decide(question)) = next(&flow) else {
             panic!("not deciding");
         };
         let names: Vec<&str> = question.criteria.keys().map(String::as_str).collect();
@@ -604,11 +704,11 @@ mod tests {
             run(&mut flow, "", DONE);
         }
         run(&mut flow, "", "findings");
-        assert_eq!(flow.step(), Some("fix"));
+        assert_eq!(at(&flow), ["fix"]);
         let made = run(&mut flow, "", DONE);
-        assert_eq!(made, [Record::Stopped { why: Why::Max }]);
-        assert_eq!(flow.stopped(), Some(&Why::Max));
-        assert_eq!(flow.step(), Some("fix"));
+        assert_eq!(made, [stopped("fix", Why::Max)]);
+        assert_eq!(flow.places()[0].stopped(), Some(&Why::Max));
+        assert_eq!(at(&flow), ["fix"]);
         // What its session does next, once it has been answered, is the
         // step's turn.
         let awaited = Do::Await {
@@ -616,132 +716,201 @@ mod tests {
             marker: "(flow f1 fix #3)".to_string(),
             turn: 1,
         };
-        assert_eq!(flow.next(), awaited);
-        flow.take_in(&Record::Ended {
-            said: "fixed by hand".to_string(),
-        });
-        let moved = flow.decided(DONE, 0.95, 0.8);
+        assert_eq!(next(&flow), Some(awaited));
+        flow.take_in(&ended("fix", "fixed by hand"));
+        let moved = flow.decided("fix", DONE, 0.95, 0.8);
         flow.take_in(&moved);
-        assert_eq!(flow.step(), Some("review"));
+        assert_eq!(at(&flow), ["review"]);
         assert_eq!(flow.runs("fix"), 3);
     }
 
     /// The flow at the end of its first step's turn.
     fn deciding() -> Flow {
         let mut flow = started("");
-        let Do::Note(entered) = flow.next() else {
-            panic!("not entering");
-        };
-        flow.take_in(&entered);
-        flow.take_in(&Record::Ended {
-            said: "which branch?".to_string(),
-        });
+        enter(&mut flow, "implement");
+        flow.take_in(&ended("implement", "which branch?"));
         flow
     }
 
     #[test]
     fn a_session_that_asks_stops_the_flow() {
         let flow = deciding();
-        let record = flow.decided(ASKS, 0.99, 0.8);
-        assert_eq!(record, Record::Stopped { why: Why::Asks });
+        let record = flow.decided("implement", ASKS, 0.99, 0.8);
+        assert_eq!(record, stopped("implement", Why::Asks));
     }
 
     #[test]
     fn a_stopped_flows_session_answered_has_its_next_turn_told_as_the_steps() {
         let mut flow = deciding();
-        let stopped = flow.decided(ASKS, 0.99, 0.8);
-        flow.take_in(&stopped);
+        let asked = flow.decided("implement", ASKS, 0.99, 0.8);
+        flow.take_in(&asked);
         let awaited = |turn| Do::Await {
             session: "implementer".to_string(),
             marker: "(flow f1 implement #1)".to_string(),
             turn,
         };
-        assert_eq!(flow.next(), awaited(1));
-        flow.take_in(&Record::Ended {
-            said: "on the branch you named, committed".to_string(),
-        });
-        assert_eq!(flow.stopped(), None);
-        let Do::Decide(question) = flow.next() else {
+        assert_eq!(next(&flow), Some(awaited(1)));
+        flow.take_in(&ended("implement", "on the branch you named, committed"));
+        assert_eq!(flow.places()[0].stopped(), None);
+        let Some(Do::Decide(question)) = next(&flow) else {
             panic!("the turn's end is not to be told: {:?}", flow.next());
         };
         assert_eq!(question.state["said"], "on the branch you named, committed");
         // Told to have asked again, it stops again, and is awaited again.
-        let stopped = flow.decided(ASKS, 0.99, 0.8);
-        flow.take_in(&stopped);
-        assert_eq!(flow.next(), awaited(2));
-        flow.take_in(&Record::Ended {
-            said: "committed".to_string(),
-        });
-        let moved = flow.decided(DONE, 0.95, 0.8);
+        let asked = flow.decided("implement", ASKS, 0.99, 0.8);
+        flow.take_in(&asked);
+        assert_eq!(next(&flow), Some(awaited(2)));
+        flow.take_in(&ended("implement", "committed"));
+        let moved = flow.decided("implement", DONE, 0.95, 0.8);
         flow.take_in(&moved);
-        assert_eq!(flow.step(), Some("review"));
+        assert_eq!(at(&flow), ["review"]);
         assert_eq!(flow.runs("implement"), 1);
     }
 
     #[test]
     fn a_flow_that_failed_awaits_nothing() {
         let mut flow = deciding();
-        let failed = flow.decided("pass", 0.99, 0.8);
+        let failed = flow.decided("implement", "pass", 0.99, 0.8);
         flow.take_in(&failed);
-        assert_eq!(flow.next(), Do::Rest);
-        flow.take_in(&Record::Ended {
-            said: "anything".to_string(),
-        });
-        std::assert_matches!(flow.stopped(), Some(Why::Failed { .. }));
+        assert_eq!(flow.next(), []);
+        flow.take_in(&ended("implement", "anything"));
+        std::assert_matches!(flow.places()[0].stopped(), Some(Why::Failed { .. }));
     }
 
     #[test]
     fn the_unforeseen_stops_the_flow() {
-        let record = deciding().decided(UNEXPECTED, 0.99, 0.8);
-        assert_eq!(
-            record,
-            Record::Stopped {
-                why: Why::Unexpected
-            }
-        );
+        let record = deciding().decided("implement", UNEXPECTED, 0.99, 0.8);
+        assert_eq!(record, stopped("implement", Why::Unexpected));
     }
 
     #[test]
     fn an_end_not_told_surely_stops_the_flow() {
-        let record = deciding().decided(DONE, 0.6, 0.8);
-        assert_eq!(
-            record,
-            Record::Stopped {
-                why: Why::Unsure {
-                    outcome: DONE.to_string(),
-                    confidence: 0.6
-                }
-            }
-        );
+        let record = deciding().decided("implement", DONE, 0.6, 0.8);
+        let unsure = Why::Unsure {
+            outcome: DONE.to_string(),
+            confidence: 0.6,
+        };
+        assert_eq!(record, stopped("implement", unsure));
     }
 
     #[test]
     fn an_end_the_step_has_not_stops_the_flow() {
-        let record = deciding().decided("pass", 0.99, 0.8);
+        let record = deciding().decided("implement", "pass", 0.99, 0.8);
         std::assert_matches!(
             record,
             Record::Stopped {
-                why: Why::Failed { .. }
+                why: Why::Failed { .. },
+                ..
             }
         );
     }
 
     #[test]
+    fn steps_started_side_by_side_are_under_way_at_once() {
+        let mut flow = started_as(SIDE_BY_SIDE, "");
+        run(&mut flow, "front first, then back", DONE);
+        assert_eq!(at(&flow), ["front", "back"]);
+        let entering: Vec<String> = flow.next().into_iter().map(|(step, _)| step).collect();
+        assert_eq!(entering, ["front", "back"]);
+        // Each is asked with what the step that started them ended with.
+        for step in ["front", "back"] {
+            enter(&mut flow, step);
+            let Some(Do::Ask { prompt, .. }) = next_at(&flow, step) else {
+                panic!("`{step}` is not asked");
+            };
+            assert!(
+                prompt.contains("What the step before ended with:\n\nfront first, then back"),
+                "{prompt}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_join_step_waits_for_every_step_side_by_side_to_come_to_it() {
+        let mut flow = started_as(SIDE_BY_SIDE, "");
+        run(&mut flow, "", DONE);
+        run_at(&mut flow, "front", "the front is changed", DONE);
+        // `front` has come to `merge`, which waits for `back`.
+        assert_eq!(at(&flow), ["merge", "back"]);
+        assert!(flow.places()[0].joining());
+        assert_eq!(next_at(&flow, "merge"), None);
+        // `back` goes round within its own steps meanwhile.
+        run_at(&mut flow, "back", "half of it", "more");
+        assert_eq!(at(&flow), ["merge", "back"]);
+        run_at(&mut flow, "back", "the back is changed", "done");
+        assert_eq!(at(&flow), ["merge"]);
+        assert!(!flow.places()[0].joining());
+        // It is asked with what each of them ended with.
+        enter(&mut flow, "merge");
+        let Some(Do::Ask { prompt, .. }) = next(&flow) else {
+            panic!("`merge` is not asked");
+        };
+        assert!(
+            prompt.contains(
+                "What the steps before ended with:\n\n\
+                 `front`:\n\nthe front is changed\n\n\
+                 `back`:\n\nthe back is changed"
+            ),
+            "{prompt}"
+        );
+        flow.take_in(&ended("merge", "together"));
+        let moved = flow.decided("merge", DONE, 0.95, 0.8);
+        flow.take_in(&moved);
+        assert!(flow.finished());
+    }
+
+    #[test]
+    fn a_step_that_stops_leaves_those_beside_it_under_way() {
+        let mut flow = started_as(SIDE_BY_SIDE, "");
+        run(&mut flow, "", DONE);
+        run_at(&mut flow, "front", "which colour?", ASKS);
+        assert_eq!(flow.places()[0].stopped(), Some(&Why::Asks));
+        std::assert_matches!(next_at(&flow, "front"), Some(Do::Await { session, .. }) if session == "front");
+        // `back` goes on to the `join` step, which waits.
+        run_at(&mut flow, "back", "the back is changed", "done");
+        assert_eq!(at(&flow), ["front", "merge"]);
+        assert_eq!(next_at(&flow, "merge"), None);
+        // Answered, `front` comes to it too.
+        flow.take_in(&ended("front", "blue, then"));
+        let moved = flow.decided("front", DONE, 0.95, 0.8);
+        flow.take_in(&moved);
+        assert_eq!(at(&flow), ["merge"]);
+        std::assert_matches!(next(&flow), Some(Do::Note(Record::Prompted { .. })));
+    }
+
+    #[test]
+    fn a_step_that_failed_leaves_those_beside_it_under_way() {
+        let mut flow = started_as(SIDE_BY_SIDE, "");
+        run(&mut flow, "", DONE);
+        enter(&mut flow, "front");
+        let failed = Why::Failed {
+            error: "the session ended".to_string(),
+        };
+        flow.take_in(&stopped("front", failed));
+        let under_way: Vec<String> = flow.next().into_iter().map(|(step, _)| step).collect();
+        assert_eq!(under_way, ["back"]);
+        run_at(&mut flow, "back", "", "done");
+        // Nothing more is to be done: the flow does not finish.
+        assert_eq!(flow.next(), []);
+        assert!(!flow.finished());
+    }
+
+    #[test]
     fn a_flow_is_what_its_records_tell_of() {
-        let mut flow = started("add a flag");
+        let mut flow = started_as(SIDE_BY_SIDE, "add a flag");
         let definition = flow.definition().clone();
         let mut records = vec![Record::Started {
             definition,
             request: "add a flag".to_string(),
             directory: "/work".to_string(),
         }];
-        records.extend(run(&mut flow, "committed", DONE));
+        records.extend(run(&mut flow, "planned", DONE));
         records.push(Record::Session {
-            name: "reviewer".to_string(),
+            name: "back".to_string(),
             id: "s2".to_string(),
         });
         records.push(Record::Prompted {
-            step: "review".to_string(),
+            step: "back".to_string(),
         });
         // Each as a line of JSON, as a log keeps them.
         let kept: Vec<Record> = (records.iter())
@@ -750,20 +919,18 @@ mod tests {
             .collect();
         assert_eq!(kept, records);
         let read = Flow::read("f1", kept).expect("a flow");
-        assert_eq!(read.step(), Some("review"));
-        assert_eq!(read.session("reviewer"), Some("s2"));
-        assert_eq!(read.said(), Some("committed"));
-        std::assert_matches!(read.next(), Do::Ask { .. });
+        assert_eq!(at(&read), ["front", "back"]);
+        assert_eq!(read.session("back"), Some("s2"));
+        std::assert_matches!(next_at(&read, "front"), Some(Do::Note(_)));
+        let Some(Do::Ask { prompt, .. }) = next_at(&read, "back") else {
+            panic!("`back` is not asked");
+        };
+        assert!(prompt.contains("planned"), "{prompt}");
     }
 
     #[test]
     fn records_that_begin_with_no_start_tell_of_no_flow() {
-        let read = Flow::read(
-            "f1",
-            [Record::Ended {
-                said: String::new(),
-            }],
-        );
+        let read = Flow::read("f1", [ended("implement", "")]);
         assert!(read.is_err());
     }
 }

@@ -2464,6 +2464,7 @@ dependencies = [
 name = "horizon-flows-plugin"
 version = "0.1.0"
 dependencies = [
+ "horizon-components",
  "horizon-flow",
  "horizon-project",
  "horizon-session-model",

@@ -14,12 +14,18 @@
 //!   end of, whoever prompted it, is told as the step's. The session is answered in its own pane
 //!   ([`open`]), and so is an approval it waits for meanwhile.
 //!
+//! - Steps a step started side by side are carried out at once, each of
+//!   its own session; one that stopped leaves the others under way.
+//!
 //! It is started again from the flow's log when the flow is resumed: a
 //! prompt already in its session is not sent twice, and a turn that ended
 //! meanwhile is read from what the session has.
 
 use std::collections::HashSet;
+use std::future::Future;
+use std::pin::Pin;
 use std::rc::Rc;
+use std::task::Poll;
 
 use horizon_flow::{Do, Question, Record, Why};
 use horizon_session_model::turn;
@@ -67,34 +73,36 @@ pub fn decision() -> Result<Decision, String> {
 
 /// Carries `running` out until it stops or ends.
 pub async fn carry(running: Rc<Running>) {
+    // What is being done at the steps the flow is at, by their names.
+    let mut under_way: Vec<(String, Doing)> = Vec::new();
     loop {
         let next = running.flow.borrow().next();
-        let record = match next {
-            Do::Note(record) => record,
-            Do::Ask {
-                session,
-                marker,
-                prompt,
-            } => match ask(&running, &session, &marker, &prompt).await {
-                Ok(said) => Record::Ended { said },
-                Err(error) => failed(error),
-            },
-            Do::Await {
-                session,
-                marker,
-                turn,
-            } => match answered(&running, &session, &marker, turn).await {
-                Ok(said) => Record::Ended { said },
-                Err(error) => failed(error),
-            },
-            Do::Decide(question) => match decide(&question).await {
-                Ok((outcome, confidence, threshold)) => {
-                    (running.flow.borrow()).decided(&outcome, confidence, threshold)
+        // (What was being done at a step nothing is to be done at any
+        // more is given up.)
+        under_way.retain(|(step, _)| next.iter().any(|(at, _)| at == step));
+        let mut noted = false;
+        for (step, next) in next {
+            if under_way.iter().any(|(at, _)| *at == step) {
+                continue;
+            }
+            match next {
+                Do::Note(record) => {
+                    running.note(record);
+                    noted = true;
                 }
-                Err(error) => failed(error),
-            },
-            Do::Rest => return,
-        };
+                next => {
+                    let doing = Box::pin(done(running.clone(), step.clone(), next));
+                    under_way.push((step, doing));
+                }
+            }
+        }
+        if noted {
+            continue;
+        }
+        if under_way.is_empty() {
+            return;
+        }
+        let record = first(&mut under_way).await;
         running.note(record);
         // The sessions of a flow that has ended end with it.
         if running.flow.borrow().finished() {
@@ -104,10 +112,53 @@ pub async fn carry(running: Rc<Running>) {
     }
 }
 
-fn failed(error: String) -> Record {
-    Record::Stopped {
+/// What is being done at a step: the record of what came of it.
+type Doing = Pin<Box<dyn Future<Output = Record>>>;
+
+/// What the first of `under_way` to be done came to, which is `under_way`'s
+/// no more. (Each is asked whenever any could have gone on: what wakes
+/// one is not told apart from what wakes another.)
+async fn first(under_way: &mut Vec<(String, Doing)>) -> Record {
+    std::future::poll_fn(|context| {
+        for at in 0..under_way.len() {
+            if let Poll::Ready(record) = under_way[at].1.as_mut().poll(context) {
+                drop(under_way.swap_remove(at));
+                return Poll::Ready(record);
+            }
+        }
+        Poll::Pending
+    })
+    .await
+}
+
+/// Does `next` at `step`: the record of what came of it.
+async fn done(running: Rc<Running>, step: String, next: Do) -> Record {
+    let came = match next {
+        Do::Note(record) => return record,
+        Do::Ask {
+            session,
+            marker,
+            prompt,
+        } => (ask(&running, &step, &session, &marker, &prompt).await).map(|said| Record::Ended {
+            step: step.clone(),
+            said,
+        }),
+        Do::Await {
+            session,
+            marker,
+            turn,
+        } => (answered(&running, &step, &session, &marker, turn).await).map(|said| Record::Ended {
+            step: step.clone(),
+            said,
+        }),
+        Do::Decide(question) => (decide(&question).await).map(|(outcome, sure, threshold)| {
+            (running.flow.borrow()).decided(&step, &outcome, sure, threshold)
+        }),
+    };
+    came.unwrap_or_else(|error| Record::Stopped {
+        step,
         why: Why::Failed { error },
-    }
+    })
 }
 
 /// Ends the sessions the flow started: those it holds, and the others by
@@ -172,18 +223,20 @@ async fn held(running: &Running, name: &str) -> Result<Rc<Session>, String> {
     Ok(session)
 }
 
-/// The approvals a session waits for, as its messages tell of them: the
-/// flow says whether there is one (`Running::approving`).
+/// The approvals the session of a step waits for, as its messages tell
+/// of them: the flow says whether there is one (`Running::approving`).
 struct Approvals<'a> {
     running: &'a Running,
+    step: &'a str,
     /// The tool calls asked about and not answered.
     asked: HashSet<String>,
 }
 
 impl<'a> Approvals<'a> {
-    fn new(running: &'a Running) -> Self {
+    fn new(running: &'a Running, step: &'a str) -> Self {
         Self {
             running,
+            step,
             asked: HashSet::new(),
         }
     }
@@ -196,25 +249,32 @@ impl<'a> Approvals<'a> {
             None if message["params"]["update"]["state"] == "idle" => self.asked.clear(),
             None => {}
         }
-        self.running.set_approving(!self.asked.is_empty());
+        (self.running).set_approving(self.step, !self.asked.is_empty());
     }
 }
 
 impl Drop for Approvals<'_> {
     fn drop(&mut self) {
-        self.running.set_approving(false);
+        self.running.set_approving(self.step, false);
     }
 }
 
-/// Has the flow's session `name` take `prompt`, unless it has (`marker`
-/// is in it), and gives what it said last once the turn after has ended.
-async fn ask(running: &Running, name: &str, marker: &str, prompt: &str) -> Result<String, String> {
+/// Has the flow's session `name` take `prompt`, the one of `step`,
+/// unless it has (`marker` is in it), and gives what it said last once
+/// the turn after has ended.
+async fn ask(
+    running: &Running,
+    step: &str,
+    name: &str,
+    marker: &str,
+    prompt: &str,
+) -> Result<String, String> {
     let session = held(running, name).await?;
     let (past, mut coming) = session.messages();
     let mut seen: Vec<Value> = (past.iter())
         .filter_map(|message| serde_json::from_str(message).ok())
         .collect();
-    let mut approvals = Approvals::new(running);
+    let mut approvals = Approvals::new(running, step);
     for message in &seen {
         approvals.take_in(message);
     }
@@ -249,10 +309,11 @@ async fn ask(running: &Running, name: &str, marker: &str, prompt: &str) -> Resul
 
 /// What the flow's session `name` says last in its turn `nth`, counted
 /// from the one of the prompt that carries `marker`, once that turn has
-/// ended: the flow stopped, and whoever answers the session prompts the
-/// turn.
+/// ended: the flow stopped at `step`, and whoever answers the session
+/// prompts the turn.
 async fn answered(
     running: &Running,
+    step: &str,
     name: &str,
     marker: &str,
     nth: usize,
@@ -262,7 +323,7 @@ async fn answered(
     let mut seen: Vec<Value> = (past.iter())
         .filter_map(|message| serde_json::from_str(message).ok())
         .collect();
-    let mut approvals = Approvals::new(running);
+    let mut approvals = Approvals::new(running, step);
     for message in &seen {
         approvals.take_in(message);
     }
@@ -292,13 +353,24 @@ async fn answered(
     }
 }
 
-/// Shows the session of the step the flow `id` is at in a pane of its
-/// own, where it is read, answered and approved as any agent session is:
-/// its name in the definition, or why there is none to show.
-pub fn open(id: &str) -> Result<String, String> {
+/// Shows the session of `step`, which the flow `id` is at, in a pane of
+/// its own, where it is read, answered and approved as any agent session
+/// is: its name in the definition, or why there is none to show. With no
+/// step named, the first the flow waits on its person at, else the first
+/// it is at.
+pub fn open(id: &str, step: Option<&str>) -> Result<String, String> {
     let running = crate::running::running(id).ok_or("that flow is not being carried out")?;
     let flow = running.flow.borrow();
-    let step = flow.step().ok_or("the flow has finished")?;
+    let step = match step {
+        Some(step) => (flow.places().iter())
+            .find(|place| place.step() == step)
+            .ok_or_else(|| format!("the flow is not at the step `{step}`"))?,
+        None => (flow.places().iter())
+            .find(|place| crate::shown::waits(&running, place))
+            .or(flow.places().first())
+            .ok_or("the flow has finished")?,
+    }
+    .step();
     let name = &flow.definition().steps[step].session;
     let session =
         (flow.session(name)).ok_or_else(|| format!("the session `{name}` has not been started"))?;
