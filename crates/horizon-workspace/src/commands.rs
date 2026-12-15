@@ -80,7 +80,6 @@ command_ids! {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CommandCategory {
     Workspace,
-    Agent,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

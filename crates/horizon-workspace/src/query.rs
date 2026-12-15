@@ -343,20 +343,6 @@ impl Workspace {
             .unwrap_or_else(|| "none".to_string())
     }
 
-    /// Test-only now: no production caller resolves a pane's title by
-    /// visible index anymore. `pane_title_for` is the `PaneId`-keyed
-    /// counterpart, though
-    /// it too currently has no production caller of its own -- the
-    /// `workspace_snapshot` payload's pane titles go through
-    /// `pane_summaries`/`pane_title(&Pane)` instead
-    /// (`crates/horizon-workspace/src/snapshot.rs`).
-    #[cfg(test)]
-    pub fn visible_pane_title(&self, index: usize) -> Option<String> {
-        self.visible_panes()
-            .get(index)
-            .map(|pane| self.pane_title(pane))
-    }
-
     pub(crate) fn visible_pane_ids(&self) -> Vec<PaneId> {
         self.root.visible_pane_ids()
     }

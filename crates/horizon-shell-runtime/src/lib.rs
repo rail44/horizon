@@ -37,7 +37,7 @@ pub use common::Timeouts;
 use request::request;
 
 pub use login_shell::login_shell;
-pub use notify::{NotifyCoalescer, NotifyDecision};
+pub use notify::NotifyDecision;
 
 /// The sync world's overall budget for one queued request: the op may
 /// legitimately wait out connection establishment (retries with backoff)
@@ -63,37 +63,6 @@ struct RuntimeLifetime {
 impl Drop for RuntimeLifetime {
     fn drop(&mut self) {
         self.control.cancel();
-    }
-}
-
-/// A live view of `WorkspaceShell::terminald`, threaded into panes that can
-/// outlive a single runtime instance -- currently just the theme settings
-/// view (`src/theme_settings/mod.rs`), which re-pushes the terminal color
-/// scheme on a live apply. A `TerminaldHandle` cloned once at
-/// pane-construction time goes stale across `Reload Terminal Runtime`:
-/// `WorkspaceShell::terminald` is `None` from the moment the old handle is
-/// taken until the async drain finishes and a fresh one lands, and
-/// `WorkspaceShell::reconcile` never recreates a pane view that already
-/// exists in `self.panes` -- so a pane whose view happens to be
-/// (re)constructed inside that window (its underlying model pane survives
-/// the reload; only the view cache is cleared) would otherwise capture
-/// `None` forever. This slot is cloned cheaply (an `Rc`) and always
-/// reflects whatever `WorkspaceShell` currently holds, as long as it's kept
-/// in sync at every `self.terminald` write site.
-#[derive(Clone, Default)]
-pub struct TerminaldSlot(std::rc::Rc<std::cell::RefCell<Option<TerminaldHandle>>>);
-
-impl TerminaldSlot {
-    pub fn new(handle: Option<TerminaldHandle>) -> Self {
-        Self(std::rc::Rc::new(std::cell::RefCell::new(handle)))
-    }
-
-    pub fn get(&self) -> Option<TerminaldHandle> {
-        self.0.borrow().clone()
-    }
-
-    pub fn set(&self, handle: Option<TerminaldHandle>) {
-        *self.0.borrow_mut() = handle;
     }
 }
 
