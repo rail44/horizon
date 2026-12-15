@@ -279,11 +279,6 @@ pub struct Starting {
     pub session: SessionId,
     pub from: Option<SessionId>,
     pub directory: Option<PathBuf>,
-    /// What the session's client gives it as instructions (ACP's
-    /// `systemPrompt`): an agent session the wiki starts for a thread.
-    pub instructions: Option<String>,
-    /// Its built-in tools limited to those that change nothing.
-    pub read_only_tools: bool,
 }
 
 use horizon_theme::spec::{FONT_SIZE_STEP, MAX_FONT_SIZE, MIN_FONT_SIZE};
@@ -851,8 +846,6 @@ impl Shell {
                 session: session_id,
                 from,
                 directory: start.directory,
-                instructions: None,
-                read_only_tools: false,
             }));
             (kept.sessions.borrow_mut()).insert(session_id, session.clone());
             session
