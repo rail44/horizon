@@ -1,5 +1,5 @@
 //! The links a terminal's rows carry: which one is at a cell, and which a
-//! click may open. Both shells' terminal views use them.
+//! click may open. The shell's terminal view uses them.
 
 /// The OSC 8 URI of the run covering `col` on `row`, if any — the
 /// click-target lookup behind a modified click on a link.

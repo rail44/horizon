@@ -1,6 +1,6 @@
 # The workspace domain model — tabs, panes, the N-ary layout tree,
 # session attachments, operations/queries, workspace-mode state, and
-# spatial navigation — extracted framework-free (no GPUI dependency) so
+# spatial navigation — extracted framework-free (no Blitz dependency) so
 # the shell's `src/` holds only views and wiring over
 # this crate's model.
 [package]

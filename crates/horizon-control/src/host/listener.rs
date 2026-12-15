@@ -17,7 +17,7 @@ use super::executor::ControlExecutor;
 /// unwritable `XDG_RUNTIME_DIR`) never blocks Horizon's own startup. A bind
 /// failure is logged to stderr and the thread simply exits; there is no
 /// retry, matching this feature's "best-effort, not load-bearing" status
-/// (see `control_plane::start`'s doc comment).
+/// (see `control::listen`'s doc comment).
 pub fn spawn(socket_path: PathBuf, executor: impl ControlExecutor + 'static) {
     let executor: Arc<dyn ControlExecutor> = Arc::new(executor);
     thread::spawn(move || {

@@ -1,6 +1,6 @@
 //! The `workspace_snapshot` host-tool payload: the JSON view of the
-//! workspace an agent session sees when it asks its host. Shared by both
-//! shells (each answers the wire request with this same shape).
+//! workspace an agent session sees when it asks its host. The shell
+//! answers the wire request with this same shape.
 //!
 //! The layout is the workspace's tree as it is
 //! (`docs/workspace-layout-design.md`): a tab is named by its group --

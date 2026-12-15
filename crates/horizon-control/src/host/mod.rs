@@ -1,4 +1,4 @@
-//! The host (server) side of the control plane, shared by both shells:
+//! The host (server) side of the control plane:
 //! well-known socket resolution, the accept-loop listener (one plain OS
 //! thread per connection), per-connection envelope handling, and the
 //! `ControlExecutor` seam a shell implements to answer requests on its

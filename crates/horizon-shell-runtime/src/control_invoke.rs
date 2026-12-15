@@ -1,5 +1,5 @@
 //! The control plane's external commands, their arguments validated
-//! before any shell operation runs: what both shells dispatch on.
+//! before any shell operation runs: what the shell dispatches on.
 
 use horizon_control::contract::Invoke;
 use horizon_workspace::commands::CommandId;

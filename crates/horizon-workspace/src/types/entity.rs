@@ -36,8 +36,8 @@ pub struct WorkspaceSession {
     /// The directory this session is confined to / was spawned in, when
     /// known. `None` until something
     /// records one via [`Workspace::set_session_directory`]: an agent
-    /// session gets one right before `SessionNew` is sent
-    /// (`WorkspaceShell::reconcile` in `src/workspace/session_lifecycle.rs`)
+    /// session gets one right before its extension starts it
+    /// (`Shell::hosted_pane` in `src/workspace/hosted.rs`)
     /// and again whenever the agent reports a resolved root; a terminal session
     /// gets the cwd `horizon-terminald` publishes for it, updated as it
     /// changes. Not persisted across a restart/reload: a resumed agent
@@ -63,12 +63,10 @@ pub struct WorkspaceSession {
     /// edge, as the
     /// daemon reports it (a fresh spawn records none).
     /// `None` for a lineage root or a session nothing has reported an edge
-    /// for yet. Populated the same way as `directory` above: the
-    /// daemon's `SessionSummary` is authoritative, so this is only ever set
-    /// from the adoption/resume sweeps (`spawn_agent_resume`/
-    /// `spawn_workspace_restore` in `src/workspace/session_lifecycle.rs`),
-    /// never guessed at spawn time. Same "not persisted, goes back to
-    /// `None` until re-adopted" caveat as `directory`.
+    /// for yet. The daemon's `SessionSummary` is authoritative, so this is
+    /// never guessed at spawn time; no shell path sets it. Same "not
+    /// persisted, goes back to `None` until re-adopted" caveat as
+    /// `directory`.
     pub parent_session_id: Option<SessionId>,
     /// What the session is doing, while that is known
     /// ([`SessionActivity`]): for a terminal session what the program in

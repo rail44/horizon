@@ -3,7 +3,6 @@
 
 use std::time::Duration;
 
-/// What [`NotifyCoalescer::on_event`] wants done for the event just folded.
 /// The fold itself always happens before this is consulted -- only the
 /// `cx.notify()` (re-layout + repaint request) is coalesced, never the state
 /// application.

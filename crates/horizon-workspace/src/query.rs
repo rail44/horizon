@@ -158,7 +158,7 @@ impl Workspace {
 
     /// Every pane that exists anywhere in the workspace, across every tab
     /// -- not just the active tab's visible ones. Used to prune per-pane UI
-    /// state keyed by `PaneId` (`src/workspace/session_lifecycle.rs`) once
+    /// state keyed by `PaneId` (`src/workspace/mod.rs`) once
     /// a pane is gone for good, regardless of which close/terminate path
     /// removed it.
     pub fn all_pane_ids(&self) -> std::collections::HashSet<PaneId> {
@@ -196,9 +196,7 @@ impl Workspace {
     /// [`active_session_id`]: the shell's `Terminate Active Session`
     /// resolves through it so that terminating inside workspace mode hits
     /// the pane under the
-    /// cursor rather than whichever pane still holds keyboard focus,
-    /// mirroring how the agent commands (`active_agent_session`) already
-    /// resolve through [`cursor_pane_id`] instead of the focused pane.
+    /// cursor rather than whichever pane still holds keyboard focus.
     ///
     /// [`cursor_pane_id`]: Self::cursor_pane_id
     /// [`active_session_id`]: Self::active_session_id
