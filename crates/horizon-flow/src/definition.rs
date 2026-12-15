@@ -26,6 +26,11 @@ pub struct Definition {
 pub struct Session {
     /// What it is there for: added to its instructions.
     pub role: String,
+    /// The agent and the options it is started with, by the name the
+    /// routes of whoever carries the flow out give them. None: one is
+    /// picked as the session is started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
 }
 
 /// A step: a prompt asked of a session, and where the flow goes once the
@@ -422,6 +427,18 @@ pub(crate) mod tests {
         assert_eq!(flow.steps["fix"].max, Some(3));
         assert_eq!(flow.steps["review"].on["pass"].next, ["gate"]);
         assert!(flow.steps["land"].next.is_empty());
+    }
+
+    #[test]
+    fn a_session_names_its_route_or_leaves_it_to_be_picked() {
+        let text = REVIEWED.replacen(
+            "[sessions.reviewer]",
+            "[sessions.reviewer]\nroute = \"hard\"",
+            1,
+        );
+        let flow = Definition::from_toml(&text).expect("the flow");
+        assert_eq!(flow.sessions["reviewer"].route.as_deref(), Some("hard"));
+        assert_eq!(flow.sessions["implementer"].route, None);
     }
 
     #[test]

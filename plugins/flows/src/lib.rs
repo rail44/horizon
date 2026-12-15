@@ -364,6 +364,7 @@ mod flows {
                 (None, None) => return Err("no flow was named or written out".to_string()),
             };
             drive::decision()?;
+            drive::check_routes(&definition)?;
             let id = uuid::Uuid::new_v4().to_string();
             let started = Record::Started {
                 definition,

@@ -13,4 +13,4 @@ mod definition;
 mod flow;
 
 pub use definition::{Definition, Outcome, Session, Step};
-pub use flow::{ASKS, DONE, Do, Flow, Place, Question, Record, UNEXPECTED, Why};
+pub use flow::{ASKS, By, DONE, Do, Flow, Place, Question, Record, Routed, UNEXPECTED, Why};

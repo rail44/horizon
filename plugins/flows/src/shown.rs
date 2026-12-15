@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use horizon_flow::{Flow, Place, Record, Why};
+use horizon_flow::{By, Flow, Place, Record, Routed, Why};
 use horizon_ui::Keyed;
 
 use crate::running::{self, Running};
@@ -116,6 +116,17 @@ pub fn title(flow: &Flow) -> String {
         .to_string()
 }
 
+/// How a session came by its route, as the pane says it.
+fn by(route: &Routed) -> String {
+    match (route.by, &route.why) {
+        (By::Definition, _) => "the flow names it".to_string(),
+        (By::Picked, _) => "picked for what it is asked".to_string(),
+        (By::Only, _) => "the only one".to_string(),
+        (By::First, Some(why)) => format!("the first, none being picked ({why})"),
+        (By::First, None) => "the first, none being picked".to_string(),
+    }
+}
+
 /// The lines the pane of the flow `id` shows above the steps it is at:
 /// what it does, what was asked of it, and each step it has come to with
 /// how its turn ended.
@@ -163,6 +174,15 @@ pub fn text(id: &str) -> String {
             Record::Ended { step, .. } if stopped_at.remove(step.as_str()) => {
                 lines.push(format!("Answered at {step}."));
             }
+            Record::Session {
+                name,
+                route: Some(route),
+                ..
+            } => lines.push(format!(
+                "Started {name} by the route {}: {}.",
+                route.name,
+                by(route)
+            )),
             Record::Started { .. } | Record::Session { .. } | Record::Ended { .. } => {}
         }
     }

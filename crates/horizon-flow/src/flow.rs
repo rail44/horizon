@@ -31,8 +31,14 @@ pub enum Record {
         /// The directory its sessions work in.
         directory: String,
     },
-    /// The session the definition names `name` was started, as `id`.
-    Session { name: String, id: String },
+    /// The session the definition names `name` was started, as `id`, by
+    /// `route` where whoever carries the flow out has routes.
+    Session {
+        name: String,
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        route: Option<Routed>,
+    },
     /// The step is run once more: its prompt is the session's to have.
     /// (Written before the prompt is sent, which is sent again if it is
     /// not in the session.)
@@ -164,6 +170,31 @@ pub enum Do {
     },
 }
 
+/// The route a session was started by.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Routed {
+    /// The route's name.
+    pub name: String,
+    pub by: By,
+    /// Why none was picked, of [`By::First`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+}
+
+/// How a session came by its route.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum By {
+    /// The definition names it.
+    Definition,
+    /// It was picked for what the session is asked first.
+    Picked,
+    /// It is the only one there is.
+    Only,
+    /// None could be picked, and it is the first.
+    First,
+}
+
 /// What is asked to tell how a step's turn ended: one of `criteria`'s
 /// names, each with what tells it.
 #[derive(Clone, Debug, PartialEq)]
@@ -183,6 +214,8 @@ pub struct Flow {
     directory: String,
     /// The sessions started, by their names in the definition.
     sessions: BTreeMap<String, String>,
+    /// The routes they were started by.
+    routes: BTreeMap<String, Routed>,
     /// How many times each step has been run.
     runs: BTreeMap<String, u32>,
     /// The last prompt sent to each session, by the session's name: its
@@ -219,6 +252,7 @@ impl Flow {
             request,
             directory,
             sessions: BTreeMap::new(),
+            routes: BTreeMap::new(),
             runs: BTreeMap::new(),
             asked: BTreeMap::new(),
         };
@@ -238,8 +272,11 @@ impl Flow {
     pub fn take_in(&mut self, record: &Record) {
         match record {
             Record::Started { .. } => {}
-            Record::Session { name, id } => {
+            Record::Session { name, id, route } => {
                 self.sessions.insert(name.clone(), id.clone());
+                if let Some(route) = route {
+                    self.routes.insert(name.clone(), route.clone());
+                }
             }
             Record::Prompted { step } => {
                 let Some(at) = self.place(step, |state| *state == State::Entering) else {
@@ -329,6 +366,12 @@ impl Flow {
     /// The session started for the definition's `name`, if one was.
     pub fn session(&self, name: &str) -> Option<&str> {
         self.sessions.get(name).map(String::as_str)
+    }
+
+    /// The route the session of the definition's `name` was started by,
+    /// if by one.
+    pub fn route(&self, name: &str) -> Option<&Routed> {
+        self.routes.get(name)
     }
 
     /// The steps it is at, in the order they were started in: one, or
@@ -908,6 +951,11 @@ mod tests {
         records.push(Record::Session {
             name: "back".to_string(),
             id: "s2".to_string(),
+            route: Some(Routed {
+                name: "hard".to_string(),
+                by: By::Picked,
+                why: None,
+            }),
         });
         records.push(Record::Prompted {
             step: "back".to_string(),
@@ -921,6 +969,8 @@ mod tests {
         let read = Flow::read("f1", kept).expect("a flow");
         assert_eq!(at(&read), ["front", "back"]);
         assert_eq!(read.session("back"), Some("s2"));
+        assert_eq!(read.route("back").map(|route| route.by), Some(By::Picked));
+        assert_eq!(read.route("lead"), None);
         std::assert_matches!(next_at(&read, "front"), Some(Do::Note(_)));
         let Some(Do::Ask { prompt, .. }) = next_at(&read, "back") else {
             panic!("`back` is not asked");

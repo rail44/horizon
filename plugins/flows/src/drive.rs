@@ -9,6 +9,11 @@
 //!   among the step's outcomes, sent through the credentials extension
 //!   (`horizon-ext:credentials/http`), which puts the key on it.
 //!
+//! - Where the settings have routes (`[extension.flows.routes]`), a
+//!   session is started by one of them, its agent and its options: the
+//!   one its definition names, else the one the decision model picks for
+//!   what the session is asked first, else the first.
+//!
 //! - A flow that stopped where its session can be answered goes on once
 //!   it has been: the session's next turn the flow has not been told the
 //!   end of, whoever prompted it, is told as the step's. The session is answered in its own pane
@@ -27,7 +32,7 @@ use std::pin::Pin;
 use std::rc::Rc;
 use std::task::Poll;
 
-use horizon_flow::{Do, Question, Record, Why};
+use horizon_flow::{By, Definition, Do, Question, Record, Routed, Why};
 use horizon_session_model::turn;
 use horizon_ui::guest::bindings::horizon::ui::{session_control, settings};
 use serde::Deserialize;
@@ -41,6 +46,49 @@ use crate::running::Running;
 #[derive(Deserialize)]
 struct Settings {
     decision: Option<Decision>,
+    #[serde(default)]
+    routes: Vec<Route>,
+}
+
+/// An agent and the options a session of it is started with
+/// (`[[extension.flows.routes]]`).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Route {
+    name: String,
+    /// The work it suits: what it is picked by.
+    suits: String,
+    /// The agent, by the name the agent extension's settings give it.
+    /// None: the default one.
+    agent: Option<String>,
+    /// The agent's config options set once the session is started, by
+    /// their ids, in the order they are written in.
+    #[serde(default, deserialize_with = "in_order")]
+    options: Vec<(String, String)>,
+}
+
+/// A table of strings, in the order it is written in.
+fn in_order<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<(String, String)>, D::Error> {
+    struct InOrder;
+    impl<'de> serde::de::Visitor<'de> for InOrder {
+        type Value = Vec<(String, String)>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+            formatter.write_str("a table of strings")
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut all = Vec::new();
+            while let Some(entry) = map.next_entry()? {
+                all.push(entry);
+            }
+            Ok(all)
+        }
+    }
+    from.deserialize_map(InOrder)
 }
 
 /// The decision model that tells how a turn ended
@@ -61,14 +109,92 @@ fn sure() -> f64 {
     0.8
 }
 
+/// The settings as they are now.
+fn settings() -> Result<Settings, String> {
+    let (now, _) = settings::settings();
+    serde_json::from_str(&now).map_err(|error| format!("[extension.flows]: {error}"))
+}
+
 /// The decision model as the settings have it now.
 pub fn decision() -> Result<Decision, String> {
-    let (now, _) = settings::settings();
-    let settings: Settings =
-        serde_json::from_str(&now).map_err(|error| format!("[extension.flows]: {error}"))?;
-    (settings.decision).ok_or_else(|| {
+    (settings()?.decision).ok_or_else(|| {
         "no decision model: [extension.flows.decision] has no `host` and `model`".to_string()
     })
+}
+
+/// What keeps `definition`'s sessions from being started by the routes
+/// it names, said before the flow is started.
+pub fn check_routes(definition: &Definition) -> Result<(), String> {
+    let routes = settings()?.routes;
+    let wrong: Vec<String> = (definition.sessions.iter())
+        .filter_map(|(name, session)| Some((name, session.route.as_ref()?)))
+        .filter(|(_, route)| !routes.iter().any(|known| known.name == **route))
+        .map(|(name, route)| {
+            format!(
+                "the session `{name}` names the route `{route}`, which the settings do not have"
+            )
+        })
+        .collect();
+    match wrong.is_empty() {
+        true => Ok(()),
+        false => Err(wrong.join("; ")),
+    }
+}
+
+/// The route the flow's session `name` is started by, of `routes`, which
+/// has one at least: the one its definition names, the only one, or the
+/// one the decision model picks for `prompt`, the first the session is
+/// asked; the first where none is picked.
+async fn routed<'a>(
+    running: &Running,
+    name: &str,
+    prompt: &str,
+    routes: &'a [Route],
+) -> Result<(&'a Route, Routed), String> {
+    let (named, role) = {
+        let flow = running.flow.borrow();
+        let session = &flow.definition().sessions[name];
+        (session.route.clone(), session.role.clone())
+    };
+    let by = |route: &'a Route, by, why| {
+        let routed = Routed {
+            name: route.name.clone(),
+            by,
+            why,
+        };
+        Ok((route, routed))
+    };
+    if let Some(named) = named {
+        let route = (routes.iter().find(|route| route.name == named)).ok_or_else(|| {
+            format!(
+                "the session `{name}` names the route `{named}`, which the settings do not have"
+            )
+        })?;
+        return by(route, By::Definition, None);
+    }
+    if let [only] = routes {
+        return by(only, By::Only, None);
+    }
+    let question = Question {
+        instructions: "A session is about to be started and asked to do some work. Pick the \
+                       route that suits the work best."
+            .to_string(),
+        state: json!({ "role": role, "asked": prompt }),
+        criteria: (routes.iter())
+            .map(|route| (route.name.clone(), route.suits.clone()))
+            .collect(),
+    };
+    let unpicked = match decide(&question).await {
+        Ok((picked, sure, threshold)) => match routes.iter().find(|route| route.name == picked) {
+            Some(route) if sure >= threshold => return by(route, By::Picked, None),
+            Some(_) => format!(
+                "the decision model was not sure of `{picked}` ({sure:.2}, under {threshold:.2})"
+            ),
+            None => format!("the decision model named `{picked}`, which is no route"),
+        },
+        Err(error) => error,
+    };
+    by(&routes[0], By::First, Some(unpicked))
 }
 
 /// Carries `running` out until it stops or ends.
@@ -188,37 +314,55 @@ pub async fn end_sessions(running: &Running) {
 }
 
 /// The flow's session `name`: the one started for it, else a new one,
-/// with its role as its instructions.
-async fn session_of(running: &Running, name: &str) -> Result<Session, String> {
+/// with its role as its instructions, started by a route where the
+/// settings have any ([`routed`]: `prompt` is the first it is asked).
+async fn session_of(running: &Running, name: &str, prompt: &str) -> Result<Session, String> {
     let started = running.flow.borrow().session(name).map(str::to_string);
     if let Some(id) = started {
         return sessions::resume(id).await;
     }
+    let routes = settings()?.routes;
+    let route = match routes.is_empty() {
+        true => None,
+        false => Some(routed(running, name, prompt, &routes).await?),
+    };
     let start = {
         let flow = running.flow.borrow();
         SessionStart {
-            agent: None,
+            agent: route.as_ref().and_then(|(route, _)| route.agent.clone()),
             directory: flow.directory().to_string(),
             instructions: Some(flow.definition().sessions[name].role.clone()),
             read_only_tools: false,
         }
     };
     let session = sessions::start(start).await?;
+    // (A session a route's option is refused of is not the flow's: it is
+    // ended, and the step fails.)
+    for (option, value) in route.iter().flat_map(|(route, _)| &route.options) {
+        if let Err(error) = session.set_option(option.clone(), value.clone()).await {
+            session.terminate().await;
+            return Err(format!(
+                "the route `{}` sets `{option}` to `{value}`, which the agent refused: {error}",
+                route.as_ref().map_or("", |(route, _)| route.name.as_str())
+            ));
+        }
+    }
     running.note(Record::Session {
         name: name.to_string(),
         id: session.id(),
+        route: route.map(|(_, routed)| routed),
     });
     Ok(session)
 }
 
 /// The flow's session `name`, held from here for as long as the flow is
-/// kept.
-async fn held(running: &Running, name: &str) -> Result<Rc<Session>, String> {
+/// kept: started, where it has not been, to be asked `prompt` first.
+async fn held(running: &Running, name: &str, prompt: &str) -> Result<Rc<Session>, String> {
     let held = running.sessions.borrow().get(name).cloned();
     if let Some(session) = held {
         return Ok(session);
     }
-    let session = Rc::new(session_of(running, name).await?);
+    let session = Rc::new(session_of(running, name, prompt).await?);
     (running.sessions.borrow_mut()).insert(name.to_string(), session.clone());
     Ok(session)
 }
@@ -269,7 +413,7 @@ async fn ask(
     marker: &str,
     prompt: &str,
 ) -> Result<String, String> {
-    let session = held(running, name).await?;
+    let session = held(running, name, prompt).await?;
     let (past, mut coming) = session.messages();
     let mut seen: Vec<Value> = (past.iter())
         .filter_map(|message| serde_json::from_str(message).ok())
@@ -318,7 +462,8 @@ async fn answered(
     marker: &str,
     nth: usize,
 ) -> Result<String, String> {
-    let session = held(running, name).await?;
+    // (A session the flow stopped at has been started, and asked.)
+    let session = held(running, name, "").await?;
     let (past, mut coming) = session.messages();
     let mut seen: Vec<Value> = (past.iter())
         .filter_map(|message| serde_json::from_str(message).ok())

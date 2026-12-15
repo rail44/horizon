@@ -381,7 +381,13 @@ fn main() {
                     Some("model") => model = set.to_string(),
                     Some("effort") => effort = set.to_string(),
                     Some("mode") => mode = set.to_string(),
-                    _ => {}
+                    // An option it does not have is refused.
+                    other => {
+                        let message = format!("no config option {}", other.unwrap_or("named"));
+                        let error = json!({ "code": -32602, "message": message });
+                        send(&json!({ "jsonrpc": "2.0", "id": id, "error": error }));
+                        continue;
+                    }
                 }
                 let options = options(&model, &effort, &mode);
                 let update_of = v2::ConfigOptionUpdate::new(options.clone());

@@ -139,6 +139,35 @@ fn open(
     definition: &str,
     decides: impl Fn(&Value, usize) -> (&'static str, f64) + Send + Sync + 'static,
 ) -> Opened {
+    open_routed(name, kept, definition, "", decides)
+}
+
+/// Two routes: the default agent as it starts, and the agent `other`
+/// with a model and an effort of its own.
+const ROUTES: &str = r#"
+[[routes]]
+name = "everyday"
+suits = "Ordinary work."
+
+[[routes]]
+name = "hard"
+suits = "Work that takes judgment."
+agent = "other"
+options = { model = "beta-1", effort = "low" }
+"#;
+
+/// [`open`], the flows extension's settings having `routes` too (as
+/// TOML writes them under `[extension.flows]`), and the agent
+/// extension's naming another agent, `other`: the scripted one, whose
+/// answers begin `other: `. A decision the test names `!500` is an
+/// answer the decision model fails to give.
+fn open_routed(
+    name: &str,
+    kept: Kept,
+    definition: &str,
+    routes: &str,
+    decides: impl Fn(&Value, usize) -> (&'static str, f64) + Send + Sync + 'static,
+) -> Opened {
     let scratch = std::env::temp_dir().join(format!("hzb-flows-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
     let project = scratch.join("project");
@@ -167,7 +196,8 @@ fn open(
         "no {}: run `cargo build --workspace` first",
         scripted.display()
     );
-    let mut agents = horizon::agent_program::AgentProgram::own(scripted);
+    let mut agents = horizon::agent_program::AgentProgram::own(scripted.clone());
+    let scripted = scripted.to_string_lossy().into_owned();
     // (It keeps what it is asked, for a test to read.)
     let requests = scratch
         .join("requests.jsonl")
@@ -194,6 +224,10 @@ fn open(
             let mut heard = heard.lock().unwrap();
             let (choice, confidence) = decides(&body, heard.len());
             heard.push((url, key, body));
+            if choice == "!500" {
+                let said = b"it is down".to_vec();
+                return Ok(horizon::outbound::answer(500, &[], said));
+            }
             let answer = json!({
                 "model": "test",
                 "answers": { "outcome": {
@@ -230,8 +264,26 @@ fn open(
     );
     config.extension.insert(
         "flows".to_string(),
-        settings(r#"decision = { host = "https://decision.example/api/", model = "test-model" }"#),
+        settings(&format!(
+            "decision = {{ host = \"https://decision.example/api/\", model = \"test-model\" }}\n\
+             {routes}"
+        )),
     );
+    if !routes.is_empty() {
+        let command = [
+            &scripted,
+            "--many",
+            "--name",
+            "other",
+            "--request-log",
+            &requests,
+        ];
+        let entry = toml::Table::from_iter([(
+            "command".to_string(),
+            toml::Value::from(command.map(str::to_string).to_vec()),
+        )]);
+        support::name_agent(&mut config, "other", &toml::to_string(&entry).unwrap());
+    }
 
     let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/wasm32-wasip2/debug");
     let extensions = ["flows", "agent", "credentials"]
@@ -349,6 +401,42 @@ impl Opened {
         (requests.unwrap_or_default().lines())
             .filter(|line| line.contains("\"session/close\""))
             .count()
+    }
+
+    /// The config options the agents were asked to set, in order: each
+    /// option's id and the value.
+    fn options_set(&self) -> Vec<(String, String)> {
+        let requests = std::fs::read_to_string(self.scratch.join("requests.jsonl"));
+        (requests.unwrap_or_default().lines())
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|request| request["method"] == "session/set_config_option")
+            .map(|request| {
+                let params = &request["params"];
+                let value = (params["value"].as_str())
+                    .or_else(|| params["value"]["value"].as_str())
+                    .unwrap_or_default();
+                let id = params["configId"].as_str().unwrap_or_default();
+                (id.to_string(), value.to_string())
+            })
+            .collect()
+    }
+
+    /// The routes the sessions of the flow `session` were started by, as
+    /// its log has them: each session's name, its route's and how it
+    /// came by it.
+    fn routes(&self, session: SessionId) -> Vec<(String, String, String)> {
+        (self.log(session).iter())
+            .filter(|record| record["record"] == "session")
+            .map(|record| {
+                let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
+                let route = &record["route"];
+                (
+                    text(&record["name"]),
+                    text(&route["name"]),
+                    text(&route["by"]),
+                )
+            })
+            .collect()
     }
 
     /// The records the log of the flow `session` keeps.
@@ -918,4 +1006,207 @@ fn the_session_of_a_step_named_is_opened() {
     // A step the flow is not at has no session to open.
     let answer = opened.open_session(&flow, Some("merge"));
     std::assert_matches!(answer, EnvelopeBody::Error { .. }, "{answer:?}");
+}
+
+/// Whether the decision model is asked to pick a route: its choices are
+/// the routes' names.
+fn picks(body: &Value) -> bool {
+    body["questions"]["outcome"]["criteria"]
+        .get("hard")
+        .is_some()
+}
+
+/// A session whose flow names its route is started by it: of the route's
+/// agent, with the route's options set in the order they are written in.
+#[test]
+fn a_session_is_started_by_the_route_its_flow_names() {
+    let named = REVIEWED
+        .replace("[sessions.writer]", "[sessions.writer]\nroute = \"hard\"")
+        .replace(
+            "[sessions.reviewer]",
+            "[sessions.reviewer]\nroute = \"everyday\"",
+        );
+    let opened = open_routed("route-named", Kept::InProject, &named, ROUTES, passing);
+    let session = opened.started("add a flag");
+    opened.until_doing(session, "finished");
+
+    let by = |name: &str, route: &str| {
+        (
+            name.to_string(),
+            route.to_string(),
+            "definition".to_string(),
+        )
+    };
+    assert_eq!(
+        opened.routes(session),
+        [by("writer", "hard"), by("reviewer", "everyday")]
+    );
+    let set = |id: &str, value: &str| (id.to_string(), value.to_string());
+    assert_eq!(
+        opened.options_set(),
+        [set("model", "beta-1"), set("effort", "low")]
+    );
+    // The writer is of the other agent, and the reviewer of the default.
+    let log = opened.log(session);
+    let said = |step: &str| {
+        (log.iter())
+            .find(|record| record["record"] == "ended" && record["step"] == step)
+            .map(|record| record["said"].as_str().unwrap().to_string())
+            .expect("the step's turn ended")
+    };
+    assert!(said("write").starts_with("other: "), "{}", said("write"));
+    assert!(!said("review").starts_with("other: "), "{}", said("review"));
+    // (No route was picked: the decision model told the turns' ends only.)
+    let asked = opened.asked.lock().unwrap().clone();
+    assert!(asked.iter().all(|(_, _, body)| !picks(body)), "{asked:?}");
+    let text = opened.text();
+    let line = "Started writer by the route hard: the flow names it.";
+    assert!(text.contains(line), "{text}");
+}
+
+/// A session whose flow names no route is started by the one the
+/// decision model picks for what it is asked first; by the first where
+/// the model is not sure enough.
+#[test]
+fn a_route_is_picked_for_what_a_session_is_asked_first() {
+    let opened = open_routed(
+        "route-picked",
+        Kept::InProject,
+        REVIEWED,
+        ROUTES,
+        |body, _| {
+            let writer = body["state"]["role"] == "Writes the change.";
+            match (picks(body), writer) {
+                (true, true) => ("hard", 0.9),
+                (true, false) => ("hard", 0.3),
+                (false, _) => passing(body, 0),
+            }
+        },
+    );
+    let session = opened.started("add a flag");
+    opened.until_doing(session, "finished");
+
+    let by =
+        |name: &str, route: &str, by: &str| (name.to_string(), route.to_string(), by.to_string());
+    assert_eq!(
+        opened.routes(session),
+        [
+            by("writer", "hard", "picked"),
+            by("reviewer", "everyday", "first")
+        ]
+    );
+    // It was asked once for each session, told the session's role and
+    // what it is asked, to pick among the routes by what each suits.
+    let asked = opened.asked.lock().unwrap().clone();
+    let picking: Vec<&Value> = (asked.iter())
+        .map(|(_, _, body)| body)
+        .filter(|body| picks(body))
+        .collect();
+    assert_eq!(picking.len(), 2, "{asked:?}");
+    assert_eq!(picking[0]["state"]["role"], "Writes the change.");
+    let first = picking[0]["state"]["asked"].as_str().unwrap();
+    assert!(first.contains("add a flag"), "{first}");
+    assert_eq!(
+        picking[0]["questions"]["outcome"]["criteria"],
+        json!({ "everyday": "Ordinary work.", "hard": "Work that takes judgment." })
+    );
+    let text = opened.text();
+    assert!(
+        text.contains("Started reviewer by the route everyday: the first, none being picked"),
+        "{text}"
+    );
+}
+
+/// Where the decision model cannot be asked, or names no route, a
+/// session is started by the first route.
+#[test]
+fn a_session_no_route_is_picked_for_is_started_by_the_first() {
+    let opened = open_routed(
+        "route-first",
+        Kept::InProject,
+        REVIEWED,
+        ROUTES,
+        |body, _| {
+            let writer = body["state"]["role"] == "Writes the change.";
+            match (picks(body), writer) {
+                (true, true) => ("!500", 0.0),
+                (true, false) => ("another", 0.9),
+                (false, _) => passing(body, 0),
+            }
+        },
+    );
+    let session = opened.started("add a flag");
+    opened.until_doing(session, "finished");
+    let by = |name: &str| {
+        (
+            name.to_string(),
+            "everyday".to_string(),
+            "first".to_string(),
+        )
+    };
+    assert_eq!(opened.routes(session), [by("writer"), by("reviewer")]);
+    let log = opened.log(session);
+    let why: Vec<&str> = (log.iter())
+        .filter(|record| record["record"] == "session")
+        .map(|record| record["route"]["why"].as_str().unwrap())
+        .collect();
+    assert!(why[0].contains("answered 500"), "{why:?}");
+    assert!(why[1].contains("`another`, which is no route"), "{why:?}");
+}
+
+/// With one route, every session is started by it, and none is picked.
+#[test]
+fn the_only_route_is_every_sessions() {
+    let only = r#"
+        [[routes]]
+        name = "hard"
+        suits = "Any work."
+        agent = "other"
+    "#;
+    let opened = open_routed("route-only", Kept::InProject, REVIEWED, only, passing);
+    let session = opened.started("add a flag");
+    opened.until_doing(session, "finished");
+    let by = |name: &str| (name.to_string(), "hard".to_string(), "only".to_string());
+    assert_eq!(opened.routes(session), [by("writer"), by("reviewer")]);
+    assert!(opened.options_set().is_empty());
+}
+
+/// A flow that names a route the settings do not have is not started.
+#[test]
+fn a_flow_of_a_route_the_settings_do_not_have_is_not_started() {
+    let named = REVIEWED.replace("[sessions.writer]", "[sessions.writer]\nroute = \"cheap\"");
+    let opened = open_routed("route-unknown", Kept::InProject, &named, ROUTES, passing);
+    let answer = opened.start("add a flag");
+    let EnvelopeBody::Error(error) = &answer else {
+        panic!("{answer:?}");
+    };
+    let said = format!("{error:?}");
+    assert!(
+        said.contains("`writer` names the route `cheap`, which the settings do not have"),
+        "{said}"
+    );
+    assert!(opened.asked.lock().unwrap().is_empty());
+}
+
+/// A route whose option the agent refuses fails the step: the session
+/// started for it is ended, and is not the flow's.
+#[test]
+fn a_route_whose_option_is_refused_fails_the_step() {
+    let refused = r#"
+        [[routes]]
+        name = "odd"
+        suits = "Any work."
+        options = { model = "alpha-2", speed = "fast" }
+    "#;
+    let opened = open_routed("route-refused", Kept::InProject, REVIEWED, refused, passing);
+    let session = opened.started("add a flag");
+    let (hosted, detail) = opened.until_doing(session, "stopped");
+    assert_eq!(hosted.attention, Some(Attention::Failed));
+    let detail = detail.unwrap_or_default();
+    assert!(
+        detail.contains("the route `odd` sets `speed` to `fast`, which the agent refused"),
+        "{detail}"
+    );
+    assert!(opened.routes(session).is_empty());
+    opened.until("the session ended", || opened.closed() == 1);
 }
