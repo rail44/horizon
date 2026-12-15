@@ -51,24 +51,10 @@ pub(crate) fn inventory_of<P: SessionPlugin>(
     running.iter().map(|running| (P::KIND, running.session))
 }
 
-/// Brings `model` to what the runtimes run: `inventory` for every kind,
-/// and what each says of where its sessions work and what they came
-/// from.
-pub(crate) fn take_in(
-    model: &mut Workspace,
-    inventory: SessionInventory,
-    running: &[Running],
-) -> Result<(), String> {
+/// Brings `model` to what the runtimes run: `inventory` for every kind.
+pub(crate) fn take_in(model: &mut Workspace, inventory: SessionInventory) -> Result<(), String> {
     model
         .reconcile_session_inventory(&inventory)
-        .map_err(|error| error.to_string())?;
-    for running in running {
-        if let Some(directory) = &running.directory {
-            model.set_session_directory(running.session, directory.clone());
-        }
-        if let Some(parent) = running.parent {
-            model.set_session_parent(running.session, parent);
-        }
-    }
-    Ok(())
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
