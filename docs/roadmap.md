@@ -46,6 +46,11 @@ the `horizon` command line.
   fetching and unpacking ([design](extension-threads-design.md)). Built;
   open: telling which extension holds the UI thread, and whether the
   agent's ACP client moves too.
+- **Standard interfaces at the extension boundary.** Proposed, not
+  decided: where WASI has an interface for a capability, an extension
+  imports it, and the shell composes an adapter over `horizon:ui` into
+  the extension as it loads it; first `wasi:http@0.3.0` over
+  `network.fetch` ([design](standard-interfaces-design.md)).
 - **Tests.** Moving from example tests to one place per fact of the
   specification (a Quint model, property tests, shared scenario
   harnesses, cargo-mutants to check a replacement). Open: the
