@@ -33,7 +33,7 @@
 //! construction: the generators share `horizon_wire::schema_check`'s sort
 //! helper, so the shared `$defs` stay byte-comparable.
 
-use std::path::Path;
+use std::path::PathBuf;
 
 use schemars::generate::SchemaSettings;
 use serde_json::{Value, json};
@@ -46,6 +46,11 @@ use horizon_wire::schema_check::{PROTOCOL_VERSION_KEY, sort_object_keys};
 use horizon_wire::{ClientHello, HubError};
 
 const ARTIFACT_RELATIVE_PATH: &str = "schema/terminal-wire.json";
+
+/// The package's own directory, as cargo gives it to a test it runs.
+fn package_dir() -> PathBuf {
+    PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"))
+}
 
 /// One canonical document: the hub's method signatures, the channel
 /// payload vocabularies, and every named type collected once under
@@ -122,7 +127,7 @@ fn generate_wire_schema() -> Value {
 fn committed_wire_schema_artifact_is_current() {
     let mut generated = serde_json::to_string_pretty(&generate_wire_schema()).unwrap();
     generated.push('\n');
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(ARTIFACT_RELATIVE_PATH);
+    let path = package_dir().join(ARTIFACT_RELATIVE_PATH);
 
     if std::env::var_os("HORIZON_BLESS_WIRE_SCHEMA").is_some() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();

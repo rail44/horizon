@@ -28,7 +28,7 @@ use horizon_ui::{App, Component};
 /// The component of the extension in `plugins/<name>`, where cargo builds
 /// it.
 fn component(name: &str) -> PathBuf {
-    let built = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
+    let built = support::package_dir().join(format!(
         "target/wasm32-wasip2/debug/horizon_{name}_plugin.wasm"
     ));
     assert!(

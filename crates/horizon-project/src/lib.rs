@@ -153,6 +153,11 @@ pub fn sanitized(project_root: &Path) -> String {
 mod tests {
     use super::*;
 
+    /// The package's own directory, as cargo gives it to a test it runs.
+    fn package_dir() -> PathBuf {
+        PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"))
+    }
+
     #[test]
     fn a_project_is_found_from_its_files_as_git_finds_it() {
         let scratch = tempfile::tempdir().unwrap();
@@ -184,11 +189,11 @@ mod tests {
     /// (which may be a worktree).
     #[test]
     fn a_project_found_from_its_files_is_the_one_git_names() {
-        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let Some(named) = project_root(here) else {
+        let here = package_dir();
+        let Some(named) = project_root(&here) else {
             return;
         };
-        let read = project_root_from_files(here).and_then(|root| root.canonicalize().ok());
+        let read = project_root_from_files(&here).and_then(|root| root.canonicalize().ok());
         assert_eq!(read, Some(named));
     }
 

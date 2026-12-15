@@ -31,7 +31,7 @@ use support::OnTheShell;
 /// The component of the extension built from `plugins/<name>`, where
 /// cargo builds it.
 fn built(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+    support::package_dir().join(format!(
         "target/wasm32-wasip2/debug/horizon_{name}_plugin.wasm"
     ))
 }
@@ -54,7 +54,7 @@ fn fixture_provider() -> PathBuf {
 /// The extensions the shell comes with, found as an executable in
 /// `target/debug` finds them.
 fn own() -> Vec<PathBuf> {
-    horizon::extension::own_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug"))
+    horizon::extension::own_in(&support::package_dir().join("target/debug"))
 }
 
 /// A directory of the test's own, `name` in it, there and empty.
@@ -1733,7 +1733,7 @@ fn what_an_extensions_command_answers_or_refuses_is_the_answer() {
 /// environment it inherits: a test that calls this is the only one in its
 /// process.
 fn offline_agent() -> (PathBuf, Arc<horizon::agent_program::AgentProgram>) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = support::package_dir();
     let program = root.join("target/debug/rad-agent");
     assert!(
         program.is_file(),

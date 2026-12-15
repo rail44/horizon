@@ -39,7 +39,7 @@ struct Opened {
 
 /// The scripted agent, where cargo builds it.
 fn scripted() -> std::path::PathBuf {
-    let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/horizon-scripted-agent");
+    let program = support::package_dir().join("target/debug/horizon-scripted-agent");
     assert!(
         program.is_file(),
         "no {}: run `cargo build --workspace` first",
@@ -157,7 +157,7 @@ fn open_shell_opening(more: &[&str], opening: Opening) -> Opened {
     // process: the agent's keeps the ACP registry there.)
     let data = std::env::temp_dir().join(format!("horizon-agent-view-{}", std::process::id()));
     unsafe { std::env::set_var("HORIZON_DATA_HOME", &data) };
-    let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/wasm32-wasip2/debug");
+    let built = support::package_dir().join("target/wasm32-wasip2/debug");
     let mut extensions = vec![
         built.join("horizon_agent_plugin.wasm"),
         built.join("horizon_status_bar_plugin.wasm"),
@@ -2463,8 +2463,7 @@ impl Drop for ReadAgain {
 }
 
 fn agent_built() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("target/wasm32-wasip2/debug/horizon_agent_plugin.wasm")
+    support::package_dir().join("target/wasm32-wasip2/debug/horizon_agent_plugin.wasm")
 }
 
 #[test]
