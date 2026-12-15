@@ -409,6 +409,17 @@ impl Start {
     }
 }
 
+/// What `shown_already` does with the pane it finds: the command line
+/// makes its view again; the view chooser and the file finder leave it as
+/// it is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    /// Make the view again (`remake_pane`).
+    Remake,
+    /// Leave the view as it is.
+    Keep,
+}
+
 /// Where a new pane goes: a new tab, or beside what the cursor is on.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Placement {
@@ -1262,25 +1273,29 @@ impl Shell {
     }
 
     /// The pane that shows `plugin` already, anywhere in the workspace, if
-    /// there is one: it is made again, and, when `activate`, revealed with
-    /// the keys -- out of workspace mode when `leaving_workspace_mode`.
-    /// `true` when there was one.
+    /// there is one: `what` makes its view again or leaves it as it is,
+    /// and, when `activate`, it is revealed with the keys -- out of
+    /// workspace mode when `leaving_workspace_mode`. `true` when there was
+    /// one.
     fn shown_already(
         &self,
         plugin: &horizon_workspace::PluginPane,
         activate: bool,
         leaving_workspace_mode: bool,
+        what: Shown,
     ) -> bool {
-        let shown = self.model.with_untracked(|model| {
+        let found = self.model.with_untracked(|model| {
             (model.all_pane_ids().into_iter()).find(|pane| {
                 (model.pane_plugin(*pane))
                     .is_some_and(|shown| shown.name == plugin.name && shown.state == plugin.state)
             })
         });
-        let Some(pane) = shown else {
+        let Some(pane) = found else {
             return false;
         };
-        self.remake_pane(pane);
+        if what == Shown::Remake {
+            self.remake_pane(pane);
+        }
         if activate {
             self.change(|model| {
                 if leaving_workspace_mode {
@@ -1294,9 +1309,9 @@ impl Shell {
 
     /// A new pane at `placement` showing the plugin `plugin`, or the pane
     /// that shows it already: revealed with the keys, out of workspace
-    /// mode, and made again.
+    /// mode, leaving its view as it is.
     pub fn create_plugin(&self, plugin: horizon_workspace::PluginPane, placement: Placement) {
-        if self.shown_already(&plugin, true, true) {
+        if self.shown_already(&plugin, true, true, Shown::Keep) {
             return;
         }
         self.change(|model| {

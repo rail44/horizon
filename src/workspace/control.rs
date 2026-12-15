@@ -11,7 +11,7 @@ use horizon_workspace::commands::{CommandId, core_commands};
 use horizon_workspace::types::{Attention, SessionActivity};
 use horizon_workspace::{PaneId, PluginPane, SessionId, SessionKind, Workspace, parse_session_id};
 
-use super::{Shell, Start, plugins};
+use super::{Shell, Shown, Start, plugins};
 use crate::plugin::{Begins, Given, Plugin as _, SessionPlugin as _};
 use crate::preview::Target;
 use crate::terminal::plugin::TerminalPlugin;
@@ -216,7 +216,7 @@ impl Shell {
         if let Some(Some(target)) = plugins::previewed(&made) {
             return self.open_preview(target, split, activate);
         }
-        if self.shown_already(&made, activate, false) {
+        if self.shown_already(&made, activate, false, Shown::Remake) {
             return Ok(EnvelopeBody::Ok { session_id: None });
         }
         self.opened(|model| match split {

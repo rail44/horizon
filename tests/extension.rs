@@ -481,6 +481,8 @@ fn a_view_chosen_that_a_pane_shows_already_is_that_panes() {
     std::env::set_current_dir(&directory).unwrap();
     opened.choose_markdown("a.m", "Page A");
     let pane = opened.model(Workspace::cursor_pane_id).expect("the pane");
+    let element = opened.shell.pane_element(pane);
+    assert!(element.is_some(), "the pane's view");
     opened.choose_markdown("index", "written 2026-11-08");
     let panes = opened.model(|model| model.all_pane_ids().len());
     assert_ne!(opened.model(Workspace::cursor_pane_id), Some(pane));
@@ -490,6 +492,11 @@ fn a_view_chosen_that_a_pane_shows_already_is_that_panes() {
     });
     assert_eq!(opened.model(|model| model.all_pane_ids().len()), panes);
     assert!(opened.text().contains("Page A"), "{}", opened.text());
+    assert_eq!(
+        opened.shell.pane_element(pane),
+        element,
+        "the pane's view is the one it had"
+    );
 }
 
 /// A view chosen on a state no pane shows is a new pane.
