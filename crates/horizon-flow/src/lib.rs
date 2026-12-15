@@ -12,5 +12,5 @@
 mod definition;
 mod flow;
 
-pub use definition::{Definition, Outcome, Session, Step};
+pub use definition::{Declared, Definition, Outcome, Session, Step, declared_from_toml};
 pub use flow::{ASKS, By, DONE, Do, Flow, Place, Question, Record, Routed, UNEXPECTED, Why};

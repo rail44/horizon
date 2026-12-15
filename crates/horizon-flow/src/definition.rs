@@ -20,7 +20,12 @@ pub struct Definition {
     pub steps: BTreeMap<String, Step>,
 }
 
-/// A session that takes part in a flow.
+/// The sessions kept across flows that a flow's steps can ask, by their
+/// names: declared apart from any flow.
+pub type Declared = BTreeMap<String, Session>;
+
+/// A session that takes part in a flow, or one declared to be kept across
+/// flows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Session {
@@ -113,34 +118,52 @@ impl Step {
     }
 }
 
+/// The sessions kept across flows that `text` declares, as TOML: a table
+/// each, by its name.
+pub fn declared_from_toml(text: &str) -> Result<Declared, String> {
+    toml::from_str(text).map_err(|error| error.to_string())
+}
+
 impl Definition {
-    /// The flow written as TOML in `text`, checked; or what is wrong with
-    /// it.
-    pub fn from_toml(text: &str) -> Result<Self, String> {
+    /// The flow written as TOML in `text`, checked where `declared` are
+    /// the sessions kept across flows; or what is wrong with it.
+    pub fn from_toml(text: &str, declared: &Declared) -> Result<Self, String> {
         let definition: Self = toml::from_str(text).map_err(|error| error.to_string())?;
-        definition.check()?;
+        definition.check(declared)?;
         Ok(definition)
     }
 
-    /// The flow written as JSON in `text`, checked; or what is wrong with
-    /// it.
-    pub fn from_json(text: &str) -> Result<Self, String> {
+    /// The flow written as JSON in `text`, checked as [`Self::from_toml`]
+    /// checks; or what is wrong with it.
+    pub fn from_json(text: &str, declared: &Declared) -> Result<Self, String> {
         let definition: Self = serde_json::from_str(text).map_err(|error| error.to_string())?;
-        definition.check()?;
+        definition.check(declared)?;
         Ok(definition)
+    }
+
+    /// The sessions of `declared` its steps ask: those they name that
+    /// are none of its own.
+    pub fn kept(&self, declared: &Declared) -> Declared {
+        (self.steps.values())
+            .filter(|step| !self.sessions.contains_key(&step.session))
+            .filter_map(|step| declared.get_key_value(&step.session))
+            .map(|(name, session)| (name.clone(), session.clone()))
+            .collect()
     }
 
     /// Everything that keeps the flow from being carried out, a line
-    /// each.
-    pub fn check(&self) -> Result<(), String> {
+    /// each. A session a step asks is one of the flow's own, else one of
+    /// `declared`.
+    pub fn check(&self, declared: &Declared) -> Result<(), String> {
         let mut wrong = Vec::new();
         if !self.steps.contains_key(&self.start) {
             wrong.push(format!("`start` names `{}`, which is no step", self.start));
         }
         for (name, step) in &self.steps {
-            if !self.sessions.contains_key(&step.session) {
+            if !self.sessions.contains_key(&step.session) && !declared.contains_key(&step.session) {
                 wrong.push(format!(
-                    "the step `{name}` asks `{}`, which is no session",
+                    "the step `{name}` asks `{}`, which is no session of the flow's, and none \
+                     kept across flows",
                     step.session
                 ));
             }
@@ -409,7 +432,7 @@ pub(crate) mod tests {
     "#;
 
     fn refused(text: &str) -> String {
-        Definition::from_toml(text).expect_err("the flow is refused")
+        Definition::from_toml(text, &Declared::new()).expect_err("the flow is refused")
     }
 
     /// A flow of one session, whose steps are `steps`.
@@ -422,7 +445,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_flow_of_the_design_is_read() {
-        let flow = Definition::from_toml(REVIEWED).expect("the flow");
+        let flow = Definition::from_toml(REVIEWED, &Declared::new()).expect("the flow");
         assert_eq!(flow.start, "implement");
         assert_eq!(flow.steps["fix"].max, Some(3));
         assert_eq!(flow.steps["review"].on["pass"].next, ["gate"]);
@@ -436,16 +459,42 @@ pub(crate) mod tests {
             "[sessions.reviewer]\nroute = \"hard\"",
             1,
         );
-        let flow = Definition::from_toml(&text).expect("the flow");
+        let flow = Definition::from_toml(&text, &Declared::new()).expect("the flow");
         assert_eq!(flow.sessions["reviewer"].route.as_deref(), Some("hard"));
         assert_eq!(flow.sessions["implementer"].route, None);
     }
 
     #[test]
+    fn a_step_asks_a_session_kept_across_flows() {
+        let text = REVIEWED.replacen("session = \"reviewer\"", "session = \"owner\"", 1);
+        let said = refused(&text);
+        assert!(
+            said.contains("`review` asks `owner`, which is no session"),
+            "{said}"
+        );
+        let owner = Session {
+            role: "Owns the domain.".to_string(),
+            route: Some("hard".to_string()),
+        };
+        let declared = Declared::from([
+            ("owner".to_string(), owner.clone()),
+            ("implementer".to_string(), owner.clone()),
+            ("other".to_string(), owner.clone()),
+        ]);
+        let flow = Definition::from_toml(&text, &declared).expect("the flow");
+        // (One of the flow's own of a name is the flow's, and one no
+        // step asks is not the flow's to keep.)
+        assert_eq!(
+            flow.kept(&declared),
+            Declared::from([("owner".to_string(), owner)])
+        );
+    }
+
+    #[test]
     fn a_flow_reads_the_same_from_json() {
-        let flow = Definition::from_toml(REVIEWED).expect("the flow");
+        let flow = Definition::from_toml(REVIEWED, &Declared::new()).expect("the flow");
         let json = serde_json::to_string(&flow).expect("as JSON");
-        assert_eq!(Definition::from_json(&json), Ok(flow));
+        assert_eq!(Definition::from_json(&json, &Declared::new()), Ok(flow));
     }
 
     #[test]
@@ -493,7 +542,7 @@ pub(crate) mod tests {
              [steps.b]\nsession = \"s\"\nprompt = \"\"\non.again = { when = \"\", next = \"a\" }\n\
              on.over = { when = \"\" }",
         );
-        assert!(Definition::from_toml(&text).is_ok());
+        assert!(Definition::from_toml(&text, &Declared::new()).is_ok());
     }
 
     #[test]
@@ -571,13 +620,13 @@ pub(crate) mod tests {
 
     #[test]
     fn steps_started_side_by_side_that_come_to_a_join_are_read() {
-        let flow = Definition::from_toml(SIDE_BY_SIDE).expect("the flow");
+        let flow = Definition::from_toml(SIDE_BY_SIDE, &Declared::new()).expect("the flow");
         assert_eq!(flow.steps["plan"].next, ["front", "back"]);
         assert!(flow.steps["merge"].join);
         let json = serde_json::to_string(&flow).expect("as JSON");
         assert!(json.contains(r#""next":["front","back"]"#), "{json}");
         assert!(json.contains(r#""next":"merge""#), "{json}");
-        assert_eq!(Definition::from_json(&json), Ok(flow));
+        assert_eq!(Definition::from_json(&json, &Declared::new()), Ok(flow));
     }
 
     #[test]
@@ -588,7 +637,10 @@ pub(crate) mod tests {
              [steps.b]\nsession = \"t\"\nprompt = \"\"\nnext = \"d\"\n\
              [steps.c]\nsession = \"u\"\nprompt = \"\"\nnext = \"d\"\n\
              [steps.d]\nsession = \"s\"\nprompt = \"\"\njoin = true");
-        assert_eq!(Definition::from_toml(&text).map(|_| ()), Ok(()));
+        assert_eq!(
+            Definition::from_toml(&text, &Declared::new()).map(|_| ()),
+            Ok(())
+        );
     }
 
     #[test]

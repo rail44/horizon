@@ -1210,3 +1210,199 @@ fn a_route_whose_option_is_refused_fails_the_step() {
     assert!(opened.routes(session).is_empty());
     opened.until("the session ended", || opened.closed() == 1);
 }
+
+/// The flow `reviewed` whose review is asked of `owner`, a session that
+/// is none of its own.
+fn reviewed_by_owner() -> String {
+    REVIEWED
+        .replace("[sessions.reviewer]\nrole = \"Reviews the change.\"\n", "")
+        .replace("session = \"reviewer\"", "session = \"owner\"")
+}
+
+/// One route, which every session is started by.
+const ONE_ROUTE: &str = r#"
+[[routes]]
+name = "everyday"
+suits = "Any work."
+"#;
+
+/// `owner`, declared as a session kept across flows.
+const OWNER: &str = "[owner]\nrole = \"Owns the domain.\"\nroute = \"everyday\"\n";
+
+impl Opened {
+    /// Declares the sessions kept across flows as `text` does, in the
+    /// project (`.horizon/sessions.toml`).
+    fn declare(&self, text: &str) {
+        std::fs::write(self.project().join(".horizon/sessions.toml"), text).unwrap();
+    }
+
+    /// The sessions the agent was asked to end.
+    fn closed_sessions(&self) -> String {
+        let requests = std::fs::read_to_string(self.scratch.join("requests.jsonl"));
+        (requests.unwrap_or_default().lines())
+            .filter(|line| line.contains("\"session/close\""))
+            .collect()
+    }
+
+    /// Waits for the session list to say `line` of `session`.
+    fn until_said(&self, session: SessionId, line: &str) {
+        self.until(line, || {
+            (self.doing(session).and_then(|(_, detail)| detail))
+                .is_some_and(|detail| detail.contains(line))
+        });
+    }
+}
+
+/// A session kept across flows is started by the first flow that asks
+/// it, and is the next flow's too: no flow's end ends it.
+#[test]
+fn a_session_kept_across_flows_is_the_next_flows_too() {
+    let flow = reviewed_by_owner();
+    let opened = open_routed("kept-next", Kept::InProject, &flow, ONE_ROUTE, passing);
+    opened.declare(OWNER);
+    let first = opened.started("add a flag");
+    opened.until_doing(first, "finished");
+    let second = opened.started("add another");
+    opened.until_doing(second, "finished");
+
+    let owner = opened.session_of(first, "owner");
+    assert_eq!(opened.session_of(second, "owner"), owner);
+    assert_ne!(
+        opened.session_of(first, "writer"),
+        opened.session_of(second, "writer")
+    );
+    // It was started by the route it is declared with, by the first.
+    let route = |flow| {
+        (opened.routes(flow).into_iter())
+            .find(|(name, _, _)| name == "owner")
+            .map(|(_, route, by)| (route, by))
+    };
+    assert_eq!(
+        route(first),
+        Some(("everyday".to_string(), "definition".to_string()))
+    );
+    assert_eq!(route(second), Some((String::new(), String::new())));
+    // Each flow's own session ended with it, and the one kept did not.
+    opened.until("the writers ended", || opened.closed() == 2);
+    let closed = opened.closed_sessions();
+    assert!(!closed.contains(&owner), "{closed}");
+    // The second flow's review is a turn of the session the first's was.
+    let asked = opened.asked.lock().unwrap().clone();
+    let said = asked[3].2["state"]["said"].as_str().unwrap_or_default();
+    assert!(said.contains("answer to: "), "{said}");
+}
+
+/// A step that asks a session kept across flows waits while another flow
+/// asks it, a stop that session can be answered at included, and goes on
+/// once that flow has gone on from its step.
+#[test]
+fn a_step_waits_its_turn_at_a_session_kept_across_flows() {
+    let flow = reviewed_by_owner();
+    // The first review asks; every turn else is as the flows hope.
+    let decides = |body: &Value, before: usize| match before {
+        1 => ("asks", 0.9),
+        _ => passing(body, before),
+    };
+    let opened = open_routed("kept-waits", Kept::InProject, &flow, ONE_ROUTE, decides);
+    opened.declare(OWNER);
+    let first = opened.started("add a flag");
+    opened.until_doing(first, "stopped");
+    let second = opened.started("add another");
+    opened.until_said(
+        second,
+        "waits for the session `owner`, which another flow asks",
+    );
+    let (hosted, _) = opened.doing(second).unwrap();
+    assert_eq!((hosted.state.as_str(), hosted.attention), ("review", None));
+    // (It has not been asked: the owner has the first flow's review only.)
+    assert_eq!(opened.asked.lock().unwrap().len(), 3);
+
+    let owner = opened.session_of(first, "owner");
+    let answer = opened.open_session(&first.as_uuid().to_string(), None);
+    std::assert_matches!(answer, EnvelopeBody::Answered { ref text } if text == "owner", "{answer:?}");
+    let answer = opened.run("agent", "send", &[&owner, "it is fine"]);
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+    opened.until_doing(first, "finished");
+    opened.until_doing(second, "finished");
+    assert_eq!(opened.session_of(second, "owner"), owner);
+}
+
+/// A flow given up asks its session kept across flows no more: the step
+/// that waited for it goes on, and the session is not ended.
+#[test]
+fn a_flow_given_up_lets_the_next_ask_the_session_kept() {
+    let flow = reviewed_by_owner();
+    let decides = |body: &Value, before: usize| match before {
+        1 => ("asks", 0.9),
+        _ => passing(body, before),
+    };
+    let opened = open_routed("kept-given-up", Kept::InProject, &flow, ONE_ROUTE, decides);
+    opened.declare(OWNER);
+    let first = opened.started("add a flag");
+    opened.until_doing(first, "stopped");
+    let owner = opened.session_of(first, "owner");
+    let second = opened.started("add another");
+    opened.until_said(second, "waits for the session `owner`");
+    opened.shell.terminate_hosted(first);
+    opened.until_doing(second, "finished");
+    assert_eq!(opened.session_of(second, "owner"), owner);
+    opened.until("the writers ended", || opened.closed() == 2);
+    let closed = opened.closed_sessions();
+    assert!(!closed.contains(&owner), "{closed}");
+}
+
+/// A session kept across flows that its person ended is started anew by
+/// the next step that asks it.
+#[test]
+fn a_session_kept_that_ended_is_started_anew() {
+    let flow = reviewed_by_owner();
+    let decides = |body: &Value, before: usize| match before {
+        1 => ("asks", 0.9),
+        _ => passing(body, before),
+    };
+    let opened = open_routed("kept-ended", Kept::InProject, &flow, ONE_ROUTE, decides);
+    opened.declare(OWNER);
+    let first = opened.started("add a flag");
+    opened.until_doing(first, "stopped");
+    let owner = opened.session_of(first, "owner");
+    // Its person opens it, and ends it: the flow that asked it fails.
+    opened.open_session(&first.as_uuid().to_string(), None);
+    opened.until("the session's pane", || opened.shows(&owner));
+    let held = SessionId::from_uuid(uuid::Uuid::parse_str(&owner).unwrap());
+    opened.shell.terminate_hosted(held);
+    opened.until_said(first, "the session `owner` ended");
+
+    let second = opened.started("add another");
+    opened.until_doing(second, "finished");
+    assert_ne!(opened.session_of(second, "owner"), owner);
+}
+
+/// A flow whose step asks a session that is neither its own nor declared,
+/// or one declared with no route, is not started.
+#[test]
+fn a_flow_of_a_session_not_kept_as_it_is_to_be_is_not_started() {
+    let flow = reviewed_by_owner();
+    let opened = open_routed("kept-wrong", Kept::InProject, &flow, ONE_ROUTE, passing);
+    let refused = |opened: &Opened| {
+        let answer = opened.start("add a flag");
+        let EnvelopeBody::Error(error) = &answer else {
+            panic!("{answer:?}");
+        };
+        format!("{error:?}")
+    };
+    let said = refused(&opened);
+    assert!(
+        said.contains("`review` asks `owner`, which is no session of the flow's, and none kept"),
+        "{said}"
+    );
+    opened.declare("[owner]\nrole = \"Owns the domain.\"\n");
+    let said = refused(&opened);
+    assert!(
+        said.contains("the session `owner`, kept across flows, names no route"),
+        "{said}"
+    );
+    opened.declare("[owner]\nrole = \"Owns the domain.\"\nroute = \"cheap\"\n");
+    let said = refused(&opened);
+    assert!(said.contains("`owner` names the route `cheap`"), "{said}");
+    assert!(opened.asked.lock().unwrap().is_empty());
+}

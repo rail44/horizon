@@ -14,6 +14,10 @@
 //!   one its definition names, else the one the decision model picks for
 //!   what the session is asked first, else the first.
 //!
+//! - A session a step asks that is none of the flow's own is one kept
+//!   across flows (`kept`): the same session for every flow of the
+//!   repository, asked by one at a time, and not ended with the flow.
+//!
 //! - A flow that stopped where its session can be answered goes on once
 //!   it has been: the session's next turn the flow has not been told the
 //!   end of, whoever prompted it, is told as the step's. The session is answered in its own pane
@@ -32,7 +36,7 @@ use std::pin::Pin;
 use std::rc::Rc;
 use std::task::Poll;
 
-use horizon_flow::{By, Definition, Do, Question, Record, Routed, Why};
+use horizon_flow::{By, Declared, Definition, Do, Question, Record, Routed, Why};
 use horizon_session_model::turn;
 use horizon_ui::guest::bindings::horizon::ui::{session_control, settings};
 use serde::Deserialize;
@@ -40,6 +44,7 @@ use serde_json::{Value, json};
 
 use crate::flows::horizon_ext::agent::sessions::{self, Session, SessionStart};
 use crate::flows::horizon_ext::credentials::http;
+use crate::kept;
 use crate::running::Running;
 
 /// The extension's settings (`[extension.flows]`).
@@ -122,11 +127,17 @@ pub fn decision() -> Result<Decision, String> {
     })
 }
 
-/// What keeps `definition`'s sessions from being started by the routes
-/// it names, said before the flow is started.
-pub fn check_routes(definition: &Definition) -> Result<(), String> {
+/// What keeps `definition`'s sessions, and those kept across flows its
+/// steps ask (`kept`), from being started by the routes they name, said
+/// before the flow is started. One kept across flows is to name one.
+pub fn check_routes(definition: &Definition, kept: &Declared) -> Result<(), String> {
     let routes = settings()?.routes;
-    let wrong: Vec<String> = (definition.sessions.iter())
+    let unnamed = (kept.iter())
+        .filter(|(_, session)| session.route.is_none())
+        .map(|(name, _)| {
+            format!("the session `{name}`, kept across flows, names no route (`route`)")
+        });
+    let wrong: Vec<String> = (definition.sessions.iter().chain(kept))
         .filter_map(|(name, session)| Some((name, session.route.as_ref()?)))
         .filter(|(_, route)| !routes.iter().any(|known| known.name == **route))
         .map(|(name, route)| {
@@ -134,6 +145,7 @@ pub fn check_routes(definition: &Definition) -> Result<(), String> {
                 "the session `{name}` names the route `{route}`, which the settings do not have"
             )
         })
+        .chain(unnamed)
         .collect();
     match wrong.is_empty() {
         true => Ok(()),
@@ -153,7 +165,7 @@ async fn routed<'a>(
 ) -> Result<(&'a Route, Routed), String> {
     let (named, role) = {
         let flow = running.flow.borrow();
-        let session = &flow.definition().sessions[name];
+        let session = flow.written(name);
         (session.route.clone(), session.role.clone())
     };
     let by = |route: &'a Route, by, why| {
@@ -313,27 +325,25 @@ pub async fn end_sessions(running: &Running) {
     }
 }
 
-/// The flow's session `name`: the one started for it, else a new one,
-/// with its role as its instructions, started by a route where the
-/// settings have any ([`routed`]: `prompt` is the first it is asked).
-async fn session_of(running: &Running, name: &str, prompt: &str) -> Result<Session, String> {
-    let started = running.flow.borrow().session(name).map(str::to_string);
-    if let Some(id) = started {
-        return sessions::resume(id).await;
-    }
+/// Starts a session for the flow's `name`, to work in `directory`: with
+/// its role as its instructions, and by a route where the settings have
+/// any ([`routed`]: `prompt` is the first it is asked).
+async fn start(
+    running: &Running,
+    name: &str,
+    directory: &str,
+    prompt: &str,
+) -> Result<(Session, Option<Routed>), String> {
     let routes = settings()?.routes;
     let route = match routes.is_empty() {
         true => None,
         false => Some(routed(running, name, prompt, &routes).await?),
     };
-    let start = {
-        let flow = running.flow.borrow();
-        SessionStart {
-            agent: route.as_ref().and_then(|(route, _)| route.agent.clone()),
-            directory: flow.directory().to_string(),
-            instructions: Some(flow.definition().sessions[name].role.clone()),
-            read_only_tools: false,
-        }
+    let start = SessionStart {
+        agent: route.as_ref().and_then(|(route, _)| route.agent.clone()),
+        directory: directory.to_string(),
+        instructions: Some(running.flow.borrow().written(name).role.clone()),
+        read_only_tools: false,
     };
     let session = sessions::start(start).await?;
     // (A session a route's option is refused of is not the flow's: it is
@@ -347,17 +357,70 @@ async fn session_of(running: &Running, name: &str, prompt: &str) -> Result<Sessi
             ));
         }
     }
+    Ok((session, route.map(|(_, routed)| routed)))
+}
+
+/// The flow's own session `name`: the one started for it, else a new
+/// one.
+async fn session_of(running: &Running, name: &str, prompt: &str) -> Result<Session, String> {
+    let started = running.flow.borrow().session(name).map(str::to_string);
+    if let Some(id) = started {
+        return sessions::resume(id).await;
+    }
+    let directory = running.flow.borrow().directory().to_string();
+    let (session, route) = start(running, name, &directory, prompt).await?;
     running.note(Record::Session {
         name: name.to_string(),
         id: session.id(),
-        route: route.map(|(_, routed)| routed),
+        route,
     });
     Ok(session)
 }
 
-/// The flow's session `name`, held from here for as long as the flow is
-/// kept: started, where it has not been, to be asked `prompt` first.
-async fn held(running: &Running, name: &str, prompt: &str) -> Result<Rc<Session>, String> {
+/// The session kept across flows that the flow's steps ask as `name`,
+/// once it is the flow's to ask at `step` ([`kept::turn`]): the one
+/// there is, else a new one, in the flow's repository.
+async fn kept_session(
+    running: &Running,
+    step: &str,
+    name: &str,
+    prompt: &str,
+) -> Result<Rc<Session>, String> {
+    let repository = crate::found::repository(running.flow.borrow().directory());
+    let kept = kept::of(&repository, name);
+    kept::turn(running, step, &kept).await;
+    let (session, route) = match kept::session(&kept).await {
+        Some(session) => (session, None),
+        None => {
+            let (session, route) = start(running, name, kept.directory(), prompt).await?;
+            (kept::started(&kept, session), route)
+        }
+    };
+    // (The flow's log says which session it asked, and by which route
+    // where it is the one that started it.)
+    let id = session.id();
+    if running.flow.borrow().session(name) != Some(id.as_str()) {
+        running.note(Record::Session {
+            name: name.to_string(),
+            id,
+            route,
+        });
+    }
+    Ok(session)
+}
+
+/// The session the flow's `step` asks as `name`: its own, held from here
+/// for as long as the flow is kept and started, where it has not been, to
+/// be asked `prompt` first; or the one kept across flows.
+async fn held(
+    running: &Running,
+    step: &str,
+    name: &str,
+    prompt: &str,
+) -> Result<Rc<Session>, String> {
+    if running.flow.borrow().keeps(name) {
+        return kept_session(running, step, name, prompt).await;
+    }
     let held = running.sessions.borrow().get(name).cloned();
     if let Some(session) = held {
         return Ok(session);
@@ -413,7 +476,7 @@ async fn ask(
     marker: &str,
     prompt: &str,
 ) -> Result<String, String> {
-    let session = held(running, name, prompt).await?;
+    let session = held(running, step, name, prompt).await?;
     let (past, mut coming) = session.messages();
     let mut seen: Vec<Value> = (past.iter())
         .filter_map(|message| serde_json::from_str(message).ok())
@@ -463,7 +526,7 @@ async fn answered(
     nth: usize,
 ) -> Result<String, String> {
     // (A session the flow stopped at has been started, and asked.)
-    let session = held(running, name, "").await?;
+    let session = held(running, step, name, "").await?;
     let (past, mut coming) = session.messages();
     let mut seen: Vec<Value> = (past.iter())
         .filter_map(|message| serde_json::from_str(message).ok())

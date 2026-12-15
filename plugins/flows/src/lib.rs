@@ -7,6 +7,8 @@
 //!
 //! A flow kept as a file is found by its name (`found`). What carries it
 //! out is `drive`; what is kept of it, and where, `running`.
+//! A session a step asks that is none of the flow's own is one kept across
+//! flows (`kept`).
 //!
 //! The decision model that tells how a step's turn ended is this
 //! extension's own, in its settings; the key it is asked with is the
@@ -23,6 +25,7 @@
 
 mod drive;
 mod found;
+mod kept;
 mod running;
 mod shown;
 
@@ -326,12 +329,14 @@ mod flows {
 
         /// Gives the flow up: it is carried out no further, and the
         /// sessions it started end, as they did already where it ended
-        /// of itself.
+        /// of itself. Those kept across flows do not: it asks them no
+        /// more.
         async fn terminate(&self) {
             let Some(running) = running::running(&self.id) else {
                 return;
             };
             running.stop();
+            crate::kept::release_all(&self.id);
             if !running.flow.borrow().finished() {
                 drive::end_sessions(&running).await;
             }
@@ -355,21 +360,24 @@ mod flows {
                     _ => return Err(format!("a flow takes no `--{name}`")),
                 }
             }
+            let declared = found::declared(&start.directory)?;
             let definition = match (start.variant, written) {
-                (Some(name), None) => found::named(&name, &start.directory)?,
-                (None, Some(text)) => found::written(&text)?,
+                (Some(name), None) => found::named(&name, &start.directory, &declared)?,
+                (None, Some(text)) => found::written(&text, &declared)?,
                 (Some(_), Some(_)) => {
                     return Err("a flow is named or written out, not both".to_string());
                 }
                 (None, None) => return Err("no flow was named or written out".to_string()),
             };
             drive::decision()?;
-            drive::check_routes(&definition)?;
+            let kept = definition.kept(&declared);
+            drive::check_routes(&definition, &kept)?;
             let id = uuid::Uuid::new_v4().to_string();
             let started = Record::Started {
                 definition,
                 request: start.prompt.unwrap_or_default(),
                 directory: start.directory,
+                kept,
             };
             running::create(&id, &started)?;
             running::begin(&id, vec![started], drive::carry)?;

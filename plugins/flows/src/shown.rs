@@ -39,6 +39,9 @@ pub fn doing(running: &Running, place: &Place) -> Option<String> {
     match place.stopped() {
         Some(stopped) => Some(why(stopped)),
         None if place.joining() => Some("waits for the steps beside it".to_string()),
+        None if let Some(session) = running.waiting(place.step()) => Some(format!(
+            "waits for the session `{session}`, which another flow asks"
+        )),
         None if running.approving(place.step()) => {
             Some("its session waits for an approval".to_string())
         }

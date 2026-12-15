@@ -4,7 +4,7 @@
 //! from its log when it is resumed.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -43,6 +43,9 @@ pub struct Running {
     /// The steps it is at whose sessions wait for an approval (a
     /// `session/request_permission` not answered).
     approving: RefCell<BTreeSet<String>>,
+    /// The steps it is at that wait their turn at a session kept across
+    /// flows, each with the session's name.
+    waiting: RefCell<BTreeMap<String, String>>,
     /// How many of the workspace's sessions of it are held.
     holders: Cell<usize>,
     /// What carries it out is started under: it stops when this goes.
@@ -72,7 +75,24 @@ impl Running {
             self.flow.borrow_mut().take_in(&record);
             self.records.borrow_mut().push(record);
         }
+        crate::kept::release_unneeded(self);
         changed();
+    }
+
+    /// The session kept across flows that `step`, which the flow is at,
+    /// waits its turn at, where it does.
+    pub fn waiting(&self, step: &str) -> Option<String> {
+        self.waiting.borrow().get(step).cloned()
+    }
+
+    pub fn set_waiting(&self, step: &str, at: Option<&str>) {
+        let was = match at {
+            Some(at) => (self.waiting.borrow_mut()).insert(step.to_string(), at.to_string()),
+            None => self.waiting.borrow_mut().remove(step),
+        };
+        if was.as_deref() != at {
+            changed();
+        }
     }
 
     /// Whether the session of `step`, which the flow is at, waits for an
@@ -139,6 +159,7 @@ where
         records: RefCell::new(records),
         sessions: RefCell::new(HashMap::new()),
         approving: RefCell::default(),
+        waiting: RefCell::default(),
         holders: Cell::new(1),
         owner: RefCell::new(None),
     });

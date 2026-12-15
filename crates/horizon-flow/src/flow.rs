@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::definition::Definition;
+use crate::definition::{Declared, Definition, Session};
 
 /// How the turn of a step with no `on` ends when nothing keeps the flow
 /// from going on.
@@ -30,6 +30,10 @@ pub enum Record {
         request: String,
         /// The directory its sessions work in.
         directory: String,
+        /// The sessions kept across flows its steps ask, as they were
+        /// declared when it started.
+        #[serde(default, skip_serializing_if = "Declared::is_empty")]
+        kept: Declared,
     },
     /// The session the definition names `name` was started, as `id`, by
     /// `route` where whoever carries the flow out has routes.
@@ -212,6 +216,7 @@ pub struct Flow {
     definition: Definition,
     request: String,
     directory: String,
+    kept: Declared,
     /// The sessions started, by their names in the definition.
     sessions: BTreeMap<String, String>,
     /// The routes they were started by.
@@ -236,11 +241,12 @@ impl Flow {
             definition,
             request,
             directory,
+            kept,
         }) = records.next()
         else {
             return Err(format!("the flow {id} has no record of its start"));
         };
-        definition.check()?;
+        definition.check(&kept)?;
         let mut flow = Self {
             id: id.to_string(),
             places: vec![Place::entered(
@@ -251,6 +257,7 @@ impl Flow {
             definition,
             request,
             directory,
+            kept,
             sessions: BTreeMap::new(),
             routes: BTreeMap::new(),
             runs: BTreeMap::new(),
@@ -361,6 +368,20 @@ impl Flow {
     /// The directory its sessions work in.
     pub fn directory(&self) -> &str {
         &self.directory
+    }
+
+    /// The session `name` its steps ask, as it is written: the flow's
+    /// own, else the one kept across flows.
+    pub fn written(&self, name: &str) -> &Session {
+        (self.definition.sessions.get(name))
+            .or_else(|| self.kept.get(name))
+            .expect("a flow read is checked: its steps' sessions are written")
+    }
+
+    /// Whether the session `name` is one kept across flows: none of the
+    /// flow's own, which end with it.
+    pub fn keeps(&self, name: &str) -> bool {
+        !self.definition.sessions.contains_key(name) && self.kept.contains_key(name)
     }
 
     /// The session started for the definition's `name`, if one was.
@@ -568,16 +589,41 @@ mod tests {
     use crate::definition::tests::{REVIEWED, SIDE_BY_SIDE};
 
     fn started_as(definition: &str, request: &str) -> Flow {
-        let definition = Definition::from_toml(definition).expect("the flow");
+        let definition = Definition::from_toml(definition, &Declared::new()).expect("the flow");
         Flow::read(
             "f1",
             [Record::Started {
                 definition,
                 request: request.to_string(),
                 directory: "/work".to_string(),
+                kept: Declared::new(),
             }],
         )
         .expect("a flow")
+    }
+
+    #[test]
+    fn a_session_kept_across_flows_is_asked_as_it_was_declared() {
+        let owner = Session {
+            role: "Owns the domain.".to_string(),
+            route: Some("hard".to_string()),
+        };
+        let kept = Declared::from([("owner".to_string(), owner.clone())]);
+        let text = REVIEWED.replacen("session = \"reviewer\"", "session = \"owner\"", 1);
+        let definition = Definition::from_toml(&text, &kept).expect("the flow");
+        let started = Record::Started {
+            definition,
+            request: String::new(),
+            directory: "/work".to_string(),
+            kept,
+        };
+        // (As a line of a log, which is all a flow resumed has of it.)
+        let line = serde_json::to_string(&started).expect("as JSON");
+        let flow =
+            Flow::read("f1", [serde_json::from_str(&line).expect("a record")]).expect("a flow");
+        assert!(flow.keeps("owner") && !flow.keeps("implementer"));
+        assert_eq!(flow.written("owner"), &owner);
+        assert_eq!(flow.written("implementer").route, None);
     }
 
     fn started(request: &str) -> Flow {
@@ -946,6 +992,7 @@ mod tests {
             definition,
             request: "add a flag".to_string(),
             directory: "/work".to_string(),
+            kept: Declared::new(),
         }];
         records.extend(run(&mut flow, "planned", DONE));
         records.push(Record::Session {
