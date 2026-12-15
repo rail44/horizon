@@ -8,9 +8,11 @@ edition = "2024"
 # only ever sees bytes in and commands/updates out over plain channels.
 [dependencies]
 # The terminal engine (docs/terminal-stream-design.md). The binding's
-# commit whose build.rs pins ghostty vt-1.0.2; the build fetches ghostty
-# and runs zig (0.17).
-libghostty-vt = { git = "https://github.com/uzaaft/libghostty-rs", rev = "0d92d01ea5da465961d82f33a3eacbdb40b38a56", features = ["vendored"] }
+# commit whose bindings describe ghostty vt-1.0.2. It links the library
+# `scripts/install-ghostty-vt-prefix.sh` built on this machine, found
+# through `GHOSTTY_DIR`; a rev that moves the engine's version moves that
+# script's with it.
+libghostty-vt = { git = "https://github.com/uzaaft/libghostty-rs", rev = "0d92d01ea5da465961d82f33a3eacbdb40b38a56" }
 # A program's words about its own state come encoded (`core::program_status`).
 base64 = "0.23"
 crossbeam-channel = "0.5"
