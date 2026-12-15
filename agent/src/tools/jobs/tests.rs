@@ -141,13 +141,17 @@ async fn a_command_that_ends_within_the_first_second_is_answered_as_any_call() {
 #[tokio::test]
 async fn no_more_than_the_most_jobs_run_at_once() {
     let (_dir, place) = place();
-    for _ in 0..MAX_RUNNING {
-        let started = call(
+    // Each call waits its first second before it answers, so they start
+    // together rather than one after another.
+    let started = futures::future::join_all((0..MAX_RUNNING).map(|_| {
+        call(
             &place,
             "bash",
             json!({"command": "sleep 30", "run_in_background": true}),
         )
-        .await;
+    }))
+    .await;
+    for started in started {
         assert_eq!(started["termination"], json!("background"), "{started}");
     }
     let refused = call(
@@ -160,8 +164,14 @@ async fn no_more_than_the_most_jobs_run_at_once() {
         refused["message"].as_str().unwrap().contains("bash_stop"),
         "{refused}"
     );
-    for listing in place.jobs().running() {
-        assert!(place.jobs().stop(&listing.id).await);
+    let jobs = place.jobs();
+    let running: Vec<String> = (jobs.running())
+        .into_iter()
+        .map(|listing| listing.id)
+        .collect();
+    let stopped = futures::future::join_all((running.iter()).map(|id| jobs.stop(id))).await;
+    for stopped in stopped {
+        assert!(stopped);
     }
 }
 
