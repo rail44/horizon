@@ -58,10 +58,11 @@ The shell's own; no standard interface carries it:
 
 Standard interfaces carry it; the shell's own part is authority:
 
-- **`network.fetch` → `wasi:http@0.3.0`.** Behind `fetch` the shell
+- **`network.fetch` → `wasi:http`.** Behind `fetch` the shell
   checks each host against `access` and its person's permits, and
   follows redirects so that it can ask for each host one goes to.
-  `wasmtime-wasi-http` 51 implements `wasi:http@0.3.0`; its
+  `wasmtime-wasi-http` 51 implements `wasi:http` of WASI 0.2 and of
+  WASI 0.3 (which of them is open, [WASI 0.3](#wasi-03)); its
   `WasiHttpHooks::send_request` is where each request is sent, and is
   where the host is checked. `wasi:http` does not follow redirects: an
   extension that follows one sends another request, checked there in
@@ -139,7 +140,7 @@ these: each is implemented by the shell itself.
 1. What the manifest's `uses`, `provides` and `background` say read
    from the component's imports and exports instead; the macro writes
    them into the manifest no more. Nothing an extension does changes.
-2. `wasi:http@0.3.0` given by the shell, the host checked in
+2. `wasi:http` given by the shell, the host checked in
    `send_request`; the fixture extension's fetch
    (`plugins/fixture/src/views.rs`) and then the agent's `download`
    (`plugins/agent/src/registry.rs`) move to it; `network` goes.
@@ -147,9 +148,57 @@ these: each is implemented by the shell itself.
    `read-file` caller (`plugins/agent/src/client.rs`) moves to it.
 4. `platform` an environment variable.
 
+## WASI 0.3
+
+`std` on `wasm32-wasip2` imports WASI 0.2.9. Built for `wasm32-wasip3` (Rust 1.100.1), `std`
+imports WASI 0.3.0 alone, and the extensions build unchanged. What was
+found running them (2026-12-15, wasmtime 51.0.1, a minimal component
+for each point beside the extensions' own tests):
+
+- **Thread-local storage.** The wasi-libc Rust 1.100 links gives each
+  component-model task a TLS block of its own, so a `thread_local!` set
+  in one export call is gone in the next. wasi-libc #884 has every task
+  share one; it is in wasi-sdk-35 and not in wasi-sdk-34, which Rust
+  bundles (`src/ci/docker/host-x86_64/dist-various-2/Dockerfile`).
+  The SDK, `reactive_graph` and `any_spawner` keep an instance's state
+  in `thread_local!`. Linked against wasi-sdk-35's libc, TLS persists;
+  that libc uses component context slot 1, which wasmtime accepts only
+  with `Config::wasm_component_model_threading`, a feature its
+  documentation calls very incomplete.
+- **Blocking in a sync-typed export.** A function whose type is not
+  `async` traps if it blocks before returning; the runtime first runs
+  the instance's other ready threads
+  ([Concurrency.md](https://github.com/WebAssembly/component-model/blob/main/design/mvp/Concurrency.md#blocking)).
+  `std::fs::read` on WASI 0.3 waits on the future that ends a
+  `read-via-stream`, and blocks; `allow_blocking_current_thread` makes
+  the open complete in place and not that wait. In an `async func`
+  export the same read completes, also from a future spawned onto it.
+  `events`' exports but `tasks`, and every view's `create`, are not
+  `async`, and markdown, board, wiki and the agent read files in them
+  (`view::read`, `horizon_project::project_root_from_files`). A read in
+  a `tasks` future traps too when it runs while a sync-typed call of the
+  same instance waits.
+- **The background thread.** `wasmtime-wasi`'s WASI 0.3 file write
+  stream calls `tokio::task::spawn_blocking` itself, where its WASI 0.2
+  code enters a runtime of its own; the background instance's thread
+  (`futures::executor::block_on`, `src/plugin_host/background.rs`) is
+  in none, and the write panics. A file allowed to block takes a path
+  without tokio.
+
+With wasi-sdk-35's libc and the threading feature on, the extensions'
+tests (8 binaries, 267 tests) pass 191; of the rest, 72 trap blocking in
+a sync-typed export, 3 are the background thread, and 1 fails as it
+does on WASI 0.2 here (a shell prompt the container does not give).
+With WASI 0.2 extensions, the same host passes all that pass without
+the feature.
+
 ## Open
 
-- How an extension's code calls `wasi:http@0.3.0` and a
+- Which WASI an extension targets: WASI 0.2 with `wasi:http@0.2`, or
+  WASI 0.3 once Rust bundles a wasi-libc with #884. On WASI 0.3, what
+  `horizon:ui`'s sync-typed exports become: `async`, or kept sync with
+  the extensions' I/O moved out of them.
+- How an extension's code calls `wasi:http` and a
   `wasi:filesystem` descriptor handed to it: bindings the SDK writes, or
   a crate. `std` on `wasm32-wasip2` opens files through the directories
   preopened as the instance starts, and is not known to take a

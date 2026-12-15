@@ -49,10 +49,12 @@ the `horizon` command line.
 - **Standard interfaces at the extension boundary.** Proposed, not
   decided: where the shell holds no logic of its own for a capability
   beyond authority, an extension imports the standard interface
-  (`wasi:http@0.3.0` for `network.fetch`, a `wasi:filesystem`
+  (`wasi:http` for `network.fetch`, a `wasi:filesystem`
   descriptor for `finder.read-file`), and the manifest no longer says
   again what the component's imports and exports say (`uses`,
   `provides`, `background`) ([design](standard-interfaces-design.md)).
+  Which WASI extensions target is open: on WASI 0.3, `horizon:ui`'s
+  exports that are not `async` may not block.
 - **Tests.** Moving from example tests to one place per fact of the
   specification (a Quint model, property tests, shared scenario
   harnesses, cargo-mutants to check a replacement). Open: the
