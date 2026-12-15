@@ -111,7 +111,11 @@ mod finder_imports {
         world: "finder-imports",
         imports: {
             "horizon:ui/finder.list-files": async | store | trappable,
-            "horizon:ui/finder.read-file": async | store | trappable,
+            "horizon:ui/finder.directory": async | store | trappable,
+        },
+        // (The directory is a descriptor of WASI 0.3's own.)
+        with: {
+            "wasi": wasmtime_wasi::p3::bindings,
         },
     });
 }
@@ -216,7 +220,7 @@ const USED: &[(&str, &[&str])] = &[
     ("agent-program", &["own-agent", "mcp-servers"]),
     ("settings", &["settings", "set", "remove"]),
     ("process", &["start", "process"]),
-    ("finder", &["list-files", "read-file"]),
+    ("finder", &["list-files", "directory"]),
 ];
 
 impl Uses {

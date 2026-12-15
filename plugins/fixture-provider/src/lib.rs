@@ -7,7 +7,7 @@
 #[horizon_ui::plugin(
     name = "fixture-provider",
     title = "Fixture Provider",
-    uses = ["finder.list-files", "finder.read-file"],
+    uses = ["finder.list-files", "finder.directory"],
     provides = ["counter", "horizon:ui/hosted-sessions"]
 )]
 mod fixture_provider {
@@ -54,18 +54,22 @@ mod fixture_provider {
         }
     }
 
-    /// Reads a file of a session it hosts, eight bytes of it at most, as
-    /// `finder.read-file` gives it: what it holds, or why it was not read.
+    /// Reads a file of a session it hosts, eight bytes of it at most, under
+    /// the directory `finder.directory` gives: what it holds, or why it
+    /// was not read.
     #[command(
         title = "Read File",
         description = "Read a file under the directory the shell started a session it hosts in."
     )]
     pub async fn read_file(session: String, path: String) -> Result<String, String> {
-        use horizon_ui::guest::finder;
-        match finder::read_file(session, path, 8).await {
+        use horizon_ui::guest::{Unread, finder, read_under};
+        let directory = finder::directory(session)
+            .await
+            .map_err(|why| format!("refused: {why}"))?;
+        match read_under(&directory, &path, 8).await {
             Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
-            Err(finder::Unread::TooLarge(size)) => Err(format!("too large: {size}")),
-            Err(finder::Unread::Refused(why)) => Err(format!("refused: {why}")),
+            Err(Unread::TooLarge(size)) => Err(format!("too large: {size}")),
+            Err(Unread::Refused(why)) => Err(format!("refused: {why}")),
         }
     }
 

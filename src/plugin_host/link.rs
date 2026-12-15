@@ -21,7 +21,11 @@ pub(super) fn linker(
     wasmtime_wasi_http::p3::add_to_linker(&mut linker)?;
     View::add_to_linker::<_, HasSelf<State>>(&mut linker, |state| state)?;
     // (The finder is a world of its own: its listing holds a stream.)
-    finder_imports::FinderImports::add_to_linker::<_, HasSelf<State>>(&mut linker, |state| state)?;
+    // (The finder alone: its world's WASI is linked above.)
+    finder_imports::horizon::ui::finder::add_to_linker::<_, HasSelf<State>>(
+        &mut linker,
+        |state| state,
+    )?;
     for (interface, resources, functions) in crate::provided::imported(component, background) {
         if provided(&interface) {
             link_provided(&mut linker, &interface, &resources, &functions)?;

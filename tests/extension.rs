@@ -1616,9 +1616,10 @@ fn a_session_the_shell_kept_no_directory_for_is_refused() {
     assert!(refused.message.contains("no directory"), "{refused:?}");
 }
 
-/// A file under the directory the shell started a session in is read for
-/// the extension that hosts it: one within the size asked for, and under
-/// that directory once `..` and links are followed.
+/// A file under the directory the shell started a session in is read by
+/// the extension that hosts it, through the directory's descriptor: one
+/// within the size asked for, and under that directory once `..` and
+/// links are followed.
 #[test]
 fn an_extension_reads_a_file_of_a_session_it_hosts() {
     let root = directory("finder-read");
@@ -1650,7 +1651,7 @@ fn an_extension_reads_a_file_of_a_session_it_hosts() {
     );
     for path in [away.as_str(), "link.txt"] {
         let why = refused(path);
-        assert!(why.contains("not under the session's directory"), "{why}");
+        assert!(why.contains("NotPermitted"), "{why}");
     }
     assert!(refused("none.txt").contains("refused"));
     assert!(refused(".").contains("not a file"));

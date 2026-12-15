@@ -31,7 +31,7 @@ mod wait;
         "process",
         "modal",
         "finder.list-files",
-        "finder.read-file",
+        "finder.directory",
         "session-control.begin",
         "session-control.terminate"
     ],

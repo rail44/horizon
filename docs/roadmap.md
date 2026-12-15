@@ -48,11 +48,13 @@ the `horizon` command line.
   agent's ACP client moves too.
 - **Standard interfaces at the extension boundary.** Proposed, not
   decided: where the shell holds no logic of its own for a capability
-  beyond authority, an extension imports the standard interface
-  (`wasi:http` for `network.fetch`, a `wasi:filesystem`
-  descriptor for `finder.read-file`), and the manifest no longer says
-  again what the component's imports and exports say (`uses`,
-  `provides`, `background`) ([design](standard-interfaces-design.md)).
+  beyond authority, an extension imports the standard interface, and the
+  manifest no longer says again what the component's imports and
+  exports say (`uses`, `provides`, `background`)
+  ([design](standard-interfaces-design.md)). Built: `wasi:http` in place
+  of `network.fetch`, a `wasi:filesystem` descriptor in place of
+  `finder.read-file`, the platform in the environment; open: the
+  manifest.
   The extensions are built for WASI 0.3, with wasi-sdk's wasi-libc until
   Rust bundles one that keeps thread-locals across export calls.
 - **Tests.** Moving from example tests to one place per fact of the

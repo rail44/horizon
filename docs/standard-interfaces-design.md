@@ -2,7 +2,9 @@
 
 Status: proposed, not decided; for the board. Built: the extensions on
 WASI 0.3 ([WASI 0.3](#wasi-03)); `wasi:http` in place of `network`;
-the platform an environment variable.
+a `wasi:filesystem` descriptor in place of `finder.read-file`; the
+platform an environment variable. Not built: the manifest read from the
+component ([what the manifest says again](#what-the-manifest-says-again)).
 
 ## Why
 
@@ -71,14 +73,13 @@ Standard interfaces carry it; the shell's own part is authority:
   built on another `wit-bindgen`, whose tasks the SDK's do not run.
   `guest::fetch::get` follows redirects in the extension.
 - **`finder.read-file` → a `wasi:filesystem` descriptor of the session's
-  directory.** Behind `read-file` the shell finds the directory of a
-  session the extension hosts (`listing_root`), refuses a path that
-  leaves it or a link that leads out of it (`read_under`), and caps the
-  bytes. A `wasi:filesystem` directory descriptor is held under its
-  directory by `cap-primitives`, and `wasmtime_wasi::filesystem`'s
-  `Descriptor::Dir(Dir::new(..))` is public: `finder` gives the
-  descriptor, read-only, for a session the extension hosts, and the
-  extension reads with `wasi:filesystem`'s own calls.
+  directory** (built). `finder.directory` finds the directory of a
+  session the extension hosts (`listing_root`, as `list-files` does) and
+  gives it as a read-only `wasmtime_wasi::filesystem::Descriptor`, which
+  holds every path under the directory (`..` and links that lead out
+  are refused, `not-permitted`). The extension reads with
+  `wasi:filesystem`'s own calls; the SDK's `guest::read_under` opens a
+  file there, refuses one larger than it asks for, and reads it.
 - **`agent-program.platform` → an environment variable** (built). The
   shell computes the machine's name as the ACP registry names targets
   and holds nothing else; `HORIZON_PLATFORM` in WASI's environment
@@ -112,44 +113,21 @@ the views' titles, descriptions and icons, `opens`, and `access`. What
 standard's own way to lend a directory); `fetch` and `start` are the
 extension's word for what its person is asked.
 
-## What goes
+## What goes, of the manifest
 
-- **WIT**: `network`; `agent-program.platform`; `finder.read-file` and
-  `unread` give way to the descriptor.
-- **The SDK**: the guest's `network` and `read-file` wrappers and their
-  bindings (`crates/horizon-ui-macros/src/plugin.rs`); `uses`,
-  `provides` and `background` in the manifest the macro writes. The
-  macro's `uses` keeps the interfaces of other extensions (`horizon-ext:`)
-  and its `provides` stays: they say which WIT the plugin's world imports
-  and exports. Its `uses` of the host's interfaces goes: the world
-  includes all of `imports`, and those reach only the manifest.
-- **The shell**: `network`'s host and its loop over redirects
-  (`hosts.rs`); `ReadFile` and `read_under`'s checks of the path;
-  `USED`, `Uses::allows` and `State::may`; the checks of the manifest
-  against the component in `Extension::load`, the component's own
-  imports and exports read in their place.
-- **The extensions**: the host's interfaces in `uses`, and the code that
-  calls what goes.
-
-What stays of the shell for them: the permits (`src/permits.rs`), the
-request itself (`src/fetch.rs`, behind `send_request`), and
-`listing_root`.
+- **The SDK**: `uses`, `provides` and `background` in the manifest the
+  macro writes. The macro's `uses` keeps the interfaces of other
+  extensions (`horizon-ext:`) and its `provides` stays: they say which
+  WIT the plugin's world imports and exports. Its `uses` of the host's
+  interfaces goes: the world includes all of `imports`, and those reach
+  only the manifest.
+- **The shell**: `USED`, `Uses::allows` and `State::may`; the checks of
+  the manifest against the component in `Extension::load`, the
+  component's own imports and exports read in their place.
+- **The extensions**: the host's interfaces in `uses`.
 
 No adapter composed into an extension (`wac`) is needed for any of
 these: each is implemented by the shell itself.
-
-## Steps
-
-1. What the manifest's `uses`, `provides` and `background` say read
-   from the component's imports and exports instead; the macro writes
-   them into the manifest no more. Nothing an extension does changes.
-2. `wasi:http@0.3.0` given by the shell, the host checked in
-   `send_request`; the fixture extension's fetch
-   (`plugins/fixture/src/views.rs`) and then the agent's `download`
-   (`plugins/agent/src/registry.rs`) move to it; `network` goes.
-3. `finder` gives the session's directory as a descriptor; the agent's
-   `read-file` caller (`plugins/agent/src/client.rs`) moves to it.
-4. `platform` an environment variable.
 
 ## WASI 0.3
 
@@ -197,11 +175,11 @@ found with a minimal component beside the extensions' own tests
 
 ## Open
 
-- How an extension's code calls `wasi:http` and a
-  `wasi:filesystem` descriptor handed to it: bindings the SDK writes, or
-  a crate. `std` opens files through the directories
-  preopened as the instance starts, and is not known to take a
-  descriptor handed over later.
+- Whether an extension calls `wasi:http` and a `wasi:filesystem`
+  descriptor handed to it through a crate in place of the SDK's
+  bindings: a crate built on another `wit-bindgen` runs its tasks
+  apart from the SDK's, and `std` opens files only through the
+  directories preopened as the instance starts.
 - What `files.file` and `files.working-directory` are. Each is a path,
   and an extension that reads what a pane is made on is lent `read =
   ["/"]` to read it (markdown, board, wiki). A descriptor of the file, or

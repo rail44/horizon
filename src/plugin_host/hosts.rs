@@ -543,29 +543,37 @@ impl<T: Send> super::finder_imports::horizon::ui::finder::HostWithStore<T> for H
         }))
     }
 
-    async fn read_file(
+    async fn directory(
         accessor: &Accessor<T, Self>,
         session_id: String,
-        path: String,
-        most: u64,
-    ) -> wasmtime::Result<Result<Vec<u8>, super::finder_imports::horizon::ui::finder::Unread>> {
-        use super::finder_imports::horizon::ui::finder::Unread;
+    ) -> wasmtime::Result<Result<Resource<wasmtime_wasi::filesystem::Descriptor>, String>> {
+        use wasmtime_wasi::filesystem::{Descriptor, Dir, OpenMode};
 
         let (answer, answered) = tokio::sync::oneshot::channel();
         accessor.with(|mut access| -> wasmtime::Result<()> {
             let state = access.get();
-            state.may("finder", "read-file")?;
-            state.ask(Asked::ReadFile(session_id, path, most, answer));
+            state.may("finder", "directory")?;
+            state.ask(Asked::Directory(session_id, answer));
             Ok(())
         })?;
-        Ok(match answered.await {
-            Ok(Ok(bytes)) => Ok(bytes),
-            Ok(Err(FinderUnread::TooLarge(size))) => Err(Unread::TooLarge(size)),
-            Ok(Err(FinderUnread::Refused(why))) => Err(Unread::Refused(why)),
-            Err(_) => Err(Unread::Refused(
-                "the finder is not given to this plugin".to_string(),
-            )),
-        })
+        let directory = match answered.await {
+            Ok(Ok(directory)) => directory,
+            Ok(Err(why)) => return Ok(Err(why)),
+            Err(_) => return Ok(Err("the finder is not given to this plugin".to_string())),
+        };
+        let opened = match std::fs::File::open(&directory) {
+            Ok(opened) => opened,
+            Err(error) => return Ok(Err(format!("{}: {error}", directory.display()))),
+        };
+        // (Read-only: what is under it is held under it by the
+        // descriptor, links too.)
+        let dir = Dir::new(
+            opened,
+            wasmtime_wasi::FsPerms::ReadOnly,
+            OpenMode::READ,
+            false,
+        );
+        accessor.with(|mut access| Ok(Ok(access.get().table.push(Descriptor::Dir(dir))?)))
     }
 }
 

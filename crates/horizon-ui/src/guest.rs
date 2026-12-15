@@ -42,6 +42,7 @@ mod effects;
 mod events;
 pub mod fetch;
 mod pane;
+mod read_under;
 mod tasks;
 
 pub use effects::run_effects;
@@ -74,6 +75,8 @@ pub mod finder_bindings {
     wit_bindgen::generate!({
         path: "wit",
         world: "finder-imports",
+        // (The directory it gives is a `wasi:filesystem` descriptor.)
+        generate_all,
     });
 }
 
@@ -97,6 +100,10 @@ pub use standard_bindings::wasi::http;
 /// directory it started the session in, and the files under it in batches,
 /// then how the listing ended.
 pub use finder_bindings::horizon::ui::finder;
+
+/// `wasi:filesystem`, as the finder's directory is read with it.
+pub use finder_bindings::wasi::filesystem;
+pub use read_under::{Unread, read_under};
 
 use bindings::exports::horizon::ui::events::{EventData, Handled};
 use bindings::horizon::ui::document as host;

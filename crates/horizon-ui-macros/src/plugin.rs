@@ -1396,6 +1396,10 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
                     // (A listing holds a stream, so the finder is bound
                     // from a world of its own in the SDK.)
                     "horizon:ui/finder": ::horizon_ui::guest::finder,
+                    // (Its directory is a descriptor of WASI's.)
+                    "wasi:filesystem/types@0.3.0": ::horizon_ui::guest::finder_bindings::wasi::filesystem::types,
+                    "wasi:clocks/system-clock@0.3.0": ::horizon_ui::guest::finder_bindings::wasi::clocks::system_clock,
+                    "wasi:clocks/types@0.3.0": ::horizon_ui::guest::finder_bindings::wasi::clocks::types,
                     #(#generated: generate,)*
                 },
                 additional_derives: [#(#derives),*],
