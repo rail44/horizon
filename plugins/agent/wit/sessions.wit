@@ -6,6 +6,11 @@ package horizon-ext:agent;
 interface sessions {
     /// How a session is to start.
     record session-start {
+        /// The agent it is of, by the name this extension's settings give
+        /// it (`[extension.agent.agents.<name>]`), or Horizon's own
+        /// agent's. None: the default agent. One that is not named
+        /// there is refused.
+        agent: option<string>,
         /// The directory it works in (ACP's `cwd`).
         directory: string,
         /// Text added to its instructions (ACP's `systemPrompt`,

@@ -193,6 +193,9 @@ How it is carried:
   its kind's own a session is of (for an agent session, the agent's
   name); none, the extension asks or takes its only one. The CLI's
   `--agent` is carried to it as `new`'s named `agent`.
+  `horizon-ext:agent/sessions`' `session-start` has `agent`, the same
+  name, for another extension that starts a session; none is the
+  default agent, with nobody asked.
 - The extension keeps each agent's processes apart, one per build as
   before. The workspace knows a session by its agent's id when that is a
   UUID, else by a UUID v5 of the agent's name and its id, the same every

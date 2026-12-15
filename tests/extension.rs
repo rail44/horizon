@@ -2071,6 +2071,69 @@ fn the_agent_extension_starts_a_session_another_extension_prompts() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A shell with the fixture and the agent extension, whose default agent
+/// is `cat`, which answers nothing. With `named`, the settings name the
+/// scripted agent as `other`.
+fn the_fixture_with_agents(named: bool) -> Opened {
+    let scripted =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/horizon-scripted-agent");
+    assert!(
+        scripted.is_file(),
+        "no {}: run `cargo build --workspace` first",
+        scripted.display()
+    );
+    let scripted = scripted.to_string_lossy().into_owned();
+    let mut config = horizon_config::RawConfig::default();
+    let grant = horizon_config::RawExtensionGrant {
+        start: vec![scripted.clone()],
+        ..Default::default()
+    };
+    config.grants.extension.insert("agent".to_string(), grant);
+    if named {
+        let command = [&scripted, "--name", "other", "--session", "other-session"];
+        let entry = toml::to_string(&toml::Table::from_iter([(
+            "command".to_string(),
+            toml::Value::from(command.to_vec()),
+        )]))
+        .unwrap();
+        support::name_agent(&mut config, "other", &entry);
+    }
+    open_with(Opening {
+        extensions: vec![fixture(), built("agent")],
+        config,
+        agent_program: Some(Arc::new(horizon::agent_program::AgentProgram::own(
+            PathBuf::from("cat"),
+        ))),
+        ..Opening::default()
+    })
+}
+
+/// Another extension starts a session of the agent it names, where the
+/// settings name several: the scripted agent `other`, not the default.
+#[test]
+fn another_extension_starts_a_session_of_the_agent_it_names() {
+    let opened = the_fixture_with_agents(true);
+    opened.new_fixture("agent-other");
+    opened.until("the session", || {
+        let text = opened.text();
+        text.contains("session ") || text.contains("refused")
+    });
+    let text = opened.text();
+    // (The default agent is `cat`: a session there is, is the named
+    // agent's.)
+    assert!(!text.contains("refused"), "{text}");
+}
+
+/// An agent the settings do not name is refused to another extension.
+#[test]
+fn an_agent_the_settings_do_not_name_is_refused_to_another_extension() {
+    let opened = the_fixture_with_agents(false);
+    opened.new_fixture("agent-other");
+    opened.until("the refusal", || opened.text().contains("refused"));
+    let text = opened.text();
+    assert!(text.contains("no agent is named `other`"), "{text}");
+}
+
 /// The fixture's view `named`, on `rows`, in a pane of its own with the
 /// keys: an extension with several views of a pane, one of which shows
 /// another (`words`). The shell and the pane.

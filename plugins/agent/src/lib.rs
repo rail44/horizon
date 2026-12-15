@@ -223,7 +223,7 @@ mod agent {
 
         async fn start(start: sessions::SessionStart) -> Result<sessions::Session, String> {
             let session = client::start(client::Start {
-                agent: None,
+                agent: start.agent,
                 directory: start.directory,
                 instructions: start.instructions,
                 read_only_tools: start.read_only_tools,

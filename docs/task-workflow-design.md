@@ -1,6 +1,6 @@
 # ワークフロー
 
-Status: 草案。オーナーが通読し「この書いている内容には違和感ありません」(2026-12-09)。実装の計画(下の「実装の計画」)は、どこで動かすか、decision model の呼び方、鍵の扱いまでオーナーと合意した(2026-12-15)。順番の 1 と 2 は作った(2026-12-15)。
+Status: 草案。オーナーが通読し「この書いている内容には違和感ありません」(2026-12-09)。実装の計画(下の「実装の計画」)は、どこで動かすか、decision model の呼び方、鍵の扱いまでオーナーと合意した(2026-12-15)。順番の 1 から 3 は作った(2026-12-15)。
 
 人が繰り返している手順(エージェントを選ぶ、指示する、止まったら答える、レビューさせる、直させる)を、フローとして書いて Horizon に進めさせる。
 
@@ -180,7 +180,7 @@ start = ["sh"]
 
 1. **`wasi:http` をフックつきでリンクする。** ホストごとの許可をフックに移し、`network.fetch` を使っている拡張(`plugins/agent` のレジストリの取得)を `wasi:http` に書き換え、`horizon:ui/network` と `src/fetch.rs` を消す。作った(2026-12-15)。拒んだ要求は `wasi:http` の `http-request-denied` で失敗し、理由は拡張に伝わらない。
 2. **鍵管理の拡張。** 設定のコマンドで鍵を得て、対応づけたホストへのリクエストに載せて送る。作った(2026-12-15、`plugins/credentials`。使う側の SDK に `horizon_ui::guest::http::send` を足した)。
-3. **`horizon-ext:agent/sessions` の `session-start` に、ハーネスを選ぶ欄を足す。** `hosted-sessions` の `session-start` には、すでに `variant` がある。
+3. **`horizon-ext:agent/sessions` の `session-start` に、ハーネスを選ぶ欄を足す。** `hosted-sessions` の `session-start` には、すでに `variant` がある。 作った(2026-12-15)。欄は `agent` で、拡張の設定(`[extension.agent.agents.<名前>]`)の名前を取る。無ければ既定のエージェント。設定に無い名前は断る。モデルは、始めた後に `set-option` で選ぶ。
 4. **`crates/horizon-flow` と `plugins/flows`。** 直列の段階、`on` の分岐、`max` を持つフローを、最後まで進める。テストは、台本どおりに動くエージェント(`crates/horizon-scripted-agent`)で行う。
 5. **始める経路。** CLI と、エージェント向けの MCP のツール。
 6. **止まったとき。** 一覧に出し、人が答えた後に判定し直す。
@@ -218,4 +218,4 @@ start = ["sh"]
 - ACP(`agent-client-protocol-schema` 1.22.0)には、セッションが作業ディレクトリを移ったことをクライアントに伝える欄がない。Horizon は、セッションがどの worktree にいるかを標準の経路では知れない。
 - `rad-agent` の `auto` モードでは、承認の要る呼び出しを先に judge が判定し、通せば人に聞かない(`agent/src/approval.rs` の `check`)。取り込みを必ず人に聞かせたいなら、そのセッションを `ask` モードにする。
 - `rad-agent` の `worktree_enter` は、新しい worktree を作るだけで、既存の worktree には入れない(`agent/src/tools/worktree.rs` の `enter`)。Claude Code の `EnterWorktree` は `path` で既存の worktree に入れる。別のセッションが作った worktree でレビューや修正をするフローは、`rad-agent` では今は書けない(差分を読むだけなら、主チェックアウトから `git diff` で読める)。
-- `horizon-ext:agent/sessions` の `session-start` には、ハーネスを選ぶ欄がない(`plugins/agent/wit/sessions.wit`)。足す必要がある。
+- `horizon-ext:agent/sessions` の `session-start` には、ハーネスを選ぶ欄 `agent` がある(`plugins/agent/wit/sessions.wit`。2026-12-15 に足した)。

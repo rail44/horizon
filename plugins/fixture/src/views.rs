@@ -5,13 +5,14 @@ use horizon_ui::{El, dispatched, el, stop_propagation};
 use horizon_ui::{Setter, signal};
 use keyboard_types::Key;
 
-pub const NAMES: [&str; 23] = [
+pub const NAMES: [&str; 24] = [
     "heard",
     "fetched",
     "fetched-elsewhere",
     "credentialed",
     "credentialed-elsewhere",
     "agent",
+    "agent-other",
     "program",
     "terminated",
     "rows",
@@ -51,7 +52,9 @@ pub fn view(name: &str) -> Option<El> {
         // extension, to a host it has a key of and to one it has none of.
         "credentialed" => Some(credentialed("https://api.example/ask")),
         "credentialed-elsewhere" => Some(credentialed("https://elsewhere.example/ask")),
-        "agent" => Some(agent()),
+        "agent" => Some(agent(None)),
+        // A session of the agent the settings name `other`.
+        "agent-other" => Some(agent(Some("other"))),
         // What the provider's hosted sessions were terminated.
         "terminated" => Some(el("div").text(format!(
             "terminated {}",
@@ -499,13 +502,15 @@ fn credentialed(url: &'static str) -> El {
     el("div").text(move || said.get())
 }
 
-/// An agent session, started through the agent extension: its id, and how
-/// many messages the agent has sent for it since it was prompted.
-fn agent() -> El {
+/// A session of `agent` (none, the default), started through the agent
+/// extension: its id, and how many messages the agent has sent for it
+/// since it was prompted.
+fn agent(agent: Option<&'static str>) -> El {
     use crate::fixture::horizon_ext::agent::sessions;
     let (said, set_said) = signal("starting".to_string());
     horizon_ui::guest::spawn(async move {
         let start = sessions::SessionStart {
+            agent: agent.map(str::to_string),
             directory: "/tmp".to_string(),
             instructions: None,
             read_only_tools: true,

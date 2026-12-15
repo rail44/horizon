@@ -65,6 +65,7 @@ async fn session_of(store: &Store, root: &str) -> Result<AgentSession, String> {
     let directory = (store.project())
         .ok_or("the wiki does not say which project it is of; open it from the project once")?;
     let session = sessions::start(SessionStart {
+        agent: None,
         directory: directory.to_string_lossy().into_owned(),
         instructions: Some(agent::thread_instructions()),
         read_only_tools: true,
