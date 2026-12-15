@@ -205,6 +205,21 @@ impl Opened {
         );
     }
 
+    /// Chooses the Markdown view from the view chooser and `file` from the
+    /// finder, and waits for its pane to show `said`.
+    fn choose_markdown(&self, file: &str, said: &str) {
+        self.shell.execute(CommandId::NewTab);
+        self.settle();
+        self.type_text("markdown");
+        self.key(Key::Named(NamedKey::Enter));
+        self.until("the files listed", || self.text().contains("2/2"));
+        self.type_text(file);
+        self.until("the file found", || self.text().contains("1/2"));
+        self.key(Key::Named(NamedKey::Enter));
+        self.until("the finder gone", || self.shell.modal().is_none());
+        self.until("the pane on the file", || self.text().contains(said));
+    }
+
     /// Whether the view chooser lists a view titled `title`: it lists
     /// what is loaded when it is opened.
     fn in_chooser(&self, title: &str) -> bool {
@@ -455,6 +470,43 @@ fn a_file_a_pane_shows_already_is_that_panes() {
     std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
     assert_eq!(opened.model(Workspace::tab_count), tabs);
     assert_eq!(opened.model(Workspace::cursor_pane_id), Some(pane));
+}
+
+/// A view chosen that a pane shows already is that pane: it is revealed
+/// with the keys, and no pane is made.
+#[test]
+fn a_view_chosen_that_a_pane_shows_already_is_that_panes() {
+    let directory = pages();
+    let opened = open();
+    std::env::set_current_dir(&directory).unwrap();
+    opened.choose_markdown("a.m", "Page A");
+    let pane = opened.model(Workspace::cursor_pane_id).expect("the pane");
+    opened.choose_markdown("index", "written 2026-11-08");
+    let panes = opened.model(|model| model.all_pane_ids().len());
+    assert_ne!(opened.model(Workspace::cursor_pane_id), Some(pane));
+    opened.choose_markdown("a.m", "Page A");
+    opened.until("the pane in front", || {
+        opened.model(Workspace::cursor_pane_id) == Some(pane)
+    });
+    assert_eq!(opened.model(|model| model.all_pane_ids().len()), panes);
+    assert!(opened.text().contains("Page A"), "{}", opened.text());
+}
+
+/// A view chosen on a state no pane shows is a new pane.
+#[test]
+fn a_view_chosen_on_another_state_is_a_new_pane() {
+    let directory = pages();
+    let opened = open();
+    std::env::set_current_dir(&directory).unwrap();
+    opened.choose_markdown("a.m", "Page A");
+    let pane = opened.model(Workspace::cursor_pane_id).expect("the pane");
+    let panes = opened.model(|model| model.all_pane_ids().len());
+    opened.choose_markdown("index", "written 2026-11-08");
+    opened.until("the new pane", || {
+        opened.model(Workspace::cursor_pane_id) != Some(pane)
+            && opened.text().contains("written 2026-11-08")
+    });
+    assert_eq!(opened.model(|model| model.all_pane_ids().len()), panes + 1);
 }
 
 /// What the command line names and is not there is refused: a file, the
@@ -1329,13 +1381,14 @@ fn what_an_extension_reaches_for_twice_is_asked_once() {
         ))),
         ..Opening::default()
     });
-    // (Two panes of the view, each starting the program.)
-    for _ in 0..2 {
+    // (Two panes of the view, each starting the program; their states are
+    // told apart by spacing, which is the same state to the view.)
+    for state in [r#"{view: "program"}"#, r#"{ view: "program" }"#] {
         opened.shell.create_plugin(
             PluginPane {
                 name: "fixture.named".to_string(),
                 title: "Fixture".to_string(),
-                state: serde_json::Value::String(r#"{view: "program"}"#.to_string()),
+                state: serde_json::Value::String(state.to_string()),
             },
             Placement::NewTab,
         );

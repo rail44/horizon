@@ -216,17 +216,7 @@ impl Shell {
         if let Some(Some(target)) = plugins::previewed(&made) {
             return self.open_preview(target, split, activate);
         }
-        let shown = self.model.with_untracked(|model| {
-            (model.all_pane_ids().into_iter()).find(|pane| {
-                (model.pane_plugin(*pane))
-                    .is_some_and(|plugin| plugin.name == made.name && plugin.state == made.state)
-            })
-        });
-        if let Some(pane) = shown {
-            self.remake_pane(pane);
-            if activate {
-                self.change(|model| _ = model.reveal_pane(pane));
-            }
+        if self.shown_already(&made, activate, false) {
             return Ok(EnvelopeBody::Ok { session_id: None });
         }
         self.opened(|model| match split {
