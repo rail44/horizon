@@ -614,7 +614,7 @@ mod agent {
     /// The agents a session can be of, to install, remove and update.
     #[view(
         pane,
-        title = "Agents",
+        title = "Agent Settings",
         icon = "../../crates/horizon-components/icons/phosphor/robot.svg"
     )]
     pub mod agents {

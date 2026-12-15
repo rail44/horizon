@@ -180,3 +180,9 @@ pub fn show<S: Shown>(state: &S, place: Place) {
     state.wave(&mut written);
     bindings::horizon::ui::pane::show(ViewRoot::asking(), S::VIEW, &written, place);
 }
+
+/// [`show`], of the plugin's view named `view` (its module's name,
+/// kebab-case), one whose panes keep nothing.
+pub fn show_stateless(view: &str, place: Place) {
+    bindings::horizon::ui::pane::show(ViewRoot::asking(), view, "", place);
+}

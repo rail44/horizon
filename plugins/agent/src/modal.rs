@@ -17,18 +17,18 @@ use crate::wait::Slot;
 /// `prompt` what the field says while nothing is typed, and `nothing` what
 /// the list says while no row matches. The answer is the first given: a
 /// pick, or none as the list goes.
-pub async fn ask(
+pub async fn ask<T: 'static>(
     class: Class,
-    rows: impl Fn(String) -> Vec<PickerRow<String>> + 'static,
+    rows: impl Fn(String) -> Vec<PickerRow<T>> + 'static,
     enter: &str,
     prompt: &str,
     nothing: Option<&str>,
-) -> Option<String> {
+) -> Option<T> {
     let picked = Slot::new();
     let waited = picked.clone();
     // The answer is the first given: a pick, or none as the list goes.
     let given = Rc::new(Cell::new(false));
-    let answer = move |value: Option<String>| {
+    let answer = move |value: Option<T>| {
         if !given.replace(true) {
             picked.fill(value);
         }
@@ -39,7 +39,7 @@ pub async fn ask(
         let (choosing, leaving) = (close.clone(), close);
         let picker = Picker {
             rows: Callback::new(rows),
-            on_pick: Callback::new(move |value: String| {
+            on_pick: Callback::new(move |value: T| {
                 answer(Some(value));
                 choosing.close();
             }),

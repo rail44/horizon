@@ -142,22 +142,19 @@ impl Unstarted {
     }
 
     /// Reads what a session of its agent would start with; the agent
-    /// asked of its person first, where the pane is `fresh` and there is
-    /// more than one. One asked for and not chosen ends the pane.
+    /// asked of its person first, where the pane is `fresh`. One asked
+    /// for and not chosen ends the pane.
     async fn read(self: Rc<Self>, fresh: bool) {
         let known = AGENTS.with(|agents| agents.borrow().get(&self.was).cloned());
         let agent = match known {
             Some(agent) => agent,
-            None => {
-                let agents = crate::agents::agents();
-                match fresh && agents.len() > 1 {
-                    true => match crate::chooser::ask(agents).await {
-                        Some(agent) => agent,
-                        None => return control::terminate(&self.was),
-                    },
-                    false => crate::agents::default_agent(),
-                }
-            }
+            None => match fresh {
+                true => match crate::chooser::ask(crate::agents::agents()).await {
+                    Some(agent) => agent,
+                    None => return control::terminate(&self.was),
+                },
+                false => crate::agents::default_agent(),
+            },
         };
         AGENTS.with(|agents| {
             (agents.borrow_mut()).insert(self.was.clone(), agent.clone());

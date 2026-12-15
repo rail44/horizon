@@ -270,6 +270,16 @@ pub struct View {
 }
 
 impl View {
+    /// Whether it is the one of several the extension's name names.
+    pub fn is_main(&self) -> bool {
+        self.main
+    }
+
+    /// Whether its panes keep a state.
+    pub fn keeps_state(&self) -> bool {
+        self.state.is_some()
+    }
+
     /// Whether a new pane of it is made with nothing typed: its `create`
     /// takes no text that may not be left out.
     pub fn made_where_nobody_types(&self) -> bool {

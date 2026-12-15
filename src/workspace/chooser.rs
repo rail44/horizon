@@ -1,8 +1,9 @@
 //! The view chooser: which view a new pane shows. A terminal, a session
 //! of an extension that hosts them (the agent's), or a view of an
 //! extension's (the board, the Markdown view, the wiki and the theme
-//! settings are extensions the shell comes with); an extension that
-//! makes its pane on a file has the file found next.
+//! settings are extensions the shell comes with; the agent's settings
+//! are a view of the extension that hosts its sessions); an extension
+//! that makes its pane on a file has the file found next.
 
 use horizon_components::PickerRow;
 use horizon_ui::El;
@@ -36,10 +37,14 @@ fn matching(shell: Shell, query: &str) -> Vec<(String, Choice)> {
         choices.push((extension.title.clone(), Choice::Session(kind)));
     }
     // Each view of a pane of each extension. (One with none is its
-    // commands only.)
-    for extension in (extensions.into_iter()).filter(|extension| !super::hosted::hosts(extension)) {
+    // commands only.) The session's view of one that hosts them is
+    // listed above, as a session.
+    for extension in extensions {
+        let hosts = super::hosted::hosts(&extension);
         // (One made from a text the command line gives is made there.)
-        for view in (extension.views.iter()).filter(|view| view.made_where_nobody_types()) {
+        for view in (extension.views.iter())
+            .filter(|view| view.made_where_nobody_types() && !(hosts && view.is_main()))
+        {
             let choice = Choice::Extension(extension.clone(), view.name);
             choices.push((view.title.clone(), choice));
         }

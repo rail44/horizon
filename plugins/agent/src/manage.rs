@@ -762,7 +762,7 @@ fn header(
         .child(
             el("div")
                 .class(styles::TOP)
-                .child(el("div").class(styles::HEADING).text("Agents"))
+                .child(el("div").class(styles::HEADING).text("Agent Settings"))
                 .child(right),
         )
         .child(search);
