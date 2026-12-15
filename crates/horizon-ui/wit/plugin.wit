@@ -681,9 +681,6 @@ interface agent-program {
 
     /// Horizon's own agent; none where the shell has no program for it.
     own-agent: func() -> option<agent>;
-    /// The machine as the ACP registry names a binary's target
-    /// (`linux-x86_64`, `darwin-aarch64`, ...).
-    platform: func() -> string;
     mcp-servers: func() -> list<mcp-server>;
 }
 
@@ -734,16 +731,6 @@ interface process {
     /// as the agent `name`: its standard error is appended to that
     /// agent's log. Refused where its person refuses the program.
     start: async func(name: string, command: list<string>) -> result<process, string>;
-}
-
-/// What a URL names, fetched by the shell for an extension: an https GET,
-/// each host it goes to permitted by its person, a redirect's too
-/// (`docs/extension-boundary-design.md`).
-interface network {
-    /// The body of what `url` names, as it comes, or why there is none: a
-    /// host refused, or an answer that is not a success. The stream ends
-    /// where the body does, or where the connection does before it.
-    fetch: async func(url: string) -> result<stream<u8>, string>;
 }
 
 /// Sessions an extension hosts, as the workspace keeps them
@@ -896,6 +883,14 @@ world finder-imports {
     import finder;
 }
 
+/// The standard interfaces the SDK binds for an extension: requests over
+/// HTTP, made by the shell, each host permitted by the extension's person
+/// (`docs/standard-interfaces-design.md`). Their WIT is in `deps`, as the
+/// shell's `wasmtime-wasi-http` implements it.
+world standard-imports {
+    import wasi:http/client@0.3.0;
+}
+
 /// What a plugin imports: a plugin's world includes it, and declares
 /// only what is its own.
 world imports {
@@ -913,7 +908,6 @@ world imports {
     import agent-program;
     import settings;
     import process;
-    import network;
 }
 
 /// The shared exports with the imports: what the SDK's bindings are made

@@ -39,7 +39,7 @@ use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
-use horizon_ui::guest::bindings::horizon::ui::{agent_program, files, network, settings};
+use horizon_ui::guest::bindings::horizon::ui::{files, settings};
 use serde::Deserialize;
 
 use crate::agent::Ready;
@@ -253,7 +253,7 @@ async fn reconcile() {
         return;
     }
     let status = status();
-    let platform = agent_program::platform();
+    let platform = platform();
     let entries = index().map(|index| index.agents).unwrap_or_default();
     for id in &named {
         if status.doing.contains_key(id) || status.failed.contains_key(id) {
@@ -359,6 +359,12 @@ async fn icon(entry: &Entry) -> Option<String> {
     std::fs::read_to_string(&kept).ok()
 }
 
+/// The machine as the ACP registry names a binary's target
+/// (`linux-x86_64`, `darwin-aarch64`, ...), as the shell says it.
+fn platform() -> String {
+    std::env::var("HORIZON_PLATFORM").unwrap_or_default()
+}
+
 /// Where the index and what it gives are kept: lent to the extension to
 /// write in (`{data}/agent/registry`).
 fn place() -> Result<PathBuf, String> {
@@ -372,7 +378,7 @@ fn place() -> Result<PathBuf, String> {
 async fn download(url: &str, file: &Path) -> Result<[u8; 32], String> {
     use sha2::Digest;
     let said = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
-    let mut body = network::fetch(url.to_string()).await?;
+    let mut body = horizon_ui::guest::fetch::get(url).await?;
     let mut written = std::fs::File::create(file).map_err(|error| said(&error))?;
     let mut digest = sha2::Sha256::new();
     loop {
@@ -482,7 +488,7 @@ pub fn kept() -> bool {
 
 /// The entries of the index kept, in its order.
 pub fn listed() -> Result<Vec<Listed>, String> {
-    let platform = agent_program::platform();
+    let platform = platform();
     let status = status();
     let entries = index()?.agents.into_iter().map(|entry| Listed {
         start: entry.start(&platform),
@@ -653,7 +659,7 @@ pub async fn make_ready(id: String) -> Result<Ready, String> {
         command,
     };
     let id = &entry.id;
-    let platform = agent_program::platform();
+    let platform = platform();
     let binary = entry.distribution.binary.get(&platform);
     // (The shell starts a command with its own environment.)
     if let Some(binary) = binary.filter(|binary| binary.env.is_empty()) {

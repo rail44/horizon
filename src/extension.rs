@@ -826,6 +826,9 @@ impl Extension {
         if let Some(home) = horizon_project::data_home().filter(|_| in_data) {
             wasi.env("HORIZON_DATA_HOME", home.to_string_lossy());
         }
+        // The machine, which a wasm extension's own build does not say:
+        // as the ACP registry names a binary's target.
+        wasi.env("HORIZON_PLATFORM", crate::agent_program::platform());
         Ok(wasi.build())
     }
 

@@ -434,6 +434,8 @@ pub fn instantiate(
         State {
             wasi: lent.wasi,
             table: ResourceTable::new(),
+            http: wasmtime_wasi_http::WasiHttpCtx::new(),
+            requests: super::requests::Requests::new(reaching(&asks), left.clone(), None),
             left: left.clone(),
             limits: StoreLimitsBuilder::new().memory_size(limits.memory).build(),
             owned: Owned::default(),

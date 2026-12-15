@@ -204,11 +204,6 @@ impl super::horizon::ui::agent_program::Host for State {
         }))
     }
 
-    fn platform(&mut self) -> wasmtime::Result<String> {
-        self.may("agent-program", "platform")?;
-        Ok(crate::agent_program::platform())
-    }
-
     fn mcp_servers(
         &mut self,
     ) -> wasmtime::Result<Vec<super::horizon::ui::agent_program::McpServer>> {
@@ -286,54 +281,6 @@ impl<T: Send> super::horizon::ui::process::HostWithStore<T> for HasSelf<State> {
             Ok(process) => Ok(Ok(access.get().table.push(process)?)),
             Err(error) => Ok(Err(error)),
         })
-    }
-}
-
-impl super::horizon::ui::network::Host for State {}
-
-impl<T: Send> super::horizon::ui::network::HostWithStore<T> for HasSelf<State> {
-    async fn fetch(
-        accessor: &Accessor<T, Self>,
-        url: String,
-    ) -> wasmtime::Result<Result<StreamReader<u8>, String>> {
-        use crate::fetch::Fetched;
-        let fetcher = accessor.with(|mut access| -> wasmtime::Result<_> {
-            let state = access.get();
-            state.may("network", "fetch")?;
-            Ok((state.permits.as_ref()).map(|reaching| reaching.fetcher.clone()))
-        })?;
-        let Some(fetcher) = fetcher else {
-            return Ok(Err("nobody is there to permit this plugin".to_string()));
-        };
-        let mut url = url;
-        for _ in 0..=crate::fetch::MOST_REDIRECTS {
-            // Each host it goes to is permitted, a redirect's too.
-            let reach = match crate::permits::Reach::fetch(&url) {
-                Ok(reach) => reach,
-                Err(why) => return Ok(Err(why)),
-            };
-            if let Err(why) = permitted(accessor, reach).await {
-                return Ok(Err(why));
-            }
-            let (answer, answered) = tokio::sync::oneshot::channel();
-            let (fetching, asked) = (fetcher.clone(), url.clone());
-            std::thread::spawn(move || _ = answer.send(fetching(&asked)));
-            let fetched = (answered.await).unwrap_or_else(|_| Err(format!("{url}: no answer")));
-            match fetched {
-                Ok(Fetched::Body(body)) => {
-                    return accessor.with(|access| {
-                        let body = process_streams::OutputBytes(Some(body));
-                        Ok(Ok(StreamReader::new(access, body)?))
-                    });
-                }
-                Ok(Fetched::Moved(to)) => match crate::fetch::moved_to(&url, &to) {
-                    Ok(to) => url = to,
-                    Err(why) => return Ok(Err(why)),
-                },
-                Err(why) => return Ok(Err(why)),
-            }
-        }
-        Ok(Err(format!("{url}: too many redirects")))
     }
 }
 

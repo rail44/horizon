@@ -17,6 +17,8 @@ pub(super) fn linker(
     // an extension built for `wasm32-wasip2`: a component imports one.
     wasmtime_wasi::p3::add_to_linker(&mut linker)?;
     wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
+    // An extension's requests (`super::requests`).
+    wasmtime_wasi_http::p3::add_to_linker(&mut linker)?;
     View::add_to_linker::<_, HasSelf<State>>(&mut linker, |state| state)?;
     // (The finder is a world of its own: its listing holds a stream.)
     finder_imports::FinderImports::add_to_linker::<_, HasSelf<State>>(&mut linker, |state| state)?;

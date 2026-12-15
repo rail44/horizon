@@ -166,11 +166,16 @@ async fn driven(
     let exported = crate::provided::exported(&compiled.component, &interfaces)
         .map_err(wasmtime::Error::msg)?;
     let page = woken.page.clone();
+    let waker = Waker::from(woken);
+    let requests =
+        super::requests::Requests::new(permits.clone(), left.clone(), Some(waker.clone()));
     let mut store = Store::new(
         &compiled.engine,
         State {
             wasi,
             table: ResourceTable::new(),
+            http: wasmtime_wasi_http::WasiHttpCtx::new(),
+            requests,
             left,
             limits: StoreLimitsBuilder::new().memory_size(memory).build(),
             owned: Owned::default(),
@@ -188,7 +193,7 @@ async fn driven(
             agent_program,
             writable,
             permits,
-            background: Some(Waker::from(woken)),
+            background: Some(waker),
             // (It has no second instance of its own.)
             background_ended: tokio::sync::watch::channel(None).1,
         },

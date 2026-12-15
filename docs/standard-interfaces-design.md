@@ -1,7 +1,8 @@
 # Standard interfaces at the extension boundary
 
 Status: proposed, not decided; for the board. Built: the extensions on
-WASI 0.3 ([WASI 0.3](#wasi-03)).
+WASI 0.3 ([WASI 0.3](#wasi-03)); `wasi:http` in place of `network`;
+the platform an environment variable.
 
 ## Why
 
@@ -59,15 +60,16 @@ The shell's own; no standard interface carries it:
 
 Standard interfaces carry it; the shell's own part is authority:
 
-- **`network.fetch` → `wasi:http@0.3.0`.** Behind `fetch` the shell
-  checks each host against `access` and its person's permits, and
-  follows redirects so that it can ask for each host one goes to.
-  `wasmtime-wasi-http` 51 implements `wasi:http` of WASI 0.2 and of
-  WASI 0.3, the extensions' ([WASI 0.3](#wasi-03)); its
-  `WasiHttpHooks::send_request` is where each request is sent, and is
-  where the host is checked. `wasi:http` does not follow redirects: an
-  extension that follows one sends another request, checked there in
-  turn, so the shell's loop over redirects goes.
+- **`network.fetch` → `wasi:http@0.3.0`** (built). The shell links
+  `wasmtime-wasi-http`'s WASI 0.3 client, without its own sender: its
+  `WasiHttpHooks::send_request` (`src/plugin_host/requests.rs`) checks
+  the host against `access` and its person's permits, then makes the
+  request with the shell's fetcher (`src/fetch.rs`), any method and
+  headers, redirects not followed. The SDK binds `wasi:http` with its
+  own `wit-bindgen` (its WIT in `crates/horizon-ui/wit/deps`, as
+  `wasmtime-wasi-http` has it): the `wasip3` crate of WASI 0.3.0 is
+  built on another `wit-bindgen`, whose tasks the SDK's do not run.
+  `guest::fetch::get` follows redirects in the extension.
 - **`finder.read-file` → a `wasi:filesystem` descriptor of the session's
   directory.** Behind `read-file` the shell finds the directory of a
   session the extension hosts (`listing_root`), refuses a path that
@@ -77,10 +79,10 @@ Standard interfaces carry it; the shell's own part is authority:
   `Descriptor::Dir(Dir::new(..))` is public: `finder` gives the
   descriptor, read-only, for a session the extension hosts, and the
   extension reads with `wasi:filesystem`'s own calls.
-- **`agent-program.platform` → an environment variable.** The shell
-  computes the machine's name as the ACP registry names targets and
-  holds nothing else; WASI's environment (`wasi:cli/environment`)
-  carries it, as `HORIZON_DATA_HOME` is carried today
+- **`agent-program.platform` → an environment variable** (built). The
+  shell computes the machine's name as the ACP registry names targets
+  and holds nothing else; `HORIZON_PLATFORM` in WASI's environment
+  carries it, as `HORIZON_DATA_HOME` is carried
   (`Extension::lent_context`).
 
 ## What the manifest says again

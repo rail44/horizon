@@ -80,7 +80,6 @@ wasmtime::component::bindgen!({
         "horizon:ui/process.[method]process.read": store | trappable,
         "horizon:ui/process.[method]process.write": store | trappable,
         "horizon:ui/process.[method]process.superseded": async | store | trappable,
-        "horizon:ui/network.fetch": async | store | trappable,
         default: trappable,
     },
     // Every call is made through the accessor, beside the plugin's tasks.
@@ -153,6 +152,7 @@ mod finder;
 mod hosts;
 mod link;
 mod process_streams;
+mod requests;
 #[cfg(test)]
 mod tests;
 
@@ -213,10 +213,9 @@ const USED: &[(&str, &[&str])] = &[
     ("modal", &["modal"]),
     ("workspace", &["workspace", "set-cursor"]),
     ("keys", &["focused"]),
-    ("agent-program", &["own-agent", "mcp-servers", "platform"]),
+    ("agent-program", &["own-agent", "mcp-servers"]),
     ("settings", &["settings", "set", "remove"]),
     ("process", &["start", "process"]),
-    ("network", &["fetch"]),
     ("finder", &["list-files", "read-file"]),
 ];
 
@@ -293,6 +292,9 @@ pub const CALL_LIMIT: Duration = Duration::from_secs(5);
 pub struct State {
     wasi: WasiCtx,
     table: ResourceTable,
+    /// `wasi:http`'s own state, and what its requests are made by.
+    http: wasmtime_wasi_http::WasiHttpCtx,
+    requests: requests::Requests,
     limits: StoreLimits,
     /// What the plugin leaves for this shell to do.
     left: Arc<Mutex<Left>>,
@@ -345,6 +347,7 @@ type Ended = tokio::sync::watch::Receiver<Option<String>>;
 
 /// What a plugin may reach outside the page (`crate::permits`): what its
 /// manifest says, and what its person has permitted.
+#[derive(Clone)]
 struct Reaching {
     extension: String,
     declared: crate::permits::Declared,

@@ -480,7 +480,9 @@ extension's own word and its person's.
   host's name, each host a redirect goes to as well; a start by its
   program's name as the command writes it. The person permits or
   refuses; a refusal is not kept, and the extension is told why its call
-  failed. What the extension reaches for again before the answer (the
+  failed (a request it sends is refused with `wasi:http`'s
+  `HTTP-request-denied`, and the shell says why on its standard error).
+  What the extension reaches for again before the answer (the
   same host or program) is not asked again: the answer, a refusal too, is
   given to each call that waits for it, and a refused one is asked again
   only once the extension reaches for it after that.
@@ -508,10 +510,14 @@ At the boundary (`crates/horizon-ui/wit/plugin.wit`):
 - `files.set-executable(path)` makes a file in a directory the extension
   is lent to write in one that can be run, as WASI's files cannot; it is
   refused anywhere else.
-- `network.fetch(url)` is an https GET the host makes, the network itself
-  not opened to the component. Redirects are followed by the host, at
-  most ten, each host asked for; the body comes as a stream of bytes, and
-  ends where the connection does if it ends first.
+- A request is `wasi:http/client@0.3.0`'s `send`, which the shell
+  makes (`src/plugin_host/requests.rs`, `src/fetch.rs`), the network
+  itself not opened to the component: https only, its host checked first.
+  A redirect is answered as it came, and the request where it goes is
+  the extension's to send, its host asked for in turn; the SDK's
+  `guest::fetch::get` does a GET so, following at most ten. The body
+  comes as a stream of bytes, and ends where the connection does if it
+  ends first.
 
 ## An extension's own settings
 
