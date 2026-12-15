@@ -5,7 +5,7 @@
 
 mod view;
 
-#[horizon_ui::plugin(name = "image", title = "Image", uses = ["modal"])]
+#[horizon_ui::plugin(name = "image", title = "Image")]
 mod image {
     use horizon_ui::guest::File;
 

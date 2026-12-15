@@ -33,7 +33,6 @@ use crate::plugin::Given;
 use crate::plugin_host::{
     Asks, Compiled, Failure, Limits, Loaded, Plugin, State, Uses, compile, instantiate, offered,
 };
-use crate::provided::PROVIDED;
 use crate::wake::Wake;
 
 /// The custom section of a component that holds its manifest, as JSON.
@@ -65,20 +64,6 @@ struct Manifest {
     opens: Vec<String>,
     #[serde(default)]
     access: Access,
-    /// What of the host's beyond the document it uses
-    /// (`crate::plugin_host::Uses`), and the interfaces of other
-    /// extensions' it uses.
-    #[serde(default)]
-    uses: Vec<String>,
-    /// The interfaces it provides to other extensions, by their names in
-    /// its own package (`crate::provided`).
-    #[serde(default)]
-    provides: Vec<String>,
-    /// The interfaces of its own a second instance of it answers, on a
-    /// thread of its own, by their names in its own package
-    /// (`crate::plugin_host`).
-    #[serde(default)]
-    background: Vec<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -666,9 +651,16 @@ impl Extension {
         let mut manifest: Manifest =
             serde_json::from_str(&manifest).map_err(|error| format!("the manifest: {error}"))?;
         let compiled = compile(file)?;
+        // What it uses of other extensions', provides, and answers in its
+        // second instance is what its component imports and exports.
+        let crate::provided::Interfaces {
+            used,
+            provided,
+            background,
+        } = crate::provided::interfaces(&compiled.component);
         // (Before a pane is made of it: an extension built for a host
         // that offered something else is not one a pane can show.)
-        offered(&compiled, &manifest.background).map_err(|error| {
+        offered(&compiled, &background).map_err(|error| {
             format!("it asks of the host what this Horizon does not offer: {error}")
         })?;
         let Shape {
@@ -676,30 +668,11 @@ impl Extension {
             commands: commands_taking,
             opener,
             status_bar,
-        } = shape_of(&compiled, !manifest.provides.is_empty())?;
-        // What it provides is of its own package.
-        let package = manifest.plugin.name.clone();
-        // (One named whole is the host's, `horizon:ui/hosted-sessions`.)
-        let provided: Vec<String> = (manifest.provides.iter())
-            .map(|interface| match interface.contains(':') {
-                true => interface.clone(),
-                false => format!("{PROVIDED}{package}/{interface}"),
-            })
-            .collect();
+        } = shape_of(&compiled, !provided.is_empty())?;
         let provides = crate::provided::exported(&compiled.component, &provided)?;
-        // What its second instance answers is exported, by the name the
-        // manifest gives whole; no other extension is given it.
-        let background = manifest.background;
-        crate::provided::exported(&compiled.component, &background)?;
-        // An interface of another's it imports is one its manifest uses.
         for (interface, _, functions) in crate::provided::imported(&compiled.component, &background)
         {
             if !background.contains(&interface) {
-                if !manifest.uses.contains(&interface) {
-                    return Err(format!(
-                        "it imports `{interface}`, which its manifest's `uses` does not name"
-                    ));
-                }
                 continue;
             }
             // (The first instance does not wait on its thread for the
@@ -741,7 +714,7 @@ impl Extension {
                 fetch: manifest.access.fetch,
                 start: manifest.access.start,
             },
-            uses: Uses::new(manifest.uses)?.with_background(background),
+            uses: Uses::new(used, background),
             provides,
         })
     }

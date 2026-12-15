@@ -48,7 +48,7 @@ and code shrink (board #114, #117).
    calls and resources across, and keeps a provider running by the rule
    above. Done (#114, the owner's choices of 2026-11-28: the WIT written
    by hand in the provider's `wit` directory; linked by the components'
-   import and export names, a consumer given only what its `uses` names;
+   import and export names, a consumer given only the providers it imports;
    one shared instance per provider; checked with fixture extensions):
    - `horizon_ui::plugin(provides = ["counter"])` exports
      `horizon-ext:<name>/counter` from the crate's `wit`;

@@ -12,11 +12,6 @@ mod views;
     title = "Fixture",
     access(fetch = ["first.example", "second.example"], start = true),
     uses = [
-        "modal",
-        "workspace",
-        "agent-program",
-        "settings",
-        "process",
         "horizon-ext:fixture-provider/counter",
         "horizon-ext:agent/sessions"
     ]

@@ -31,7 +31,6 @@ mod views;
     name = "board",
     title = "Board",
     access(read = ["/"], write = ["{data}/board"]),
-    uses = ["session-control.show", "workspace.workspace"]
 )]
 mod board {
     #[command(

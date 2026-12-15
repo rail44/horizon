@@ -181,8 +181,8 @@ existing one doesn't already cover once it's reachable.
 ## The cursor moved from an extension's view (2026-11-21)
 
 An extension's view may move the mode's cursor while the keys stay the
-view's (`horizon:ui/workspace`'s `set-cursor`, `workspace.set-cursor` in
-the manifest's `uses`; `src/workspace/lent_cursor.rs`, board #95), for
+view's (`horizon:ui/workspace`'s `set-cursor`;
+`src/workspace/lent_cursor.rs`, board #95), for
 as long as the view is there or until it takes the cursor back. The list
 of sessions does: its cursor -- the chosen row, a tint as the mode's is
 -- is the workspace's too. While the focus is in such a view, every pane

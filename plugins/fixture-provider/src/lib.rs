@@ -7,7 +7,6 @@
 #[horizon_ui::plugin(
     name = "fixture-provider",
     title = "Fixture Provider",
-    uses = ["finder.list-files", "finder.directory"],
     provides = ["counter", "horizon:ui/hosted-sessions"]
 )]
 mod fixture_provider {

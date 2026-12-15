@@ -241,23 +241,19 @@ The decisions and who made them are on board #76. What they come to:
   debug assertion in Stylo's rule tree. A sheet cannot reach the
   network: the shell resolves only `data:` URLs.
 
-- **What an extension uses of the host's beyond the document is said in
-  its manifest, and it has nothing else of those** (board #95). The
-  manifest's `uses` names an interface, all of it, or one function or
-  resource of one: `#[horizon_ui::plugin(.., uses = ["sessions",
-  "session-control.show", "modal"])]`. The host refuses a name it has not
-  when it loads the extension, and a call to what is not named traps
-  with `<interface>.<item> is not in this plugin's uses`, whoever shows
-  the extension (`Uses` in `src/plugin_host/mod.rs`). Held to it are the
-  theme, the sessions, what is done to a session, and a view over the
-  workspace; the document, its events, the pane, the desktop and the
-  files it is lent every extension has. One function at a time lets an
-  extension go to a session without ending one, say. What is lent still
-  depends on who shows it too: a preview pane lends none of these. The
-  directories lent are said in the manifest's `access`
-  (`access(read = ["/"])`). The component's imports are only held to
-  what the host offers (`offered`): a component imports what its code
-  calls, and that alone is not a statement of what it is let do.
+- **What an extension uses of the host's is what its component
+  imports** (`docs/standard-interfaces-design.md`). Every plugin's world
+  includes all of the host's interfaces, and the component built
+  imports what its code calls, down to the function; the host holds the
+  imports to what it offers (`offered`) and reads from them, not from
+  the manifest, the interfaces of other extensions' it uses, provides,
+  and answers in its second instance (`crate::provided::interfaces`).
+  What is lent still depends on who shows it: a preview pane lends no
+  sessions, no view over the workspace and no theme, and a call to one
+  traps with what is not given. The directories lent are said in the
+  manifest's `access` (`access(read = ["/"])`), and what it reaches
+  outside, as below. (Board #95 held the host's interfaces to a `uses`
+  in the manifest besides; the proposal above takes it away.)
 - **The theme settings are the second extension** (`plugins/theme-settings`),
   and the first whose panes keep nothing: a view without a `struct
   State` is given no state. It
@@ -528,8 +524,7 @@ An extension's settings are its table of `config.toml`,
 leave, as it is its own, and its person writes it by hand in the same
 place. No other extension is given it.
 
-At the boundary (`horizon:ui/settings`, named in `uses` as any interface
-of the host's is):
+At the boundary (`horizon:ui/settings`):
 
 - `settings()` gives the table as JSON, a state: an object, its keys in
   the file's order, and a stream that gives it again when the extension

@@ -5,7 +5,7 @@ use horizon_ui::{El, dispatched, el, stop_propagation};
 use horizon_ui::{Setter, signal};
 use keyboard_types::Key;
 
-pub const NAMES: [&str; 21] = [
+pub const NAMES: [&str; 22] = [
     "heard",
     "fetched",
     "fetched-elsewhere",
@@ -17,6 +17,7 @@ pub const NAMES: [&str; 21] = [
     "over",
     "stuck",
     "control",
+    "trapped",
     "job",
     "tally",
     "tally-dropped",
@@ -56,9 +57,14 @@ pub fn view(name: &str) -> Option<El> {
             horizon_ui::guest::job(wait_for_another_session());
             Some(el("div").text("job started"))
         }
-        // A session shown, which the manifest does not say it does.
+        // A session shown, which whoever shows it may not give it.
         "control" => {
             horizon_ui::guest::bindings::horizon::ui::session_control::show("none");
+            Some(el("div").text("shown"))
+        }
+        // A node named that is not its own: the host traps it.
+        "trapped" => {
+            horizon_ui::guest::bindings::horizon::ui::document::set_text(u64::MAX, "trapped");
             Some(el("div").text("shown"))
         }
         // Never comes back: what the host's limit on a call is for.

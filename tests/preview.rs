@@ -409,15 +409,15 @@ fn a_view_the_extension_refuses_is_said_in_the_pane() {
     assert!(opened.text_of(said[0]).contains("no-such-view"));
 }
 
-/// What of the host's its manifest does not say it uses is refused,
-/// whoever shows it, and said.
+/// What of the host's whoever shows an extension does not give it is
+/// refused, and said: a preview gives no sessions.
 #[test]
-fn what_an_extension_does_not_say_it_uses_is_refused_and_said() {
+fn what_whoever_shows_an_extension_does_not_give_it_is_refused_and_said() {
     let opened = open("control");
     opened.until("what it was refused", || !opened.all("failed").is_empty());
     let said = opened.text_of(opened.all("failed")[0]);
     assert!(
-        said.contains("session-control.show is not in this plugin's uses"),
+        said.contains("the sessions are not given to this plugin"),
         "{said}"
     );
 }

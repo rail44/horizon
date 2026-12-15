@@ -36,7 +36,7 @@ mod hosting {
 use hosting::exports::horizon::ui::hosted_sessions as given;
 
 /// The interface a hosting extension exports.
-pub const HOSTED: &str = "horizon:ui/hosted-sessions";
+pub use crate::provided::HOSTED;
 
 /// Whether `extension` hosts sessions: it exports [`HOSTED`].
 pub(super) fn hosts(extension: &crate::extension::Extension) -> bool {

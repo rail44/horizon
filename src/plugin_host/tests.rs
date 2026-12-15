@@ -9,30 +9,6 @@ fn every_event_a_plugin_listens_for_is_one_the_layer_dispatches() {
     }
 }
 
-#[test]
-fn uses_names_an_interface_whole_or_one_thing_of_it() {
-    let uses = Uses::new(vec![
-        "workspace".to_string(),
-        "session-control.show".to_string(),
-    ])
-    .unwrap();
-    assert!(uses.allows("workspace", "workspace"));
-    assert!(uses.allows("workspace", "set-cursor"));
-    assert!(uses.allows("session-control", "show"));
-    assert!(!uses.allows("session-control", "terminate"));
-    assert!(!uses.allows("theme", "theme"));
-    assert!(!Uses::default().allows("modal", "modal"));
-    // What the host has not is refused, an interface or a thing of one.
-    for name in [
-        "clipboard",
-        "sessions",
-        "workspace.focus",
-        "session-control.show.now",
-    ] {
-        assert!(Uses::new(vec![name.to_string()]).is_err(), "{name}");
-    }
-}
-
 /// What the host says of a component written as text.
 fn offered_to(name: &str, component: &str) -> Result<(), String> {
     let file = std::env::temp_dir().join(format!(

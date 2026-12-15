@@ -2125,16 +2125,15 @@ fn a_view_that_traps_as_it_is_made_says_so_in_its_pane() {
         extensions: vec![fixture()],
         ..Opening::default()
     });
-    // (The fixture's view `control` shows a session, which its manifest
-    // does not say it does.)
-    opened.new_fixture("control");
+    // (The fixture's view `trapped` names a node that is not its own.)
+    opened.new_fixture("trapped");
     opened.until("what it said", || {
-        opened.text().contains("session-control.show")
+        opened.text().contains("not a node of this plugin")
     });
     assert!(!opened.text().contains("shown"), "{}", opened.text());
     // (And goes on saying it.)
     opened.settle();
-    assert!(opened.text().contains("session-control.show"));
+    assert!(opened.text().contains("not a node of this plugin"));
 }
 
 /// An extension's command is answered in the frame it answers in: the

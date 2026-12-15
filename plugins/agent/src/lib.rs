@@ -25,16 +25,6 @@ mod wait;
     name = "agent",
     title = "Agent",
     access(write = ["{data}/agent/registry"], fetch = ["*"], start = true),
-    uses = [
-        "agent-program",
-        "settings",
-        "process",
-        "modal",
-        "finder.list-files",
-        "finder.directory",
-        "session-control.begin",
-        "session-control.terminate"
-    ],
     provides = ["sessions", "horizon:ui/hosted-sessions"]
 )]
 mod agent {

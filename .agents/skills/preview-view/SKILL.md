@@ -28,11 +28,10 @@ the branch.
    What does not cross: a paint widget, `takes_text`, `on_paste`, the
    clipboard, `windowed`. The events that cross are keys, pointer events
    and `input`, and a view reads what is selected of its own text
-   (`crates/horizon-ui/wit/plugin.wit`). What it uses of the theme, the
-   sessions, what is done to a session, or a view over the workspace is
-   named in the attribute's `uses = [..]` (an interface, or one function
-   or resource of one, as `"session-control.show"`); a call to anything
-   else of those traps (`docs/extension-boundary-design.md`).
+   (`crates/horizon-ui/wit/plugin.wit`). The attribute's `uses = [..]`
+   names only interfaces other extensions provide
+   (`"horizon-ext:agent/sessions"`); the host's are every plugin's
+   (`docs/extension-boundary-design.md`).
 3. What waits on a file, the network or another process is done in a
    task (`Accessor::load`, `horizon_ui::guest::spawn`), never in what a
    view's code runs as it is built, in an effect or memo, or in a

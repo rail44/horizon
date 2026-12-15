@@ -53,8 +53,9 @@ the `horizon` command line.
   exports say (`uses`, `provides`, `background`)
   ([design](standard-interfaces-design.md)). Built: `wasi:http` in place
   of `network.fetch`, a `wasi:filesystem` descriptor in place of
-  `finder.read-file`, the platform in the environment; open: the
-  manifest.
+  `finder.read-file`, the platform in the environment, and `uses`,
+  `provides` and `background` read from the component (which takes away
+  board #95's `uses` of the host's interfaces).
   The extensions are built for WASI 0.3, with wasi-sdk's wasi-libc until
   Rust bundles one that keeps thread-locals across export calls.
 - **Tests.** Moving from example tests to one place per fact of the

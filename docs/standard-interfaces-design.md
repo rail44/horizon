@@ -3,8 +3,8 @@
 Status: proposed, not decided; for the board. Built: the extensions on
 WASI 0.3 ([WASI 0.3](#wasi-03)); `wasi:http` in place of `network`;
 a `wasi:filesystem` descriptor in place of `finder.read-file`; the
-platform an environment variable. Not built: the manifest read from the
-component ([what the manifest says again](#what-the-manifest-says-again)).
+platform an environment variable; what the manifest said again of the
+component read from it ([what the manifest says again](#what-the-manifest-says-again)).
 
 ## Why
 
@@ -95,17 +95,17 @@ what its code calls, down to the function: the image viewer imports
 `document`. The world the SDK writes includes all of `imports`; the
 component built does not.
 
-- **`uses`** names the interfaces of the host's, and of other
-  extensions', that the component imports, an item of one where it is
-  one (`finder.list-files`). `Extension::load` checks an imported
-  provided interface against it, and `State::may` refuses a call of a
-  host interface it does not name. What the component imports says the
-  same, to the function.
-- **`provides`** names the interfaces of the extension's own package it
-  exports; `Extension::load` checks each against the exports
-  (`provided::exported`).
-- **`background`** names the interface of the extension's own package it
-  both imports and exports; `Extension::load` checks it the same way.
+The manifest's `uses`, `provides` and `background` said that again;
+`Extension::load` now reads each from the component's type
+(`crate::provided::interfaces`), built:
+
+- **Used**: the interfaces of other extensions' it imports
+  (`horizon-ext:`), linked to their providers. The host's own are linked
+  to every plugin, and a call of one is held only to what whoever shows
+  the extension gives it.
+- **Provided**: those of its own package it exports (`horizon-ext:`),
+  and `horizon:ui/hosted-sessions`.
+- **Background**: an interface it both imports and exports.
 
 What the type does not say stays: `plugin`'s `title`, the commands' and
 the views' titles, descriptions and icons, `opens`, and `access`. What
@@ -113,7 +113,7 @@ the views' titles, descriptions and icons, `opens`, and `access`. What
 standard's own way to lend a directory); `fetch` and `start` are the
 extension's word for what its person is asked.
 
-## What goes, of the manifest
+## What went, of the manifest
 
 - **The SDK**: `uses`, `provides` and `background` in the manifest the
   macro writes. The macro's `uses` keeps the interfaces of other
