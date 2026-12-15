@@ -67,8 +67,8 @@ external runtime replace the supervisor.
 
 ## The seam
 
-`agent/horizon-sandbox` holds the seam (`runtime`) and the filesystem
-grant types with their checks (`grant`); nothing else of its former
+`agent/horizon-sandbox` holds the seam (`runtime`) and the over-broad-tree
+rule filesystem grants are checked by (`grant`); nothing else of its former
 contents remains.
 
 ```rust
@@ -150,7 +150,8 @@ plus what a `web_fetch` approval added) and the hosts this call was
 approved for (below). `loopback_ports` comes from `network`
 `127.0.0.1:<port>` entries. The
 over-broad tree rule (`is_overbroad_tree`, refusing `$HOME`, `/`, system
-roots) checks `[grants]` in `horizon-config` and every grant again before
+roots) checks `[[grants.project]] trees` when the config is read
+(`agent/src/config/grants/resolution.rs`); no grant is checked again before
 a call.
 
 ## The failure path
