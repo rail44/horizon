@@ -157,7 +157,7 @@ fn open_shell_opening(more: &[&str], opening: Opening) -> Opened {
     // process: the agent's keeps the ACP registry there.)
     let data = std::env::temp_dir().join(format!("horizon-agent-view-{}", std::process::id()));
     unsafe { std::env::set_var("HORIZON_DATA_HOME", &data) };
-    let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/wasm32-wasip2/debug");
+    let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/wasm32-wasip3/debug");
     let mut extensions = vec![
         built.join("horizon_agent_plugin.wasm"),
         built.join("horizon_status_bar_plugin.wasm"),
@@ -2464,7 +2464,7 @@ impl Drop for ReadAgain {
 
 fn agent_built() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("target/wasm32-wasip2/debug/horizon_agent_plugin.wasm")
+        .join("target/wasm32-wasip3/debug/horizon_agent_plugin.wasm")
 }
 
 #[test]

@@ -29,7 +29,7 @@ use horizon_ui::{App, Component};
 /// it.
 fn component(name: &str) -> PathBuf {
     let built = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
-        "target/wasm32-wasip2/debug/horizon_{name}_plugin.wasm"
+        "target/wasm32-wasip3/debug/horizon_{name}_plugin.wasm"
     ));
     assert!(
         built.is_file(),

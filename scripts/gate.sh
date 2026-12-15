@@ -103,7 +103,7 @@ unset CARGO_BUILD_WARNINGS
 step ./scripts/extensions.sh build --locked
 # The agent session's fold and view model are for an extension too
 # (`docs/agent-as-extension-design.md`): they build for its target.
-step cargo check -p horizon-session-model --target wasm32-wasip2 --locked
+step cargo check -p horizon-session-model --target wasm32-wasip3 --locked
 # The agents the shell's tests run as programs: no test of their own
 # packages builds them.
 step cargo build -p horizon-scripted-agent --locked

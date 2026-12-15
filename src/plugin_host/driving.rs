@@ -79,7 +79,10 @@ impl Loaded {
         let waker = Waker::from(self.woken.clone());
         let now = (self.asks.provided.as_ref()).map(|provided| provided.now.clone());
         let before = crate::provided::POLLED.replace(now);
-        let polled = future.as_mut().poll(&mut Context::from_waker(&waker));
+        // (In a tokio runtime: what WASI 0.3 does with a file it does there.)
+        let polled = wasmtime_wasi::runtime::with_ambient_tokio_runtime(|| {
+            future.as_mut().poll(&mut Context::from_waker(&waker))
+        });
         crate::provided::POLLED.set(before);
         let _ = self.watchdog.polls.send(false);
         *self.began.lock().unwrap() = None;
@@ -338,6 +341,10 @@ pub fn compile(path: &Path) -> Result<Compiled, String> {
     let mut config = Config::new();
     config.wasm_component_model(true);
     config.wasm_component_model_async(true);
+    // The wasi-libc the extensions link (wasi-sdk's, `scripts/extensions.sh`)
+    // keeps the task it runs in a context slot of its own, which a
+    // component may use only with the threading of the component model.
+    config.wasm_component_model_threading(true);
     config.epoch_interruption(true);
     config.cache(compiled_cache());
     let engine = Engine::new(&config).map_err(said)?;

@@ -53,8 +53,8 @@ the `horizon` command line.
   descriptor for `finder.read-file`), and the manifest no longer says
   again what the component's imports and exports say (`uses`,
   `provides`, `background`) ([design](standard-interfaces-design.md)).
-  Which WASI extensions target is open: on WASI 0.3, `horizon:ui`'s
-  exports that are not `async` may not block.
+  The extensions are built for WASI 0.3, with wasi-sdk's wasi-libc until
+  Rust bundles one that keeps thread-locals across export calls.
 - **Tests.** Moving from example tests to one place per fact of the
   specification (a Quint model, property tests, shared scenario
   harnesses, cargo-mutants to check a replacement). Open: the

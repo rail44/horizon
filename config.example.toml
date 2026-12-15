@@ -256,7 +256,7 @@ cyan = "#56b6c2"
 # that is built again is read again by itself, and the panes that show it
 # are made again. One that does not load is reported on stderr and left out.
 # A leading "~/" is expanded against $HOME.
-# extensions = ["~/src/your-extension/target/wasm32-wasip2/release/your_extension.wasm"]
+# extensions = ["~/src/your-extension/target/wasm32-wasip3/release/your_extension.wasm"]
 #
 # Every extension's file, those Horizon comes with too, is kept compiled
 # in $XDG_CACHE_HOME/horizon/wasm (falling back to ~/.cache/horizon/wasm),

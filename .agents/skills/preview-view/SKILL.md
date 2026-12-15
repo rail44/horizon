@@ -18,7 +18,7 @@ the branch.
 
 ## Writing a view as an extension
 
-1. The extension is one crate under `plugins/`, built for `wasm32-wasip2`
+1. The extension is one crate under `plugins/`, built for `wasm32-wasip3`
    only, with one module under `#[horizon_ui::plugin(..)]`
    (`plugins/markdown/src/lib.rs` is the smallest that keeps a state;
    `plugins/gallery/src/lib.rs` the smallest of all). It depends on
@@ -33,7 +33,14 @@ the branch.
    named in the attribute's `uses = [..]` (an interface, or one function
    or resource of one, as `"session-control.show"`); a call to anything
    else of those traps (`docs/extension-boundary-design.md`).
-3. Add the crate to `scripts/extensions.sh`, and, if Horizon is to come
+3. What waits on a file, the network or another process is done in a
+   task (`Accessor::load`, `horizon_ui::guest::spawn`), never in what a
+   view's code runs as it is built, in an effect or memo, or in a
+   handler: the host calls those through exports that are not `async`,
+   and such an export traps if it waits (`docs/standard-interfaces-design.md`,
+   WASI 0.3). A `create` or a command that must read a file before it
+   answers is an `async fn`.
+4. Add the crate to `scripts/extensions.sh`, and, if Horizon is to come
    with it, to `OWN` in `src/extension.rs`.
 
 ## Checking it
@@ -47,13 +54,13 @@ The tests show an extension in a pane of the shell with no window and
 drive it through the document (`tests/extension.rs`, `tests/wiki.rs`).
 Add a test there for a new extension. They are in the gate
 (`scripts/gate.sh`), which builds the extensions first. Needs
-`rustup target add wasm32-wasip2`.
+the `wasm32-wasip3` target and wasi-sdk (the `machine-setup` skill).
 
 ## Showing it to the owner
 
 ```sh
 scripts/extensions.sh build
-horizon new preview target/wasm32-wasip2/debug/horizon_<name>_plugin.wasm <arguments>
+horizon new preview target/wasm32-wasip3/debug/horizon_<name>_plugin.wasm <arguments>
 ```
 
 opens a preview pane in the Horizon the command reaches (the one whose
@@ -75,7 +82,7 @@ is shown (a command's sheet over the workspace, the startup layout):
 
 ```sh
 scripts/extensions.sh build
-horizon extension use target/wasm32-wasip2/debug/horizon_<name>_plugin.wasm
+horizon extension use target/wasm32-wasip3/debug/horizon_<name>_plugin.wasm
 horizon extension list
 horizon extension reset <name>
 ```

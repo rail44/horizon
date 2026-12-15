@@ -13,6 +13,9 @@ pub(super) fn linker(
     provided: impl Fn(&str) -> bool,
 ) -> wasmtime::Result<Linker<State>> {
     let mut linker = Linker::<State>::new(engine);
+    // WASI 0.3, the extensions' own (`wasm32-wasip3`), and WASI 0.2, for
+    // an extension built for `wasm32-wasip2`: a component imports one.
+    wasmtime_wasi::p3::add_to_linker(&mut linker)?;
     wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
     View::add_to_linker::<_, HasSelf<State>>(&mut linker, |state| state)?;
     // (The finder is a world of its own: its listing holds a stream.)

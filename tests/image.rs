@@ -55,7 +55,7 @@ fn open() -> Opened {
         Opening {
             extensions: vec![
                 Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("target/wasm32-wasip2/debug/horizon_image_plugin.wasm"),
+                    .join("target/wasm32-wasip3/debug/horizon_image_plugin.wasm"),
             ],
             open_url: Some(Rc::new(move |url: &str| {
                 handed.borrow_mut().push(url.to_string())

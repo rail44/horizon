@@ -99,7 +99,7 @@ fn open_in(
     // Only the extensions these use, as each one read takes a while: the
     // wiki, and the agent's, which provides the wiki its sessions
     // (`horizon-ext:agent/sessions`).
-    let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/wasm32-wasip2/debug");
+    let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/wasm32-wasip3/debug");
     let extensions = vec![
         built.join("horizon_wiki_plugin.wasm"),
         built.join("horizon_agent_plugin.wasm"),

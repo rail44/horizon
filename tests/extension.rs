@@ -32,7 +32,7 @@ use support::OnTheShell;
 /// cargo builds it.
 fn built(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-        "target/wasm32-wasip2/debug/horizon_{name}_plugin.wasm"
+        "target/wasm32-wasip3/debug/horizon_{name}_plugin.wasm"
     ))
 }
 

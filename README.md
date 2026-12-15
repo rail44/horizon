@@ -48,7 +48,7 @@ of its own), which Horizon starts as its child. Run `cargo build --workspace`
 and `./scripts/agent.sh build` at least once (and again after touching the
 runtimes) or panes will fail to find a runtime to spawn. Horizon's views are
 extensions, wasm components `./scripts/extensions.sh build` makes (`rustup
-target add wasm32-wasip2` once): the Markdown view, the wiki, the theme
+target add wasm32-wasip3` and `scripts/install-wasi-sdk.sh` once): the Markdown view, the wiki, the theme
 settings, the list of sessions, the board, the image viewer, the status bar
 and the agent's view. Without one Horizon starts and does not have that view.
 `just dev` builds all of it and launches the freshly built binary directly

@@ -1244,7 +1244,7 @@ const OWN: [(&str, &str); 8] = [
 
 /// The files of the extensions that come with the shell: each beside the
 /// executable, or where cargo builds it for the executable's profile
-/// (`target/wasm32-wasip2/<profile>` beside `target/<profile>`). One that
+/// (`target/wasm32-wasip3/<profile>` beside `target/<profile>`). One that
 /// is in neither place is said on stderr, with how it is built, and left
 /// out: the views it has are then not there.
 pub fn own() -> Vec<PathBuf> {
@@ -1259,7 +1259,7 @@ pub fn own() -> Vec<PathBuf> {
 /// [`own`], for an executable in `beside`.
 pub fn own_in(beside: &Path) -> Vec<PathBuf> {
     let built = (beside.parent().zip(beside.file_name()))
-        .map(|(target, profile)| target.join("wasm32-wasip2").join(profile));
+        .map(|(target, profile)| target.join("wasm32-wasip3").join(profile));
     (OWN.iter())
         .filter_map(|(file, package)| {
             let found = [Some(beside.to_path_buf()), built.clone()]
@@ -1269,8 +1269,8 @@ pub fn own_in(beside: &Path) -> Vec<PathBuf> {
                 .find(|file| file.is_file());
             if found.is_none() {
                 eprintln!(
-                    "horizon: no {file} beside the executable; build it with \
-                     `cargo build -p {package} --target wasm32-wasip2`"
+                    "horizon: no {file} ({package}) beside the executable; \
+                     build the extensions with `scripts/extensions.sh build`"
                 );
             }
             found

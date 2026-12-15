@@ -147,7 +147,7 @@ fn open_in(name: &str, items: Vec<Item>, width: u32, config: horizon_config::Raw
         Opening {
             extensions: vec![
                 Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("target/wasm32-wasip2/debug/horizon_board_plugin.wasm"),
+                    .join("target/wasm32-wasip3/debug/horizon_board_plugin.wasm"),
             ],
             config,
             ..Opening::default()

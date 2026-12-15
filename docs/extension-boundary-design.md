@@ -197,7 +197,7 @@ The decisions and who made them are on board #76. What they come to:
   (`horizon new <extension>`) is refused with that said.
 - **Where an extension's component is.** The ones Horizon comes with are
   beside its executable, as its daemons are, or where cargo builds them
-  for the executable's profile (`target/wasm32-wasip2/<profile>`);
+  for the executable's profile (`target/wasm32-wasip3/<profile>`);
   `cargo build --workspace` does not build them, and one that is not
   there is said at startup and left out. The others are named in
   `config.toml`, and one of those with the name of one Horizon comes with
