@@ -73,15 +73,11 @@ own lock hosts it, and a process runs one session.
   - A comment's author is the session in `HORIZON_SESSION_ID`, which the
     agent sets for every MCP server it starts, as a Horizon pane's
     programs have it.
-- **Sessions the board starts** (`src/workspace/board_consult.rs`). The
-  board's code in the shell is a client of the agent runtime: the
-  thread's "Send Board Message" writes the owner's comment and sends it
-  to the task's session, which is started for a task that has none, with
-  the board-task instructions as its `systemPrompt`, and bound to the
-  task by the name the agent gives it. Once the session's turn ends, the
-  last agent message of it is posted to the task's thread, as the
-  session. The board refuses the session's approvals: nobody answers
-  them.
+- **Sessions the board starts:** none. The board no longer starts a
+  session or sends it what the owner writes (board #114): the thread's
+  "Send Board Message" only writes the owner's comment, and a task's
+  bound session is shown with `horizon:ui/session-control`
+  (`docs/board-as-extension-design.md`).
 - **Not rebuilt:** `board_session` (`consult`, `implement`, `review`,
   `send`), the `board-task` and `board-reviewer` roles and their skills,
   the reviewer's worktree and session, and the board's reply sink. They

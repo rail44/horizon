@@ -318,11 +318,6 @@ pub fn thread(project: String, task: u64) -> El {
                     false => failed.run("the workspace has no such session".to_string()),
                 }
             }
-            // (Sending a task's session what was written is not the
-            // board's now: board #114, 2026-11-28.)
-            thread::Asked::Consult { failed, .. } => {
-                failed.run("the board no longer sends a task's session".to_string());
-            }
         },
     );
     let view = BoardThreadView {
@@ -350,7 +345,7 @@ pub fn thread(project: String, task: u64) -> El {
         command(
             "post-board-message",
             "Send Board Message",
-            "Send the consultation input to this task session.",
+            "Post a message to this task's thread.",
             ThreadCommand::PostMessage,
         ),
         command(

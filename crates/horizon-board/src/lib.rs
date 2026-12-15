@@ -2,7 +2,6 @@
 //! queries over it, and the writes to it (`write`), which the board's one
 //! writer -- the board extension's instance -- makes, and which another
 //! process hands it (`Store::through`).
-pub mod agents;
 mod event;
 mod model;
 mod path;
