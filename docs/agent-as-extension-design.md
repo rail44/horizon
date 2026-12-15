@@ -170,7 +170,7 @@ Decided (the owner, #120):
 - **Picked over the workspace**: a new agent session, from the view
   chooser, workspace mode's `a` or `horizon new agent`, asks which agent
   it is of when there is more than one (`plugins/agent/src/chooser.rs`);
-  `horizon new agent --agent <name>` names it. Escape picks none: the
+  `horizon new agent <name>` names it. Escape picks none: the
   session does not start, and the workspace ends it with its pane (as it
   does any session whose start is refused, `Shell::start_refused`).
 - **No ACP v1** ("v1対応は見送り"): an agent that answers v1, as
@@ -191,8 +191,10 @@ How it is carried:
   `PATH` for the file whose change says a new build is there.
 - `horizon:ui/hosted-sessions`' `session-start` has `variant`, which of
   its kind's own a session is of (for an agent session, the agent's
-  name); none, the extension asks or takes its only one. The CLI's
-  `--agent` is carried to it as `new`'s named `agent`.
+  name); none, the extension asks or takes its only one. It is `new`'s
+  argument (`horizon new agent <name>`). The rest `new` is given by name
+  but `--prompt` is carried as `named`, for the extension to take or
+  refuse (the agent's takes none; a flow takes `--definition`).
   `horizon-ext:agent/sessions`' `session-start` has `agent`, the same
   name, for another extension that starts a session; none is the
   default agent, with nobody asked. Its `session` has `terminate`

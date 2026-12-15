@@ -100,6 +100,8 @@ pub struct Begins {
     /// Which of its kind's own it is of (an agent session's agent); none,
     /// its extension chooses or asks.
     pub variant: Option<String>,
+    /// What else it was given by name, for its extension to take.
+    pub named: BTreeMap<String, String>,
 }
 
 /// A session a runtime runs, and what the runtime says of it.

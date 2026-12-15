@@ -403,6 +403,8 @@ struct Start {
     prompt: Option<String>,
     /// Which of its kind's own it is of (an agent session's agent).
     variant: Option<String>,
+    /// What else it was given by name, for its extension to take.
+    named: std::collections::BTreeMap<String, String>,
 }
 
 impl Start {

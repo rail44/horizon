@@ -792,6 +792,10 @@ interface hosted-sessions {
         /// the agent's name). None: the extension asks its person when
         /// there is more than one, else takes its only one.
         %variant: option<string>,
+        /// What else it was given by name (`horizon new <extension>
+        /// --<name> <value>`), each once. The extension refuses a name it
+        /// takes nothing for.
+        named: list<tuple<string, string>>,
     }
 
     /// A new session, once it has its id.

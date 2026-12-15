@@ -51,6 +51,18 @@ mod flows {
     use crate::{drive, found, running, shown};
     use exports::horizon::ui::hosted_sessions;
 
+    /// The flows there are to start by name for one that works in
+    /// `directory`, as JSON: each one's name, description and file, and
+    /// what keeps one from being started. For the tools agents start
+    /// flows with (`horizon mcp flows`).
+    #[command(
+        title = "List Flows",
+        description = "Answer which flows there are to start in a directory."
+    )]
+    pub fn list_flows(directory: String) -> Result<String, String> {
+        serde_json::to_string(&found::all(&directory)).map_err(|error| error.to_string())
+    }
+
     /// A pane's view of a flow: what it does, what was asked of it, and
     /// the steps it has come to.
     #[view(pane)]
@@ -217,14 +229,28 @@ mod flows {
     impl hosted_sessions::Guest for HorizonPlugin {
         type Session = Hosted;
 
-        /// A flow started: the one `variant` names, asked `prompt`, its
-        /// sessions working in `directory`. What keeps it from being
-        /// carried out is said before anything is started.
+        /// A flow started: the one `variant` names, or the one written out
+        /// as `--definition`, asked `prompt`, its sessions working in
+        /// `directory`. What keeps it from being carried out is said
+        /// before anything is started.
         async fn start(
             start: hosted_sessions::SessionStart,
         ) -> Result<hosted_sessions::Session, String> {
-            let name = start.variant.ok_or("no flow was named to start")?;
-            let definition = found::named(&name, &start.directory)?;
+            let mut written = None;
+            for (name, value) in start.named {
+                match name.as_str() {
+                    "definition" => written = Some(value),
+                    _ => return Err(format!("a flow takes no `--{name}`")),
+                }
+            }
+            let definition = match (start.variant, written) {
+                (Some(name), None) => found::named(&name, &start.directory)?,
+                (None, Some(text)) => found::written(&text)?,
+                (Some(_), Some(_)) => {
+                    return Err("a flow is named or written out, not both".to_string());
+                }
+                (None, None) => return Err("no flow was named or written out".to_string()),
+            };
             drive::decision()?;
             let id = uuid::Uuid::new_v4().to_string();
             let started = Record::Started {

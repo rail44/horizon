@@ -338,6 +338,9 @@ mod agent {
         async fn start(
             start: hosted_sessions::SessionStart,
         ) -> Result<hosted_sessions::Session, String> {
+            if let Some((name, _)) = start.named.first() {
+                return Err(format!("nothing takes `--{name}`"));
+            }
             // The agent named, else the one picked when there are several.
             let agent = match start.variant {
                 Some(agent) => Some(agent),

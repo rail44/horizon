@@ -1872,7 +1872,7 @@ fn an_agent_session() -> (Opened, PathBuf, String, SessionId) {
     let answer = opened.answered(
         "new",
         serde_json::json!({
-            "plugin": "agent", "named": { "agent": "offline-acp", "prompt": "hello" }, "directory": "/tmp",
+            "plugin": "agent", "arguments": ["offline-acp"], "named": { "prompt": "hello" }, "directory": "/tmp",
             "activate": true,
         }),
     );

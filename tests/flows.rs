@@ -123,9 +123,6 @@ fn open(
         std::env::set_var("HORIZON_DATA_HOME", scratch.join("data"));
         std::env::set_var("HORIZON_CONFIG", &config_file);
     }
-    // A session started from the command line by no session works where
-    // the shell does: in the test's project.
-    std::env::set_current_dir(&project).unwrap();
 
     let scripted =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/horizon-scripted-agent");
@@ -258,16 +255,22 @@ impl Opened {
         horizon_ui::testing::text(&self.app)
     }
 
-    /// `horizon new flows --agent reviewed --prompt <request>`, from the
-    /// project: the flow `reviewed` started, asked `request`.
+    /// `horizon new flows reviewed --prompt <request>`, from the project:
+    /// the flow `reviewed` started, asked `request`.
     fn start(&self, request: &str) -> EnvelopeBody {
         self.answered(
             "new",
-            json!({
-                "plugin": "flows", "named": { "agent": "reviewed", "prompt": request },
-                "directory": self.project(), "activate": true,
-            }),
+            self.new_flow(&["reviewed"], json!({ "prompt": request })),
         )
+    }
+
+    /// What `horizon new flows <arguments> <named>` asks, run in the
+    /// project.
+    fn new_flow(&self, arguments: &[&str], named: serde_json::Value) -> serde_json::Value {
+        json!({
+            "plugin": "flows", "arguments": arguments, "named": named,
+            "directory": self.project(), "activate": true,
+        })
     }
 
     /// The flow `reviewed` started, asked `request`: the workspace's
@@ -461,6 +464,87 @@ fn a_flow_that_cannot_be_carried_out_is_not_started() {
     // (No log: nothing of it was kept.)
     let logs = std::fs::read_dir(opened.scratch.join("data/horizon/flows"));
     assert_eq!(logs.map_or(0, Iterator::count), 0);
+}
+
+/// A flow written out, not named, is started as one kept is: here, as
+/// JSON, from the directory it was asked for from, which its sessions
+/// work in.
+#[test]
+fn a_flow_written_out_is_started_where_it_was_asked_for() {
+    let opened = open("written", Kept::BesideConfig, "", passing);
+    let definition: Value =
+        serde_json::to_value(toml::from_str::<toml::Table>(REVIEWED).unwrap()).unwrap();
+    let named = json!({ "definition": definition.to_string(), "prompt": "add a flag" });
+    let answer = opened.answered("new", opened.new_flow(&[], named));
+    let EnvelopeBody::Ok {
+        session_id: Some(named),
+    } = answer
+    else {
+        panic!("{answer:?}");
+    };
+    let session = SessionId::from_uuid(uuid::Uuid::parse_str(&named).unwrap());
+    opened.until_doing(session, "finished");
+    let log = opened.log(session);
+    assert_eq!(log[0]["record"], "started");
+    assert_eq!(log[0]["directory"], json!(opened.project()));
+    assert_eq!(log[0]["request"], "add a flag");
+}
+
+/// A flow is named or written out, one of the two; and given nothing it
+/// does not take.
+#[test]
+fn a_flow_is_named_or_written_out() {
+    let opened = open("either", Kept::InProject, REVIEWED, passing);
+    let refused = |arguments: &[&str], named: Value| match opened
+        .answered("new", opened.new_flow(arguments, named))
+    {
+        EnvelopeBody::Error(error) => error.message,
+        answer => panic!("{answer:?}"),
+    };
+    let both = refused(&["reviewed"], json!({ "definition": REVIEWED }));
+    assert!(both.contains("not both"), "{both}");
+    let neither = refused(&[], json!({ "prompt": "add a flag" }));
+    assert!(neither.contains("no flow was named"), "{neither}");
+    let other = refused(&["reviewed"], json!({ "agent": "claude" }));
+    assert!(other.contains("a flow takes no `--agent`"), "{other}");
+    let wrong = refused(&[], json!({ "definition": "start = \"a\"" }));
+    assert!(wrong.contains("missing field"), "{wrong}");
+    assert!(opened.asked.lock().unwrap().is_empty());
+}
+
+/// The flows there are to start in a directory, as the flows extension's
+/// command answers for the agents' tools: each one's name and what it is
+/// for, and what keeps one that cannot be started from it.
+#[test]
+fn the_flows_there_are_to_start_are_listed() {
+    let opened = open("listed", Kept::InProject, REVIEWED, passing);
+    let kept = opened.project().join(".horizon/flows");
+    std::fs::write(kept.join("broken.toml"), "start = 1").unwrap();
+    let directory = opened.project().display().to_string();
+    let answer = opened.answered(
+        "plugin-command",
+        json!({
+            "extension": "flows", "name": "list-flows",
+            "arguments": [serde_json::to_string(&directory).unwrap()],
+        }),
+    );
+    let EnvelopeBody::Answered { text } = answer else {
+        panic!("{answer:?}");
+    };
+    let listed: Value = serde_json::from_str(&text).unwrap();
+    let listed = listed.as_array().unwrap();
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    assert_eq!(listed[0]["name"], "broken");
+    assert!(listed[0]["wrong"].is_string(), "{listed:?}");
+    assert_eq!(listed[1]["name"], "reviewed");
+    assert_eq!(
+        listed[1]["description"],
+        "Write a change and have it reviewed."
+    );
+    assert_eq!(
+        listed[1]["file"],
+        kept.join("reviewed.toml").display().to_string()
+    );
 }
 
 /// A flow the workspace kept from the last run is carried on from where

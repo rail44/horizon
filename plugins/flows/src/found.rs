@@ -31,6 +31,68 @@ pub fn named(name: &str, directory: &str) -> Result<Definition, String> {
     Err(format!("no flow `{name}` in {}", looked.join(" or ")))
 }
 
+/// A flow written out in `text`, as JSON (an object) or as TOML: checked,
+/// or what is wrong with it.
+pub fn written(text: &str) -> Result<Definition, String> {
+    match text.trim_start().starts_with('{') {
+        true => Definition::from_json(text),
+        false => Definition::from_toml(text),
+    }
+}
+
+/// A flow there is to start by its name.
+#[derive(serde::Serialize)]
+pub struct Listed {
+    pub name: String,
+    /// What it says it is for; none for one that cannot be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Its file.
+    pub file: String,
+    /// What keeps it from being started, if anything does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wrong: Option<String>,
+}
+
+/// Every flow there is to start by its name for one that works in
+/// `directory`, by name; of two of a name, the one `named` takes.
+pub fn all(directory: &str) -> Vec<Listed> {
+    let mut listed = std::collections::BTreeMap::new();
+    for place in places(Path::new(directory)) {
+        let Ok(entries) = std::fs::read_dir(&place) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = match (path.extension(), path.file_stem()) {
+                (Some(extension), Some(stem)) if extension == "toml" => {
+                    stem.to_string_lossy().into_owned()
+                }
+                _ => continue,
+            };
+            if name.starts_with('.') || listed.contains_key(&name) {
+                continue;
+            }
+            let read = std::fs::read_to_string(&path).map_err(|error| error.to_string());
+            let (description, wrong) = match read.and_then(|text| Definition::from_toml(&text)) {
+                Ok(definition) => (Some(definition.description), None),
+                Err(wrong) => (None, Some(wrong)),
+            };
+            let file = path.display().to_string();
+            listed.insert(
+                name.clone(),
+                Listed {
+                    name,
+                    description,
+                    file,
+                    wrong,
+                },
+            );
+        }
+    }
+    listed.into_values().collect()
+}
+
 /// The directories a flow that works in `directory` is looked for in, the
 /// first that has it giving it.
 fn places(directory: &Path) -> Vec<PathBuf> {

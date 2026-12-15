@@ -1325,8 +1325,7 @@ fn a_resumed_agent_session_gets_its_original_instructions() {
         id,
         "/tmp".to_string(),
         Some("Use short answers.".to_string()),
-        None,
-        None,
+        Default::default(),
     );
     opened.until("the new session's directory", || {
         opened.model(|model| model.session_directory(id) == Some(Path::new("/tmp")))
@@ -1572,7 +1571,7 @@ fn a_new_session_of_the_agent_named_is_not_asked_about() {
         "new",
         serde_json::json!({
             "plugin": "agent", "directory": "/tmp", "activate": true,
-            "named": { "agent": "other" },
+            "arguments": ["other"],
         }),
     ));
     assert!(opened.shell.modal().is_none());
@@ -1618,7 +1617,7 @@ fn ask_for_the_other(opened: &Opened) -> std::sync::mpsc::Receiver<EnvelopeBody>
         command: "new".to_string(),
         args: serde_json::json!({
             "plugin": "agent", "directory": "/tmp", "activate": true,
-            "named": { "agent": "other" },
+            "arguments": ["other"],
         }),
     });
     (opened.shell).control_answering(&request, move |body| _ = answer.send(body));
@@ -2668,17 +2667,17 @@ fn an_image_the_agents_markdown_names_is_drawn_or_named_and_a_press_opens_it() {
         &["horizon_image_plugin.wasm"],
     );
     let name = format!("hz-agent-view-said-{}", std::process::id());
-    // (The session works where the test runs: the control plane's `new`
-    // does not place it.)
-    let under = std::env::current_dir().unwrap().join("target").join(&name);
-    let elsewhere = std::env::temp_dir().join(&name);
+    // (The session works where the control plane's `new` was asked from:
+    // `/tmp`.)
+    let under = std::path::Path::new("/tmp").join(&name);
+    let elsewhere = std::env::current_dir().unwrap().join("target").join(&name);
     for directory in [&under, &elsewhere] {
         std::fs::create_dir_all(directory).unwrap();
     }
     std::fs::write(under.join("drawn.png"), PNG).unwrap();
     std::fs::write(elsewhere.join("named.png"), PNG).unwrap();
     opened.send(&format!(
-        "![under](target/{name}/drawn.png) ![elsewhere]({}) [the file]({}) \
+        "![under]({name}/drawn.png) ![elsewhere]({}) [the file]({}) \
          ![web](https://example.test/a.png)",
         elsewhere.join("named.png").display(),
         elsewhere.join("named.png").display(),

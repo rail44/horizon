@@ -71,11 +71,12 @@ fn run_window() {
     // Horizon's own agent, for the extension that is the agents' client
     // (`docs/agent-as-extension-design.md`).
     let own = horizon_wire::spawn::resolve_daemon_binary("rad-agent");
-    // Every session has the board and the wiki of its project, served by
-    // this binary (`horizon mcp board`, `horizon mcp wiki`).
+    // Every session has the board and the wiki of its project, and the
+    // flows to start where it works, served by this binary (`horizon mcp
+    // board`, `horizon mcp wiki`, `horizon mcp flows`).
     let mcp_servers = (std::env::current_exe().ok().into_iter())
         .flat_map(|horizon| {
-            ["board", "wiki"].map(|name| horizon::agent_program::McpServer {
+            ["board", "wiki", "flows"].map(|name| horizon::agent_program::McpServer {
                 name: name.into(),
                 program: horizon.clone(),
                 args: ["mcp", name, "--dir", "{directory}"]

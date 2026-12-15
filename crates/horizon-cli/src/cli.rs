@@ -168,10 +168,16 @@ Subcommands:\n  \
   new <plugin> [<argument>...] [--split [<session-id>]] [--active]\n  \
       a new pane of a plugin, made from what the plugin takes:\n  \
       new terminal\n  \
-      new agent [--agent <name>] [--prompt <text>]\n  \
+      new agent [<name>] [--prompt <text>]\n  \
           an agent session of the agent named (`horizon`, or one of\n  \
           config.toml's [extension.agent.agents.<name>]); unnamed, asked when\n  \
           there are several\n  \
+      new flows <name> --prompt <text> | flows --definition <text> --prompt <text>\n  \
+          a flow, of its name (.horizon/flows/<name>.toml of the checkout,\n  \
+          else flows/<name>.toml beside config.toml) or written out (TOML or\n  \
+          JSON), asked what --prompt says\n  \
+      a session starts where the session --split names works, else where\n  \
+      the command is run (a linked worktree's repository, for one run there)\n  \
       new markdown <path>\n  \
       new wiki [<page>]\n  \
       new preview <extension.wasm> [<argument>...]\n  \
@@ -234,7 +240,7 @@ pub fn parse(args: &[String]) -> Result<ParsedArgs, UsageError> {
             let plugin = next_required(&mut positionals, "new", "plugin")?;
             let named = [
                 ("prompt", options.prompt.take()),
-                ("agent", options.agent.take()),
+                ("definition", options.definition.take()),
             ];
             Subcommand::New {
                 plugin,
@@ -622,27 +628,30 @@ mod tests {
     fn what_is_given_by_name_is_only_for_new() {
         let said = parse(&args(&["sessions", "--prompt", "x"])).unwrap_err().0;
         assert_eq!(said, "--prompt is only valid with new");
-        let said = parse(&args(&["sessions", "--agent", "claude"]))
+        let said = parse(&args(&["sessions", "--definition", "x"]))
             .unwrap_err()
             .0;
-        assert_eq!(said, "--agent is only valid with new");
+        assert_eq!(said, "--definition is only valid with new");
     }
 
+    /// What a session is of is its argument (an agent session's agent,
+    /// a flow's name); a flow may be given written out instead.
     #[test]
-    fn new_names_the_agent_its_session_is_of() {
+    fn new_names_what_its_session_is_of() {
         assert_eq!(
-            parse(&args(&["new", "agent", "--agent", "claude", "--prompt=hi"]))
+            parse(&args(&["new", "agent", "claude", "--prompt=hi"]))
                 .unwrap()
                 .subcommand,
-            new(
-                "agent",
-                &[],
-                &[("prompt", "hi"), ("agent", "claude")],
-                None,
-                false
-            )
+            new("agent", &["claude"], &[("prompt", "hi")], None, false)
         );
-        assert!(parse(&args(&["new", "agent", "--agent"])).is_err());
+        assert_eq!(
+            parse(&args(&["new", "flows", "--definition", "start = 'a'"]))
+                .unwrap()
+                .subcommand,
+            new("flows", &[], &[("definition", "start = 'a'")], None, false)
+        );
+        assert!(parse(&args(&["new", "flows", "--definition"])).is_err());
+        assert!(parse(&args(&["new", "agent", "--agent", "claude"])).is_err());
     }
 
     #[test]

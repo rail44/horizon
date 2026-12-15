@@ -18,6 +18,7 @@ mod cli;
 mod client;
 mod commands;
 pub mod confirm;
+mod flows;
 mod mcp;
 mod output;
 
