@@ -179,8 +179,11 @@ fn thread_of(name: &str, task: u64, width: u32) -> Opened {
     let opened = open(name, thread(), width);
     let answer = opened.new_pane(&["board.thread", &task.to_string()]);
     std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    // (The task is read after the thread is built: its title is empty
+    // until it comes.)
     opened.until("the page", || {
-        !opened.all("title").is_empty() || !opened.all("missing").is_empty()
+        opened.texts("title").iter().any(|title| !title.is_empty())
+            || !opened.all("missing").is_empty()
     });
     opened
 }

@@ -982,20 +982,20 @@ fn root(
     composer: El,
 ) -> El {
     let found = move || state.item.with(Option::is_some);
+    // (Not found once the task is read and is not there: before the first
+    // read comes, nothing is said.)
+    let missing = move || !found() && state.read.with(|read| read.is_some());
     element
         .keys(keyed(THREAD_KEYS, on_command))
         // The band, the column and the field are built once and stay: with no
         // task to show they are only not drawn.
         .class(styles::BOARD_THREAD)
         .class(move || (!found()).then_some(styles::NONE))
-        .when(
-            move || !found(),
-            || {
-                el("div")
-                    .class(styles::MISSING)
-                    .text(chrome::TASK_NOT_FOUND)
-            },
-        )
+        .when(missing, || {
+            el("div")
+                .class(styles::MISSING)
+                .text(chrome::TASK_NOT_FOUND)
+        })
         .child(band)
         .when(
             move || found() && state.notice.with(Option::is_some),

@@ -38,7 +38,9 @@ mod board {
         title = "Open Board",
         description = "Open the board of the project the active session works in, in a new tab."
     )]
-    pub fn open_board() -> Result<String, String> {
+    // (Each of these reads or writes a file before it answers: `async`, as
+    // an export that is not may not wait on one.)
+    pub async fn open_board() -> Result<String, String> {
         crate::views::open_board().map(|()| String::new())
     }
 
@@ -50,7 +52,7 @@ mod board {
         title = "Write to a Board",
         description = "Write what another process asks to a project's board."
     )]
-    pub fn write(project: String, request: String) -> Result<String, String> {
+    pub async fn write(project: String, request: String) -> Result<String, String> {
         crate::views::write(&project, &request)
     }
 
@@ -83,7 +85,7 @@ mod board {
 
         /// The board of the project the pane was asked for in.
         #[create]
-        pub fn create(directory: WorkingDirectory) -> Result<State, String> {
+        pub async fn create(directory: WorkingDirectory) -> Result<State, String> {
             crate::views::project_of(&directory.path()).map(|project| State { project })
         }
     }
@@ -120,7 +122,7 @@ mod board {
         /// The thread of the task numbered `task` of the board of the
         /// project the pane was asked for in.
         #[create]
-        pub fn create(task: String, directory: WorkingDirectory) -> Result<State, String> {
+        pub async fn create(task: String, directory: WorkingDirectory) -> Result<State, String> {
             let task =
                 (task.parse()).map_err(|_| format!("a task's number is needed, not `{task}`"))?;
             let project = crate::views::project_of(&directory.path())?;

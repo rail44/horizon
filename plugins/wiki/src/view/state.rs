@@ -175,10 +175,9 @@ impl State {
             open_url,
             ..
         } = given;
-        let file = path.load(|path| {
-            let read = path.and_then(|path| Self::read(&path));
-            async move { read }
-        });
+        // (Read in the task the load runs: a call of the host's that is not
+        // `async` may not wait on a file.)
+        let file = path.load(|path| async move { path.and_then(|path| Self::read(&path)) });
         let page = memo(move |was: Option<&Option<Arc<WikiPage>>>| {
             file.with(|read| match read.and_then(Option::as_ref) {
                 Some(Ok(page)) => Some(page.clone()),
@@ -279,9 +278,14 @@ impl State {
     /// before goes, and it is watched and read.
     pub(super) fn show(&self, path: PathBuf) {
         self.scroll.scroll_to(0., 0.);
-        let owner = (path.parent().and_then(Path::parent))
-            .and_then(|root| horizon_wiki::thread::owner_id(root).ok());
-        self.held().owner.set(owner);
+        let held = self.held();
+        // (Read, or made, in a task: what shows a page may not wait on a
+        // file.)
+        horizon_ui::guest::spawn(async move {
+            let owner = (path.parent().and_then(Path::parent))
+                .and_then(|root| horizon_wiki::thread::owner_id(root).ok());
+            held.owner.set(owner);
+        });
         self.watch();
     }
 
@@ -292,17 +296,24 @@ impl State {
         let Some(path) = self.path.get_untracked() else {
             return;
         };
-        let mut files = vec![path];
         let id = self.page.get_untracked().and_then(|page| page.id);
-        if let (Some(store), Some(id)) = (self.store(), id) {
-            let _ = std::fs::create_dir_all(store.threads_dir());
-            files.push(store.thread_log_path(id));
-            files.push(store.replying_path());
-        }
+        let store = self.store();
         let this = *self;
-        *held.watches.borrow_mut() = (files.into_iter())
-            .map(|file| horizon_ui::guest::watch(&file.to_string_lossy(), move || this.reload()))
-            .collect();
+        // (In a task: the directory of the threads is made first, and an
+        // effect, where this is called, may not wait on a file.)
+        horizon_ui::guest::spawn(async move {
+            let mut files = vec![path];
+            if let (Some(store), Some(id)) = (store, id) {
+                let _ = std::fs::create_dir_all(store.threads_dir());
+                files.push(store.thread_log_path(id));
+                files.push(store.replying_path());
+            }
+            *held.watches.borrow_mut() = (files.into_iter())
+                .map(|file| {
+                    horizon_ui::guest::watch(&file.to_string_lossy(), move || this.reload())
+                })
+                .collect();
+        });
     }
 
     /// Reads the page and its threads again.
@@ -439,9 +450,18 @@ impl State {
         let Some(target) = self.target.get_untracked() else {
             return;
         };
-        let Some(written) = self.write(&target, &text) else {
-            return;
-        };
+        let this = *self;
+        // (Written in a task: the key's handler may not wait on a file.)
+        horizon_ui::guest::spawn(async move {
+            if let Some(written) = this.write(&target, &text) {
+                this.sent(written);
+            }
+        });
+    }
+
+    /// Takes what [`write`](Self::write) wrote: the thread's session is
+    /// handed it, and the field and the thread follow.
+    fn sent(&self, written: Result<Written, String>) {
         match written {
             Ok(Written {
                 store,
