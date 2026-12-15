@@ -67,7 +67,7 @@ external runtime replace the supervisor.
 
 ## The seam
 
-`crates/horizon-sandbox` holds the seam (`runtime`) and the filesystem
+`agent/horizon-sandbox` holds the seam (`runtime`) and the filesystem
 grant types with their checks (`grant`); nothing else of its former
 contents remains.
 

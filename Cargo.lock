@@ -2460,18 +2460,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "horizon-sandbox"
-version = "0.1.0"
-dependencies = [
- "libc",
- "schemars 1.2.3",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "horizon-scripted-agent"
 version = "0.1.0"
 dependencies = [

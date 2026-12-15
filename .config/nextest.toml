@@ -106,10 +106,6 @@ slow-timeout = { period = "60s", terminate-after = 3 }
 # `usage_error_exits_with_code_two` -- don't bind and would pass, but ride along
 # with the whole integration binary; the full gate covers them.)
 #
-# The sandbox runtime -- `binary_id(horizon-sandbox::fence)` starts the
-# real `fence` binary, whose bubblewrap cannot create its namespaces
-# inside another sandbox.
-#
 # The shell's tests over a real daemon -- `binary_id(horizon::terminald)`.
 # It binds sockets under /tmp and spawns a real daemon, as the daemons' own
 # `e2e` binaries do.
@@ -147,7 +143,6 @@ default-filter = '''
         + binary_id(horizon::board)
         + test(/^host::listener::tests::/)
         + (binary_id(horizon-control) & test(/^client::tests::/))
-        + binary_id(horizon-sandbox::fence)
         + (binary_id(horizon) & test(/^finder::listing::tests::a_listing_does_not_descend/))
     )
 '''
