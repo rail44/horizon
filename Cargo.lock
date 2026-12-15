@@ -2452,6 +2452,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "horizon-flow"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
+name = "horizon-flows-plugin"
+version = "0.1.0"
+dependencies = [
+ "horizon-flow",
+ "horizon-project",
+ "horizon-session-model",
+ "horizon-ui",
+ "serde",
+ "serde_json",
+ "uuid",
+ "wit-bindgen 0.64.1",
+]
+
+[[package]]
 name = "horizon-gallery-plugin"
 version = "0.1.0"
 dependencies = [
@@ -2667,6 +2690,7 @@ version = "0.1.0"
 dependencies = [
  "horizon-markdown",
  "horizon-project",
+ "horizon-session-model",
  "jsonschema",
  "libc",
  "markdown",

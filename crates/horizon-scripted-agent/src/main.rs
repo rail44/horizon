@@ -3,7 +3,9 @@
 //! extension and its view (`tests/agent_view.rs`).
 //!
 //! It has one session at a time, named by its argument `--session <id>`,
-//! else `HORIZON_SCRIPTED_SESSION` when that is set. Given `--name
+//! else `HORIZON_SCRIPTED_SESSION` when that is set. Started with
+//! `--many`, it has as many as it is asked for: each `session/new` names
+//! one more, and a turn is the session's that was prompted. Given `--name
 //! <name>`, it is that agent: its answers begin `<name>: `, for a test
 //! with several agents to tell which answered. A new one, and one
 //! resumed, comes with
@@ -223,7 +225,8 @@ fn argument(flag: &str) -> Option<String> {
 }
 
 fn main() {
-    let session = v2::SessionId::new(
+    let many = std::env::args().any(|arg| arg == "--many");
+    let mut session = v2::SessionId::new(
         (argument("--session"))
             .or_else(|| std::env::var("HORIZON_SCRIPTED_SESSION").ok())
             .unwrap_or_else(fresh),
@@ -283,6 +286,14 @@ fn main() {
         {
             writeln!(log, "{line}").expect("write request log");
         }
+        // (With several sessions, what is asked is asked of the one
+        // named.)
+        if let Some(named) = params.get("sessionId").and_then(Value::as_str)
+            && many
+            && named != CHILD
+        {
+            session = v2::SessionId::new(named.to_string());
+        }
         match method {
             "initialize" => {
                 // What Horizon's agent takes: stdio MCP servers, and
@@ -321,6 +332,9 @@ fn main() {
                 respond(&id, value(answer));
             }
             "session/new" => {
+                if many {
+                    session = v2::SessionId::new(fresh());
+                }
                 if let Some(given) = params.get("cwd").and_then(Value::as_str) {
                     cwd = given.to_string();
                 }

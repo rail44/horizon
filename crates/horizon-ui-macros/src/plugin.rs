@@ -49,7 +49,8 @@
 //! `access(..)` holds what the plugin is let have that takes saying what
 //! of: the directories it may read (`read = [..]`), and those it may
 //! write in too (`write = [..]`), one of which may begin with `{data}`,
-//! Horizon's own data (`{data}/wiki`); the hosts it fetches from
+//! Horizon's own data (`{data}/wiki`), or with `{config}`, the directory
+//! Horizon's config file is in (`{config}/flows`); the hosts it fetches from
 //! (`fetch = [..]`), and whether it starts programs (`start = true`),
 //! each of which its person permits besides
 //! (`docs/extension-boundary-design.md`).

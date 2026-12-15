@@ -1,0 +1,15 @@
+[package]
+name = "horizon-flow"
+description = "A flow: sessions and a graph of steps asked of them, read and checked, and carried from step to step as what happened to it says. Knows no session and no extension; builds for wasm too."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+# A flow kept as a file is TOML.
+toml = "1"
+
+[lints]
+workspace = true

@@ -195,7 +195,9 @@ How it is carried:
   `--agent` is carried to it as `new`'s named `agent`.
   `horizon-ext:agent/sessions`' `session-start` has `agent`, the same
   name, for another extension that starts a session; none is the
-  default agent, with nobody asked.
+  default agent, with nobody asked. Its `session` has `terminate`
+  (2026-12-15), for an extension that ends the sessions it started (a
+  flow's, `plugins/flows`).
 - The extension keeps each agent's processes apart, one per build as
   before. The workspace knows a session by its agent's id when that is a
   UUID, else by a UUID v5 of the agent's name and its id, the same every

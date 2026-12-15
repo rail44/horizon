@@ -216,6 +216,10 @@ mod agent {
         async fn set_option(&self, id: String, value: String) -> Result<(), String> {
             self.session.0.set_option(id, value).await
         }
+
+        async fn terminate(&self) {
+            self.session.0.terminate().await;
+        }
     }
 
     impl sessions::Guest for HorizonPlugin {

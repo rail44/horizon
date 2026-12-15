@@ -12,6 +12,8 @@ edition = "2024"
 horizon-project = { path = "../horizon-project" }
 # The front matter a page's view model splits off the body.
 horizon-markdown = { path = "../horizon-markdown" }
+# How a thread's answer is read from what its session's agent sent.
+horizon-session-model = { path = "../horizon-session-model" }
 libc = "0.2"
 # The parser gpui-component's TextView renders Markdown with, so the logical
 # text built here and the view's rendering read the same syntax tree.

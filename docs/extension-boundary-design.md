@@ -276,6 +276,12 @@ The decisions and who made them are on board #76. What they come to:
   without the lock the daemon's writers take: a log is only appended to,
   a line at a time. `create` may refuse, in words (`result<state,
   string>`), which is what the command line answers with.
+- **A directory beside the config file is lent as `{config}`**
+  (2026-12-15): `access(read = ["{config}/flows"])` lends the flows
+  extension the `flows` of the directory `config.toml` is in, with
+  `HORIZON_CONFIG`, the file's path, in its environment. What a person
+  keeps there is theirs to make: a directory that is not there is not
+  lent, and not made.
 - **The list of sessions is the fourth extension** (`plugins/sessions`),
   and the first that reads and acts on the workspace. Two interfaces of
   `horizon:ui` are for that, apart so that reading the sessions is not

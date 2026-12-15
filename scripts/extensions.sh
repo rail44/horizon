@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs a cargo command over the extensions in this repository
 # (`plugins/*`), for the target they are built for: wasm components,
-# which `cargo build --workspace` does not build. Nine Horizon comes
+# which `cargo build --workspace` does not build. Ten Horizon comes
 # with (the agent's client among them); the components' gallery is one to
 # look at in a preview pane, and the fixtures are what tests drive the
 # host with.
@@ -33,4 +33,5 @@ exec cargo "$command" \
   -p horizon-fixture-provider-plugin \
   -p horizon-agent-plugin \
   -p horizon-credentials-plugin \
+  -p horizon-flows-plugin \
   --target wasm32-wasip2 "$@"

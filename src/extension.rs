@@ -131,7 +131,7 @@ struct Access {
     #[serde(default)]
     read: Vec<String>,
     /// Directories it may write in too, made if they are not there. One
-    /// may begin with [`DATA`].
+    /// may begin with [`DATA`] or [`CONFIG`].
     #[serde(default)]
     write: Vec<String>,
     /// The hosts it fetches from, each of which its person permits
@@ -158,17 +158,36 @@ fn data_home() -> Option<PathBuf> {
     }
 }
 
-/// A directory the manifest names, as it is on this machine, and whether
-/// it is in Horizon's data.
-fn lent(named: &str) -> Result<(PathBuf, bool), String> {
-    match named.strip_prefix(DATA) {
-        Some(rest) => {
-            let home = data_home().ok_or("no data home to lend from")?;
-            let rest = rest.trim_start_matches('/');
-            Ok((home.join("horizon").join(rest), true))
-        }
-        None => Ok((PathBuf::from(named), false)),
+/// Where a lent directory begins when it is beside Horizon's config
+/// file: `{config}/flows` is the `flows` of the directory `config.toml`
+/// is in, wherever the environment puts that.
+const CONFIG: &str = "{config}";
+
+/// Where a directory the manifest names is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lent {
+    /// In Horizon's own data.
+    Data,
+    /// Beside Horizon's config file.
+    Config,
+    Elsewhere,
+}
+
+/// A directory the manifest names, as it is on this machine, and where
+/// that is.
+fn lent(named: &str) -> Result<(PathBuf, Lent), String> {
+    let under = |rest: &str, directory: PathBuf| directory.join(rest.trim_start_matches('/'));
+    if let Some(rest) = named.strip_prefix(DATA) {
+        let home = data_home().ok_or("no data home to lend from")?;
+        return Ok((under(rest, home.join("horizon")), Lent::Data));
     }
+    if let Some(rest) = named.strip_prefix(CONFIG) {
+        let beside = horizon_config::resolved_path()
+            .and_then(|file| Some(file.parent()?.to_path_buf()))
+            .ok_or("no config directory to lend from")?;
+        return Ok((under(rest, beside), Lent::Config));
+    }
+    Ok((PathBuf::from(named), Lent::Elsewhere))
 }
 
 /// A command of an extension, as the palette lists it.
@@ -806,16 +825,22 @@ impl Extension {
     fn lent_context(&self, writable: &mut Vec<PathBuf>) -> Result<wasmtime_wasi::WasiCtx, String> {
         let mut wasi = WasiCtxBuilder::new();
         wasi.max_io_size(IO_MOST);
-        let mut in_data = false;
+        let (mut in_data, mut in_config) = (false, false);
         let named = (self.read.iter().map(|named| (named, FsPerms::ReadOnly)))
             .chain(self.write.iter().map(|named| (named, FsPerms::ReadWrite)));
         for (named, perms) in named {
-            let (directory, data) = lent(named)?;
-            in_data |= data;
+            let (directory, of) = lent(named)?;
+            in_data |= of == Lent::Data;
+            in_config |= of == Lent::Config;
             let said = |error: &dyn std::fmt::Display| format!("{}: {error}", directory.display());
             if matches!(perms, FsPerms::ReadWrite) {
                 std::fs::create_dir_all(&directory).map_err(|error| said(&error))?;
                 writable.push(directory.clone());
+            }
+            // What a person keeps beside the config file is theirs to
+            // make: one not there has nothing to read.
+            if of == Lent::Config && !directory.is_dir() {
+                continue;
             }
             let path = directory.to_string_lossy();
             wasi.preopened_dir(&directory, &*path, perms)
@@ -825,6 +850,11 @@ impl Extension {
         // look for it: it reads the data home as Horizon's own code does.
         if let Some(home) = data_home().filter(|_| in_data) {
             wasi.env("HORIZON_DATA_HOME", home.to_string_lossy());
+        }
+        // And of what is beside the config file: it reads where that is
+        // as Horizon does.
+        if let Some(file) = horizon_config::resolved_path().filter(|_| in_config) {
+            wasi.env("HORIZON_CONFIG", file.to_string_lossy());
         }
         Ok(wasi.build())
     }
@@ -1214,7 +1244,7 @@ fn root_of(loaded: &Rc<Loaded>, within: &str, given: Vec<Val>) -> Option<u64> {
 
 /// The components of the extensions that come with the shell, by their
 /// files' names and the packages they are built from.
-const OWN: [(&str, &str); 9] = [
+const OWN: [(&str, &str); 10] = [
     ("horizon_markdown_plugin.wasm", "horizon-markdown-plugin"),
     (
         "horizon_theme_settings_plugin.wasm",
@@ -1237,6 +1267,8 @@ const OWN: [(&str, &str); 9] = [
         "horizon_credentials_plugin.wasm",
         "horizon-credentials-plugin",
     ),
+    // Flows carried out (`docs/task-workflow-design.md`).
+    ("horizon_flows_plugin.wasm", "horizon-flows-plugin"),
 ];
 
 /// The files of the extensions that come with the shell: each beside the

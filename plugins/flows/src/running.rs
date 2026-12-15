@@ -1,0 +1,165 @@
+//! The flows being carried out, each kept for as long as the workspace
+//! holds its session, and their logs: a flow's records, a line of JSON
+//! each, in `flows/<id>.jsonl` of Horizon's data. A flow is read again
+//! from its log when it is resumed.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::io::Write;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use horizon_flow::{Flow, Record, Why};
+use horizon_ui::{Accessor, Owner, Setter};
+
+use crate::flows::horizon_ext::agent::sessions::Session;
+
+thread_local! {
+    /// The flows being carried out, by their ids.
+    static FLOWS: RefCell<HashMap<String, Rc<Running>>> = RefCell::new(HashMap::new());
+    /// How many times anything of any flow has changed, a signal: what
+    /// shows a flow follows it.
+    static CHANGED: (Accessor<u64>, Setter<u64>) = horizon_ui::signal(0);
+}
+
+/// Follows the flows: what reads this is run again when one changes.
+pub fn follow() {
+    CHANGED.with(|(changed, _)| _ = changed.get());
+}
+
+fn changed() {
+    CHANGED.with(|(changed, set)| set.set(changed.get_untracked() + 1));
+}
+
+/// A flow being carried out.
+pub struct Running {
+    pub flow: RefCell<Flow>,
+    /// What happened to it, in order.
+    pub records: RefCell<Vec<Record>>,
+    /// Its sessions that are held, by their names in the definition:
+    /// each from when a step first asks it, for as long as the flow is
+    /// kept, stopped or not.
+    pub sessions: RefCell<HashMap<String, Rc<Session>>>,
+    /// How many of the workspace's sessions of it are held.
+    holders: Cell<usize>,
+    /// What carries it out is started under: it stops when this goes.
+    owner: RefCell<Option<Owner>>,
+}
+
+impl Running {
+    /// Keeps `record` in the flow's log and takes it in. One that cannot
+    /// be kept stops the flow, here if not in its log.
+    pub fn note(&self, record: Record) {
+        let id = self.flow.borrow().id().to_string();
+        let record = match append(&id, &record) {
+            Ok(()) => record,
+            Err(error) => {
+                eprintln!("flows: the flow {id}: {error}");
+                Record::Stopped {
+                    why: Why::Failed { error },
+                }
+            }
+        };
+        self.flow.borrow_mut().take_in(&record);
+        self.records.borrow_mut().push(record);
+        changed();
+    }
+
+    /// Stops what carries it out.
+    pub fn stop(&self) {
+        drop(self.owner.borrow_mut().take());
+    }
+}
+
+/// The flow `id` as it is being carried out, if it is.
+pub fn running(id: &str) -> Option<Rc<Running>> {
+    FLOWS.with_borrow(|flows| flows.get(id).cloned())
+}
+
+/// Holds the flow `id` once more, where it is being carried out.
+pub fn hold(id: &str) -> Option<Rc<Running>> {
+    let running = running(id)?;
+    running.holders.set(running.holders.get() + 1);
+    Some(running)
+}
+
+/// Lets go of a hold on the flow `id`: with none left, it is carried out
+/// no more, until it is resumed.
+pub fn let_go(id: &str) {
+    let Some(running) = running(id) else {
+        return;
+    };
+    running.holders.set(running.holders.get().saturating_sub(1));
+    if running.holders.get() == 0 {
+        FLOWS.with_borrow_mut(|flows| flows.remove(id));
+        running.stop();
+        changed();
+    }
+}
+
+/// Carries out the flow that `records` tell of, held once: `carry` is
+/// what does, run for as long as the flow is held.
+pub fn begin<F>(
+    id: &str,
+    records: Vec<Record>,
+    carry: impl FnOnce(Rc<Running>) -> F,
+) -> Result<Rc<Running>, String>
+where
+    F: Future<Output = ()> + 'static,
+{
+    let flow = Flow::read(id, records.iter().cloned())?;
+    let running = Rc::new(Running {
+        flow: RefCell::new(flow),
+        records: RefCell::new(records),
+        sessions: RefCell::new(HashMap::new()),
+        holders: Cell::new(1),
+        owner: RefCell::new(None),
+    });
+    FLOWS.with_borrow_mut(|flows| flows.insert(id.to_string(), running.clone()));
+    let owner = Owner::new();
+    let carried = carry(running.clone());
+    owner.with(|| horizon_ui::guest::spawn(carried));
+    *running.owner.borrow_mut() = Some(owner);
+    changed();
+    Ok(running)
+}
+
+/// Where the flow `id`'s log is.
+fn log(id: &str) -> Result<PathBuf, String> {
+    let home = horizon_project::data_home().ok_or("no data home to keep flows in")?;
+    Ok(home
+        .join("horizon")
+        .join("flows")
+        .join(format!("{id}.jsonl")))
+}
+
+/// Begins the log of the flow `id` with `started`.
+pub fn create(id: &str, started: &Record) -> Result<(), String> {
+    let path = log(id)?;
+    if let Some(directory) = path.parent() {
+        std::fs::create_dir_all(directory)
+            .map_err(|error| format!("{}: {error}", directory.display()))?;
+    }
+    append(id, started)
+}
+
+fn append(id: &str, record: &Record) -> Result<(), String> {
+    let path = log(id)?;
+    let said = |error: std::io::Error| format!("{}: {error}", path.display());
+    let line = serde_json::to_string(record).map_err(|error| error.to_string())?;
+    let mut file = (std::fs::OpenOptions::new().create(true).append(true))
+        .open(&path)
+        .map_err(said)?;
+    writeln!(file, "{line}").map_err(said)
+}
+
+/// The records the flow `id`'s log keeps, in order. (A line that is no
+/// record ends them: one cut short as it was written.)
+pub fn kept(id: &str) -> Result<Vec<Record>, String> {
+    let path = log(id)?;
+    let text =
+        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    Ok((text.lines())
+        .map_while(|line| serde_json::from_str(line).ok())
+        .collect())
+}

@@ -51,6 +51,9 @@ interface sessions {
         /// Sets its config option `id` to `value` (the model and effort
         /// pickers).
         set-option: async func(id: string, value: string) -> result<_, string>;
+        /// Ends the session (ACP's `session/close`), and comes back once
+        /// it has ended.
+        terminate: async func();
     }
 
     /// A new session, once the agent has named it.

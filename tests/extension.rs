@@ -830,7 +830,7 @@ fn with_a_markdown_of_another_build() -> (Opened, PathBuf) {
     let named = fixture().to_string_lossy().into_owned();
     let extensions = own();
     assert_eq!(extensions.first(), Some(&component()));
-    assert_eq!(extensions.len(), 9, "{extensions:?}");
+    assert_eq!(extensions.len(), 10, "{extensions:?}");
     let opened = open_with(Opening {
         extensions,
         reload: Some(Box::new(move || {
@@ -883,7 +883,7 @@ fn an_extension_used_from_a_file_is_in_place_of_the_one_of_its_name() {
         Some(("temporary".to_string(), tried))
     );
     assert!(opened.in_chooser("Notebook") && !opened.in_chooser("Markdown"));
-    assert_eq!(opened.extensions().len(), 9);
+    assert_eq!(opened.extensions().len(), 10);
 }
 
 /// A file that is no extension is refused, and nothing changes.

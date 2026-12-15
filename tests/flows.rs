@@ -1,0 +1,517 @@
+//! Flows carried out by the flows extension
+//! (`docs/task-workflow-design.md`): a flow started from the command
+//! line is a session the extension hosts, its steps asked of sessions of
+//! the scripted agent (`crates/horizon-scripted-agent`), and how each
+//! turn ended told by a decision model the test answers for, asked
+//! through the credentials extension.
+//!
+//! Needs the extensions built for `wasm32-wasip2`
+//! (`scripts/extensions.sh build`) and the scripted agent
+//! (`cargo build --workspace`).
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use horizon::workspace::{Opening, Shell};
+use horizon_control::contract::EnvelopeBody;
+use horizon_ui::App;
+use horizon_ui::testing::Driven;
+use horizon_workspace::types::{Attention, Doing, HostedActivity};
+use horizon_workspace::{SessionId, SessionKind};
+use serde_json::{Value, json};
+
+mod support;
+use support::OnTheShell;
+
+/// A flow of two sessions: what is written is reviewed, and fixed and
+/// reviewed again while the review finds something.
+const REVIEWED: &str = r#"
+description = "Write a change and have it reviewed."
+start = "write"
+
+[sessions.writer]
+role = "Writes the change."
+
+[sessions.reviewer]
+role = "Reviews the change."
+
+[steps.write]
+session = "writer"
+prompt = "Write the change."
+next = "review"
+
+[steps.review]
+session = "reviewer"
+prompt = "Review the change."
+on.pass = { when = "Nothing is to be fixed." }
+on.findings = { when = "Something is to be fixed.", next = "fix" }
+
+[steps.fix]
+session = "writer"
+prompt = "Fix what was found."
+next = "review"
+max = 2
+"#;
+
+/// What the test's decision model was asked, in order: each request's
+/// URL, its `Authorization`, and its body.
+type Asked = Arc<Mutex<Vec<(String, String, Value)>>>;
+
+struct Opened {
+    app: App,
+    shell: Shell,
+    /// The test's own directory, gone with it.
+    scratch: PathBuf,
+    asked: Asked,
+}
+
+impl Drop for Opened {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.scratch);
+    }
+}
+
+impl Driven for Opened {
+    fn app(&self) -> &App {
+        &self.app
+    }
+}
+
+impl OnTheShell for Opened {
+    fn shell(&self) -> &Shell {
+        &self.shell
+    }
+}
+
+/// Where a test keeps the flow `reviewed`.
+enum Kept {
+    /// In the project the flow works in (`.horizon/flows`).
+    InProject,
+    /// Beside the config file (`flows`).
+    BesideConfig,
+}
+
+/// A shell with the flows extension and the two it uses, the agent's and
+/// the credentials one. Its agent is the scripted one, with a session
+/// for each asked of it. Its decision model is the test's: `decides` is
+/// given each request's body and how many came before, and names the
+/// outcome and how sure it is of it. The flow `reviewed` is `definition`,
+/// kept where `kept` says.
+fn open(
+    name: &str,
+    kept: Kept,
+    definition: &str,
+    decides: impl Fn(&Value, usize) -> (&'static str, f64) + Send + Sync + 'static,
+) -> Opened {
+    let scratch = std::env::temp_dir().join(format!("hzb-flows-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    let project = scratch.join("project");
+    let config_file = scratch.join("config").join("config.toml");
+    let flows = match kept {
+        Kept::InProject => project.join(".horizon").join("flows"),
+        Kept::BesideConfig => scratch.join("config").join("flows"),
+    };
+    for directory in [&project, &flows] {
+        std::fs::create_dir_all(directory).unwrap();
+    }
+    std::fs::write(flows.join("reviewed.toml"), definition).unwrap();
+    // The data and the config file are the test's own: the shell lends
+    // the extension the flows' logs in the one, and what is beside the
+    // other.
+    // SAFETY: nextest runs each test in a process of its own.
+    unsafe {
+        std::env::set_var("HORIZON_DATA_HOME", scratch.join("data"));
+        std::env::set_var("HORIZON_CONFIG", &config_file);
+    }
+    // A session started from the command line by no session works where
+    // the shell does: in the test's project.
+    std::env::set_current_dir(&project).unwrap();
+
+    let scripted =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/horizon-scripted-agent");
+    assert!(
+        scripted.is_file(),
+        "no {}: run `cargo build --workspace` first",
+        scripted.display()
+    );
+    let mut agents = horizon::agent_program::AgentProgram::own(scripted);
+    // (It keeps what it is asked, for a test to read.)
+    let requests = scratch
+        .join("requests.jsonl")
+        .to_string_lossy()
+        .into_owned();
+    agents.own.args = ["--many", "--request-log", &requests]
+        .map(str::to_string)
+        .to_vec();
+
+    // The decision model: a System One `choice`, answered as `decides`
+    // says.
+    let asked = Asked::default();
+    let (heard, decides) = (asked.clone(), Arc::new(decides));
+    let sender: horizon::outbound::Sender = Arc::new(move |request, _| {
+        use http_body_util::BodyExt;
+        let url = request.uri().to_string();
+        let key = (request.headers().get("authorization"))
+            .map(|value| value.to_str().unwrap().to_string())
+            .unwrap_or_default();
+        let (heard, decides) = (heard.clone(), decides.clone());
+        Box::pin(async move {
+            let body = request.into_body().collect().await?.to_bytes();
+            let body: Value = serde_json::from_slice(&body).unwrap_or_default();
+            let mut heard = heard.lock().unwrap();
+            let (choice, confidence) = decides(&body, heard.len());
+            heard.push((url, key, body));
+            let answer = json!({
+                "model": "test",
+                "answers": { "outcome": {
+                    "type": "choice", "choice": choice, "confidence": confidence,
+                    "probabilities": {},
+                } },
+                "usage": {},
+            });
+            Ok(horizon::outbound::answer(
+                200,
+                &[],
+                answer.to_string().into_bytes(),
+            ))
+        })
+    });
+
+    // The test's person has permitted the agent's program, and the
+    // credentials extension its host and its command's program.
+    let mut config = support::permitting("agent", &agents);
+    let grant = horizon_config::RawExtensionGrant {
+        fetch: vec!["decision.example".to_string()],
+        start: vec!["sh".to_string()],
+    };
+    (config.grants.extension).insert("credentials".to_string(), grant);
+    let settings = |text: &str| toml::from_str::<toml::Table>(text).expect("the settings");
+    config.extension.insert(
+        "credentials".to_string(),
+        settings(
+            r#"
+            command = ["sh", "-c", "printf 'key-of-%s\n' \"$1\"", "sh"]
+            hosts = { "decision.example" = "decision" }
+            "#,
+        ),
+    );
+    config.extension.insert(
+        "flows".to_string(),
+        settings(r#"decision = { host = "https://decision.example/api/", model = "test-model" }"#),
+    );
+
+    let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/wasm32-wasip2/debug");
+    let extensions = ["flows", "agent", "credentials"]
+        .map(|name| built.join(format!("horizon_{name}_plugin.wasm")))
+        .to_vec();
+    let (app, shell, _) = support::open_shell(
+        1200,
+        800,
+        Opening {
+            extensions,
+            agent_program: Some(Arc::new(agents)),
+            sender: Some(sender),
+            config,
+            ..Opening::default()
+        },
+    );
+    let opened = Opened {
+        app,
+        shell,
+        scratch,
+        asked,
+    };
+    // (The extensions are read once the shell is drawn.)
+    opened.until("the extensions", || opened.shell.extensions_read());
+    opened
+}
+
+/// A decision model that is sure the review finds something the first
+/// time and nothing after, and that every other step was done.
+fn reviewing(body: &Value, _before: usize) -> (&'static str, f64) {
+    let criteria = &body["questions"]["outcome"]["criteria"];
+    let reviewed_before = body["state"]["said"]
+        .as_str()
+        .is_some_and(|said| said.contains("review #2"));
+    match (criteria.get("pass").is_some(), reviewed_before) {
+        (true, false) => ("findings", 0.95),
+        (true, true) => ("pass", 0.95),
+        (false, _) => ("done", 0.95),
+    }
+}
+
+/// A decision model that is sure nothing keeps the flow from going on:
+/// the review passes, and every other step was done.
+fn passing(body: &Value, _before: usize) -> (&'static str, f64) {
+    match body["questions"]["outcome"]["criteria"].get("pass") {
+        Some(_) => ("pass", 0.9),
+        None => ("done", 0.9),
+    }
+}
+
+impl Opened {
+    fn project(&self) -> PathBuf {
+        self.scratch.join("project")
+    }
+
+    fn text(&self) -> String {
+        horizon_ui::testing::text(&self.app)
+    }
+
+    /// `horizon new flows --agent reviewed --prompt <request>`, from the
+    /// project: the flow `reviewed` started, asked `request`.
+    fn start(&self, request: &str) -> EnvelopeBody {
+        self.answered(
+            "new",
+            json!({
+                "plugin": "flows", "named": { "agent": "reviewed", "prompt": request },
+                "directory": self.project(), "activate": true,
+            }),
+        )
+    }
+
+    /// The flow `reviewed` started, asked `request`: the workspace's
+    /// session of it.
+    fn started(&self, request: &str) -> SessionId {
+        let answer = self.start(request);
+        let EnvelopeBody::Ok {
+            session_id: Some(named),
+        } = answer
+        else {
+            panic!("{answer:?}");
+        };
+        SessionId::from_uuid(uuid::Uuid::parse_str(&named).unwrap())
+    }
+
+    /// What the session list shows `session` doing, and the line it says
+    /// of it.
+    fn doing(&self, session: SessionId) -> Option<(HostedActivity, Option<String>)> {
+        let summary = self.model(|model| {
+            (model.session_summaries().into_iter()).find(|summary| summary.id == session)
+        })?;
+        let activity = summary.activity?;
+        match activity.doing {
+            Doing::Hosted(hosted) => Some((hosted, activity.detail)),
+            _ => None,
+        }
+    }
+
+    /// Waits for the session list to show `session` as `state`.
+    fn until_doing(&self, session: SessionId, state: &str) -> (HostedActivity, Option<String>) {
+        self.until(state, || {
+            (self.doing(session)).is_some_and(|(hosted, _)| hosted.state == state)
+        });
+        self.doing(session).expect("the session's activity")
+    }
+
+    /// How many of the agent's sessions the agent was asked to end.
+    fn closed(&self) -> usize {
+        let requests = std::fs::read_to_string(self.scratch.join("requests.jsonl"));
+        (requests.unwrap_or_default().lines())
+            .filter(|line| line.contains("\"session/close\""))
+            .count()
+    }
+
+    /// The records the log of the flow `session` keeps.
+    fn log(&self, session: SessionId) -> Vec<Value> {
+        let path =
+            (self.scratch.join("data/horizon/flows")).join(format!("{}.jsonl", session.as_uuid()));
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        (text.lines())
+            .map(|line| serde_json::from_str(line).expect("a record"))
+            .collect()
+    }
+}
+
+/// A flow started is carried from step to step to its end: each step is
+/// asked of its session, the decision model tells how its turn ended, and
+/// the flow goes where the definition says for that.
+#[test]
+fn a_flow_is_carried_from_step_to_step_to_its_end() {
+    let opened = open("carried", Kept::InProject, REVIEWED, reviewing);
+    let session = opened.started("add a flag");
+    let (hosted, _) = opened.until_doing(session, "finished");
+    assert!(hosted.finished && !hosted.working, "{hosted:?}");
+    assert_eq!(hosted.attention, None);
+
+    // Its pane shows the steps it came to, and how each ended.
+    let text = opened.text();
+    for line in [
+        "Write a change and have it reviewed.",
+        "Asked: add a flag",
+        "1. write (writer) -> done (0.95)",
+        "2. review (reviewer) -> findings (0.95)",
+        "3. fix (writer) -> done (0.95)",
+        "4. review (reviewer) -> pass (0.95)",
+        "Finished.",
+    ] {
+        assert!(text.contains(line), "no {line:?} in {text}");
+    }
+
+    // The decision model was asked through the credentials extension,
+    // with its key, at System One's path under the host of the settings.
+    let asked = opened.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 4);
+    let (url, key, body) = &asked[1];
+    assert_eq!(url, "https://decision.example/api/v1/systemone");
+    assert_eq!(key, "Bearer key-of-decision");
+    assert_eq!(body["model"], "test-model");
+    let question = &body["questions"]["outcome"];
+    assert_eq!(question["type"], "choice");
+    let outcomes: Vec<&String> = question["criteria"].as_object().unwrap().keys().collect();
+    assert_eq!(outcomes, ["asks", "findings", "pass", "unexpected"]);
+    assert_eq!(body["state"]["request"], "add a flag");
+    assert_eq!(body["state"]["step"], "Review the change.");
+    // What the session said last is what it is told from: the scripted
+    // agent says its prompt back, which carries what the step before
+    // ended with.
+    let said = body["state"]["said"].as_str().unwrap();
+    assert!(said.contains("answer to: "), "{said}");
+    assert!(said.contains("What the step before ended with:"), "{said}");
+
+    // The two sessions are two of the agent's, each asked its own steps.
+    let log = opened.log(session);
+    let sessions: Vec<(&str, &str)> = (log.iter())
+        .filter(|record| record["record"] == "session")
+        .map(|record| {
+            (
+                record["name"].as_str().unwrap(),
+                record["id"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(sessions.len(), 2, "{log:?}");
+    assert_eq!((sessions[0].0, sessions[1].0), ("writer", "reviewer"));
+    assert_ne!(sessions[0].1, sessions[1].1);
+    // And both ended with the flow.
+    opened.until("the sessions ended", || opened.closed() == 2);
+}
+
+/// A flow kept beside the config file is found by its name, where the
+/// project has none of that name.
+#[test]
+fn a_flow_kept_beside_the_config_file_is_found() {
+    let opened = open("beside", Kept::BesideConfig, REVIEWED, passing);
+    let session = opened.started("");
+    opened.until_doing(session, "finished");
+}
+
+/// A flow stops where its session asks: the session list says it waits
+/// on its person, and why.
+#[test]
+fn a_flow_stops_where_its_session_asks() {
+    let opened = open("asks", Kept::InProject, REVIEWED, |_, _| ("asks", 0.9));
+    let session = opened.started("add a flag");
+    let (hosted, detail) = opened.until_doing(session, "stopped");
+    assert_eq!(hosted.attention, Some(Attention::Input));
+    assert!(!hosted.working && !hosted.finished, "{hosted:?}");
+    assert_eq!(detail.as_deref(), Some("write: its session stopped to ask"));
+    let text = opened.text();
+    assert!(
+        text.contains("Stopped: its session stopped to ask."),
+        "{text}"
+    );
+    assert_eq!(opened.asked.lock().unwrap().len(), 1);
+}
+
+/// An end the decision model is not sure enough of stops the flow.
+#[test]
+fn a_flow_stops_at_an_end_not_told_surely() {
+    let opened = open("unsure", Kept::InProject, REVIEWED, |_, _| ("done", 0.5));
+    let session = opened.started("");
+    let (hosted, detail) = opened.until_doing(session, "stopped");
+    assert_eq!(hosted.attention, Some(Attention::Blocked));
+    let detail = detail.unwrap_or_default();
+    assert!(detail.contains("`done`, but only 0.50 sure"), "{detail}");
+}
+
+/// A step that would be run more times than it may be stops the flow.
+#[test]
+fn a_flow_stops_at_a_step_run_as_often_as_it_may_be() {
+    // The review finds something every time.
+    let finds = |body: &Value, _: usize| match body["questions"]["outcome"]["criteria"].get("pass")
+    {
+        Some(_) => ("findings", 0.95),
+        None => ("done", 0.95),
+    };
+    let opened = open("max", Kept::InProject, REVIEWED, finds);
+    let session = opened.started("");
+    let (hosted, detail) = opened.until_doing(session, "stopped");
+    assert_eq!(hosted.attention, Some(Attention::Blocked));
+    assert_eq!(
+        detail.as_deref(),
+        Some("fix: the step had been run as many times as it may be")
+    );
+    // write, review, and fix and review twice over.
+    assert_eq!(opened.asked.lock().unwrap().len(), 6);
+}
+
+/// What is wrong with a flow is said before anything is started.
+#[test]
+fn a_flow_that_cannot_be_carried_out_is_not_started() {
+    let wrong = REVIEWED.replace("next = \"review\"\nmax = 2", "next = \"reviews\"\nmax = 2");
+    let opened = open("wrong", Kept::InProject, &wrong, |_, _| ("done", 0.9));
+    let answer = opened.start("add a flag");
+    let EnvelopeBody::Error(error) = &answer else {
+        panic!("{answer:?}");
+    };
+    let said = format!("{error:?}");
+    assert!(said.contains("`fix` goes on to `reviews`"), "{said}");
+    assert!(opened.asked.lock().unwrap().is_empty());
+    // (No log: nothing of it was kept.)
+    let logs = std::fs::read_dir(opened.scratch.join("data/horizon/flows"));
+    assert_eq!(logs.map_or(0, Iterator::count), 0);
+}
+
+/// A flow the workspace kept from the last run is carried on from where
+/// its log has it: here, its first step entered and nothing asked yet.
+#[test]
+fn a_flow_is_carried_on_from_its_log() {
+    let opened = open("resumed", Kept::InProject, REVIEWED, passing);
+    let definition: Value =
+        serde_json::to_value(toml::from_str::<toml::Table>(REVIEWED).unwrap()).unwrap();
+    let session = SessionId::new();
+    let logs = opened.scratch.join("data/horizon/flows");
+    std::fs::create_dir_all(&logs).unwrap();
+    let records = [
+        json!({
+            "record": "started", "definition": definition, "request": "add a flag",
+            "directory": opened.project(),
+        }),
+        json!({ "record": "prompted", "step": "write" }),
+    ];
+    let lines: String = records.iter().map(|record| format!("{record}\n")).collect();
+    std::fs::write(logs.join(format!("{}.jsonl", session.as_uuid())), lines).unwrap();
+
+    (opened.shell.set_model)
+        .update(|model| model.register_detached_session(SessionKind::hosted("flows"), session));
+    opened.shell.keep_hosted("flows", session);
+    opened.until_doing(session, "finished");
+    let kinds: Vec<String> = (opened.log(session).iter())
+        .map(|record| record["record"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "started", "prompted", "session", "ended", "moved", "prompted", "session", "ended",
+            "moved"
+        ]
+    );
+}
+
+/// A flow terminated is given up: the workspace keeps it no more, and
+/// the sessions it started end.
+#[test]
+fn a_flow_terminated_is_let_go_of() {
+    let opened = open("terminated", Kept::InProject, REVIEWED, |_, _| {
+        ("asks", 0.9)
+    });
+    let session = opened.started("add a flag");
+    opened.until_doing(session, "stopped");
+    assert!(opened.shell.keeps_hosted(session));
+    assert_eq!(opened.closed(), 0);
+    opened.shell.terminate_hosted(session);
+    opened.until("let go of", || !opened.shell.keeps_hosted(session));
+    // The session it had started ends with it.
+    opened.until("the session ended", || opened.closed() == 1);
+}
