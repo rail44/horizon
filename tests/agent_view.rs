@@ -2165,6 +2165,25 @@ fn the_list_says_what_an_update_brings_and_takes_it_when_asked() {
     assert!(!registry.opened.text().contains("→"));
 }
 
+/// An index looked at that changes none of the installed is kept there
+/// and then: the list says the version an agent would be installed as,
+/// and offers no update.
+#[test]
+fn an_index_that_changes_none_of_the_installed_is_kept_as_it_is_looked_at() {
+    let registry = with_a_registry(None, &[]);
+    registry.list();
+    registry.key("u", false);
+    registry.says("v1.0.0");
+    *registry.version.lock().unwrap() = "1.1.0".to_string();
+    registry.key("u", false);
+    registry.says("none of the installed");
+    registry.says("v1.1.0");
+    let text = registry.opened.text();
+    assert!(!text.contains("→") && !text.contains("Update 0"), "{text}");
+    let kept = registry.data.join("horizon/agent/registry/registry.json");
+    assert!(std::fs::read_to_string(kept).unwrap().contains("1.1.0"));
+}
+
 /// Sessions of an agent of the registry asked for at once, as a workspace
 /// restored asks for its sessions, are of one process: the agent is
 /// downloaded once, its person asked once, and each session answered.

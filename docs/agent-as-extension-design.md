@@ -250,6 +250,8 @@ An entry does not say which version of ACP its agent speaks.
   what agents are started as, and each installed agent whose version
   differs says both; updating keeps that index in place of the one kept
   and makes each installed agent ready as it says, all of them at once.
+  An index that changes none of the installed is kept as it is looked
+  at, and no update is offered.
 - **The settings say which agents of the registry are there, and the
   files follow them** (`registry.rs`'s `follow`; board #152). An agent
   the settings name (`[extension.agent.agents.<name>]`, `registry =

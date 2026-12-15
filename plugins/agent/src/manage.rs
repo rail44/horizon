@@ -336,17 +336,13 @@ async fn remove(state: List, id: String) -> Result<String, String> {
     Ok(format!("Removed {id}"))
 }
 
-async fn look(state: List) -> Result<String, String> {
+async fn look() -> Result<String, String> {
     if !registry::kept() {
         return registry::refresh().await;
     }
-    registry::look().await?;
-    let newer = registry::newer();
-    let ours = state.installed();
-    let ours = ours.iter().filter(|id| newer.contains_key(*id)).count();
-    Ok(match (newer.len(), ours) {
+    Ok(match registry::look().await? {
         (0, _) => "The index is the latest".to_string(),
-        (all, 0) => format!("A newer index: {all} agents changed, none of the installed"),
+        (all, 0) => format!("Took the newer index: {all} agents changed, none of the installed"),
         (all, ours) => format!("A newer index: {all} agents changed, {ours} of the installed"),
     })
 }
@@ -364,7 +360,7 @@ fn run(state: List, act: Act) {
             Act::Install(id) => install(state, id).await,
             Act::Remove(id) => remove(state, id).await,
             Act::Retry(id) => retry(id).await,
-            Act::Look => look(state).await,
+            Act::Look => look().await,
             Act::Update => update(state).await,
         };
         state.read();
@@ -607,8 +603,7 @@ impl Listing {
 
 /// The rows as the list shows them: those the settings name, and the rest
 /// of the registry's, each narrowed by the search; and how many of the
-/// registry's the index looked at changed, and how many of the installed
-/// that is.
+/// installed the index looked at changed.
 #[derive(Clone, Copy)]
 struct Shown {
     /// Both lists as the rows are read from them.
@@ -617,9 +612,8 @@ struct Shown {
     ours: Accessor<Vec<Row>>,
     /// The rest of the registry's.
     rest: Accessor<Vec<Row>>,
-    /// How many entries the index looked at changed, and how many of the
-    /// installed that is.
-    updates: Accessor<(usize, usize)>,
+    /// How many of the installed the index looked at changed.
+    updates: Accessor<usize>,
 }
 
 impl Shown {
@@ -657,7 +651,7 @@ impl Shown {
             let ours = (agents.iter())
                 .filter_map(|agent| agent.registry.as_ref())
                 .filter(|id| newer.contains_key(*id));
-            (newer.len(), ours.count())
+            ours.count()
         });
         Self {
             both,
@@ -721,12 +715,9 @@ fn header(
                 }),
         )
         .when(
-            move || working.get().is_none() && shown.updates.get().0 > 0,
+            move || working.get().is_none() && shown.updates.get() > 0,
             move || {
-                let label = Accessor::from(move || match shown.updates.get().1 {
-                    0 => "Update".to_string(),
-                    ours => format!("Update {ours}"),
-                });
+                let label = Accessor::from(move || format!("Update {}", shown.updates.get()));
                 button(label, ButtonKind::Primary, Act::Update)
             },
         )

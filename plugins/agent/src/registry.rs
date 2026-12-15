@@ -515,9 +515,24 @@ pub fn newer() -> BTreeMap<String, String> {
 }
 
 /// Fetches the index to look at beside the one kept, which stays what
-/// agents are started as.
-pub async fn look() -> Result<(), String> {
-    on_index("Fetching…", crate::agent::look_at_index()).await
+/// the agents the settings name are started as: where it changes none of
+/// them, it is kept in place of the one kept there and then. The answer
+/// is how many entries it changed, and how many of those the settings
+/// name.
+pub async fn look() -> Result<(usize, usize), String> {
+    on_index("Fetching…", async {
+        crate::agent::look_at_index().await?;
+        let newer = newer();
+        let ours = newer.keys().filter(|id| wanted(id)).count();
+        // (Before the settings are read, which entries are in use is not
+        // known.)
+        let read = WANTED.with(|wanted| wanted.borrow().is_some());
+        if read && ours == 0 && !newer.is_empty() {
+            crate::agent::keep_looked_at().await?;
+        }
+        Ok((newer.len(), ours))
+    })
+    .await
 }
 
 /// [`look`], as it is done in the background.
