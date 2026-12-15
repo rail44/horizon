@@ -38,6 +38,7 @@ use wasmtime::component::{
 };
 
 use crate::plugin_host::{Calling, Plugin, State};
+use crate::streams::hand_over;
 use crate::wake::Wake;
 
 /// What the name of an interface an extension provides begins with.
@@ -192,24 +193,17 @@ impl<D> StreamProducer<D> for GiveLines {
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         store: StoreContextMut<'a, D>,
-        mut destination: Destination<'a, String, Option<String>>,
+        destination: Destination<'a, String, Option<String>>,
         finish: bool,
     ) -> Poll<wasmtime::Result<StreamResult>> {
         let this = self.get_mut();
-        if this.next.is_none() {
-            match this.lines.poll_recv(cx) {
-                Poll::Ready(Some(line)) => this.next = Some(line),
-                Poll::Ready(None) => return Poll::Ready(Ok(StreamResult::Dropped)),
-                Poll::Pending if finish => return Poll::Ready(Ok(StreamResult::Cancelled)),
-                Poll::Pending => return Poll::Pending,
-            }
-        }
-        // (A read of no items asks only whether one is there.)
-        if destination.remaining(store)? == Some(0) {
-            return Poll::Ready(Ok(StreamResult::Completed));
-        }
-        destination.set_buffer(this.next.take());
-        Poll::Ready(Ok(StreamResult::Completed))
+        hand_over(
+            &mut this.next,
+            || this.lines.poll_recv(cx),
+            store,
+            destination,
+            finish,
+        )
     }
 }
 

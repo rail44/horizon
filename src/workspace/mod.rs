@@ -936,8 +936,19 @@ impl Shell {
 
     /// Gives the keys to the view of the pane the model has active: the
     /// first thing in it that takes focus. In workspace mode, and with no
-    /// pane, they go to the shell itself.
+    /// pane, they go to the shell itself. While an extension's view is
+    /// over the workspace, that view keeps them: a pane made under it (the
+    /// pane of the session it asks about) takes them as it leaves.
     fn focus_active(&self) {
+        if let Some(Modal::Extension(asked)) = self.modal.get_untracked() {
+            let over = (self.kept().over.borrow().as_ref())
+                .filter(|over| over.asked == asked)
+                .map(|over| over.view);
+            if let Some(view) = over {
+                view.focus_within();
+                return;
+            }
+        }
         let pane = self.model.with_untracked(|model| {
             (!model.is_workspace_mode_active())
                 .then(|| model.cursor_pane_id())
@@ -1192,7 +1203,11 @@ impl Shell {
         let made = horizon_workspace::PluginPane {
             name: view.named.to_string(),
             title: view.title.clone(),
-            state: serde_json::Value::String(show.state),
+            // (A view whose panes keep nothing is shown on nothing.)
+            state: match view.keeps_state() {
+                true => serde_json::Value::String(show.state),
+                false => serde_json::Value::Null,
+            },
         };
         let from = from.or_else(|| self.model.with_untracked(Workspace::cursor_pane_id));
         // The pane made again on the state, if one is. (One that shows

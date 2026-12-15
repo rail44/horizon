@@ -60,7 +60,7 @@
 //! else of those, and refuses a name it has not. It names, too, an
 //! interface another extension provides, whole
 //! (`"horizon-ext:agent/sessions"`): the world imports it, its WIT read
-//! from that extension's `wit` directory beside this crate's
+//! from that extension's `wit` directory beside the plugin's
 //! (`../agent/wit`), and its bindings are `horizon_ext::agent::sessions`
 //! in the module.
 //!
@@ -1122,11 +1122,17 @@ impl Parts {
     }
 }
 
+/// The SDK's WIT, as a path from the plugin's crate: every crate that
+/// uses `#[plugin(..)]` is `plugins/<name>`.
+const SDK_WIT: &str = "../../crates/horizon-ui/wit";
+
 /// The plugin's world, as a plugin's own WIT would say it, and the
-/// directories its WIT is read from.
+/// directories its WIT is read from, each a path from the plugin's crate
+/// (which `wit-bindgen` resolves against that crate's
+/// `CARGO_MANIFEST_DIR`).
 fn world(about: &About, parts: &Parts, package: &str) -> syn::Result<(String, Vec<String>)> {
     let crate_directory = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
-    let mut wit = vec![concat!(env!("CARGO_MANIFEST_DIR"), "/../horizon-ui/wit").to_string()];
+    let mut wit = vec![SDK_WIT.to_string()];
     let mut text = format!(
         "package horizon-plugin:{package};\n\n{}world plugin {{\n    include horizon:ui/imports;\n    include horizon:ui/finder-imports;\n",
         parts.background.interfaces()
@@ -1136,7 +1142,7 @@ fn world(about: &About, parts: &Parts, package: &str) -> syn::Result<(String, Ve
             "\n    import {BACKGROUND};\n\n    export {BACKGROUND};\n"
         ));
     }
-    let (interfaces, directories) = extensions(about, package, &crate_directory)?;
+    let (interfaces, directories) = extensions(about, package)?;
     text.push_str(&interfaces);
     wit.extend(directories);
     for pane in &parts.panes {
@@ -1150,16 +1156,13 @@ fn world(about: &About, parts: &Parts, package: &str) -> syn::Result<(String, Ve
         text.push_str("\n    export horizon:ui/status-bar;\n");
     }
     text.push_str("}\n");
-    Ok((text, distinct(wit)))
+    Ok((text, distinct(&crate_directory, wit)))
 }
 
 /// What the world says of other extensions: the interfaces `uses` imports
-/// and `provides` exports, and the directories their WIT is read from.
-fn extensions(
-    about: &About,
-    package: &str,
-    crate_directory: &str,
-) -> syn::Result<(String, Vec<String>)> {
+/// and `provides` exports, and the directories their WIT is read from,
+/// each a path from the plugin's crate.
+fn extensions(about: &About, package: &str) -> syn::Result<(String, Vec<String>)> {
     let mut text = String::new();
     let mut wit = Vec::new();
     for used in &about.uses {
@@ -1176,7 +1179,7 @@ fn extensions(
             ));
         };
         text.push_str(&format!("\n    import {used};\n"));
-        wit.push(format!("{crate_directory}/../{provider}/wit"));
+        wit.push(format!("../{provider}/wit"));
     }
     // (One named whole is the SDK's, such as `horizon:ui/hosted-sessions`;
     // the rest are the plugin's own, declared in its `wit` directory.)
@@ -1190,18 +1193,21 @@ fn extensions(
         }
     }
     if own {
-        wit.push(format!("{crate_directory}/wit"));
+        wit.push("wit".to_string());
     }
     Ok((text, wit))
 }
 
 /// The directories, each once, as they really are: a plugin that uses what
-/// it provides names its own twice.
-fn distinct(directories: Vec<String>) -> Vec<String> {
+/// it provides names its own twice. Each is a path from the plugin's
+/// crate, which `crate_directory` is, so each is canonicalized from there
+/// while the path itself is given back as it came.
+fn distinct(crate_directory: &str, directories: Vec<String>) -> Vec<String> {
     let mut read = HashSet::new();
     let mut distinct = Vec::new();
     for directory in directories {
-        let same = std::fs::canonicalize(&directory).unwrap_or_else(|_| directory.clone().into());
+        let resolved = std::path::Path::new(crate_directory).join(&directory);
+        let same = std::fs::canonicalize(resolved).unwrap_or_else(|_| directory.clone().into());
         if read.insert(same) {
             distinct.push(directory);
         }
@@ -1351,7 +1357,8 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
     let generated: Vec<&String> = (about.uses.iter())
         .filter(|used| used.starts_with(PROVIDED))
         .collect();
-    // (The boundary's own WIT is the SDK's, beside this crate.)
+    // (The boundary's own WIT is the SDK's, `crates/horizon-ui/wit` from
+    // the plugin's crate.)
     let world_name = format!("horizon-plugin:{package}/plugin");
     let Exports {
         commands: commands_export,
@@ -1463,5 +1470,47 @@ pub(crate) fn plugin(arguments: TokenStream, input: TokenStream) -> TokenStream 
     match expand(about, module) {
         Ok(expanded) => expanded.into(),
         Err(error) => error.to_compile_error().into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Another extension's WIT and the plugin's own are named from the
+    /// plugin's crate, beside it.
+    #[test]
+    fn extensions_names_each_wit_from_the_plugins_crate() {
+        let about = About {
+            uses: vec!["horizon-ext:agent/sessions".to_string()],
+            provides: vec!["sessions".to_string()],
+            ..About::default()
+        };
+        let (text, wit) = extensions(&about, "notes").unwrap();
+        assert_eq!(wit, vec!["../agent/wit".to_string(), "wit".to_string()]);
+        assert!(text.contains("import horizon-ext:agent/sessions;"));
+        assert!(text.contains("export horizon-ext:notes/sessions;"));
+    }
+
+    /// Two paths that are one directory are read once, though the paths
+    /// stay as they came.
+    #[test]
+    fn distinct_reads_a_directory_once() {
+        let root =
+            std::env::temp_dir().join(format!("horizon-ui-macros-distinct-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("plugin")).unwrap();
+        std::fs::create_dir_all(root.join("sdk/wit")).unwrap();
+        let crate_directory = root.join("plugin").to_string_lossy().into_owned();
+        let directories = vec![
+            "../sdk/wit".to_string(),
+            "../sdk/./wit".to_string(),
+            "wit".to_string(),
+        ];
+        assert_eq!(
+            distinct(&crate_directory, directories),
+            vec!["../sdk/wit".to_string(), "wit".to_string()]
+        );
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

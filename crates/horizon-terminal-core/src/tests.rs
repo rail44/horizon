@@ -1621,3 +1621,19 @@ fn a_programs_status_is_read_off_the_stream_and_leaves_the_screen_alone() {
     assert!(events.pty_writes.is_empty());
     assert_eq!(core.snapshot_text().trim(), "hi");
 }
+
+/// The engine is a library the machine holds
+/// (`scripts/install-ghostty-vt-prefix.sh`), not one this build made, so
+/// nothing but this test ties it to the binding: a binding moved to a new
+/// engine version over a prefix left at the old one fails here, as does a
+/// library built in a mode that takes in output a thousand times slower.
+#[test]
+fn the_linked_engine_is_the_one_the_bindings_describe() {
+    use libghostty_vt::build_info::{self, OptimizeMode};
+
+    assert_eq!(build_info::version_string(), libghostty_vt::ffi::VT_VERSION);
+    assert!(matches!(
+        build_info::optimize_mode(),
+        Ok(OptimizeMode::ReleaseFast)
+    ));
+}

@@ -148,22 +148,12 @@ struct Access {
 /// environment puts that.
 const DATA: &str = "{data}";
 
-/// `$HORIZON_DATA_HOME`, else `$XDG_DATA_HOME`, else `~/.local/share`: as
-/// the board, the agent and the wiki resolve theirs.
-fn data_home() -> Option<PathBuf> {
-    let named = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
-    match named("HORIZON_DATA_HOME").or_else(|| named("XDG_DATA_HOME")) {
-        Some(value) => Some(PathBuf::from(value)),
-        None => named("HOME").map(|home| PathBuf::from(home).join(".local").join("share")),
-    }
-}
-
 /// A directory the manifest names, as it is on this machine, and whether
 /// it is in Horizon's data.
 fn lent(named: &str) -> Result<(PathBuf, bool), String> {
     match named.strip_prefix(DATA) {
         Some(rest) => {
-            let home = data_home().ok_or("no data home to lend from")?;
+            let home = horizon_project::data_home().ok_or("no data home to lend from")?;
             let rest = rest.trim_start_matches('/');
             Ok((home.join("horizon").join(rest), true))
         }
@@ -280,6 +270,16 @@ pub struct View {
 }
 
 impl View {
+    /// Whether it is the one of several the extension's name names.
+    pub fn is_main(&self) -> bool {
+        self.main
+    }
+
+    /// Whether its panes keep a state.
+    pub fn keeps_state(&self) -> bool {
+        self.state.is_some()
+    }
+
     /// Whether a new pane of it is made with nothing typed: its `create`
     /// takes no text that may not be left out.
     pub fn made_where_nobody_types(&self) -> bool {
@@ -823,7 +823,7 @@ impl Extension {
         }
         // What is lent of Horizon's data is where the extension would
         // look for it: it reads the data home as Horizon's own code does.
-        if let Some(home) = data_home().filter(|_| in_data) {
+        if let Some(home) = horizon_project::data_home().filter(|_| in_data) {
             wasi.env("HORIZON_DATA_HOME", home.to_string_lossy());
         }
         Ok(wasi.build())
@@ -873,13 +873,8 @@ impl Extension {
         running: &Running,
         given: &mut Given,
     ) -> Result<Option<String>, String> {
-        let shown = self.shown_in_a_pane(view)?;
-        let Some(parameters) = &shown.creates else {
-            return Ok(None);
-        };
-        let mut handed = Vec::new();
-        for parameter in parameters {
-            handed.push(match parameter {
+        self.created_by(view, running, |parameter| {
+            Ok(match parameter {
                 Parameter::File { name, .. } => Handed::File(given.file(&format!("`{name}`"))?),
                 Parameter::Text {
                     name,
@@ -890,9 +885,8 @@ impl Extension {
                 }
                 Parameter::Text { optional: true, .. } => Handed::OptionalText(given.argument()),
                 Parameter::WorkingDirectory => Handed::WorkingDirectory(given.directory.clone()),
-            });
-        }
-        self.create(shown, running, handed).map(Some)
+            })
+        })
     }
 
     /// The state of a new pane of the view `view`, as text, made where
@@ -906,13 +900,8 @@ impl Extension {
         file: Option<PathBuf>,
         directory: &Path,
     ) -> Result<Option<String>, String> {
-        let shown = self.shown_in_a_pane(view)?;
-        let Some(parameters) = &shown.creates else {
-            return Ok(None);
-        };
-        let mut handed = Vec::new();
-        for parameter in parameters {
-            handed.push(match parameter {
+        self.created_by(view, running, |parameter| {
+            Ok(match parameter {
                 Parameter::File { name, .. } => {
                     Handed::File(file.clone().ok_or_else(|| format!("`{name}` is needed"))?)
                 }
@@ -927,9 +916,29 @@ impl Extension {
                 }
                 Parameter::Text { optional: true, .. } => Handed::OptionalText(None),
                 Parameter::WorkingDirectory => Handed::WorkingDirectory(directory.to_path_buf()),
-            });
+            })
+        })
+    }
+
+    /// The state of a new pane of the view `view`, as text, made from what
+    /// `handed` makes of each of the parameters its `create` takes, asked of
+    /// its instance `running`. `None` for a view whose panes are made from
+    /// nothing.
+    fn created_by(
+        &self,
+        view: &str,
+        running: &Running,
+        mut handed: impl FnMut(&Parameter) -> Result<Handed, String>,
+    ) -> Result<Option<String>, String> {
+        let shown = self.shown_in_a_pane(view)?;
+        let Some(parameters) = &shown.creates else {
+            return Ok(None);
+        };
+        let mut values = Vec::new();
+        for parameter in parameters {
+            values.push(handed(parameter)?);
         }
-        self.create(shown, running, handed).map(Some)
+        self.create(shown, running, values).map(Some)
     }
 
     /// What the view `view`'s `create` makes of what it is `handed`, asked

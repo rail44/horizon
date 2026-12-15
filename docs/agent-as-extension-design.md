@@ -167,12 +167,15 @@ Decided (the owner, #120):
   own, `rad-agent`, is always the first and the default (an entry of that
   name starts it from its command), and the board's and the wiki's
   sessions are of it.
-- **Picked over the workspace**: a new agent session, from the view
-  chooser, workspace mode's `a` or `horizon new agent`, asks which agent
-  it is of when there is more than one (`plugins/agent/src/chooser.rs`);
+- **Picked over the workspace**: a new agent session asks which agent
+  it is of (`plugins/agent/src/chooser.rs`): a pane made for one, from
+  the view chooser or workspace mode's `a`, whether there is one agent or
+  several; `horizon new agent`, when there is more than one, and
   `horizon new agent --agent <name>` names it. Escape picks none: the
   session does not start, and the workspace ends it with its pane (as it
-  does any session whose start is refused, `Shell::start_refused`).
+  does any session whose start is refused, `Shell::start_refused`). The
+  last row is the agents' settings, which picks none and shows the list
+  below in a new tab (board #152).
 - **No ACP v1** ("v1対応は見送り"): an agent that answers v1, as
   Antigravity's does, is not served (#116 stands). Reading v1 into v2's
   shapes in the extension was estimated at 700 to 1000 lines.
@@ -236,7 +239,9 @@ An entry does not say which version of ACP its agent speaks.
   extension's command `Refresh the Agent Registry` fetches it again; an
   agent whose version rose is then started at the new one, and asking for
   the index again is its person's consent to that.
-- **A list of the agents, in a pane** (`horizon new agent.agents`,
+- **A list of the agents, in a pane** (`Agent Settings` in the view
+  chooser, which lists each view of a pane an extension that hosts
+  sessions has beside its session's; `horizon new agent.agents`;
   `plugins/agent/src/manage.rs`; board #152): those the settings name,
   Horizon's own first, then the rest of the index kept, searched by what
   is typed. An agent with a `command` is listed, and changed in the
@@ -245,6 +250,8 @@ An entry does not say which version of ACP its agent speaks.
   what agents are started as, and each installed agent whose version
   differs says both; updating keeps that index in place of the one kept
   and makes each installed agent ready as it says, all of them at once.
+  An index that changes none of the installed is kept as it is looked
+  at, and no update is offered.
 - **The settings say which agents of the registry are there, and the
   files follow them** (`registry.rs`'s `follow`; board #152). An agent
   the settings name (`[extension.agent.agents.<name>]`, `registry =

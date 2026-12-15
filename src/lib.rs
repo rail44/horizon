@@ -4,6 +4,7 @@
 pub mod agent_program;
 pub mod application;
 pub mod background;
+mod config_document;
 pub mod control;
 pub mod desktop_notify;
 pub mod extension;
@@ -20,6 +21,7 @@ pub mod preview;
 pub mod primary;
 pub mod provided;
 pub mod restore;
+mod streams;
 pub mod terminal;
 pub mod terminald;
 pub mod theme_save;

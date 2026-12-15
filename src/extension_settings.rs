@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use toml_edit::{DocumentMut, Item, TableLike};
+use toml_edit::{DocumentMut, Item};
 
 /// `table` as the extension is given it, JSON with its keys in the file's
 /// order; a table of nothing where it has none.
@@ -92,22 +92,6 @@ fn written_of(value: toml::Value) -> toml_edit::Value {
     }
 }
 
-/// The table `name` of `parent`, made where there is none, with no header
-/// of its own while it holds only tables.
-fn table_mut<'a>(
-    parent: &'a mut dyn TableLike,
-    name: &str,
-) -> Result<&'a mut dyn TableLike, String> {
-    (parent.entry(name))
-        .or_insert_with(|| {
-            let mut made = toml_edit::Table::new();
-            made.set_implicit(true);
-            Item::Table(made)
-        })
-        .as_table_like_mut()
-        .ok_or_else(|| format!("`{name}` is not a table"))
-}
-
 /// [`put`], in the document of a configuration file, under
 /// `[extension.<extension>]`.
 fn put_written(
@@ -117,10 +101,10 @@ fn put_written(
     value: Option<toml::Value>,
 ) -> Result<(), String> {
     let (tables, last) = last(key)?;
-    let own = table_mut(document.as_table_mut(), "extension")?;
-    let mut at = table_mut(own, extension)?;
+    let own = crate::config_document::table(document.as_table_mut(), "extension")?;
+    let mut at = crate::config_document::table(own, extension)?;
     for name in tables {
-        at = table_mut(at, name)?;
+        at = crate::config_document::table(at, name)?;
     }
     match value {
         Some(value) => _ = at.insert(last, item_of(value)),
@@ -138,18 +122,9 @@ pub fn write(
     key: &[String],
     value: Option<toml::Value>,
 ) -> Result<(), String> {
-    let said = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
-    let existing = match std::fs::read_to_string(path) {
-        Ok(contents) => contents,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(said(&error)),
-    };
-    let mut document: DocumentMut = existing.parse().map_err(|error| said(&error))?;
-    put_written(&mut document, extension, key, value)?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| said(&error))?;
-    }
-    std::fs::write(path, document.to_string()).map_err(|error| said(&error))
+    crate::config_document::edit(path, |document| {
+        put_written(document, extension, key, value)
+    })
 }
 
 #[cfg(test)]

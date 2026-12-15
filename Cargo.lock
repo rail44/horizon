@@ -3429,11 +3429,7 @@ name = "libghostty-vt-sys"
 version = "0.2.1"
 source = "git+https://github.com/uzaaft/libghostty-rs?rev=0d92d01ea5da465961d82f33a3eacbdb40b38a56#0d92d01ea5da465961d82f33a3eacbdb40b38a56"
 dependencies = [
- "flate2",
  "pkg-config",
- "sha2 0.10.9",
- "tar",
- "ureq",
 ]
 
 [[package]]

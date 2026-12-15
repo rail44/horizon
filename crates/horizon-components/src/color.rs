@@ -10,10 +10,10 @@
 
 use std::rc::Rc;
 
-use horizon_ui::Accessor;
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::keys::Key;
 use horizon_ui::signal;
+use horizon_ui::{Accessor, Setter};
 use horizon_ui::{Callback, Component, El, dispatched, el, prevent_default};
 
 use super::{Drag, when_keys_leave};
@@ -122,6 +122,30 @@ enum Opened {
     ByPointer,
 }
 
+/// What the parts of the open panel share: the color it holds while it is
+/// open, and `set`, which holds a new one and tells of the color it comes to.
+#[derive(Clone, Copy)]
+struct Shared {
+    /// The color as the panel holds it while it is open.
+    held: Accessor<Hsv>,
+    set_held: Setter<Hsv>,
+    /// The color the picker is over, which the color picked is told to.
+    value: Accessor<[u8; 3]>,
+    on_change: Callback<[u8; 3]>,
+}
+
+impl Shared {
+    /// Holds `hsv`, and tells `on_change` of the color it comes to, if that
+    /// is not the color already picked.
+    fn set(self, hsv: Hsv) {
+        self.set_held.set(hsv);
+        let color = from_hsv(hsv);
+        if color != self.value.get_untracked() {
+            self.on_change.run(color);
+        }
+    }
+}
+
 impl Component for ColorPicker {
     fn view(self) -> El {
         let ColorPicker { value, on_change } = self;
@@ -161,147 +185,173 @@ impl Component for ColorPicker {
                 .on("click", move |_| set_open(!open_untracked())),
         )
         .when(open, move || {
-            // The color as the panel holds it while it is open, from the
-            // color it opened on: a gray has no hue of its own, and the
-            // bar must not jump back to red while one is passed through.
-            let (held, set_held) = signal(to_hsv(value.get_untracked()));
-            let set = move |hsv: Hsv| {
-                set_held.set(hsv);
-                let color = from_hsv(hsv);
-                if color != value.get_untracked() {
-                    on_change.run(color);
-                }
-            };
-            let area = el("div").class(styles::AREA).attr("tabindex", "0");
-            let bar = el("div").class(styles::HUE).attr("tabindex", "0");
-            if opened.get_untracked() == Some(Opened::ByKeys) {
-                area.focus();
-            }
-            // The arrows, on the area and on the bar: how far across and
-            // how far up a key moves, in steps (ten with Shift).
-            let arrows = |label: &str, moved: Rc<dyn Fn(f64, f64)>| {
-                let mut group = Key::group("←↑↓→", label);
-                for (chord, across, up) in [
-                    ("left", -1., 0.),
-                    ("right", 1., 0.),
-                    ("up", 0., 1.),
-                    ("down", 0., -1.),
-                ] {
-                    for (shift, steps) in [("", 1.), ("shift+", 10.)] {
-                        let moved = moved.clone();
-                        group = group.bind(&format!("{shift}{chord}"), move || {
-                            moved(across * steps, up * steps)
-                        });
-                    }
-                }
-                vec![group]
-            };
-            area.keys(arrows(
-                "saturation and brightness",
-                Rc::new(move |across, up| {
-                    let (hue, saturation, brightness) = held.get_untracked();
-                    set((
-                        hue,
-                        (saturation + across / 100.).clamp(0., 1.),
-                        (brightness + up / 100.).clamp(0., 1.),
-                    ));
-                }),
-            ));
-            bar.keys(arrows(
-                "hue",
-                Rc::new(move |across, up| {
-                    let (hue, saturation, brightness) = held.get_untracked();
-                    // (The bar ends where it began: 360 is red again, and
-                    // is kept apart from 0 so the knob can rest at the end.)
-                    set(((hue + across + up).clamp(0., 360.), saturation, brightness));
-                }),
-            ));
-            // The saturation and brightness under a point of the page.
-            let on_area = move |x: f32, y: f32| {
-                dispatched(move |page| {
-                    let Some(bounds) = page.bounds(area) else {
-                        return;
-                    };
-                    let across = ((x as f64 - bounds.x) / bounds.width).clamp(0., 1.);
-                    let down = ((y as f64 - bounds.y) / bounds.height).clamp(0., 1.);
-                    let (hue, ..) = held.get_untracked();
-                    set((hue, across, 1. - down));
-                });
-            };
-            let on_bar = move |x: f32| {
-                dispatched(move |page| {
-                    let Some(bounds) = page.bounds(bar) else {
-                        return;
-                    };
-                    let across = ((x as f64 - bounds.x) / bounds.width).clamp(0., 1.);
-                    let (_, saturation, brightness) = held.get_untracked();
-                    set((across * 360., saturation, brightness));
-                });
-            };
-            let (area_drag, bar_drag) = (Drag::on(area), Drag::on(bar));
-            let field = el("input").attr("type", "text");
-            // The field follows the color, except while it is what is
-            // being typed into.
-            field.attr("value", move || hex(value.get()));
-            el("div")
-                .class(styles::PANEL)
-                .child(
-                    area.style("background", move || hex(from_hsv((held.get().0, 1., 1.))))
-                        .child(el("div").class(styles::WHITE))
-                        .child(el("div").class(styles::BLACK))
-                        .child(
-                            el("div")
-                                .class(styles::KNOB)
-                                .style("left", move || format!("{}%", held.get().1 * 100.))
-                                .style("top", move || format!("{}%", (1. - held.get().2) * 100.)),
-                        )
-                        .on("pointerdown", move |event| {
-                            let DomEventData::PointerDown(pointer) = &event.data else {
-                                return;
-                            };
-                            on_area(pointer.page_x(), pointer.page_y());
-                            area_drag.begin(on_area);
-                            // Keeps the focus where it was too: the press
-                            // gives the area the keys.
-                            prevent_default();
-                            area.focus();
-                        }),
-                )
-                .child(
-                    bar.child(
-                        el("div")
-                            .class(styles::KNOB)
-                            .style("left", move || format!("{}%", held.get().0 / 3.6)),
-                    )
-                    .on("pointerdown", move |event| {
-                        let DomEventData::PointerDown(pointer) = &event.data else {
-                            return;
-                        };
-                        on_bar(pointer.page_x());
-                        bar_drag.begin(move |x, _| on_bar(x));
-                        prevent_default();
-                        bar.focus();
-                    }),
-                )
-                .child(
-                    el("div")
-                        .class(styles::WRITTEN)
-                        .child(field.on("input", move |event| {
-                            let DomEventData::Input(input) = &event.data else {
-                                return;
-                            };
-                            if let Some(color) = parse_hex(&input.value) {
-                                set(to_hsv(color));
-                            }
-                        }))
-                        .child(
-                            el("div")
-                                .class(styles::SWATCH)
-                                .style("background", move || hex(value.get())),
-                        ),
-                )
+            panel(value, on_change, opened.get_untracked())
         })
     }
+}
+
+/// Builds the open panel, opened `opened`'s way: the area of saturation and
+/// brightness, the bar of the hues and the field for the color written out,
+/// over the color it holds while it is open.
+fn panel(value: Accessor<[u8; 3]>, on_change: Callback<[u8; 3]>, opened: Option<Opened>) -> El {
+    // The color as the panel holds it while it is open, from the color it
+    // opened on: a gray has no hue of its own, and the bar must not jump
+    // back to red while one is passed through.
+    let (held, set_held) = signal(to_hsv(value.get_untracked()));
+    let shared = Shared {
+        held,
+        set_held,
+        value,
+        on_change,
+    };
+    el("div")
+        .class(styles::PANEL)
+        .child(area(shared, opened))
+        .child(hue_bar(shared))
+        .child(written_field(shared))
+}
+
+/// Builds the area of saturation and brightness for the held hue, with the
+/// knob at the color held; a press or a drag on it moves the color, and
+/// opened from the keyboard, it takes the keys.
+fn area(shared: Shared, opened: Option<Opened>) -> El {
+    let area = el("div").class(styles::AREA).attr("tabindex", "0");
+    if opened == Some(Opened::ByKeys) {
+        area.focus();
+    }
+    area.keys(arrows(
+        "saturation and brightness",
+        Rc::new(move |across, up| {
+            let (hue, saturation, brightness) = shared.held.get_untracked();
+            shared.set((
+                hue,
+                (saturation + across / 100.).clamp(0., 1.),
+                (brightness + up / 100.).clamp(0., 1.),
+            ));
+        }),
+    ));
+    // The saturation and brightness under a point of the page.
+    let on_area = move |x: f32, y: f32| {
+        dispatched(move |page| {
+            let Some(bounds) = page.bounds(area) else {
+                return;
+            };
+            let across = ((x as f64 - bounds.x) / bounds.width).clamp(0., 1.);
+            let down = ((y as f64 - bounds.y) / bounds.height).clamp(0., 1.);
+            let (hue, ..) = shared.held.get_untracked();
+            shared.set((hue, across, 1. - down));
+        });
+    };
+    let area_drag = Drag::on(area);
+    area.style("background", move || {
+        hex(from_hsv((shared.held.get().0, 1., 1.)))
+    })
+    .child(el("div").class(styles::WHITE))
+    .child(el("div").class(styles::BLACK))
+    .child(
+        el("div")
+            .class(styles::KNOB)
+            .style("left", move || format!("{}%", shared.held.get().1 * 100.))
+            .style("top", move || {
+                format!("{}%", (1. - shared.held.get().2) * 100.)
+            }),
+    )
+    .on("pointerdown", move |event| {
+        let DomEventData::PointerDown(pointer) = &event.data else {
+            return;
+        };
+        on_area(pointer.page_x(), pointer.page_y());
+        area_drag.begin(on_area);
+        // Keeps the focus where it was too: the press
+        // gives the area the keys.
+        prevent_default();
+        area.focus();
+    })
+}
+
+/// Builds the bar of the hues, with the knob at the held hue; a press or a
+/// drag on it turns the hue.
+fn hue_bar(shared: Shared) -> El {
+    let bar = el("div").class(styles::HUE).attr("tabindex", "0");
+    bar.keys(arrows(
+        "hue",
+        Rc::new(move |across, up| {
+            let (hue, saturation, brightness) = shared.held.get_untracked();
+            // (The bar ends where it began: 360 is red again, and
+            // is kept apart from 0 so the knob can rest at the end.)
+            shared.set(((hue + across + up).clamp(0., 360.), saturation, brightness));
+        }),
+    ));
+    let on_bar = move |x: f32| {
+        dispatched(move |page| {
+            let Some(bounds) = page.bounds(bar) else {
+                return;
+            };
+            let across = ((x as f64 - bounds.x) / bounds.width).clamp(0., 1.);
+            let (_, saturation, brightness) = shared.held.get_untracked();
+            shared.set((across * 360., saturation, brightness));
+        });
+    };
+    let bar_drag = Drag::on(bar);
+    bar.child(
+        el("div")
+            .class(styles::KNOB)
+            .style("left", move || format!("{}%", shared.held.get().0 / 3.6)),
+    )
+    .on("pointerdown", move |event| {
+        let DomEventData::PointerDown(pointer) = &event.data else {
+            return;
+        };
+        on_bar(pointer.page_x());
+        bar_drag.begin(move |x, _| on_bar(x));
+        prevent_default();
+        bar.focus();
+    })
+}
+
+/// Builds the field for the color written out, with the color's swatch
+/// beside it; a color written into the field becomes the one held.
+fn written_field(shared: Shared) -> El {
+    let value = shared.value;
+    let field = el("input").attr("type", "text");
+    // The field follows the color, except while it is what is
+    // being typed into.
+    field.attr("value", move || hex(value.get()));
+    el("div")
+        .class(styles::WRITTEN)
+        .child(field.on("input", move |event| {
+            let DomEventData::Input(input) = &event.data else {
+                return;
+            };
+            if let Some(color) = parse_hex(&input.value) {
+                shared.set(to_hsv(color));
+            }
+        }))
+        .child(
+            el("div")
+                .class(styles::SWATCH)
+                .style("background", move || hex(value.get())),
+        )
+}
+
+/// The arrows, on the area and on the bar: how far across and how far up a
+/// key moves, in steps (ten with Shift).
+fn arrows(label: &str, moved: Rc<dyn Fn(f64, f64)>) -> Vec<Key> {
+    let mut group = Key::group("←↑↓→", label);
+    for (chord, across, up) in [
+        ("left", -1., 0.),
+        ("right", 1., 0.),
+        ("up", 0., 1.),
+        ("down", 0., -1.),
+    ] {
+        for (shift, steps) in [("", 1.), ("shift+", 10.)] {
+            let moved = moved.clone();
+            group = group.bind(&format!("{shift}{chord}"), move || {
+                moved(across * steps, up * steps)
+            });
+        }
+    }
+    vec![group]
 }
 
 #[cfg(test)]

@@ -1987,7 +1987,7 @@ impl Registry {
         }));
         std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
         self.opened
-            .until("the list", || self.opened.text().contains("Agents"));
+            .until("the list", || self.opened.text().contains("Agent Settings"));
     }
 
     /// A key, to the list.
@@ -2163,6 +2163,25 @@ fn the_list_says_what_an_update_brings_and_takes_it_when_asked() {
     registry.says("Updated");
     assert_eq!((version().as_str(), downloads()), ("1.1.0", 2));
     assert!(!registry.opened.text().contains("→"));
+}
+
+/// An index looked at that changes none of the installed is kept there
+/// and then: the list says the version an agent would be installed as,
+/// and offers no update.
+#[test]
+fn an_index_that_changes_none_of_the_installed_is_kept_as_it_is_looked_at() {
+    let registry = with_a_registry(None, &[]);
+    registry.list();
+    registry.key("u", false);
+    registry.says("v1.0.0");
+    *registry.version.lock().unwrap() = "1.1.0".to_string();
+    registry.key("u", false);
+    registry.says("none of the installed");
+    registry.says("v1.1.0");
+    let text = registry.opened.text();
+    assert!(!text.contains("→") && !text.contains("Update 0"), "{text}");
+    let kept = registry.data.join("horizon/agent/registry/registry.json");
+    assert!(std::fs::read_to_string(kept).unwrap().contains("1.1.0"));
 }
 
 /// Sessions of an agent of the registry asked for at once, as a workspace
@@ -2888,6 +2907,20 @@ fn a_pane_opened_in(
     arguments: &[&str],
     config: horizon_config::RawConfig,
 ) -> (Opened, PathBuf) {
+    let (opened, log) = a_pane_asked_for_in(name, arguments, config);
+    // The agent's own, the first of those asked among.
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the pane", || opened.text().contains("A message starts"));
+    (opened, log)
+}
+
+/// [`a_pane_opened_in`], as far as the agents its session is asked
+/// among.
+fn a_pane_asked_for_in(
+    name: &str,
+    arguments: &[&str],
+    config: horizon_config::RawConfig,
+) -> (Opened, PathBuf) {
     let log =
         std::env::temp_dir().join(format!("hz-agent-unstarted-{name}-{}", std::process::id()));
     let _ = std::fs::remove_file(&log);
@@ -2902,8 +2935,52 @@ fn a_pane_opened_in(
     opened.until("the chooser", || opened.shell.modal().is_some());
     opened.commit("agent");
     opened.press(NamedKey::Enter, Code::Enter, false);
-    opened.until("the pane", || opened.text().contains("A message starts"));
+    opened.until("the agents to pick among", || {
+        matches!(
+            opened.shell.modal(),
+            Some(horizon::workspace::Modal::Extension(_))
+        ) && opened.text().contains("Agent Settings…")
+    });
+    opened.settle();
     (opened, log)
+}
+
+/// A pane opened for an agent session asks which agent it is of though
+/// there is one, and the agents' settings picked there are shown in a new
+/// tab in place of a session: the pane asked for is gone.
+#[test]
+fn the_agents_asked_among_lead_to_their_settings() {
+    let config = horizon_config::RawConfig::default();
+    let (opened, _log) = a_pane_asked_for_in("to-settings", &[], config);
+    opened.press(NamedKey::ArrowDown, Code::ArrowDown, false);
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the agents' settings", || {
+        opened.shell.modal().is_none() && opened.text().contains("In the Settings")
+    });
+    opened.settle();
+    assert!(
+        !opened.text().contains("A message starts"),
+        "{}",
+        opened.text()
+    );
+    let panes = opened.model(|model| model.tab_panes(model.cursor_pane_id().unwrap()).len());
+    assert_eq!(panes, 1);
+}
+
+/// The view chooser lists the agents' settings beside the agent's
+/// session, and opens them.
+#[test]
+fn the_view_chooser_opens_the_agents_settings() {
+    let agents = horizon::agent_program::AgentProgram::own(scripted());
+    let config = horizon_config::RawConfig::default();
+    let opened = open_shell_in(agents, Workspace::mvp(), config);
+    (opened.shell).execute(horizon_workspace::commands::CommandId::NewTab);
+    opened.until("the chooser", || opened.shell.modal().is_some());
+    opened.commit("agent settings");
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the agents' settings", || {
+        opened.shell.modal().is_none() && opened.text().contains("In the Settings")
+    });
 }
 
 /// The methods the scripted agent was asked, as it logged them.

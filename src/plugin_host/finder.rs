@@ -14,6 +14,7 @@ use wasmtime::component::{Destination, StreamProducer, StreamResult};
 
 use super::asks::{FinderEnd, FinderItem};
 use super::finder_imports::horizon::ui::finder::{ListingEnd, ListingItem};
+use crate::streams::hand_over;
 
 /// A listing's items, as the walk hands them over.
 pub(super) struct Batches {
@@ -64,25 +65,18 @@ impl<D> StreamProducer<D> for Batches {
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         store: StoreContextMut<'a, D>,
-        mut destination: Destination<'a, ListingItem, Option<ListingItem>>,
+        destination: Destination<'a, ListingItem, Option<ListingItem>>,
         finish: bool,
     ) -> Poll<wasmtime::Result<StreamResult>> {
         let this = self.get_mut();
-        if this.next.is_none() {
-            match this.items.poll_recv(cx) {
-                Poll::Ready(Some(item)) => this.next = Some(carried(item)),
-                // (The walk is over: an item that says how would have been
-                // the last.)
-                Poll::Ready(None) => return Poll::Ready(Ok(StreamResult::Dropped)),
-                Poll::Pending if finish => return Poll::Ready(Ok(StreamResult::Cancelled)),
-                Poll::Pending => return Poll::Pending,
-            }
-        }
-        // (A read of no items asks only whether one is there.)
-        if destination.remaining(store)? == Some(0) {
-            return Poll::Ready(Ok(StreamResult::Completed));
-        }
-        destination.set_buffer(this.next.take());
-        Poll::Ready(Ok(StreamResult::Completed))
+        // (The walk is over: an item that says how would have been the
+        // last.)
+        hand_over(
+            &mut this.next,
+            || this.items.poll_recv(cx).map(|item| item.map(carried)),
+            store,
+            destination,
+            finish,
+        )
     }
 }

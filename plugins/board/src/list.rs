@@ -548,25 +548,76 @@ impl Component for BoardListView {
     }
 }
 
+/// A drag of a row: the row carried and the row and half it would land by,
+/// the row pressed and where, and where the carried row's copy is in the
+/// view.
+#[derive(Clone, Copy)]
+struct Drag {
+    /// The row being dragged, and the row and half it would land by.
+    carried: Accessor<Option<u64>>,
+    set_carried: Setter<Option<u64>>,
+    indicator: Accessor<Option<(u64, DropHalf)>>,
+    set_indicator: Setter<Option<(u64, DropHalf)>>,
+    /// The row pressed and where, until the button comes up.
+    pressed: Accessor<Option<(u64, f32, f32)>>,
+    set_pressed: Setter<Option<(u64, f32, f32)>>,
+    /// Where the dragged row's copy is, in the view.
+    ghost_at: Accessor<(f32, f32)>,
+    set_ghost_at: Setter<(f32, f32)>,
+}
+
+impl Drag {
+    /// A drag not begun: no row carried, none pressed.
+    fn new() -> Self {
+        let (carried, set_carried) = signal(None::<u64>);
+        let (indicator, set_indicator) = signal(None::<(u64, DropHalf)>);
+        let (pressed, set_pressed) = signal(None::<(u64, f32, f32)>);
+        let (ghost_at, set_ghost_at) = signal((0f32, 0f32));
+        Self {
+            carried,
+            set_carried,
+            indicator,
+            set_indicator,
+            pressed,
+            set_pressed,
+            ghost_at,
+            set_ghost_at,
+        }
+    }
+}
+
 fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
     let root = el("div").class(styles::BOARD_LIST).attr("tabindex", "0");
-    let field = el("input").attr("type", "text");
-    let scroll = el("div").class(styles::ROWS);
-    // The row being dragged, and the row and half it would land by.
-    let (carried, set_carried) = signal(None::<u64>);
-    let (indicator, set_indicator) = signal(None::<(u64, DropHalf)>);
     // Each task's row on the page.
     let elements = Elements::default();
+    let drag = Drag::new();
+    let scroll = rows(state, on_command, drag, elements.clone());
+    drag_handlers(state, on_command, root, drag, elements);
+    root.keys(keyed(LIST_KEYS, on_command))
+        .child(head(state))
+        .child(scroll)
+        .when(
+            move || state.notice.with(Option::is_some),
+            move || notice(state),
+        )
+        .child(add_field(state, on_command, root))
+        .when(move || drag.carried.get().is_some(), ghost(state, drag))
+}
 
-    // The row pressed and where, until the button comes up.
-    let (pressed, set_pressed) = signal(None::<(u64, f32, f32)>);
-    // Where the dragged row's copy is, in the view.
-    let (ghost_at, set_ghost_at) = signal((0f32, 0f32));
-
+/// Builds the rows, in the element that scrolls them: the tasks' rows in
+/// rank order, the row the finished ones are gathered behind, and theirs
+/// under it; each row is kept by its task's id.
+fn rows(
+    state: BoardList,
+    on_command: Callback<ListCommand>,
+    drag: Drag,
+    elements: Elements<u64>,
+) -> El {
+    let scroll = el("div").class(styles::ROWS);
     let marks = Marks {
         selected: OneOf::new(move || state.selected.get()),
-        carried: OneOf::new(move || carried.get()),
-        indicator: OneOf::new(move || indicator.get()),
+        carried: OneOf::new(move || drag.carried.get()),
+        indicator: OneOf::new(move || drag.indicator.get()),
     };
     // The tasks' rows, those of the finished band after the row they are
     // gathered behind.
@@ -588,7 +639,8 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
             let id = task.with_untracked(|task| task.item.id);
             let element = row(state, on_command, &marks, task).on("pointerdown", move |event| {
                 if let DomEventData::PointerDown(pointer) = &event.data {
-                    set_pressed.set(Some((id, pointer.page_x(), pointer.page_y())));
+                    drag.set_pressed
+                        .set(Some((id, pointer.page_x(), pointer.page_y())));
                 }
             });
             known.keep(id, element);
@@ -615,114 +667,133 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
                 band
             },
         )
-        .children(rows_of(true).map_keyed(task_row(known_in_band, marks)));
+        .children(rows_of(true).map_keyed(task_row(known_in_band, marks)))
+}
 
-    let dragged = elements.clone();
-    root.keys(keyed(LIST_KEYS, on_command))
-        .on("pointermove", move |event| {
-            let DomEventData::PointerMove(pointer) = &event.data else {
+/// Wires the root's pointer events: a press becomes a drag of its row once
+/// the pointer has gone far enough, showing where the row would land and
+/// where its copy is, and the release writes the row there; a press
+/// released in place selects the row, which takes the keys.
+fn drag_handlers(
+    state: BoardList,
+    on_command: Callback<ListCommand>,
+    root: El,
+    drag: Drag,
+    elements: Elements<u64>,
+) {
+    root.on("pointermove", move |event| {
+        let DomEventData::PointerMove(pointer) = &event.data else {
+            return;
+        };
+        let Some((id, from_x, from_y)) = drag.pressed.get_untracked() else {
+            return;
+        };
+        let (x, y) = (pointer.page_x(), pointer.page_y());
+        if drag.carried.get_untracked().is_none() {
+            if (x - from_x).abs().max((y - from_y).abs()) < SLOP {
                 return;
-            };
-            let Some((id, from_x, from_y)) = pressed.get_untracked() else {
-                return;
-            };
-            let (x, y) = (pointer.page_x(), pointer.page_y());
-            if carried.get_untracked().is_none() {
-                if (x - from_x).abs().max((y - from_y).abs()) < SLOP {
-                    return;
-                }
-                set_carried.set(Some(id));
             }
-            let dragged = dragged.clone();
-            // Where the dragged row would land, and where its copy is, asked
-            // of the page once the event is done with.
-            dispatched(move |page| {
-                if let Some(origin) = page.bounds(root) {
-                    set_ghost_at.set((x - origin.x as f32 + 12., y - origin.y as f32 + 12.));
-                }
-                let next = landing(page, &dragged, state.items, id, (x, y));
-                if indicator.get_untracked() != next {
-                    set_indicator.set(next);
-                }
-            });
+            drag.set_carried.set(Some(id));
+        }
+        let elements = elements.clone();
+        // Where the dragged row would land, and where its copy is, asked
+        // of the page once the event is done with.
+        dispatched(move |page| {
+            if let Some(origin) = page.bounds(root) {
+                drag.set_ghost_at
+                    .set((x - origin.x as f32 + 12., y - origin.y as f32 + 12.));
+            }
+            let next = landing(page, &elements, state.items, id, (x, y));
+            if drag.indicator.get_untracked() != next {
+                drag.set_indicator.set(next);
+            }
+        });
+    })
+    .on("pointerup", move |_| {
+        let Some((id, ..)) = drag.pressed.get_untracked() else {
+            return;
+        };
+        drag.set_pressed.set(None);
+        if drag.carried.get_untracked().is_none() {
+            // A press and a release in place: a click on the row,
+            // which takes the keys.
+            on_command.run(ListCommand::SelectTask(id));
+            root.focus();
+            return;
+        }
+        let landing = drag.indicator.get_untracked();
+        drag.set_carried.set(None);
+        drag.set_indicator.set(None);
+        let position = landing.and_then(|(target, half)| {
+            (state.items).with_untracked(|items| drop_position_from_half(id, items, target, half))
+        });
+        if let Some(position) = position {
+            on_command.run(ListCommand::MoveTask(id, position));
+        }
+    });
+}
+
+/// Builds the line above the rows: how many tasks there are, and how much
+/// of them is unread.
+fn head(state: BoardList) -> El {
+    el("div").class(styles::HEAD).text(move || {
+        state.rows.with(|rows| {
+            let unread = rows.iter().map(|row| row.unread).sum();
+            chrome::list_header_text(rows.len(), unread)
         })
-        .on("pointerup", move |_| {
-            let Some((id, ..)) = pressed.get_untracked() else {
-                return;
-            };
-            set_pressed.set(None);
-            if carried.get_untracked().is_none() {
-                // A press and a release in place: a click on the row,
-                // which takes the keys.
-                on_command.run(ListCommand::SelectTask(id));
-                root.focus();
-                return;
-            }
-            let landing = indicator.get_untracked();
-            set_carried.set(None);
-            set_indicator.set(None);
-            let position = landing.and_then(|(target, half)| {
-                (state.items)
-                    .with_untracked(|items| drop_position_from_half(id, items, target, half))
-            });
-            if let Some(position) = position {
-                on_command.run(ListCommand::MoveTask(id, position));
-            }
-        })
-        .child(el("div").class(styles::HEAD).text(move || {
-            state.rows.with(|rows| {
-                let unread = rows.iter().map(|row| row.unread).sum();
-                chrome::list_header_text(rows.len(), unread)
-            })
-        }))
-        .child(scroll)
-        .when(
-            move || state.notice.with(Option::is_some),
-            move || {
-                Notice {
-                    tone: NoticeTone::Muted,
-                    text: (move || state.notice.get().unwrap_or_default()).into(),
-                }
-                .class(styles::NOTICE)
-            },
-        )
-        .child(
-            el("div").class(styles::ADD).child(Field {
-                input: field
-                    // The field's keys are its own: Enter adds the task,
-                    // Escape goes back to the rows.
-                    .keys_alone(vec![
-                        Key::new("enter", "add", move || on_command.run(ListCommand::AddTask)),
-                        Key::when("esc", "leave", move || {
-                            root.focus();
-                            false
-                        }),
-                    ]),
-                prompt: Some(Prompt {
-                    text: chrome::ADD_TASK.into(),
-                    shown: Accessor::from(move || state.typed.with(String::is_empty)),
+    })
+}
+
+/// Builds the line under the rows: a write refused, a store that did not
+/// open.
+fn notice(state: BoardList) -> El {
+    Notice {
+        tone: NoticeTone::Muted,
+        text: (move || state.notice.get().unwrap_or_default()).into(),
+    }
+    .class(styles::NOTICE)
+}
+
+/// Builds the field that adds a task, under the rows.
+fn add_field(state: BoardList, on_command: Callback<ListCommand>, root: El) -> El {
+    let field = el("input").attr("type", "text");
+    el("div").class(styles::ADD).child(Field {
+        input: field
+            // The field's keys are its own: Enter adds the task,
+            // Escape goes back to the rows.
+            .keys_alone(vec![
+                Key::new("enter", "add", move || on_command.run(ListCommand::AddTask)),
+                Key::when("esc", "leave", move || {
+                    root.focus();
+                    false
                 }),
-                value: Some(state.typed),
-                on_input: Some(horizon_ui::Callback::new(move |typed| {
-                    on_command.run(ListCommand::Type(typed))
-                })),
-            }),
-        )
-        .when(
-            move || carried.get().is_some(),
-            move || {
-                el("div")
-                    .class(styles::GHOST)
-                    .style("left", move || format!("{}px", ghost_at.get().0))
-                    .style("top", move || format!("{}px", ghost_at.get().1))
-                    .text(move || {
-                        let carried = carried.get();
-                        state.items.with(|items| {
-                            (items.iter().find(|item| Some(item.id) == carried))
-                                .map(|item| item.title.clone())
-                                .unwrap_or_default()
-                        })
-                    })
-            },
-        )
+            ]),
+        prompt: Some(Prompt {
+            text: chrome::ADD_TASK.into(),
+            shown: Accessor::from(move || state.typed.with(String::is_empty)),
+        }),
+        value: Some(state.typed),
+        on_input: Some(horizon_ui::Callback::new(move |typed| {
+            on_command.run(ListCommand::Type(typed))
+        })),
+    })
+}
+
+/// Builds the carried row's copy, where the pointer carries it: the
+/// task's title.
+fn ghost(state: BoardList, drag: Drag) -> impl Fn() -> El {
+    move || {
+        el("div")
+            .class(styles::GHOST)
+            .style("left", move || format!("{}px", drag.ghost_at.get().0))
+            .style("top", move || format!("{}px", drag.ghost_at.get().1))
+            .text(move || {
+                let carried = drag.carried.get();
+                state.items.with(|items| {
+                    (items.iter().find(|item| Some(item.id) == carried))
+                        .map(|item| item.title.clone())
+                        .unwrap_or_default()
+                })
+            })
+    }
 }

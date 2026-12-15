@@ -44,7 +44,9 @@ mod pane;
 mod tasks;
 
 pub use effects::run_effects;
-pub use pane::{Place, Shown, Wave, mount_pane, mount_stateless, show, wave_string};
+pub use pane::{
+    Place, Shown, Wave, mount_pane, mount_stateless, show, show_stateless, wave_string,
+};
 pub use tasks::{Watch, give, job, spawn, spawn_unowned, start_tasks, state, watch};
 
 use effects::Effects;

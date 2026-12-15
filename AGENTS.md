@@ -28,9 +28,9 @@ One never built, or stale, leaves its panes without a runtime. A change to
 the terminal protocol (`TERMINAL_PROTOCOL_VERSION`) needs Horizon itself
 restarted; `Reload Terminal Runtime` is not enough.
 
-A machine missing a tool the build or the tests need (Zig, Fence, quint,
-the `wasm32-wasip2` target, kache) is set up with the `machine-setup`
-skill.
+A machine missing a tool the build or the tests need (Zig and the
+libghostty-vt it builds, Fence, quint, the `wasm32-wasip2` target, kache)
+is set up with the `machine-setup` skill.
 
 ## The gate
 
