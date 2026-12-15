@@ -19,6 +19,24 @@ pub fn why(why: &Why) -> String {
     }
 }
 
+/// What the flow waits on its person for, and where that is given: an
+/// answer to the session of the step it stopped at, or an approval that
+/// session asks for (`approving`).
+fn waits(approving: &bool, flow: &Flow) -> Option<String> {
+    let step = flow.step()?;
+    let session = &flow.definition().steps[step].session;
+    match (flow.stopped(), approving) {
+        (Some(Why::Failed { .. }), _) => None,
+        (Some(_), _) => Some(format!(
+            "It goes on once its session `{session}` has been answered: Enter opens the session."
+        )),
+        (None, true) => Some(format!(
+            "Its session `{session}` waits for an approval: Enter opens the session."
+        )),
+        (None, false) => None,
+    }
+}
+
 /// The first line of `text` that says anything.
 fn first_line(text: &str) -> Option<&str> {
     text.lines().map(str::trim).find(|line| !line.is_empty())
@@ -49,6 +67,7 @@ pub fn text(id: &str) -> String {
     }
     lines.push(String::new());
     let mut steps = 0;
+    let mut was_stopped = false;
     for record in running.records.borrow().iter() {
         match record {
             Record::Prompted { step } => {
@@ -67,12 +86,21 @@ pub fn text(id: &str) -> String {
             }
             Record::Stopped { why: stopped } => {
                 lines.push(format!("Stopped: {}.", why(stopped)));
+                was_stopped = true;
+            }
+            // (A turn that ended after a stop: the session was answered.)
+            Record::Ended { .. } if std::mem::take(&mut was_stopped) => {
+                lines.push("Answered".to_string());
             }
             Record::Started { .. } | Record::Session { .. } | Record::Ended { .. } => {}
         }
     }
     if flow.finished() {
         lines.push("Finished.".to_string());
+    }
+    if let Some(waits) = waits(&running.approving(), &flow) {
+        lines.push(String::new());
+        lines.push(waits);
     }
     lines.join("\n")
 }

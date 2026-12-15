@@ -13,7 +13,8 @@
 //! is a turn of its own: the agent says `answer to: <prompt>`, except for
 //! - `exit`: it ends the process;
 //! - `ask`: it asks to write a file (a `session/request_permission`), and
-//!   says `approved` or `denied` once answered;
+//!   says `approved` or `denied` once answered; so does a prompt with a
+//!   line that is `ask` among others, for one whose prompt another makes;
 //! - `run`: it asks to run `npm test` in `/work` (a `command` subject,
 //!   no tool call), offering `Allow once`, `Always allow npm test` and
 //!   `Reject`, and says `chose <optionId>` (or `chose nothing`) once
@@ -437,7 +438,8 @@ fn main() {
                     next_request += 1;
                     continue;
                 }
-                if text == "ask" || text == "withdraw" {
+                let asks = text == "ask" || text.lines().any(|line| line == "ask");
+                if asks || text == "withdraw" {
                     user(&session, &text);
                     running(&session);
                     let call = v2::ToolCallUpdate::new(format!("call-{next_request}"))

@@ -291,7 +291,10 @@ The decisions and who made them are on board #76. What they come to:
   `sessions` -- with the focus and the cursor,
   `docs/host-state-streams-design.md`) and `session-control` (`show`,
   `terminate`, `terminate-with-derived`, `open-terminal`, each on a
-  session's id). The shell says what its sessions are whenever its model
+  session's id; and `open`, which shows a session of another extension's
+  that the workspace may not have yet -- one started through
+  `horizon-ext:agent/sessions` -- and has the workspace keep it from
+  there). The shell says what its sessions are whenever its model
   changes (`src/workspace/session_feed.rs`) and does what is asked with the
   functions its own commands use; it knows nothing of the list. The keys
   in the list (a step, the next that waits, a search, the question before

@@ -37,7 +37,8 @@ pub enum Record {
     /// not in the session.)
     Prompted { step: String },
     /// The turn of the step under way ended, the session's last message
-    /// being `said`.
+    /// being `said`; or, where the flow had stopped, a turn after the stop
+    /// did, which is told again as the step's.
     Ended { said: String },
     /// The turn ended as `outcome`, and the flow went on to `to`, or
     /// ended where that is none.
@@ -50,7 +51,9 @@ pub enum Record {
     Stopped { why: Why },
 }
 
-/// Why a flow stopped.
+/// Why a flow stopped. All but a failure leave the step's session to be
+/// answered: the next turn of it that ends is told as the step's
+/// ([`Do::Await`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "why", rename_all = "snake_case")]
 pub enum Why {
@@ -101,7 +104,18 @@ pub enum Do {
     /// How the turn ended is to be told: [`Flow::decided`] makes the
     /// record of the answer.
     Decide(Question),
-    /// Nothing: the flow stopped, or finished.
+    /// The flow stopped at a step whose session can be answered: the
+    /// next turn of `session` the flow has not been told the end of is to
+    /// be awaited, and what it says last is that turn's
+    /// [`Record::Ended`]. The session's turns are counted from the one of
+    /// the prompt that carries `marker`, the last the flow sent it, which
+    /// is turn 0: the one awaited is turn `turn`.
+    Await {
+        session: String,
+        marker: String,
+        turn: usize,
+    },
+    /// Nothing: the flow failed, or finished.
     Rest,
 }
 
@@ -128,6 +142,10 @@ pub struct Flow {
     runs: BTreeMap<String, u32>,
     /// What the last turn that ended ended with.
     said: Option<String>,
+    /// The last prompt sent to each session, by the session's name: its
+    /// marker, and how many of the session's turns from that prompt's on
+    /// the flow has been told the end of.
+    asked: BTreeMap<String, (String, usize)>,
     at: At,
 }
 
@@ -154,6 +172,7 @@ impl Flow {
             sessions: BTreeMap::new(),
             runs: BTreeMap::new(),
             said: None,
+            asked: BTreeMap::new(),
         };
         for record in records {
             flow.take_in(&record);
@@ -170,11 +189,15 @@ impl Flow {
             }
             (Record::Prompted { step }, At::Entering(at)) if step == at => {
                 *self.runs.entry(step.clone()).or_default() += 1;
+                let session = self.definition.steps[step].session.clone();
+                self.asked.insert(session, (self.marker(step), 0));
                 self.at = At::Working(step.clone());
             }
             (Record::Ended { said }, At::Working(step)) => {
                 self.said = Some(said.clone());
-                self.at = At::Deciding(step.clone());
+                let step = step.clone();
+                self.told(&step);
+                self.at = At::Deciding(step);
             }
             (Record::Moved { to, .. }, At::Deciding(_)) => {
                 self.at = match to {
@@ -182,9 +205,20 @@ impl Flow {
                     None => At::Finished,
                 };
             }
+            (Record::Ended { said }, At::Stopped { step, why })
+                if !matches!(why, Why::Failed { .. }) =>
+            {
+                self.said = Some(said.clone());
+                let step = step.clone();
+                self.told(&step);
+                self.at = At::Deciding(step);
+            }
             (
                 Record::Stopped { why },
-                At::Entering(step) | At::Working(step) | At::Deciding(step),
+                At::Entering(step)
+                | At::Working(step)
+                | At::Deciding(step)
+                | At::Stopped { step, .. },
             ) => {
                 self.at = At::Stopped {
                     step: step.clone(),
@@ -192,6 +226,15 @@ impl Flow {
                 };
             }
             _ => {}
+        }
+    }
+
+    /// The flow has been told the end of one more turn of the session of
+    /// `step`.
+    fn told(&mut self, step: &str) {
+        let session = &self.definition.steps[step].session;
+        if let Some((_, told)) = self.asked.get_mut(session) {
+            *told += 1;
         }
     }
 
@@ -269,7 +312,23 @@ impl Flow {
                 }
             }
             At::Deciding(step) => Do::Decide(self.question(step)),
-            At::Stopped { .. } | At::Finished => Do::Rest,
+            At::Stopped {
+                why: Why::Failed { .. },
+                ..
+            }
+            | At::Finished => Do::Rest,
+            At::Stopped { step, .. } => {
+                let session = self.definition.steps[step].session.clone();
+                match self.asked.get(&session).cloned() {
+                    Some((marker, turn)) => Do::Await {
+                        session,
+                        marker,
+                        turn,
+                    },
+                    // (A session never asked has no turn to await.)
+                    None => Do::Rest,
+                }
+            }
         }
     }
 
@@ -550,7 +609,21 @@ mod tests {
         assert_eq!(made, [Record::Stopped { why: Why::Max }]);
         assert_eq!(flow.stopped(), Some(&Why::Max));
         assert_eq!(flow.step(), Some("fix"));
-        assert_eq!(flow.next(), Do::Rest);
+        // What its session does next, once it has been answered, is the
+        // step's turn.
+        let awaited = Do::Await {
+            session: "implementer".to_string(),
+            marker: "(flow f1 fix #3)".to_string(),
+            turn: 1,
+        };
+        assert_eq!(flow.next(), awaited);
+        flow.take_in(&Record::Ended {
+            said: "fixed by hand".to_string(),
+        });
+        let moved = flow.decided(DONE, 0.95, 0.8);
+        flow.take_in(&moved);
+        assert_eq!(flow.step(), Some("review"));
+        assert_eq!(flow.runs("fix"), 3);
     }
 
     /// The flow at the end of its first step's turn.
@@ -571,6 +644,50 @@ mod tests {
         let flow = deciding();
         let record = flow.decided(ASKS, 0.99, 0.8);
         assert_eq!(record, Record::Stopped { why: Why::Asks });
+    }
+
+    #[test]
+    fn a_stopped_flows_session_answered_has_its_next_turn_told_as_the_steps() {
+        let mut flow = deciding();
+        let stopped = flow.decided(ASKS, 0.99, 0.8);
+        flow.take_in(&stopped);
+        let awaited = |turn| Do::Await {
+            session: "implementer".to_string(),
+            marker: "(flow f1 implement #1)".to_string(),
+            turn,
+        };
+        assert_eq!(flow.next(), awaited(1));
+        flow.take_in(&Record::Ended {
+            said: "on the branch you named, committed".to_string(),
+        });
+        assert_eq!(flow.stopped(), None);
+        let Do::Decide(question) = flow.next() else {
+            panic!("the turn's end is not to be told: {:?}", flow.next());
+        };
+        assert_eq!(question.state["said"], "on the branch you named, committed");
+        // Told to have asked again, it stops again, and is awaited again.
+        let stopped = flow.decided(ASKS, 0.99, 0.8);
+        flow.take_in(&stopped);
+        assert_eq!(flow.next(), awaited(2));
+        flow.take_in(&Record::Ended {
+            said: "committed".to_string(),
+        });
+        let moved = flow.decided(DONE, 0.95, 0.8);
+        flow.take_in(&moved);
+        assert_eq!(flow.step(), Some("review"));
+        assert_eq!(flow.runs("implement"), 1);
+    }
+
+    #[test]
+    fn a_flow_that_failed_awaits_nothing() {
+        let mut flow = deciding();
+        let failed = flow.decided("pass", 0.99, 0.8);
+        flow.take_in(&failed);
+        assert_eq!(flow.next(), Do::Rest);
+        flow.take_in(&Record::Ended {
+            said: "anything".to_string(),
+        });
+        std::assert_matches!(flow.stopped(), Some(Why::Failed { .. }));
     }
 
     #[test]

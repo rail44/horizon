@@ -42,6 +42,13 @@ pub enum SessionAsk {
         was: String,
         is: String,
     },
+    /// The session `id` that `extension` hosts is shown, kept from here
+    /// as one that works where `beside` was started.
+    Open {
+        extension: String,
+        id: String,
+        beside: String,
+    },
 }
 
 /// What the host does to the workspace's sessions for a plugin.

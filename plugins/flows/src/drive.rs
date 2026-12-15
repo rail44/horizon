@@ -9,15 +9,21 @@
 //!   among the step's outcomes, sent through the credentials extension
 //!   (`horizon-ext:credentials/http`), which puts the key on it.
 //!
+//! - A flow that stopped where its session can be answered goes on once
+//!   it has been: the session's next turn the flow has not been told the
+//!   end of, whoever prompted it, is told as the step's. The session is answered in its own pane
+//!   ([`open`]), and so is an approval it waits for meanwhile.
+//!
 //! It is started again from the flow's log when the flow is resumed: a
 //! prompt already in its session is not sent twice, and a turn that ended
 //! meanwhile is read from what the session has.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use horizon_flow::{Do, Question, Record, Why};
 use horizon_session_model::turn;
-use horizon_ui::guest::bindings::horizon::ui::settings;
+use horizon_ui::guest::bindings::horizon::ui::{session_control, settings};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -70,6 +76,14 @@ pub async fn carry(running: Rc<Running>) {
                 marker,
                 prompt,
             } => match ask(&running, &session, &marker, &prompt).await {
+                Ok(said) => Record::Ended { said },
+                Err(error) => failed(error),
+            },
+            Do::Await {
+                session,
+                marker,
+                turn,
+            } => match answered(&running, &session, &marker, turn).await {
                 Ok(said) => Record::Ended { said },
                 Err(error) => failed(error),
             },
@@ -146,22 +160,64 @@ async fn session_of(running: &Running, name: &str) -> Result<Session, String> {
     Ok(session)
 }
 
+/// The flow's session `name`, held from here for as long as the flow is
+/// kept.
+async fn held(running: &Running, name: &str) -> Result<Rc<Session>, String> {
+    let held = running.sessions.borrow().get(name).cloned();
+    if let Some(session) = held {
+        return Ok(session);
+    }
+    let session = Rc::new(session_of(running, name).await?);
+    (running.sessions.borrow_mut()).insert(name.to_string(), session.clone());
+    Ok(session)
+}
+
+/// The approvals a session waits for, as its messages tell of them: the
+/// flow says whether there is one (`Running::approving`).
+struct Approvals<'a> {
+    running: &'a Running,
+    /// The tool calls asked about and not answered.
+    asked: HashSet<String>,
+}
+
+impl<'a> Approvals<'a> {
+    fn new(running: &'a Running) -> Self {
+        Self {
+            running,
+            asked: HashSet::new(),
+        }
+    }
+
+    fn take_in(&mut self, message: &Value) {
+        match turn::approval(message) {
+            Some(turn::Approval::Asked(asked)) => _ = self.asked.insert(asked),
+            Some(turn::Approval::Answered(asked)) => _ = self.asked.remove(&asked),
+            // (A turn that has ended waits for none.)
+            None if message["params"]["update"]["state"] == "idle" => self.asked.clear(),
+            None => {}
+        }
+        self.running.set_approving(!self.asked.is_empty());
+    }
+}
+
+impl Drop for Approvals<'_> {
+    fn drop(&mut self) {
+        self.running.set_approving(false);
+    }
+}
+
 /// Has the flow's session `name` take `prompt`, unless it has (`marker`
 /// is in it), and gives what it said last once the turn after has ended.
 async fn ask(running: &Running, name: &str, marker: &str, prompt: &str) -> Result<String, String> {
-    let held = running.sessions.borrow().get(name).cloned();
-    let session = match held {
-        Some(session) => session,
-        None => {
-            let session = Rc::new(session_of(running, name).await?);
-            (running.sessions.borrow_mut()).insert(name.to_string(), session.clone());
-            session
-        }
-    };
+    let session = held(running, name).await?;
     let (past, mut coming) = session.messages();
     let mut seen: Vec<Value> = (past.iter())
         .filter_map(|message| serde_json::from_str(message).ok())
         .collect();
+    let mut approvals = Approvals::new(running);
+    for message in &seen {
+        approvals.take_in(message);
+    }
     let mut turn = turn::after(&seen, marker);
     if !turn.asked {
         session.prompt(prompt);
@@ -181,6 +237,7 @@ async fn ask(running: &Running, name: &str, marker: &str, prompt: &str) -> Resul
         if ended(&message) {
             return Err(format!("the session `{name}` ended before its turn did"));
         }
+        approvals.take_in(&message);
         // (Only a turn's end can change what the turn is read as.)
         let idle = message["params"]["update"]["state"] == "idle";
         seen.push(message);
@@ -188,6 +245,65 @@ async fn ask(running: &Running, name: &str, marker: &str, prompt: &str) -> Resul
             turn = turn::after(&seen, marker);
         }
     }
+}
+
+/// What the flow's session `name` says last in its turn `nth`, counted
+/// from the one of the prompt that carries `marker`, once that turn has
+/// ended: the flow stopped, and whoever answers the session prompts the
+/// turn.
+async fn answered(
+    running: &Running,
+    name: &str,
+    marker: &str,
+    nth: usize,
+) -> Result<String, String> {
+    let session = held(running, name).await?;
+    let (past, mut coming) = session.messages();
+    let mut seen: Vec<Value> = (past.iter())
+        .filter_map(|message| serde_json::from_str(message).ok())
+        .collect();
+    let mut approvals = Approvals::new(running);
+    for message in &seen {
+        approvals.take_in(message);
+    }
+    let mut said = turn::nth(&seen, marker, nth);
+    loop {
+        if let Some(said) = said {
+            return Ok(said);
+        }
+        let Some(message) = coming.next().await else {
+            return Err(format!(
+                "the session `{name}` was let go of before it was answered"
+            ));
+        };
+        let Ok(message) = serde_json::from_str::<Value>(&message) else {
+            continue;
+        };
+        if ended(&message) {
+            return Err(format!("the session `{name}` ended before it was answered"));
+        }
+        approvals.take_in(&message);
+        // (Only a turn's end can change what the turn is read as.)
+        let idle = message["params"]["update"]["state"] == "idle";
+        seen.push(message);
+        if idle {
+            said = turn::nth(&seen, marker, nth);
+        }
+    }
+}
+
+/// Shows the session of the step the flow `id` is at in a pane of its
+/// own, where it is read, answered and approved as any agent session is:
+/// its name in the definition, or why there is none to show.
+pub fn open(id: &str) -> Result<String, String> {
+    let running = crate::running::running(id).ok_or("that flow is not being carried out")?;
+    let flow = running.flow.borrow();
+    let step = flow.step().ok_or("the flow has finished")?;
+    let name = &flow.definition().steps[step].session;
+    let session =
+        (flow.session(name)).ok_or_else(|| format!("the session `{name}` has not been started"))?;
+    session_control::open("agent", session, id);
+    Ok(name.clone())
 }
 
 /// Whether `message` says its session has ended.

@@ -40,6 +40,7 @@ mod styles {
     access(read = ["/", "{config}/flows"], write = ["{data}/flows"]),
     uses = [
         "settings",
+        "session-control.open",
         "horizon-ext:agent/sessions",
         "horizon-ext:credentials/http"
     ],
@@ -63,13 +64,25 @@ mod flows {
         serde_json::to_string(&found::all(&directory)).map_err(|error| error.to_string())
     }
 
+    /// Shows the session of the step the flow `flow` (the workspace's id
+    /// of it) is at, in a pane of its own: where a flow that stopped is
+    /// answered, and where what its session asks to do is approved.
+    #[command(
+        title = "Open Flow's Session",
+        description = "Show the session of the step a flow is at, to answer or approve it."
+    )]
+    pub fn open_session(flow: String) -> Result<String, String> {
+        drive::open(&flow)
+    }
+
     /// A pane's view of a flow: what it does, what was asked of it, and
     /// the steps it has come to.
     #[view(pane)]
     pub mod flow {
+        use horizon_ui::keys::Key;
         use horizon_ui::{Accessor, Component, El, el};
 
-        use crate::{running, shown, styles};
+        use crate::{drive, running, shown, styles};
 
         /// What a pane keeps: the flow it shows, by the workspace's id of
         /// its session. One the workspace made for a flow not started has
@@ -101,9 +114,15 @@ mod flows {
                         .text("No flow was started here.".to_string())
                         .title("Flow".to_string());
                 }
-                let titled = session.clone();
+                let (titled, opened) = (session.clone(), session.clone());
                 el("div")
                     .class(styles::FLOW)
+                    .attr("tabindex", "0")
+                    .keys(vec![Key::new("enter", "open session", move || {
+                        if let Err(error) = drive::open(&opened) {
+                            eprintln!("flows: {error}");
+                        }
+                    })])
                     .text(move || {
                         running::follow();
                         shown::text(&session)
@@ -159,6 +178,7 @@ mod flows {
             };
         };
         let stopped = flow.stopped();
+        let approving = running.as_ref().is_some_and(|running| running.approving());
         let doing = match (flow.step(), stopped) {
             (_, Some(_)) => "stopped".to_string(),
             (Some(step), None) => step.to_string(),
@@ -166,6 +186,9 @@ mod flows {
         };
         let detail = match (flow.step(), stopped) {
             (Some(step), Some(why)) => Some(format!("{step}: {}", shown::why(why))),
+            (Some(step), None) if approving => {
+                Some(format!("{step}: its session waits for an approval"))
+            }
             (Some(step), None) => {
                 let prompt = &flow.definition().steps[step].prompt;
                 prompt.lines().next().map(str::to_string)
@@ -177,6 +200,7 @@ mod flows {
             Why::Unexpected | Why::Unsure { .. } | Why::Max => hosted_sessions::Attention::Blocked,
             Why::Failed { .. } => hosted_sessions::Attention::Failed,
         });
+        let attention = attention.or(approving.then_some(hosted_sessions::Attention::Input));
         hosted_sessions::Summary {
             title: Some(shown::title(&flow)),
             directory: Some(flow.directory().to_string()),

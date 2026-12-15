@@ -538,6 +538,15 @@ interface session-control {
     /// Where the workspace has `id` already, that session is shown in
     /// `was`'s place.
     begin: func(was: string, id: string);
+
+    /// Brings in front of its owner the session `id` that the extension
+    /// `extension` hosts, one the workspace may not have: a session
+    /// another extension started of it (`horizon-ext:agent/sessions`).
+    /// The workspace keeps it from here as it does any session its
+    /// extension hosts, as one that works where the session `beside` was
+    /// started. An extension that hosts no sessions, or a `beside` the
+    /// workspace does not have, changes nothing.
+    open: func(extension: string, id: string, beside: string);
 }
 
 /// A view of a plugin's over the workspace.

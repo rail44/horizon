@@ -324,6 +324,36 @@ impl Opened {
             .map(|line| serde_json::from_str(line).expect("a record"))
             .collect()
     }
+
+    /// The agent's session the flow `session` started for the
+    /// definition's `name`, as its log has it.
+    fn session_of(&self, session: SessionId, name: &str) -> String {
+        (self.log(session).iter())
+            .find(|record| record["record"] == "session" && record["name"] == name)
+            .map(|record| record["id"].as_str().unwrap().to_string())
+            .expect("the flow's session")
+    }
+
+    /// Runs the command `name` of `extension` with `arguments`, each a
+    /// string.
+    fn run(&self, extension: &str, name: &str, arguments: &[&str]) -> EnvelopeBody {
+        let arguments: Vec<String> = (arguments.iter())
+            .map(|argument| Value::String(argument.to_string()).to_string())
+            .collect();
+        self.answered(
+            "plugin-command",
+            json!({ "extension": extension, "name": name, "arguments": arguments }),
+        )
+    }
+
+    /// Whether a pane shows the agent's session `id`.
+    fn shows(&self, id: &str) -> bool {
+        let id = SessionId::from_uuid(uuid::Uuid::parse_str(id).unwrap());
+        self.model(|model| {
+            model.session_kind(id) == Some(SessionKind::hosted("agent"))
+                && model.pane_location_for_session(id).is_some()
+        })
+    }
 }
 
 /// A flow started is carried from step to step to its end: each step is
@@ -598,4 +628,110 @@ fn a_flow_terminated_is_let_go_of() {
     opened.until("let go of", || !opened.shell.keeps_hosted(session));
     // The session it had started ends with it.
     opened.until("the session ended", || opened.closed() == 1);
+}
+
+/// A flow that stopped where its session asked goes on once the session
+/// has been answered: the session is opened in a pane of its own, as any
+/// agent session, and the turn that answers it is told as the step's.
+#[test]
+fn a_stopped_flow_goes_on_once_its_session_is_answered() {
+    // The first turn asks; every one after is as the flow hopes.
+    let decides = |body: &Value, before: usize| match before {
+        0 => ("asks", 0.9),
+        _ => passing(body, before),
+    };
+    let opened = open("answered", Kept::InProject, REVIEWED, decides);
+    let session = opened.started("add a flag");
+    opened.until_doing(session, "stopped");
+    let text = opened.text();
+    assert!(text.contains("Enter opens the session"), "{text}");
+    let writer = opened.session_of(session, "writer");
+    assert!(!opened.shows(&writer));
+
+    let flow = session.as_uuid().to_string();
+    let answer = opened.run("flows", "open-session", &[&flow]);
+    std::assert_matches!(answer, EnvelopeBody::Answered { ref text } if text == "writer", "{answer:?}");
+    opened.until("the session's pane", || opened.shows(&writer));
+    // (The workspace keeps it where the flow works.)
+    let kept = SessionId::from_uuid(uuid::Uuid::parse_str(&writer).unwrap());
+    let started_in =
+        opened.model(|model| model.session_start_directory(kept).map(Path::to_path_buf));
+    assert_eq!(started_in, Some(opened.project()));
+
+    let answer = opened.run("agent", "send", &[&writer, "on the main branch"]);
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+    opened.until_doing(session, "finished");
+    let asked = opened.asked.lock().unwrap();
+    // The turn that answered is told as the step's own.
+    let said = asked[1].2["state"]["said"].as_str().unwrap_or_default();
+    assert!(said.contains("on the main branch"), "{said}");
+    assert!(asked[1].2["questions"]["outcome"]["criteria"]["done"].is_string());
+    let kinds: Vec<String> = (opened.log(session).iter())
+        .map(|record| record["record"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "started", "prompted", "session", "ended", "stopped", "ended", "moved", "prompted",
+            "session", "ended", "moved"
+        ]
+    );
+}
+
+/// A step whose session waits for an approval is shown as waiting on its
+/// person, not as stopped, and goes on once that is given.
+#[test]
+fn a_flow_says_its_session_waits_for_an_approval() {
+    let asks = REVIEWED.replace("prompt = \"Write the change.\"", "prompt = \"ask\"");
+    let opened = open("approval", Kept::InProject, &asks, passing);
+    let session = opened.started("");
+    opened.until("the approval asked for", || {
+        (opened.doing(session)).is_some_and(|(hosted, _)| hosted.attention.is_some())
+    });
+    let (hosted, detail) = opened.doing(session).unwrap();
+    assert_eq!(hosted.state, "write");
+    assert_eq!(hosted.attention, Some(Attention::Input));
+    assert_eq!(
+        detail.as_deref(),
+        Some("write: its session waits for an approval")
+    );
+    assert!(opened.asked.lock().unwrap().is_empty());
+
+    let writer = opened.session_of(session, "writer");
+    let answer = opened.run("agent", "approve", &[&writer, "call-1000"]);
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+    opened.until_doing(session, "finished");
+    let asked = opened.asked.lock().unwrap();
+    assert_eq!(asked[0].2["state"]["said"], "approved");
+}
+
+/// A flow that stopped is carried on from its log as one that waits for
+/// its session to be answered.
+#[test]
+fn a_stopped_flow_resumed_waits_to_be_answered() {
+    let opened = open(
+        "stopped-resumed",
+        Kept::InProject,
+        REVIEWED,
+        |body, before| match before {
+            0 => ("asks", 0.9),
+            _ => passing(body, before),
+        },
+    );
+    let session = opened.started("add a flag");
+    opened.until_doing(session, "stopped");
+    let writer = opened.session_of(session, "writer");
+    // (The scripted agent lists no sessions, so one nothing holds cannot
+    // be held again: the workspace holds this one, in its pane.)
+    let flow = session.as_uuid().to_string();
+    opened.run("flows", "open-session", &[&flow]);
+    opened.until("the session's pane", || opened.shows(&writer));
+    // The workspace lets go of the flow and keeps it again.
+    opened.shell.let_go_of_hosted(session);
+    opened.until("let go of", || !opened.shell.keeps_hosted(session));
+    opened.shell.keep_hosted("flows", session);
+    opened.until_doing(session, "stopped");
+    let answer = opened.run("agent", "send", &[&writer, "go on"]);
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+    opened.until_doing(session, "finished");
 }

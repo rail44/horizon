@@ -3,7 +3,10 @@
 //! whether the prompt is in the session, and what the agent said last
 //! once the turn after it has ended.
 
+use agent_client_protocol_schema::v2;
 use serde_json::Value;
+
+use crate::agent_model::Permission;
 
 /// What a session has made of a prompt.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -44,6 +47,67 @@ pub fn after(messages: &[Value], marker: &str) -> Turn {
                 .map(|message| message.text.clone())
                 .unwrap_or_default()
         }),
+    }
+}
+
+/// What the agent said last in the turn `nth` of the session whose
+/// `messages` these are (in order), once that turn has ended; empty when
+/// it gave no message. A turn begins with a user message, and the turns
+/// are counted from the one of the last user message with `marker` in
+/// it, which is turn 0. A turn has ended where the session went idle
+/// after it began, or another began.
+pub fn nth(messages: &[Value], marker: &str, nth: usize) -> Option<String> {
+    let updates: Vec<&Value> = (messages.iter())
+        .filter(|message| message["method"] == "session/update")
+        .map(|message| &message["params"]["update"])
+        .collect();
+    let mut users = Vec::new();
+    read_messages(&mut users, &updates, "user");
+    let first = users
+        .iter()
+        .rposition(|message| message.text.contains(marker))?;
+    let begins = users.get(first + nth)?.at;
+    let next = users.get(first + nth + 1).map(|message| message.at);
+    let turn = &updates[begins..next.unwrap_or(updates.len())];
+    let ended = match turn.iter().position(|update| is_idle(update)) {
+        Some(ended) => ended,
+        None => next.map(|_| turn.len())?,
+    };
+    let mut said = Vec::new();
+    read_messages(&mut said, &turn[..ended], "agent");
+    Some(
+        said.last()
+            .map(|message| message.text.clone())
+            .unwrap_or_default(),
+    )
+}
+
+/// What `message` (one of a session's) says of an approval the session
+/// waits for.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Approval {
+    /// It asks for one (a `session/request_permission`), known by this
+    /// from here.
+    Asked(String),
+    /// The one known by this was answered, or given up
+    /// (`horizon/permission-resolved`).
+    Answered(String),
+}
+
+/// What `message` says of an approval, where it says anything of one.
+pub fn approval(message: &Value) -> Option<Approval> {
+    let params = &message["params"];
+    match message["method"].as_str()? {
+        "session/request_permission" => {
+            let request: v2::RequestPermissionRequest =
+                serde_json::from_value(params.clone()).ok()?;
+            let asked = Permission::from_request(&request, &request.session_id, &message["id"])?;
+            Some(Approval::Asked(asked.identity.occurrence_id))
+        }
+        "horizon/permission-resolved" => Some(Approval::Answered(
+            params["toolCallId"].as_str()?.to_string(),
+        )),
+        _ => None,
     }
 }
 
@@ -105,4 +169,71 @@ fn blocks_text(blocks: &Value) -> String {
     (blocks.as_array().into_iter().flatten())
         .map(chunk_text)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn update(update: Value) -> Value {
+        json!({ "method": "session/update", "params": { "update": update } })
+    }
+
+    fn says(role: &str, id: &str, text: &str) -> Value {
+        update(json!({
+            "sessionUpdate": format!("{role}_message_chunk"), "messageId": id,
+            "content": { "type": "text", "text": text },
+        }))
+    }
+
+    fn idle() -> Value {
+        update(json!({ "sessionUpdate": "state_update", "state": "idle" }))
+    }
+
+    #[test]
+    fn a_sessions_turns_are_counted_from_the_marked_prompts() {
+        let mut messages = vec![
+            says("user", "u0", "before"),
+            says("agent", "a0", "earlier"),
+            idle(),
+            says("user", "u1", "do it (mark)"),
+            says("agent", "a1", "which "),
+            says("agent", "a1", "branch?"),
+            idle(),
+        ];
+        assert_eq!(
+            nth(&messages, "(mark)", 0).as_deref(),
+            Some("which branch?")
+        );
+        // The turn after has not begun.
+        assert_eq!(nth(&messages, "(mark)", 1), None);
+        messages.push(says("user", "u2", "main"));
+        messages.push(says("agent", "a2", "done on main"));
+        // Begun, it has not ended.
+        assert_eq!(nth(&messages, "(mark)", 1), None);
+        messages.push(idle());
+        assert_eq!(nth(&messages, "(mark)", 1).as_deref(), Some("done on main"));
+        assert_eq!(
+            nth(&messages, "(mark)", 0).as_deref(),
+            Some("which branch?")
+        );
+        assert_eq!(nth(&messages, "(none)", 0), None);
+    }
+
+    #[test]
+    fn a_turn_another_follows_has_ended() {
+        // (A history that tells of no idle between its turns.)
+        let messages = [
+            says("user", "u1", "do it (mark)"),
+            says("agent", "a1", "which branch?"),
+            says("user", "u2", "main"),
+        ];
+        assert_eq!(
+            nth(&messages, "(mark)", 0).as_deref(),
+            Some("which branch?")
+        );
+        assert_eq!(nth(&messages, "(mark)", 1), None);
+    }
 }
