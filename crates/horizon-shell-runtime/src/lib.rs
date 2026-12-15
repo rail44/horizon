@@ -6,17 +6,11 @@
 //!
 //! The handle exposes a synchronous API and starts without blocking, with
 //! a dedicated current-thread Tokio runtime on a background OS thread.
-//!
-//! [`notify`] is this layer's view-facing half that no UI framework
-//! shapes: the decision of when a burst of updates is worth a repaint. The
-//! half that is a framework's own (bridging an attachment's channels into
-//! its tasks) stays with the shell.
 
 mod common;
 mod connection;
 pub mod control_invoke;
 mod login_shell;
-mod notify;
 mod request;
 mod routing;
 pub mod terminal_glyphs;
@@ -37,7 +31,6 @@ pub use common::Timeouts;
 use request::request;
 
 pub use login_shell::login_shell;
-pub use notify::NotifyDecision;
 
 /// The sync world's overall budget for one queued request: the op may
 /// legitimately wait out connection establishment (retries with backoff)
