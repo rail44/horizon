@@ -7,7 +7,7 @@
 //! `scripts/extensions.sh build`.
 
 use horizon_ui::testing::Driven;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use horizon::workspace::{Opening, Shell};
 use horizon_control::contract::{EnvelopeBody, Invoke};
@@ -99,7 +99,7 @@ fn open_in(
     // Only the extensions these use, as each one read takes a while: the
     // wiki, and the agent's, which provides the wiki its sessions
     // (`horizon-ext:agent/sessions`).
-    let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/wasm32-wasip3/debug");
+    let built = support::package_dir().join("target/wasm32-wasip3/debug");
     let extensions = vec![
         built.join("horizon_wiki_plugin.wasm"),
         built.join("horizon_agent_plugin.wasm"),
@@ -477,7 +477,7 @@ fn a_selection_in_a_lists_item_is_read_as_its_text() {
 
 #[test]
 fn a_comment_is_answered_by_the_threads_agent_session() {
-    let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/horizon-scripted-agent");
+    let program = support::package_dir().join("target/debug/horizon-scripted-agent");
     assert!(
         program.is_file(),
         "no {}: run `cargo build --workspace` first",

@@ -34,7 +34,8 @@ struct Daemon {
 impl Daemon {
     fn prepare() -> Self {
         let daemon =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/debug/horizon-terminald");
+            PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"))
+                .join("target/debug/horizon-terminald");
         assert!(
             daemon.is_file(),
             "no {}: run `cargo build --workspace` first",

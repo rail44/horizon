@@ -153,7 +153,7 @@ fn paint_the_finder() {
         None => {
             let listed = std::process::Command::new("git")
                 .args(["ls-files", "*.md"])
-                .current_dir(env!("CARGO_MANIFEST_DIR"))
+                .current_dir(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"))
                 .output()
                 .expect("git");
             String::from_utf8(listed.stdout).expect("paths")

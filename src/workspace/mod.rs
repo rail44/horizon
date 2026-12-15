@@ -279,11 +279,6 @@ pub struct Starting {
     pub session: SessionId,
     pub from: Option<SessionId>,
     pub directory: Option<PathBuf>,
-    /// What the session's client gives it as instructions (ACP's
-    /// `systemPrompt`): an agent session the wiki starts for a thread.
-    pub instructions: Option<String>,
-    /// Its built-in tools limited to those that change nothing.
-    pub read_only_tools: bool,
 }
 
 use horizon_theme::spec::{FONT_SIZE_STEP, MAX_FONT_SIZE, MIN_FONT_SIZE};
@@ -851,8 +846,6 @@ impl Shell {
                 session: session_id,
                 from,
                 directory: start.directory,
-                instructions: None,
-                read_only_tools: false,
             }));
             (kept.sessions.borrow_mut()).insert(session_id, session.clone());
             session
@@ -1268,8 +1261,44 @@ impl Shell {
         });
     }
 
-    /// A new pane at `placement` showing the plugin `plugin`.
+    /// The pane that shows `plugin` already, anywhere in the workspace, if
+    /// there is one: it is made again, and, when `activate`, revealed with
+    /// the keys -- out of workspace mode when `leaving_workspace_mode`.
+    /// `true` when there was one.
+    fn shown_already(
+        &self,
+        plugin: &horizon_workspace::PluginPane,
+        activate: bool,
+        leaving_workspace_mode: bool,
+    ) -> bool {
+        let shown = self.model.with_untracked(|model| {
+            (model.all_pane_ids().into_iter()).find(|pane| {
+                (model.pane_plugin(*pane))
+                    .is_some_and(|shown| shown.name == plugin.name && shown.state == plugin.state)
+            })
+        });
+        let Some(pane) = shown else {
+            return false;
+        };
+        self.remake_pane(pane);
+        if activate {
+            self.change(|model| {
+                if leaving_workspace_mode {
+                    model.exit_workspace_mode();
+                }
+                _ = model.reveal_pane(pane);
+            });
+        }
+        true
+    }
+
+    /// A new pane at `placement` showing the plugin `plugin`, or the pane
+    /// that shows it already: revealed with the keys, out of workspace
+    /// mode, and made again.
     pub fn create_plugin(&self, plugin: horizon_workspace::PluginPane, placement: Placement) {
+        if self.shown_already(&plugin, true, true) {
+            return;
+        }
         self.change(|model| {
             let made = match placement {
                 Placement::NewTab => Some(model.new_tab_at_cursor_with_view(plugin)),

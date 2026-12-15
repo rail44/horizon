@@ -15,17 +15,16 @@ mod styles {
     horizon_ui::css_module! {"
         .icon { flex: none; width: var(--u16); height: var(--u16); }
         /* A size up from an icon's own; a badge on its top right corner,
-           rimmed in the ground, closer in than the corner so it stays
-           within a line as tall as the icon and a little more. The badge
-           is in its tone itself, not the tone made readable on a chip's
-           tint: it is on the ground. */
+           closer in than the corner so it stays within a line as tall as
+           the icon and a little more. The badge is in its tone itself,
+           not the tone made readable on a chip's tint: it is on the
+           ground. */
         .badged { position: relative; flex: none; display: flex; }
         .badged > svg { width: calc(var(--u4) * 5); height: calc(var(--u4) * 5); }
         .badge { display: none; position: absolute;
                  right: calc(var(--u2) * -1); top: calc(var(--u2) * -0.5);
                  width: calc(var(--u2) * 3); height: calc(var(--u2) * 3);
                  box-sizing: border-box; border-radius: 50%;
-                 border: calc(var(--line) * 1.5) solid var(--background);
                  background: var(--tone); }
         .badge.muted { display: block; --tone: var(--text-muted);
                        --tone-faint: var(--chip-muted-surface); }
@@ -43,8 +42,8 @@ mod styles {
            turning. */
         .badge.turning { width: calc(var(--u2) * 4.5); height: calc(var(--u2) * 4.5);
                          right: calc(var(--u2) * -1.75); top: calc(var(--u2) * -1.25);
-                         border-width: calc(var(--line) * 2);
-                         border-color: var(--tone-faint); border-top-color: var(--tone);
+                         border: calc(var(--line) * 2) solid var(--tone-faint);
+                         border-top-color: var(--tone);
                          background: var(--background);
                          animation: turning 1s linear infinite; }
         @keyframes turning { to { transform: rotate(1turn); } }

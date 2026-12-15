@@ -13,7 +13,7 @@
 
 use horizon_ui::testing::Driven;
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use horizon::workspace::{Opening, Shell};
@@ -54,8 +54,7 @@ fn open() -> Opened {
         800,
         Opening {
             extensions: vec![
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("target/wasm32-wasip3/debug/horizon_image_plugin.wasm"),
+                support::package_dir().join("target/wasm32-wasip3/debug/horizon_image_plugin.wasm"),
             ],
             open_url: Some(Rc::new(move |url: &str| {
                 handed.borrow_mut().push(url.to_string())

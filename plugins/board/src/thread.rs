@@ -101,39 +101,14 @@ pub enum Asked {
         session: String,
         failed: Callback<String>,
     },
-    /// `text` to the task's session, `session` when it has one, else a new
-    /// one; its answer goes to the task's thread (board #117).
-    Consult {
-        task: u64,
-        session: Option<String>,
-        text: String,
-        failed: Callback<String>,
-    },
 }
 
 /// (What is asked is the same whoever is to be told of a failure.)
 impl PartialEq for Asked {
     fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::OpenSession { session, .. }, Self::OpenSession { session: other, .. }) => {
-                session == other
-            }
-            (
-                Self::Consult {
-                    task,
-                    session,
-                    text,
-                    ..
-                },
-                Self::Consult {
-                    task: other_task,
-                    session: other_session,
-                    text: other_text,
-                    ..
-                },
-            ) => task == other_task && session == other_session && text == other_text,
-            _ => false,
-        }
+        let (Self::OpenSession { session, .. }, Self::OpenSession { session: other, .. }) =
+            (self, other);
+        session == other
     }
 }
 
@@ -327,15 +302,8 @@ impl BoardThread {
                     return;
                 }
                 self.set_typed.set(String::new());
-                let consulted = text.clone();
                 self.mutate(move |store| {
                     Box::pin(async move { store.comment(id, "owner", &text).await })
-                });
-                (self.held().ask)(Asked::Consult {
-                    task: id,
-                    session: self.task_session(),
-                    text: consulted,
-                    failed: self.failed(),
                 });
             }
         }

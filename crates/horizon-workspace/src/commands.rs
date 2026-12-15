@@ -80,7 +80,6 @@ command_ids! {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CommandCategory {
     Workspace,
-    Agent,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -113,7 +112,7 @@ pub struct CommandState {
     /// struct) rather than carrying the path itself, which stays
     /// `Copy`-friendly and keeps the actual value's resolution
     /// (`Workspace::session_directory`) at the one call site that
-    /// needs it (`WorkspaceShell::execute`).
+    /// needs it (`Shell::execute`).
     pub has_active_session_directory: bool,
 }
 

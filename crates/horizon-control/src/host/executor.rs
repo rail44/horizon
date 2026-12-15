@@ -1,6 +1,6 @@
 //! The abstraction [`connection`](super::connection) dispatches every
 //! accepted `Invoke`/`Query` request through, so connection handling stays
-//! testable without floem or a live `Workspace` -- the mission's "接続処理
+//! testable without Blitz or a live `Workspace` -- the mission's "接続処理
 //! は「リクエスト → 応答」を返す実行チャネルに対して書く" requirement.
 
 use crate::contract::{EnvelopeBody, ErrorMessage, Invoke, Query};
@@ -15,10 +15,9 @@ pub enum ControlRequest {
 
 /// What a connection thread calls to turn a request into a response body,
 /// without knowing (or needing to know) how that answer actually gets
-/// produced. `ChannelExecutor` in the `horizon` binary's
-/// `src/control_plane.rs` is the real implementation (bridges to the UI
-/// thread); this module's own tests, and `connection`'s, use a stub
-/// instead.
+/// produced. `Asking` in the `horizon` binary's `src/control.rs` is the
+/// real implementation (bridges to the UI thread); this module's own
+/// tests, and `connection`'s, use a stub instead.
 pub trait ControlExecutor: Send + Sync {
     fn execute(&self, request: ControlRequest) -> EnvelopeBody;
 }

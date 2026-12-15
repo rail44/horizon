@@ -191,7 +191,7 @@ mod tests {
     fn re_entering_while_active_does_not_reset_the_cursor() {
         let mut workspace = Workspace::mvp();
         let second = workspace.split_active(SessionKind::Terminal, SessionId::new());
-        workspace.activate_visible_pane(0);
+        workspace.activate_pane(workspace.visible_pane_id(0).expect("first pane"));
         workspace.enter_workspace_mode();
         workspace.move_cursor(Direction::Right);
         assert_eq!(workspace.cursor_pane_id(), Some(second));
@@ -212,7 +212,7 @@ mod tests {
         let second = workspace.split_active(SessionKind::Terminal, SessionId::new());
         // `split_active` itself focuses the new (second) pane -- reset to
         // the first so this test starts from a known focus position.
-        workspace.activate_visible_pane(0);
+        workspace.activate_pane(first);
         workspace.enter_workspace_mode();
 
         workspace.move_cursor(Direction::Right);
@@ -253,7 +253,7 @@ mod tests {
         let mut workspace = Workspace::mvp();
         let first = workspace.visible_pane_id(0).expect("first pane");
         let second = workspace.split_active(SessionKind::Terminal, SessionId::new());
-        workspace.activate_visible_pane(0);
+        workspace.activate_pane(first);
         workspace.enter_workspace_mode();
 
         workspace.move_cursor(Direction::Left);
@@ -288,7 +288,7 @@ mod tests {
         let bottom = workspace
             .visible_pane_id(1)
             .expect("the vertical split created a second pane");
-        workspace.activate_visible_pane(0);
+        workspace.activate_pane(top);
         workspace.enter_workspace_mode();
 
         workspace.move_cursor(Direction::Down);
@@ -302,7 +302,7 @@ mod tests {
     fn commit_moves_focus_to_the_cursor_and_exits() {
         let mut workspace = Workspace::mvp();
         let second = workspace.split_active(SessionKind::Terminal, SessionId::new());
-        workspace.activate_visible_pane(0);
+        workspace.activate_pane(workspace.visible_pane_id(0).expect("first pane"));
         workspace.enter_workspace_mode();
         workspace.move_cursor(Direction::Right);
 
@@ -322,7 +322,7 @@ mod tests {
         let mut workspace = Workspace::mvp();
         let first = workspace.visible_pane_id(0).expect("first pane");
         let second = workspace.split_active(SessionKind::Terminal, SessionId::new());
-        workspace.activate_visible_pane(0);
+        workspace.activate_pane(first);
         workspace.enter_workspace_mode();
         workspace.move_cursor(Direction::Right);
         assert_eq!(workspace.cursor_pane_id(), Some(second));
@@ -341,7 +341,7 @@ mod tests {
         let mut workspace = Workspace::mvp();
         let first = workspace.visible_pane_id(0).expect("first pane");
         let second = workspace.split_active(SessionKind::Terminal, SessionId::new());
-        workspace.activate_visible_pane(0);
+        workspace.activate_pane(first);
 
         workspace.commit_workspace_mode_to(second);
 
@@ -354,7 +354,7 @@ mod tests {
         let mut workspace = Workspace::mvp();
         let first = workspace.visible_pane_id(0).expect("first pane");
         workspace.split_active(SessionKind::Terminal, SessionId::new());
-        workspace.activate_visible_pane(0);
+        workspace.activate_pane(first);
         workspace.enter_workspace_mode();
         workspace.move_cursor(Direction::Right);
 
@@ -370,7 +370,7 @@ mod tests {
         let mut workspace = Workspace::mvp();
         let first = workspace.visible_pane_id(0).expect("first pane");
         workspace.split_active(SessionKind::Terminal, SessionId::new());
-        workspace.activate_visible_pane(0);
+        workspace.activate_pane(first);
 
         workspace.move_cursor(Direction::Right);
         workspace.commit_workspace_mode();

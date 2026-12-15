@@ -141,13 +141,17 @@ async fn a_command_that_ends_within_the_first_second_is_answered_as_any_call() {
 #[tokio::test]
 async fn no_more_than_the_most_jobs_run_at_once() {
     let (_dir, place) = place();
-    for _ in 0..MAX_RUNNING {
-        let started = call(
+    // Each call waits its first second before it answers, so they start
+    // together rather than one after another.
+    let started = futures::future::join_all((0..MAX_RUNNING).map(|_| {
+        call(
             &place,
             "bash",
             json!({"command": "sleep 30", "run_in_background": true}),
         )
-        .await;
+    }))
+    .await;
+    for started in started {
         assert_eq!(started["termination"], json!("background"), "{started}");
     }
     let refused = call(
@@ -160,8 +164,65 @@ async fn no_more_than_the_most_jobs_run_at_once() {
         refused["message"].as_str().unwrap().contains("bash_stop"),
         "{refused}"
     );
-    for listing in place.jobs().running() {
-        assert!(place.jobs().stop(&listing.id).await);
+    let jobs = place.jobs();
+    let running: Vec<String> = (jobs.running())
+        .into_iter()
+        .map(|listing| listing.id)
+        .collect();
+    let stopped = futures::future::join_all((running.iter()).map(|id| jobs.stop(id))).await;
+    for stopped in stopped {
+        assert!(stopped);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn jobs_adopted_at_once_never_exceed_the_most_running() {
+    let (_dir, place) = place();
+    let attempts = MAX_RUNNING * 2 + 8;
+    let calls = (0..attempts).map(|_| {
+        let place = place.clone();
+        tokio::spawn(async move {
+            call(
+                &place,
+                "bash",
+                json!({"command": "sleep 30", "run_in_background": true}),
+            )
+            .await
+        })
+    });
+    let started = futures::future::join_all(calls).await;
+    let mut background = 0;
+    let mut refused = 0;
+    for started in started {
+        let started = started.unwrap();
+        if started["termination"] == json!("background") {
+            background += 1;
+            continue;
+        }
+        refused += 1;
+        let why = started
+            .get("not_in_background")
+            .or_else(|| started.get("message"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        assert!(
+            why.contains("background jobs are running already") && why.contains("bash_stop"),
+            "{started}"
+        );
+    }
+    assert_eq!(background, MAX_RUNNING);
+    assert_eq!(refused, attempts - MAX_RUNNING);
+    let jobs = place.jobs();
+    let running = jobs.running();
+    assert_eq!(running.len(), MAX_RUNNING);
+    let logs = std::fs::read_dir(place.temp_dir().unwrap().join("jobs"))
+        .unwrap()
+        .count();
+    assert_eq!(logs, MAX_RUNNING);
+    let stopped =
+        futures::future::join_all((running.iter()).map(|listing| jobs.stop(&listing.id))).await;
+    for stopped in stopped {
+        assert!(stopped);
     }
 }
 

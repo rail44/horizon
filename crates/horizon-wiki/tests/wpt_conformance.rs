@@ -14,10 +14,13 @@ use uuid::Uuid;
 /// Any base works: the suite names its schemas relative to one directory.
 const BASE: &str = "https://wpt.invalid/annotation-model/";
 
+/// The package's own directory, as cargo gives it to a test it runs.
+fn package_dir() -> PathBuf {
+    PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"))
+}
+
 fn wpt() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("wpt")
+    package_dir().join("tests").join("wpt")
 }
 
 fn read_json(path: &Path) -> Value {

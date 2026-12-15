@@ -240,13 +240,13 @@ impl Workspace {
 
     /// Registers a session some other part of the system already knows
     /// about but this workspace has never created a pane for -- the seam
-    /// the shell (`src/workspace/session_lifecycle.rs`) uses to reconcile the agent's
-    /// `session/list` on connect/reconnect (`docs/agent-runtime-split-
-    /// design.md` step 4): a session Horizon already has a pane for is a
-    /// no-op here (delegates to the same idempotent check `ensure_session`
-    /// already does for a brand-new pane's session); one it's never seen
-    /// shows up immediately as a detached session ("survival made
-    /// visible"), attachable/terminable like any other.
+    /// the shell (`src/workspace/held.rs`) uses to reconcile the sessions
+    /// the runtimes run on connect/reconnect: a session Horizon already
+    /// has a pane for is a no-op here (delegates to the same idempotent
+    /// check `ensure_session` already does for a brand-new pane's
+    /// session); one it's never seen shows up immediately as a detached
+    /// session ("survival made visible"), attachable/terminable like any
+    /// other.
     pub fn register_detached_session(&mut self, kind: SessionKind, session_id: SessionId) {
         self.ensure_session(kind, session_id);
     }

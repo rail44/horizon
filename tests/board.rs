@@ -7,7 +7,7 @@
 //! `scripts/extensions.sh build`.
 
 use horizon_ui::testing::Driven;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use horizon::workspace::{Opening, Shell};
 use horizon_board::{BoardEvent, Comment, Item, Position, Store, sample_envelopes};
@@ -146,8 +146,7 @@ fn open_in(name: &str, items: Vec<Item>, width: u32, config: horizon_config::Raw
         600,
         Opening {
             extensions: vec![
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("target/wasm32-wasip3/debug/horizon_board_plugin.wasm"),
+                support::package_dir().join("target/wasm32-wasip3/debug/horizon_board_plugin.wasm"),
             ],
             config,
             ..Opening::default()

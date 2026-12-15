@@ -6,15 +6,15 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use horizon_components::{
-    AlertDialog, ColorPicker, ContextMenu, Field, GivenIcon, LIST_ROW, MenuButton, MenuItem,
-    MenuLabel, Picker, PickerRow, ROW_SELECTED, Range, Select, Slider,
+    AlertDialog, Badge, BadgedIcon, ColorPicker, ContextMenu, Field, GivenIcon, Icon, LIST_ROW,
+    MenuButton, MenuItem, MenuLabel, Picker, PickerRow, ROW_SELECTED, Range, Select, Slider, Tone,
 };
 use horizon_theme_css::{Theme, themed};
 use horizon_ui::blitz_dom::NodeId;
 use horizon_ui::blitz_traits::events::{BlitzImeEvent, BlitzKeyEvent, KeyState, UiEventData};
 use horizon_ui::signal;
 use horizon_ui::testing::{Pointer, click_at, pointer};
-use horizon_ui::{App, Callback, Component, El, el};
+use horizon_ui::{Accessor, App, Callback, Component, El, el};
 use keyboard_types::{Key, Modifiers, NamedKey};
 
 const HOST: &str = "
@@ -1437,6 +1437,52 @@ fn a_given_icon_is_its_shapes_and_nothing_else() {
     );
     assert_eq!(GivenIcon("<html></html>".to_string()).view(), None);
     assert_eq!(GivenIcon("not an svg".to_string()).view(), None);
+}
+
+/// A badge at rest is a disc of its tone in the whole of its box; at work
+/// it is a ring a size up, with a stroke and the ground inside.
+#[test]
+fn a_badge_at_rest_is_a_disc_of_its_tone_and_at_work_a_ring() {
+    let badged = |turning: bool| {
+        open(move || {
+            BadgedIcon {
+                icon: Icon::TerminalWindow.view(),
+                badge: Accessor::value(Some(Badge {
+                    tone: if turning { Tone::Info } else { Tone::Accent },
+                    turning,
+                })),
+            }
+            .view()
+        })
+    };
+    let theme = Theme::built_in();
+    let scheme = theme.scheme();
+    let accent = [
+        (scheme.accent >> 16) as u8,
+        (scheme.accent >> 8) as u8,
+        scheme.accent as u8,
+    ];
+    let ground = theme.terminal().background;
+
+    // At rest: a 6px box, the tone across it, no rim of the ground.
+    let app = badged(false);
+    let dot = all(&app, "badge")[0];
+    let (x, y, width, height) = bounds(&app, dot);
+    assert_eq!((width, height), (6., 6.));
+    let color = painted(&app);
+    let tone = (0..6)
+        .flat_map(|across| (0..6).map(move |down| (across, down)))
+        .filter(|(across, down)| color(x + *across as f32 + 0.5, y + *down as f32 + 0.5) == accent)
+        .count();
+    assert!(tone >= 12, "{tone} of 36 pixels in the tone");
+
+    // At work: a 9px ring, its middle the ground.
+    let app = badged(true);
+    let ring = all(&app, "badge")[0];
+    let (x, y, width, height) = bounds(&app, ring);
+    assert_eq!((width, height), (9., 9.));
+    let color = painted(&app);
+    assert_eq!(color(x + 4.5, y + 4.5), ground);
 }
 
 /// Paints the icons of the directory `HORIZON_ICONS_IN` names (an ACP

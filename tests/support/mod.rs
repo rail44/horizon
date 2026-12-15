@@ -3,6 +3,7 @@
 //! (`crates/horizon-terminald/src/terminal.rs`), without the daemon.
 
 use std::io::{Read, Write};
+use std::path::PathBuf;
 use std::thread;
 
 use crossbeam_channel::{Receiver, Sender};
@@ -12,6 +13,13 @@ use horizon_terminal_core::{
     core_channels, run_terminal_core,
 };
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
+
+/// The package's own directory, as cargo gives it to a test it runs: the
+/// checkout the test runs from, or the worktree of it.
+#[allow(dead_code, reason = "each test file uses what it needs of it")]
+pub fn package_dir() -> PathBuf {
+    PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"))
+}
 
 /// A configuration whose person has permitted `extension` to start
 /// `program`'s own agent.

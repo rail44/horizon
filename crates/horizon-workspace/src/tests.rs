@@ -146,7 +146,7 @@ fn is_active_pane_reflects_the_tabs_own_active_pane_by_id() {
     assert!(workspace.is_active_pane(second_pane_id));
     assert!(!workspace.is_active_pane(first_pane_id));
 
-    workspace.activate_visible_pane(0);
+    workspace.activate_pane(first_pane_id);
 
     assert!(workspace.is_active_pane(first_pane_id));
     assert!(!workspace.is_active_pane(second_pane_id));
@@ -175,7 +175,7 @@ fn cursor_pane_id_follows_the_workspace_mode_cursor() {
     let mut workspace = Workspace::mvp();
     let first_pane_id = workspace.visible_pane_id(0).expect("first pane");
     let second_pane_id = workspace.split_active(SessionKind::Terminal, SessionId::new());
-    workspace.activate_visible_pane(0);
+    workspace.activate_pane(first_pane_id);
     workspace.enter_workspace_mode();
 
     assert_eq!(workspace.cursor_pane_id(), Some(first_pane_id));
@@ -201,33 +201,6 @@ fn all_pane_ids_includes_panes_in_every_tab_not_just_the_active_one() {
     assert!(all.contains(&second_pane_id));
     assert!(all.contains(&third_pane_id));
     assert_eq!(all.len(), 3);
-}
-
-#[test]
-fn split_active_with_new_session_uses_active_pane_kind() {
-    let mut workspace = Workspace::mvp();
-
-    let (terminal_kind, terminal_session_id) = workspace
-        .split_active_with_new_session()
-        .expect("terminal split");
-    assert_eq!(terminal_kind, SessionKind::Terminal);
-    assert_eq!(
-        workspace.visible_terminal_session_id(1),
-        Some(terminal_session_id)
-    );
-
-    workspace.open_tab(Content::Session(
-        SessionKind::Hosted("agent"),
-        SessionId::new(),
-    ));
-    let (agent_kind, agent_session_id) = workspace
-        .split_active_with_new_session()
-        .expect("agent split");
-    assert_eq!(agent_kind, SessionKind::Hosted("agent"));
-    assert_eq!(
-        workspace.visible_hosted_session_id(1),
-        Some(agent_session_id)
-    );
 }
 
 #[test]
@@ -533,22 +506,10 @@ fn close_active_tab_returns_active_tab_sessions() {
 }
 
 #[test]
-fn activate_visible_pane_switches_active_pane() {
-    let mut workspace = Workspace::mvp();
-    workspace.split_active(SessionKind::Terminal, SessionId::new());
-
-    assert_eq!(workspace.active_visible_index(), 1);
-    assert!(workspace.activate_visible_pane(0));
-    assert_eq!(workspace.active_visible_index(), 0);
-    assert!(!workspace.activate_visible_pane(5));
-    assert_eq!(workspace.active_visible_index(), 0);
-}
-
-#[test]
 fn activate_tab_index_switches_tab_and_focuses_its_active_pane() {
     let mut workspace = Workspace::mvp();
     workspace.split_active(SessionKind::Terminal, SessionId::new());
-    workspace.activate_visible_pane(0);
+    workspace.activate_pane(workspace.visible_pane_id(0).expect("first pane"));
     workspace.open_tab(Content::View(view()));
 
     assert_eq!(workspace.active_tab_index(), 1);
