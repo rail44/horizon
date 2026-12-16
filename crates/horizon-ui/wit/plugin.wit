@@ -676,9 +676,6 @@ interface agent-program {
 
     /// Horizon's own agent; none where the shell has no program for it.
     own-agent: func() -> option<agent>;
-    /// The machine as the ACP registry names a binary's target
-    /// (`linux-x86_64`, `darwin-aarch64`, ...).
-    platform: func() -> string;
     mcp-servers: func() -> list<mcp-server>;
 }
 
@@ -729,16 +726,6 @@ interface process {
     /// as the agent `name`: its standard error is appended to that
     /// agent's log. Refused where its person refuses the program.
     start: async func(name: string, command: list<string>) -> result<process, string>;
-}
-
-/// What a URL names, fetched by the shell for an extension: an https GET,
-/// each host it goes to permitted by its person, a redirect's too
-/// (`docs/extension-boundary-design.md`).
-interface network {
-    /// The body of what `url` names, as it comes, or why there is none: a
-    /// host refused, or an answer that is not a success. The stream ends
-    /// where the body does, or where the connection does before it.
-    fetch: async func(url: string) -> result<stream<u8>, string>;
 }
 
 /// Sessions an extension hosts, as the workspace keeps them
@@ -822,6 +809,8 @@ interface jobs {
 /// start with a dot are listed; links are followed only into the
 /// directory.
 interface finder {
+    use wasi:filesystem/types@0.3.0.{descriptor};
+
     /// How a listing ended.
     enum listing-end {
         /// Every entry was looked at.
@@ -863,22 +852,11 @@ interface finder {
     /// call beyond the shell's limits on listings under way.
     list-files: async func(session-id: string) -> result<listing, string>;
 
-    /// Why a file was not read.
-    variant unread {
-        /// It is larger than was asked for, or than the shell hands over:
-        /// its size in bytes.
-        too-large(u64),
-        /// It is not there, cannot be read, or is not one the calling
-        /// extension may read.
-        refused(string),
-    }
-
-    /// Reads the file at `path`, as a listing of `session-id`'s files gave
-    /// it: a file under the directory the shell started the session in,
-    /// which the calling extension hosts, and nothing a link leads to
-    /// outside that directory. One larger than `most` bytes, or than the
-    /// shell's own limit, is not read: its size is told.
-    read-file: async func(session-id: string, path: string, most: u64) -> result<list<u8>, unread>;
+    /// The directory the shell started the session `session-id` in, to
+    /// read the files a listing gives under it with `wasi:filesystem`:
+    /// read-only, and nothing a link leads to outside it is reached
+    /// through it. A session is refused as `list-files` refuses it.
+    directory: async func(session-id: string) -> result<descriptor, string>;
 }
 
 /// What a plugin imports of the finder (`finder`), which a plugin's world
@@ -887,6 +865,14 @@ interface finder {
 /// kept out of `imports` and generated where it is used.
 world finder-imports {
     import finder;
+}
+
+/// The standard interfaces the SDK binds for an extension: requests over
+/// HTTP, made by the shell, each host permitted by the extension's person
+/// (`docs/standard-interfaces-design.md`). Their WIT is in `deps`, as the
+/// shell's `wasmtime-wasi-http` implements it.
+world standard-imports {
+    import wasi:http/client@0.3.0;
 }
 
 /// What a plugin imports: a plugin's world includes it, and declares
@@ -906,7 +892,6 @@ world imports {
     import agent-program;
     import settings;
     import process;
-    import network;
 }
 
 /// The shared exports with the imports: what the SDK's bindings are made

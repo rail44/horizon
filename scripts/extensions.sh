@@ -13,10 +13,21 @@
 # Horizon reads each from beside its executable, or from where this
 # leaves it (`src/extension.rs`'s `own`, which names the same files).
 #
-# Needs the target: rustup target add wasm32-wasip2
+# Needs the target (rustup target add wasm32-wasip3, Rust 1.100 or later)
+# and wasi-sdk (scripts/install-wasi-sdk.sh): its wasi-libc and its
+# `wasm-ld` are linked in place of those Rust bundles, whose wasi-libc
+# gives each export call thread-locals of its own.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+
+sdk="${WASI_SDK_DIR:-$HOME/opt/wasi-sdk/current}"
+libc="$sdk/share/wasi-sysroot/lib/wasm32-wasip3"
+if [[ ! -f "$libc/crt1-reactor.o" ]]; then
+  echo "no wasi-sdk at $sdk: run scripts/install-wasi-sdk.sh" >&2
+  exit 1
+fi
+export CARGO_TARGET_WASM32_WASIP3_RUSTFLAGS="-C link-self-contained=no -L native=$libc -C link-arg=$libc/crt1-reactor.o -C link-arg=--wasm-ld-path=$sdk/bin/wasm-ld"
 
 command="$1"
 shift
@@ -32,4 +43,4 @@ exec cargo "$command" \
   -p horizon-fixture-plugin \
   -p horizon-fixture-provider-plugin \
   -p horizon-agent-plugin \
-  --target wasm32-wasip2 "$@"
+  --target wasm32-wasip3 "$@"

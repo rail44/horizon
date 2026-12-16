@@ -72,14 +72,13 @@ marked `#[background]` are one interface of the world's own package
 (`horizon-plugin:<name>/background`), imported and exported, with their
 records in another both use (`background-types`), so that a record is one
 type on both sides. Each function is written out twice: its body as the
-export, and under its own name a function that calls the import. The
-manifest's `background` names the interface.
+export, and under its own name a function that calls the import.
 
 In the host:
 
-- **Read** (`src/extension.rs`). An interface the manifest names in
-  `background` is one the component exports and imports, with no `uses`
-  entry, and is refused if one of its functions is not `async`: a
+- **Read** (`src/extension.rs`). An interface the component both
+  exports and imports is its `background` (`crate::provided::interfaces`),
+  and is refused if one of its functions is not `async`: a
   function that is not is answered by polling the provider there and
   then, on the caller's thread (`crate::provided::POLLED`), and across
   threads the UI thread would wait for as long as the other instance

@@ -583,12 +583,16 @@ impl Listing {
             set_picked,
         };
         registry::follow();
-        state.read();
         state.follow();
-        // (The icons not kept yet are fetched, and the rows read again.)
-        if listed.with_untracked(|listed| listed.iter().any(|listed| listed.icon.is_none())) {
-            horizon_ui::guest::spawn(registry::fetch_icons());
-        }
+        // (Read in a task: the call that builds the view may not wait on a
+        // file. The icons not kept yet are fetched, and the rows read
+        // again.)
+        horizon_ui::guest::spawn(async move {
+            state.read();
+            if listed.with_untracked(|listed| listed.iter().any(|listed| listed.icon.is_none())) {
+                registry::fetch_icons().await;
+            }
+        });
         Self {
             state,
             listed,

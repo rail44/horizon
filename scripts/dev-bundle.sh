@@ -73,8 +73,8 @@ done
 # too (`src/extension.rs`'s `own`); one not built is left out, as it is
 # for a bare executable.
 for extension in horizon_markdown_plugin.wasm horizon_theme_settings_plugin.wasm horizon_wiki_plugin.wasm horizon_sessions_plugin.wasm horizon_image_plugin.wasm; do
-  if [[ -f "target/wasm32-wasip2/$PROFILE/$extension" ]]; then
-    cp "target/wasm32-wasip2/$PROFILE/$extension" "$APP/Contents/MacOS/"
+  if [[ -f "target/wasm32-wasip3/$PROFILE/$extension" ]]; then
+    cp "target/wasm32-wasip3/$PROFILE/$extension" "$APP/Contents/MacOS/"
   fi
 done
 

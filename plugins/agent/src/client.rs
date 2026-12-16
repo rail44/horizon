@@ -910,13 +910,18 @@ impl Session {
     /// it is too large, is not text, or cannot be read.
     async fn file_block(&self, directory: &str, path: &str) -> v2::ContentBlock {
         use base64::Engine;
-        use horizon_ui::guest::finder;
+        use horizon_ui::guest::{finder, read_under};
 
         let name = path.rsplit('/').next().unwrap_or(path).to_string();
         let uri = local::url(&format!("{}/{path}", directory.trim_end_matches('/')));
         let link =
             || v2::ContentBlock::ResourceLink(v2::ResourceLink::new(name.clone(), uri.clone()));
-        let read = |most: u64| finder::read_file(self.id.clone(), path.to_string(), most);
+        // (Read under the session's directory, which holds every path
+        // under it.)
+        let read = async |most: u64| {
+            let directory = (finder::directory(self.id.clone()).await).map_err(drop)?;
+            read_under(&directory, path, most).await.map_err(drop)
+        };
         if let Some(mime_type) = image_type(&name) {
             if !self.takes_images() {
                 return link();

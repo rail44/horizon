@@ -692,9 +692,8 @@ fn build(given: Wiki) -> El {
     let held = state.held();
     // Each page shown is read and watched from when it is.
     effect(move |_| {
-        let path = state.path.get();
-        if let Some(path) = path {
-            untrack(|| state.show(path));
+        if state.path.with(Option::is_some) {
+            untrack(|| state.show());
         }
     });
 

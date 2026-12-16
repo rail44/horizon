@@ -1,6 +1,6 @@
 ---
 name: machine-setup
-description: Set up a machine for building and testing Horizon - the machine-level installs the build and the tests need (Zig and libghostty-vt, Fence, quint, the wasm32-wasip2 target, kache, DuckDB) and what their absence looks like. Use when a build or a test fails for a missing tool, or a fresh machine is being prepared. Trigger words: zig not found, could not find an installed libghostty-vt, Failed to execute Quint command, fence not found, wasm32-wasip2 target not installed, kache, DuckDB library, phantom build errors, set up the machine.
+description: Set up a machine for building and testing Horizon - the machine-level installs the build and the tests need (Zig and libghostty-vt, Fence, quint, the wasm32-wasip3 target and wasi-sdk, kache, DuckDB) and what their absence looks like. Use when a build or a test fails for a missing tool, or a fresh machine is being prepared. Trigger words: zig not found, could not find an installed libghostty-vt, Failed to execute Quint command, fence not found, wasm32-wasip3 target not installed, no wasi-sdk, kache, DuckDB library, phantom build errors, set up the machine.
 ---
 
 # Setting up a machine for Horizon
@@ -38,13 +38,19 @@ sandbox, and `agent/horizon-sandbox/tests/fence.rs` fails with a message
 saying so. The agent's `config.toml`'s `[sandbox] fence` names the binary when it is
 not on the agent's `PATH`.
 
-## The wasm32-wasip2 target (the extensions)
+## The wasm32-wasip3 target and wasi-sdk (the extensions)
 
 ```sh
-rustup target add wasm32-wasip2
+rustup target add wasm32-wasip3     # Rust 1.100 or later
+scripts/install-wasi-sdk.sh         # into ~/opt/wasi-sdk/current
 ```
 
-No WASI C toolchain is needed.
+`scripts/extensions.sh` links wasi-sdk's wasi-libc and its `wasm-ld`
+for the extensions in place of those Rust bundles (it reads
+`WASI_SDK_DIR`, else `~/opt/wasi-sdk/current`); without it, it stops
+saying so. The wasi-libc Rust 1.100 bundles gives each export call
+thread-locals of its own (`docs/standard-interfaces-design.md`, WASI 0.3).
+An older Rust has no `wasm32-wasip3` target to add.
 
 ## quint (the workspace model test)
 

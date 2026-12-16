@@ -10,14 +10,8 @@ mod views;
 #[horizon_ui::plugin(
     name = "fixture",
     title = "Fixture",
-    access(fetch = ["first.example", "second.example"], start = true),
+    access(fetch = ["first.example", "second.example"], start = true, workspace = true),
     uses = [
-        "modal",
-        "workspace",
-        "agent-program",
-        "settings",
-        "process",
-        "network",
         "horizon-ext:fixture-provider/counter",
         "horizon-ext:agent/sessions"
     ]
@@ -59,6 +53,14 @@ mod fixture {
         crate::views::show_over();
     }
 
+    #[command(
+        title = "End Session",
+        description = "Ask the shell to end the session it is given."
+    )]
+    pub fn end_session(session: String) {
+        horizon_ui::guest::bindings::horizon::ui::session_control::terminate(&session);
+    }
+
     #[command(title = "Do Nothing", description = "Carry out nothing.")]
     pub fn do_nothing() {}
 
@@ -68,6 +70,17 @@ mod fixture {
     )]
     pub fn show_words_over(words: String, times: u32) {
         crate::views::show_words_over(&words.repeat(times as usize));
+    }
+
+    /// How many sessions the workspace holds, which its manifest says it
+    /// reads.
+    #[command(
+        title = "Count Sessions",
+        description = "Count the sessions of the workspace."
+    )]
+    pub fn count_sessions() -> Result<String, String> {
+        let (state, _) = horizon_ui::guest::bindings::horizon::ui::workspace::workspace();
+        Ok(state.sessions.len().to_string())
     }
 
     #[command(

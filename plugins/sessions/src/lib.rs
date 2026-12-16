@@ -14,15 +14,7 @@
 mod list;
 mod view;
 
-#[horizon_ui::plugin(
-    name = "sessions",
-    title = "Sessions",
-    uses = [
-        "session-control",
-        "modal",
-        "workspace"
-    ]
-)]
+#[horizon_ui::plugin(name = "sessions", title = "Sessions", access(sessions = true))]
 mod sessions {
     /// The list of the workspace's sessions.
     #[view(

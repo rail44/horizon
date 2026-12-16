@@ -5,7 +5,7 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-# Built for `wasm32-wasip2` (`scripts/extensions.sh`); for any other
+# Built for `wasm32-wasip3` (`scripts/extensions.sh`); for any other
 # target the crate is what the views decide from, which has no UI in it
 # and is tested there.
 [lib]

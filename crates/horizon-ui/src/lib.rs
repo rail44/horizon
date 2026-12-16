@@ -58,6 +58,8 @@ mod sheet;
 #[cfg(not(target_family = "wasm"))]
 pub mod testing;
 mod title;
+#[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+mod url_parts;
 mod value;
 #[cfg(target_family = "wasm")]
 pub mod windowed;
