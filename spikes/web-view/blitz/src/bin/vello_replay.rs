@@ -11,8 +11,9 @@
 //!   then replayed into a `VelloScenePainter`.
 //!
 //! It times building each vello scene (CPU work on the thread that draws)
-//! and compares the two encodings. With `--gpu` it also renders both
-//! through `VelloImageRenderer` (wgpu) and compares the pixels; on a
+//! and compares the two encodings, text included. With `--gpu` it also
+//! renders both through `VelloImageRenderer` (wgpu) and compares the
+//! pixels, with the direct paint rendered twice as the control; on a
 //! machine without a GPU that is a software Vulkan, whose times say
 //! nothing of a real GPU.
 //!
@@ -201,6 +202,9 @@ fn main() {
     let mut gpu_direct_ms = Vec::new();
     let mut gpu_replay_ms = Vec::new();
     let mut same_encoding = 0;
+    let mut same_glyphs = 0;
+    let mut glyph_count = Vec::new();
+    let mut control_differences = Vec::new();
     let mut pixel_differences = Vec::new();
     let mut encoding_sizes = Vec::new();
     let (x, y) = (css.0 as f32 / 2., css.1 as f32 / 2.);
@@ -254,6 +258,32 @@ fn main() {
         {
             same_encoding += 1;
         }
+        // Text is not in the streams above: vello keeps it as late-bound
+        // resources. Fonts are compared by their bytes, since a received
+        // font is another blob.
+        let (ra, rb) = (&a.resources, &b.resources);
+        glyph_count.push(ra.glyphs.len() as f64);
+        if format!("{:?}", ra.glyphs) == format!("{:?}", rb.glyphs)
+            && ra.normalized_coords == rb.normalized_coords
+            && format!("{:?}", ra.color_stops) == format!("{:?}", rb.color_stops)
+            && ra.patches.len() == rb.patches.len()
+            && ra.glyph_runs.len() == rb.glyph_runs.len()
+            && ra.glyph_runs.iter().zip(&rb.glyph_runs).all(|(g, h)| {
+                g.font.index == h.font.index
+                    && g.font.data.data() == h.font.data.data()
+                    && g.transform == h.transform
+                    && g.glyph_transform == h.glyph_transform
+                    && g.brush_transform == h.brush_transform
+                    && g.font_size == h.font_size
+                    && format!("{:?}", g.font_embolden) == format!("{:?}", h.font_embolden)
+                    && g.hint == h.hint
+                    && g.normalized_coords == h.normalized_coords
+                    && g.style == h.style
+                    && g.glyphs == h.glyphs
+            })
+        {
+            same_glyphs += 1;
+        }
 
         if let Some(renderer) = renderer.as_mut() {
             let mut first = vec![0u8; (size.0 * size.1 * 4) as usize];
@@ -266,6 +296,17 @@ fn main() {
                 &mut first,
             );
             gpu_direct_ms.push(rendering.elapsed().as_secs_f64() * 1000.);
+            // The control: the same direct paint once more.
+            let mut again = first.clone();
+            renderer.render(
+                |painter| {
+                    blitz_paint::paint_scene(painter, &mut document.inner_mut(), 1.0, size.0, size.1, 0, 0)
+                },
+                &mut again,
+            );
+            control_differences.push(
+                first.chunks(4).zip(again.chunks(4)).filter(|(a, b)| a != b).count() as f64,
+            );
             let rendering = Instant::now();
             renderer.render(|painter| received.replay(painter, Default::default()), &mut second);
             gpu_replay_ms.push(rendering.elapsed().as_secs_f64() * 1000.);
@@ -299,11 +340,14 @@ fn main() {
             "replay_received": summary(&replay_ms),
         },
         "identical_vello_encodings": format!("{same_encoding}/{frames}"),
+        "identical_glyphs_and_fonts": format!("{same_glyphs}/{frames}"),
+        "glyphs_per_frame": summary(&glyph_count),
         "encoding_bytes_first_frame": encoding_sizes.first(),
         "gpu": adapter.map(|adapter| serde_json::json!({
             "vulkan_icd": adapter,
             "render_and_read_back_ms": { "direct": summary(&gpu_direct_ms), "replayed": summary(&gpu_replay_ms) },
             "differing_pixels": summary(&pixel_differences),
+            "differing_pixels_direct_twice": summary(&control_differences),
         })),
     });
     let text = serde_json::to_string_pretty(&metrics).unwrap();
