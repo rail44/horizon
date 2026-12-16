@@ -35,7 +35,6 @@ pub use super::horizon::ui::sessions::{
 pub enum SessionAsk {
     Show(String),
     Terminate(String),
-    TerminateWithDerived(String),
     OpenTerminal(String),
     /// The session not started `was` is the session `is` from here.
     Begin {

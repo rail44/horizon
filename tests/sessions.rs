@@ -277,12 +277,12 @@ impl Drop for Places {
 }
 
 /// The sessions a test lists, beside the shell's first terminal: an
-/// agent that waits to be allowed something, one derived from it at work,
-/// a program that finished unseen, and an agent at rest elsewhere.
+/// agent that waits to be allowed something, another at work, a program
+/// that finished unseen, and an agent at rest elsewhere.
 struct Made {
     first: SessionId,
     waiting: SessionId,
-    derived: SessionId,
+    working: SessionId,
     finished: SessionId,
 }
 
@@ -291,7 +291,7 @@ const ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16
 
 fn make(opened: &Opened, places: &Places) -> Made {
     let first = opened.model(|model| model.active_terminal_session_id().unwrap());
-    let (waiting, derived) = (SessionId::new(), SessionId::new());
+    let (waiting, working) = (SessionId::new(), SessionId::new());
     let (finished, resting) = (SessionId::new(), SessionId::new());
     let (letters, notes) = (places.letters.clone(), places.notes.clone());
     let now = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
@@ -336,7 +336,7 @@ fn make(opened: &Opened, places: &Places) -> Made {
             100,
         );
         add(
-            derived,
+            working,
             SessionKind::Hosted("agent"),
             "tests",
             &letters,
@@ -372,7 +372,6 @@ fn make(opened: &Opened, places: &Places) -> Made {
             Some("Updated two pages."),
             400,
         );
-        model.set_session_parent(derived, waiting);
         model.mark_session_seen(resting);
     });
     opened.app.run_effects();
@@ -380,7 +379,7 @@ fn make(opened: &Opened, places: &Places) -> Made {
     Made {
         first,
         waiting,
-        derived,
+        working,
         finished,
     }
 }
@@ -714,7 +713,7 @@ fn over_the_workspace_in_the_mode_the_lists_cursor_is_the_one_shown() {
     // pane.
     opened.key(Key::Named(NamedKey::ArrowUp));
     settle();
-    assert_eq!(opened.chosen().as_deref(), Some("measure"));
+    assert_eq!(opened.chosen().as_deref(), Some("tests"));
     assert!(!cursor());
     opened.key(Key::Named(NamedKey::Escape));
     settle();
@@ -733,15 +732,15 @@ fn listing(name: &str) -> (Opened, Places, Made) {
     (opened, places, made)
 }
 
-/// A project's sessions under its name: what waits on its owner, with what
-/// was derived from it under it, then what finished unseen, then what
-/// rests. Another project's after them.
+/// A project's sessions under its name: what waits on its owner, then what
+/// finished unseen, then what works, then what rests. Another project's
+/// after them.
 #[test]
 fn the_sessions_are_listed_by_project_with_what_waits_first() {
     let (opened, _places, _) = listing("listed");
     assert_eq!(
         opened.titles(),
-        ["build", "tests", "measure", "shell", "wiki"]
+        ["build", "measure", "tests", "shell", "wiki"]
     );
     let bands = opened.texts("band");
     assert!(
@@ -761,11 +760,11 @@ fn each_row_says_what_its_session_is_and_does() {
         rows[0].starts_with("build") && rows[0].ends_with("rad · approval · Run bash"),
         "{rows:?}"
     );
-    assert!(rows[1].ends_with("claude · working"), "{rows:?}");
     assert!(
-        rows[2].contains("codex") && rows[2].contains("unseen"),
+        rows[1].contains("codex") && rows[1].contains("unseen"),
         "{rows:?}"
     );
+    assert!(rows[2].ends_with("claude · working"), "{rows:?}");
     assert!(
         rows[4].starts_with("wiki") && rows[4].ends_with("agent · Updated two pages."),
         "{rows:?}"
@@ -810,7 +809,7 @@ fn a_row_is_shown_by_its_kinds_icon_with_its_state_on_the_corner() {
     };
     // (Each row has a lead on its first line and an empty one under it.)
     let firsts: Vec<_> = (leads.iter().step_by(2)).map(|lead| drawn(*lead)).collect();
-    let [build, tests, measure, shell, wiki] = &firsts[..] else {
+    let [build, measure, tests, shell, wiki] = &firsts[..] else {
         panic!("{firsts:?}")
     };
     // Two agents, a terminal at rest and one whose program finished, by
@@ -824,8 +823,8 @@ fn a_row_is_shown_by_its_kinds_icon_with_its_state_on_the_corner() {
         badges,
         [
             &vec!["warning".to_string()],
-            &vec!["info".to_string(), "turning".to_string()],
             &vec!["accent".to_string()],
+            &vec!["info".to_string(), "turning".to_string()],
             &vec![],
             &vec![],
         ]
@@ -854,10 +853,12 @@ fn the_keys_step_and_go_to_the_next_that_waits_round_the_list() {
     let (opened, _places, _) = listing("keys");
     opened.choose("build");
     opened.character("j");
-    assert_eq!(opened.chosen().as_deref(), Some("tests"));
-    opened.character("n");
     assert_eq!(opened.chosen().as_deref(), Some("measure"));
     opened.character("n");
+    assert_eq!(opened.chosen().as_deref(), Some("build"));
+    opened.character("n");
+    assert_eq!(opened.chosen().as_deref(), Some("measure"));
+    opened.key(Key::Named(NamedKey::ArrowUp));
     assert_eq!(opened.chosen().as_deref(), Some("build"));
     opened.key(Key::Named(NamedKey::ArrowUp));
     assert_eq!(opened.chosen().as_deref(), Some("build"));
@@ -876,17 +877,15 @@ fn a_search_finds_by_what_a_row_says_and_escape_takes_it_back() {
     opened.until("all of them", || opened.titles().len() == 5);
 }
 
-/// A session found stays under what it was derived from, and Enter keeps
-/// what was found.
+/// A search finds only the sessions that match: one session is not kept
+/// with another.
 #[test]
-fn a_session_found_stays_under_what_it_was_derived_from() {
-    let (opened, _places, _) = listing("derived");
+fn a_search_finds_only_the_sessions_that_match() {
+    let (opened, _places, _) = listing("search-only");
     opened.character("/");
     opened.until("the field", || !opened.texts("search").is_empty());
     opened.commit("claude working");
-    opened.until("the one found", || opened.titles() == ["build", "tests"]);
-    opened.key(Key::Named(NamedKey::Enter));
-    assert_eq!(opened.titles(), ["build", "tests"]);
+    opened.until("the one found", || opened.titles() == ["tests"]);
 }
 
 /// The model changes: the list follows it. Looked at, what finished is at
@@ -920,28 +919,6 @@ impl Opened {
     }
 }
 
-/// `X` on a session with what was derived from it: asked in a dialog over
-/// the whole workspace -- the pane is narrow -- its keys, and none of the
-/// list's behind it, in the bar; kept on Escape.
-#[test]
-fn ending_a_session_with_what_derives_from_it_is_asked_over_the_workspace() {
-    let (opened, _places, made) = listing_with_the_bar("ended-asked");
-    opened.choose("build");
-    opened.character("X");
-    let asked = opened.question();
-    assert!(
-        asked.starts_with("Terminate “build” and the 1 derived from it?It ends what runs in them."),
-        "{asked}"
-    );
-    assert!(!opened.asked_over_the_list());
-    opened.until("the dialog's keys in the bar", || {
-        opened.bar() == "yterminateenteranswertabswitchesckeep"
-    });
-    opened.key(Key::Named(NamedKey::Escape));
-    opened.until("the question gone", || opened.asked().is_none());
-    assert!(opened.has(made.waiting) && opened.has(made.derived));
-}
-
 /// One session: asked, and ended on `y`. The choice goes to what took its
 /// place.
 #[test]
@@ -955,33 +932,12 @@ fn a_session_is_ended_on_y_and_the_choice_goes_to_what_took_its_place() {
         "{asked}"
     );
     opened.character("y");
-    opened.until("the session ended", || !opened.has(made.derived));
+    opened.until("the session ended", || !opened.has(made.working));
     opened.until("the rows", || {
         opened.titles() == ["build", "measure", "shell", "wiki"]
     });
-    assert_eq!(opened.chosen().as_deref(), Some("measure"));
+    assert_eq!(opened.chosen().as_deref(), Some("shell"));
     assert!(opened.has(made.waiting));
-}
-
-/// With nothing derived from it, `X` ends the one.
-#[test]
-fn x_with_nothing_derived_ends_the_one() {
-    let (opened, _places, made) = listing_with_the_bar("ended-alone");
-    opened.choose("tests");
-    opened.character("x");
-    opened.question();
-    opened.character("y");
-    opened.until("the session ended", || !opened.has(made.derived));
-    opened.until("the question gone", || opened.asked().is_none());
-    opened.choose("build");
-    opened.character("X");
-    let asked = opened.question();
-    assert!(
-        asked.starts_with("Terminate “build”?It ends what runs in it."),
-        "{asked}"
-    );
-    opened.character("y");
-    opened.until("the session ended", || !opened.has(made.waiting));
 }
 
 /// `t`: a terminal where the chosen session works, in a tab of its own.
@@ -1016,25 +972,24 @@ fn the_chosen_session_is_gone_to_beside_the_list() {
 }
 
 impl Opened {
-    /// `tests`, derived from `build`, ended from its row's `⋯` menu and
-    /// the dialog's button: the five rows are four.
+    /// `tests` ended from its row's `⋯` menu and the dialog's button: the
+    /// five rows are four.
     fn end_tests_by_its_menu(&self, made: &Made) {
         let triggers = self.nodes("trigger");
-        let (x, y) = self.middle(triggers[1]);
+        let (x, y) = self.middle(triggers[2]);
         horizon_ui::testing::click_at(&self.app, x, y);
         self.settle();
         assert_eq!(self.texts("item").len(), 3);
         self.press("item", "Terminate", false);
         self.until("the question", || self.asked().is_some());
         self.answer("Terminate");
-        self.until("the session ended", || !self.has(made.derived));
+        self.until("the session ended", || !self.has(made.working));
         self.until("the rows", || self.titles().len() == 4);
     }
 }
 
 /// A right-click on a row chooses it and opens its menu: what can be done
-/// to it, each with its key. "With derived" is offered where some are
-/// derived from it.
+/// to it, each with its key.
 #[test]
 fn a_right_click_on_a_row_chooses_it_and_opens_its_menu() {
     let (opened, _places, _) = listing("menu");
@@ -1046,7 +1001,7 @@ fn a_right_click_on_a_row_chooses_it_and_opens_its_menu() {
     );
     opened.press("title", "build", true);
     assert_eq!(opened.chosen().as_deref(), Some("build"));
-    assert_eq!(opened.texts("item").len(), 4);
+    assert_eq!(opened.texts("item").len(), 3);
 }
 
 /// An item does what its key does: asked, and kept with the dialog's
@@ -1055,17 +1010,17 @@ fn a_right_click_on_a_row_chooses_it_and_opens_its_menu() {
 fn a_menus_item_does_what_its_key_does() {
     let (opened, _places, made) = listing("item");
     opened.press("title", "build", true);
-    opened.press("item", "Terminate with derived", false);
+    opened.press("item", "Terminate", false);
     assert!(opened.texts("item").is_empty());
     opened.until("the question", || opened.asked().is_some());
     let asked = opened.asked().unwrap_or_default();
     assert!(
-        asked.starts_with("Terminate “build” and the 1 derived from it?"),
+        asked.starts_with("Terminate “build”?It ends what runs in it."),
         "{asked}"
     );
     opened.answer("Keep");
     opened.until("the question gone", || opened.asked().is_none());
-    assert!(opened.has(made.waiting) && opened.has(made.derived));
+    assert!(opened.has(made.waiting) && opened.has(made.working));
 }
 
 /// A row's `⋯` opens the same menu, and a session is ended with the
@@ -1087,7 +1042,7 @@ fn an_ended_sessions_place_has_the_cursor() {
     opened.press("title", "tests", true);
     opened.key(Key::Named(NamedKey::Escape));
     opened.end_tests_by_its_menu(&made);
-    assert_eq!(opened.chosen().as_deref(), Some("measure"));
+    assert_eq!(opened.chosen().as_deref(), Some("shell"));
     opened.character("n");
     assert_eq!(opened.chosen().as_deref(), Some("build"));
 }
@@ -1120,7 +1075,7 @@ fn a_session_is_ended_with_the_pointer_as_a_window_has_it() {
     opened.until("the question", || opened.asked().is_some());
     assert!(opened.asked().unwrap().starts_with("Terminate “tests”?"));
     opened.answer("Terminate");
-    opened.until("the session ended", || !has(made.derived));
+    opened.until("the session ended", || !has(made.working));
 }
 
 /// The list over the workspace, as `Manage Sessions` puts it there, over
@@ -1162,7 +1117,7 @@ fn the_session_manager_is_the_list_over_the_workspace() {
     let (opened, _places, _) = managing("managed");
     assert_eq!(
         opened.titles(),
-        ["build", "tests", "measure", "shell", "wiki"]
+        ["build", "measure", "tests", "shell", "wiki"]
     );
     let over = horizon_ui::testing::find_one(&opened.app, opened.root, "over");
     let (_, _, width, height) = opened.bounds(over);
@@ -1196,7 +1151,7 @@ fn a_session_ended_from_the_session_manager_is_asked_over_it_and_it_stays() {
     opened.until("the question", || opened.asked().is_some());
     assert!(opened.asked_over_the_list());
     opened.character("y");
-    opened.until("the session ended", || !opened.has(made.derived));
+    opened.until("the session ended", || !opened.has(made.working));
     assert!(opened.managed());
     opened.until("the question gone", || opened.asked().is_none());
     opened.until("the rows", || opened.titles().len() == 4);
@@ -1435,7 +1390,7 @@ fn a_working_sessions_badge_turns() {
     let rows = opened.nodes("row");
     let within =
         |row: NodeId| horizon_ui::testing::find(&opened.app, row, "turning").contains(&turning[0]);
-    assert!(within(rows[1]), "the badge is not on the row of \"tests\"");
+    assert!(within(rows[2]), "the badge is not on the row of \"tests\"");
     // Turned a quarter in a quarter of a second.
     let transform = |seconds: f64| {
         opened.app.resolve_at(seconds);
@@ -1472,7 +1427,7 @@ fn paint_the_list() {
     opened.app.resolve();
     opened.until("the rows", || opened.titles().len() == 5);
     if std::env::var_os("HORIZON_SESSIONS_ASK").is_some() {
-        opened.character("X");
+        opened.character("x");
         opened.until("the question", || opened.asked().is_some());
     }
     menu_if_asked(&opened);

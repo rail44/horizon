@@ -381,7 +381,6 @@ fn session_summaries_include_attached_and_detached_sessions() {
                 title: "Terminal #1".to_string(),
                 attached: true,
                 directory: None,
-                parent_session_id: None,
                 activity: None,
             },
             SessionSummary {
@@ -391,40 +390,10 @@ fn session_summaries_include_attached_and_detached_sessions() {
                 title: "Terminal #2".to_string(),
                 attached: false,
                 directory: None,
-                parent_session_id: None,
                 activity: None,
             },
         ]
     );
-}
-
-#[test]
-fn set_session_parent_is_reflected_in_session_summaries() {
-    // The session
-    // manager's lineage view derives its tree from `SessionSummary.
-    // parent_session_id`, so `set_session_parent` (mirroring `set_session_
-    // directory`) must actually reach the summary a caller reads back.
-    let mut workspace = Workspace::mvp();
-    let parent_id = workspace.active_terminal_session_id().expect("session");
-    let child_id = SessionId::new();
-    workspace.register_detached_session(crate::SessionKind::Hosted("agent"), child_id);
-
-    workspace.set_session_parent(child_id, parent_id);
-
-    let child_summary = workspace
-        .session_summaries()
-        .into_iter()
-        .find(|summary| summary.id == child_id)
-        .expect("child summary");
-    assert_eq!(child_summary.parent_session_id, Some(parent_id));
-
-    // Unrelated sessions stay parentless.
-    let parent_summary = workspace
-        .session_summaries()
-        .into_iter()
-        .find(|summary| summary.id == parent_id)
-        .expect("parent summary");
-    assert_eq!(parent_summary.parent_session_id, None);
 }
 
 #[test]
@@ -855,25 +824,6 @@ fn showing_a_session_goes_to_its_pane_or_puts_it_beside_the_active_one() {
     // One the workspace does not have changes nothing.
     assert!(!workspace.show_session(SessionId::new()));
     assert_eq!(workspace.visible_panes().len(), 3);
-}
-
-#[test]
-fn ending_a_session_with_what_was_derived_from_it_leaves_the_others() {
-    let mut workspace = Workspace::mvp();
-    let kept = workspace.active_terminal_session_id().expect("session");
-    let (root, child, grandchild) = (SessionId::new(), SessionId::new(), SessionId::new());
-    for session in [root, child, grandchild] {
-        workspace.register_detached_session(SessionKind::Hosted("agent"), session);
-    }
-    workspace.set_session_parent(child, root);
-    workspace.set_session_parent(grandchild, child);
-
-    assert_eq!(workspace.terminate_session_with_derived(child), 2);
-    let left: Vec<SessionId> = (workspace.session_summaries().iter())
-        .map(|session| session.id)
-        .collect();
-    assert_eq!(left, [kept, root]);
-    assert_eq!(workspace.terminate_session_with_derived(child), 0);
 }
 
 #[test]

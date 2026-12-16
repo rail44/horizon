@@ -1281,13 +1281,6 @@ impl Shell {
         ended
     }
 
-    /// Ends a session and every session derived from it.
-    pub(super) fn terminate_session_with_derived(&self, session: SessionId) {
-        self.model_changed(|model| {
-            model.terminate_session_with_derived(session);
-        });
-    }
-
     /// The pane that shows `plugin` already, anywhere in the workspace, if
     /// there is one: `what` makes its view again or leaves it as it is,
     /// and, when `activate`, it is revealed with the keys -- out of

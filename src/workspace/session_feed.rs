@@ -75,7 +75,6 @@ fn session(summary: SessionSummary, projects: &mut HashMap<PathBuf, SessionProje
         attached: summary.attached,
         directory: (summary.directory).map(|directory| directory.to_string_lossy().into_owned()),
         project,
-        parent: (summary.parent_session_id).map(|parent| parent.as_uuid().to_string()),
         activity: summary.activity.map(told),
     }
 }
@@ -114,11 +113,6 @@ impl Shell {
             SessionAsk::Terminate(id) => {
                 if let Some(session) = parse_session_id(&id) {
                     self.terminate_session(session);
-                }
-            }
-            SessionAsk::TerminateWithDerived(id) => {
-                if let Some(session) = parse_session_id(&id) {
-                    self.terminate_session_with_derived(session);
                 }
             }
             SessionAsk::OpenTerminal(id) => {

@@ -61,7 +61,7 @@ ACP の側は、セッションの時機ごとに部品を呼ぶ(`Part`): 見せ
 
 ### 外枠
 
-- 先頭の行はヘッダー: `{"type":"session","version":…,"id":…,"timestamp":…,"cwd":…,"parentSession":…,"oiKit":…}`。`version` はこの記録の形の版、`oiKit` は中に入れる oi-kit の `Message` の版。読み込むときに両方を見て、今の形へ移す。
+- 先頭の行はヘッダー: `{"type":"session","version":…,"id":…,"timestamp":…,"cwd":…,"oiKit":…}`。`version` はこの記録の形の版、`oiKit` は中に入れる oi-kit の `Message` の版。読み込むときに両方を見て、今の形へ移す。
 - 以降の行: `{"type":…,"id":…,"parentId":…,"timestamp":…, 種類ごとの欄}`。行は `id` で指し、`parentId` で木になる。葉はファイルの最後の行。
 
 ### コアが意味を決める種類
@@ -93,7 +93,7 @@ ACP の側は、セッションの時機ごとに部品を呼ぶ(`Part`): 見せ
 
 `prompt` は同じ枝を順に当てて、今の system prompt とツールの一覧にする。`model_change`・`thinking_level_change` は枝の上の最後のものを使う。
 
-巻き戻しは、次の行の `parentId` を過去の行に向けて書く。元の枝は残る。fork は、枝を新しいファイルに写して自己完結させ、ヘッダーの `parentSession` に元のファイルを書く。
+巻き戻しは、次の行の `parentId` を過去の行に向けて書く。元の枝は残る。fork は、枝を新しいファイルに写して自己完結させる。
 
 セッションをまたいだ索引(recall、一覧)は記録に持たない。要るときは、記録から作り直せる読み手として足す。
 

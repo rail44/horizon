@@ -202,13 +202,7 @@ const USED: &[(&str, &[&str])] = &[
     ("theme", &["theme", "path", "apply", "save"]),
     (
         "session-control",
-        &[
-            "show",
-            "terminate",
-            "terminate-with-derived",
-            "open-terminal",
-            "begin",
-        ],
+        &["show", "terminate", "open-terminal", "begin"],
     ),
     ("modal", &["modal"]),
     ("workspace", &["workspace", "set-cursor"]),
