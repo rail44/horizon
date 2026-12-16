@@ -197,7 +197,7 @@ The decisions and who made them are on board #76. What they come to:
   (`horizon new <extension>`) is refused with that said.
 - **Where an extension's component is.** The ones Horizon comes with are
   beside its executable, as its daemons are, or where cargo builds them
-  for the executable's profile (`target/wasm32-wasip2/<profile>`);
+  for the executable's profile (`target/wasm32-wasip3/<profile>`);
   `cargo build --workspace` does not build them, and one that is not
   there is said at startup and left out. The others are named in
   `config.toml`, and one of those with the name of one Horizon comes with
@@ -241,28 +241,31 @@ The decisions and who made them are on board #76. What they come to:
   debug assertion in Stylo's rule tree. A sheet cannot reach the
   network: the shell resolves only `data:` URLs.
 
-- **What an extension uses of the host's beyond the document is said in
-  its manifest, and it has nothing else of those** (board #95). The
-  manifest's `uses` names an interface, all of it, or one function or
-  resource of one: `#[horizon_ui::plugin(.., uses = ["sessions",
-  "session-control.show", "modal"])]`. The host refuses a name it has not
-  when it loads the extension, and a call to what is not named traps
-  with `<interface>.<item> is not in this plugin's uses`, whoever shows
-  the extension (`Uses` in `src/plugin_host/mod.rs`). Held to it are the
-  theme, the sessions, what is done to a session, and a view over the
-  workspace; the document, its events, the pane, the desktop and the
-  files it is lent every extension has. One function at a time lets an
-  extension go to a session without ending one, say. What is lent still
-  depends on who shows it too: a preview pane lends none of these. The
-  directories lent are said in the manifest's `access`
-  (`access(read = ["/"])`). The component's imports are only held to
-  what the host offers (`offered`): a component imports what its code
-  calls, and that alone is not a statement of what it is let do.
+- **What an extension uses of the host's is what its component
+  imports** (`docs/standard-interfaces-design.md`). Every plugin's world
+  includes all of the host's interfaces, and the component built
+  imports what its code calls, down to the function; the host holds the
+  imports to what it offers (`offered`) and reads from them, not from
+  the manifest, the interfaces of other extensions' it uses, provides,
+  and answers in its second instance (`crate::provided::interfaces`).
+  What is lent still depends on who shows it: a preview pane lends no
+  sessions, no view over the workspace and no theme, and a call to one
+  traps with what is not given. The directories lent are said in the
+  manifest's `access` (`access(read = ["/"])`), what it reaches
+  outside, as below, and what of the workspace's own it acts on beyond
+  the sessions it hosts or reads of the workspace
+  (`access(sessions = true)`, `access(workspace = true)`,
+  `access(theme = true)`, `docs/standard-interfaces-design.md`, "What
+  an extension acts on"). A page it opens (`open-url`) is opened as its
+  person presses or types, and not by the extension itself. (Board #95 held the host's interfaces to a `uses` in the
+  manifest besides; the proposal above takes it away.)
 - **The theme settings are the second extension** (`plugins/theme-settings`),
   and the first whose panes keep nothing: a view without a `struct
   State` is given no state. It
   derives the colors it shows from the seed itself (`horizon-theme`, which
-  builds for a guest), the same derivation the shell draws from.
+  builds for a guest), the same derivation the shell draws from. Its
+  `access(theme = true)` says it changes the theme: no other extension is
+  given it.
 - **The wiki is the third extension** (`plugins/wiki`), and the first
   that writes: `access(write = ["{data}/wiki"])` lends it the wiki's
   directory of Horizon's own data, `{data}` being wherever the
@@ -287,22 +290,23 @@ The decisions and who made them are on board #76. What they come to:
   `horizon:ui` are for that, apart so that reading the sessions is not
   asking to change them: `workspace` (`workspace`, a state: its sessions
   -- each one's kind, title, directory, the project the directory is in,
-  what it was derived from and what it is doing, the types of
-  `sessions` -- with the focus and the cursor,
-  `docs/host-state-streams-design.md`) and `session-control` (`show`,
-  `terminate`, `terminate-with-derived`, `open-terminal`, each on a
-  session's id; and `open`, which shows a session of another extension's
-  that the workspace may not have yet -- one started through
-  `horizon-ext:agent/sessions` -- and has the workspace keep it from
-  there). The shell says what its sessions are whenever its model
-  changes (`src/workspace/session_feed.rs`) and does what is asked with the
+  and what it is doing, the types of `sessions` -- with the focus and
+  the cursor, `docs/host-state-streams-design.md`) and `session-control`
+  (`show`, `terminate`, `open-terminal`, each on a session's id; and
+  `open`, which shows a session of another extension's that the workspace
+  may not have yet -- one started through `horizon-ext:agent/sessions` --
+  and has the workspace keep it from there). The
+  shell says what its sessions are whenever its model changes
+  (`src/workspace/session_feed.rs`) and does what is asked with the
   functions its own commands use; it knows nothing of the list. The keys
   in the list (a step, the next that waits, a search, the question before
   a session is ended) are the view's own and are not commands of the
   shell. A project is the repository a directory is in, a linked
   worktree's being the repository it is a worktree of
   (`horizon_workspace::lineage::project_root`). A preview pane is given
-  neither interface. `Manage Sessions` is the extension's own command,
+  neither interface. Its `access(sessions = true)` says it acts on any
+  of the workspace's sessions; another extension ends only those it
+  hosts. `Manage Sessions` is the extension's own command,
   which puts the list over the workspace (`modal`, below): the same
   rows, in a component of its own that Escape and going to a session
   leave.
@@ -468,10 +472,7 @@ live; a command's parameters beyond the one file a pane is made on.
 ## What an extension reaches outside, and who permits it
 
 Status: decided 2026-12-08 (board #149); built
-(`src/permits.rs`, `src/plugin_host/outbound.rs`, `src/outbound.rs`,
-`src/workspace/permit.rs`). The network is WASI's `wasi:http` since
-2026-12-15 (`docs/task-workflow-design.md`, "拡張が外へ出る経路と鍵"),
-in place of the shell's own `network.fetch`.
+(`src/permits.rs`, `src/fetch.rs`, `src/workspace/permit.rs`).
 
 An extension reaches two things outside the page and the directories it
 is lent: the network, to send a request to a host, and the machine's
@@ -491,9 +492,10 @@ extension's own word and its person's.
   file the program's name resolves to. A fetch is permitted by its
   host's name, each host a redirect goes to as well; a start by its
   program's name as the command writes it. The person permits or
-  refuses; a refusal is not kept. A start refused is told why; a
-  request refused fails with `wasi:http`'s `http-request-denied`, which
-  says no why. What the extension reaches for again before the answer (the
+  refuses; a refusal is not kept, and the extension is told why its call
+  failed (a request it sends is refused with `wasi:http`'s
+  `HTTP-request-denied`, and the shell says why on its standard error).
+  What the extension reaches for again before the answer (the
   same host or program) is not asked again: the answer, a refusal too, is
   given to each call that waits for it, and a refused one is asked again
   only once the extension reaches for it after that.
@@ -521,15 +523,14 @@ At the boundary (`crates/horizon-ui/wit/plugin.wit`):
 - `files.set-executable(path)` makes a file in a directory the extension
   is lent to write in one that can be run, as WASI's files cannot; it is
   refused anywhere else.
-- `wasi:http/client@0.3.0`'s `send` sends a request the extension
-  makes, any method, its headers and body as it gives them; the network
-  itself is not opened to the component (no `wasi:sockets`). The shell
-  sees each request before it is sent, in `wasmtime-wasi-http`'s hooks
-  (`src/plugin_host/outbound.rs`): only https, and only to a host
-  permitted as above. A redirect is not followed by the shell: it is
-  answered to the extension, which sends the next request itself, asked
-  for as the first was. The SDK's `horizon_ui::guest::http::get` does
-  that for a GET, at most ten redirects.
+- A request is `wasi:http/client@0.3.0`'s `send`, which the shell
+  makes (`src/plugin_host/requests.rs`, `src/fetch.rs`), the network
+  itself not opened to the component: https only, its host checked first.
+  A redirect is answered as it came, and the request where it goes is
+  the extension's to send, its host asked for in turn; the SDK's
+  `guest::fetch::get` does a GET so, following at most ten. The body
+  comes as a stream of bytes, and ends where the connection does if it
+  ends first.
 
 ## An extension's own settings
 
@@ -540,8 +541,7 @@ An extension's settings are its table of `config.toml`,
 leave, as it is its own, and its person writes it by hand in the same
 place. No other extension is given it.
 
-At the boundary (`horizon:ui/settings`, named in `uses` as any interface
-of the host's is):
+At the boundary (`horizon:ui/settings`):
 
 - `settings()` gives the table as JSON, a state: an object, its keys in
   the file's order, and a stream that gives it again when the extension

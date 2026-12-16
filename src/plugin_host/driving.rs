@@ -58,6 +58,40 @@ impl std::task::Wake for Woken {
     }
 }
 
+/// The events a person's own doing is handed to a plugin in: a press,
+/// a release, a key.
+const PERSONS: [&str; 10] = [
+    "click",
+    "auxclick",
+    "dblclick",
+    "pointerdown",
+    "pointerup",
+    "mousedown",
+    "mouseup",
+    "keydown",
+    "keyup",
+    "keypress",
+];
+
+thread_local! {
+    /// Whether the call into a plugin under way hands it what its person
+    /// did.
+    static BY_PERSON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `call`, with what it asks taken as its person's where `by_person`.
+fn as_person<R>(by_person: bool, call: impl FnOnce() -> R) -> R {
+    let before = BY_PERSON.replace(by_person);
+    let made = call();
+    BY_PERSON.set(before);
+    made
+}
+
+/// Whether what a plugin asks now is asked as its person did.
+pub(super) fn by_person() -> bool {
+    BY_PERSON.get()
+}
+
 impl Loaded {
     /// Whether the plugin has trapped, or ended, or is an instance made
     /// for a call that said it is done.
@@ -79,7 +113,10 @@ impl Loaded {
         let waker = Waker::from(self.woken.clone());
         let now = (self.asks.provided.as_ref()).map(|provided| provided.now.clone());
         let before = crate::provided::POLLED.replace(now);
-        let polled = future.as_mut().poll(&mut Context::from_waker(&waker));
+        // (In a tokio runtime: what WASI 0.3 does with a file it does there.)
+        let polled = wasmtime_wasi::runtime::with_ambient_tokio_runtime(|| {
+            future.as_mut().poll(&mut Context::from_waker(&waker))
+        });
         crate::provided::POLLED.set(before);
         let _ = self.watchdog.polls.send(false);
         *self.began.lock().unwrap() = None;
@@ -204,7 +241,10 @@ impl Loaded {
         capture: bool,
         happened: &DomEvent,
     ) {
-        self.dispatch(node, happened.target, event, capture, payload(happened));
+        let data = payload(happened);
+        as_person(PERSONS.contains(&event), || {
+            self.dispatch(node, happened.target, event, capture, data)
+        });
     }
 
     /// Hands the plugin an image pasted at `node`, the field the paste was
@@ -274,11 +314,14 @@ impl Loaded {
     /// whether it declares one of that name.
     pub fn command(self: &Rc<Self>, node: NodeId, name: &str) -> bool {
         let name = name.to_string();
-        let ran = self.call(move |plugin, accessor| {
-            Box::pin(async move {
-                (plugin.events())
-                    .call_command(accessor, node.as_u64(), name)
-                    .await
+        // (A view's command is run by its person's keys or the palette.)
+        let ran = as_person(true, || {
+            self.call(move |plugin, accessor| {
+                Box::pin(async move {
+                    (plugin.events())
+                        .call_command(accessor, node.as_u64(), name)
+                        .await
+                })
             })
         });
         ran.unwrap_or(false)
@@ -338,6 +381,10 @@ pub fn compile(path: &Path) -> Result<Compiled, String> {
     let mut config = Config::new();
     config.wasm_component_model(true);
     config.wasm_component_model_async(true);
+    // The wasi-libc the extensions link (wasi-sdk's, `scripts/extensions.sh`)
+    // keeps the task it runs in a context slot of its own, which a
+    // component may use only with the threading of the component model.
+    config.wasm_component_model_threading(true);
     config.epoch_interruption(true);
     config.cache(compiled_cache());
     let engine = Engine::new(&config).map_err(said)?;
@@ -396,7 +443,7 @@ fn reaching(asks: &Asks) -> Option<Reaching> {
         extension: permits.extension.clone(),
         declared: permits.declared.clone(),
         permits: permits.permits.clone(),
-        sender: permits.sender.clone(),
+        fetcher: permits.fetcher.clone(),
     })
 }
 
@@ -427,6 +474,8 @@ pub fn instantiate(
         State {
             wasi: lent.wasi,
             table: ResourceTable::new(),
+            http: wasmtime_wasi_http::WasiHttpCtx::new(),
+            requests: super::requests::Requests::new(reaching(&asks), left.clone(), None),
             left: left.clone(),
             limits: StoreLimitsBuilder::new().memory_size(limits.memory).build(),
             owned: Owned::default(),
@@ -441,12 +490,11 @@ pub fn instantiate(
             held: held.clone(),
             laid_out: laid_out.clone(),
             agent_program: asks.agent_program.clone(),
+            starter: asks.starter.clone(),
             writable: lent.writable.clone(),
             permits: reaching(&asks),
             background: None,
             background_ended: ended,
-            http: wasmtime_wasi_http::WasiHttpCtx::new(),
-            outbound: super::outbound::Outbound::new(reaching(&asks), left.clone(), None),
         },
     );
     store.limiter(|state| &mut state.limits);
@@ -510,6 +558,7 @@ pub fn instantiate(
             uses,
             memory: limits.memory,
             agent_program: asks.agent_program.clone(),
+            starter: asks.starter.clone(),
             permits: reaching(&asks),
             left: left.clone(),
             held: held.clone(),

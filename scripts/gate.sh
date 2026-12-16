@@ -66,7 +66,7 @@ fi
 # cannot pass (AGENTS.md): the tests that probe the host boundary are
 # skipped only by the `sandboxed` profile. A contained call is told the
 # runtime that contains it in `HORIZON_SANDBOX`
-# (`crates/horizon-sandbox/src/runtime.rs`), so its being set says this run
+# (`agent/horizon-sandbox/src/runtime.rs`), so its being set says this run
 # is contained.
 profile=()
 if [[ -n ${HORIZON_SANDBOX:-} ]]; then
@@ -79,10 +79,10 @@ fi
 if [[ $scope == agent ]]; then
   step ./scripts/agent.sh fmt --all -- --check
   export CARGO_BUILD_WARNINGS=deny
-  step ./scripts/agent.sh clippy --all-targets --locked -- -D warnings
+  step ./scripts/agent.sh clippy --workspace --all-targets --locked -- -D warnings
   unset CARGO_BUILD_WARNINGS
   step ./scripts/agent.sh build --locked
-  step ./scripts/agent.sh nextest run "${profile[@]}" --locked
+  step ./scripts/agent.sh nextest run "${profile[@]}" --workspace --locked
   echo "gate: clean"
   exit 0
 fi
@@ -94,7 +94,7 @@ step ./scripts/agent.sh fmt --all -- --check
 # its own, which `build.warnings` has fail the step.
 export CARGO_BUILD_WARNINGS=deny
 step cargo clippy --workspace --all-targets --locked -- -D warnings
-step ./scripts/agent.sh clippy --all-targets --locked -- -D warnings
+step ./scripts/agent.sh clippy --workspace --all-targets --locked -- -D warnings
 # The extensions (`plugins/*`) are built for a guest only: the clippy above sees empty crates, so they are linted for their
 # own target, and the tests that show them load their components from
 # where this builds them.
@@ -103,12 +103,12 @@ unset CARGO_BUILD_WARNINGS
 step ./scripts/extensions.sh build --locked
 # The agent session's fold and view model are for an extension too
 # (`docs/agent-as-extension-design.md`): they build for its target.
-step cargo check -p horizon-session-model --target wasm32-wasip2 --locked
+step cargo check -p horizon-session-model --target wasm32-wasip3 --locked
 # The agents the shell's tests run as programs: no test of their own
 # packages builds them.
 step cargo build -p horizon-scripted-agent --locked
 step ./scripts/agent.sh build --locked
 step cargo nextest run "${profile[@]}" --workspace --locked
-step ./scripts/agent.sh nextest run "${profile[@]}" --locked
+step ./scripts/agent.sh nextest run "${profile[@]}" --workspace --locked
 step ./scripts/check-wire-schema.sh
 echo "gate: clean"

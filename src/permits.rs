@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use horizon_config::RawExtensionGrant;
-use toml_edit::{DocumentMut, Item, Table, TableLike};
 
 /// Something an extension reaches for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,7 +59,7 @@ impl Reach {
         match self {
             Self::Fetch { .. } => None,
             Self::Start { .. } => {
-                let located = crate::agent_program::located(Path::new(self.named()));
+                let located = crate::process::located(Path::new(self.named()));
                 located.is_file().then_some(located)
             }
         }
@@ -175,46 +174,28 @@ impl Permits {
 /// configuration at `file`, made if it is not there, the rest of the file
 /// as it was.
 fn write(file: &Path, extension: &str, key: &str, named: &str) -> Result<(), String> {
-    let said = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
-    let existing = match std::fs::read_to_string(file) {
-        Ok(contents) => contents,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(said(&error)),
-    };
-    let mut document: DocumentMut = existing.parse().map_err(|error| said(&error))?;
-    let grants = table(document.as_table_mut(), "grants").map_err(|error| said(&error))?;
-    let extensions = table(grants, "extension").map_err(|error| said(&error))?;
-    let grant = table(extensions, extension).map_err(|error| said(&error))?;
-    let list = grant
-        .entry(key)
-        .or_insert_with(|| toml_edit::value(toml_edit::Array::new()))
-        .as_array_mut()
-        .ok_or_else(|| {
-            said(&format!(
-                "grants.extension.{extension}.{key} is not an array"
-            ))
-        })?;
-    if !list.iter().any(|value| value.as_str() == Some(named)) {
-        list.push(named);
-    }
-    if let Some(parent) = file.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| said(&error))?;
-    }
-    std::fs::write(file, document.to_string()).map_err(|error| said(&error))
-}
-
-/// The table `key` of `parent`, made with no header of its own if it is
-/// not there: only the table an entry is written in shows.
-fn table<'a>(parent: &'a mut dyn TableLike, key: &str) -> Result<&'a mut dyn TableLike, String> {
-    parent
-        .entry(key)
-        .or_insert_with(|| {
-            let mut made = Table::new();
-            made.set_implicit(true);
-            Item::Table(made)
-        })
-        .as_table_like_mut()
-        .ok_or_else(|| format!("{key} is not a table"))
+    crate::config_document::edit(file, |document| {
+        let said = |error: &str| crate::config_document::said(file, &error);
+        let grants = crate::config_document::table(document.as_table_mut(), "grants")
+            .map_err(|error| said(&error))?;
+        let extensions =
+            crate::config_document::table(grants, "extension").map_err(|error| said(&error))?;
+        let grant =
+            crate::config_document::table(extensions, extension).map_err(|error| said(&error))?;
+        let list = grant
+            .entry(key)
+            .or_insert_with(|| toml_edit::value(toml_edit::Array::new()))
+            .as_array_mut()
+            .ok_or_else(|| {
+                said(&format!(
+                    "grants.extension.{extension}.{key} is not an array"
+                ))
+            })?;
+        if !list.iter().any(|value| value.as_str() == Some(named)) {
+            list.push(named);
+        }
+        Ok(())
+    })
 }
 
 #[cfg(test)]

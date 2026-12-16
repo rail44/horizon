@@ -88,8 +88,6 @@ impl Shell {
         let running: Vec<Running> = (attached.iter())
             .map(|(session, _)| Running {
                 session: SessionId::from_uuid(*session),
-                directory: None,
-                parent: None,
             })
             .collect();
         // The workspace goes by what the runtime runs now, as it does when
@@ -99,7 +97,7 @@ impl Shell {
             let hosted = hosted_sessions(model);
             let inventory =
                 SessionInventory::new(inventory_of::<TerminalPlugin>(&running).chain(hosted));
-            if let Err(error) = take_in(model, inventory, &running) {
+            if let Err(error) = take_in(model, inventory) {
                 eprintln!("failed to bring the workspace to the terminal runtime: {error}");
             }
         });

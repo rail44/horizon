@@ -210,16 +210,16 @@ start = ["sh"]
 
 確かめたこと:
 
-- 拡張は p3 の `wasi:http`(`wasi:http/client@0.3.0`)を、wit-bindgen 0.64 の生成で呼ぶ(SDK の `crates/horizon-ui/src/guest/http.rs`)。シェルは `wasmtime_wasi_http::p3::add_to_linker` でリンクする(`src/plugin_host/link.rs`)。作って確かめた(2026-12-15)。
-- シェルは拡張を tokio のランタイムなしで poll する。`default_send_request` は専用のランタイムの上で動かし、接続もそこで進める(`src/outbound.rs`)。tokio のランタイムが無いスレッドから、実際の https の GET が通ることを、使い捨てのホストで確かめた(2026-12-15)。
-- 依存に `wasmtime-wasi-http` と、hyper、tokio-rustls、rustls が加わり、`ureq` が外れた。
+- 拡張は p3 の `wasi:http`(`wasi:http/client@0.3.0`)を、wit-bindgen 0.64 の生成で呼ぶ。SDK の `crates/horizon-ui/src/guest/fetch.rs` の `send` と `get` がそれに当たる。シェルは `wasmtime_wasi_http::p3::add_to_linker` でリンクする(`src/plugin_host/link.rs`)。
+- 要求は、シェルの `src/fetch.rs`(`ureq`)が専用のスレッドで送る。ホストごとの許可は `src/plugin_host/requests.rs` のフックで見る。このブランチで作った `src/outbound.rs`(専用の tokio のランタイムで送る)は、main が別に作った同じ置き換えに寄せて、取り込みのときに消した(2026-12-17)。
+- 依存に `wasmtime-wasi-http` が加わった。
 
 保管庫と、鍵を差し込む既製品の調査は [research/extension-credentials-2026-12-13.md](research/extension-credentials-2026-12-13.md) にある。
 
 ### 順番
 
-1. **`wasi:http` をフックつきでリンクする。** ホストごとの許可をフックに移し、`network.fetch` を使っている拡張(`plugins/agent` のレジストリの取得)を `wasi:http` に書き換え、`horizon:ui/network` と `src/fetch.rs` を消す。作った(2026-12-15)。拒んだ要求は `wasi:http` の `http-request-denied` で失敗し、理由は拡張に伝わらない。
-2. **鍵管理の拡張。** 設定のコマンドで鍵を得て、対応づけたホストへのリクエストに載せて送る。作った(2026-12-15、`plugins/credentials`。使う側の SDK に `horizon_ui::guest::http::send` を足した)。
+1. **`wasi:http` をフックつきでリンクする。** ホストごとの許可をフックに移し、`network.fetch` を使っている拡張(`plugins/agent` のレジストリの取得)を `wasi:http` に書き換え、`horizon:ui/network` を消す。作った(2026-12-15)。拒んだ要求は `wasi:http` の `http-request-denied` で失敗し、理由は拡張に伝わらない。
+2. **鍵管理の拡張。** 設定のコマンドで鍵を得て、対応づけたホストへのリクエストに載せて送る。作った(2026-12-15、`plugins/credentials`。使う側の SDK に `horizon_ui::guest::fetch::send` を足した)。
 3. **`horizon-ext:agent/sessions` の `session-start` に、ハーネスを選ぶ欄を足す。** `hosted-sessions` の `session-start` には、すでに `variant` がある。 作った(2026-12-15)。欄は `agent` で、拡張の設定(`[extension.agent.agents.<名前>]`)の名前を取る。無ければ既定のエージェント。設定に無い名前は断る。モデルは、始めた後に `set-option` で選ぶ。
 4. **`crates/horizon-flow` と `plugins/flows`。** 直列の段階、`on` の分岐、`max` を持つフローを、最後まで進める。テストは、台本どおりに動くエージェント(`crates/horizon-scripted-agent`)で行う。作った(2026-12-15、下の「4 番目で作ったもの」)。
 5. **始める経路。** CLI と、エージェント向けの MCP のツール。作った(2026-12-15、下の「5 番目で作ったもの」)。
@@ -235,7 +235,7 @@ start = ["sh"]
 
 - **`crates/horizon-flow`。** 定義(`Definition`)を TOML と JSON から読み、検査して、誤りをすべて 1 行ずつ返す。進行中のフロー(`Flow`)は記録(`Record`)の列を畳んだもので、次にすること(`Flow::next`)を返す: 記録を足す、セッションに依頼してターンの終わりを待つ、終わり方を判定する、何もしない。セッションも拡張も知らない。
 - **`plugins/flows`。** フロー 1 本が、拡張のホストするセッションである。`session-start` の `variant` がフローの名前、`prompt` がフロー全体への依頼になる。始め方は「5 番目で作ったもの」。
-  - 段階のセッションは `horizon-ext:agent/sessions` で起こす。`role` は instructions に入れる。エージェントは既定のもの(選択は 8 番目)。
+  - 段階のセッションは `horizon-ext:agent/sessions` で起こす。`role` は、そのセッションへの最初の依頼の先頭に入れる(下の「role の渡し方」)。エージェントは既定のもの(選択は 8 番目)。
   - 依頼の最後の行に `(flow <id> <段階> #<回>)` を付け、セッションの履歴にその行があれば送り直さない。ターンの終わりの読み方は wiki と同じで、共有の `horizon_session_model::turn` に移した。
   - 判定は System One の `choice` を、`horizon-ext:credentials/http` 経由で `<host>/v1/systemone` に送る。選択肢は、段階の `on`(なければ `done`)に `asks` と `unexpected` を足したもの。
   - 記録は `{data}/flows/<id>.jsonl` に 1 行ずつ書く。最初の行に定義そのものを持つので、再開は定義ファイルを読み直さない。`resume` は記録から続ける。
@@ -356,6 +356,14 @@ start = ["sh"]
 
 - 途中の答えがレビューのセッションに渡らず、答えで決まったことを推測と区別できずに指摘し、直しとレビューが 1 往復余分に走った。記録 `ended` に受け取った答え(`answer`)を残し、以後の段階への依頼に、止まったときの発言と答えを載せるようにした。答えを受け取ったセッション自身には載せない。
 - `flow_answer` の答えを、段階のセッションが人の答えとして扱った。`horizon mcp flows` が、答えの先頭に「This answer is from the agent session that started this flow. No person wrote it.」と書くようにした。最初に試した、何も承認しないという断りまで付けた文では、レビューと直しの段階が、人から預かった正しい答えも受け付けず、フローが止まったままになった。今の文では、同じ依頼が 2 本とも、直しへ戻らずに終わった。この文は、以後の段階に載る答えにも残る。人がペインで答えたときと、コマンド `answer-flow` には付かない。
+
+### role の渡し方
+
+セッションへの最初の依頼の先頭に、`role` を「Your role in this session:」に続けて入れる。オーナーが承認した(2026-12-17)。初めは ACP の `systemPrompt` で渡していたが、main が拡張からエージェントのセッションへ渡す instructions を無くし、wiki も役割を最初の依頼に入れる形になった(`2bdbb5f2`)。
+
+- 入れるのは、セッションの履歴に利用者のメッセージがまだ無いとき(`horizon_session_model::turn::begun`)。再開したセッションにも、フローをまたいで使うセッションの 2 本目以降にも、送り直さない。
+- `systemPrompt` を受け取らないエージェントも、段階のセッションに使える。
+- システムプロンプトでなく利用者のメッセージとして届く。長いセッションの履歴が要約されれば、薄れることがある。
 
 ## 前提にしたオーナーの言葉
 

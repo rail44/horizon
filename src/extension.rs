@@ -33,7 +33,6 @@ use crate::plugin::Given;
 use crate::plugin_host::{
     Asks, Compiled, Failure, Limits, Loaded, Plugin, State, Uses, compile, instantiate, offered,
 };
-use crate::provided::PROVIDED;
 use crate::wake::Wake;
 
 /// The custom section of a component that holds its manifest, as JSON.
@@ -65,20 +64,6 @@ struct Manifest {
     opens: Vec<String>,
     #[serde(default)]
     access: Access,
-    /// What of the host's beyond the document it uses
-    /// (`crate::plugin_host::Uses`), and the interfaces of other
-    /// extensions' it uses.
-    #[serde(default)]
-    uses: Vec<String>,
-    /// The interfaces it provides to other extensions, by their names in
-    /// its own package (`crate::provided`).
-    #[serde(default)]
-    provides: Vec<String>,
-    /// The interfaces of its own a second instance of it answers, on a
-    /// thread of its own, by their names in its own package
-    /// (`crate::plugin_host`).
-    #[serde(default)]
-    background: Vec<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -141,22 +126,22 @@ struct Access {
     /// Whether it starts programs, each of which its person permits.
     #[serde(default)]
     start: bool,
+    /// Whether it reads the workspace's sessions.
+    #[serde(default)]
+    workspace: bool,
+    /// Whether it acts on any of the workspace's sessions, not only those
+    /// it hosts, and reads them.
+    #[serde(default)]
+    sessions: bool,
+    /// Whether it changes the theme.
+    #[serde(default)]
+    theme: bool,
 }
 
 /// Where a lent directory begins when it is in Horizon's own data:
 /// `{data}/wiki` is the `horizon/wiki` of the data home, wherever the
 /// environment puts that.
 const DATA: &str = "{data}";
-
-/// `$HORIZON_DATA_HOME`, else `$XDG_DATA_HOME`, else `~/.local/share`: as
-/// the board, the agent and the wiki resolve theirs.
-fn data_home() -> Option<PathBuf> {
-    let named = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
-    match named("HORIZON_DATA_HOME").or_else(|| named("XDG_DATA_HOME")) {
-        Some(value) => Some(PathBuf::from(value)),
-        None => named("HOME").map(|home| PathBuf::from(home).join(".local").join("share")),
-    }
-}
 
 /// Where a lent directory begins when it is beside Horizon's config
 /// file: `{config}/flows` is the `flows` of the directory `config.toml`
@@ -178,7 +163,7 @@ enum Lent {
 fn lent(named: &str) -> Result<(PathBuf, Lent), String> {
     let under = |rest: &str, directory: PathBuf| directory.join(rest.trim_start_matches('/'));
     if let Some(rest) = named.strip_prefix(DATA) {
-        let home = data_home().ok_or("no data home to lend from")?;
+        let home = horizon_project::data_home().ok_or("no data home to lend from")?;
         return Ok((under(rest, home.join("horizon")), Lent::Data));
     }
     if let Some(rest) = named.strip_prefix(CONFIG) {
@@ -267,14 +252,31 @@ pub struct Extension {
     read: Vec<String>,
     write: Vec<String>,
     /// What it says it reaches outside the page: its fetches and starts.
-    reaches: crate::permits::Declared,
-    /// What of the host's beyond the document it says it uses: the rest
-    /// is not given to it, whoever shows it.
+    pub reaches: crate::permits::Declared,
+    /// What it says it acts on of the workspace's own: the rest is not
+    /// given to it.
+    pub governs: Governs,
+    /// The interfaces of other extensions' it imports, and of its own its
+    /// second instance answers.
     uses: Uses,
     /// The interfaces it provides to other extensions
     /// (`horizon-ext:<name>/<interface>`), each with the names of its
     /// resources.
     pub provides: HashMap<String, Vec<String>>,
+}
+
+/// What an extension's manifest says it acts on of what is the
+/// workspace's own, beyond what it hosts and its own pane (`access`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Governs {
+    /// The workspace's sessions to read: each one's kind, title,
+    /// directory and what it is doing.
+    pub workspace: bool,
+    /// Any of the workspace's sessions: it reads them, ends each, and
+    /// opens a terminal beside each. Without, it acts on those it hosts.
+    pub sessions: bool,
+    /// The theme: it applies and saves one.
+    pub theme: bool,
 }
 
 /// A view a pane shows of an extension.
@@ -299,6 +301,16 @@ pub struct View {
 }
 
 impl View {
+    /// Whether it is the one of several the extension's name names.
+    pub fn is_main(&self) -> bool {
+        self.main
+    }
+
+    /// Whether its panes keep a state.
+    pub fn keeps_state(&self) -> bool {
+        self.state.is_some()
+    }
+
     /// Whether a new pane of it is made with nothing typed: its `create`
     /// takes no text that may not be left out.
     pub fn made_where_nobody_types(&self) -> bool {
@@ -685,9 +697,26 @@ impl Extension {
         let mut manifest: Manifest =
             serde_json::from_str(&manifest).map_err(|error| format!("the manifest: {error}"))?;
         let compiled = compile(file)?;
+        // What it uses of other extensions', provides, and answers in its
+        // second instance is what its component imports and exports.
+        let crate::provided::Interfaces {
+            used,
+            provided,
+            background,
+        } = crate::provided::interfaces(&compiled.component);
+        // What it provides to others is of its own package alone: another
+        // extension's interface is that extension's to provide.
+        let own = format!("{}{}/", crate::provided::PROVIDED, manifest.plugin.name);
+        if let Some(other) = (provided.iter()).find(|interface| {
+            interface.starts_with(crate::provided::PROVIDED) && !interface.starts_with(&own)
+        }) {
+            return Err(format!(
+                "it exports `{other}`, which is another extension's to provide"
+            ));
+        }
         // (Before a pane is made of it: an extension built for a host
         // that offered something else is not one a pane can show.)
-        offered(&compiled, &manifest.background).map_err(|error| {
+        offered(&compiled, &background).map_err(|error| {
             format!("it asks of the host what this Horizon does not offer: {error}")
         })?;
         let Shape {
@@ -695,30 +724,11 @@ impl Extension {
             commands: commands_taking,
             opener,
             status_bar,
-        } = shape_of(&compiled, !manifest.provides.is_empty())?;
-        // What it provides is of its own package.
-        let package = manifest.plugin.name.clone();
-        // (One named whole is the host's, `horizon:ui/hosted-sessions`.)
-        let provided: Vec<String> = (manifest.provides.iter())
-            .map(|interface| match interface.contains(':') {
-                true => interface.clone(),
-                false => format!("{PROVIDED}{package}/{interface}"),
-            })
-            .collect();
+        } = shape_of(&compiled, !provided.is_empty())?;
         let provides = crate::provided::exported(&compiled.component, &provided)?;
-        // What its second instance answers is exported, by the name the
-        // manifest gives whole; no other extension is given it.
-        let background = manifest.background;
-        crate::provided::exported(&compiled.component, &background)?;
-        // An interface of another's it imports is one its manifest uses.
         for (interface, _, functions) in crate::provided::imported(&compiled.component, &background)
         {
             if !background.contains(&interface) {
-                if !manifest.uses.contains(&interface) {
-                    return Err(format!(
-                        "it imports `{interface}`, which its manifest's `uses` does not name"
-                    ));
-                }
                 continue;
             }
             // (The first instance does not wait on its thread for the
@@ -760,7 +770,12 @@ impl Extension {
                 fetch: manifest.access.fetch,
                 start: manifest.access.start,
             },
-            uses: Uses::new(manifest.uses)?.with_background(background),
+            governs: Governs {
+                workspace: manifest.access.workspace || manifest.access.sessions,
+                sessions: manifest.access.sessions,
+                theme: manifest.access.theme,
+            },
+            uses: Uses::new(used, background),
             provides,
         })
     }
@@ -848,7 +863,7 @@ impl Extension {
         }
         // What is lent of Horizon's data is where the extension would
         // look for it: it reads the data home as Horizon's own code does.
-        if let Some(home) = data_home().filter(|_| in_data) {
+        if let Some(home) = horizon_project::data_home().filter(|_| in_data) {
             wasi.env("HORIZON_DATA_HOME", home.to_string_lossy());
         }
         // And of what is beside the config file: it reads where that is
@@ -856,6 +871,9 @@ impl Extension {
         if let Some(file) = horizon_config::resolved_path().filter(|_| in_config) {
             wasi.env("HORIZON_CONFIG", file.to_string_lossy());
         }
+        // The machine, which a wasm extension's own build does not say:
+        // as the ACP registry names a binary's target.
+        wasi.env("HORIZON_PLATFORM", crate::agent_program::platform());
         Ok(wasi.build())
     }
 
@@ -903,13 +921,8 @@ impl Extension {
         running: &Running,
         given: &mut Given,
     ) -> Result<Option<String>, String> {
-        let shown = self.shown_in_a_pane(view)?;
-        let Some(parameters) = &shown.creates else {
-            return Ok(None);
-        };
-        let mut handed = Vec::new();
-        for parameter in parameters {
-            handed.push(match parameter {
+        self.created_by(view, running, |parameter| {
+            Ok(match parameter {
                 Parameter::File { name, .. } => Handed::File(given.file(&format!("`{name}`"))?),
                 Parameter::Text {
                     name,
@@ -920,9 +933,8 @@ impl Extension {
                 }
                 Parameter::Text { optional: true, .. } => Handed::OptionalText(given.argument()),
                 Parameter::WorkingDirectory => Handed::WorkingDirectory(given.directory.clone()),
-            });
-        }
-        self.create(shown, running, handed).map(Some)
+            })
+        })
     }
 
     /// The state of a new pane of the view `view`, as text, made where
@@ -936,13 +948,8 @@ impl Extension {
         file: Option<PathBuf>,
         directory: &Path,
     ) -> Result<Option<String>, String> {
-        let shown = self.shown_in_a_pane(view)?;
-        let Some(parameters) = &shown.creates else {
-            return Ok(None);
-        };
-        let mut handed = Vec::new();
-        for parameter in parameters {
-            handed.push(match parameter {
+        self.created_by(view, running, |parameter| {
+            Ok(match parameter {
                 Parameter::File { name, .. } => {
                     Handed::File(file.clone().ok_or_else(|| format!("`{name}` is needed"))?)
                 }
@@ -957,9 +964,29 @@ impl Extension {
                 }
                 Parameter::Text { optional: true, .. } => Handed::OptionalText(None),
                 Parameter::WorkingDirectory => Handed::WorkingDirectory(directory.to_path_buf()),
-            });
+            })
+        })
+    }
+
+    /// The state of a new pane of the view `view`, as text, made from what
+    /// `handed` makes of each of the parameters its `create` takes, asked of
+    /// its instance `running`. `None` for a view whose panes are made from
+    /// nothing.
+    fn created_by(
+        &self,
+        view: &str,
+        running: &Running,
+        mut handed: impl FnMut(&Parameter) -> Result<Handed, String>,
+    ) -> Result<Option<String>, String> {
+        let shown = self.shown_in_a_pane(view)?;
+        let Some(parameters) = &shown.creates else {
+            return Ok(None);
+        };
+        let mut values = Vec::new();
+        for parameter in parameters {
+            values.push(handed(parameter)?);
         }
-        self.create(shown, running, handed).map(Some)
+        self.create(shown, running, values).map(Some)
     }
 
     /// What the view `view`'s `create` makes of what it is `handed`, asked
@@ -1273,7 +1300,7 @@ const OWN: [(&str, &str); 10] = [
 
 /// The files of the extensions that come with the shell: each beside the
 /// executable, or where cargo builds it for the executable's profile
-/// (`target/wasm32-wasip2/<profile>` beside `target/<profile>`). One that
+/// (`target/wasm32-wasip3/<profile>` beside `target/<profile>`). One that
 /// is in neither place is said on stderr, with how it is built, and left
 /// out: the views it has are then not there.
 pub fn own() -> Vec<PathBuf> {
@@ -1288,7 +1315,7 @@ pub fn own() -> Vec<PathBuf> {
 /// [`own`], for an executable in `beside`.
 pub fn own_in(beside: &Path) -> Vec<PathBuf> {
     let built = (beside.parent().zip(beside.file_name()))
-        .map(|(target, profile)| target.join("wasm32-wasip2").join(profile));
+        .map(|(target, profile)| target.join("wasm32-wasip3").join(profile));
     (OWN.iter())
         .filter_map(|(file, package)| {
             let found = [Some(beside.to_path_buf()), built.clone()]
@@ -1298,8 +1325,8 @@ pub fn own_in(beside: &Path) -> Vec<PathBuf> {
                 .find(|file| file.is_file());
             if found.is_none() {
                 eprintln!(
-                    "horizon: no {file} beside the executable; build it with \
-                     `cargo build -p {package} --target wasm32-wasip2`"
+                    "horizon: no {file} ({package}) beside the executable; \
+                     build the extensions with `scripts/extensions.sh build`"
                 );
             }
             found

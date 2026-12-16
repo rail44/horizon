@@ -5,7 +5,7 @@
 //! turn ended told by a decision model the test answers for, asked
 //! through the credentials extension.
 //!
-//! Needs the extensions built for `wasm32-wasip2`
+//! Needs the extensions built for `wasm32-wasip3`
 //! (`scripts/extensions.sh build`) and the scripted agent
 //! (`cargo build --workspace`).
 
@@ -219,37 +219,35 @@ fn open_routed(
     // says.
     let asked = Asked::default();
     let (heard, decides) = (asked.clone(), Arc::new(decides));
-    let sender: horizon::outbound::Sender = Arc::new(move |request, _| {
-        use http_body_util::BodyExt;
+    let fetcher: horizon::fetch::Fetcher = Arc::new(move |request| {
         let url = request.uri().to_string();
         let key = (request.headers().get("authorization"))
             .map(|value| value.to_str().unwrap().to_string())
             .unwrap_or_default();
-        let (heard, decides) = (heard.clone(), decides.clone());
-        Box::pin(async move {
-            let body = request.into_body().collect().await?.to_bytes();
-            let body: Value = serde_json::from_slice(&body).unwrap_or_default();
-            let mut heard = heard.lock().unwrap();
-            let (choice, confidence) = decides(&body, heard.len());
-            heard.push((url, key, body));
-            if choice == "!500" {
-                let said = b"it is down".to_vec();
-                return Ok(horizon::outbound::answer(500, &[], said));
+        let body: Value = serde_json::from_slice(request.body()).unwrap_or_default();
+        let mut heard = heard.lock().unwrap();
+        let (choice, confidence) = decides(&body, heard.len());
+        heard.push((url, key, body));
+        let (status, said) = match choice {
+            "!500" => (500, "it is down".to_string()),
+            _ => {
+                let answer = json!({
+                    "model": "test",
+                    "answers": { "outcome": {
+                        "type": "choice", "choice": choice, "confidence": confidence,
+                        "probabilities": {},
+                    } },
+                    "usage": {},
+                });
+                (200, answer.to_string())
             }
-            let answer = json!({
-                "model": "test",
-                "answers": { "outcome": {
-                    "type": "choice", "choice": choice, "confidence": confidence,
-                    "probabilities": {},
-                } },
-                "usage": {},
-            });
-            Ok(horizon::outbound::answer(
-                200,
-                &[],
-                answer.to_string().into_bytes(),
-            ))
-        })
+        };
+        let (sent, given) = tokio::sync::mpsc::unbounded_channel();
+        sent.send(said.into_bytes()).unwrap();
+        Ok(http::Response::builder()
+            .status(status)
+            .body(given)
+            .unwrap())
     });
 
     // The test's person has permitted the agent's program, and the
@@ -293,7 +291,7 @@ fn open_routed(
         support::name_agent(&mut config, "other", &toml::to_string(&entry).unwrap());
     }
 
-    let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/wasm32-wasip2/debug");
+    let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/wasm32-wasip3/debug");
     let extensions = ["flows", "agent", "credentials"]
         .map(|name| built.join(format!("horizon_{name}_plugin.wasm")))
         .to_vec();
@@ -303,7 +301,8 @@ fn open_routed(
         Opening {
             extensions,
             agent_program: Some(Arc::new(agents)),
-            sender: Some(sender),
+            starter: Some(Arc::new(horizon::process::Starter::default())),
+            fetcher: Some(fetcher),
             config,
             ..Opening::default()
         },
@@ -563,6 +562,11 @@ fn a_flow_is_carried_from_step_to_step_to_its_end() {
     assert_eq!(sessions.len(), 2, "{log:?}");
     assert_eq!((sessions[0].0, sessions[1].0), ("writer", "reviewer"));
     assert_ne!(sessions[0].1, sessions[1].1);
+    // Each is told its role before the first it is asked, and not again.
+    let told = opened.told_roles();
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert!(told[0].ends_with(" write #1)"), "{told:?}");
+    assert!(told[1].ends_with(" review #1)"), "{told:?}");
     // And both ended with the flow.
     opened.until("the sessions ended", || opened.closed() == 2);
 }
@@ -1291,6 +1295,8 @@ fn a_session_kept_across_flows_is_the_next_flows_too() {
         opened.session_of(first, "writer"),
         opened.session_of(second, "writer")
     );
+    // It is told its role once, by the first: a writer is for each flow.
+    assert_eq!(opened.told_roles().len(), 3);
     // It was started by the route it is declared with, by the first.
     let route = |flow| {
         (opened.routes(flow).into_iter())
@@ -1436,6 +1442,15 @@ impl Opened {
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
             .filter(|request| request["method"] == method)
             .map(|request| request["params"].clone())
+            .collect()
+    }
+
+    /// The prompts that told a session its role, in order.
+    fn told_roles(&self) -> Vec<String> {
+        (self.requests("session/prompt").iter())
+            .filter_map(|asked| asked["prompt"][0]["text"].as_str())
+            .filter(|text| text.starts_with("Your role in this session:\n\n"))
+            .map(str::to_string)
             .collect()
     }
 

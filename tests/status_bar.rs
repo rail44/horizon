@@ -3,7 +3,6 @@
 //! they do not fit.
 
 use horizon_ui::testing::Driven;
-use std::path::Path;
 
 use horizon::workspace::{Opening, Shell};
 use horizon_control::contract::EnvelopeBody;
@@ -28,8 +27,8 @@ fn open() -> Opened {
         800,
         Opening {
             extensions: vec![
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("target/wasm32-wasip2/debug/horizon_status_bar_plugin.wasm"),
+                support::package_dir()
+                    .join("target/wasm32-wasip3/debug/horizon_status_bar_plugin.wasm"),
             ],
             ..Opening::default()
         },
@@ -201,8 +200,8 @@ fn a_status_bar_used_in_place_of_the_shells_is_shown_there() {
     let directory = std::env::temp_dir().join(format!("hzb-status-bar-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let tried = directory.join("tried.wasm");
-    let built = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("target/wasm32-wasip2/debug/horizon_status_bar_plugin.wasm");
+    let built =
+        support::package_dir().join("target/wasm32-wasip3/debug/horizon_status_bar_plugin.wasm");
     std::fs::copy(built, &tried).unwrap();
 
     let opened = open();

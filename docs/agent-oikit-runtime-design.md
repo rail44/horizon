@@ -99,7 +99,7 @@ ACP の側は、セッションの時機ごとに部品を呼ぶ(`Part`): 見せ
 
 ## 移行
 
-このランタイムは前のランタイム(rig の上のもの)を置き換えた。前の記録(JSONL のイベントログと DuckDB の projection)は読まない。Horizon とエージェントの間は ACP だけで、シェルはエージェントのクレートをリンクせず、`[extension.agent.agents.<name>] command` のプログラム、なければこのバイナリを子として起動する(`src/agent_program.rs`)。
+このランタイムは前のランタイム(rig の上のもの)を置き換えた。前の記録(JSONL のイベントログと DuckDB の projection)は読まない。Horizon とエージェントの間は ACP だけで、シェルはエージェントのクレートをリンクせず、`[extension.agent.agents.<name>] command` のプログラム、なければこのバイナリを子として起動する(`src/process.rs`)。
 
 ### ワークスペースと ACP の版
 

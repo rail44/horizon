@@ -6,7 +6,7 @@ use super::*;
 
 impl super::horizon::ui::desktop::Host for State {
     fn open_url(&mut self, url: String) -> wasmtime::Result<()> {
-        self.ask(Asked::OpenUrl(url));
+        self.ask(Asked::OpenUrl(url, super::driving::by_person()));
         Ok(())
     }
 }
@@ -77,15 +77,28 @@ fn seed_of(carried: super::horizon::ui::theme::Seed) -> wasmtime::Result<Seed> {
     })
 }
 
+impl State {
+    /// Refused where the theme is not given: its manifest does not say it
+    /// changes it, or whoever shows it does not give it.
+    fn themed(&self) -> wasmtime::Result<()> {
+        match self.theme {
+            Some(_) => Ok(()),
+            None => Err(wasmtime::Error::msg(
+                "the theme is not given to this plugin",
+            )),
+        }
+    }
+}
+
 impl super::horizon::ui::theme::Host for State {
     fn path(&mut self) -> wasmtime::Result<Option<String>> {
-        self.may("theme", "path")?;
+        self.themed()?;
         let path = (self.theme.as_ref()).and_then(|(_, path)| path.as_ref());
         Ok(path.map(|path| path.to_string_lossy().into_owned()))
     }
 
     fn apply(&mut self, seed: super::horizon::ui::theme::Seed) -> wasmtime::Result<()> {
-        self.may("theme", "apply")?;
+        self.themed()?;
         let seed = seed_of(seed)?;
         self.ask(Asked::ApplyTheme(seed));
         Ok(())
@@ -100,7 +113,6 @@ impl<T: Send> super::horizon::ui::theme::HostWithStore<T> for HasSelf<State> {
         StreamReader<super::horizon::ui::theme::Seed>,
     )> {
         let state = host.get();
-        state.may("theme", "theme")?;
         let (feed, _) = (state.theme.as_ref())
             .ok_or_else(|| wasmtime::Error::msg("the theme is not given to this plugin"))?;
         let feed = feed.clone();
@@ -115,7 +127,7 @@ impl<T: Send> super::horizon::ui::theme::HostWithStore<T> for HasSelf<State> {
         let (answer, answered) = tokio::sync::oneshot::channel();
         accessor.with(|mut access| -> wasmtime::Result<()> {
             let state = access.get();
-            state.may("theme", "save")?;
+            state.themed()?;
             state.ask(Asked::SaveTheme(seed, answer));
             Ok(())
         })?;
@@ -133,14 +145,12 @@ impl super::horizon::ui::settings::Host for State {}
 /// for how that went.
 async fn put_setting<T: Send>(
     accessor: &Accessor<T, HasSelf<State>>,
-    item: &str,
     key: Vec<String>,
     value: Option<toml::Value>,
 ) -> wasmtime::Result<Result<(), String>> {
     let (answer, answered) = tokio::sync::oneshot::channel();
     accessor.with(|mut access| -> wasmtime::Result<()> {
         let state = access.get();
-        state.may("settings", item)?;
         state.ask(Asked::PutSetting(key, value, answer));
         Ok(())
     })?;
@@ -154,7 +164,6 @@ impl<T: Send> super::horizon::ui::settings::HostWithStore<T> for HasSelf<State> 
         mut host: wasmtime::component::Access<'_, T, Self>,
     ) -> wasmtime::Result<(String, StreamReader<String>)> {
         let state = host.get();
-        state.may("settings", "settings")?;
         let feed = (state.settings.clone())
             .ok_or_else(|| wasmtime::Error::msg("its settings are not given to this plugin"))?;
         feed.given(&mut host)
@@ -166,7 +175,7 @@ impl<T: Send> super::horizon::ui::settings::HostWithStore<T> for HasSelf<State> 
         value: String,
     ) -> wasmtime::Result<Result<(), String>> {
         match crate::extension_settings::value_of(&value) {
-            Ok(value) => put_setting(accessor, "set", key, Some(value)).await,
+            Ok(value) => put_setting(accessor, key, Some(value)).await,
             Err(error) => Ok(Err(error)),
         }
     }
@@ -175,16 +184,14 @@ impl<T: Send> super::horizon::ui::settings::HostWithStore<T> for HasSelf<State> 
         accessor: &Accessor<T, Self>,
         key: Vec<String>,
     ) -> wasmtime::Result<Result<(), String>> {
-        put_setting(accessor, "remove", key, None).await
+        put_setting(accessor, key, None).await
     }
 }
 
 impl State {
     pub(super) fn agent_program(
         &self,
-        item: &str,
     ) -> wasmtime::Result<&Arc<crate::agent_program::AgentProgram>> {
-        self.may("agent-program", item)?;
         (self.agent_program.as_ref())
             .ok_or_else(|| wasmtime::Error::msg("the agent's program is not given to this plugin"))
     }
@@ -192,8 +199,8 @@ impl State {
 
 impl super::horizon::ui::agent_program::Host for State {
     fn own_agent(&mut self) -> wasmtime::Result<Option<super::horizon::ui::agent_program::Agent>> {
-        self.may("agent-program", "own-agent")?;
-        // (None where no program is given: `start` says so.)
+        // (None where no agent's program is given: `mcp_servers` says
+        // so.)
         Ok(self.agent_program.as_ref().map(|program| {
             let own = &program.own;
             let program = own.program.to_string_lossy().into_owned();
@@ -204,15 +211,10 @@ impl super::horizon::ui::agent_program::Host for State {
         }))
     }
 
-    fn platform(&mut self) -> wasmtime::Result<String> {
-        self.may("agent-program", "platform")?;
-        Ok(crate::agent_program::platform())
-    }
-
     fn mcp_servers(
         &mut self,
     ) -> wasmtime::Result<Vec<super::horizon::ui::agent_program::McpServer>> {
-        let program = self.agent_program("mcp-servers")?;
+        let program = self.agent_program()?;
         Ok((program.mcp_servers.iter())
             .map(|server| super::horizon::ui::agent_program::McpServer {
                 name: server.name.clone(),
@@ -231,46 +233,28 @@ async fn permitted<T: Send>(
     accessor: &Accessor<T, HasSelf<State>>,
     reach: crate::permits::Reach,
 ) -> Result<(), String> {
-    let asking = accessor.with(|mut access| {
-        let state = access.get();
-        asking(state.permits.as_ref(), reach, |asked| state.ask(asked))
-    })?;
-    answered(asking).await
-}
-
-/// Whether a plugin that may reach what `reaching` says may `reach`: at
-/// once (none), or once its person has answered what `ask` leaves to be
-/// asked of them. An error is why it may not.
-pub(super) fn asking(
-    reaching: Option<&Reaching>,
-    reach: crate::permits::Reach,
-    ask: impl FnOnce(Asked),
-) -> Result<Option<Answer>, String> {
     use crate::permits::Standing;
-    let Some(reaching) = reaching else {
-        return Err("nobody is there to permit this plugin".to_string());
-    };
-    match (reaching.permits).standing(&reaching.extension, &reaching.declared, &reach) {
-        Standing::Permitted => Ok(None),
-        Standing::Unsaid(why) => Err(why),
-        Standing::Unasked => {
-            let (answer, answered) = tokio::sync::oneshot::channel();
-            ask(Asked::Permit(reach, answer));
-            Ok(Some(answered))
+    let asked = accessor.with(|mut access| {
+        let state = access.get();
+        let Some(reaching) = &state.permits else {
+            return Err("nobody is there to permit this plugin".to_string());
+        };
+        let standing = (reaching.permits).standing(&reaching.extension, &reaching.declared, &reach);
+        match standing {
+            Standing::Permitted => Ok(None),
+            Standing::Unsaid(why) => Err(why),
+            Standing::Unasked => {
+                let (answer, answered) = tokio::sync::oneshot::channel();
+                state.ask(Asked::Permit(reach, answer));
+                Ok(Some(answered))
+            }
         }
-    }
-}
-
-/// A person's answer, as it comes.
-pub(super) type Answer = tokio::sync::oneshot::Receiver<Result<(), String>>;
-
-/// Whether what [`asking`] gave is permitted, once it is answered.
-pub(super) async fn answered(asking: Option<Answer>) -> Result<(), String> {
-    match asking {
+    })?;
+    match asked {
         None => Ok(()),
         // (Whoever shows the plugin asks its person once the poll this
         // was asked in is over.)
-        Some(answer) => (answer.await)
+        Some(answered) => (answered.await)
             .unwrap_or_else(|_| Err("nobody is there to permit this plugin".to_string())),
     }
 }
@@ -282,13 +266,12 @@ impl<T: Send> super::horizon::ui::process::HostWithStore<T> for HasSelf<State> {
         accessor: &Accessor<T, Self>,
         name: String,
         command: Vec<String>,
-    ) -> wasmtime::Result<Result<Resource<crate::agent_program::AgentProcess>, String>> {
-        let program = accessor.with(|mut access| -> wasmtime::Result<_> {
+    ) -> wasmtime::Result<Result<Resource<crate::process::Process>, String>> {
+        let starter = accessor.with(|mut access| -> wasmtime::Result<_> {
             let state = access.get();
-            state.may("process", "start")?;
-            Ok(state.agent_program.clone())
+            Ok(state.starter.clone())
         })?;
-        let Some(program) = program else {
+        let Some(starter) = starter else {
             return Ok(Err("no program is given to this plugin".to_string()));
         };
         if command.is_empty() {
@@ -300,7 +283,7 @@ impl<T: Send> super::horizon::ui::process::HostWithStore<T> for HasSelf<State> {
         if let Err(why) = permitted(accessor, reach).await {
             return Ok(Err(why));
         }
-        accessor.with(|mut access| match program.start(&name, &command) {
+        accessor.with(|mut access| match starter.start(&name, &command) {
             Ok(process) => Ok(Ok(access.get().table.push(process)?)),
             Err(error) => Ok(Err(error)),
         })
@@ -308,18 +291,12 @@ impl<T: Send> super::horizon::ui::process::HostWithStore<T> for HasSelf<State> {
 }
 
 impl super::horizon::ui::process::HostProcess for State {
-    fn close(
-        &mut self,
-        process: Resource<crate::agent_program::AgentProcess>,
-    ) -> wasmtime::Result<()> {
+    fn close(&mut self, process: Resource<crate::process::Process>) -> wasmtime::Result<()> {
         self.table.get_mut(&process)?.close();
         Ok(())
     }
 
-    fn drop(
-        &mut self,
-        process: Resource<crate::agent_program::AgentProcess>,
-    ) -> wasmtime::Result<()> {
+    fn drop(&mut self, process: Resource<crate::process::Process>) -> wasmtime::Result<()> {
         self.table.delete(process)?;
         Ok(())
     }
@@ -328,7 +305,7 @@ impl super::horizon::ui::process::HostProcess for State {
 impl<T: Send> super::horizon::ui::process::HostProcessWithStore<T> for HasSelf<State> {
     fn read(
         mut host: wasmtime::component::Access<'_, T, Self>,
-        process: Resource<crate::agent_program::AgentProcess>,
+        process: Resource<crate::process::Process>,
     ) -> wasmtime::Result<StreamReader<u8>> {
         let output = host.get().table.get(&process)?.output();
         StreamReader::new(host, process_streams::OutputBytes(output))
@@ -336,7 +313,7 @@ impl<T: Send> super::horizon::ui::process::HostProcessWithStore<T> for HasSelf<S
 
     fn write(
         mut host: wasmtime::component::Access<'_, T, Self>,
-        process: Resource<crate::agent_program::AgentProcess>,
+        process: Resource<crate::process::Process>,
         data: StreamReader<u8>,
     ) -> wasmtime::Result<()> {
         let input = host.get().table.get(&process)?.input();
@@ -345,7 +322,7 @@ impl<T: Send> super::horizon::ui::process::HostProcessWithStore<T> for HasSelf<S
 
     async fn superseded(
         accessor: &Accessor<T, Self>,
-        process: Resource<crate::agent_program::AgentProcess>,
+        process: Resource<crate::process::Process>,
     ) -> wasmtime::Result<bool> {
         accessor.with(|mut access| Ok(access.get().table.get(&process)?.superseded()))
     }
@@ -369,8 +346,7 @@ impl super::horizon::ui::jobs::HostJob for State {
 }
 
 impl State {
-    fn ask_of_session(&mut self, item: &str, ask: SessionAsk) -> wasmtime::Result<()> {
-        self.may("session-control", item)?;
+    fn ask_of_session(&mut self, ask: SessionAsk) -> wasmtime::Result<()> {
         if !self.sessions {
             return Err(wasmtime::Error::msg(
                 "the sessions are not given to this plugin",
@@ -385,37 +361,27 @@ impl super::horizon::ui::sessions::Host for State {}
 
 impl super::horizon::ui::session_control::Host for State {
     fn show(&mut self, id: String) -> wasmtime::Result<()> {
-        self.ask_of_session("show", SessionAsk::Show(id))
+        self.ask_of_session(SessionAsk::Show(id))
     }
 
     fn terminate(&mut self, id: String) -> wasmtime::Result<()> {
-        self.ask_of_session("terminate", SessionAsk::Terminate(id))
-    }
-
-    fn terminate_with_derived(&mut self, id: String) -> wasmtime::Result<()> {
-        self.ask_of_session(
-            "terminate-with-derived",
-            SessionAsk::TerminateWithDerived(id),
-        )
+        self.ask_of_session(SessionAsk::Terminate(id))
     }
 
     fn open_terminal(&mut self, id: String) -> wasmtime::Result<()> {
-        self.ask_of_session("open-terminal", SessionAsk::OpenTerminal(id))
+        self.ask_of_session(SessionAsk::OpenTerminal(id))
     }
 
     fn begin(&mut self, was: String, id: String) -> wasmtime::Result<()> {
-        self.ask_of_session("begin", SessionAsk::Begin { was, is: id })
+        self.ask_of_session(SessionAsk::Begin { was, is: id })
     }
 
     fn open(&mut self, extension: String, id: String, beside: String) -> wasmtime::Result<()> {
-        self.ask_of_session(
-            "open",
-            SessionAsk::Open {
-                extension,
-                id,
-                beside,
-            },
-        )
+        self.ask_of_session(SessionAsk::Open {
+            extension,
+            id,
+            beside,
+        })
     }
 }
 
@@ -430,9 +396,8 @@ impl super::horizon::ui::keys::Host for State {}
 
 impl<T: Send> super::horizon::ui::keys::HostWithStore<T> for HasSelf<State> {
     fn focused(
-        mut host: wasmtime::component::Access<'_, T, Self>,
+        host: wasmtime::component::Access<'_, T, Self>,
     ) -> wasmtime::Result<(Focus, StreamReader<Focus>)> {
-        host.get().may("keys", "focused")?;
         let focus = |page: &horizon_ui::Page| Focus {
             kept: (page.focused_kept().into_iter())
                 .map(|(keys, alone)| super::horizon::ui::keys::Kept { keys, alone })
@@ -449,7 +414,6 @@ impl<T: Send> super::horizon::ui::keys::HostWithStore<T> for HasSelf<State> {
 
 impl super::horizon::ui::workspace::Host for State {
     fn set_cursor(&mut self, view: u64, session: Option<String>) -> wasmtime::Result<()> {
-        self.may("workspace", "set-cursor")?;
         self.workspace()?;
         let node = self.own(view)?;
         match session.is_some() {
@@ -466,7 +430,6 @@ impl<T: Send> super::horizon::ui::workspace::HostWithStore<T> for HasSelf<State>
         mut host: wasmtime::component::Access<'_, T, Self>,
     ) -> wasmtime::Result<(WorkspaceState, StreamReader<WorkspaceState>)> {
         let state = host.get();
-        state.may("workspace", "workspace")?;
         let feed = state.workspace()?.clone();
         feed.given(&mut host)
     }
@@ -476,7 +439,6 @@ impl super::horizon::ui::modal::Host for State {}
 
 impl super::horizon::ui::modal::HostModal for State {
     fn new(&mut self, node: u64) -> wasmtime::Result<Resource<ModalShown>> {
-        self.may("modal", "modal")?;
         if !self.modal {
             return Err(wasmtime::Error::msg(
                 "a view over the workspace is not given to this plugin",
@@ -553,7 +515,6 @@ impl<T: Send> super::finder_imports::horizon::ui::finder::HostWithStore<T> for H
         let (answer, answered) = tokio::sync::oneshot::channel();
         accessor.with(|mut access| -> wasmtime::Result<()> {
             let state = access.get();
-            state.may("finder", "list-files")?;
             state.ask(Asked::ListFiles(session_id, answer));
             Ok(())
         })?;
@@ -577,29 +538,36 @@ impl<T: Send> super::finder_imports::horizon::ui::finder::HostWithStore<T> for H
         }))
     }
 
-    async fn read_file(
+    async fn directory(
         accessor: &Accessor<T, Self>,
         session_id: String,
-        path: String,
-        most: u64,
-    ) -> wasmtime::Result<Result<Vec<u8>, super::finder_imports::horizon::ui::finder::Unread>> {
-        use super::finder_imports::horizon::ui::finder::Unread;
+    ) -> wasmtime::Result<Result<Resource<wasmtime_wasi::filesystem::Descriptor>, String>> {
+        use wasmtime_wasi::filesystem::{Descriptor, Dir, OpenMode};
 
         let (answer, answered) = tokio::sync::oneshot::channel();
         accessor.with(|mut access| -> wasmtime::Result<()> {
             let state = access.get();
-            state.may("finder", "read-file")?;
-            state.ask(Asked::ReadFile(session_id, path, most, answer));
+            state.ask(Asked::Directory(session_id, answer));
             Ok(())
         })?;
-        Ok(match answered.await {
-            Ok(Ok(bytes)) => Ok(bytes),
-            Ok(Err(FinderUnread::TooLarge(size))) => Err(Unread::TooLarge(size)),
-            Ok(Err(FinderUnread::Refused(why))) => Err(Unread::Refused(why)),
-            Err(_) => Err(Unread::Refused(
-                "the finder is not given to this plugin".to_string(),
-            )),
-        })
+        let directory = match answered.await {
+            Ok(Ok(directory)) => directory,
+            Ok(Err(why)) => return Ok(Err(why)),
+            Err(_) => return Ok(Err("the finder is not given to this plugin".to_string())),
+        };
+        let opened = match std::fs::File::open(&directory) {
+            Ok(opened) => opened,
+            Err(error) => return Ok(Err(format!("{}: {error}", directory.display()))),
+        };
+        // (Read-only: what is under it is held under it by the
+        // descriptor, links too.)
+        let dir = Dir::new(
+            opened,
+            wasmtime_wasi::FsPerms::ReadOnly,
+            OpenMode::READ,
+            false,
+        );
+        accessor.with(|mut access| Ok(Ok(access.get().table.push(Descriptor::Dir(dir))?)))
     }
 }
 

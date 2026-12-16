@@ -70,17 +70,24 @@ fn lines_around(before: &str, span: Range<usize>) -> Range<usize> {
     start..end
 }
 
+/// How many lines `old` and `new` share at the start, and at the end of
+/// what is left: the lines of either that a change leaves as they are.
+fn shared_ends(old: &[&str], new: &[&str]) -> (usize, usize) {
+    let prefix = (old.iter().zip(new)).take_while(|(a, b)| a == b).count();
+    let suffix = (old[prefix..].iter().rev())
+        .zip(new[prefix..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    (prefix, suffix)
+}
+
 /// The patch of writing `after` to `path`, which held `before` (`None`:
 /// the write created it). The lines both share at the start and the end
 /// are kept; what is between is replaced whole.
 pub(super) fn written(path: &Path, before: Option<&str>, after: &str) -> Option<String> {
     let old = lines_of(before.unwrap_or_default());
     let new = lines_of(after);
-    let prefix = (old.iter().zip(&new)).take_while(|(a, b)| a == b).count();
-    let suffix = (old[prefix..].iter().rev())
-        .zip(new[prefix..].iter().rev())
-        .take_while(|(a, b)| a == b)
-        .count();
+    let (prefix, suffix) = shared_ends(&old, &new);
     let change = LineChange {
         old_start: prefix,
         old_count: old.len() - prefix - suffix,
@@ -124,11 +131,7 @@ fn line_change(
         ),
     };
     let old_start = before[..block_start].matches('\n').count();
-    let prefix = (old.iter().zip(&new)).take_while(|(a, b)| a == b).count();
-    let suffix = (old[prefix..].iter().rev())
-        .zip(new[prefix..].iter().rev())
-        .take_while(|(a, b)| a == b)
-        .count();
+    let (prefix, suffix) = shared_ends(&old, &new);
     let old_count = old.len() - prefix - suffix;
     let new: Vec<String> = (new[prefix..new.len() - suffix].iter())
         .map(|line| line.to_string())

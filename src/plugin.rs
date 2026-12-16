@@ -108,8 +108,4 @@ pub struct Begins {
 #[derive(Clone, Debug)]
 pub struct Running {
     pub session: horizon_workspace::SessionId,
-    /// Where it works.
-    pub directory: Option<std::path::PathBuf>,
-    /// The session it was derived from.
-    pub parent: Option<horizon_workspace::SessionId>,
 }

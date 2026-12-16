@@ -7,7 +7,7 @@
 //! `scripts/extensions.sh build`.
 
 use horizon_ui::testing::Driven;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use horizon::workspace::{Opening, Shell};
 use horizon_control::contract::{EnvelopeBody, Invoke};
@@ -99,7 +99,7 @@ fn open_in(
     // Only the extensions these use, as each one read takes a while: the
     // wiki, and the agent's, which provides the wiki its sessions
     // (`horizon-ext:agent/sessions`).
-    let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/wasm32-wasip2/debug");
+    let built = support::package_dir().join("target/wasm32-wasip3/debug");
     let extensions = vec![
         built.join("horizon_wiki_plugin.wasm"),
         built.join("horizon_agent_plugin.wasm"),
@@ -111,12 +111,16 @@ fn open_in(
         let permitted = support::permitting("agent", agent).grants.extension;
         config.grants.extension.extend(permitted);
     }
+    let starter = agent
+        .as_ref()
+        .map(|_| std::sync::Arc::new(horizon::process::Starter::default()));
     let (app, shell, _) = support::open_shell(
         width,
         700,
         Opening {
             extensions,
             agent_program: agent.map(std::sync::Arc::new),
+            starter,
             config,
             ..Opening::default()
         },
@@ -365,6 +369,32 @@ fn a_comment_sent_starts_a_thread_on_the_passage() {
     );
 }
 
+/// Enter pressed twice before the comment it sends is written writes it
+/// once.
+#[test]
+fn a_comment_sent_twice_at_once_is_written_once() {
+    use horizon_ui::blitz_traits::events::{BlitzKeyEvent, KeyState, UiEventData};
+
+    let opened = open("twice");
+    opened.commenting();
+    opened.commit("Which helper?");
+    for _ in 0..2 {
+        opened.app.dispatch(UiEventData::KeyDown(BlitzKeyEvent {
+            text: None,
+            key: Key::Named(NamedKey::Enter),
+            code: keyboard_types::Code::Enter,
+            modifiers: keyboard_types::Modifiers::default(),
+            location: keyboard_types::Location::Standard,
+            is_auto_repeating: false,
+            is_composing: false,
+            state: KeyState::Pressed,
+        }));
+    }
+    opened.until("the thread", || !opened.all("thread").is_empty());
+    opened.settle();
+    assert_eq!(opened.threads().len(), 1);
+}
+
 /// The pane has room for a margin: the thread is beside the text, level
 /// with the block its passage is in.
 #[test]
@@ -477,7 +507,7 @@ fn a_selection_in_a_lists_item_is_read_as_its_text() {
 
 #[test]
 fn a_comment_is_answered_by_the_threads_agent_session() {
-    let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/horizon-scripted-agent");
+    let program = support::package_dir().join("target/debug/horizon-scripted-agent");
     assert!(
         program.is_file(),
         "no {}: run `cargo build --workspace` first",

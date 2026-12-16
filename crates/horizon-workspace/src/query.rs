@@ -158,7 +158,7 @@ impl Workspace {
 
     /// Every pane that exists anywhere in the workspace, across every tab
     /// -- not just the active tab's visible ones. Used to prune per-pane UI
-    /// state keyed by `PaneId` (`src/workspace/session_lifecycle.rs`) once
+    /// state keyed by `PaneId` (`src/workspace/mod.rs`) once
     /// a pane is gone for good, regardless of which close/terminate path
     /// removed it.
     pub fn all_pane_ids(&self) -> std::collections::HashSet<PaneId> {
@@ -196,9 +196,7 @@ impl Workspace {
     /// [`active_session_id`]: the shell's `Terminate Active Session`
     /// resolves through it so that terminating inside workspace mode hits
     /// the pane under the
-    /// cursor rather than whichever pane still holds keyboard focus,
-    /// mirroring how the agent commands (`active_agent_session`) already
-    /// resolve through [`cursor_pane_id`] instead of the focused pane.
+    /// cursor rather than whichever pane still holds keyboard focus.
     ///
     /// [`cursor_pane_id`]: Self::cursor_pane_id
     /// [`active_session_id`]: Self::active_session_id
@@ -264,7 +262,6 @@ impl Workspace {
                 title: session.title.clone(),
                 attached: self.session_is_referenced(session.id),
                 directory: session.directory.clone(),
-                parent_session_id: session.parent_session_id,
                 activity: session.activity.clone(),
             })
             .collect()
@@ -341,20 +338,6 @@ impl Workspace {
             .and_then(|pane_id| self.pane(pane_id))
             .map(|pane| self.pane_title(pane))
             .unwrap_or_else(|| "none".to_string())
-    }
-
-    /// Test-only now: no production caller resolves a pane's title by
-    /// visible index anymore. `pane_title_for` is the `PaneId`-keyed
-    /// counterpart, though
-    /// it too currently has no production caller of its own -- the
-    /// `workspace_snapshot` payload's pane titles go through
-    /// `pane_summaries`/`pane_title(&Pane)` instead
-    /// (`crates/horizon-workspace/src/snapshot.rs`).
-    #[cfg(test)]
-    pub fn visible_pane_title(&self, index: usize) -> Option<String> {
-        self.visible_panes()
-            .get(index)
-            .map(|pane| self.pane_title(pane))
     }
 
     pub(crate) fn visible_pane_ids(&self) -> Vec<PaneId> {

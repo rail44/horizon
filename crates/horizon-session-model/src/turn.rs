@@ -93,6 +93,14 @@ pub fn nth(messages: &[Value], marker: &str, nth: usize) -> Option<Ended> {
     })
 }
 
+/// Whether the session whose `messages` these are has been asked anything.
+pub fn begun(messages: &[Value]) -> bool {
+    (messages.iter())
+        .filter(|message| message["method"] == "session/update")
+        .filter_map(|message| message["params"]["update"]["sessionUpdate"].as_str())
+        .any(|kind| matches!(kind, "user_message" | "user_message_chunk"))
+}
+
 /// Whether the session rests after `message` (one of its own), no turn of
 /// it being under way, where the message says either.
 pub fn rests(message: &Value) -> Option<bool> {
@@ -246,6 +254,13 @@ mod tests {
             turn("do it (mark)", "which branch?")
         );
         assert_eq!(nth(&messages, "(none)", 0), None);
+    }
+
+    #[test]
+    fn a_session_has_begun_once_it_was_asked() {
+        assert!(!begun(&[idle()]));
+        assert!(!begun(&[idle(), says("agent", "a1", "hello")]));
+        assert!(begun(&[idle(), says("user", "u1", "do it")]));
     }
 
     #[test]

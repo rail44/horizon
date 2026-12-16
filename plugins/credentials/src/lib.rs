@@ -26,14 +26,13 @@
 use std::collections::BTreeMap;
 
 use horizon_ui::guest::bindings::horizon::ui::{process, settings};
-use horizon_ui::guest::http;
+use horizon_ui::guest::fetch;
 use serde::Deserialize;
 
 #[horizon_ui::plugin(
     name = "credentials",
     title = "Credentials",
     access(fetch = ["*"], start = true),
-    uses = ["settings", "process"],
     provides = ["http"]
 )]
 mod credentials {
@@ -104,11 +103,11 @@ async fn send(
         "authorization".to_string(),
         format!("Bearer {key}").into_bytes(),
     ));
-    let answer = http::send(method, url, &sent, body.into_bytes()).await?;
+    let answer = fetch::send(method, url, &sent, body.into_bytes()).await?;
     let headers = (answer.headers.into_iter())
         .map(|(name, value)| (name, String::from_utf8_lossy(&value).into_owned()))
         .collect();
-    let body = http::read_all(answer.body).await;
+    let body = fetch::read_all(answer.body).await;
     let body = String::from_utf8(body).map_err(|_| format!("{url}: the answer is not text"))?;
     Ok((answer.status, headers, body))
 }
@@ -123,7 +122,7 @@ async fn key(command: &[String], name: &str) -> Result<String, String> {
     run.push(name.to_string());
     let process = process::start("credentials".to_string(), run).await?;
     process.close();
-    let written = http::read_all(process.read()).await;
+    let written = fetch::read_all(process.read()).await;
     drop(process);
     let written = String::from_utf8(written)
         .map_err(|_| format!("the command gave the key {name} as no text"))?;

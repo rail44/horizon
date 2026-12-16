@@ -507,8 +507,6 @@ interface sessions {
         attached: bool,
         directory: option<string>,
         project: option<project>,
-        /// The session it was derived from.
-        parent: option<string>,
         /// What it is doing, while that is known.
         activity: option<activity>,
     }
@@ -524,9 +522,6 @@ interface session-control {
 
     /// Ends a session, and what runs in it.
     terminate: func(id: string);
-
-    /// Ends a session and every session derived from it.
-    terminate-with-derived: func(id: string);
 
     /// A new terminal that starts in the session's directory.
     open-terminal: func(id: string);
@@ -671,7 +666,7 @@ interface status-bar {
 interface agent-program {
     /// An agent a session can be of.
     record agent {
-        /// What it is named by: `horizon`.
+        /// What it is named by: `rad-agent`.
         name: string,
         /// Its program, then its arguments.
         command: list<string>,
@@ -691,9 +686,6 @@ interface agent-program {
 
     /// Horizon's own agent; none where the shell has no program for it.
     own-agent: func() -> option<agent>;
-    /// The machine as the ACP registry names a binary's target
-    /// (`linux-x86_64`, `darwin-aarch64`, ...).
-    platform: func() -> string;
     mcp-servers: func() -> list<mcp-server>;
 }
 
@@ -794,8 +786,6 @@ interface hosted-sessions {
     record session-start {
         /// The directory it works in.
         directory: string,
-        /// Text added to its instructions.
-        instructions: option<string>,
         /// What it is first told.
         prompt: option<string>,
         /// Which of its kind's own it is to be of (for an agent session,
@@ -833,6 +823,8 @@ interface jobs {
 /// start with a dot are listed; links are followed only into the
 /// directory.
 interface finder {
+    use wasi:filesystem/types@0.3.0.{descriptor};
+
     /// How a listing ended.
     enum listing-end {
         /// Every entry was looked at.
@@ -874,22 +866,11 @@ interface finder {
     /// call beyond the shell's limits on listings under way.
     list-files: async func(session-id: string) -> result<listing, string>;
 
-    /// Why a file was not read.
-    variant unread {
-        /// It is larger than was asked for, or than the shell hands over:
-        /// its size in bytes.
-        too-large(u64),
-        /// It is not there, cannot be read, or is not one the calling
-        /// extension may read.
-        refused(string),
-    }
-
-    /// Reads the file at `path`, as a listing of `session-id`'s files gave
-    /// it: a file under the directory the shell started the session in,
-    /// which the calling extension hosts, and nothing a link leads to
-    /// outside that directory. One larger than `most` bytes, or than the
-    /// shell's own limit, is not read: its size is told.
-    read-file: async func(session-id: string, path: string, most: u64) -> result<list<u8>, unread>;
+    /// The directory the shell started the session `session-id` in, to
+    /// read the files a listing gives under it with `wasi:filesystem`:
+    /// read-only, and nothing a link leads to outside it is reached
+    /// through it. A session is refused as `list-files` refuses it.
+    directory: async func(session-id: string) -> result<descriptor, string>;
 }
 
 /// What a plugin imports of the finder (`finder`), which a plugin's world
@@ -900,11 +881,11 @@ world finder-imports {
     import finder;
 }
 
-/// What a plugin imports of `wasi:http` (WASI 0.3): requests to the
-/// network, each host it goes to permitted by its person
-/// (`docs/extension-boundary-design.md`). It is a world of its own, as
-/// `finder-imports` is: its types are WASI's, not this package's.
-world http-imports {
+/// The standard interfaces the SDK binds for an extension: requests over
+/// HTTP, made by the shell, each host permitted by the extension's person
+/// (`docs/standard-interfaces-design.md`). Their WIT is in `deps`, as the
+/// shell's `wasmtime-wasi-http` implements it.
+world standard-imports {
     import wasi:http/client@0.3.0;
 }
 

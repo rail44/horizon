@@ -1,9 +1,8 @@
-//! The workspace domain model, shared by both shells: tabs, panes, the
-//! N-ary layout tree, session attachments, operations/queries,
-//! workspace-mode state, and spatial navigation. Deliberately
-//! framework-free (no floem, no gpui) — view projections live in each
-//! shell. `SessionId` lives here too: it is the identity the model
-//! attaches to panes, and the rest of each shell re-exports it.
+//! The workspace domain model: tabs, panes, the N-ary layout tree,
+//! session attachments, operations/queries, workspace-mode state, and
+//! spatial navigation. Deliberately framework-free (no Blitz) — view
+//! projections live in the shell. `SessionId` lives here too: it is the
+//! identity the model attaches to panes.
 
 mod arrange;
 pub mod commands;

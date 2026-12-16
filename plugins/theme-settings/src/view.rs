@@ -7,7 +7,7 @@
 //! (`horizon:ui/theme`). What a seed is, and the colors one comes to, are
 //! `horizon-theme`'s.
 
-use horizon_ui::Accessor;
+use horizon_ui::{Accessor, Setter};
 use std::rc::Rc;
 
 use horizon_components::{Button, ButtonKind, ColorPicker, Range, Select, Slider};
@@ -60,6 +60,9 @@ const CONTRAST_MAX: f64 = 15.;
 
 /// A group of the derived colors: its title, and rows of named colors.
 type Swatches = (&'static str, Vec<Vec<(&'static str, u32)>>);
+
+/// A change of the seed: what every control calls.
+type Change = Rc<dyn Fn(&dyn Fn(&mut Seed))>;
 
 /// Where a hue slot is among the accent's choices.
 fn slot_choice(slot: HueSlot) -> usize {
@@ -182,6 +185,18 @@ fn labeled(label: &str, control: El) -> El {
         .child(control)
 }
 
+/// What every part of the view shares: the seed, a change of it that each
+/// control calls, whether it is unsaved, and what the last save said.
+#[derive(Clone)]
+struct Shared {
+    seed: Accessor<Seed>,
+    dirty: Accessor<bool>,
+    set_dirty: Setter<bool>,
+    status: Accessor<Option<String>>,
+    set_status: Setter<Option<String>>,
+    change: Change,
+}
+
 /// Builds the view over the theme's seed as it is now.
 pub fn view() -> El {
     let (seed, set_seed) = signal(current());
@@ -195,21 +210,128 @@ pub fn view() -> El {
         set_status.set(None);
         host::apply(&carried(&seed.get_untracked()));
     };
-    let change = Rc::new(change);
-
-    let surface = {
-        let change = change.clone();
-        ColorPicker {
-            value: Accessor::from(move || rgb(seed.get().surface_base)),
-            on_change: Callback::new(move |color| {
-                change(&|seed| seed.surface_base = packed(color));
-            }),
-        }
-        .view()
+    let shared = Shared {
+        seed,
+        dirty,
+        set_dirty,
+        status,
+        set_status,
+        change: Rc::new(change),
     };
+
+    let seed_section = seed_section(shared.clone());
+    let header = header(shared.clone());
+    let preview = preview(shared);
+
+    el("div")
+        .class(styles::THEME_SETTINGS)
+        .attr("tabindex", "0")
+        .child(header)
+        .child(seed_section)
+        .child(preview)
+}
+
+/// Builds the header: the heading, the unsaved mark and the Save button
+/// beside it, then the path of the config file and, once a save has been
+/// tried, how it went.
+fn header(shared: Shared) -> El {
+    let dirty = shared.dirty;
+    let status = shared.status;
+    let path = host::path()
+        .unwrap_or_else(|| "no config path resolved (HOME/XDG_CONFIG_HOME unset)".to_string());
+    el("div")
+        .class(styles::HEADER)
+        .child(
+            el("div")
+                .class(styles::TOP)
+                .child(el("div").class(styles::HEADING).text("Theme Settings"))
+                .child(
+                    el("div")
+                        .class(styles::RIGHT)
+                        .when(
+                            move || dirty.get(),
+                            || {
+                                el("div")
+                                    .class((styles::SMALL, "unsaved"))
+                                    .text("● unsaved changes")
+                            },
+                        )
+                        .child(save_button(shared)),
+                ),
+        )
+        .child(el("div").class((styles::SMALL, styles::PATH)).text(&path))
+        .when(
+            move || status.get().is_some(),
+            move || {
+                el("div")
+                    .class((styles::SMALL, "status"))
+                    .text(move || status.get().unwrap_or_default())
+            },
+        )
+}
+
+/// Builds the Save button, whose press has the shell write the seed and
+/// the view say how that went.
+fn save_button(shared: Shared) -> El {
+    let seed = shared.seed;
+    let set_dirty = shared.set_dirty;
+    let set_status = shared.set_status;
+    Button {
+        label: "Save".into(),
+        kind: ButtonKind::Primary,
+        on_press: Some(Callback::new(move |()| {
+            // The shell writes it, and says how that went when it has.
+            let saving = carried(&seed.get_untracked());
+            horizon_ui::guest::spawn(async move {
+                match host::save(saving).await {
+                    Ok(path) => {
+                        set_dirty.set(false);
+                        set_status.set(Some(format!("Saved to {path}")));
+                    }
+                    Err(error) => set_status.set(Some(format!("Save failed: {error}"))),
+                }
+            });
+        })),
+        ..Default::default()
+    }
+    .class(styles::SAVE)
+}
+
+/// Builds the seed's section: the surface base, a picker for each hue, the
+/// accent and the text contrast, each labeled.
+fn seed_section(shared: Shared) -> El {
+    el("div")
+        .class(styles::SECTION)
+        .child(el("div").class(styles::SECTION_TITLE).text("Seed"))
+        .child(
+            el("div")
+                .class(styles::ROW)
+                .child(labeled("Surface Base", surface_picker(shared.clone()))),
+        )
+        .child(hue_pickers(shared.clone()))
+        .child(labeled("Accent", accent_choice(shared.clone())))
+        .child(labeled("Text Contrast", contrast_slider(shared)))
+}
+
+/// Builds the picker of the seed's surface base.
+fn surface_picker(shared: Shared) -> El {
+    let seed = shared.seed;
+    let change = shared.change;
+    ColorPicker {
+        value: Accessor::from(move || rgb(seed.get().surface_base)),
+        on_change: Callback::new(move |color| {
+            change(&|seed| seed.surface_base = packed(color));
+        }),
+    }
+    .view()
+}
+
+/// Builds the pickers of the seed's hues, each labeled, in a row.
+fn hue_pickers(shared: Shared) -> El {
+    let seed = shared.seed;
     let hues = el("div").class(styles::ROW);
     for slot in HueSlot::ALL {
-        let change = change.clone();
+        let change = shared.change.clone();
         let control = ColorPicker {
             value: Accessor::from(move || rgb(seed.get().hue(slot))),
             on_change: Callback::new(move |color| {
@@ -219,9 +341,14 @@ pub fn view() -> El {
         .view();
         hues.child(labeled(slot.label(), control));
     }
+    hues
+}
 
-    // The accent: one of the hues by name, or a color of its own, which
-    // has its picker only while it is the choice.
+/// Builds the accent's control: one of the hues by name, or a color of its
+/// own, which has its picker only while it is the choice.
+fn accent_choice(shared: Shared) -> El {
+    let seed = shared.seed;
+    let change = shared.change;
     let chosen = Accessor::from(move || match seed.get().accent {
         AccentValue::Slot(slot) => slot_choice(slot),
         AccentValue::Hex(_) => CUSTOM_CHOICE,
@@ -246,8 +373,8 @@ pub fn view() -> El {
             by_name(&|seed| seed.accent = accent);
         }),
     };
-    let by_color = change.clone();
-    let accent = el("div")
+    let by_color = change;
+    el("div")
         .class((styles::INLINE, styles::ACCENT))
         .child(accent_select)
         .when(
@@ -262,102 +389,41 @@ pub fn view() -> El {
                 }
                 .view()
             },
-        );
+        )
+}
 
+/// Builds the slider of the seed's text contrast, with what it is at.
+fn contrast_slider(shared: Shared) -> El {
+    let seed = shared.seed;
+    let change = shared.change;
     let contrast = Accessor::from(move || seed.get().text_contrast);
     let range = Range {
         min: TEXT_CONTRAST_FLOOR,
         max: CONTRAST_MAX,
         step: 0.1,
     };
-    let by_contrast = change.clone();
-    let contrast_slider = Slider {
+    let slider = Slider {
         value: contrast,
         range,
         on_change: Callback::new(move |value| {
-            by_contrast(&|seed| seed.text_contrast = Seed::clamp_contrast(value));
+            change(&|seed| seed.text_contrast = Seed::clamp_contrast(value));
         }),
     };
-
-    let path = host::path()
-        .unwrap_or_else(|| "no config path resolved (HOME/XDG_CONFIG_HOME unset)".to_string());
-    let header = el("div")
-        .class(styles::HEADER)
+    el("div")
+        .class((styles::INLINE, styles::CONTRAST))
+        .child(slider)
         .child(
             el("div")
-                .class(styles::TOP)
-                .child(el("div").class(styles::HEADING).text("Theme Settings"))
-                .child(
-                    el("div")
-                        .class(styles::RIGHT)
-                        .when(
-                            move || dirty.get(),
-                            || {
-                                el("div")
-                                    .class((styles::SMALL, "unsaved"))
-                                    .text("● unsaved changes")
-                            },
-                        )
-                        .child(
-                            Button {
-                                label: "Save".into(),
-                                kind: ButtonKind::Primary,
-                                on_press: Some(Callback::new(move |()| {
-                                    // The shell writes it, and says how
-                                    // that went when it has.
-                                    let saving = carried(&seed.get_untracked());
-                                    horizon_ui::guest::spawn(async move {
-                                        match host::save(saving).await {
-                                            Ok(path) => {
-                                                set_dirty.set(false);
-                                                set_status.set(Some(format!("Saved to {path}")));
-                                            }
-                                            Err(error) => set_status
-                                                .set(Some(format!("Save failed: {error}"))),
-                                        }
-                                    });
-                                })),
-                                ..Default::default()
-                            }
-                            .class(styles::SAVE),
-                        ),
-                ),
+                .class(styles::SMALL)
+                .text(move || format!("{:.1}", contrast.get())),
         )
-        .child(el("div").class((styles::SMALL, styles::PATH)).text(&path))
-        .when(
-            move || status.get().is_some(),
-            move || {
-                el("div")
-                    .class((styles::SMALL, "status"))
-                    .text(move || status.get().unwrap_or_default())
-            },
-        );
+}
 
-    let seed_section = el("div")
-        .class(styles::SECTION)
-        .child(el("div").class(styles::SECTION_TITLE).text("Seed"))
-        .child(
-            el("div")
-                .class(styles::ROW)
-                .child(labeled("Surface Base", surface)),
-        )
-        .child(hues)
-        .child(labeled("Accent", accent))
-        .child(labeled(
-            "Text Contrast",
-            el("div")
-                .class((styles::INLINE, styles::CONTRAST))
-                .child(contrast_slider)
-                .child(
-                    el("div")
-                        .class(styles::SMALL)
-                        .text(move || format!("{:.1}", contrast.get())),
-                ),
-        ));
-
-    // The derived colors follow the seed: what it comes to is what the
-    // shell draws of it.
-    let preview = el("div")
+/// Builds the preview of the derived colors, which follow the seed: what it
+/// comes to is what the shell draws of it.
+fn preview(shared: Shared) -> El {
+    let seed = shared.seed;
+    el("div")
         .class(styles::SECTION)
         .child(el("div").class(styles::SECTION_TITLE).text("Preview"))
         .children(
@@ -381,12 +447,5 @@ pub fn view() -> El {
                         }))
                 },
             ),
-        );
-
-    el("div")
-        .class(styles::THEME_SETTINGS)
-        .attr("tabindex", "0")
-        .child(header)
-        .child(seed_section)
-        .child(preview)
+        )
 }

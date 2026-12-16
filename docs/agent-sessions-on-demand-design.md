@@ -73,15 +73,11 @@ own lock hosts it, and a process runs one session.
   - A comment's author is the session in `HORIZON_SESSION_ID`, which the
     agent sets for every MCP server it starts, as a Horizon pane's
     programs have it.
-- **Sessions the board starts** (`src/workspace/board_consult.rs`). The
-  board's code in the shell is a client of the agent runtime: the
-  thread's "Send Board Message" writes the owner's comment and sends it
-  to the task's session, which is started for a task that has none, with
-  the board-task instructions as its `systemPrompt`, and bound to the
-  task by the name the agent gives it. Once the session's turn ends, the
-  last agent message of it is posted to the task's thread, as the
-  session. The board refuses the session's approvals: nobody answers
-  them.
+- **Sessions the board starts:** none. The board no longer starts a
+  session or sends it what the owner writes (board #114): the thread's
+  "Send Board Message" only writes the owner's comment, and a task's
+  bound session is shown with `horizon:ui/session-control`
+  (`docs/board-as-extension-design.md`).
 - **Not rebuilt:** `board_session` (`consult`, `implement`, `review`,
   `send`), the `board-task` and `board-reviewer` roles and their skills,
   the reviewer's worktree and session, and the board's reply sink. They
@@ -100,7 +96,7 @@ own lock hosts it, and a process runs one session.
   judge is then given (#117; other servers', #118).
 - **The extension is the threads' client** (`plugins/wiki/src/answer.rs`),
   through two host interfaces in `plugin.wit` (#117):
-  - `agent`: `start` (directory, instructions, read-only tools) or
+  - `agent`: `start` (directory, read-only tools) or
     `resume` a session, which is then one of the workspace's agent
     sessions; `prompt` it; read what the agent sent for it as ACP JSON
     (`messages`, `changed`); answer its permission requests. The host
@@ -113,13 +109,13 @@ own lock hosts it, and a process runs one session.
     `docs/extension-boundary-design.md`, "An extension's shape".)
 - The view, once it has written a comment, runs `answer-thread`: the
   thread's session (the one the store records for the thread, resumed,
-  or a new one started with the thread role and the `project-wiki` skill
-  as instructions and only the built-in tools that change nothing) is
-  prompted with each unanswered comment in turn, and each answer is
-  written to the thread as the session's reply. A page shown with
-  comments nobody is answering runs `settle-threads` for them: what was
-  left when Horizon stopped. Approvals the judge does not take wait in
-  the workspace's sessions, as any session's do.
+  or a new one started with only the built-in tools that change nothing,
+  whose first prompt opens with the thread role and the `project-wiki`
+  skill) is prompted with each unanswered comment in turn, and each
+  answer is written to the thread as the session's reply. A page shown
+  with comments nobody is answering runs `settle-threads` for them: what
+  was left when Horizon stopped. Approvals the judge does not take wait
+  in the workspace's sessions, as any session's do.
 - A thread's session is found again by the name the agent gave it, which
   the store keeps (`threads/sessions.json`); the project a store is of,
   where the session works, by what the pane or the MCP server last wrote
@@ -127,14 +123,16 @@ own lock hosts it, and a process runs one session.
 
 ### Roles
 
-A role's prompt section and its skill pointers come in the client's
-`systemPrompt` at `session/new` (ACP v2), appended to the agent's own
-instructions (#117). The agent advertises `session.systemPrompt` (append
-only), makes the text the last section of the session's system prompt,
-and records it (`Event::InstructionsGiven`), since `session/resume`
-carries none. What else a role set has no standard carrier, and becomes
-a session config option the agent advertises, ACP's form for per-session
-settings (#117):
+A role's prompt and its skill pointers come in the client's first prompt
+to the session (the wiki's does: `plugins/wiki/src/answer.rs` opens a
+new thread session's first prompt with
+`horizon_wiki::agent::thread_instructions`), so a resumed session is
+already told them and nothing is re-sent (#117). The agent still takes
+ACP v2's `systemPrompt` at `session/new` and `session/resume`, appended
+to its own instructions, and advertises `session.systemPrompt`; Horizon's
+clients send none. What else a role set has no standard carrier, and
+becomes a session config option the agent advertises, ACP's form for
+per-session settings (#117):
 
 - which of the agent's own tools a session has (the wiki thread is
   given only the wiki's MCP server, and the agent's builtin tools are

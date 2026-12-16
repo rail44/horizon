@@ -1,8 +1,9 @@
 //! What the wiki gives agents, as plain data and functions: the page tools
-//! (`horizon mcp wiki` serves them), the instructions a thread's session is
-//! started with, the prompt that hands it a comment, how its answer is read
-//! from what the agent sends (ACP JSON), and the id of the reply written
-//! for it. The wiki extension is the threads' client (`plugins/wiki`).
+//! (`horizon mcp wiki` serves them), the role text a thread's session is
+//! told in its first prompt, the prompt that hands it a comment, how its
+//! answer is read from what the agent sends (ACP JSON), and the id of the
+//! reply written for it. The wiki extension is the threads' client
+//! (`plugins/wiki`).
 
 use std::path::PathBuf;
 
@@ -291,14 +292,13 @@ pub fn unanswered(thread: &Thread) -> Vec<&Annotation> {
         .collect()
 }
 
-/// The instructions a thread's session is started with: the thread role's
-/// text and the `project-wiki` skill, whose page format it follows.
+/// What a thread's session is told it does, at the start of its first
+/// prompt ([`first_prompt`]): the thread role's text and the
+/// `project-wiki` skill, whose page format it follows.
 pub fn thread_instructions() -> String {
     let skill = crate::skill::SKILL_SOURCE;
     // The skill's front matter is for a skill registry, not for the model.
-    let body = (skill.strip_prefix("---"))
-        .and_then(|rest| rest.split_once("\n---"))
-        .map_or(skill, |(_, body)| body);
+    let body = horizon_markdown::front_matter(skill).map_or(skill, |front| front.body());
     format!(
         "{THREAD_ROLE_PROMPT}\n\nThe `project-wiki` skill:\n\n{}",
         body.trim()
@@ -323,6 +323,18 @@ pub fn comment_prompt(
         "{}\n\n{}",
         thread_input(store, page, thread, annotation),
         comment_marker(&annotation.id)
+    )
+}
+
+/// The prompt that starts a thread's session: [`thread_instructions`], then
+/// the prompt for its first comment ([`comment_prompt`]), which still ends
+/// it with the comment's marker. A resumed session is already told the role
+/// in its history, so it is given only [`comment_prompt`].
+pub fn first_prompt(store: &Store, page: &str, thread: &Thread, annotation: &Annotation) -> String {
+    format!(
+        "{}\n\n{}",
+        thread_instructions(),
+        comment_prompt(store, page, thread, annotation)
     )
 }
 
@@ -456,6 +468,39 @@ mod tests {
         assert!(given.starts_with(THREAD_ROLE_PROMPT), "{given}");
         assert!(given.contains("The `project-wiki` skill:"), "{given}");
         assert!(!given.contains("\nname: project-wiki"), "{given}");
+    }
+
+    /// The first prompt of a thread's session opens with the role and the
+    /// skill, then the comment's prompt, whose marker still ends it.
+    #[test]
+    fn a_threads_first_prompt_opens_with_the_role_and_ends_with_the_comment_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path());
+        store
+            .write_page("p", "---\ntitle: P\n---\nThe helper runs nono first.\n")
+            .unwrap();
+        let owner = Agent::person(Uuid::new_v4(), "owner");
+        let (page, question) = store
+            .ask("p", 4..10, owner, markdown_body("Which helper?"))
+            .unwrap();
+        let thread = &store.threads(page).unwrap()[0];
+        let prompt = first_prompt(&store, "p", thread, &question);
+        assert!(prompt.starts_with(THREAD_ROLE_PROMPT), "{prompt}");
+        assert!(prompt.contains("The `project-wiki` skill:"), "{prompt}");
+        assert!(prompt.contains("Which helper?"), "{prompt}");
+        assert!(prompt.ends_with(&comment_marker(&question.id)), "{prompt}");
+        let heard = update(json!({
+            "sessionUpdate": "user_message",
+            "messageId": "u0",
+            "content": [{"type": "text", "text": prompt}],
+        }));
+        assert_eq!(
+            answered(&[heard], &question.id),
+            Answered {
+                asked: true,
+                answer: None
+            }
+        );
     }
 
     #[test]

@@ -3,7 +3,7 @@
 # its own: `scripts/agent.sh` runs cargo here, building into the
 # repository's `target/`.
 [workspace]
-members = ["."]
+members = [".", "horizon-sandbox"]
 resolver = "3"
 
 [workspace.lints.clippy]
@@ -46,7 +46,7 @@ keyring = "4"
 # What `rad-agent configure` asks a person with, in a terminal.
 dialoguer = { version = "0.12", default-features = false, features = ["fuzzy-select", "password"] }
 # The seam between `bash` and the runtime that contains it, and Fence.
-horizon-sandbox = { path = "../crates/horizon-sandbox" }
+horizon-sandbox = { path = "horizon-sandbox" }
 # The tool types oi-kit's tool operation takes; the version oi-kit uses.
 rmcp = "3.9"
 schemars = "1"

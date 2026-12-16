@@ -3,8 +3,8 @@
 //! flow's next record, until the flow stops or ends.
 //!
 //! - A step's prompt is asked of its session, one of the agent
-//!   extension's (`horizon-ext:agent/sessions`), started with the
-//!   session's role as its instructions the first time a step asks it.
+//!   extension's (`horizon-ext:agent/sessions`), started the first time a
+//!   step asks it. The first it is asked has its role before it.
 //! - How a turn ended is told by a decision model: a System One `choice`
 //!   among the step's outcomes, sent through the credentials extension
 //!   (`horizon-ext:credentials/http`), which puts the key on it.
@@ -327,9 +327,9 @@ pub async fn end_sessions(running: &Running) {
     }
 }
 
-/// Starts a session for the flow's `name`, to work in `directory`: with
-/// its role as its instructions, and by a route where the settings have
-/// any ([`routed`]: `prompt` is the first it is asked).
+/// Starts a session for the flow's `name`, to work in `directory`: by a
+/// route where the settings have any ([`routed`]: `prompt` is the first
+/// it is asked).
 async fn start(
     running: &Running,
     name: &str,
@@ -344,7 +344,6 @@ async fn start(
     let start = SessionStart {
         agent: route.as_ref().and_then(|(route, _)| route.agent.clone()),
         directory: directory.to_string(),
-        instructions: Some(running.flow.borrow().written(name).role.clone()),
         read_only_tools: false,
     };
     let session = sessions::start(start).await?;
@@ -489,7 +488,10 @@ async fn ask(
     }
     let mut turn = turn::after(&seen, marker);
     if !turn.asked {
-        session.prompt(prompt);
+        match turn::begun(&seen) {
+            true => session.prompt(prompt),
+            false => session.prompt(&running.flow.borrow().written(name).first(prompt)),
+        }
     }
     loop {
         if let Some(said) = turn.said {

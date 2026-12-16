@@ -29,13 +29,25 @@ pub type Declared = BTreeMap<String, Session>;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Session {
-    /// What it is there for: added to its instructions.
+    /// What it is there for: what it is told before the first it is asked
+    /// ([`Session::first`]).
     pub role: String,
     /// The agent and the options it is started with, by the name the
     /// routes of whoever carries the flow out give them. None: one is
     /// picked as the session is started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<String>,
+}
+
+impl Session {
+    /// The first `prompt` the session is asked: its role comes before it,
+    /// which the session has in its history from there.
+    pub fn first(&self, prompt: &str) -> String {
+        format!(
+            "Your role in this session:\n\n{}\n\n{prompt}",
+            self.role.trim()
+        )
+    }
 }
 
 /// A step: a prompt asked of a session, and where the flow goes once the

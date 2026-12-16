@@ -118,8 +118,7 @@ the web reads `getBoundingClientRect` in a layout effect.
   focus events: the bar is not around the element with the focus, and
   what an element keeps changes with no move of the focus.
 
-Each is one function in its interface, and `uses` names it as it names
-any (`workspace.workspace`, or the interface whole). A record and a
+Each is one function in its interface. A record and a
 function of an interface share one namespace, so the workspace's record
 is `state` and the theme's is `seed`.
 

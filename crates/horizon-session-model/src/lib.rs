@@ -9,3 +9,5 @@ pub mod agent_model;
 pub mod agent_view;
 pub mod title;
 pub mod turn;
+
+mod uri;

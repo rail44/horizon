@@ -306,16 +306,6 @@ impl Workspace {
         pane_id
     }
 
-    /// Test-only fixture: "split with a new session of the focused pane's
-    /// own kind".
-    #[cfg(test)]
-    pub fn split_active_with_new_session(&mut self) -> Option<(SessionKind, SessionId)> {
-        let kind = self.session_kind(self.active_session_id()?)?;
-        let session_id = SessionId::new();
-        self.split_active(kind, session_id);
-        Some((kind, session_id))
-    }
-
     /// Splits beside `target_session_id`'s own pane (wherever it is, not
     /// necessarily the focused one) with a brand-new `kind` session --
     /// the control plane's `--split <session-id>` placement
@@ -515,15 +505,6 @@ impl Workspace {
         let dissolved = self.dissolve_lone_groups();
         self.settle_focus_after(Some(group), &dissolved);
         session_ids
-    }
-
-    /// Test-only fixture: activates pane N by its visible index.
-    #[cfg(test)]
-    pub fn activate_visible_pane(&mut self, index: usize) -> bool {
-        let Some(pane_id) = self.visible_pane_id(index) else {
-            return false;
-        };
-        self.activate_pane(pane_id)
     }
 
     /// Gives focus to `pane_id`, which must be on screen. `false`, a

@@ -134,19 +134,21 @@ Diagrams are deferred.
     annotators anchor against the document tree's text rather than the
     HTML source ("位置の基準については論理的な位置を維持したいのが本音
     ではあります"). The logical text is defined once, in the wiki crate,
-    from the `markdown` crate's syntax tree (`to_mdast`, the parser
-    gpui-component's `TextView` also uses, whose nodes carry source
-    offsets): the values of its text nodes in order, with a separator
-    between blocks, plus a map from each logical character to its source
-    offset. The view draws each block with the shared Markdown
-    (`horizon_components::markdown`) and converts through source
-    positions: a thread's passage is highlighted by its source bytes, and
-    a selected element's text is read against the logical text of the
-    source bytes it says it was drawn from (its `data-source`), each
-    drawn character matched to the next equal logical one. Agents build the same logical text from the source
-    with no gpui dependency. Positions count Unicode code points. The
-    separator, the character map and the parse options are pinned in
-    `crates/horizon-wiki/src/logical.rs` (stage 2.2 below).
+    from pulldown-cmark's events with their source offsets
+    (`into_offset_iter`), the parser the view draws with, and the parse
+    options defined once in `crates/horizon-markdown` and shared by both:
+    the events' text in order, with a separator between blocks, plus a map
+    from each logical character to its source offset. The view draws each
+    block with the shared Markdown (`horizon_components::markdown`) and
+    converts through source positions: a thread's passage is highlighted
+    by its source bytes, and a selected element's text is read against the
+    logical text of the source bytes it says it was drawn from (its
+    `data-source`), each drawn character matched to the next equal logical
+    one. Agents build the same logical text from the source with no gpui
+    dependency. Positions count Unicode code points. The separator, the
+    character map and the parse options are pinned in
+    `crates/horizon-wiki/src/logical.rs` and `crates/horizon-markdown`
+    (stage 2.2 below).
   - Every identifier is an IRI (the Annotation `id` MUST be one;
     relative references such as `sandbox.md` are not).
   - Not used: the HTTP protocol, collections and paging, JSON-LD

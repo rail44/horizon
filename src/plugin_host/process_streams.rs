@@ -10,7 +10,7 @@ use wasmtime::component::{
     Destination, Source, StreamConsumer, StreamProducer, StreamResult, VecBuffer,
 };
 
-use crate::agent_program::{Input, Output};
+use crate::process::{Input, Output};
 
 /// Gives a process's output, as it comes; none at all when it was read
 /// before.

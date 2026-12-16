@@ -75,7 +75,6 @@ fn session(summary: SessionSummary, projects: &mut HashMap<PathBuf, SessionProje
         attached: summary.attached,
         directory: (summary.directory).map(|directory| directory.to_string_lossy().into_owned()),
         project,
-        parent: (summary.parent_session_id).map(|parent| parent.as_uuid().to_string()),
         activity: summary.activity.map(told),
     }
 }
@@ -94,12 +93,39 @@ pub(super) fn sessions_told(
 }
 
 impl Shell {
-    /// What this shell does with its sessions for a plugin.
-    pub(super) fn session_asks(&self) -> SessionAsks {
+    /// What this shell does with its sessions for `extension`: any of
+    /// them where its manifest says so (`governs_all`), else those it
+    /// hosts. Any is shown.
+    pub(super) fn session_asks(&self, extension: &'static str, governs_all: bool) -> SessionAsks {
         let shell = *self;
         SessionAsks {
-            act: Rc::new(move |ask| shell.asked_of_session(ask)),
+            act: Rc::new(
+                move |ask| match shell.refused(extension, governs_all, &ask) {
+                    Some(why) => eprintln!("horizon: {extension}: {why}"),
+                    None => shell.asked_of_session(ask),
+                },
+            ),
         }
+    }
+
+    /// Why `extension` may not do `ask`, where it may not: it acts on a
+    /// session it does not host, and its manifest does not say it acts on
+    /// any.
+    fn refused(&self, extension: &str, governs_all: bool, ask: &SessionAsk) -> Option<String> {
+        let id = match ask {
+            SessionAsk::Show(_) | SessionAsk::Open { .. } => return None,
+            _ if governs_all => return None,
+            SessionAsk::Terminate(id) | SessionAsk::OpenTerminal(id) => id,
+            SessionAsk::Begin { was, .. } => was,
+        };
+        let hosted = parse_session_id(id)
+            .is_some_and(|session| self.host_keeping(session) == Some(extension));
+        (!hosted).then(|| {
+            format!(
+                "the session {id} is not one it hosts, and its access does not say it acts \
+                 on the workspace's sessions"
+            )
+        })
     }
 
     /// Does to a session what a plugin asked. A session the workspace
@@ -114,11 +140,6 @@ impl Shell {
             SessionAsk::Terminate(id) => {
                 if let Some(session) = parse_session_id(&id) {
                     self.terminate_session(session);
-                }
-            }
-            SessionAsk::TerminateWithDerived(id) => {
-                if let Some(session) = parse_session_id(&id) {
-                    self.terminate_session_with_derived(session);
                 }
             }
             SessionAsk::OpenTerminal(id) => {

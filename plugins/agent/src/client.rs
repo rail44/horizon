@@ -23,6 +23,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use agent_client_protocol_schema::v2::{self, AGENT_METHOD_NAMES, CLIENT_METHOD_NAMES};
+use horizon_session_model::agent_display::local;
 use horizon_session_model::agent_model::{
     AgentEvent, AgentModel, OptionValue, Permission, PermissionDecision, SessionStatus,
     ToolCallIdentity,
@@ -72,8 +73,6 @@ struct Agent {
     sessions: RefCell<HashMap<String, Rc<Session>>>,
     /// The sessions being resumed, by the workspace's id.
     resuming: Doing<String, Result<Rc<Session>, String>>,
-    /// By agent name and the agent's own session id.
-    instructions: RefCell<HashMap<(String, String), v2::SystemPrompt>>,
     /// A subagent's session, by the session that started it, both by the
     /// workspace's id: its approvals are shown there.
     parents: RefCell<HashMap<String, String>>,
@@ -115,21 +114,6 @@ fn image_type(name: &str) -> Option<&'static str> {
     }
 }
 
-/// The `file:` URI of the absolute `path`: each byte but the unreserved
-/// ones and `/` as `%XX`.
-fn file_uri(path: &str) -> String {
-    let mut written = String::from("file://");
-    for byte in path.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
-                written.push(byte as char);
-            }
-            other => written.push_str(&format!("%{other:02X}")),
-        }
-    }
-    written
-}
-
 /// One process of an agent's program.
 pub struct Generation {
     /// The agent's name.
@@ -153,12 +137,6 @@ impl Generation {
     /// takes them as one starts (`session.options`).
     fn takes_options(&self) -> bool {
         self.takes.borrow().options.is_some()
-    }
-
-    /// Whether the agent takes instructions for its sessions
-    /// (`systemPrompt`): only then are they sent.
-    fn takes_instructions(&self) -> bool {
-        self.takes.borrow().system_prompt.is_some()
     }
 
     /// The MCP servers a session in `directory` is given, told apart by
@@ -526,7 +504,6 @@ pub struct Start {
     /// The agent it is of; none, the default.
     pub agent: Option<String>,
     pub directory: String,
-    pub instructions: Option<String>,
     pub read_only_tools: bool,
     /// What its options are set to as it starts (`configOptions`), for an
     /// agent that takes them.
@@ -544,32 +521,10 @@ pub async fn start(start: Start) -> Result<Rc<Session>, String> {
     if generation.takes_options() {
         request = request.config_options(start.options);
     }
-    // Instructions go only to an agent that takes them; a session asked
-    // for with them does not start without them.
-    let instructions = start
-        .instructions
-        .map(|text| v2::SystemPrompt::new(vec![text.into()]));
-    if let Some(instructions) = &instructions {
-        if !generation.takes_instructions() {
-            return Err(format!(
-                "the agent {agent} does not take a session's instructions (systemPrompt)"
-            ));
-        }
-        request = request.system_prompt(instructions.clone());
-    }
     let response: v2::NewSessionResponse = (generation.connection)
         .request(AGENT_METHOD_NAMES.session_new, &request)
         .await?;
     let own = response.session_id.to_string();
-    AGENT.with(|state| {
-        let mut remembered = state.instructions.borrow_mut();
-        let key = (agent, own.clone());
-        if let Some(instructions) = instructions {
-            remembered.insert(key, instructions);
-        } else {
-            remembered.remove(&key);
-        }
-    });
     let session = Session::new(own, generation, Some(start.directory));
     given(token, &session.id);
     let options = v2::ConfigOptionUpdate::new(response.config_options.clone());
@@ -654,12 +609,6 @@ async fn resume_on(
 ) -> Result<Rc<Session>, String> {
     let directory = info.cwd.0.to_string_lossy().into_owned();
     let own = info.session_id.to_string();
-    let instructions = if generation.takes_instructions() {
-        let key = (generation.agent.clone(), own.clone());
-        AGENT.with(|agent| agent.instructions.borrow().get(&key).cloned())
-    } else {
-        None
-    };
     let session = Session::new(own, generation.clone(), Some(directory.clone()));
     let id = session.id.clone();
     if let Some(title) = info.title {
@@ -674,7 +623,6 @@ async fn resume_on(
     given(token, &id);
     let request = v2::ResumeSessionRequest::new(info.session_id.clone(), info.cwd.0.clone())
         .mcp_servers(servers)
-        .system_prompt(instructions)
         .replay_from(v2::ReplayFrom::from(v2::ReplayFromStart::new()));
     let resumed = (generation.connection)
         .request::<Value>(AGENT_METHOD_NAMES.session_resume, &request)
@@ -989,13 +937,18 @@ impl Session {
     /// it is too large, is not text, or cannot be read.
     async fn file_block(&self, directory: &str, path: &str) -> v2::ContentBlock {
         use base64::Engine;
-        use horizon_ui::guest::finder;
+        use horizon_ui::guest::{finder, read_under};
 
         let name = path.rsplit('/').next().unwrap_or(path).to_string();
-        let uri = file_uri(&format!("{}/{path}", directory.trim_end_matches('/')));
+        let uri = local::url(&format!("{}/{path}", directory.trim_end_matches('/')));
         let link =
             || v2::ContentBlock::ResourceLink(v2::ResourceLink::new(name.clone(), uri.clone()));
-        let read = |most: u64| finder::read_file(self.id.clone(), path.to_string(), most);
+        // (Read under the session's directory, which holds every path
+        // under it.)
+        let read = async |most: u64| {
+            let directory = (finder::directory(self.id.clone()).await).map_err(drop)?;
+            read_under(&directory, path, most).await.map_err(drop)
+        };
         if let Some(mime_type) = image_type(&name) {
             if !self.takes_images() {
                 return link();

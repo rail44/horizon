@@ -113,8 +113,7 @@ pub fn opening(mut store: WorkspaceStateStore, terminald: &Terminald) -> Opening
         .map(|session| (session.kind, session.id))
         .collect();
     let inventory = SessionInventory::new(inventory_of::<TerminalPlugin>(&terminals).chain(agents));
-    let running: Vec<_> = terminals.into_iter().collect();
-    if let Err(error) = take_in(&mut model, inventory, &running) {
+    if let Err(error) = take_in(&mut model, inventory) {
         return failed(error);
     }
     let terminald = terminald.handle();

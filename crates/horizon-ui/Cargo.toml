@@ -17,6 +17,9 @@ any_spawner = { workspace = true }
 horizon-ui-macros = { path = "../horizon-ui-macros" }
 # A key as a view's keys and a key binding spell it (`src/chord.rs`).
 keyboard-types = "0.8"
+# Where a redirect a plugin's fetch is answered with goes
+# (`src/url_parts.rs`).
+url = "2.5"
 
 # The document is the host's: a view built into a wasm plugin reaches it
 # over `wit/plugin.wit` (`src/guest.rs`).
@@ -39,8 +42,6 @@ blitz-paint = { workspace = true, optional = true }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 wit-bindgen = { version = "0.64", features = ["async", "async-spawn", "inter-task-wakeup"] }
-# Where a redirect goes, from the URL it came from (`src/guest/http.rs`).
-url = "2.5"
 
 [lints]
 workspace = true

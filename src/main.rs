@@ -70,7 +70,7 @@ fn run_window() {
     );
     // Horizon's own agent, for the extension that is the agents' client
     // (`docs/agent-as-extension-design.md`).
-    let own = horizon_wire::spawn::resolve_daemon_binary("rad-agent");
+    let own = horizon_wire::spawn::resolve_daemon_binary(horizon_config::OWN_AGENT);
     // Every session has the board and the wiki of its project, and the
     // flows to start where it works, served by this binary (`horizon mcp
     // board`, `horizon mcp wiki`, `horizon mcp flows`).
@@ -94,9 +94,11 @@ fn run_window() {
         .collect();
     let agent_program = std::sync::Arc::new(horizon::agent_program::AgentProgram {
         mcp_servers,
+        ..horizon::agent_program::AgentProgram::own(own)
+    });
+    let starter = std::sync::Arc::new(horizon::process::Starter {
         control_socket: Some(control_socket.clone()),
         log: Some(control_socket.with_file_name("agent.log")),
-        ..horizon::agent_program::AgentProgram::own(own)
     });
     let store = WorkspaceStateStore::from_environment();
     let wake = horizon::wake::Wake::default();
@@ -111,6 +113,7 @@ fn run_window() {
         extensions: horizon::extension::own(),
         open_url: Some(std::rc::Rc::new(open_url)),
         agent_program: Some(agent_program),
+        starter: Some(starter),
         permits: Some(std::sync::Arc::new(horizon::permits::Permits::new(
             &horizon_config::load().grants.extension,
             horizon_config::resolved_path(),

@@ -7,7 +7,7 @@
 //! `scripts/extensions.sh build`.
 
 use horizon_ui::testing::Driven;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use horizon::workspace::{Opening, Shell};
 use horizon_board::{BoardEvent, Comment, Item, Position, Store, sample_envelopes};
@@ -146,8 +146,7 @@ fn open_in(name: &str, items: Vec<Item>, width: u32, config: horizon_config::Raw
         600,
         Opening {
             extensions: vec![
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("target/wasm32-wasip2/debug/horizon_board_plugin.wasm"),
+                support::package_dir().join("target/wasm32-wasip3/debug/horizon_board_plugin.wasm"),
             ],
             config,
             ..Opening::default()
@@ -179,8 +178,11 @@ fn thread_of(name: &str, task: u64, width: u32) -> Opened {
     let opened = open(name, thread(), width);
     let answer = opened.new_pane(&["board.thread", &task.to_string()]);
     std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    // (The task is read after the thread is built: its title is empty
+    // until it comes.)
     opened.until("the page", || {
-        !opened.all("title").is_empty() || !opened.all("missing").is_empty()
+        opened.texts("title").iter().any(|title| !title.is_empty())
+            || !opened.all("missing").is_empty()
     });
     opened
 }

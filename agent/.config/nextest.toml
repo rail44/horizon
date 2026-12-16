@@ -12,5 +12,9 @@
 #
 # `test(/inside_fence/)` starts Fence, whose bubblewrap cannot make its
 # namespaces inside the sandbox.
+#
+# The sandbox runtime -- `binary_id(horizon-sandbox::fence)` starts the
+# real `fence` binary, whose bubblewrap cannot create its namespaces
+# inside another sandbox.
 [profile.sandboxed]
-default-filter = 'not binary_id(rad-agent::acp) and not test(/inside_fence/)'
+default-filter = 'not binary_id(rad-agent::acp) and not test(/inside_fence/) and not binary_id(horizon-sandbox::fence)'

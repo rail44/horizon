@@ -35,7 +35,6 @@ pub use super::horizon::ui::sessions::{
 pub enum SessionAsk {
     Show(String),
     Terminate(String),
-    TerminateWithDerived(String),
     OpenTerminal(String),
     /// The session not started `was` is the session `is` from here.
     Begin {
@@ -59,32 +58,19 @@ pub struct SessionAsks {
 }
 
 /// What the host does for a plugin's `finder`: lists the files under the
-/// directory the shell started a session the plugin hosts in, and reads
-/// one of them.
+/// directory the shell started a session the plugin hosts in, and finds
+/// that directory, for the plugin to read under.
 #[derive(Clone)]
 pub struct FinderAsks {
     /// The listing of a session's directory, or why it cannot be given.
     pub list: ListFiles,
-    /// Reads a file under a session's directory, answering when it has.
-    pub read: ReadFile,
+    /// A session's directory, or why it is not the plugin's.
+    pub directory: SessionDirectory,
 }
 
-/// Reads the file at a path under a session's directory, no more than so
-/// many bytes of it: what it holds, or why it was not read, goes to the
-/// answer once it is known.
-pub type ReadFile = Rc<dyn Fn(&str, &str, u64, FileAnswer)>;
-
-/// Where what a file holds, or why it was not read, is sent.
-pub type FileAnswer = tokio::sync::oneshot::Sender<Result<Vec<u8>, FinderUnread>>;
-
-/// Why a file was not read.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FinderUnread {
-    /// It is larger than may be handed over: its size in bytes.
-    TooLarge(u64),
-    /// It is not there, cannot be read, or is not the plugin's to read.
-    Refused(String),
-}
+/// The directory of the session an id names, or why it is not the
+/// plugin's.
+pub type SessionDirectory = Rc<dyn Fn(&str) -> Result<PathBuf, String>>;
 
 /// The listing of a session's directory, or why it cannot be given.
 pub type ListFiles = Rc<dyn Fn(&str) -> Result<FinderListing, String>>;
@@ -201,6 +187,8 @@ pub struct Asks {
     pub finder: Option<FinderAsks>,
     /// The agent's program.
     pub agent_program: Option<Arc<crate::agent_program::AgentProgram>>,
+    /// What starts the processes an extension asks for.
+    pub starter: Option<Arc<crate::process::Starter>>,
     /// What the plugin may reach outside the page.
     pub permits: Option<PermitAsks>,
 }
@@ -214,8 +202,8 @@ pub struct PermitAsks {
     /// What its manifest says it reaches.
     pub declared: crate::permits::Declared,
     pub permits: Arc<crate::permits::Permits>,
-    /// What sends the requests it makes.
-    pub sender: crate::outbound::Sender,
+    /// What makes a request for what a URL names.
+    pub fetcher: crate::fetch::Fetcher,
     /// Asks its person whether it may, and answers once they have said.
     pub ask: Rc<dyn Fn(crate::permits::Reach, Permitted)>,
 }
@@ -286,7 +274,10 @@ pub type OpenUrl = Rc<dyn Fn(&str)>;
 
 /// What a plugin asks of the host beyond the document.
 pub(super) enum Asked {
-    OpenUrl(String),
+    /// A URL to hand to the desktop, and whether it was asked while the
+    /// plugin was handed what its person did (a press, a key, a command):
+    /// one asked otherwise is the plugin's own, and is refused.
+    OpenUrl(String, bool),
     /// The path of a file to open with the plugin that opens its type.
     OpenFile(String),
     /// The state of the pane a view (its root) is in, as WAVE text.
@@ -309,9 +300,12 @@ pub(super) enum Asked {
         String,
         tokio::sync::oneshot::Sender<Result<FinderListing, String>>,
     ),
-    /// What a file under a session's directory holds, no more than so many
-    /// bytes, its answer going back to the plugin's task that waits for it.
-    ReadFile(String, String, u64, FileAnswer),
+    /// A session's directory, its answer going back to the plugin's task
+    /// that waits for it.
+    Directory(
+        String,
+        tokio::sync::oneshot::Sender<Result<PathBuf, String>>,
+    ),
     Session(SessionAsk),
     /// Whether its person permits a reach, the answer going back to the
     /// plugin's task that waits for it.
@@ -382,10 +376,15 @@ impl Loaded {
     /// for, and nothing where this shell was given none.
     fn carry_out(&self, asked: Asked) {
         match asked {
-            Asked::OpenUrl(url) => {
+            Asked::OpenUrl(url, true) => {
                 if let Some(open_url) = &self.asks.open_url {
                     open_url(&url);
                 }
+            }
+            Asked::OpenUrl(url, false) => {
+                eprintln!(
+                    "horizon: a plugin opened {url} by itself, not as its person did: refused"
+                );
             }
             Asked::OpenFile(path) => {
                 if let Some(open_file) = &self.asks.open_file {
@@ -429,10 +428,12 @@ impl Loaded {
                 };
                 let _ = answer.send(listed);
             }
-            Asked::ReadFile(session, path, most, answer) => {
-                if let Some(finder) = &self.asks.finder {
-                    (finder.read)(&session, &path, most, answer);
-                }
+            Asked::Directory(session, answer) => {
+                let found = match &self.asks.finder {
+                    Some(finder) => (finder.directory)(&session),
+                    None => Err("the finder is not given to this plugin".to_string()),
+                };
+                let _ = answer.send(found);
             }
             Asked::Session(ask) => {
                 if let Some(sessions) = &self.asks.sessions {

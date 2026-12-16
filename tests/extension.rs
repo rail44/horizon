@@ -31,8 +31,8 @@ use support::OnTheShell;
 /// The component of the extension built from `plugins/<name>`, where
 /// cargo builds it.
 fn built(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-        "target/wasm32-wasip2/debug/horizon_{name}_plugin.wasm"
+    support::package_dir().join(format!(
+        "target/wasm32-wasip3/debug/horizon_{name}_plugin.wasm"
     ))
 }
 
@@ -54,7 +54,7 @@ fn fixture_provider() -> PathBuf {
 /// The extensions the shell comes with, found as an executable in
 /// `target/debug` finds them.
 fn own() -> Vec<PathBuf> {
-    horizon::extension::own_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug"))
+    horizon::extension::own_in(&support::package_dir().join("target/debug"))
 }
 
 /// A directory of the test's own, `name` in it, there and empty.
@@ -203,6 +203,21 @@ impl Opened {
             },
             Placement::NewTab,
         );
+    }
+
+    /// Chooses the Markdown view from the view chooser and `file` from the
+    /// finder, and waits for its pane to show `said`.
+    fn choose_markdown(&self, file: &str, said: &str) {
+        self.shell.execute(CommandId::NewTab);
+        self.settle();
+        self.type_text("markdown");
+        self.key(Key::Named(NamedKey::Enter));
+        self.until("the files listed", || self.text().contains("2/2"));
+        self.type_text(file);
+        self.until("the file found", || self.text().contains("1/2"));
+        self.key(Key::Named(NamedKey::Enter));
+        self.until("the finder gone", || self.shell.modal().is_none());
+        self.until("the pane on the file", || self.text().contains(said));
     }
 
     /// Whether the view chooser lists a view titled `title`: it lists
@@ -455,6 +470,50 @@ fn a_file_a_pane_shows_already_is_that_panes() {
     std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
     assert_eq!(opened.model(Workspace::tab_count), tabs);
     assert_eq!(opened.model(Workspace::cursor_pane_id), Some(pane));
+}
+
+/// A view chosen that a pane shows already is that pane: it is revealed
+/// with the keys, and no pane is made.
+#[test]
+fn a_view_chosen_that_a_pane_shows_already_is_that_panes() {
+    let directory = pages();
+    let opened = open();
+    std::env::set_current_dir(&directory).unwrap();
+    opened.choose_markdown("a.m", "Page A");
+    let pane = opened.model(Workspace::cursor_pane_id).expect("the pane");
+    let element = opened.shell.pane_element(pane);
+    assert!(element.is_some(), "the pane's view");
+    opened.choose_markdown("index", "written 2026-11-08");
+    let panes = opened.model(|model| model.all_pane_ids().len());
+    assert_ne!(opened.model(Workspace::cursor_pane_id), Some(pane));
+    opened.choose_markdown("a.m", "Page A");
+    opened.until("the pane in front", || {
+        opened.model(Workspace::cursor_pane_id) == Some(pane)
+    });
+    assert_eq!(opened.model(|model| model.all_pane_ids().len()), panes);
+    assert!(opened.text().contains("Page A"), "{}", opened.text());
+    assert_eq!(
+        opened.shell.pane_element(pane),
+        element,
+        "the pane's view is the one it had"
+    );
+}
+
+/// A view chosen on a state no pane shows is a new pane.
+#[test]
+fn a_view_chosen_on_another_state_is_a_new_pane() {
+    let directory = pages();
+    let opened = open();
+    std::env::set_current_dir(&directory).unwrap();
+    opened.choose_markdown("a.m", "Page A");
+    let pane = opened.model(Workspace::cursor_pane_id).expect("the pane");
+    let panes = opened.model(|model| model.all_pane_ids().len());
+    opened.choose_markdown("index", "written 2026-11-08");
+    opened.until("the new pane", || {
+        opened.model(Workspace::cursor_pane_id) != Some(pane)
+            && opened.text().contains("written 2026-11-08")
+    });
+    assert_eq!(opened.model(|model| model.all_pane_ids().len()), panes + 1);
 }
 
 /// What the command line names and is not there is refused: a file, the
@@ -1301,6 +1360,7 @@ fn an_extension_starts_the_agents_program_and_speaks_with_it() {
         agent_program: Some(Arc::new(horizon::agent_program::AgentProgram::own(
             PathBuf::from("cat"),
         ))),
+        starter: Some(Arc::new(horizon::process::Starter::default())),
         ..Opening::default()
     });
     opened.new_fixture("program");
@@ -1327,15 +1387,17 @@ fn what_an_extension_reaches_for_twice_is_asked_once() {
         agent_program: Some(Arc::new(horizon::agent_program::AgentProgram::own(
             PathBuf::from("cat"),
         ))),
+        starter: Some(Arc::new(horizon::process::Starter::default())),
         ..Opening::default()
     });
-    // (Two panes of the view, each starting the program.)
-    for _ in 0..2 {
+    // (Two panes of the view, each starting the program; their states are
+    // told apart by spacing, which is the same state to the view.)
+    for state in [r#"{view: "program"}"#, r#"{ view: "program" }"#] {
         opened.shell.create_plugin(
             PluginPane {
                 name: "fixture.named".to_string(),
                 title: "Fixture".to_string(),
-                state: serde_json::Value::String(r#"{view: "program"}"#.to_string()),
+                state: serde_json::Value::String(state.to_string()),
             },
             Placement::NewTab,
         );
@@ -1359,16 +1421,22 @@ fn what_an_extension_reaches_for_twice_is_asked_once() {
 /// `first.example` sends them on to `second.example`, which answers
 /// `hello`. The fixture's person has permitted `first.example`.
 fn the_fixture_fetching() -> Opened {
-    use horizon::outbound::answer;
-    let sender: horizon::outbound::Sender = Arc::new(|request, _| {
-        let answered = match request.uri().to_string().as_str() {
-            "https://first.example/thing" => {
-                answer(302, &[("location", "https://second.example/other")], vec![])
+    let fetcher: horizon::fetch::Fetcher = Arc::new(|request| {
+        let url = request.uri().to_string();
+        let (sent, body) = tokio::sync::mpsc::unbounded_channel();
+        let answer = http::Response::builder();
+        let answer = match url.as_str() {
+            "https://first.example/thing" => answer
+                .status(302)
+                .header("location", "https://second.example/other"),
+            "https://second.example/other" => {
+                sent.send(b"hel".to_vec()).unwrap();
+                sent.send(b"lo".to_vec()).unwrap();
+                answer
             }
-            "https://second.example/other" => answer(200, &[], b"hello".to_vec()),
-            _ => answer(404, &[], vec![]),
+            _ => return Err(format!("{url}: not there")),
         };
-        Box::pin(async move { Ok(answered) })
+        Ok(answer.body(body).unwrap())
     });
     let mut config = horizon_config::RawConfig::default();
     let grant = horizon_config::RawExtensionGrant {
@@ -1378,7 +1446,7 @@ fn the_fixture_fetching() -> Opened {
     config.grants.extension.insert("fixture".to_string(), grant);
     open_with(Opening {
         extensions: vec![fixture()],
-        sender: Some(sender),
+        fetcher: Some(fetcher),
         config,
         ..Opening::default()
     })
@@ -1425,22 +1493,19 @@ fn a_host_an_extension_does_not_name_is_refused_unasked() {
 /// `key-of-api`; its person has permitted the host and the command's
 /// program.
 fn the_fixture_with_credentials() -> Opened {
-    use horizon::outbound::answer;
-    let sender: horizon::outbound::Sender = Arc::new(|request, _| {
-        use http_body_util::BodyExt;
+    let fetcher: horizon::fetch::Fetcher = Arc::new(|request| {
         let said = format!(
-            "{} {} {}",
+            "{} {} {} {}",
             request.method(),
             request.uri(),
             (request.headers().get("authorization"))
                 .map(|value| value.to_str().unwrap().to_string())
                 .unwrap_or_default(),
+            String::from_utf8_lossy(request.body()),
         );
-        Box::pin(async move {
-            let body = request.into_body().collect().await?.to_bytes();
-            let body = format!("{said} {}", String::from_utf8_lossy(&body));
-            Ok(answer(200, &[], body.into_bytes()))
-        })
+        let (sent, body) = tokio::sync::mpsc::unbounded_channel();
+        sent.send(said.into_bytes()).unwrap();
+        Ok(http::Response::new(body))
     });
     let mut config = horizon_config::RawConfig::default();
     let grant = horizon_config::RawExtensionGrant {
@@ -1464,7 +1529,8 @@ fn the_fixture_with_credentials() -> Opened {
         agent_program: Some(Arc::new(horizon::agent_program::AgentProgram::own(
             PathBuf::from("cat"),
         ))),
-        sender: Some(sender),
+        starter: Some(Arc::new(horizon::process::Starter::default())),
+        fetcher: Some(fetcher),
         config,
         ..Opening::default()
     })
@@ -1604,6 +1670,21 @@ fn a_hosted_session_terminated_is_let_go_of_and_its_extension_hears() {
     });
 }
 
+/// An extension ends a session it hosts; one it does not host is left
+/// alone, its access not saying it acts on the workspace's sessions.
+#[test]
+fn an_extension_ends_the_sessions_it_hosts_and_no_other() {
+    let (opened, session) = a_hosted_session();
+    let id = serde_json::json!([format!("\"{}\"", session.as_uuid())]);
+    let answer = opened.extension_command("fixture", "end-session", id.clone());
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+    opened.settle();
+    assert!(opened.shell.keeps_hosted(session));
+    let answer = opened.extension_command("fixture-provider", "end-session", id);
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+    opened.until("let go of", || !opened.shell.keeps_hosted(session));
+}
+
 /// Kept and let go of: nothing keeps the extension then.
 #[test]
 fn a_hosted_session_let_go_of_keeps_the_extension_no_more() {
@@ -1693,9 +1774,10 @@ fn a_session_the_shell_kept_no_directory_for_is_refused() {
     assert!(refused.message.contains("no directory"), "{refused:?}");
 }
 
-/// A file under the directory the shell started a session in is read for
-/// the extension that hosts it: one within the size asked for, and under
-/// that directory once `..` and links are followed.
+/// A file under the directory the shell started a session in is read by
+/// the extension that hosts it, through the directory's descriptor: one
+/// within the size asked for, and under that directory once `..` and
+/// links are followed.
 #[test]
 fn an_extension_reads_a_file_of_a_session_it_hosts() {
     let root = directory("finder-read");
@@ -1727,7 +1809,7 @@ fn an_extension_reads_a_file_of_a_session_it_hosts() {
     );
     for path in [away.as_str(), "link.txt"] {
         let why = refused(path);
-        assert!(why.contains("not under the session's directory"), "{why}");
+        assert!(why.contains("NotPermitted"), "{why}");
     }
     assert!(refused("none.txt").contains("refused"));
     assert!(refused(".").contains("not a file"));
@@ -1812,8 +1894,12 @@ fn what_an_extensions_command_answers_or_refuses_is_the_answer() {
 /// own, which is given too. The agent reads its places from the
 /// environment it inherits: a test that calls this is the only one in its
 /// process.
-fn offline_agent() -> (PathBuf, Arc<horizon::agent_program::AgentProgram>) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+fn offline_agent() -> (
+    PathBuf,
+    Arc<horizon::agent_program::AgentProgram>,
+    Arc<horizon::process::Starter>,
+) {
+    let root = support::package_dir();
     let program = root.join("target/debug/rad-agent");
     assert!(
         program.is_file(),
@@ -1842,11 +1928,12 @@ fn offline_agent() -> (PathBuf, Arc<horizon::agent_program::AgentProgram>) {
         std::env::set_var("RAD_AGENT_SESSIONS_DIR", dir.join("sessions"));
         std::env::set_var("XDG_DATA_HOME", dir.join("data"));
     }
-    let program = Arc::new(horizon::agent_program::AgentProgram {
+    let program = Arc::new(horizon::agent_program::AgentProgram::own(program));
+    let starter = Arc::new(horizon::process::Starter {
         log: Some(dir.join("agent.log")),
-        ..horizon::agent_program::AgentProgram::own(program)
+        ..horizon::process::Starter::default()
     });
-    (dir, program)
+    (dir, program, starter)
 }
 
 /// An agent session of the workspace, through the agent extension that
@@ -1855,7 +1942,7 @@ fn offline_agent() -> (PathBuf, Arc<horizon::agent_program::AgentProgram>) {
 /// with it from the command line, told `hello`: the shell, the agent's
 /// directory, the agent's name for the session and the workspace's.
 fn an_agent_session() -> (Opened, PathBuf, String, SessionId) {
-    let (dir, program) = offline_agent();
+    let (dir, program, starter) = offline_agent();
     let mut config = support::permitting("agent", &program);
     let entry = toml::to_string(&toml::Table::from_iter([(
         "command".to_string(),
@@ -1867,6 +1954,7 @@ fn an_agent_session() -> (Opened, PathBuf, String, SessionId) {
         extensions: vec![built("agent"), built("sessions")],
         config,
         agent_program: Some(program),
+        starter: Some(starter),
         ..Opening::default()
     });
     let answer = opened.answered(
@@ -1952,11 +2040,12 @@ fn an_agent_session_terminated_is_let_go_of() {
 /// and not asked for again.
 #[test]
 fn an_agent_session_the_agent_has_not_is_out_of_reach() {
-    let (_dir, program) = offline_agent();
+    let (_dir, program, starter) = offline_agent();
     let opened = open_with(Opening {
         extensions: vec![built("agent")],
         config: support::permitting("agent", &program),
         agent_program: Some(program),
+        starter: Some(starter),
         ..Opening::default()
     });
     let gone = SessionId::new();
@@ -1977,11 +2066,12 @@ fn an_agent_session_the_agent_has_not_is_out_of_reach() {
 /// instance started, and is sent to there.
 #[test]
 fn an_agent_session_goes_on_when_its_extension_is_used_from_a_file() {
-    let (dir, program) = offline_agent();
+    let (dir, program, starter) = offline_agent();
     let opened = open_with(Opening {
         extensions: vec![built("agent")],
         config: support::permitting("agent", &program),
         agent_program: Some(program),
+        starter: Some(starter),
         ..Opening::default()
     });
     let answer = opened.answered(
@@ -2039,11 +2129,12 @@ fn an_agent_session_goes_on_when_its_extension_is_used_from_a_file() {
 /// keeps the session, its title what it was first sent.
 #[test]
 fn the_agent_extension_starts_a_session_another_extension_prompts() {
-    let (dir, program) = offline_agent();
+    let (dir, program, starter) = offline_agent();
     let opened = open_with(Opening {
         extensions: vec![fixture(), built("agent")],
         config: support::permitting("agent", &program),
         agent_program: Some(program),
+        starter: Some(starter),
         ..Opening::default()
     });
     opened.new_fixture("agent");
@@ -2104,6 +2195,7 @@ fn the_fixture_with_agents(named: bool) -> Opened {
         agent_program: Some(Arc::new(horizon::agent_program::AgentProgram::own(
             PathBuf::from("cat"),
         ))),
+        starter: Some(Arc::new(horizon::process::Starter::default())),
         ..Opening::default()
     })
 }
@@ -2264,16 +2356,70 @@ fn a_view_that_traps_as_it_is_made_says_so_in_its_pane() {
         extensions: vec![fixture()],
         ..Opening::default()
     });
-    // (The fixture's view `control` shows a session, which its manifest
-    // does not say it does.)
-    opened.new_fixture("control");
+    // (The fixture's view `trapped` names a node that is not its own.)
+    opened.new_fixture("trapped");
     opened.until("what it said", || {
-        opened.text().contains("session-control.show")
+        opened.text().contains("not a node of this plugin")
     });
     assert!(!opened.text().contains("shown"), "{}", opened.text());
     // (And goes on saying it.)
     opened.settle();
-    assert!(opened.text().contains("session-control.show"));
+    assert!(opened.text().contains("not a node of this plugin"));
+}
+
+/// The theme is given to an extension whose access says it changes it:
+/// the fixture's does not, and its call is refused.
+#[test]
+fn the_theme_is_not_given_to_an_extension_whose_access_does_not_say_it() {
+    let opened = open_with(Opening {
+        extensions: vec![fixture()],
+        ..Opening::default()
+    });
+    opened.new_fixture("themed");
+    opened.until("what it said", || {
+        opened
+            .text()
+            .contains("the theme is not given to this plugin")
+    });
+}
+
+/// The workspace is read by an extension whose access says it reads it;
+/// one whose access does not is trapped as it reads.
+#[test]
+fn the_workspace_is_read_by_an_extension_whose_access_says_it_and_no_other() {
+    let (opened, _) = a_hosted_session();
+    let answer = opened.extension_command("fixture", "count-sessions", serde_json::json!([]));
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+    let answer =
+        opened.extension_command("fixture-provider", "count-sessions", serde_json::json!([]));
+    std::assert_matches!(answer, EnvelopeBody::Error(_), "{answer:?}");
+}
+
+/// A page an extension opens as its person presses on its view is opened;
+/// one it opens by itself is not.
+#[test]
+fn a_page_is_opened_as_the_person_presses_and_not_by_the_extension_itself() {
+    let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let opened = open_with(Opening {
+        extensions: vec![fixture()],
+        open_url: Some({
+            let log = log.clone();
+            std::rc::Rc::new(move |url: &str| log.borrow_mut().push(url.to_owned()))
+        }),
+        ..Opening::default()
+    });
+    opened.new_fixture("opener");
+    opened.until("the button", || {
+        opened
+            .all("open")
+            .first()
+            .is_some_and(|button| opened.middle(*button) != (0., 0.))
+    });
+    let (x, y) = opened.middle(opened.all("open")[0]);
+    click_at(&opened.app, x, y);
+    opened.until("the page opened", || !log.borrow().is_empty());
+    opened.settle();
+    assert_eq!(*log.borrow(), ["https://by-press.example/"]);
 }
 
 /// An extension's command is answered in the frame it answers in: the

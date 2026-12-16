@@ -39,7 +39,7 @@ struct Opened {
 
 /// The scripted agent, where cargo builds it.
 fn scripted() -> std::path::PathBuf {
-    let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/horizon-scripted-agent");
+    let program = support::package_dir().join("target/debug/horizon-scripted-agent");
     assert!(
         program.is_file(),
         "no {}: run `cargo build --workspace` first",
@@ -144,6 +144,7 @@ fn open_shell_reading(
     let opening = Opening {
         model,
         agent_program: Some(Arc::new(agents)),
+        starter: Some(Arc::new(horizon::process::Starter::default())),
         config,
         ..Opening::default()
     };
@@ -157,7 +158,7 @@ fn open_shell_opening(more: &[&str], opening: Opening) -> Opened {
     // process: the agent's keeps the ACP registry there.)
     let data = std::env::temp_dir().join(format!("horizon-agent-view-{}", std::process::id()));
     unsafe { std::env::set_var("HORIZON_DATA_HOME", &data) };
-    let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/wasm32-wasip2/debug");
+    let built = support::package_dir().join("target/wasm32-wasip3/debug");
     let mut extensions = vec![
         built.join("horizon_agent_plugin.wasm"),
         built.join("horizon_status_bar_plugin.wasm"),
@@ -1305,59 +1306,6 @@ fn acp_requests(log: &Path, method: &str) -> Vec<serde_json::Value> {
         .collect()
 }
 
-#[test]
-fn a_resumed_agent_session_gets_its_original_instructions() {
-    use horizon_workspace::types::Doing;
-    use horizon_workspace::{SessionId, SessionKind};
-    let id = SessionId::new();
-    let (mut opened, log) = open_logging_agent(id);
-    opened.session = id.as_uuid().to_string();
-    opened
-        .shell
-        .set_model
-        .update(|model| model.register_detached_session(SessionKind::hosted("agent"), id));
-    opened.until("the fixture's session is kept", || {
-        opened.shell.keeps_hosted(id)
-    });
-    let already_resumed = acp_requests(&log, "session/resume").len();
-    opened.shell.start_hosted(
-        "agent",
-        id,
-        "/tmp".to_string(),
-        Some("Use short answers.".to_string()),
-        Default::default(),
-    );
-    opened.until("the new session's directory", || {
-        opened.model(|model| model.session_directory(id) == Some(Path::new("/tmp")))
-    });
-    let new = acp_requests(&log, "session/new");
-    assert_eq!(new.len(), 1);
-    let instructions = &new[0]["params"]["systemPrompt"];
-    assert!(!instructions.is_null());
-
-    opened.send("exit");
-    opened.until("the first agent process ended", || {
-        opened.model(|model| {
-            model.session_summaries().into_iter().any(|summary| {
-                summary.id == id
-                    && matches!(summary.activity.map(|activity| activity.doing),
-                        Some(Doing::Hosted(activity)) if activity.state == "terminated")
-            })
-        })
-    });
-    opened.send("after resume");
-    opened.until("a prompt on the resumed session", || {
-        acp_requests(&log, "session/prompt").len() == 2
-    });
-    let resumed = acp_requests(&log, "session/resume");
-    assert_eq!(resumed.len(), already_resumed + 1);
-    assert_eq!(
-        resumed[already_resumed]["params"]["systemPrompt"],
-        *instructions
-    );
-    std::fs::remove_file(log).unwrap();
-}
-
 fn skips_first_prompt(prompt: &str) {
     let (mut opened, log) = open_logging_agent(horizon_workspace::SessionId::new());
     opened.session = named(opened.answered(
@@ -1536,7 +1484,7 @@ fn a_new_session_asks_which_agent_it_is_of_when_there_are_several() {
         matches!(opened.shell.modal(), Some(Modal::Extension(_))) && opened.text().contains("other")
     });
     opened.settle();
-    assert!(opened.text().contains("horizon"), "{}", opened.text());
+    assert!(opened.text().contains("rad"), "{}", opened.text());
     // Horizon's own is first; the other is the next.
     opened.press(NamedKey::ArrowDown, Code::ArrowDown, false);
     opened.press(NamedKey::Enter, Code::Enter, false);
@@ -1558,6 +1506,39 @@ fn a_new_session_asks_which_agent_it_is_of_when_there_are_several() {
     opened.until("the other agent's answer", || {
         opened.text().contains("other: answer to: hi")
     });
+}
+
+#[test]
+fn both_names_start_the_same_overridden_bundled_agent() {
+    for (configured, requested) in [("horizon", "rad-agent"), ("rad-agent", "horizon")] {
+        let agents = horizon::agent_program::AgentProgram::own(scripted());
+        let mut config = horizon_config::RawConfig::default();
+        let entry = format!("command = [{:?}, '--name', 'override']", scripted());
+        support::name_agent(&mut config, configured, &entry);
+        let mut opened = open_shell_in(agents, Workspace::mvp(), config);
+        opened.session = named(opened.answered(
+            "new",
+            serde_json::json!({
+                "plugin": "agent", "directory": "/tmp", "activate": true,
+                "arguments": [requested],
+            }),
+        ));
+        opened.until("the view", || !opened.all("composer").is_empty());
+        opened.send("hi");
+        opened.until("the configured agent's answer", || {
+            opened.text().contains("override: answer to: hi")
+        });
+        let id = horizon_workspace::SessionId::from_uuid(opened.session.parse().unwrap());
+        opened.until("the bundled agent's short name", || {
+            opened.model(|model| {
+                matches!(
+                    model.session_activity(id).map(|activity| &activity.doing),
+                    Some(horizon_workspace::types::Doing::Hosted(hosted))
+                        if hosted.app.as_deref() == Some("rad")
+                )
+            })
+        });
+    }
 }
 
 /// An agent named for a new session is not asked about; Escape on the
@@ -1661,6 +1642,7 @@ fn another_agents_program_is_started_once_its_person_permits_it() {
         &[],
         Opening {
             agent_program: Some(Arc::new(two_agents("other-session").0)),
+            starter: Some(Arc::new(horizon::process::Starter::default())),
             permits: Some(Arc::new(permits)),
             config,
             ..Opening::default()
@@ -1718,6 +1700,7 @@ fn another_agents_program_refused_is_not_started_and_is_asked_for_again() {
         &[],
         Opening {
             agent_program: Some(Arc::new(agents)),
+            starter: Some(Arc::new(horizon::process::Starter::default())),
             permits: Some(Arc::new(permits)),
             config,
             ..Opening::default()
@@ -1756,6 +1739,7 @@ fn sessions_of_an_agent_asked_for_at_once_are_refused_together() {
         &[],
         Opening {
             agent_program: Some(Arc::new(agents)),
+            starter: Some(Arc::new(horizon::process::Starter::default())),
             permits: Some(Arc::new(permits)),
             config,
             ..Opening::default()
@@ -1795,7 +1779,7 @@ fn with_an_agent_of_the_registry(digest: Option<&str>) -> (Opened, PathBuf) {
 fn with_an_agent_of_the_registry_counted(
     digest: Option<&str>,
 ) -> (Opened, PathBuf, Arc<std::sync::atomic::AtomicUsize>) {
-    let registry = with_a_registry(digest, true);
+    let registry = with_a_registry(digest, &["other"]);
     (registry.opened, registry.data, registry.downloads)
 }
 
@@ -1816,8 +1800,8 @@ struct Registry {
 }
 
 /// [`with_an_agent_of_the_registry`], the configuration naming the agent
-/// only where `named`.
-fn with_a_registry(digest: Option<&str>, named: bool) -> Registry {
+/// by each of `named`.
+fn with_a_registry(digest: Option<&str>, named: &[&str]) -> Registry {
     let downloads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let downloaded = downloads.clone();
     let version = Arc::new(std::sync::Mutex::new("1.0.0".to_string()));
@@ -1859,9 +1843,10 @@ fn with_a_registry(digest: Option<&str>, named: bool) -> Registry {
         serde_json::to_vec(&index).unwrap()
     };
     let icon = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>"#.to_vec();
-    let sender: horizon::outbound::Sender = Arc::new(move |request, _| {
+    let fetcher: horizon::fetch::Fetcher = Arc::new(move |request| {
         let index = index();
-        let body = match request.uri().to_string().as_str() {
+        let url = request.uri().to_string();
+        let body = match url.as_str() {
             "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json" => &index,
             "https://cdn.agentclientprotocol.com/registry/v1/latest/scripted-acp.svg" => &icon,
             "https://dl.example/scripted-agent" => {
@@ -1872,15 +1857,18 @@ fn with_a_registry(digest: Option<&str>, named: bool) -> Registry {
                 downloaded.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 &packed
             }
-            _ => return Box::pin(async { Ok(horizon::outbound::answer(404, &[], vec![])) }),
+            _ => return Err(format!("{url}: not there")),
         };
-        let answered = horizon::outbound::answer(200, &[], body.clone());
-        Box::pin(async move { Ok(answered) })
+        let (sent, given) = tokio::sync::mpsc::unbounded_channel();
+        for piece in body.chunks(256 * 1024) {
+            sent.send(piece.to_vec()).unwrap();
+        }
+        Ok(http::Response::new(given))
     });
     let agents = horizon::agent_program::AgentProgram::own(scripted());
     let mut config = support::permitting("agent", &agents);
-    if named {
-        support::name_agent(&mut config, "other", "registry = \"scripted-acp\"");
+    for name in named {
+        support::name_agent(&mut config, name, "registry = \"scripted-acp\"");
     }
     let grant = config.grants.extension.get_mut("agent").unwrap();
     grant.fetch = ["cdn.agentclientprotocol.com", "dl.example"]
@@ -1894,7 +1882,8 @@ fn with_a_registry(digest: Option<&str>, named: bool) -> Registry {
         &[],
         Opening {
             agent_program: Some(Arc::new(agents)),
-            sender: Some(sender),
+            starter: Some(Arc::new(horizon::process::Starter::default())),
+            fetcher: Some(fetcher),
             config,
             settings_file: Some(settings.clone()),
             ..Opening::default()
@@ -1949,7 +1938,7 @@ impl Registry {
         }));
         std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
         self.opened
-            .until("the list", || self.opened.text().contains("Agents"));
+            .until("the list", || self.opened.text().contains("Agent Settings"));
     }
 
     /// A key, to the list.
@@ -1983,7 +1972,7 @@ impl Registry {
 /// unpacked taken away.
 #[test]
 fn an_agent_of_the_registry_is_installed_and_removed_from_the_list() {
-    let registry = with_a_registry(None, false);
+    let registry = with_a_registry(None, &[]);
     registry.list();
     registry.says("The ACP registry's index has not been fetched.");
     registry.key("u", false);
@@ -2013,7 +2002,7 @@ fn an_agent_of_the_registry_is_installed_and_removed_from_the_list() {
 #[test]
 fn an_agent_in_a_tarball_naming_its_root_is_installed() {
     use std::os::unix::fs::PermissionsExt;
-    let registry = with_a_registry(None, false);
+    let registry = with_a_registry(None, &[]);
     (registry.tarball).store(true, std::sync::atomic::Ordering::SeqCst);
     registry.list();
     registry.key("u", false);
@@ -2026,12 +2015,82 @@ fn an_agent_in_a_tarball_naming_its_root_is_installed() {
     assert_eq!(mode & 0o111, 0o111, "{mode:o}");
 }
 
+/// An agent of the registry that cannot be made ready stays named in the
+/// settings, its row saying why and offering to try again or to remove
+/// it; removed, the settings name it no more.
+#[test]
+fn an_agent_that_fails_to_install_says_why_and_is_removed_when_asked() {
+    let registry = with_a_registry(Some(&"0".repeat(64)), &[]);
+    registry.list();
+    registry.key("u", false);
+    registry.says("An agent the test scripts");
+    registry.key("j", false);
+    registry.key("enter", false);
+    registry.says("Retry");
+    let text = registry.opened.text();
+    assert!(text.contains("its digest is not the registry's"), "{text}");
+    assert!(!text.contains("An agent the test scripts"), "{text}");
+    let written = || std::fs::read_to_string(&registry.settings).unwrap_or_default();
+    assert!(written().contains("scripted-acp"), "{}", written());
+    assert!(!registry.unpacked().exists());
+
+    registry.key("x", false);
+    registry.says("Removed scripted-acp");
+    assert!(!written().contains("scripted-acp"), "{}", written());
+    let text = registry.opened.text();
+    assert!(
+        text.contains("Install") && !text.contains("Retry"),
+        "{text}"
+    );
+}
+
+/// The registry's files follow the settings: an agent they name is made
+/// ready with nobody asking for it, the index fetched for it, and what is
+/// unpacked of an agent they do not name is taken away.
+#[test]
+fn the_registrys_files_follow_the_settings() {
+    let registry = with_a_registry(None, &["other"]);
+    let stray = registry.data.join("horizon/agent/registry/stray-acp");
+    std::fs::create_dir_all(&stray).unwrap();
+    std::fs::write(stray.join(".version"), "1.0.0").unwrap();
+    registry.list();
+    registry.says("An agent the test scripts");
+    let program = registry.unpacked().join("scripted-agent");
+    (registry.opened).until("the agent, unpacked", || program.is_file());
+    registry.says("Remove");
+    (registry.opened).until("the stray agent, gone", || !stray.exists());
+    let downloads = registry.downloads.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(downloads, 1);
+}
+
+/// An entry of the registry the settings name twice is listed under each
+/// name.
+#[test]
+fn an_agent_named_twice_is_listed_twice() {
+    let registry = with_a_registry(None, &["other", "another"]);
+    registry.list();
+    registry.key("u", false);
+    let both = || {
+        let text = registry.opened.text();
+        text.matches("An agent the test scripts").count() == 2
+            && text.contains("as other")
+            && text.contains("as another")
+    };
+    registry.opened.until("both rows", both);
+    // (Each row is chosen by itself.)
+    for _ in 0..2 {
+        registry.key("j", false);
+        registry.opened.settle();
+        assert_eq!(registry.opened.all("selected").len(), 1);
+    }
+}
+
 /// The index fetched to look at leaves the one kept, and what was
 /// unpacked, as they are, and says the version an installed agent would
 /// come to; updating keeps it, and unpacks the agent again as it says.
 #[test]
 fn the_list_says_what_an_update_brings_and_takes_it_when_asked() {
-    let registry = with_a_registry(None, true);
+    let registry = with_a_registry(None, &["other"]);
     registry.list();
     registry.key("u", false);
     registry.says("v1.0.0");
@@ -2047,14 +2106,33 @@ fn the_list_says_what_an_update_brings_and_takes_it_when_asked() {
 
     *registry.version.lock().unwrap() = "1.1.0".to_string();
     registry.key("u", false);
-    registry.says("→ v1.1.0");
-    assert!(registry.opened.text().contains("1 of the installed"));
+    registry.says("1 of the installed");
+    assert!(registry.opened.text().contains("→ v1.1.0"));
     assert_eq!((version().as_str(), downloads()), ("1.0.0", 1));
 
     registry.key("u", true);
     registry.says("Updated");
     assert_eq!((version().as_str(), downloads()), ("1.1.0", 2));
     assert!(!registry.opened.text().contains("→"));
+}
+
+/// An index looked at that changes none of the installed is kept there
+/// and then: the list says the version an agent would be installed as,
+/// and offers no update.
+#[test]
+fn an_index_that_changes_none_of_the_installed_is_kept_as_it_is_looked_at() {
+    let registry = with_a_registry(None, &[]);
+    registry.list();
+    registry.key("u", false);
+    registry.says("v1.0.0");
+    *registry.version.lock().unwrap() = "1.1.0".to_string();
+    registry.key("u", false);
+    registry.says("none of the installed");
+    registry.says("v1.1.0");
+    let text = registry.opened.text();
+    assert!(!text.contains("→") && !text.contains("Update 0"), "{text}");
+    let kept = registry.data.join("horizon/agent/registry/registry.json");
+    assert!(std::fs::read_to_string(kept).unwrap().contains("1.1.0"));
 }
 
 /// Sessions of an agent of the registry asked for at once, as a workspace
@@ -2336,8 +2414,7 @@ impl Drop for ReadAgain {
 }
 
 fn agent_built() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("target/wasm32-wasip2/debug/horizon_agent_plugin.wasm")
+    support::package_dir().join("target/wasm32-wasip3/debug/horizon_agent_plugin.wasm")
 }
 
 #[test]
@@ -2780,6 +2857,20 @@ fn a_pane_opened_in(
     arguments: &[&str],
     config: horizon_config::RawConfig,
 ) -> (Opened, PathBuf) {
+    let (opened, log) = a_pane_asked_for_in(name, arguments, config);
+    // The agent's own, the first of those asked among.
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the pane", || opened.text().contains("A message starts"));
+    (opened, log)
+}
+
+/// [`a_pane_opened_in`], as far as the agents its session is asked
+/// among.
+fn a_pane_asked_for_in(
+    name: &str,
+    arguments: &[&str],
+    config: horizon_config::RawConfig,
+) -> (Opened, PathBuf) {
     let log =
         std::env::temp_dir().join(format!("hz-agent-unstarted-{name}-{}", std::process::id()));
     let _ = std::fs::remove_file(&log);
@@ -2794,8 +2885,52 @@ fn a_pane_opened_in(
     opened.until("the chooser", || opened.shell.modal().is_some());
     opened.commit("agent");
     opened.press(NamedKey::Enter, Code::Enter, false);
-    opened.until("the pane", || opened.text().contains("A message starts"));
+    opened.until("the agents to pick among", || {
+        matches!(
+            opened.shell.modal(),
+            Some(horizon::workspace::Modal::Extension(_))
+        ) && opened.text().contains("Agent Settings…")
+    });
+    opened.settle();
     (opened, log)
+}
+
+/// A pane opened for an agent session asks which agent it is of though
+/// there is one, and the agents' settings picked there are shown in a new
+/// tab in place of a session: the pane asked for is gone.
+#[test]
+fn the_agents_asked_among_lead_to_their_settings() {
+    let config = horizon_config::RawConfig::default();
+    let (opened, _log) = a_pane_asked_for_in("to-settings", &[], config);
+    opened.press(NamedKey::ArrowDown, Code::ArrowDown, false);
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the agents' settings", || {
+        opened.shell.modal().is_none() && opened.text().contains("In the Settings")
+    });
+    opened.settle();
+    assert!(
+        !opened.text().contains("A message starts"),
+        "{}",
+        opened.text()
+    );
+    let panes = opened.model(|model| model.tab_panes(model.cursor_pane_id().unwrap()).len());
+    assert_eq!(panes, 1);
+}
+
+/// The view chooser lists the agents' settings beside the agent's
+/// session, and opens them.
+#[test]
+fn the_view_chooser_opens_the_agents_settings() {
+    let agents = horizon::agent_program::AgentProgram::own(scripted());
+    let config = horizon_config::RawConfig::default();
+    let opened = open_shell_in(agents, Workspace::mvp(), config);
+    (opened.shell).execute(horizon_workspace::commands::CommandId::NewTab);
+    opened.until("the chooser", || opened.shell.modal().is_some());
+    opened.commit("agent settings");
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the agents' settings", || {
+        opened.shell.modal().is_none() && opened.text().contains("In the Settings")
+    });
 }
 
 /// The methods the scripted agent was asked, as it logged them.
@@ -2954,6 +3089,7 @@ fn paint_the_list_of_agents() {
         &[],
         Opening {
             agent_program: Some(Arc::new(agents)),
+            starter: Some(Arc::new(horizon::process::Starter::default())),
             config,
             ..Opening::default()
         },

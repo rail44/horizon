@@ -81,7 +81,7 @@ impl RawConfig {
 }
 
 /// The name of Horizon's own agent, which every list of agents has first.
-pub const OWN_AGENT: &str = "horizon";
+pub const OWN_AGENT: &str = "rad-agent";
 
 /// `[terminal]`: cell rendering metrics for the spawned shell. See
 /// `terminal::font_size` (the shell crate) for the built-in default

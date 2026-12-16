@@ -37,7 +37,7 @@ mod styles {
     "}
 }
 
-#[horizon_ui::plugin(name = "status-bar", title = "Status Bar", uses = ["keys"])]
+#[horizon_ui::plugin(name = "status-bar", title = "Status Bar")]
 mod status_bar {
     /// The bar at the bottom of the window.
     #[view(status_bar)]

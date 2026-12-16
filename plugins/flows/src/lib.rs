@@ -49,8 +49,6 @@ mod styles {
     title = "Flows",
     access(read = ["/", "{config}/flows"], write = ["{data}/flows"]),
     uses = [
-        "settings",
-        "session-control.open",
         "horizon-ext:agent/sessions",
         "horizon-ext:credentials/http"
     ],
@@ -70,7 +68,7 @@ mod flows {
         title = "List Flows",
         description = "Answer which flows there are to start in a directory."
     )]
-    pub fn list_flows(directory: String) -> Result<String, String> {
+    pub async fn list_flows(directory: String) -> Result<String, String> {
         serde_json::to_string(&found::all(&directory)).map_err(|error| error.to_string())
     }
 

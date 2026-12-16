@@ -36,7 +36,7 @@ impl Shell {
             extension: name.to_string(),
             declared,
             permits: self.kept().permits.clone(),
-            sender: self.kept().sender.clone(),
+            fetcher: self.kept().fetcher.clone(),
             ask: Rc::new(move |reach, answer| {
                 let kept = shell.kept();
                 let id = kept.permit_asked.get() + 1;

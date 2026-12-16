@@ -603,11 +603,11 @@ refactoring wave folds into this item.
 
 ## Staging
 
-1. **Foundation**: session relationship model implementation (worktree
-   isolation at spawn) — the already-designed roadmap item; tier 1's
-   fs half depends on it. *Core landed 2026-07-19 (merges `e8300d7`,
-   `ca36ea9`): lineage + isolated worktree spawn + open-directory;
-   the session-manager lineage view is the in-flight remainder.*
+1. **Foundation**: isolated worktree spawn — the already-designed
+   roadmap item; tier 1's fs half depends on it. *Core landed 2026-07-19
+   (merges `e8300d7`, `ca36ea9`): isolated worktree spawn +
+   open-directory. The session lineage that landed with it has since
+   been removed.*
 2. **Sandbox spike**: thin unified API + Linux (bwrap/seccompiler/
    landlock) + macOS (sandbox-exec/SBPL) per-command composition in
    agentd, with denial detection. Prototype + tests. *Landed

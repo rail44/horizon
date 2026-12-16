@@ -137,8 +137,9 @@ PTY の書き込み役へ 1 本の流れで渡る。fish はプロンプトの�
 
 ## ビルド
 
-libghostty-vt はクレートのビルドスクリプトが Zig 0.17 でソースからビルドする。リポジトリの
-`.cargo/config.toml` の `[env]` で、すべてのプロファイルを ReleaseFast にしている。debug
+libghostty-vt は `scripts/install-ghostty-vt-prefix.sh` がマシンごとに一度、Zig 0.17 で
+ソースから `~/opt/ghostty-vt` にビルドし、クレートは `GHOSTTY_DIR` でそれを見つけて静的に
+リンクする。どのプロファイルからリンクしても ReleaseFast のライブラリになる。debug
 ビルドのエンジンは出力の取り込みが約 1000 倍遅く(117KB に 926ms)、ビューは UI スレッドで
 エンジンを動かすため。
 

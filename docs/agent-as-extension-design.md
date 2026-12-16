@@ -48,7 +48,7 @@ and code shrink (board #114, #117).
    calls and resources across, and keeps a provider running by the rule
    above. Done (#114, the owner's choices of 2026-11-28: the WIT written
    by hand in the provider's `wit` directory; linked by the components'
-   import and export names, a consumer given only what its `uses` names;
+   import and export names, a consumer given only the providers it imports;
    one shared instance per provider; checked with fixture extensions):
    - `horizon_ui::plugin(provides = ["counter"])` exports
      `horizon-ext:<name>/counter` from the crate's `wit`;
@@ -164,15 +164,18 @@ Decided (the owner, #120):
   (`docs/extension-boundary-design.md`, "An extension's own settings"),
   name each, in the file's order, read as each agent is asked for;
   `[agent] command` is gone. Horizon's
-  own, `horizon`, is always the first and the default (an entry of that
+  own, `rad-agent`, is always the first and the default (an entry of that
   name starts it from its command), and the board's and the wiki's
   sessions are of it.
-- **Picked over the workspace**: a new agent session, from the view
-  chooser, workspace mode's `a` or `horizon new agent`, asks which agent
-  it is of when there is more than one (`plugins/agent/src/chooser.rs`);
+- **Picked over the workspace**: a new agent session asks which agent
+  it is of (`plugins/agent/src/chooser.rs`): a pane made for one, from
+  the view chooser or workspace mode's `a`, whether there is one agent or
+  several; `horizon new agent`, when there is more than one, and
   `horizon new agent <name>` names it. Escape picks none: the
   session does not start, and the workspace ends it with its pane (as it
-  does any session whose start is refused, `Shell::start_refused`).
+  does any session whose start is refused, `Shell::start_refused`). The
+  last row is the agents' settings, which picks none and shows the list
+  below in a new tab (board #152).
 - **No ACP v1** ("v1対応は見送り"): an agent that answers v1, as
   Antigravity's does, is not served (#116 stands). Reading v1 into v2's
   shapes in the extension was estimated at 700 to 1000 lines.
@@ -243,19 +246,35 @@ An entry does not say which version of ACP its agent speaks.
   extension's command `Refresh the Agent Registry` fetches it again; an
   agent whose version rose is then started at the new one, and asking for
   the index again is its person's consent to that.
-- **A list of the agents, in a pane** (`horizon new agent.agents`,
+- **A list of the agents, in a pane** (`Agent Settings` in the view
+  chooser, which lists each view of a pane an extension that hosts
+  sessions has beside its session's; `horizon new agent.agents`;
   `plugins/agent/src/manage.rs`; board #152): those the settings name,
   Horizon's own first, then the rest of the index kept, searched by what
-  is typed. An agent of the registry is installed -- named in the
-  settings by its id (`[extension.agent.agents.<id>]`, `registry =
-  "<id>"`), and made ready to start at once, its archive unpacked -- or
-  removed: each entry of the settings that names it, and what was
-  unpacked of it, taken away. An agent with a `command` is listed, and
-  changed in the configuration. Checking for updates fetches the index
+  is typed. An agent with a `command` is listed, and changed in the
+  configuration. Checking for updates fetches the index
   to look at beside the one kept (`registry.json.next`), which stays
   what agents are started as, and each installed agent whose version
   differs says both; updating keeps that index in place of the one kept
   and makes each installed agent ready as it says, all of them at once.
+  An index that changes none of the installed is kept as it is looked
+  at, and no update is offered.
+- **The settings say which agents of the registry are there, and the
+  files follow them** (`registry.rs`'s `follow`; board #152). An agent
+  the settings name (`[extension.agent.agents.<name>]`, `registry =
+  "<id>"`) whose archive is not unpacked as the index kept says is made
+  ready, the index fetched where none is kept, and what is unpacked of
+  an agent they do not name is taken away: as the extension first reads
+  the settings (its first view or session), and as they change, whether
+  the list or a person's edit of the file changed them. The list
+  installs an agent by naming it in the settings and removes one by
+  taking its entries out. What an agent of the registry is has one
+  state, the registry module's to say: not named (to install, or with
+  nothing to start on this machine), being made ready or removed, failed
+  with why, or ready. Every list draws that state on the agent's row,
+  wherever the work was asked; one that failed stays named, and is
+  tried again or removed from its row. What writes one agent's files,
+  or the index, is done one at a time.
 - **All three distributions**, each started as the registry says: an
   `npx` package with `npx`, a `uvx` package with `uvx`. An entry with
   both an archive and a package for this machine (`agent-program.platform`,

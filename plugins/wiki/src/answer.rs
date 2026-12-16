@@ -10,9 +10,10 @@
 //! when Horizon last stopped. Either goes on for as long as an answer is
 //! awaited, whether a pane shows the page or not.
 //!
-//! A thread's session is started with the thread role's instructions and
-//! only the agent's built-in tools that change nothing, beside the wiki's
-//! own; the agent names it, and the store keeps the name with the thread.
+//! A thread's session is started with only the agent's built-in tools that
+//! change nothing, beside the wiki's own, and the thread role's text
+//! (`agent::thread_instructions`) opens its first prompt; the agent names
+//! it, and the store keeps the name with the thread.
 //! Its approvals are not answered here: they wait in the workspace's
 //! sessions, as any session's do.
 
@@ -55,24 +56,25 @@ fn thread(store: &Store, page: Uuid, root: &str) -> Result<Thread, String> {
         .ok_or_else(|| format!("page {page} has no thread {root}"))
 }
 
-/// The thread's session: the one the store names for it, else a new one.
-async fn session_of(store: &Store, root: &str) -> Result<AgentSession, String> {
+/// The thread's session: the one the store names for it, else a new one,
+/// and whether it was started here (a new session is told its role in its
+/// first prompt; a resumed one has it in its history).
+async fn session_of(store: &Store, root: &str) -> Result<(AgentSession, bool), String> {
     if let Some(id) = store.thread_session(root)
         && let Ok(session) = sessions::resume(id.clone()).await
     {
-        return Ok(session);
+        return Ok((session, false));
     }
     let directory = (store.project())
         .ok_or("the wiki does not say which project it is of; open it from the project once")?;
     let session = sessions::start(SessionStart {
         agent: None,
         directory: directory.to_string_lossy().into_owned(),
-        instructions: Some(agent::thread_instructions()),
         read_only_tools: true,
     })
     .await?;
     (store.record_thread_session(root, &session.id())).map_err(|error| error.to_string())?;
-    Ok(session)
+    Ok((session, true))
 }
 
 /// Takes in what the agent has sent.
@@ -88,7 +90,9 @@ async fn answer(store: &Store, page: &str, root: &str) -> Result<(), String> {
     if agent::unanswered(&thread(store, page_id, root)?).is_empty() {
         return Ok(());
     }
-    let session = session_of(store, root).await?;
+    let (session, new) = session_of(store, root).await?;
+    // (Only the session's first prompt carries the role.)
+    let mut opening = new;
     let session_id = Uuid::parse_str(&session.id()).map_err(|error| error.to_string())?;
     let mut seen = Vec::new();
     let (past, mut coming) = session.messages();
@@ -104,7 +108,12 @@ async fn answer(store: &Store, page: &str, root: &str) -> Result<(), String> {
         let _ = store.mark_replying(&asked.id, true);
         let mut answered = agent::answered(&seen, &asked.id);
         if !answered.asked {
-            session.prompt(&agent::comment_prompt(store, &name, &thread, &asked));
+            let prompt = match opening {
+                true => agent::first_prompt(store, &name, &thread, &asked),
+                false => agent::comment_prompt(store, &name, &thread, &asked),
+            };
+            opening = false;
+            session.prompt(&prompt);
         }
         let text = loop {
             if let Some(text) = answered.answer {

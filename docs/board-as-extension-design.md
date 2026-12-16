@@ -28,7 +28,7 @@ command `write`, given the project's main root and the write
 (`horizon_board::write::Request`) as JSON, which writes it as the
 instance's own and answers the `Reply` as JSON. With no Horizon running,
 the write is refused and says so. An agent's session is started by Horizon, and its MCP
-servers have Horizon's socket (`HORIZON_SOCKET`, `src/agent_program.rs`).
+servers have Horizon's socket (`HORIZON_SOCKET`, `src/process.rs`).
 
 **A reader reads the file.** The command line's `list` and `show`, and the
 `read` tool, fold the file as they do now, without Horizon: an append is

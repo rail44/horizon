@@ -36,7 +36,7 @@ mod hosting {
 use hosting::exports::horizon::ui::hosted_sessions as given;
 
 /// The interface a hosting extension exports.
-pub const HOSTED: &str = "horizon:ui/hosted-sessions";
+pub use crate::provided::HOSTED;
 
 /// Whether `extension` hosts sessions: it exports [`HOSTED`].
 pub(super) fn hosts(extension: &crate::extension::Extension) -> bool {
@@ -298,7 +298,6 @@ impl Shell {
         extension: &'static str,
         was: SessionId,
         directory: String,
-        instructions: Option<String>,
         begins: crate::plugin::Begins,
     ) {
         let crate::plugin::Begins {
@@ -316,7 +315,6 @@ impl Shell {
             .collect();
         let start = Carried::Record(vec![
             ("directory".to_string(), Carried::String(directory)),
-            ("instructions".to_string(), text(instructions)),
             ("prompt".to_string(), text(prompt)),
             ("variant".to_string(), text(variant)),
             ("named".to_string(), Carried::List(named)),
@@ -600,7 +598,6 @@ impl Shell {
                 host,
                 session,
                 directory.to_string_lossy().into_owned(),
-                start.instructions,
                 crate::plugin::Begins {
                     prompt: start.prompt,
                     variant: start.variant,

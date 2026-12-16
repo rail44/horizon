@@ -40,12 +40,15 @@ use crate::value::{ClassList, Given, Value};
 
 mod effects;
 mod events;
-pub mod http;
+pub mod fetch;
 mod pane;
+mod read_under;
 mod tasks;
 
 pub use effects::run_effects;
-pub use pane::{Place, Shown, Wave, mount_pane, mount_stateless, show, wave_string};
+pub use pane::{
+    Place, Shown, Wave, mount_pane, mount_stateless, show, show_stateless, wave_string,
+};
 pub use tasks::{Watch, give, job, spawn, spawn_unowned, start_tasks, state, watch};
 
 use effects::Effects;
@@ -72,24 +75,35 @@ pub mod finder_bindings {
     wit_bindgen::generate!({
         path: "wit",
         world: "finder-imports",
-    });
-}
-
-/// The network's `wasi:http` (WASI 0.3), generated from a world of its
-/// own: its types are WASI's.
-#[doc(hidden)]
-pub mod http_bindings {
-    wit_bindgen::generate!({
-        path: "wit",
-        world: "http-imports",
+        // (The directory it gives is a `wasi:filesystem` descriptor.)
         generate_all,
     });
 }
+
+/// The standard interfaces an extension uses (`wasi:http`), bound by the
+/// SDK's `wit-bindgen`: the one its own bindings and their tasks are.
+#[doc(hidden)]
+pub mod standard_bindings {
+    wit_bindgen::generate!({
+        path: "wit",
+        world: "standard-imports",
+        generate_all,
+    });
+}
+
+/// `wasi:http`: a request is sent with `client::send`, a redirect is
+/// answered as it came, and the request where it goes is the extension's
+/// to send.
+pub use standard_bindings::wasi::http;
 
 /// The files under a session's directory, as the shell lists them: the
 /// directory it started the session in, and the files under it in batches,
 /// then how the listing ended.
 pub use finder_bindings::horizon::ui::finder;
+
+/// `wasi:filesystem`, as the finder's directory is read with it.
+pub use finder_bindings::wasi::filesystem;
+pub use read_under::{Unread, read_under};
 
 use bindings::exports::horizon::ui::events::{EventData, Handled};
 use bindings::horizon::ui::document as host;

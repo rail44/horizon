@@ -3,22 +3,21 @@
 //! as Web Annotation's text selectors require). Defined here once, so the
 //! shell's view and agents agree on it.
 //!
-//! It is built from the `markdown` crate's syntax tree of the page body (the
-//! parser gpui-component's `TextView` uses): the values of its text nodes in
-//! document order, with one `\n` between blocks and for a hard break. Every
-//! logical character keeps the source byte range it came from, so a view
-//! converts through source positions — a selection's source range to a
-//! logical range, a stored logical range back to a source range — and its
-//! own rendered string need not match this one.
+//! It is built from pulldown-cmark's events of the page body with their
+//! source offsets (`into_offset_iter`), parsed with the options the view
+//! draws with (`horizon_markdown::options`): the events' text in document
+//! order, with one `\n` between blocks and for a hard break. Every logical
+//! character keeps the source byte range it came from, so a view converts
+//! through source positions — a selection's source range to a logical range,
+//! a stored logical range back to a source range — and its own rendered
+//! string need not match this one.
 //!
-//! Parsed as GFM without the math constructs. The view parses math too but
-//! turns an inline `$…$` no plugin claims back into prose, so only a `$$`
-//! block can read differently here.
+//! HTML and images are left out; a code block's text has neither its fence
+//! nor its final newline.
 
 use std::ops::Range;
 
-use markdown::ParseOptions;
-use markdown::mdast::Node;
+use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogicalText {
@@ -45,36 +44,141 @@ pub struct Block {
 /// items, each with its nested content; an item's own text keeps its
 /// marker, and an ordered item its number.
 pub fn page_blocks(body: &str) -> Vec<Block> {
-    let Ok(root) = markdown::to_mdast(body, &ParseOptions::gfm()) else {
-        return Vec::new();
-    };
-    let span = |node: &Node| {
-        node.position()
-            .map(|position| position.start.offset..position.end.offset)
-    };
     let mut blocks = Vec::new();
-    let mut lists = 0;
-    for node in root.children().into_iter().flatten() {
-        match node {
-            Node::List(list) => {
-                for item in &list.children {
-                    if let Some(range) = span(item) {
-                        blocks.push(Block {
-                            range,
-                            list: Some(lists),
-                        });
+    let mut lists = 0usize;
+    let mut depth = 0usize;
+    let mut top_level_list: Option<usize> = None;
+    for (event, range) in Parser::new_ext(body, horizon_markdown::options()).into_offset_iter() {
+        match event {
+            Event::Start(tag) => {
+                if !is_block_start(&tag) {
+                    continue;
+                }
+                if depth == 0 {
+                    match tag {
+                        Tag::List(_) => top_level_list = Some(lists),
+                        _ => blocks.push(Block {
+                            range: block_range(body, range),
+                            list: None,
+                        }),
                     }
+                } else if depth == 1
+                    && tag == Tag::Item
+                    && let Some(list) = top_level_list
+                {
+                    blocks.push(Block {
+                        range: block_range(body, range),
+                        list: Some(list),
+                    });
                 }
-                lists += 1;
+                depth += 1;
             }
-            other => {
-                if let Some(range) = span(other) {
-                    blocks.push(Block { range, list: None });
+            Event::End(end) => {
+                if !is_block_end(&end) {
+                    continue;
+                }
+                depth = depth.saturating_sub(1);
+                if depth == 0 && matches!(end, TagEnd::List(_)) && top_level_list.take().is_some() {
+                    lists += 1;
                 }
             }
+            Event::Rule if depth == 0 => blocks.push(Block {
+                range: block_range(body, range),
+                list: None,
+            }),
+            _ => {}
         }
     }
     blocks
+}
+
+/// The block's bytes: from the start of its line (the parser's range may
+/// begin after leading indentation), without the line ending that follows.
+fn block_range(body: &str, mut range: Range<usize>) -> Range<usize> {
+    let line_start = body[..range.start].rfind('\n').map_or(0, |at| at + 1);
+    if body[line_start..range.start]
+        .chars()
+        .all(|c| c == ' ' || c == '\t')
+    {
+        range.start = line_start;
+    }
+    let bytes = body[range.clone()].as_bytes();
+    if bytes.ends_with(b"\r\n") {
+        range.end -= 2;
+    } else if bytes.ends_with(b"\n") {
+        range.end -= 1;
+    }
+    range
+}
+
+fn is_block_start(tag: &Tag) -> bool {
+    matches!(
+        tag,
+        Tag::Paragraph
+            | Tag::Heading { .. }
+            | Tag::BlockQuote(_)
+            | Tag::CodeBlock(_)
+            | Tag::List(_)
+            | Tag::Item
+            | Tag::FootnoteDefinition(_)
+            | Tag::Table(_)
+            | Tag::TableHead
+            | Tag::TableRow
+            | Tag::TableCell
+            | Tag::HtmlBlock
+    )
+}
+
+fn is_block_end(end: &TagEnd) -> bool {
+    matches!(
+        end,
+        TagEnd::Paragraph
+            | TagEnd::Heading(_)
+            | TagEnd::BlockQuote(_)
+            | TagEnd::CodeBlock
+            | TagEnd::List(_)
+            | TagEnd::Item
+            | TagEnd::FootnoteDefinition
+            | TagEnd::Table
+            | TagEnd::TableHead
+            | TagEnd::TableRow
+            | TagEnd::TableCell
+            | TagEnd::HtmlBlock
+    )
+}
+
+fn is_logical_block_start(tag: &Tag) -> bool {
+    matches!(
+        tag,
+        Tag::Paragraph
+            | Tag::Heading { .. }
+            | Tag::BlockQuote(_)
+            | Tag::CodeBlock(_)
+            | Tag::List(_)
+            | Tag::Item
+            | Tag::FootnoteDefinition(_)
+            | Tag::Table(_)
+            | Tag::TableHead
+            | Tag::TableRow
+            | Tag::TableCell
+    )
+}
+
+fn is_logical_block_end(end: &TagEnd) -> bool {
+    matches!(
+        end,
+        TagEnd::Paragraph
+            | TagEnd::Heading(_)
+            | TagEnd::BlockQuote(_)
+            | TagEnd::CodeBlock
+            | TagEnd::List(_)
+            | TagEnd::Item
+            | TagEnd::FootnoteDefinition
+            | TagEnd::Table
+            | TagEnd::TableHead
+            | TagEnd::TableRow
+            | TagEnd::TableCell
+    )
 }
 
 impl LogicalText {
@@ -84,10 +188,12 @@ impl LogicalText {
             source: body,
             text: String::new(),
             sources: Vec::new(),
+            images: 0,
+            code: None,
         };
-        // GFM never fails to parse; only MDX can.
-        if let Ok(root) = markdown::to_mdast(body, &ParseOptions::gfm()) {
-            builder.walk(&root);
+        for (event, range) in Parser::new_ext(body, horizon_markdown::options()).into_offset_iter()
+        {
+            builder.event(event, range);
         }
         while builder.text.ends_with('\n') {
             builder.text.pop();
@@ -150,48 +256,62 @@ struct Builder<'a> {
     source: &'a str,
     text: String,
     sources: Vec<Range<usize>>,
+    /// How many images are open: their alt text is not text a reader sees.
+    images: usize,
+    /// The logical character count when the open code block began.
+    code: Option<usize>,
 }
 
 impl Builder<'_> {
-    fn walk(&mut self, node: &Node) {
-        let span = node
-            .position()
-            .map(|position| position.start.offset..position.end.offset);
-        match node {
-            Node::Text(text) => self.push_value(&text.value, span),
-            Node::InlineCode(code) => self.push_value(&code.value, span),
-            Node::Code(code) => {
-                self.block_break();
-                // A fenced block's code starts on the line after the
-                // fence, whose language would match its letters.
-                let span = span.map(|span| {
-                    let text = &self.source[span.clone()];
-                    let fenced = ["```", "~~~"]
-                        .iter()
-                        .any(|fence| text.trim_start().starts_with(fence));
-                    match text.find('\n').filter(|_| fenced) {
-                        Some(end) => span.start + end + 1..span.end,
-                        None => span,
-                    }
-                });
-                self.push_value(&code.value, span);
-                self.block_break();
+    fn event(&mut self, event: Event<'_>, range: Range<usize>) {
+        if self.images > 0 {
+            match event {
+                Event::Start(Tag::Image { .. }) => self.images += 1,
+                Event::End(TagEnd::Image) => self.images -= 1,
+                _ => {}
             }
-            Node::Break(_) => self.push_separator(),
-            // Not text a reader sees.
-            Node::Html(_) | Node::Image(_) | Node::ImageReference(_) | Node::Definition(_) => {}
-            _ => {
-                let block = is_block(node);
-                if block {
+            return;
+        }
+        match event {
+            Event::Start(Tag::Image { .. }) => self.images = 1,
+            Event::Start(tag) => {
+                if is_logical_block_start(&tag) {
                     self.block_break();
                 }
-                for child in node.children().into_iter().flatten() {
-                    self.walk(child);
+                if let Tag::CodeBlock(_) = tag {
+                    self.code = Some(self.sources.len());
                 }
-                if block {
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                if let Some(start) = self.code.take()
+                    && self.sources.len() > start
+                    && self.text.ends_with('\n')
+                {
+                    self.text.pop();
+                    self.sources.pop();
+                }
+                self.block_break();
+            }
+            Event::End(end) => {
+                if is_logical_block_end(&end) {
                     self.block_break();
                 }
             }
+            Event::Text(value) => self.push_value(&value, Some(range)),
+            Event::Code(value) => self.push_value(&value, Some(range)),
+            Event::SoftBreak => {
+                let source = self.source;
+                let ending = &source[range.clone()];
+                let value = if ending.contains('\n') { ending } else { "\n" };
+                self.push_value(value, Some(range));
+            }
+            Event::HardBreak => self.push_separator(),
+            Event::Rule => {
+                self.block_break();
+                self.block_break();
+            }
+            Event::Html(_) | Event::InlineHtml(_) | Event::TaskListMarker(_) => {}
+            _ => {}
         }
     }
 
@@ -232,22 +352,6 @@ impl Builder<'_> {
             self.push_separator();
         }
     }
-}
-
-fn is_block(node: &Node) -> bool {
-    matches!(
-        node,
-        Node::Paragraph(_)
-            | Node::Heading(_)
-            | Node::Blockquote(_)
-            | Node::List(_)
-            | Node::ListItem(_)
-            | Node::Table(_)
-            | Node::TableRow(_)
-            | Node::TableCell(_)
-            | Node::ThematicBreak(_)
-            | Node::FootnoteDefinition(_)
-    )
 }
 
 #[cfg(test)]
@@ -332,5 +436,66 @@ mod tests {
         assert_eq!(logical.as_str(), "a\nb");
         assert_eq!(logical.source_range(1..2), None);
         assert_eq!(logical.source_range(0..3), Some(0..4));
+    }
+
+    #[test]
+    fn a_table_row_with_more_cells_than_its_header_drops_the_extra_cells() {
+        let body = "| a | b |\n| - | - |\n| `x || y` | d | e |\n";
+        let logical = LogicalText::of_markdown(body);
+        assert_eq!(logical.as_str(), "a\nb\n`x");
+        assert!(!logical.as_str().contains('y'));
+        assert!(!logical.as_str().contains('d'));
+        assert!(!logical.as_str().contains('e'));
+    }
+
+    #[test]
+    fn soft_breaks_stay_newlines_and_hard_breaks_are_a_single_newline() {
+        let body = "soft\nline\n\nhard  \nline\n\nback\\\nslash\n";
+        let logical = LogicalText::of_markdown(body);
+        assert_eq!(logical.as_str(), "soft\nline\nhard\nline\nback\nslash");
+        assert_eq!(&body[logical.source_range(4..5).unwrap()], "\n");
+        let hard = logical.as_str().find("hard").unwrap() + 4;
+        assert_eq!(logical.source_range(hard..hard + 1), None);
+        assert_eq!(LogicalText::of_markdown("a\r\nb").as_str(), "a\r\nb");
+    }
+
+    #[test]
+    fn entities_decode_and_escapes_are_skipped_in_the_source() {
+        let body = "a &amp; b &copy; c &#65; d \\* e";
+        let logical = LogicalText::of_markdown(body);
+        assert_eq!(logical.as_str(), "a & b © c A d * e");
+        let at = |ch: char| logical.as_str().chars().position(|c| c == ch).unwrap();
+        let amp = at('&');
+        assert_eq!(&body[logical.source_range(amp..amp + 1).unwrap()], "&");
+        let copy = at('©');
+        assert_eq!(logical.source_range(copy..copy + 1), None);
+        let letter = at('A');
+        assert_eq!(logical.source_range(letter..letter + 1), None);
+        let star = at('*');
+        assert_eq!(&body[logical.source_range(star..star + 1).unwrap()], "*");
+        let escape = body.find("\\*").unwrap();
+        assert_eq!(
+            logical.logical_range(escape..escape + 2),
+            Some(star..star + 1)
+        );
+    }
+
+    #[test]
+    fn nested_lists_keep_their_items_on_their_own_lines() {
+        let body = "- one\n  - a\n    - i\n- two\n\n1. x\n   1. y\n";
+        let logical = LogicalText::of_markdown(body);
+        assert_eq!(logical.as_str(), "one\na\ni\ntwo\nx\ny");
+        let blocks: Vec<(&str, Option<usize>)> = page_blocks(body)
+            .into_iter()
+            .map(|block| (body[block.range].trim_end(), block.list))
+            .collect();
+        assert_eq!(
+            blocks,
+            [
+                ("- one\n  - a\n    - i", Some(0)),
+                ("- two", Some(0)),
+                ("1. x\n   1. y", Some(1)),
+            ]
+        );
     }
 }

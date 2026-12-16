@@ -225,9 +225,9 @@ cyan = "#56b6c2"
 #             program is expanded against $HOME; a program named
 #             without a directory is looked for on PATH.
 #
-# Horizon's own, `horizon` (rad-agent, beside the horizon executable),
+# Horizon's own, `rad-agent` (shown as `rad`, beside the horizon executable),
 # is always there and the default: the first in the list, and what the
-# wiki's sessions are of. An entry named `horizon` starts it from its
+# wiki's sessions are of. An entry named `rad-agent` starts it from its
 # command instead. With more than one agent, a new agent session asks
 # which it is of, in this order; `horizon new agent <name>` names
 # one. A package fetched by its runner (pnpm dlx, npx) is best given with
@@ -256,7 +256,7 @@ cyan = "#56b6c2"
 # that is built again is read again by itself, and the panes that show it
 # are made again. One that does not load is reported on stderr and left out.
 # A leading "~/" is expanded against $HOME.
-# extensions = ["~/src/your-extension/target/wasm32-wasip2/release/your_extension.wasm"]
+# extensions = ["~/src/your-extension/target/wasm32-wasip3/release/your_extension.wasm"]
 #
 # Every extension's file, those Horizon comes with too, is kept compiled
 # in $XDG_CACHE_HOME/horizon/wasm (falling back to ~/.cache/horizon/wasm),

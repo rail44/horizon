@@ -10,6 +10,7 @@ mod agents;
 mod chooser;
 mod client;
 mod manage;
+mod modal;
 mod options;
 mod past;
 mod picker;
@@ -24,16 +25,6 @@ mod wait;
     name = "agent",
     title = "Agent",
     access(write = ["{data}/agent/registry"], fetch = ["*"], start = true),
-    uses = [
-        "agent-program",
-        "settings",
-        "process",
-        "modal",
-        "finder.list-files",
-        "finder.read-file",
-        "session-control.begin",
-        "session-control.terminate"
-    ],
     provides = ["sessions", "horizon:ui/hosted-sessions"]
 )]
 mod agent {
@@ -66,28 +57,26 @@ mod agent {
     /// Fetches the ACP registry's index to look at beside the one kept.
     #[background]
     pub async fn look_at_index() -> Result<(), String> {
-        crate::registry::look().await
+        crate::registry::look_at_index().await
     }
 
-    /// Keeps the ACP registry's index looked at in place of the one
-    /// kept, and makes each of `ids`, its entries in use, ready to start
-    /// as it says.
+    /// Keeps the ACP registry's index looked at in place of the one kept.
     #[background]
-    pub async fn take_index(ids: Vec<String>) -> Result<(), String> {
-        crate::registry::take(ids).await
+    pub async fn keep_looked_at() -> Result<(), String> {
+        crate::registry::keep_looked_at().await
     }
 
     /// Fetches the icons of the ACP registry's entries that are not kept.
     #[background]
     pub async fn fetch_icons() -> Result<(), String> {
-        crate::registry::fetch_icons().await;
+        crate::registry::fetch_missing_icons().await;
         Ok(())
     }
 
     /// Takes away what was unpacked of the ACP registry's entry `id`.
     #[background]
     pub async fn discard(id: String) -> Result<(), String> {
-        crate::registry::discard(id).await
+        crate::registry::discard_unpacked(id).await
     }
 
     use std::rc::Rc;
@@ -229,7 +218,6 @@ mod agent {
             let session = client::start(client::Start {
                 agent: start.agent,
                 directory: start.directory,
-                instructions: start.instructions,
                 read_only_tools: start.read_only_tools,
                 options: Vec::new(),
             })
@@ -302,9 +290,9 @@ mod agent {
             title,
             directory,
             app: Some(
-                shown
-                    .name
-                    .unwrap_or_else(|| session.agent_name().to_string()),
+                shown.name.unwrap_or_else(|| {
+                    crate::agents::display_name(session.agent_name()).to_string()
+                }),
             ),
             icon: shown.icon,
             attention,
@@ -347,7 +335,7 @@ mod agent {
             }
             // The agent named, else the one picked when there are several.
             let agent = match start.variant {
-                Some(agent) => Some(agent),
+                Some(agent) => Some(crate::agents::canonical_name(agent)),
                 None => {
                     let agents = crate::agents::agents();
                     match agents.len() > 1 {
@@ -362,7 +350,6 @@ mod agent {
             let session = client::start(client::Start {
                 agent,
                 directory: start.directory,
-                instructions: start.instructions,
                 read_only_tools: false,
                 options: Vec::new(),
             })
@@ -625,7 +612,7 @@ mod agent {
     /// The agents a session can be of, to install, remove and update.
     #[view(
         pane,
-        title = "Agents",
+        title = "Agent Settings",
         icon = "../../crates/horizon-components/icons/phosphor/robot.svg"
     )]
     pub mod agents {

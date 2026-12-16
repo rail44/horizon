@@ -1,8 +1,7 @@
 //! The control plane's external commands, their arguments validated
-//! before any shell operation runs: what both shells dispatch on.
+//! before any shell operation runs: what the shell dispatches on.
 
 use horizon_control::contract::Invoke;
-use horizon_workspace::commands::CommandId;
 use horizon_workspace::{SessionId, SplitAxis, parse_session_id};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -35,8 +34,6 @@ pub enum Command {
         activate: bool,
     },
     Terminate(SessionId),
-    TerminateAllDetached,
-    Execute(CommandId),
     /// Takes the extension whose component is `file` in place of the one
     /// of its name, until it is reset or the app restarts.
     ExtensionUse {
@@ -84,18 +81,12 @@ pub fn parse(invoke: &Invoke) -> Result<Command, String> {
             activate: activate_arg(args)?,
         },
         "terminate-session" => Command::Terminate(session_id_arg(args, "session_id")?),
-        "terminate-all-detached" => Command::TerminateAllDetached,
-        "reload-config" => Command::Execute(CommandId::ReloadConfig),
-        "open-terminal-in-session-directory" => {
-            Command::Execute(CommandId::OpenTerminalInSessionDirectory)
-        }
         "extension-use" => Command::ExtensionUse {
             file: nonempty_string_arg(args, "file")?.into(),
         },
         "extension-reset" => Command::ExtensionReset {
             name: optional_string_arg(args, "name")?,
         },
-        "reload-terminal-runtime" => Command::Execute(CommandId::ReloadTerminalRuntime),
         other => return Err(format!("unknown external command `{other}`")),
     })
 }

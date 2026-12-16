@@ -73,8 +73,6 @@ impl SessionPlugin for TerminalPlugin {
         Ok((running.iter())
             .map(|terminal| Running {
                 session: horizon_workspace::SessionId::from_uuid(terminal.session_id),
-                directory: None,
-                parent: None,
             })
             .collect())
     }

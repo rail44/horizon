@@ -113,22 +113,43 @@ pub(crate) mod styles {
            where its session is doing something. */
         .tab-label .pane-icon { flex: none; align-self: center; display: flex;
                            margin-right: var(--u8); }
+        /* The others, over the close button's place while the label is not
+           hovered: a dot for each, in the tone of what its session is doing
+           and the muted one where it is at rest; the row of their icons, as
+           far apart as they are without a ground, while it is. The one not
+           shown is out of the flow and hidden by visibility rather than
+           display, so a ring turning in it keeps its phase to come back
+           with. */
+        .tab-label .pane-icons { flex: none; display: flex; align-items: center;
+                                 position: absolute; visibility: hidden;
+                                 margin-right: calc(var(--u4) * -6 - var(--u8)); }
+        .tab-label .title + .pane-icons { margin-left: calc(var(--u8) - var(--u2)); }
+        .tab-label .pane-fold { flex: none; display: flex; align-self: center;
+                                align-items: center; gap: var(--u4);
+                                margin-left: var(--u4);
+                                margin-right: calc(var(--u4) * -6 - var(--u8) + var(--u4)); }
+        .tab-label .pane-fold:empty { margin-left: 0; margin-right: 0; }
         /* One after the title is pressed to go to its pane: a button's
            ground under the pointer, a little out from the icon, the icons
            as far apart as they are without it. */
-        .tab-label .title ~ .pane-icon { margin-right: 0; padding: var(--u2);
-                                         border-radius: var(--radius); }
-        .tab-label .title ~ .pane-icon:hover { background: var(--hover); }
-        .tab-label .title + .pane-icon, .tab-label .pane-icon + .more-panes {
-            margin-left: calc(var(--u8) - var(--u2)); }
-        .tab-label .pane-icon + .pane-icon { margin-left: var(--u4); }
-        .tab-label .more-panes { flex: none; margin-left: var(--u4); font-size: var(--meta-size); }
+        .tab-label .pane-icons > .pane-icon { margin-right: 0; padding: var(--u2);
+                                              box-sizing: border-box;
+                                              border-radius: var(--radius); }
+        .tab-label .pane-icons > .pane-icon:hover { background: var(--hover); }
+        .tab-label .more-panes { flex: none; font-size: var(--meta-size); }
+        .tab-label:hover .pane-icons { position: static; visibility: visible;
+                                       margin-right: 0; }
+        .tab-label .pane-icons:empty { display: none; }
+        .tab-label:hover .pane-icons > .pane-icon + .pane-icon { margin-left: var(--u4); }
+        .tab-label:hover .pane-icons > .more-panes { margin-left: calc(var(--u8) - var(--u2)); }
+        .tab-label:hover .pane-fold { position: absolute; visibility: hidden; }
         /* Square, as tall as the line, as the icons' grounds are. */
         .tab-label .close { flex: none; width: calc(var(--u4) * 6); text-align: center;
                             border-radius: var(--radius);
                             opacity: 0; }
         /* Apart from the icons before it, as they are from each other. */
-        .tab-label .pane-icon + .close, .tab-label .more-panes + .close { margin-left: var(--u8); }
+        .tab-label .pane-fold + .close { margin-left: var(--u8); }
+        .tab-label .pane-fold:empty + .close { margin-left: 0; }
         .tab-label:hover .close { opacity: 1; }
         .tab-label .close:hover { background: var(--hover); }
         .tabs > .new-tab { width: var(--u28); margin-left: auto; padding: 0;
@@ -279,11 +300,6 @@ pub struct Starting {
     pub session: SessionId,
     pub from: Option<SessionId>,
     pub directory: Option<PathBuf>,
-    /// What the session's client gives it as instructions (ACP's
-    /// `systemPrompt`): an agent session the wiki starts for a thread.
-    pub instructions: Option<String>,
-    /// Its built-in tools limited to those that change nothing.
-    pub read_only_tools: bool,
 }
 
 use horizon_theme::spec::{FONT_SIZE_STEP, MAX_FONT_SIZE, MIN_FONT_SIZE};
@@ -343,13 +359,15 @@ pub struct Opening {
     pub notify: Option<Notify>,
     /// The agent's program, for the extension that is its client.
     pub agent_program: Option<Arc<crate::agent_program::AgentProgram>>,
+    /// What starts the processes an extension asks for.
+    pub starter: Option<Arc<crate::process::Starter>>,
     /// What each extension is permitted to reach outside the page, and
     /// the file what is permitted later is written to. None: what
     /// `config` permits, with what is permitted later kept nowhere.
     pub permits: Option<Arc<crate::permits::Permits>>,
-    /// What sends the requests extensions make, in place of the
+    /// What makes the requests extensions fetch with, in place of the
     /// network: a test's.
-    pub sender: Option<crate::outbound::Sender>,
+    pub fetcher: Option<crate::fetch::Fetcher>,
     pub reload_terminals: Option<ReloadTerminals>,
     /// Writes a theme's seed to the config file, in place of
     /// `horizon-theme`'s own writing of it: a test's.
@@ -379,8 +397,9 @@ impl Default for Opening {
             open_url: None,
             notify: None,
             agent_program: None,
+            starter: None,
             permits: None,
-            sender: None,
+            fetcher: None,
             reload_terminals: None,
             save_theme: None,
             settings_file: None,
@@ -397,8 +416,6 @@ struct Start {
     /// The session it was made from.
     from: Option<SessionId>,
     directory: Option<PathBuf>,
-    /// Instructions its client gives it (ACP's `systemPrompt`).
-    instructions: Option<String>,
     /// What it is first told.
     prompt: Option<String>,
     /// Which of its kind's own it is of (an agent session's agent).
@@ -414,6 +431,17 @@ impl Start {
             ..Self::default()
         }
     }
+}
+
+/// What `shown_already` does with the pane it finds: the command line
+/// makes its view again; the view chooser and the file finder leave it as
+/// it is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    /// Make the view again (`remake_pane`).
+    Remake,
+    /// Leave the view as it is.
+    Keep,
 }
 
 /// Where a new pane goes: a new tab, or beside what the cursor is on.
@@ -556,6 +584,7 @@ struct Kept {
     open_url: OpenUrl,
     notify: Option<Notify>,
     agent_program: Option<Arc<crate::agent_program::AgentProgram>>,
+    starter: Option<Arc<crate::process::Starter>>,
     reload_terminals: Option<ReloadTerminals>,
     reloading: Cell<Option<Reloading>>,
     /// The agent sessions this shell started that the agent has not named
@@ -576,7 +605,7 @@ struct Kept {
     permits: Arc<crate::permits::Permits>,
     permit_asking: RefCell<std::collections::VecDeque<permit::Asking>>,
     permit_asked: Cell<u64>,
-    sender: crate::outbound::Sender,
+    fetcher: crate::fetch::Fetcher,
     /// The view an extension has over the workspace, and how many were
     /// asked for.
     over: RefCell<Option<Over>>,
@@ -853,8 +882,6 @@ impl Shell {
                 session: session_id,
                 from,
                 directory: start.directory,
-                instructions: None,
-                read_only_tools: false,
             }));
             (kept.sessions.borrow_mut()).insert(session_id, session.clone());
             session
@@ -938,8 +965,19 @@ impl Shell {
 
     /// Gives the keys to the view of the pane the model has active: the
     /// first thing in it that takes focus. In workspace mode, and with no
-    /// pane, they go to the shell itself.
+    /// pane, they go to the shell itself. While an extension's view is
+    /// over the workspace, that view keeps them: a pane made under it (the
+    /// pane of the session it asks about) takes them as it leaves.
     fn focus_active(&self) {
+        if let Some(Modal::Extension(asked)) = self.modal.get_untracked() {
+            let over = (self.kept().over.borrow().as_ref())
+                .filter(|over| over.asked == asked)
+                .map(|over| over.view);
+            if let Some(view) = over {
+                view.focus_within();
+                return;
+            }
+        }
         let pane = self.model.with_untracked(|model| {
             (!model.is_workspace_mode_active())
                 .then(|| model.cursor_pane_id())
@@ -1194,7 +1232,11 @@ impl Shell {
         let made = horizon_workspace::PluginPane {
             name: view.named.to_string(),
             title: view.title.clone(),
-            state: serde_json::Value::String(show.state),
+            // (A view whose panes keep nothing is shown on nothing.)
+            state: match view.keeps_state() {
+                true => serde_json::Value::String(show.state),
+                false => serde_json::Value::Null,
+            },
         };
         let from = from.or_else(|| self.model.with_untracked(Workspace::cursor_pane_id));
         // The pane made again on the state, if one is. (One that shows
@@ -1248,15 +1290,48 @@ impl Shell {
         ended
     }
 
-    /// Ends a session and every session derived from it.
-    pub(super) fn terminate_session_with_derived(&self, session: SessionId) {
-        self.model_changed(|model| {
-            model.terminate_session_with_derived(session);
+    /// The pane that shows `plugin` already, anywhere in the workspace, if
+    /// there is one: `what` makes its view again or leaves it as it is,
+    /// and, when `activate`, it is revealed with the keys -- out of
+    /// workspace mode when `leaving_workspace_mode`. `true` when there was
+    /// one.
+    fn shown_already(
+        &self,
+        plugin: &horizon_workspace::PluginPane,
+        activate: bool,
+        leaving_workspace_mode: bool,
+        what: Shown,
+    ) -> bool {
+        let found = self.model.with_untracked(|model| {
+            (model.all_pane_ids().into_iter()).find(|pane| {
+                (model.pane_plugin(*pane))
+                    .is_some_and(|shown| shown.name == plugin.name && shown.state == plugin.state)
+            })
         });
+        let Some(pane) = found else {
+            return false;
+        };
+        if what == Shown::Remake {
+            self.remake_pane(pane);
+        }
+        if activate {
+            self.change(|model| {
+                if leaving_workspace_mode {
+                    model.exit_workspace_mode();
+                }
+                _ = model.reveal_pane(pane);
+            });
+        }
+        true
     }
 
-    /// A new pane at `placement` showing the plugin `plugin`.
+    /// A new pane at `placement` showing the plugin `plugin`, or the pane
+    /// that shows it already: revealed with the keys, out of workspace
+    /// mode, leaving its view as it is.
     pub fn create_plugin(&self, plugin: horizon_workspace::PluginPane, placement: Placement) {
+        if self.shown_already(&plugin, true, true, Shown::Keep) {
+            return;
+        }
         self.change(|model| {
             let made = match placement {
                 Placement::NewTab => Some(model.new_tab_at_cursor_with_view(plugin)),
@@ -1499,6 +1574,7 @@ fn open(spawn: Spawn, opening: Opening) -> Shell {
             open_url: opening.open_url.unwrap_or_else(|| Rc::new(|_| {})),
             notify: opening.notify,
             agent_program: opening.agent_program,
+            starter: opening.starter,
             reload_terminals: opening.reload_terminals,
             reloading: Cell::new(None),
             unnamed: RefCell::default(),
@@ -1516,7 +1592,7 @@ fn open(spawn: Spawn, opening: Opening) -> Shell {
             }),
             permit_asking: RefCell::default(),
             permit_asked: Cell::new(0),
-            sender: opening.sender.unwrap_or_else(crate::outbound::network),
+            fetcher: opening.fetcher.unwrap_or_else(crate::fetch::fetcher),
             over: RefCell::default(),
             over_asked: Cell::new(0),
             context_menu_asked: Cell::new(0),

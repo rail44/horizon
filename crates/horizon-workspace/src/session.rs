@@ -37,9 +37,6 @@ impl Workspace {
             if session.id == was {
                 session.id = is;
             }
-            if session.parent_session_id == Some(was) {
-                session.parent_session_id = Some(is);
-            }
         }
         for pane in &mut self.panes {
             if pane.session_id == Some(was) {
@@ -94,16 +91,6 @@ impl Workspace {
             .filter_map(|pane| pane.session_id)
             .collect();
         (self.sessions).retain(|session| !session.unstarted || shown.contains(&session.id));
-    }
-
-    /// Records `parent_session_id` on an existing session (a no-op if
-    /// `session_id` is unknown) -- see `WorkspaceSession::parent_session_id`'s
-    /// doc comment for who calls this and when. Mirrors
-    /// `set_session_directory` above exactly.
-    pub fn set_session_parent(&mut self, session_id: SessionId, parent_session_id: SessionId) {
-        if let Some(session) = self.session_mut(session_id) {
-            session.parent_session_id = Some(parent_session_id);
-        }
     }
 
     /// Overwrites a session's title with a content-derived one -- the seam
@@ -202,16 +189,6 @@ impl Workspace {
         }
     }
 
-    /// Ends a session and every session derived from it, however far
-    /// down. How many were ended: none for a session the workspace does
-    /// not have.
-    pub fn terminate_session_with_derived(&mut self, session_id: SessionId) -> usize {
-        let derived = crate::lineage::subtree_session_ids(&self.session_summaries(), session_id);
-        (derived.into_iter())
-            .filter(|id| self.terminate_session(*id))
-            .count()
-    }
-
     pub fn terminate_session(&mut self, session_id: SessionId) -> bool {
         let Some(_) = self.session(session_id) else {
             return false;
@@ -240,13 +217,13 @@ impl Workspace {
 
     /// Registers a session some other part of the system already knows
     /// about but this workspace has never created a pane for -- the seam
-    /// the shell (`src/workspace/session_lifecycle.rs`) uses to reconcile the agent's
-    /// `session/list` on connect/reconnect (`docs/agent-runtime-split-
-    /// design.md` step 4): a session Horizon already has a pane for is a
-    /// no-op here (delegates to the same idempotent check `ensure_session`
-    /// already does for a brand-new pane's session); one it's never seen
-    /// shows up immediately as a detached session ("survival made
-    /// visible"), attachable/terminable like any other.
+    /// the shell (`src/workspace/held.rs`) uses to reconcile the sessions
+    /// the runtimes run on connect/reconnect: a session Horizon already
+    /// has a pane for is a no-op here (delegates to the same idempotent
+    /// check `ensure_session` already does for a brand-new pane's
+    /// session); one it's never seen shows up immediately as a detached
+    /// session ("survival made visible"), attachable/terminable like any
+    /// other.
     pub fn register_detached_session(&mut self, kind: SessionKind, session_id: SessionId) {
         self.ensure_session(kind, session_id);
     }

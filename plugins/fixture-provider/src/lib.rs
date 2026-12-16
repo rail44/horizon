@@ -7,7 +7,6 @@
 #[horizon_ui::plugin(
     name = "fixture-provider",
     title = "Fixture Provider",
-    uses = ["finder.list-files", "finder.read-file"],
     provides = ["counter", "horizon:ui/hosted-sessions"]
 )]
 mod fixture_provider {
@@ -17,6 +16,25 @@ mod fixture_provider {
     /// Lists the files the shell gives of a session it hosts, as
     /// `finder.list-files` gives them: the directory, the paths in the
     /// order they come, and how the listing ended; or why it was refused.
+    #[command(
+        title = "End Session",
+        description = "Ask the shell to end the session it is given."
+    )]
+    pub fn end_session(session: String) {
+        horizon_ui::guest::bindings::horizon::ui::session_control::terminate(&session);
+    }
+
+    /// How many sessions the workspace holds, which its manifest does not
+    /// say it reads: the shell traps it.
+    #[command(
+        title = "Count Sessions",
+        description = "Count the sessions of the workspace."
+    )]
+    pub fn count_sessions() -> Result<String, String> {
+        let (state, _) = horizon_ui::guest::bindings::horizon::ui::workspace::workspace();
+        Ok(state.sessions.len().to_string())
+    }
+
     #[command(
         title = "List Files",
         description = "List the files under the directory the shell started a session it hosts in."
@@ -54,18 +72,22 @@ mod fixture_provider {
         }
     }
 
-    /// Reads a file of a session it hosts, eight bytes of it at most, as
-    /// `finder.read-file` gives it: what it holds, or why it was not read.
+    /// Reads a file of a session it hosts, eight bytes of it at most, under
+    /// the directory `finder.directory` gives: what it holds, or why it
+    /// was not read.
     #[command(
         title = "Read File",
         description = "Read a file under the directory the shell started a session it hosts in."
     )]
     pub async fn read_file(session: String, path: String) -> Result<String, String> {
-        use horizon_ui::guest::finder;
-        match finder::read_file(session, path, 8).await {
+        use horizon_ui::guest::{Unread, finder, read_under};
+        let directory = finder::directory(session)
+            .await
+            .map_err(|why| format!("refused: {why}"))?;
+        match read_under(&directory, &path, 8).await {
             Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
-            Err(finder::Unread::TooLarge(size)) => Err(format!("too large: {size}")),
-            Err(finder::Unread::Refused(why)) => Err(format!("refused: {why}")),
+            Err(Unread::TooLarge(size)) => Err(format!("too large: {size}")),
+            Err(Unread::Refused(why)) => Err(format!("refused: {why}")),
         }
     }
 

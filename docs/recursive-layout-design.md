@@ -17,11 +17,10 @@ is never read.
 ## Decisions
 
 Reached with the owner by reasoning from premises (binary-tree doubt →
-three independent axes below → the parent/child that Horizon cares about
-is *session* parentage, which lives in the session model, so the layout
-need not carry grouping → the only remaining reason to prefer a tree is
-pure spatial expressiveness, specifically "place a pane beside an
-existing one at its size" → N-ary tree, kept shallow).
+three independent axes below → sessions have no parent/child relation
+and the layout need not carry grouping → the only remaining reason to
+prefer a tree is pure spatial expressiveness, specifically "place a pane
+beside an existing one at its size" → N-ary tree, kept shallow).
 
 Three independent axes, decided separately:
 
@@ -65,11 +64,10 @@ Maintained by two mechanisms:
   dropping single-child splits, applied after close and after any tree
   mutation that could introduce redundancy.
 
-## Grouping is session-side (out of scope for layout)
+## Grouping is out of scope for layout
 
-"Operate on a parent and everything under it" (move/close a group) is,
-for Horizon, about *session* parentage (an agent and the views it
-spawned), not spatial nesting. That relation belongs in the session
-model, independent of layout topology; the layout tree deliberately does
-not encode it. (This is what let us pick N-ary purely on spatial-
-expressiveness grounds.)
+"Operate on a parent and everything under it" (move/close a group) has
+no session-side relation in Horizon: sessions are independent of one
+another, and the layout tree deliberately does not encode grouping
+either. (This is what let us pick N-ary purely on spatial expressiveness
+grounds.)

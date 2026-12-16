@@ -3,10 +3,9 @@
 
 use super::*;
 
-/// What the host offers a plugin: WASI, `wasi:http` (`outbound`), the
-/// interfaces of `horizon:ui`, and those of the interfaces other
-/// extensions provide that `component` imports and `provided` lets it
-/// have.
+/// What the host offers a plugin: WASI, the interfaces of `horizon:ui`,
+/// and those of the interfaces other extensions provide that `component`
+/// imports and `provided` lets it have.
 pub(super) fn linker(
     engine: &Engine,
     component: &Component,
@@ -14,11 +13,19 @@ pub(super) fn linker(
     provided: impl Fn(&str) -> bool,
 ) -> wasmtime::Result<Linker<State>> {
     let mut linker = Linker::<State>::new(engine);
+    // WASI 0.3, the extensions' own (`wasm32-wasip3`), and WASI 0.2, for
+    // an extension built for `wasm32-wasip2`: a component imports one.
+    wasmtime_wasi::p3::add_to_linker(&mut linker)?;
     wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
+    // An extension's requests (`super::requests`).
     wasmtime_wasi_http::p3::add_to_linker(&mut linker)?;
     View::add_to_linker::<_, HasSelf<State>>(&mut linker, |state| state)?;
     // (The finder is a world of its own: its listing holds a stream.)
-    finder_imports::FinderImports::add_to_linker::<_, HasSelf<State>>(&mut linker, |state| state)?;
+    // (The finder alone: its world's WASI is linked above.)
+    finder_imports::horizon::ui::finder::add_to_linker::<_, HasSelf<State>>(
+        &mut linker,
+        |state| state,
+    )?;
     for (interface, resources, functions) in crate::provided::imported(component, background) {
         if provided(&interface) {
             link_provided(&mut linker, &interface, &resources, &functions)?;

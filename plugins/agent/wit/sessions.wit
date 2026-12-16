@@ -13,9 +13,6 @@ interface sessions {
         agent: option<string>,
         /// The directory it works in (ACP's `cwd`).
         directory: string,
-        /// Text added to its instructions (ACP's `systemPrompt`,
-        /// appended).
-        instructions: option<string>,
         /// Its built-in tools limited to those that change nothing (the
         /// agent's `tools` config option, `read-only`).
         read-only-tools: bool,

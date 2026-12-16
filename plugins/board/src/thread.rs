@@ -101,39 +101,14 @@ pub enum Asked {
         session: String,
         failed: Callback<String>,
     },
-    /// `text` to the task's session, `session` when it has one, else a new
-    /// one; its answer goes to the task's thread (board #117).
-    Consult {
-        task: u64,
-        session: Option<String>,
-        text: String,
-        failed: Callback<String>,
-    },
 }
 
 /// (What is asked is the same whoever is to be told of a failure.)
 impl PartialEq for Asked {
     fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::OpenSession { session, .. }, Self::OpenSession { session: other, .. }) => {
-                session == other
-            }
-            (
-                Self::Consult {
-                    task,
-                    session,
-                    text,
-                    ..
-                },
-                Self::Consult {
-                    task: other_task,
-                    session: other_session,
-                    text: other_text,
-                    ..
-                },
-            ) => task == other_task && session == other_session && text == other_text,
-            _ => false,
-        }
+        let (Self::OpenSession { session, .. }, Self::OpenSession { session: other, .. }) =
+            (self, other);
+        session == other
     }
 }
 
@@ -327,15 +302,8 @@ impl BoardThread {
                     return;
                 }
                 self.set_typed.set(String::new());
-                let consulted = text.clone();
                 self.mutate(move |store| {
                     Box::pin(async move { store.comment(id, "owner", &text).await })
-                });
-                (self.held().ask)(Asked::Consult {
-                    task: id,
-                    session: self.task_session(),
-                    text: consulted,
-                    failed: self.failed(),
                 });
             }
         }
@@ -700,12 +668,50 @@ impl Component for BoardThreadView {
 }
 
 fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
-    let root = el("div").attr("tabindex", "0");
+    let element = el("div").attr("tabindex", "0");
     let reply = el("textarea");
-    let status = el("input").attr("type", "text");
     let column = el("div").class(styles::COLUMN);
     // Each post's element on the page, by the post's id.
     let elements = Elements::default();
+    focus(state, on_command, element, reply);
+    let band = band(state, on_command);
+    let column = body_and_posts(state, on_command, column, elements.clone());
+    let composer = composer(state, on_command, reply);
+    mark_read(state, on_command, column, elements);
+    root(state, on_command, element, band, column, composer)
+}
+
+/// Wires where the keys go: the reply's field while the thread is
+/// composing and the thread itself otherwise, as the thread says; where
+/// they went by a press is told it.
+fn focus(state: BoardThread, on_command: Callback<ThreadCommand>, root: El, reply: El) {
+    // The keys go where the thread says, as that changes; where they go
+    // by a press is told it.
+    effect(move |was: Option<bool>| {
+        let composing = state.composing.get();
+        if was.is_some() {
+            match composing {
+                true => reply.focus(),
+                false => root.focus(),
+            };
+        }
+        composing
+    });
+    reply.on("focusin", move |_| {
+        on_command.run(ThreadCommand::FocusComposer)
+    });
+    root.on("focusin", move |event| {
+        if event.target == root.0 {
+            on_command.run(ThreadCommand::LeaveComposer);
+        }
+    });
+}
+
+/// Builds the band: the title with the actions beside it, or, in a band too
+/// narrow for both, at the end of the line under it; that line, of what is
+/// said of the task and the field for a new status.
+fn band(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
+    let status = el("input").attr("type", "text");
     // The band's row of the title, and as wide as the title is let get
     // before the band stacks, with the gap to the actions.
     let (top, floor) = (el("div").class(styles::TOP), el("div").class(styles::FLOOR));
@@ -729,31 +735,6 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
         };
         row < least + actions_width.get().unwrap_or(0.)
     });
-    // The keys go where the thread says, as that changes; where they go
-    // by a press is told it.
-    effect(move |was: Option<bool>| {
-        let composing = state.composing.get();
-        if was.is_some() {
-            match composing {
-                true => reply.focus(),
-                false => root.focus(),
-            };
-        }
-        composing
-    });
-    reply.on("focusin", move |_| {
-        on_command.run(ThreadCommand::FocusComposer)
-    });
-    root.on("focusin", move |event| {
-        if event.target == root.0 {
-            on_command.run(ThreadCommand::LeaveComposer);
-        }
-    });
-    let found = move || state.item.with(Option::is_some);
-
-    // The band: the title with the actions beside it, or, in a band too
-    // narrow for both, at the end of the line under it; that line, of what
-    // is said of the task and the field for a new status.
     let slot = move |stacked_now: bool| {
         move || {
             let shown = (state.item).with(|item| {
@@ -811,14 +792,21 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
         .child(el("div").class(styles::SPACER))
         .child(status_field)
         .children(actions_placed(true));
-    let task_band = el("div")
+    el("div")
         .class(styles::BAND)
         .child(top)
         .child(line)
-        .child(floor);
+        .child(floor)
+}
 
-    // The column: the task's body, then its posts.
-    let known = elements.clone();
+/// Builds the column: the task's body, then its posts, each post's element
+/// kept by its comment's id.
+fn body_and_posts(
+    state: BoardThread,
+    on_command: Callback<ThreadCommand>,
+    column: El,
+    elements: Elements<String>,
+) -> El {
     // Which post the cursor is on, told to the post it leaves and the one
     // it reaches.
     let current = OneOf::new(move || state.cursor.get());
@@ -858,14 +846,18 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
             })
             .map_keyed(move |shown| {
                 let element = post(on_command, &current, shown);
-                known.keep(shown.with_untracked(Keyed::key), element);
+                elements.keep(shown.with_untracked(Keyed::key), element);
                 element
             }),
-        );
+        )
+}
 
+/// Builds the composer: the reply's field, as tall as its lines within its
+/// bounds, and the hint of the key that sends what is in it.
+fn composer(state: BoardThread, on_command: Callback<ThreadCommand>, reply: El) -> El {
     // As tall as its lines, within its bounds.
     let lines = reply.lines();
-    let composer = el("div")
+    el("div")
         .class(styles::COMPOSER)
         .child(Field {
             input: reply
@@ -899,11 +891,17 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
                 .class(styles::SEND)
                 .child(el("span").class(styles::KEY).text("Enter"))
                 .child(el("span").class(styles::HINT).text(chrome::TO_SEND)),
-        );
+        )
+}
 
-    // After each layout: the answers the store gave, the post the
-    // keyboard moved to brought into view, and the posts in view read.
-    let laid = elements.clone();
+/// Wires what each layout does: the answers the store gave, the post the
+/// keyboard moved to brought into view, and the posts in view read.
+fn mark_read(
+    state: BoardThread,
+    on_command: Callback<ThreadCommand>,
+    column: El,
+    elements: Elements<String>,
+) {
     each_layout(move |page| {
         // (Not drawn, the column's box is whatever it last was.)
         if state.item.with_untracked(Option::is_none) {
@@ -914,7 +912,7 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
         };
         let posts: Vec<(String, El)> = state.item.with_untracked(|item| {
             let ids = item.iter().flat_map(|item| &item.comments);
-            ids.filter_map(|comment| Some((comment.id.clone(), laid.get(&comment.id)?)))
+            ids.filter_map(|comment| Some((comment.id.clone(), elements.get(&comment.id)?)))
                 .collect()
         });
         let read = state.item.with_untracked(|item| {
@@ -939,21 +937,34 @@ fn view(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
             relayout();
         }
     });
+}
 
-    root.keys(keyed(THREAD_KEYS, on_command))
+/// Builds the thread's root: the keys the thread takes, what it says while
+/// there is no task, and the band, the column and the field in order.
+fn root(
+    state: BoardThread,
+    on_command: Callback<ThreadCommand>,
+    element: El,
+    band: El,
+    column: El,
+    composer: El,
+) -> El {
+    let found = move || state.item.with(Option::is_some);
+    // (Not found once the task is read and is not there: before the first
+    // read comes, nothing is said.)
+    let missing = move || !found() && state.read.with(|read| read.is_some());
+    element
+        .keys(keyed(THREAD_KEYS, on_command))
         // The band, the column and the field are built once and stay: with no
         // task to show they are only not drawn.
         .class(styles::BOARD_THREAD)
         .class(move || (!found()).then_some(styles::NONE))
-        .when(
-            move || !found(),
-            || {
-                el("div")
-                    .class(styles::MISSING)
-                    .text(chrome::TASK_NOT_FOUND)
-            },
-        )
-        .child(task_band)
+        .when(missing, || {
+            el("div")
+                .class(styles::MISSING)
+                .text(chrome::TASK_NOT_FOUND)
+        })
+        .child(band)
         .when(
             move || found() && state.notice.with(Option::is_some),
             move || {

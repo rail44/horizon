@@ -465,24 +465,29 @@ fn keys(state: State, scroll: El, size: Accessor<Option<(f64, f64)>>) -> Vec<Key
     ]
 }
 
-/// Builds the view on the page whoever placed it shows: a page's file in a
-/// project's wiki.
-fn build(given: Wiki) -> El {
-    let can_go_back = given.can_go_back;
-    let state = State::new(given);
-    state.follow_reads();
-    let (root, scroll) = (state.element, state.scroll);
-    let held = state.held();
-    // Each page shown is read and watched from when it is.
-    effect(move |_| {
-        let path = state.path.get();
-        if let Some(path) = path {
-            untrack(|| state.show(path));
-        }
-    });
+/// What the page's measurement decides: a unit of the text's size, the row
+/// the text and its margin share, and, from the widths they come to, the
+/// margin's width and whether the page has one.
+#[derive(Clone, Copy)]
+struct Measured {
+    /// A unit of the text's size.
+    unit: El,
+    /// The row the text and the margin share.
+    row: El,
+    /// What one pixel of the reference type size is drawn as, as laid out.
+    unit_size: Accessor<Option<(f64, f64)>>,
+    /// The margin's width, where the text beside it has room; none where it
+    /// has not.
+    margin_width: Accessor<Option<f64>>,
+    /// Whether the page has a margin: the margin layout, on a pane wide
+    /// enough for one.
+    wide: Accessor<bool>,
+}
 
-    let header = header(state, can_go_back);
-
+/// Measures the page: a unit of the text's size and the row the text and
+/// the margin share, and from the widths they come to, the margin's width,
+/// on a pane wide enough for one, and whether there is a margin.
+fn measure(state: State) -> Measured {
     // A unit of the text's size, and the row the text and the margin
     // share: the margin's width, on a pane wide enough for one, from the
     // width they share.
@@ -495,65 +500,80 @@ fn build(given: Wiki) -> El {
     let wide = memo(move |_| {
         state.layout.get() == CommentLayout::Margin && margin_width.with(Option::is_some)
     });
+    Measured {
+        unit,
+        row,
+        unit_size,
+        margin_width,
+        wide,
+    }
+}
 
-    let drawing = held.clone();
-    let draw: Rc<dyn Fn(&Line) -> El> = Rc::new(move |line| {
-        let Some(page) = state.page.get_untracked() else {
-            return el("div");
-        };
-        match line {
-            Line::Block { index, .. } => {
-                let Some(range) = page.blocks.get(*index).cloned() else {
-                    return el("div");
-                };
-                let marks = marks(&page, &range, state.focused.get_untracked().as_deref());
-                let on_link = Callback::new(move |target: String| state.follow_link(&target));
-                let element = markdown::render_highlighted(
-                    &page.document.body[range],
-                    Headings::Scaled,
-                    Some(on_link),
-                    &marks,
-                )
-                .class(styles::BLOCK);
-                drawing.blocks.borrow_mut().insert(*index, element);
-                keep_in_view(state, element, *index);
-                element
-            }
-            // (Pressed, not clicked: the press itself would take the
-            // selection it is an offer for.)
-            Line::Offer => el("div")
-                .class(styles::OFFER)
-                .child(Button {
-                    label: COMMENT.into(),
-                    // (Pressed, not clicked: the click itself would
-                    // take the selection it is an offer for.)
-                    press: Press::Down,
-                    on_press: Some(Callback::new(move |()| {
-                        state.comment_on_selection();
-                        prevent_default();
-                        stop_propagation();
-                    })),
-                    ..Default::default()
-                })
-                .child(el("span").class(styles::KEY).text("c")),
-            Line::New(chars) => {
-                let quote = one_line(&page.quote_of(chars.clone()));
-                el("div")
-                    .class((styles::NEW, horizon_components::CARD))
-                    .child(
-                        el("div").class(styles::QUOTED).child(
-                            el("span")
-                                .class(styles::QUOTE)
-                                .text(format!("{COMMENT_ON} “{quote}”")),
-                        ),
-                    )
-                    .child(composer(state))
-            }
-            Line::Thread { placed, .. } => thread(state, placed, placed.replying(&page.replying)),
-            Line::Orphans => el("div").class(styles::ORPHANS).text(ORPHANS),
+/// What one line of the page is drawn as: a block of its text with the
+/// threads' passages marked in it, the offer to comment on what is
+/// selected, a new comment's card, a thread's card, or the heading of the
+/// threads whose passage left the page.
+fn draw(state: State, held: Rc<state::Held>, line: &Line) -> El {
+    let Some(page) = state.page.get_untracked() else {
+        return el("div");
+    };
+    match line {
+        Line::Block { index, .. } => {
+            let Some(range) = page.blocks.get(*index).cloned() else {
+                return el("div");
+            };
+            let marks = marks(&page, &range, state.focused.get_untracked().as_deref());
+            let on_link = Callback::new(move |target: String| state.follow_link(&target));
+            let element = markdown::render_highlighted(
+                &page.document.body[range],
+                Headings::Scaled,
+                Some(on_link),
+                &marks,
+            )
+            .class(styles::BLOCK);
+            held.blocks.borrow_mut().insert(*index, element);
+            keep_in_view(state, element, *index);
+            element
         }
-    });
+        // (Pressed, not clicked: the press itself would take the
+        // selection it is an offer for.)
+        Line::Offer => el("div")
+            .class(styles::OFFER)
+            .child(Button {
+                label: COMMENT.into(),
+                // (Pressed, not clicked: the click itself would
+                // take the selection it is an offer for.)
+                press: Press::Down,
+                on_press: Some(Callback::new(move |()| {
+                    state.comment_on_selection();
+                    prevent_default();
+                    stop_propagation();
+                })),
+                ..Default::default()
+            })
+            .child(el("span").class(styles::KEY).text("c")),
+        Line::New(chars) => {
+            let quote = one_line(&page.quote_of(chars.clone()));
+            el("div")
+                .class((styles::NEW, horizon_components::CARD))
+                .child(
+                    el("div").class(styles::QUOTED).child(
+                        el("span")
+                            .class(styles::QUOTE)
+                            .text(format!("{COMMENT_ON} “{quote}”")),
+                    ),
+                )
+                .child(composer(state))
+        }
+        Line::Thread { placed, .. } => thread(state, placed, placed.replying(&page.replying)),
+        Line::Orphans => el("div").class(styles::ORPHANS).text(ORPHANS),
+    }
+}
 
+/// Builds the page's text: its blocks in order, each followed, when there
+/// is no margin, by what is set after it, each line drawn as [`draw`]
+/// draws it.
+fn page_text(state: State, held: Rc<state::Held>, wide: Accessor<bool>) -> El {
     // The page's text: its blocks in order, each followed, when there is
     // no margin, by what is set after it.
     let lines = Accessor::from(move || {
@@ -584,20 +604,28 @@ fn build(given: Wiki) -> El {
         }
         lines
     });
-    let drawn = draw.clone();
-    let text = el("div")
+    el("div")
         .class(styles::TEXT)
-        .children(lines.map_keyed(move |line| drawn(&line.get())));
+        .children(lines.map_keyed(move |line| draw(state, held.clone(), &line.get())))
+}
 
+/// Builds the margin beside the text: its width and how far down its items
+/// reach, and the items placed in it after a layout, each at its slot.
+fn margin(
+    state: State,
+    held: Rc<state::Held>,
+    wide: Accessor<bool>,
+    margin_width: Accessor<Option<f64>>,
+) -> El {
     // The margin: what starts a comment and the threads, in the order of
     // their blocks. Each is placed after layout, by its slot.
-    let (listing, placing) = (held.clone(), held.clone());
+    let (listing, placing) = (held.clone(), held);
     // (Without a margin the column is of no width, and the row has no gap
     // before it. It is not taken off the page with `display: none`: its
     // items change while it is away, and blitz-dom lays out a box whose
     // children changed while it was not displayed from the children it
     // had.)
-    let margin = el("div")
+    el("div")
         .class(styles::MARGIN)
         .style("width", move || {
             let width = margin_width.get().filter(|_| wide.get());
@@ -620,47 +648,80 @@ fn build(given: Wiki) -> El {
                 *listing.beside.borrow_mut() = beside;
                 lines.into_iter().map(|(_, line)| line).collect::<Vec<_>>()
             })
-            .map_keyed({
-                let draw = draw.clone();
-                move |line| {
-                    let line = line.get();
-                    let slot = line.slot();
-                    let at = slot.clone();
-                    let item = el("div")
-                        .class(styles::ASIDE)
-                        .style("top", move || {
-                            let top = state.tops.with(|tops| tops.get(&at).copied());
-                            format!("{}px", top.unwrap_or(0.))
-                        })
-                        .child(draw(&line));
-                    placing.asides.borrow_mut().insert(slot, item);
-                    item
-                }
+            .map_keyed(move |line| {
+                let line = line.get();
+                let slot = line.slot();
+                let at = slot.clone();
+                let item = el("div")
+                    .class(styles::ASIDE)
+                    .style("top", move || {
+                        let top = state.tops.with(|tops| tops.get(&at).copied());
+                        format!("{}px", top.unwrap_or(0.))
+                    })
+                    .child(draw(state, placing.clone(), &line));
+                placing.asides.borrow_mut().insert(slot, item);
+                item
             }),
-        );
+        )
+}
 
-    row.class(move || (!wide.get()).then_some(styles::NARROW))
+/// Builds what comes after the row: the threads whose passage left the
+/// page, under a heading when there are any, each drawn as [`draw`] draws
+/// it.
+fn orphans(state: State, held: Rc<state::Held>) -> Accessor<Vec<El>> {
+    Accessor::from(move || {
+        let Some(page) = state.page.get() else {
+            return Vec::new();
+        };
+        let orphans: Vec<Line> = (page.orphans())
+            .map(|(_, placed)| card(state, &page, placed))
+            .collect();
+        let heading = (!orphans.is_empty()).then_some(Line::Orphans);
+        heading.into_iter().chain(orphans).collect::<Vec<_>>()
+    })
+    .map_keyed(move |item| draw(state, held.clone(), &item.get()))
+}
+
+/// Builds the view on the page whoever placed it shows: a page's file in a
+/// project's wiki.
+fn build(given: Wiki) -> El {
+    let can_go_back = given.can_go_back;
+    let state = State::new(given);
+    state.follow_reads();
+    let (root, scroll) = (state.element, state.scroll);
+    let held = state.held();
+    // Each page shown is read and watched from when it is.
+    effect(move |_| {
+        if state.path.with(Option::is_some) {
+            untrack(|| state.show());
+        }
+    });
+
+    let header = header(state, can_go_back);
+
+    let measured = measure(state);
+    let text = page_text(state, held.clone(), measured.wide);
+
+    let margin = margin(state, held.clone(), measured.wide, measured.margin_width);
+
+    measured
+        .row
+        .class(move || (!measured.wide.get()).then_some(styles::NARROW))
         .child(text)
         .child(margin);
     // After them, the threads whose passage has gone.
-    scroll.child(unit).child(row).children(
-        Accessor::from(move || {
-            let Some(page) = state.page.get() else {
-                return Vec::new();
-            };
-            let orphans: Vec<Line> = (page.orphans())
-                .map(|(_, placed)| card(state, &page, placed))
-                .collect();
-            let heading = (!orphans.is_empty()).then_some(Line::Orphans);
-            heading.into_iter().chain(orphans).collect::<Vec<_>>()
-        })
-        .map_keyed(move |item| {
-            let line = &item.get();
-            draw(line)
-        }),
-    );
+    scroll
+        .child(measured.unit)
+        .child(measured.row)
+        .children(orphans(state, held.clone()));
 
-    place(state, held.clone(), margin, margin_width, unit_size);
+    place(
+        state,
+        held.clone(),
+        margin,
+        measured.margin_width,
+        measured.unit_size,
+    );
     // The elements of blocks that are gone are let go of.
     effect(move |_| {
         let count = state.page.get().map_or(0, |page| page.blocks.len());

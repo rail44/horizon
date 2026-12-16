@@ -305,12 +305,7 @@ impl Jobs {
         if let Some(why) = self.refused {
             return Some(why.to_string());
         }
-        (self.state().running.len() >= MAX_RUNNING).then(|| {
-            format!(
-                "{MAX_RUNNING} background jobs are running already; stop one with `bash_stop` \
-                 first"
-            )
-        })
+        (self.state().running.len() >= MAX_RUNNING).then(too_many_running)
     }
 
     /// The jobs running now, by id.
@@ -330,8 +325,8 @@ impl Jobs {
         cwd: &Path,
         dir: &Path,
     ) -> Result<Listing, GivenBack> {
-        if let Some(why) = self.refusal() {
-            return Err(Box::new((process, why)));
+        if let Some(why) = self.refused {
+            return Err(Box::new((process, why.to_string())));
         }
         let id = format!("job_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
         let log = dir.join("jobs").join(format!("{id}.log"));
@@ -353,15 +348,23 @@ impl Jobs {
         };
         let stop = CancellationToken::new();
         let (ended, ended_heard) = watch::channel(false);
-        self.state().running.insert(
-            id.clone(),
-            Running {
-                listing: listing.clone(),
-                group: process.group,
-                stop: stop.clone(),
-                ended: ended_heard,
-            },
-        );
+        {
+            let mut state = self.state();
+            if state.running.len() >= MAX_RUNNING {
+                drop(state);
+                let _ = std::fs::remove_file(&log);
+                return Err(Box::new((process, too_many_running())));
+            }
+            state.running.insert(
+                id.clone(),
+                Running {
+                    listing: listing.clone(),
+                    group: process.group,
+                    stop: stop.clone(),
+                    ended: ended_heard,
+                },
+            );
+        }
         self.keep(Kept::JobStarted {
             job: id,
             command: command.to_string(),
@@ -487,6 +490,11 @@ impl Jobs {
         self.keep(Kept::JobEnded { job: id.clone() });
         self.tell(Event::Ended { id, ending });
     }
+}
+
+/// Why no more jobs can start: the most are running already.
+fn too_many_running() -> String {
+    format!("{MAX_RUNNING} background jobs are running already; stop one with `bash_stop` first")
 }
 
 /// Follows job `listing` until it ends: on its own, asked to stop, or once

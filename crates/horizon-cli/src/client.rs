@@ -1,6 +1,5 @@
-//! The wire client: one connection, a `hello` handshake, then exactly one
-//! more request/response round trip per the design doc's v1 shape ("connect
-//! -> handshake -> send one request -> wait for the reply -> exit"). Generic
+//! The wire client: one connection, a `hello` handshake, then the `state`
+//! query and the one request the invocation makes. Generic
 //! over `std::io::{BufRead, Write}` like [`horizon_control::wire`] itself,
 //! so tests can drive it against any std transport a stub server exposes
 //! (in practice, a real `UnixStream` connected to a real
@@ -69,8 +68,8 @@ impl From<WireError> for ClientError {
 }
 
 /// A control-plane connection mid-lifecycle: not yet handshaken, or
-/// handshaken and ready for the single follow-up request `horizon-cli`
-/// sends per invocation.
+/// handshaken and ready for the follow-up requests `horizon-cli` sends per
+/// invocation.
 pub struct Connection<R, W> {
     reader: R,
     writer: W,
@@ -117,8 +116,8 @@ impl<R: BufRead, W: Write> Connection<R, W> {
     }
 
     /// `Query { what: "state" }`, used both for the `state` subcommand and
-    /// internally by [`crate::run`] to check `destructive_commands` before a
-    /// destructive subcommand runs.
+    /// internally by [`crate::run`] to check `destructive_commands` before
+    /// the subcommand runs.
     pub fn query_state(&mut self) -> Result<State, ClientError> {
         match self.send_request(Request::Query(Query {
             what: "state".to_string(),
