@@ -1,0 +1,17 @@
+# A spike, not part of Horizon's workspace
+# (docs/research/web-view-engines-2026-12-16.md).
+[package]
+name = "web-view-spike-cef"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+cef = "=158.1.1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde_json = "1"
+
+[profile.release]
+debug = false

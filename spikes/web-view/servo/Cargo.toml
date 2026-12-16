@@ -1,0 +1,20 @@
+# A spike, not part of Horizon's workspace: Servo cannot share Horizon's
+# dependency graph (docs/research/web-view-engines-2026-12-16.md).
+[package]
+name = "web-view-spike-servo"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+servo = "=0.9.0"
+dpi = "0.1"
+euclid = "0.22"
+image = { version = "0.25", default-features = false, features = ["png"] }
+url = "2"
+serde_json = "1"
+
+[profile.release]
+debug = false

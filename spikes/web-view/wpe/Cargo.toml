@@ -1,0 +1,21 @@
+# A spike, not part of Horizon's workspace
+# (docs/research/web-view-engines-2026-12-16.md). It needs WPE WebKit
+# >= 2.54 with WPEPlatform and its headless display, found by pkg-config.
+[package]
+name = "web-view-spike-wpe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+wpe-webkit = "2.54.3"
+wpe-platform = "2.54.3"
+glib = "0.22"
+gio = "0.22"
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde_json = "1"
+
+[profile.release]
+debug = false
