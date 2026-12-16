@@ -56,8 +56,10 @@ the `horizon` command line.
   `finder.read-file`, the platform in the environment, and `uses`,
   `provides` and `background` read from the component (which takes away
   board #95's `uses` of the host's interfaces); in its place, what an
-  extension acts on of the workspace's own is a session it hosts, or
-  what its `access` says (`sessions`, `theme`).
+  extension reads and acts on of the workspace's own is a session it
+  hosts, or what its `access` says (`sessions`, `workspace`, `theme`;
+  `start` for Horizon's own agent), and a page it opens is opened only
+  as its person presses or types.
   The extensions are built for WASI 0.3, with wasi-sdk's wasi-libc until
   Rust bundles one that keeps thread-locals across export calls.
 - **Tests.** Moving from example tests to one place per fact of the

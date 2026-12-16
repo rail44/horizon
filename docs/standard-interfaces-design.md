@@ -120,23 +120,29 @@ extension's word for what its person is asked.
 
 ## What an extension acts on
 
-Built. Reading is given to every extension: the workspace's sessions,
-the keys in focus, its own settings, Horizon's own agent. What it read
-leaves the machine only by what its person permits (`fetch`, `start`)
-or by a directory `access` lends to write in. What it acts on, beyond
-its own pane and its own settings, is held to what it is the
-extension's to act on:
+Built. What an extension reads and acts on, beyond its own pane and its
+own settings, is held to what it is the extension's to read or act on;
+what it reads would otherwise leave the machine by a page it opens.
 
 - **A session it hosts.** `session-control`'s `terminate`,
   `terminate-with-derived`, `open-terminal` and `begin` act on a session
   the extension hosts (`Shell::host_keeping`, an unstarted one of its
   kind too); on another, the shell refuses, and says why on its standard
   error. `show` only brings a session into view, and is any extension's.
-- **What its `access` says it acts on.** `access(sessions = true)` acts
-  on any of the workspace's sessions (`plugins/sessions`);
+- **What its `access` says.** `access(sessions = true)` acts on any of
+  the workspace's sessions (`plugins/sessions`), and reads the
+  workspace; `access(workspace = true)` reads the workspace, its
+  sessions, the focus and the cursor (`plugins/board`);
   `access(theme = true)` applies and saves the theme
-  (`plugins/theme-settings`), which is not given to another, its calls
-  trapping with so.
+  (`plugins/theme-settings`). Horizon's own agent and MCP servers
+  (`agent-program`) are given to an extension whose `access` starts
+  programs (`start = true`). What is not given traps as it is called,
+  with so.
+- **A page opened as its person does.** `desktop.open-url` opens a page
+  while the extension answers its person: a press, a key, a command
+  (`src/plugin_host/driving.rs`, `by_person`). One it opens by itself,
+  in an effect or a task, is refused, and the shell says so on its
+  standard error.
 
 ## What went, of the manifest
 

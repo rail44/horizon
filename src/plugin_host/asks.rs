@@ -266,7 +266,10 @@ pub type OpenUrl = Rc<dyn Fn(&str)>;
 
 /// What a plugin asks of the host beyond the document.
 pub(super) enum Asked {
-    OpenUrl(String),
+    /// A URL to hand to the desktop, and whether it was asked while the
+    /// plugin was handed what its person did (a press, a key, a command):
+    /// one asked otherwise is the plugin's own, and is refused.
+    OpenUrl(String, bool),
     /// The path of a file to open with the plugin that opens its type.
     OpenFile(String),
     /// The state of the pane a view (its root) is in, as WAVE text.
@@ -365,10 +368,15 @@ impl Loaded {
     /// for, and nothing where this shell was given none.
     fn carry_out(&self, asked: Asked) {
         match asked {
-            Asked::OpenUrl(url) => {
+            Asked::OpenUrl(url, true) => {
                 if let Some(open_url) = &self.asks.open_url {
                     open_url(&url);
                 }
+            }
+            Asked::OpenUrl(url, false) => {
+                eprintln!(
+                    "horizon: a plugin opened {url} by itself, not as its person did: refused"
+                );
             }
             Asked::OpenFile(path) => {
                 if let Some(open_file) = &self.asks.open_file {

@@ -52,8 +52,9 @@
 //! Horizon's own data (`{data}/wiki`); the hosts it fetches from
 //! (`fetch = [..]`), and whether it starts programs (`start = true`),
 //! each of which its person permits besides
-//! (`docs/extension-boundary-design.md`); whether it acts on any of the
-//! workspace's sessions, not only those it hosts (`sessions = true`), and
+//! (`docs/extension-boundary-design.md`); whether it reads the
+//! workspace's sessions (`workspace = true`), whether it acts on any of
+//! them, not only those it hosts, and reads them (`sessions = true`), and
 //! whether it changes the theme (`theme = true`).
 //!
 //! `uses = [..]` names the interfaces other extensions provide that it
@@ -137,6 +138,9 @@ struct About {
     fetch: Vec<String>,
     /// Whether it starts programs (`access(start = true)`).
     start: bool,
+    /// Whether it reads the workspace's sessions
+    /// (`access(workspace = true)`).
+    workspace: bool,
     /// Whether it acts on any of the workspace's sessions
     /// (`access(sessions = true)`).
     sessions: bool,
@@ -1235,6 +1239,7 @@ fn manifest(about: &About, parts: &Parts, name: &str, title: &str) -> String {
             "write": about.write,
             "fetch": about.fetch,
             "start": about.start,
+            "workspace": about.workspace,
             "sessions": about.sessions,
             "theme": about.theme,
         },
@@ -1455,6 +1460,9 @@ pub(crate) fn plugin(arguments: TokenStream, input: TokenStream) -> TokenStream 
                 } else if meta.path.is_ident("start") {
                     about.start = meta.value()?.parse::<syn::LitBool>()?.value();
                     Ok(())
+                } else if meta.path.is_ident("workspace") {
+                    about.workspace = meta.value()?.parse::<syn::LitBool>()?.value();
+                    Ok(())
                 } else if meta.path.is_ident("sessions") {
                     about.sessions = meta.value()?.parse::<syn::LitBool>()?.value();
                     Ok(())
@@ -1462,7 +1470,9 @@ pub(crate) fn plugin(arguments: TokenStream, input: TokenStream) -> TokenStream 
                     about.theme = meta.value()?.parse::<syn::LitBool>()?.value();
                     Ok(())
                 } else {
-                    Err(meta.error("`read`, `write`, `fetch`, `start`, `sessions` or `theme`"))
+                    Err(meta.error(
+                        "`read`, `write`, `fetch`, `start`, `workspace`, `sessions` or `theme`",
+                    ))
                 }
             })?;
         } else if meta.path.is_ident("uses") {

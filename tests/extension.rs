@@ -2220,6 +2220,45 @@ fn the_theme_is_not_given_to_an_extension_whose_access_does_not_say_it() {
     });
 }
 
+/// The workspace is read by an extension whose access says it reads it;
+/// one whose access does not is trapped as it reads.
+#[test]
+fn the_workspace_is_read_by_an_extension_whose_access_says_it_and_no_other() {
+    let (opened, _) = a_hosted_session();
+    let answer = opened.extension_command("fixture", "count-sessions", serde_json::json!([]));
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+    let answer =
+        opened.extension_command("fixture-provider", "count-sessions", serde_json::json!([]));
+    std::assert_matches!(answer, EnvelopeBody::Error(_), "{answer:?}");
+}
+
+/// A page an extension opens as its person presses on its view is opened;
+/// one it opens by itself is not.
+#[test]
+fn a_page_is_opened_as_the_person_presses_and_not_by_the_extension_itself() {
+    let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let opened = open_with(Opening {
+        extensions: vec![fixture()],
+        open_url: Some({
+            let log = log.clone();
+            std::rc::Rc::new(move |url: &str| log.borrow_mut().push(url.to_owned()))
+        }),
+        ..Opening::default()
+    });
+    opened.new_fixture("opener");
+    opened.until("the button", || {
+        opened
+            .all("open")
+            .first()
+            .is_some_and(|button| opened.middle(*button) != (0., 0.))
+    });
+    let (x, y) = opened.middle(opened.all("open")[0]);
+    click_at(&opened.app, x, y);
+    opened.until("the page opened", || !log.borrow().is_empty());
+    opened.settle();
+    assert_eq!(*log.borrow(), ["https://by-press.example/"]);
+}
+
 /// An extension's command is answered in the frame it answers in: the
 /// command line waits on it, and nothing else may wake the page.
 #[test]

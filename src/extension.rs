@@ -126,8 +126,11 @@ struct Access {
     /// Whether it starts programs, each of which its person permits.
     #[serde(default)]
     start: bool,
+    /// Whether it reads the workspace's sessions.
+    #[serde(default)]
+    workspace: bool,
     /// Whether it acts on any of the workspace's sessions, not only those
-    /// it hosts.
+    /// it hosts, and reads them.
     #[serde(default)]
     sessions: bool,
     /// Whether it changes the theme.
@@ -230,7 +233,7 @@ pub struct Extension {
     read: Vec<String>,
     write: Vec<String>,
     /// What it says it reaches outside the page: its fetches and starts.
-    reaches: crate::permits::Declared,
+    pub reaches: crate::permits::Declared,
     /// What it says it acts on of the workspace's own: the rest is not
     /// given to it.
     pub governs: Governs,
@@ -247,8 +250,11 @@ pub struct Extension {
 /// workspace's own, beyond what it hosts and its own pane (`access`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Governs {
-    /// Any of the workspace's sessions: it shows, ends, and opens a
-    /// terminal beside each. Without, it acts on those it hosts.
+    /// The workspace's sessions to read: each one's kind, title,
+    /// directory and what it is doing.
+    pub workspace: bool,
+    /// Any of the workspace's sessions: it reads them, ends each, and
+    /// opens a terminal beside each. Without, it acts on those it hosts.
     pub sessions: bool,
     /// The theme: it applies and saves one.
     pub theme: bool,
@@ -746,6 +752,7 @@ impl Extension {
                 start: manifest.access.start,
             },
             governs: Governs {
+                workspace: manifest.access.workspace || manifest.access.sessions,
                 sessions: manifest.access.sessions,
                 theme: manifest.access.theme,
             },

@@ -24,6 +24,17 @@ mod fixture_provider {
         horizon_ui::guest::bindings::horizon::ui::session_control::terminate(&session);
     }
 
+    /// How many sessions the workspace holds, which its manifest does not
+    /// say it reads: the shell traps it.
+    #[command(
+        title = "Count Sessions",
+        description = "Count the sessions of the workspace."
+    )]
+    pub fn count_sessions() -> Result<String, String> {
+        let (state, _) = horizon_ui::guest::bindings::horizon::ui::workspace::workspace();
+        Ok(state.sessions.len().to_string())
+    }
+
     #[command(
         title = "List Files",
         description = "List the files under the directory the shell started a session it hosts in."

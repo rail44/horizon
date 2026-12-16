@@ -191,7 +191,7 @@ impl Shell {
             settings: Some(self.settings_asks(extension.name)),
             sessions: Some(self.session_asks(extension.name, extension.governs.sessions)),
             modal: Some(self.modal_asks(Some(extension.clone()))),
-            workspace: Some(self.workspace_asks()),
+            workspace: extension.governs.workspace.then(|| self.workspace_asks()),
             jobs: Some(JobAsks {
                 began: Rc::new(move |id| {
                     let instance = this.get().and_then(std::rc::Weak::upgrade);
@@ -209,7 +209,9 @@ impl Shell {
             }),
             provided: Some(self.provided_asks()),
             finder: Some(self.finder_asks(extension.name)),
-            agent_program: kept.agent_program.clone(),
+            // (What starts Horizon's own agent and its MCP servers, for
+            // one that starts programs.)
+            agent_program: (kept.agent_program.clone()).filter(|_| extension.reaches.start),
             permits: Some(self.permit_asks(extension)),
         };
         // (The shell's, not that of whatever asked first: the instance

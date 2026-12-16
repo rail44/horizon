@@ -253,9 +253,11 @@ The decisions and who made them are on board #76. What they come to:
   traps with what is not given. The directories lent are said in the
   manifest's `access` (`access(read = ["/"])`), what it reaches
   outside, as below, and what of the workspace's own it acts on beyond
-  the sessions it hosts (`access(sessions = true)`, `access(theme =
-  true)`, `docs/standard-interfaces-design.md`, "What an extension acts
-  on"). (Board #95 held the host's interfaces to a `uses` in the
+  the sessions it hosts or reads of the workspace
+  (`access(sessions = true)`, `access(workspace = true)`,
+  `access(theme = true)`, `docs/standard-interfaces-design.md`, "What
+  an extension acts on"). A page it opens (`open-url`) is opened as its
+  person presses or types, and not by the extension itself. (Board #95 held the host's interfaces to a `uses` in the
   manifest besides; the proposal above takes it away.)
 - **The theme settings are the second extension** (`plugins/theme-settings`),
   and the first whose panes keep nothing: a view without a `struct

@@ -30,7 +30,7 @@ mod views;
 #[horizon_ui::plugin(
     name = "board",
     title = "Board",
-    access(read = ["/"], write = ["{data}/board"]),
+    access(read = ["/"], write = ["{data}/board"], workspace = true),
 )]
 mod board {
     #[command(

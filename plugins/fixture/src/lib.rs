@@ -10,7 +10,7 @@ mod views;
 #[horizon_ui::plugin(
     name = "fixture",
     title = "Fixture",
-    access(fetch = ["first.example", "second.example"], start = true),
+    access(fetch = ["first.example", "second.example"], start = true, workspace = true),
     uses = [
         "horizon-ext:fixture-provider/counter",
         "horizon-ext:agent/sessions"
@@ -70,6 +70,17 @@ mod fixture {
     )]
     pub fn show_words_over(words: String, times: u32) {
         crate::views::show_words_over(&words.repeat(times as usize));
+    }
+
+    /// How many sessions the workspace holds, which its manifest says it
+    /// reads.
+    #[command(
+        title = "Count Sessions",
+        description = "Count the sessions of the workspace."
+    )]
+    pub fn count_sessions() -> Result<String, String> {
+        let (state, _) = horizon_ui::guest::bindings::horizon::ui::workspace::workspace();
+        Ok(state.sessions.len().to_string())
     }
 
     #[command(

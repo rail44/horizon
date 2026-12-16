@@ -6,7 +6,7 @@ use super::*;
 
 impl super::horizon::ui::desktop::Host for State {
     fn open_url(&mut self, url: String) -> wasmtime::Result<()> {
-        self.ask(Asked::OpenUrl(url));
+        self.ask(Asked::OpenUrl(url, super::driving::by_person()));
         Ok(())
     }
 }
