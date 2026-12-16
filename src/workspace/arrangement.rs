@@ -453,14 +453,28 @@ fn strip(shell: Shell, group: TabGroupId) -> El {
                             _ => None,
                         }
                     };
-                    let panes = move |active: bool| {
-                        Accessor::from(move || {
+                    // What is drawn of this tab's panes: the one it is
+                    // titled after, or the others.
+                    let drawn = move |active: bool| {
+                        move || {
                             tab(index).map_or_default(|tab| {
                                 let icon_of = |plugin: &str| shell.view_icon(plugin);
                                 tab_panes::drawn(&tab.panes, active, icon_of)
                             })
-                        })
-                        .map_keyed(move |item| tab_panes::view(item.get(), shell))
+                        }
+                    };
+                    let panes = move |active: bool| {
+                        Accessor::from(drawn(active))
+                            .map_keyed(move |item| tab_panes::view(item.get(), shell))
+                    };
+                    // The others: their icons in a row while the label is
+                    // hovered, and the dots they fold into while it is not.
+                    let row = move || {
+                        Accessor::from(drawn(false))
+                            .map_keyed(move |item| tab_panes::view(item.get(), shell))
+                    };
+                    let fold = move || {
+                        Accessor::from(drawn(false)).map_keyed(|item| tab_panes::folded(item.get()))
                     };
                     label
                         .class(styles::TAB_LABEL)
@@ -492,7 +506,8 @@ fn strip(shell: Shell, group: TabGroupId) -> El {
                                 .class(styles::TITLE)
                                 .text(move || tab(index).map_or_default(|tab| tab.title)),
                         )
-                        .children(panes(false))
+                        .child(el("div").class(styles::PANE_ICONS).children(row()))
+                        .child(el("div").class(styles::PANE_FOLD).children(fold()))
                         // Closing a tab detaches the sessions in it.
                         .child(
                             el("div")

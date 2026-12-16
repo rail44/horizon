@@ -29,7 +29,7 @@ use horizon_ui::guest::bindings::horizon::ui::sessions::{Attention, Session};
 use horizon_ui::guest::bindings::horizon::ui::workspace;
 use horizon_ui::guest::{self, Close, CursorTarget, modal};
 use horizon_ui::keys::Key;
-use horizon_ui::{Accessor, Setter, effect, memo, on_cleanup, signal, untrack};
+use horizon_ui::{Accessor, Setter, effect, memo, on_cleanup, signal};
 use horizon_ui::{Callback, Component, El, el};
 
 use crate::list::{self, Group, Row};
@@ -88,8 +88,6 @@ enum Act {
     Terminal,
     /// Asks whether to end the chosen session.
     Terminate,
-    /// Asks whether to end the chosen session and those derived from it.
-    TerminateDerived,
     /// Chooses the next session that waits.
     NextWaiting,
     /// Asks for the search's field.
@@ -97,12 +95,7 @@ enum Act {
 }
 
 /// What a row's menu does to its session, in order.
-const ON_A_ROW: [Act; 4] = [
-    Act::GoTo,
-    Act::Terminal,
-    Act::Terminate,
-    Act::TerminateDerived,
-];
+const ON_A_ROW: [Act; 3] = [Act::GoTo, Act::Terminal, Act::Terminate];
 
 impl Act {
     /// The key that does it.
@@ -111,7 +104,6 @@ impl Act {
             Self::GoTo => "Enter",
             Self::Terminal => "t",
             Self::Terminate => "x",
-            Self::TerminateDerived => "X",
             Self::NextWaiting => "n",
             Self::Search => "/",
         }
@@ -123,7 +115,6 @@ impl Act {
             Self::GoTo => "Go to",
             Self::Terminal => "Open a terminal there",
             Self::Terminate => "Terminate",
-            Self::TerminateDerived => "Terminate with derived",
             Self::NextWaiting => "Next waiting",
             Self::Search => "Search",
         }
@@ -172,8 +163,6 @@ pub fn over(close: Close) -> El {
 struct Asked {
     session: String,
     title: String,
-    /// How many sessions derived from it end with it, where they do.
-    derived: Option<usize>,
 }
 
 /// A question is what it asks: another is another dialog.
@@ -189,22 +178,9 @@ impl Asked {
     /// The dialog that asks it: `answered` hears whether the session is
     /// to end, once it is answered.
     fn dialog(&self, answered: Callback<bool>) -> El {
-        let (title, description) = match self.derived {
-            Some(derived) => (
-                format!(
-                    "Terminate “{}” and the {derived} derived from it?",
-                    self.title
-                ),
-                "It ends what runs in them.",
-            ),
-            None => (
-                format!("Terminate “{}”?", self.title),
-                "It ends what runs in it.",
-            ),
-        };
         AlertDialog {
-            title: title.into(),
-            description: description.into(),
+            title: format!("Terminate “{}”?", self.title).into(),
+            description: "It ends what runs in it.".into(),
             action: "Terminate".into(),
             action_key: Some("y".to_string()),
             cancel: "Keep".into(),
@@ -249,23 +225,6 @@ impl State {
         let chosen = self.chosen.get_untracked()?;
         (self.sessions.get_untracked().into_iter()).find(|session| session.id == chosen)
     }
-
-    /// How many sessions were derived from `session`, however far down.
-    fn derived_from(&self, session: &str) -> usize {
-        let sessions = self.sessions.get_untracked();
-        let mut found = vec![session.to_string()];
-        let mut at = 0;
-        while at < found.len() {
-            for other in &sessions {
-                if other.parent.as_deref() == Some(found[at].as_str()) && !found.contains(&other.id)
-                {
-                    found.push(other.id.clone());
-                }
-            }
-            at += 1;
-        }
-        found.len() - 1
-    }
 }
 
 /// The badge a session's state is said by on its icon, where it is in one:
@@ -300,28 +259,14 @@ fn row(state: State, this: Accessor<Row>, run: Run, within: El) -> El {
     // right-click).
     let element = el("div");
     let opened = id.clone();
-    // "With derived" is offered where some are derived from the session.
-    let derived = id.clone();
-    let has_derived = move || {
-        state.sessions.with(|_| ());
-        state.derived_from(&derived) > 0
-    };
-    // What the menu offers, as the session is now.
-    let acts = move || -> Vec<Act> {
-        let has_derived = has_derived();
-        (ON_A_ROW.into_iter())
-            .filter(|act| *act != Act::TerminateDerived || has_derived)
-            .collect()
-    };
-    let chosen_act = acts.clone();
     let menu = MenuButton {
         label: MenuLabel::More,
         items: Accessor::from(move || {
-            (acts().iter())
+            (ON_A_ROW.iter())
                 .map(|act| MenuItem {
                     label: act.named().to_string(),
                     key: Some(act.key().to_string()),
-                    danger: matches!(act, Act::Terminate | Act::TerminateDerived),
+                    danger: matches!(act, Act::Terminate),
                 })
                 .collect::<Vec<_>>()
         }),
@@ -331,7 +276,7 @@ fn row(state: State, this: Accessor<Row>, run: Run, within: El) -> El {
         })),
         starts_open: false,
         on_select: Callback::new(move |index: usize| {
-            if let Some(act) = untrack(&chosen_act).get(index).copied() {
+            if let Some(act) = ON_A_ROW.get(index).copied() {
                 run.run(act);
             }
         }),
@@ -400,10 +345,7 @@ fn row(state: State, this: Accessor<Row>, run: Run, within: El) -> El {
         .child(
             el("div")
                 .class(styles::LABEL)
-                .style("margin-left", move || {
-                    let depth = this.with(|row| row.depth);
-                    format!("{}px", 8 + depth * 16)
-                })
+                .style("margin-left", "8px")
                 .child(first)
                 .child(second),
         )
@@ -521,22 +463,18 @@ fn run(state: State, order: Accessor<Vec<Row>>, gone: Callback<()>) -> Run {
                 gone.run(());
             }
         }
-        Act::Terminate => ask(state, false),
-        Act::TerminateDerived => ask(state, true),
+        Act::Terminate => ask(state),
         Act::NextWaiting => step(order, state, 0, true),
         Act::Search => state.set_searching.set(true),
     })
 }
 
-/// Asks whether to end the chosen session, and those derived from it where
-/// `derived` and there are some.
-fn ask(state: State, derived: bool) {
+/// Asks whether to end the chosen session.
+fn ask(state: State) {
     let Some(session) = state.chosen_session() else {
         return;
     };
-    let count = state.derived_from(&session.id);
     state.set_asked.set(Some(Asked {
-        derived: (derived && count > 0).then_some(count),
         title: session.title,
         session: session.id,
     }));
@@ -547,10 +485,7 @@ fn answer(state: State, end: bool) {
     if let Some(asked) = state.asked.get_untracked()
         && end
     {
-        match asked.derived {
-            Some(_) => control::terminate_with_derived(&asked.session),
-            None => control::terminate(&asked.session),
-        }
+        control::terminate(&asked.session);
     }
     state.set_asked.set(None);
 }
@@ -659,7 +594,6 @@ fn keys(state: State, run: Run, order: Accessor<Vec<Row>>, takes_back: bool) -> 
         ("enter", "enter", "go to", Act::GoTo),
         ("t", "t", "terminal", Act::Terminal),
         ("x", "x", "terminate", Act::Terminate),
-        ("X", "shift+x", "with derived", Act::TerminateDerived),
         ("n", "n", "next waiting", Act::NextWaiting),
         ("/", "/", "search", Act::Search),
     ] {

@@ -373,10 +373,6 @@ impl super::horizon::ui::session_control::Host for State {
         self.ask_of_session(SessionAsk::Terminate(id))
     }
 
-    fn terminate_with_derived(&mut self, id: String) -> wasmtime::Result<()> {
-        self.ask_of_session(SessionAsk::TerminateWithDerived(id))
-    }
-
     fn open_terminal(&mut self, id: String) -> wasmtime::Result<()> {
         self.ask_of_session(SessionAsk::OpenTerminal(id))
     }

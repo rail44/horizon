@@ -125,7 +125,7 @@ own settings, is held to what it is the extension's to read or act on;
 what it reads would otherwise leave the machine by a page it opens.
 
 - **A session it hosts.** `session-control`'s `terminate`,
-  `terminate-with-derived`, `open-terminal` and `begin` act on a session
+  `open-terminal` and `begin` act on a session
   the extension hosts (`Shell::host_keeping`, an unstarted one of its
   kind too); on another, the shell refuses, and says why on its standard
   error. `show` only brings a session into view, and is any extension's.

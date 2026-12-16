@@ -59,15 +59,6 @@ pub struct WorkspaceSession {
     /// shows it: the pane closed, it is gone. Persisted, so that its pane
     /// restores as one of a session not started.
     pub unstarted: bool,
-    /// Mirrors `wire::SessionSummary.parent_session_id` -- the derivation
-    /// edge, as the
-    /// daemon reports it (a fresh spawn records none).
-    /// `None` for a lineage root or a session nothing has reported an edge
-    /// for yet. The daemon's `SessionSummary` is authoritative, so this is
-    /// never guessed at spawn time; no shell path sets it. Same "not
-    /// persisted, goes back to `None` until re-adopted" caveat as
-    /// `directory`.
-    pub parent_session_id: Option<SessionId>,
     /// What the session is doing, while that is known
     /// ([`SessionActivity`]): for a terminal session what the program in
     /// it reports, for an agent session what its runtime says of it. Set
@@ -118,7 +109,6 @@ impl WorkspaceSession {
             directory: None,
             start_directory: None,
             unstarted: false,
-            parent_session_id: None,
             activity: None,
             looked_at: None,
             last_known: None,

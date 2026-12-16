@@ -2,16 +2,12 @@
 //! project, each project's in the order its owner would look at them,
 //! and what a search finds.
 
-use std::collections::{HashMap, HashSet};
-
 use horizon_ui::guest::bindings::horizon::ui::sessions::{Attention, Session};
 
-/// A session's row: the session, and how far under what it was derived
-/// from it sits.
+/// A session's row: the session.
 #[derive(Clone, PartialEq)]
 pub struct Row {
     pub session: Session,
-    pub depth: usize,
 }
 
 /// A row is its session's, whatever the session comes to be.
@@ -107,64 +103,19 @@ fn found(session: &Session, query: &[String]) -> bool {
 
 /// The sessions `query` finds, by project.
 ///
-/// A session sits under the one it was derived from, and the two are
-/// placed by the more pressing of them; among those as pressing, the one
-/// that came to its state last is first. A project is where the first of
-/// its sessions was made among the others', so that a project stays
-/// where it is as its sessions change.
+/// Within a project, the more pressing of them comes first; among those as
+/// pressing, the one that came to its state last is first. A project is
+/// where the first of its sessions was made among the others', so that a
+/// project stays where it is as its sessions change.
 pub fn groups(sessions: &[Session], query: &str) -> Vec<Group> {
     let query: Vec<String> = (query.split_whitespace()).map(str::to_lowercase).collect();
-    let known: HashSet<&str> = sessions.iter().map(|session| session.id.as_str()).collect();
-    let mut derived: HashMap<&str, Vec<&Session>> = HashMap::new();
-    let mut roots = Vec::new();
-    for session in sessions {
-        match session
-            .parent
-            .as_deref()
-            .filter(|parent| known.contains(parent))
-        {
-            // (A session derived from itself, or round a ring, is a root.)
-            Some(parent) if parent != session.id => {
-                derived.entry(parent).or_default().push(session)
-            }
-            _ => roots.push(session),
-        }
-    }
-
-    /// A root's rows, depth first, and the most pressing rank among them.
-    fn tree<'a>(
-        root: &'a Session,
-        depth: usize,
-        derived: &HashMap<&str, Vec<&'a Session>>,
-        seen: &mut HashSet<&'a str>,
-        rows: &mut Vec<Row>,
-    ) -> u8 {
-        if !seen.insert(root.id.as_str()) {
-            return u8::MAX;
-        }
-        rows.push(Row {
-            session: root.clone(),
-            depth,
-        });
-        let mut pressing = rank(root);
-        for child in derived.get(root.id.as_str()).into_iter().flatten() {
-            pressing = pressing.min(tree(child, depth + 1, derived, seen, rows));
-        }
-        pressing
-    }
-
-    let mut seen = HashSet::new();
     let mut groups: Vec<Group> = Vec::new();
-    let mut trees: Vec<(usize, u8, u64, Vec<Row>)> = Vec::new();
-    for root in roots {
-        let mut rows = Vec::new();
-        let pressing = tree(root, 0, &derived, &mut seen, &mut rows);
-        // A search keeps a session with what it was derived from, down to
-        // the last one found: what is found is not shown out of its place.
-        if !query.is_empty() && !rows.iter().any(|row| found(&row.session, &query)) {
+    let mut placed: Vec<(usize, u8, u64, &Session)> = Vec::new();
+    for session in sessions {
+        if !query.is_empty() && !found(session, &query) {
             continue;
         }
-        let (project, name) = match &root.project {
+        let (project, name) = match &session.project {
             Some(project) => (project.root.clone(), project.name.clone()),
             None => (String::new(), "No directory".to_string()),
         };
@@ -179,13 +130,17 @@ pub fn groups(sessions: &[Session], query: &str) -> Vec<Group> {
                 groups.len() - 1
             }
         };
-        let since = (root.activity.as_ref()).map_or(0, |activity| activity.since_ms);
-        trees.push((group, pressing, since, rows));
+        let pressing = rank(session);
+        let since = (session.activity.as_ref()).map_or(0, |activity| activity.since_ms);
+        placed.push((group, pressing, since, session));
     }
     // (Stable: what is as pressing and as recent stays in the order made.)
-    trees.sort_by_key(|tree| (tree.1, std::cmp::Reverse(tree.2)));
-    for (group, _, _, rows) in trees {
-        groups[group].rows.extend(rows);
+    placed
+        .sort_by_key(|(group, pressing, since, _)| (*group, *pressing, std::cmp::Reverse(*since)));
+    for (group, _, _, session) in placed {
+        groups[group].rows.push(Row {
+            session: session.clone(),
+        });
     }
     groups
 }

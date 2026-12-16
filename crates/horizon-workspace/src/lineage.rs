@@ -1,36 +1,5 @@
-//! The sessions as the tree of what each was derived from, and how a session's directory
-//! is written short: what a session manager lists.
-
-use std::collections::{HashMap, HashSet};
-
-use crate::SessionId;
-use crate::types::SessionSummary;
-
-/// Every session in the subtree rooted at `root` (that session plus every
-/// transitive descendant) -- design decision 5's subtree-terminate: "clean
-/// a whole lineage branch at once." A malformed parent cycle ends the
-/// walk rather than spinning it forever.
-pub fn subtree_session_ids(sessions: &[SessionSummary], root: SessionId) -> Vec<SessionId> {
-    let mut children: HashMap<SessionId, Vec<SessionId>> = HashMap::new();
-    for session in sessions {
-        if let Some(parent) = session.parent_session_id {
-            children.entry(parent).or_default().push(session.id);
-        }
-    }
-    let mut result = Vec::new();
-    let mut visited = HashSet::new();
-    let mut stack = vec![root];
-    while let Some(id) = stack.pop() {
-        if !visited.insert(id) {
-            continue;
-        }
-        result.push(id);
-        if let Some(kids) = children.get(&id) {
-            stack.extend(kids.iter().copied());
-        }
-    }
-    result
-}
+//! How a session's directory is written short and which repository it is
+//! in: what a session manager lists.
 
 /// Abbreviates `root` for a session's directory as a list shows it:
 /// `~`-relative when `root` sits under `home`, else the full path. `home`
@@ -90,58 +59,9 @@ fn linked_repository(worktree: &std::path::Path) -> Option<std::path::PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
-
-    use crate::SessionId;
-    use crate::types::SessionKind;
-
     use std::path::Path;
 
-    use super::{SessionSummary, abbreviate_directory, subtree_session_ids};
-
-    fn summary(
-        id: SessionId,
-        title: &str,
-        parent: Option<SessionId>,
-        directory: Option<&str>,
-    ) -> SessionSummary {
-        SessionSummary {
-            id,
-            kind: SessionKind::Hosted("agent"),
-            display_number: 1,
-            title: title.to_string(),
-            attached: false,
-            directory: directory.map(std::path::PathBuf::from),
-            parent_session_id: parent,
-            activity: None,
-        }
-    }
-
-    #[test]
-    fn subtree_session_ids_is_just_the_root_when_it_has_no_children() {
-        let root = SessionId::new();
-        let unrelated = SessionId::new();
-        let sessions = vec![
-            summary(root, "root", None, None),
-            summary(unrelated, "unrelated", None, None),
-        ];
-
-        assert_eq!(subtree_session_ids(&sessions, root), vec![root]);
-    }
-
-    #[test]
-    fn subtree_session_ids_never_loops_on_a_malformed_parent_cycle() {
-        let a = SessionId::new();
-        let b = SessionId::new();
-        let sessions = vec![
-            summary(a, "a", Some(b), None),
-            summary(b, "b", Some(a), None),
-        ];
-
-        let ids: HashSet<_> = subtree_session_ids(&sessions, a).into_iter().collect();
-
-        assert_eq!(ids, [a, b].into_iter().collect());
-    }
+    use super::abbreviate_directory;
 
     #[test]
     fn a_root_under_home_renders_home_relative() {

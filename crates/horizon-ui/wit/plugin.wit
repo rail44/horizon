@@ -507,8 +507,6 @@ interface sessions {
         attached: bool,
         directory: option<string>,
         project: option<project>,
-        /// The session it was derived from.
-        parent: option<string>,
         /// What it is doing, while that is known.
         activity: option<activity>,
     }
@@ -524,9 +522,6 @@ interface session-control {
 
     /// Ends a session, and what runs in it.
     terminate: func(id: string);
-
-    /// Ends a session and every session derived from it.
-    terminate-with-derived: func(id: string);
 
     /// A new terminal that starts in the session's directory.
     open-terminal: func(id: string);

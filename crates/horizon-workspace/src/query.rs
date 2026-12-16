@@ -262,7 +262,6 @@ impl Workspace {
                 title: session.title.clone(),
                 attached: self.session_is_referenced(session.id),
                 directory: session.directory.clone(),
-                parent_session_id: session.parent_session_id,
                 activity: session.activity.clone(),
             })
             .collect()

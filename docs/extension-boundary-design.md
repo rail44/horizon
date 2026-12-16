@@ -284,12 +284,11 @@ The decisions and who made them are on board #76. What they come to:
   `horizon:ui` are for that, apart so that reading the sessions is not
   asking to change them: `workspace` (`workspace`, a state: its sessions
   -- each one's kind, title, directory, the project the directory is in,
-  what it was derived from and what it is doing, the types of
-  `sessions` -- with the focus and the cursor,
-  `docs/host-state-streams-design.md`) and `session-control` (`show`,
-  `terminate`, `terminate-with-derived`, `open-terminal`, each on a
-  session's id). The shell says what its sessions are whenever its model
-  changes (`src/workspace/session_feed.rs`) and does what is asked with the
+  and what it is doing, the types of `sessions` -- with the focus and
+  the cursor, `docs/host-state-streams-design.md`) and `session-control`
+  (`show`, `terminate`, `open-terminal`, each on a session's id). The
+  shell says what its sessions are whenever its model changes
+  (`src/workspace/session_feed.rs`) and does what is asked with the
   functions its own commands use; it knows nothing of the list. The keys
   in the list (a step, the next that waits, a search, the question before
   a session is ended) are the view's own and are not commands of the

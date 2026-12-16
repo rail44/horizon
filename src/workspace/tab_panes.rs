@@ -3,7 +3,7 @@
 //! out, five at most and how many more; each by the icon of what it shows,
 //! with a dot where its session is doing something.
 
-use horizon_components::{BadgedIcon, GivenIcon, Icon};
+use horizon_components::{Badge, BadgedIcon, Dot as Mark, GivenIcon, Icon, Tone};
 use horizon_ui::{Component, El, el, stop_propagation};
 use horizon_workspace::types::{Doing, PaneShows, TabPane};
 use horizon_workspace::{PaneId, SessionKind};
@@ -110,6 +110,22 @@ pub(super) fn view(drawn: Drawn, shell: Shell) -> El {
             });
             stop_propagation();
         })
+}
+
+/// What a folded tab shows of one of its other panes: a dot for it, in the
+/// tone of what its session is doing, and the muted one where it is at
+/// rest; the panes beyond the five drawn, as `+N`.
+pub(super) fn folded(drawn: Drawn) -> El {
+    match drawn {
+        Drawn::Pane(_, _, dot) => Mark(dot.map(Dot::badge).unwrap_or(Badge {
+            tone: Tone::Muted,
+            turning: false,
+        }))
+        .view(),
+        Drawn::More(more) => el("span")
+            .class(styles::MORE_PANES)
+            .text(format!("+{more}")),
+    }
 }
 
 #[cfg(test)]

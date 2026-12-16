@@ -113,22 +113,38 @@ pub(crate) mod styles {
            where its session is doing something. */
         .tab-label .pane-icon { flex: none; align-self: center; display: flex;
                            margin-right: var(--u8); }
+        /* The others, over the close button's place while the label is not
+           hovered: a dot for each, in the tone of what its session is doing
+           and the muted one where it is at rest; the row of their icons, as
+           far apart as they are without a ground, while it is. */
+        .tab-label .pane-icons { flex: none; display: none; align-items: center;
+                                 margin-right: calc(var(--u4) * -6 - var(--u8)); }
+        .tab-label .title + .pane-icons { margin-left: calc(var(--u8) - var(--u2)); }
+        .tab-label .pane-fold { flex: none; display: flex; align-self: center;
+                                align-items: center; gap: var(--u4);
+                                margin-left: var(--u4);
+                                margin-right: calc(var(--u4) * -6 - var(--u8)); }
+        .tab-label .pane-fold:empty { margin-left: 0; margin-right: 0; }
         /* One after the title is pressed to go to its pane: a button's
            ground under the pointer, a little out from the icon, the icons
            as far apart as they are without it. */
-        .tab-label .title ~ .pane-icon { margin-right: 0; padding: var(--u2);
-                                         border-radius: var(--radius); }
-        .tab-label .title ~ .pane-icon:hover { background: var(--hover); }
-        .tab-label .title + .pane-icon, .tab-label .pane-icon + .more-panes {
-            margin-left: calc(var(--u8) - var(--u2)); }
-        .tab-label .pane-icon + .pane-icon { margin-left: var(--u4); }
-        .tab-label .more-panes { flex: none; margin-left: var(--u4); font-size: var(--meta-size); }
+        .tab-label .pane-icons > .pane-icon { margin-right: 0; padding: var(--u2);
+                                              box-sizing: border-box;
+                                              border-radius: var(--radius); }
+        .tab-label .pane-icons > .pane-icon:hover { background: var(--hover); }
+        .tab-label .more-panes { flex: none; font-size: var(--meta-size); }
+        .tab-label:hover .pane-icons { display: flex; margin-right: 0; }
+        .tab-label .pane-icons:empty { display: none; }
+        .tab-label:hover .pane-icons > .pane-icon + .pane-icon { margin-left: var(--u4); }
+        .tab-label:hover .pane-icons > .more-panes { margin-left: calc(var(--u8) - var(--u2)); }
+        .tab-label:hover .pane-fold { display: none; }
         /* Square, as tall as the line, as the icons' grounds are. */
         .tab-label .close { flex: none; width: calc(var(--u4) * 6); text-align: center;
                             border-radius: var(--radius);
                             opacity: 0; }
         /* Apart from the icons before it, as they are from each other. */
-        .tab-label .pane-icon + .close, .tab-label .more-panes + .close { margin-left: var(--u8); }
+        .tab-label .pane-fold + .close { margin-left: var(--u8); }
+        .tab-label .pane-fold:empty + .close { margin-left: 0; }
         .tab-label:hover .close { opacity: 1; }
         .tab-label .close:hover { background: var(--hover); }
         .tabs > .new-tab { width: var(--u28); margin-left: auto; padding: 0;
@@ -407,6 +423,17 @@ impl Start {
             ..Self::default()
         }
     }
+}
+
+/// What `shown_already` does with the pane it finds: the command line
+/// makes its view again; the view chooser and the file finder leave it as
+/// it is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    /// Make the view again (`remake_pane`).
+    Remake,
+    /// Leave the view as it is.
+    Keep,
 }
 
 /// Where a new pane goes: a new tab, or beside what the cursor is on.
@@ -1254,33 +1281,30 @@ impl Shell {
         ended
     }
 
-    /// Ends a session and every session derived from it.
-    pub(super) fn terminate_session_with_derived(&self, session: SessionId) {
-        self.model_changed(|model| {
-            model.terminate_session_with_derived(session);
-        });
-    }
-
     /// The pane that shows `plugin` already, anywhere in the workspace, if
-    /// there is one: it is made again, and, when `activate`, revealed with
-    /// the keys -- out of workspace mode when `leaving_workspace_mode`.
-    /// `true` when there was one.
+    /// there is one: `what` makes its view again or leaves it as it is,
+    /// and, when `activate`, it is revealed with the keys -- out of
+    /// workspace mode when `leaving_workspace_mode`. `true` when there was
+    /// one.
     fn shown_already(
         &self,
         plugin: &horizon_workspace::PluginPane,
         activate: bool,
         leaving_workspace_mode: bool,
+        what: Shown,
     ) -> bool {
-        let shown = self.model.with_untracked(|model| {
+        let found = self.model.with_untracked(|model| {
             (model.all_pane_ids().into_iter()).find(|pane| {
                 (model.pane_plugin(*pane))
                     .is_some_and(|shown| shown.name == plugin.name && shown.state == plugin.state)
             })
         });
-        let Some(pane) = shown else {
+        let Some(pane) = found else {
             return false;
         };
-        self.remake_pane(pane);
+        if what == Shown::Remake {
+            self.remake_pane(pane);
+        }
         if activate {
             self.change(|model| {
                 if leaving_workspace_mode {
@@ -1294,9 +1318,9 @@ impl Shell {
 
     /// A new pane at `placement` showing the plugin `plugin`, or the pane
     /// that shows it already: revealed with the keys, out of workspace
-    /// mode, and made again.
+    /// mode, leaving its view as it is.
     pub fn create_plugin(&self, plugin: horizon_workspace::PluginPane, placement: Placement) {
-        if self.shown_already(&plugin, true, true) {
+        if self.shown_already(&plugin, true, true, Shown::Keep) {
             return;
         }
         self.change(|model| {
