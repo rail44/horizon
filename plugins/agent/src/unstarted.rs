@@ -123,7 +123,6 @@ impl Unstarted {
         let started = client::start(client::Start {
             agent: Some(agent),
             directory: self.directory.clone(),
-            instructions: None,
             read_only_tools: false,
             options,
         })

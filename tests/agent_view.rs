@@ -1305,60 +1305,6 @@ fn acp_requests(log: &Path, method: &str) -> Vec<serde_json::Value> {
         .collect()
 }
 
-#[test]
-fn a_resumed_agent_session_gets_its_original_instructions() {
-    use horizon_workspace::types::Doing;
-    use horizon_workspace::{SessionId, SessionKind};
-    let id = SessionId::new();
-    let (mut opened, log) = open_logging_agent(id);
-    opened.session = id.as_uuid().to_string();
-    opened
-        .shell
-        .set_model
-        .update(|model| model.register_detached_session(SessionKind::hosted("agent"), id));
-    opened.until("the fixture's session is kept", || {
-        opened.shell.keeps_hosted(id)
-    });
-    let already_resumed = acp_requests(&log, "session/resume").len();
-    opened.shell.start_hosted(
-        "agent",
-        id,
-        "/tmp".to_string(),
-        Some("Use short answers.".to_string()),
-        None,
-        None,
-    );
-    opened.until("the new session's directory", || {
-        opened.model(|model| model.session_directory(id) == Some(Path::new("/tmp")))
-    });
-    let new = acp_requests(&log, "session/new");
-    assert_eq!(new.len(), 1);
-    let instructions = &new[0]["params"]["systemPrompt"];
-    assert!(!instructions.is_null());
-
-    opened.send("exit");
-    opened.until("the first agent process ended", || {
-        opened.model(|model| {
-            model.session_summaries().into_iter().any(|summary| {
-                summary.id == id
-                    && matches!(summary.activity.map(|activity| activity.doing),
-                        Some(Doing::Hosted(activity)) if activity.state == "terminated")
-            })
-        })
-    });
-    opened.send("after resume");
-    opened.until("a prompt on the resumed session", || {
-        acp_requests(&log, "session/prompt").len() == 2
-    });
-    let resumed = acp_requests(&log, "session/resume");
-    assert_eq!(resumed.len(), already_resumed + 1);
-    assert_eq!(
-        resumed[already_resumed]["params"]["systemPrompt"],
-        *instructions
-    );
-    std::fs::remove_file(log).unwrap();
-}
-
 fn skips_first_prompt(prompt: &str) {
     let (mut opened, log) = open_logging_agent(horizon_workspace::SessionId::new());
     opened.session = named(opened.answered(

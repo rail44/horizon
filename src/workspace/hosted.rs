@@ -297,7 +297,6 @@ impl Shell {
         extension: &'static str,
         was: SessionId,
         directory: String,
-        instructions: Option<String>,
         prompt: Option<String>,
         variant: Option<String>,
     ) {
@@ -306,7 +305,6 @@ impl Shell {
         };
         let start = Carried::Record(vec![
             ("directory".to_string(), Carried::String(directory)),
-            ("instructions".to_string(), text(instructions)),
             ("prompt".to_string(), text(prompt)),
             ("variant".to_string(), text(variant)),
         ]);
@@ -589,7 +587,6 @@ impl Shell {
                 host,
                 session,
                 directory.to_string_lossy().into_owned(),
-                start.instructions,
                 start.prompt,
                 start.variant,
             );

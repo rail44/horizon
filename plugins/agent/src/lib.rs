@@ -225,7 +225,6 @@ mod agent {
             let session = client::start(client::Start {
                 agent: None,
                 directory: start.directory,
-                instructions: start.instructions,
                 read_only_tools: start.read_only_tools,
                 options: Vec::new(),
             })
@@ -351,7 +350,6 @@ mod agent {
             let session = client::start(client::Start {
                 agent,
                 directory: start.directory,
-                instructions: start.instructions,
                 read_only_tools: false,
                 options: Vec::new(),
             })

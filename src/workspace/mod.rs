@@ -408,8 +408,6 @@ struct Start {
     /// The session it was made from.
     from: Option<SessionId>,
     directory: Option<PathBuf>,
-    /// Instructions its client gives it (ACP's `systemPrompt`).
-    instructions: Option<String>,
     /// What it is first told.
     prompt: Option<String>,
     /// Which of its kind's own it is of (an agent session's agent).

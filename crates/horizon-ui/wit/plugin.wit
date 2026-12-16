@@ -789,8 +789,6 @@ interface hosted-sessions {
     record session-start {
         /// The directory it works in.
         directory: string,
-        /// Text added to its instructions.
-        instructions: option<string>,
         /// What it is first told.
         prompt: option<string>,
         /// Which of its kind's own it is to be of (for an agent session,

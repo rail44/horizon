@@ -481,7 +481,6 @@ fn agent() -> El {
     horizon_ui::guest::spawn(async move {
         let start = sessions::SessionStart {
             directory: "/tmp".to_string(),
-            instructions: None,
             read_only_tools: true,
         };
         let session = match sessions::start(start).await {
