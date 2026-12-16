@@ -104,7 +104,7 @@ fn line_change(
     replacements: &[&(Range<usize>, &str)],
 ) -> Option<LineChange> {
     let block_start = block.start;
-    let appended = block_start == before.len();
+    let to_the_end = block.end == before.len();
     let old_text = &before[block.clone()];
     let mut new_text = String::new();
     let mut at = block.start;
@@ -114,10 +114,10 @@ fn line_change(
         at = span.end;
     }
     new_text.push_str(&before[at..block.end]);
-    // Text added after a final newline (or to an empty file) has no line
-    // of the file around it.
-    let (old, new): (Vec<&str>, Vec<&str>) = match appended {
-        true => (Vec::new(), lines_of(&new_text)),
+    // A block that reaches the end of the file can end with the file's
+    // final newline, which no line comes after.
+    let (old, new): (Vec<&str>, Vec<&str>) = match to_the_end {
+        true => (lines_of(old_text), lines_of(&new_text)),
         false => (
             old_text.split('\n').collect(),
             new_text.split('\n').collect(),
@@ -310,6 +310,32 @@ mod tests {
         let before = "a\n";
         let patch = edited(path(), before, &[(2..2, "b\nc\n")]).unwrap();
         assert!(patch.ends_with("@@ -1,1 +1,3 @@\n a\n+b\n+c\n"), "{patch}");
+    }
+
+    #[test]
+    fn a_span_that_ends_with_the_final_newline_is_its_lines_alone() {
+        let before = "a\nb\n";
+        let edit = |after| edited(path(), before, &[(0..4, after)]);
+        let added = edit("a\nb\n\nc\n").unwrap();
+        assert!(
+            added.ends_with("@@ -1,2 +1,4 @@\n a\n b\n+\n+c\n"),
+            "{added}"
+        );
+        let changed = edit("a\nB\n").unwrap();
+        assert!(
+            changed.ends_with("@@ -1,2 +1,2 @@\n a\n-b\n+B\n"),
+            "{changed}"
+        );
+        let removed = edit("a\n").unwrap();
+        assert!(removed.ends_with("@@ -1,2 +1,1 @@\n a\n-b\n"), "{removed}");
+        let emptied = edit("").unwrap();
+        assert!(emptied.ends_with("@@ -1,2 +0,0 @@\n-a\n-b\n"), "{emptied}");
+    }
+
+    #[test]
+    fn lines_added_to_a_file_with_no_final_newline_are_those_lines() {
+        let patch = edited(path(), "a\nb", &[(2..3, "b\nc\n")]).unwrap();
+        assert!(patch.ends_with("@@ -1,2 +1,3 @@\n a\n b\n+c\n"), "{patch}");
     }
 
     #[test]
