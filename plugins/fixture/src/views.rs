@@ -5,7 +5,7 @@ use horizon_ui::{El, dispatched, el, stop_propagation};
 use horizon_ui::{Setter, signal};
 use keyboard_types::Key;
 
-pub const NAMES: [&str; 22] = [
+pub const NAMES: [&str; 23] = [
     "heard",
     "fetched",
     "fetched-elsewhere",
@@ -18,6 +18,7 @@ pub const NAMES: [&str; 22] = [
     "stuck",
     "control",
     "trapped",
+    "themed",
     "job",
     "tally",
     "tally-dropped",
@@ -61,6 +62,11 @@ pub fn view(name: &str) -> Option<El> {
         "control" => {
             horizon_ui::guest::bindings::horizon::ui::session_control::show("none");
             Some(el("div").text("shown"))
+        }
+        // The theme, which its manifest does not say it changes.
+        "themed" => {
+            horizon_ui::guest::bindings::horizon::ui::theme::path();
+            Some(el("div").text("themed"))
         }
         // A node named that is not its own: the host traps it.
         "trapped" => {

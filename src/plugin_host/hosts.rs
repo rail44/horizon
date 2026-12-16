@@ -77,13 +77,28 @@ fn seed_of(carried: super::horizon::ui::theme::Seed) -> wasmtime::Result<Seed> {
     })
 }
 
+impl State {
+    /// Refused where the theme is not given: its manifest does not say it
+    /// changes it, or whoever shows it does not give it.
+    fn themed(&self) -> wasmtime::Result<()> {
+        match self.theme {
+            Some(_) => Ok(()),
+            None => Err(wasmtime::Error::msg(
+                "the theme is not given to this plugin",
+            )),
+        }
+    }
+}
+
 impl super::horizon::ui::theme::Host for State {
     fn path(&mut self) -> wasmtime::Result<Option<String>> {
+        self.themed()?;
         let path = (self.theme.as_ref()).and_then(|(_, path)| path.as_ref());
         Ok(path.map(|path| path.to_string_lossy().into_owned()))
     }
 
     fn apply(&mut self, seed: super::horizon::ui::theme::Seed) -> wasmtime::Result<()> {
+        self.themed()?;
         let seed = seed_of(seed)?;
         self.ask(Asked::ApplyTheme(seed));
         Ok(())
@@ -112,6 +127,7 @@ impl<T: Send> super::horizon::ui::theme::HostWithStore<T> for HasSelf<State> {
         let (answer, answered) = tokio::sync::oneshot::channel();
         accessor.with(|mut access| -> wasmtime::Result<()> {
             let state = access.get();
+            state.themed()?;
             state.ask(Asked::SaveTheme(seed, answer));
             Ok(())
         })?;

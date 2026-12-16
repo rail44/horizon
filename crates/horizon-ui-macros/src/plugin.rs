@@ -52,7 +52,9 @@
 //! Horizon's own data (`{data}/wiki`); the hosts it fetches from
 //! (`fetch = [..]`), and whether it starts programs (`start = true`),
 //! each of which its person permits besides
-//! (`docs/extension-boundary-design.md`).
+//! (`docs/extension-boundary-design.md`); whether it acts on any of the
+//! workspace's sessions, not only those it hosts (`sessions = true`), and
+//! whether it changes the theme (`theme = true`).
 //!
 //! `uses = [..]` names the interfaces other extensions provide that it
 //! uses, each whole (`"horizon-ext:agent/sessions"`): the world imports
@@ -135,6 +137,11 @@ struct About {
     fetch: Vec<String>,
     /// Whether it starts programs (`access(start = true)`).
     start: bool,
+    /// Whether it acts on any of the workspace's sessions
+    /// (`access(sessions = true)`).
+    sessions: bool,
+    /// Whether it changes the theme (`access(theme = true)`).
+    theme: bool,
     /// The interfaces of other extensions' it uses (`uses = [..]`), each
     /// beginning with [`PROVIDED`].
     uses: Vec<String>,
@@ -1228,6 +1235,8 @@ fn manifest(about: &About, parts: &Parts, name: &str, title: &str) -> String {
             "write": about.write,
             "fetch": about.fetch,
             "start": about.start,
+            "sessions": about.sessions,
+            "theme": about.theme,
         },
     });
     if let Some(opener) = &parts.opener {
@@ -1446,8 +1455,14 @@ pub(crate) fn plugin(arguments: TokenStream, input: TokenStream) -> TokenStream 
                 } else if meta.path.is_ident("start") {
                     about.start = meta.value()?.parse::<syn::LitBool>()?.value();
                     Ok(())
+                } else if meta.path.is_ident("sessions") {
+                    about.sessions = meta.value()?.parse::<syn::LitBool>()?.value();
+                    Ok(())
+                } else if meta.path.is_ident("theme") {
+                    about.theme = meta.value()?.parse::<syn::LitBool>()?.value();
+                    Ok(())
                 } else {
-                    Err(meta.error("`read`, `write`, `fetch` or `start`"))
+                    Err(meta.error("`read`, `write`, `fetch`, `start`, `sessions` or `theme`"))
                 }
             })?;
         } else if meta.path.is_ident("uses") {

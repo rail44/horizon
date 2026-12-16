@@ -126,6 +126,13 @@ struct Access {
     /// Whether it starts programs, each of which its person permits.
     #[serde(default)]
     start: bool,
+    /// Whether it acts on any of the workspace's sessions, not only those
+    /// it hosts.
+    #[serde(default)]
+    sessions: bool,
+    /// Whether it changes the theme.
+    #[serde(default)]
+    theme: bool,
 }
 
 /// Where a lent directory begins when it is in Horizon's own data:
@@ -224,13 +231,27 @@ pub struct Extension {
     write: Vec<String>,
     /// What it says it reaches outside the page: its fetches and starts.
     reaches: crate::permits::Declared,
-    /// What of the host's beyond the document it says it uses: the rest
-    /// is not given to it, whoever shows it.
+    /// What it says it acts on of the workspace's own: the rest is not
+    /// given to it.
+    pub governs: Governs,
+    /// The interfaces of other extensions' it imports, and of its own its
+    /// second instance answers.
     uses: Uses,
     /// The interfaces it provides to other extensions
     /// (`horizon-ext:<name>/<interface>`), each with the names of its
     /// resources.
     pub provides: HashMap<String, Vec<String>>,
+}
+
+/// What an extension's manifest says it acts on of what is the
+/// workspace's own, beyond what it hosts and its own pane (`access`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Governs {
+    /// Any of the workspace's sessions: it shows, ends, and opens a
+    /// terminal beside each. Without, it acts on those it hosts.
+    pub sessions: bool,
+    /// The theme: it applies and saves one.
+    pub theme: bool,
 }
 
 /// A view a pane shows of an extension.
@@ -658,6 +679,16 @@ impl Extension {
             provided,
             background,
         } = crate::provided::interfaces(&compiled.component);
+        // What it provides to others is of its own package alone: another
+        // extension's interface is that extension's to provide.
+        let own = format!("{}{}/", crate::provided::PROVIDED, manifest.plugin.name);
+        if let Some(other) = (provided.iter()).find(|interface| {
+            interface.starts_with(crate::provided::PROVIDED) && !interface.starts_with(&own)
+        }) {
+            return Err(format!(
+                "it exports `{other}`, which is another extension's to provide"
+            ));
+        }
         // (Before a pane is made of it: an extension built for a host
         // that offered something else is not one a pane can show.)
         offered(&compiled, &background).map_err(|error| {
@@ -713,6 +744,10 @@ impl Extension {
             reaches: crate::permits::Declared {
                 fetch: manifest.access.fetch,
                 start: manifest.access.start,
+            },
+            governs: Governs {
+                sessions: manifest.access.sessions,
+                theme: manifest.access.theme,
             },
             uses: Uses::new(used, background),
             provides,

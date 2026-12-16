@@ -79,7 +79,10 @@ Standard interfaces carry it; the shell's own part is authority:
   holds every path under the directory (`..` and links that lead out
   are refused, `not-permitted`). The extension reads with
   `wasi:filesystem`'s own calls; the SDK's `guest::read_under` opens a
-  file there, refuses one larger than it asks for, and reads it.
+  file there, refuses one larger than it asks for, and reads it. The
+  descriptor stays the extension's for as long as its instance is, as a
+  directory `access` lends does: the shell does not take it back once
+  the session is ended or hosted elsewhere.
 - **`agent-program.platform` → an environment variable** (built). The
   shell computes the machine's name as the ACP registry names targets
   and holds nothing else; `HORIZON_PLATFORM` in WASI's environment
@@ -101,10 +104,12 @@ The manifest's `uses`, `provides` and `background` said that again;
 
 - **Used**: the interfaces of other extensions' it imports
   (`horizon-ext:`), linked to their providers. The host's own are linked
-  to every plugin, and a call of one is held only to what whoever shows
-  the extension gives it.
-- **Provided**: those of its own package it exports (`horizon-ext:`),
-  and `horizon:ui/hosted-sessions`.
+  to every plugin, and a call of one is held to what whoever shows the
+  extension gives it, and to what of the workspace's own its `access`
+  says it acts on (below).
+- **Provided**: those of its own package it exports
+  (`horizon-ext:<name>/`), and `horizon:ui/hosted-sessions`. A component
+  that exports another extension's interface is refused.
 - **Background**: an interface it both imports and exports.
 
 What the type does not say stays: `plugin`'s `title`, the commands' and
@@ -112,6 +117,26 @@ the views' titles, descriptions and icons, `opens`, and `access`. What
 `access` lends to read and write is preopened (`wasi:filesystem`, the
 standard's own way to lend a directory); `fetch` and `start` are the
 extension's word for what its person is asked.
+
+## What an extension acts on
+
+Built. Reading is given to every extension: the workspace's sessions,
+the keys in focus, its own settings, Horizon's own agent. What it read
+leaves the machine only by what its person permits (`fetch`, `start`)
+or by a directory `access` lends to write in. What it acts on, beyond
+its own pane and its own settings, is held to what it is the
+extension's to act on:
+
+- **A session it hosts.** `session-control`'s `terminate`,
+  `terminate-with-derived`, `open-terminal` and `begin` act on a session
+  the extension hosts (`Shell::host_keeping`, an unstarted one of its
+  kind too); on another, the shell refuses, and says why on its standard
+  error. `show` only brings a session into view, and is any extension's.
+- **What its `access` says it acts on.** `access(sessions = true)` acts
+  on any of the workspace's sessions (`plugins/sessions`);
+  `access(theme = true)` applies and saves the theme
+  (`plugins/theme-settings`), which is not given to another, its calls
+  trapping with so.
 
 ## What went, of the manifest
 

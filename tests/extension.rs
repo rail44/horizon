@@ -1580,6 +1580,21 @@ fn a_hosted_session_terminated_is_let_go_of_and_its_extension_hears() {
     });
 }
 
+/// An extension ends a session it hosts; one it does not host is left
+/// alone, its access not saying it acts on the workspace's sessions.
+#[test]
+fn an_extension_ends_the_sessions_it_hosts_and_no_other() {
+    let (opened, session) = a_hosted_session();
+    let id = serde_json::json!([format!("\"{}\"", session.as_uuid())]);
+    let answer = opened.extension_command("fixture", "end-session", id.clone());
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+    opened.settle();
+    assert!(opened.shell.keeps_hosted(session));
+    let answer = opened.extension_command("fixture-provider", "end-session", id);
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+    opened.until("let go of", || !opened.shell.keeps_hosted(session));
+}
+
 /// Kept and let go of: nothing keeps the extension then.
 #[test]
 fn a_hosted_session_let_go_of_keeps_the_extension_no_more() {
@@ -2187,6 +2202,22 @@ fn a_view_that_traps_as_it_is_made_says_so_in_its_pane() {
     // (And goes on saying it.)
     opened.settle();
     assert!(opened.text().contains("not a node of this plugin"));
+}
+
+/// The theme is given to an extension whose access says it changes it:
+/// the fixture's does not, and its call is refused.
+#[test]
+fn the_theme_is_not_given_to_an_extension_whose_access_does_not_say_it() {
+    let opened = open_with(Opening {
+        extensions: vec![fixture()],
+        ..Opening::default()
+    });
+    opened.new_fixture("themed");
+    opened.until("what it said", || {
+        opened
+            .text()
+            .contains("the theme is not given to this plugin")
+    });
 }
 
 /// An extension's command is answered in the frame it answers in: the

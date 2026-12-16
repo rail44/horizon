@@ -251,14 +251,19 @@ The decisions and who made them are on board #76. What they come to:
   What is lent still depends on who shows it: a preview pane lends no
   sessions, no view over the workspace and no theme, and a call to one
   traps with what is not given. The directories lent are said in the
-  manifest's `access` (`access(read = ["/"])`), and what it reaches
-  outside, as below. (Board #95 held the host's interfaces to a `uses`
-  in the manifest besides; the proposal above takes it away.)
+  manifest's `access` (`access(read = ["/"])`), what it reaches
+  outside, as below, and what of the workspace's own it acts on beyond
+  the sessions it hosts (`access(sessions = true)`, `access(theme =
+  true)`, `docs/standard-interfaces-design.md`, "What an extension acts
+  on"). (Board #95 held the host's interfaces to a `uses` in the
+  manifest besides; the proposal above takes it away.)
 - **The theme settings are the second extension** (`plugins/theme-settings`),
   and the first whose panes keep nothing: a view without a `struct
   State` is given no state. It
   derives the colors it shows from the seed itself (`horizon-theme`, which
-  builds for a guest), the same derivation the shell draws from.
+  builds for a guest), the same derivation the shell draws from. Its
+  `access(theme = true)` says it changes the theme: no other extension is
+  given it.
 - **The wiki is the third extension** (`plugins/wiki`), and the first
   that writes: `access(write = ["{data}/wiki"])` lends it the wiki's
   directory of Horizon's own data, `{data}` being wherever the
@@ -289,7 +294,9 @@ The decisions and who made them are on board #76. What they come to:
   shell. A project is the repository a directory is in, a linked
   worktree's being the repository it is a worktree of
   (`horizon_workspace::lineage::project_root`). A preview pane is given
-  neither interface. `Manage Sessions` is the extension's own command,
+  neither interface. Its `access(sessions = true)` says it acts on any
+  of the workspace's sessions; another extension ends only those it
+  hosts. `Manage Sessions` is the extension's own command,
   which puts the list over the workspace (`modal`, below): the same
   rows, in a component of its own that Escape and going to a session
   leave.

@@ -53,6 +53,14 @@ mod fixture {
         crate::views::show_over();
     }
 
+    #[command(
+        title = "End Session",
+        description = "Ask the shell to end the session it is given."
+    )]
+    pub fn end_session(session: String) {
+        horizon_ui::guest::bindings::horizon::ui::session_control::terminate(&session);
+    }
+
     #[command(title = "Do Nothing", description = "Carry out nothing.")]
     pub fn do_nothing() {}
 

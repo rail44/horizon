@@ -17,6 +17,14 @@ mod fixture_provider {
     /// `finder.list-files` gives them: the directory, the paths in the
     /// order they come, and how the listing ended; or why it was refused.
     #[command(
+        title = "End Session",
+        description = "Ask the shell to end the session it is given."
+    )]
+    pub fn end_session(session: String) {
+        horizon_ui::guest::bindings::horizon::ui::session_control::terminate(&session);
+    }
+
+    #[command(
         title = "List Files",
         description = "List the files under the directory the shell started a session it hosts in."
     )]

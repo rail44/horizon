@@ -186,9 +186,10 @@ impl Shell {
                     .and_then(|root| asking.borrow().get(&root).map(|(pane, _)| *pane));
                 shell.show_view(&shown, show, from);
             })),
-            theme: Some(self.theme_asks()),
+            // (What is the workspace's own is given as its manifest says.)
+            theme: extension.governs.theme.then(|| self.theme_asks()),
             settings: Some(self.settings_asks(extension.name)),
-            sessions: Some(self.session_asks()),
+            sessions: Some(self.session_asks(extension.name, extension.governs.sessions)),
             modal: Some(self.modal_asks(Some(extension.clone()))),
             workspace: Some(self.workspace_asks()),
             jobs: Some(JobAsks {
