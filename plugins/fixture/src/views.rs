@@ -5,8 +5,9 @@ use horizon_ui::{El, dispatched, el, stop_propagation};
 use horizon_ui::{Setter, signal};
 use keyboard_types::Key;
 
-pub const NAMES: [&str; 21] = [
+pub const NAMES: [&str; 24] = [
     "heard",
+    "opener",
     "fetched",
     "fetched-elsewhere",
     "agent",
@@ -17,6 +18,8 @@ pub const NAMES: [&str; 21] = [
     "over",
     "stuck",
     "control",
+    "trapped",
+    "themed",
     "job",
     "tally",
     "tally-dropped",
@@ -56,9 +59,29 @@ pub fn view(name: &str) -> Option<El> {
             horizon_ui::guest::job(wait_for_another_session());
             Some(el("div").text("job started"))
         }
-        // A session shown, which the manifest does not say it does.
+        // A session shown, which whoever shows it may not give it.
         "control" => {
             horizon_ui::guest::bindings::horizon::ui::session_control::show("none");
+            Some(el("div").text("shown"))
+        }
+        // A page opened by the view itself, which the shell refuses, and
+        // one opened as its person presses the button.
+        "opener" => {
+            horizon_ui::guest::open_url("https://by-itself.example/");
+            Some(
+                el("div").child(el("button").class("open").text("open").on("click", |_| {
+                    horizon_ui::guest::open_url("https://by-press.example/")
+                })),
+            )
+        }
+        // The theme, which its manifest does not say it changes.
+        "themed" => {
+            horizon_ui::guest::bindings::horizon::ui::theme::path();
+            Some(el("div").text("themed"))
+        }
+        // A node named that is not its own: the host traps it.
+        "trapped" => {
+            horizon_ui::guest::bindings::horizon::ui::document::set_text(u64::MAX, "trapped");
             Some(el("div").text("shown"))
         }
         // Never comes back: what the host's limit on a call is for.
@@ -453,10 +476,9 @@ fn program() -> El {
 
 /// What `url` names, fetched: its body as text, or why there is none.
 fn fetched(url: &'static str) -> El {
-    use horizon_ui::guest::bindings::horizon::ui::network;
     let (said, set_said) = signal("fetching".to_string());
     horizon_ui::guest::spawn(async move {
-        let mut body = match network::fetch(url.to_string()).await {
+        let mut body = match horizon_ui::guest::fetch::get(url).await {
             Ok(body) => body,
             Err(error) => return set_said.set(format!("not fetched: {error}")),
         };

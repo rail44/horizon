@@ -32,7 +32,7 @@ use support::OnTheShell;
 /// cargo builds it.
 fn built(name: &str) -> PathBuf {
     support::package_dir().join(format!(
-        "target/wasm32-wasip2/debug/horizon_{name}_plugin.wasm"
+        "target/wasm32-wasip3/debug/horizon_{name}_plugin.wasm"
     ))
 }
 
@@ -1419,16 +1419,22 @@ fn what_an_extension_reaches_for_twice_is_asked_once() {
 /// `first.example` sends them on to `second.example`, which answers
 /// `hello`. The fixture's person has permitted `first.example`.
 fn the_fixture_fetching() -> Opened {
-    use horizon::fetch::Fetched;
-    let fetcher: horizon::fetch::Fetcher = Arc::new(|url| match url {
-        "https://first.example/thing" => Ok(Fetched::Moved("https://second.example/other".into())),
-        "https://second.example/other" => {
-            let (sent, body) = tokio::sync::mpsc::unbounded_channel();
-            sent.send(b"hel".to_vec()).unwrap();
-            sent.send(b"lo".to_vec()).unwrap();
-            Ok(Fetched::Body(body))
-        }
-        _ => Err(format!("{url}: not there")),
+    let fetcher: horizon::fetch::Fetcher = Arc::new(|request| {
+        let url = request.uri().to_string();
+        let (sent, body) = tokio::sync::mpsc::unbounded_channel();
+        let answer = http::Response::builder();
+        let answer = match url.as_str() {
+            "https://first.example/thing" => answer
+                .status(302)
+                .header("location", "https://second.example/other"),
+            "https://second.example/other" => {
+                sent.send(b"hel".to_vec()).unwrap();
+                sent.send(b"lo".to_vec()).unwrap();
+                answer
+            }
+            _ => return Err(format!("{url}: not there")),
+        };
+        Ok(answer.body(body).unwrap())
     });
     let mut config = horizon_config::RawConfig::default();
     let grant = horizon_config::RawExtensionGrant {
@@ -1474,10 +1480,7 @@ fn a_host_an_extension_does_not_name_is_refused_unasked() {
     opened.new_fixture("fetched-elsewhere");
     opened.until("the refusal", || opened.text().contains("not fetched"));
     let text = opened.text();
-    assert!(
-        text.contains("elsewhere.example is not in this plugin's access.fetch"),
-        "{text}"
-    );
+    assert!(text.contains("HttpRequestDenied"), "{text}");
     assert!(opened.shell.modal().is_none());
 }
 
@@ -1584,6 +1587,21 @@ fn a_hosted_session_terminated_is_let_go_of_and_its_extension_hears() {
     });
 }
 
+/// An extension ends a session it hosts; one it does not host is left
+/// alone, its access not saying it acts on the workspace's sessions.
+#[test]
+fn an_extension_ends_the_sessions_it_hosts_and_no_other() {
+    let (opened, session) = a_hosted_session();
+    let id = serde_json::json!([format!("\"{}\"", session.as_uuid())]);
+    let answer = opened.extension_command("fixture", "end-session", id.clone());
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+    opened.settle();
+    assert!(opened.shell.keeps_hosted(session));
+    let answer = opened.extension_command("fixture-provider", "end-session", id);
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+    opened.until("let go of", || !opened.shell.keeps_hosted(session));
+}
+
 /// Kept and let go of: nothing keeps the extension then.
 #[test]
 fn a_hosted_session_let_go_of_keeps_the_extension_no_more() {
@@ -1673,9 +1691,10 @@ fn a_session_the_shell_kept_no_directory_for_is_refused() {
     assert!(refused.message.contains("no directory"), "{refused:?}");
 }
 
-/// A file under the directory the shell started a session in is read for
-/// the extension that hosts it: one within the size asked for, and under
-/// that directory once `..` and links are followed.
+/// A file under the directory the shell started a session in is read by
+/// the extension that hosts it, through the directory's descriptor: one
+/// within the size asked for, and under that directory once `..` and
+/// links are followed.
 #[test]
 fn an_extension_reads_a_file_of_a_session_it_hosts() {
     let root = directory("finder-read");
@@ -1707,7 +1726,7 @@ fn an_extension_reads_a_file_of_a_session_it_hosts() {
     );
     for path in [away.as_str(), "link.txt"] {
         let why = refused(path);
-        assert!(why.contains("not under the session's directory"), "{why}");
+        assert!(why.contains("NotPermitted"), "{why}");
     }
     assert!(refused("none.txt").contains("refused"));
     assert!(refused(".").contains("not a file"));
@@ -2181,16 +2200,70 @@ fn a_view_that_traps_as_it_is_made_says_so_in_its_pane() {
         extensions: vec![fixture()],
         ..Opening::default()
     });
-    // (The fixture's view `control` shows a session, which its manifest
-    // does not say it does.)
-    opened.new_fixture("control");
+    // (The fixture's view `trapped` names a node that is not its own.)
+    opened.new_fixture("trapped");
     opened.until("what it said", || {
-        opened.text().contains("session-control.show")
+        opened.text().contains("not a node of this plugin")
     });
     assert!(!opened.text().contains("shown"), "{}", opened.text());
     // (And goes on saying it.)
     opened.settle();
-    assert!(opened.text().contains("session-control.show"));
+    assert!(opened.text().contains("not a node of this plugin"));
+}
+
+/// The theme is given to an extension whose access says it changes it:
+/// the fixture's does not, and its call is refused.
+#[test]
+fn the_theme_is_not_given_to_an_extension_whose_access_does_not_say_it() {
+    let opened = open_with(Opening {
+        extensions: vec![fixture()],
+        ..Opening::default()
+    });
+    opened.new_fixture("themed");
+    opened.until("what it said", || {
+        opened
+            .text()
+            .contains("the theme is not given to this plugin")
+    });
+}
+
+/// The workspace is read by an extension whose access says it reads it;
+/// one whose access does not is trapped as it reads.
+#[test]
+fn the_workspace_is_read_by_an_extension_whose_access_says_it_and_no_other() {
+    let (opened, _) = a_hosted_session();
+    let answer = opened.extension_command("fixture", "count-sessions", serde_json::json!([]));
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+    let answer =
+        opened.extension_command("fixture-provider", "count-sessions", serde_json::json!([]));
+    std::assert_matches!(answer, EnvelopeBody::Error(_), "{answer:?}");
+}
+
+/// A page an extension opens as its person presses on its view is opened;
+/// one it opens by itself is not.
+#[test]
+fn a_page_is_opened_as_the_person_presses_and_not_by_the_extension_itself() {
+    let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let opened = open_with(Opening {
+        extensions: vec![fixture()],
+        open_url: Some({
+            let log = log.clone();
+            std::rc::Rc::new(move |url: &str| log.borrow_mut().push(url.to_owned()))
+        }),
+        ..Opening::default()
+    });
+    opened.new_fixture("opener");
+    opened.until("the button", || {
+        opened
+            .all("open")
+            .first()
+            .is_some_and(|button| opened.middle(*button) != (0., 0.))
+    });
+    let (x, y) = opened.middle(opened.all("open")[0]);
+    click_at(&opened.app, x, y);
+    opened.until("the page opened", || !log.borrow().is_empty());
+    opened.settle();
+    assert_eq!(*log.borrow(), ["https://by-press.example/"]);
 }
 
 /// An extension's command is answered in the frame it answers in: the

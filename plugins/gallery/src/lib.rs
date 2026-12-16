@@ -7,7 +7,7 @@
 //!
 //! ```sh
 //! scripts/extensions.sh build
-//! horizon new preview target/wasm32-wasip2/debug/horizon_gallery_plugin.wasm
+//! horizon new preview target/wasm32-wasip3/debug/horizon_gallery_plugin.wasm
 //! ```
 #![cfg(target_family = "wasm")]
 

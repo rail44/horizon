@@ -99,7 +99,7 @@ fn open_in(
     // Only the extensions these use, as each one read takes a while: the
     // wiki, and the agent's, which provides the wiki its sessions
     // (`horizon-ext:agent/sessions`).
-    let built = support::package_dir().join("target/wasm32-wasip2/debug");
+    let built = support::package_dir().join("target/wasm32-wasip3/debug");
     let extensions = vec![
         built.join("horizon_wiki_plugin.wasm"),
         built.join("horizon_agent_plugin.wasm"),
@@ -363,6 +363,32 @@ fn a_comment_sent_starts_a_thread_on_the_passage() {
         opened.text_of(opened.all("block")[0]),
         "The helper runs nono first."
     );
+}
+
+/// Enter pressed twice before the comment it sends is written writes it
+/// once.
+#[test]
+fn a_comment_sent_twice_at_once_is_written_once() {
+    use horizon_ui::blitz_traits::events::{BlitzKeyEvent, KeyState, UiEventData};
+
+    let opened = open("twice");
+    opened.commenting();
+    opened.commit("Which helper?");
+    for _ in 0..2 {
+        opened.app.dispatch(UiEventData::KeyDown(BlitzKeyEvent {
+            text: None,
+            key: Key::Named(NamedKey::Enter),
+            code: keyboard_types::Code::Enter,
+            modifiers: keyboard_types::Modifiers::default(),
+            location: keyboard_types::Location::Standard,
+            is_auto_repeating: false,
+            is_composing: false,
+            state: KeyState::Pressed,
+        }));
+    }
+    opened.until("the thread", || !opened.all("thread").is_empty());
+    opened.settle();
+    assert_eq!(opened.threads().len(), 1);
 }
 
 /// The pane has room for a margin: the thread is beside the text, level

@@ -411,6 +411,52 @@ pub fn imported(component: &Component, background: &[String]) -> Vec<Imported> {
         .collect()
 }
 
+/// The interface of the host's an extension that hosts sessions exports.
+pub const HOSTED: &str = "horizon:ui/hosted-sessions";
+
+/// What a component's type says of the interfaces of extensions': those of
+/// others' it imports, those it provides, and those of its own its second
+/// instance answers.
+pub struct Interfaces {
+    /// Of other extensions', each `horizon-ext:<extension>/<interface>`.
+    pub used: Vec<String>,
+    /// Its own it exports to others (`horizon-ext:`), and the host's it
+    /// exports to the workspace, `horizon:ui/hosted-sessions`.
+    pub provided: Vec<String>,
+    /// Of its own, both imported and exported: its first instance calls
+    /// what its second exports (`background`).
+    pub background: Vec<String>,
+}
+
+/// What `component`'s type says of the interfaces of extensions'.
+pub fn interfaces(component: &Component) -> Interfaces {
+    let engine = component.engine();
+    let ty = component.component_type();
+    let instances = |items: &mut dyn Iterator<Item = (&str, ComponentItem)>| -> Vec<String> {
+        items
+            .filter(|(_, item)| matches!(item, ComponentItem::ComponentInstance(_)))
+            .map(|(name, _)| name.to_string())
+            .collect()
+    };
+    let imported = instances(&mut ty.imports(engine).map(|(name, item)| (name, item.ty)));
+    let exported = instances(&mut ty.exports(engine).map(|(name, item)| (name, item.ty)));
+    let background: Vec<String> = (exported.iter())
+        .filter(|name| imported.contains(name) && !name.starts_with("horizon:ui/"))
+        .cloned()
+        .collect();
+    let used = (imported.into_iter())
+        .filter(|name| name.starts_with(PROVIDED) && !background.contains(name))
+        .collect();
+    let provided = (exported.into_iter())
+        .filter(|name| (name.starts_with(PROVIDED) || name == HOSTED) && !background.contains(name))
+        .collect();
+    Interfaces {
+        used,
+        provided,
+        background,
+    }
+}
+
 /// The interfaces `component` exports by the names `interfaces`, each with
 /// the names of its resources; an interface it does not export is said.
 pub fn exported(
@@ -436,9 +482,7 @@ pub fn exported(
         .iter()
         .find(|interface| !found.contains_key(*interface))
     {
-        Some(missing) => Err(format!(
-            "the manifest says it provides `{missing}`, which the component does not export"
-        )),
+        Some(missing) => Err(format!("the component does not export `{missing}`")),
         None => Ok(found),
     }
 }
@@ -746,6 +790,37 @@ impl Serving {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a component uses of other extensions', provides, and answers
+    /// in its second instance is read from its imports and exports.
+    #[test]
+    fn what_a_component_uses_and_provides_is_read_from_its_type() {
+        let mut config = wasmtime::Config::new();
+        config.wasm_component_model(true);
+        let engine = wasmtime::Engine::new(&config).unwrap();
+        let component = r#"(component
+            (import "horizon:ui/desktop" (instance
+                (export "open-url" (func (param "url" string)))))
+            (import "horizon-ext:agent/sessions" (instance))
+            (import "horizon-plugin:notes/background" (instance))
+            (instance $own)
+            (export "horizon-ext:notes/counter" (instance $own))
+            (export "horizon:ui/hosted-sessions" (instance $own))
+            (export "horizon-plugin:notes/background" (instance $own))
+            (export "horizon:ui/events" (instance $own)))"#;
+        let component = Component::new(&engine, wat::parse_str(component).unwrap()).unwrap();
+        let Interfaces {
+            used,
+            provided,
+            background,
+        } = interfaces(&component);
+        assert_eq!(used, ["horizon-ext:agent/sessions"]);
+        assert_eq!(
+            provided,
+            ["horizon-ext:notes/counter", "horizon:ui/hosted-sessions"]
+        );
+        assert_eq!(background, ["horizon-plugin:notes/background"]);
+    }
 
     #[test]
     fn a_resource_type_is_numbered_by_its_names_alone() {

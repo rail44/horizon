@@ -118,7 +118,10 @@ fn started(making: Making, interfaces: Vec<String>) -> Running {
     let stop = stopped.clone();
     let says = making.says.clone();
     std::thread::spawn(move || {
-        let ended = futures::executor::block_on(driven(making, interfaces, work, stop.clone()));
+        // (In a tokio runtime: what WASI 0.3 does with a file it does there.)
+        let ended = wasmtime_wasi::runtime::with_ambient_tokio_runtime(|| {
+            futures::executor::block_on(driven(making, interfaces, work, stop.clone()))
+        });
         // (Stopped with the first instance, it has nobody to tell.)
         if let Err(error) = ended
             && !stop.load(Ordering::Acquire)
@@ -163,11 +166,16 @@ async fn driven(
     let exported = crate::provided::exported(&compiled.component, &interfaces)
         .map_err(wasmtime::Error::msg)?;
     let page = woken.page.clone();
+    let waker = Waker::from(woken);
+    let requests =
+        super::requests::Requests::new(permits.clone(), left.clone(), Some(waker.clone()));
     let mut store = Store::new(
         &compiled.engine,
         State {
             wasi,
             table: ResourceTable::new(),
+            http: wasmtime_wasi_http::WasiHttpCtx::new(),
+            requests,
             left,
             limits: StoreLimitsBuilder::new().memory_size(memory).build(),
             owned: Owned::default(),
@@ -185,7 +193,7 @@ async fn driven(
             agent_program,
             writable,
             permits,
-            background: Some(Waker::from(woken)),
+            background: Some(waker),
             // (It has no second instance of its own.)
             background_ended: tokio::sync::watch::channel(None).1,
         },

@@ -177,6 +177,12 @@ wasmtime = { version = "51", default-features = false, features = [
     "wave",
 ] }
 wasmtime-wasi = "51"
+# `wasi:http` for the extensions, its requests made by `src/fetch.rs`.
+wasmtime-wasi-http = { version = "51", default-features = false, features = ["p3"] }
+http = "1"
+http-body = "1"
+http-body-util = "0.1"
+bytes = "1"
 
 [dev-dependencies]
 # The terminal view's tests run the terminal core over a PTY of their own.

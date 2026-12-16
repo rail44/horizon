@@ -54,7 +54,7 @@ use wasmtime::component::{
 };
 use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
 
-use crate::provided::{Carried, PROVIDED, ProvidedCall};
+use crate::provided::{Carried, ProvidedCall};
 use crate::wake::Wake;
 use horizon_theme::seed::{AccentValue, HueSlot, Seed};
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
@@ -80,7 +80,6 @@ wasmtime::component::bindgen!({
         "horizon:ui/process.[method]process.read": store | trappable,
         "horizon:ui/process.[method]process.write": store | trappable,
         "horizon:ui/process.[method]process.superseded": async | store | trappable,
-        "horizon:ui/network.fetch": async | store | trappable,
         default: trappable,
     },
     // Every call is made through the accessor, beside the plugin's tasks.
@@ -112,7 +111,11 @@ mod finder_imports {
         world: "finder-imports",
         imports: {
             "horizon:ui/finder.list-files": async | store | trappable,
-            "horizon:ui/finder.read-file": async | store | trappable,
+            "horizon:ui/finder.directory": async | store | trappable,
+        },
+        // (The directory is a descriptor of WASI 0.3's own.)
+        with: {
+            "wasi": wasmtime_wasi::p3::bindings,
         },
     });
 }
@@ -153,6 +156,7 @@ mod finder;
 mod hosts;
 mod link;
 mod process_streams;
+mod requests;
 #[cfg(test)]
 mod tests;
 
@@ -181,80 +185,33 @@ impl Default for Limits {
     }
 }
 
-/// What of the host's beyond the document a plugin may use, as its
-/// manifest's `uses` names it: an interface, all of it (`sessions`), or one
-/// function or resource of one (`session-control.terminate`,
-/// `workspace.set-cursor`). The rest of the host's -- the document, its
-/// events, the pane, the desktop, the files it is lent -- every plugin
-/// uses. It names, too, an interface another extension provides, whole
-/// (`horizon-ext:agent/sessions`): the host links no other, but those of
-/// its own its manifest's `background` names.
+/// The interfaces of other extensions' a plugin's component imports
+/// (`horizon-ext:agent/sessions`), linked to their providers, and those of
+/// its own its second instance answers (`background`): each read from the
+/// component's type. The host's own interfaces are linked to every
+/// plugin, and a component imports only what it calls.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Uses {
-    names: Vec<String>,
+    provided: Vec<String>,
     /// The interfaces of its own its second instance answers
     /// (`background`), by their whole names.
     background: Vec<String>,
 }
 
-/// The interfaces held to `uses`, and what is in each.
-const USED: &[(&str, &[&str])] = &[
-    ("theme", &["theme", "path", "apply", "save"]),
-    (
-        "session-control",
-        &["show", "terminate", "open-terminal", "begin"],
-    ),
-    ("modal", &["modal"]),
-    ("workspace", &["workspace", "set-cursor"]),
-    ("keys", &["focused"]),
-    ("agent-program", &["own-agent", "mcp-servers", "platform"]),
-    ("settings", &["settings", "set", "remove"]),
-    ("process", &["start", "process"]),
-    ("network", &["fetch"]),
-    ("finder", &["list-files", "read-file"]),
-];
-
 impl Uses {
-    /// The interface a manifest's `name` is of, and the one thing of it
-    /// where the name is one (`workspace`, `workspace.set-cursor`).
-    fn split(name: &str) -> (&str, Option<&str>) {
-        match name.split_once('.') {
-            Some((interface, item)) => (interface, Some(item)),
-            None => (name, None),
+    /// The interfaces of others' imported, and of its own answered by its
+    /// second instance.
+    pub fn new(provided: Vec<String>, background: Vec<String>) -> Self {
+        Self {
+            provided,
+            background,
         }
-    }
-
-    /// The names a manifest says, each one of the host's.
-    pub fn new(names: Vec<String>) -> Result<Self, String> {
-        for name in &names {
-            if name.starts_with(PROVIDED) {
-                continue;
-            }
-            let (interface, item) = Self::split(name);
-            let known = (USED.iter())
-                .find(|(of, _)| *of == interface)
-                .is_some_and(|(_, items)| item.is_none_or(|item| items.contains(&item)));
-            if !known {
-                return Err(format!("`uses` names {name:?}, which the host has not"));
-            }
-        }
-        Ok(Self {
-            names,
-            background: Vec::new(),
-        })
-    }
-
-    /// The same, with the interfaces of its own its second instance
-    /// answers.
-    pub fn with_background(mut self, background: Vec<String>) -> Self {
-        self.background = background;
-        self
     }
 
     /// Whether the interface another extension provides, `interface`, is
-    /// used, or its second instance answers it.
+    /// imported, or its second instance answers it.
     pub fn provided(&self, interface: &str) -> bool {
-        self.names.iter().any(|name| name == interface) || self.background(interface)
+        self.provided.iter().any(|name| name == interface) || self.background(interface)
     }
 
     /// Whether its second instance answers `interface`.
@@ -265,15 +222,6 @@ impl Uses {
     /// The interfaces its second instance answers.
     pub fn backgrounds(&self) -> &[String] {
         &self.background
-    }
-
-    /// Whether `item` of `interface` is used: the interface is named, or
-    /// it is.
-    fn allows(&self, interface: &str, item: &str) -> bool {
-        (self.names.iter()).any(|name| {
-            let (of, named) = Self::split(name);
-            of == interface && named.is_none_or(|named| named == item)
-        })
     }
 }
 
@@ -287,6 +235,9 @@ pub const CALL_LIMIT: Duration = Duration::from_secs(5);
 pub struct State {
     wasi: WasiCtx,
     table: ResourceTable,
+    /// `wasi:http`'s own state, and what its requests are made by.
+    http: wasmtime_wasi_http::WasiHttpCtx,
+    requests: requests::Requests,
     limits: StoreLimits,
     /// What the plugin leaves for this shell to do.
     left: Arc<Mutex<Left>>,
@@ -308,7 +259,8 @@ pub struct State {
     cursored: HashSet<NodeId>,
     /// The number the next job it begins is told by.
     jobs: u64,
-    /// What of the above its manifest says it uses.
+    /// The interfaces of other extensions' it imports, and of its own its
+    /// second instance answers.
     uses: Uses,
     /// The resources of other extensions' it holds, by their interfaces
     /// and the numbers they are held under: those it has not let go of are
@@ -339,6 +291,7 @@ type Ended = tokio::sync::watch::Receiver<Option<String>>;
 
 /// What a plugin may reach outside the page (`crate::permits`): what its
 /// manifest says, and what its person has permitted.
+#[derive(Clone)]
 struct Reaching {
     extension: String,
     declared: crate::permits::Declared,
@@ -432,16 +385,6 @@ impl State {
             return Err(wasmtime::Error::msg(BUSY));
         }
         self.own(node)
-    }
-
-    /// `item` of `interface`, if the plugin's manifest says it uses it.
-    fn may(&self, interface: &str, item: &str) -> wasmtime::Result<()> {
-        match self.uses.allows(interface, item) {
-            true => Ok(()),
-            false => Err(wasmtime::Error::msg(format!(
-                "{interface}.{item} is not in this plugin's uses"
-            ))),
-        }
     }
 
     fn made(&mut self, make: impl FnOnce() -> NodeId) -> wasmtime::Result<u64> {

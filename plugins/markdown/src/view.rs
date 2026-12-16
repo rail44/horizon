@@ -144,10 +144,10 @@ impl Component for Markdown {
             on_back,
             open_url,
         } = self;
-        let file = path.load(|path| {
-            let read = path.map(|path| read(&path)).unwrap_or_default();
-            async move { read }
-        });
+        // (Read in the task the load runs, not in the call that asks for
+        // it: a call of the host's that is not `async` may not wait.)
+        let file =
+            path.load(|path| async move { path.map(|path| read(&path)).unwrap_or_default() });
         let read = memo(move |_| file.with(|read| read.cloned().unwrap_or_default()));
         let (said, set_notice) = signal(None::<(Option<PathBuf>, String)>);
         let notice = Accessor::from(move || {

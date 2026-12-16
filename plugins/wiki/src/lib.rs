@@ -81,7 +81,11 @@ mod wiki {
         }
 
         #[create]
-        pub fn create(page: Option<String>, directory: WorkingDirectory) -> Result<State, String> {
+        // (`async`: it reads the wiki's files before it answers.)
+        pub async fn create(
+            page: Option<String>,
+            directory: WorkingDirectory,
+        ) -> Result<State, String> {
             let page = page.unwrap_or_else(|| "index".to_string());
             let directory = PathBuf::from(directory.path());
             let store = horizon_wiki::Store::for_dir(&directory).ok_or_else(|| {

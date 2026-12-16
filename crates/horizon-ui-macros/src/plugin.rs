@@ -52,17 +52,19 @@
 //! Horizon's own data (`{data}/wiki`); the hosts it fetches from
 //! (`fetch = [..]`), and whether it starts programs (`start = true`),
 //! each of which its person permits besides
-//! (`docs/extension-boundary-design.md`).
+//! (`docs/extension-boundary-design.md`); whether it reads the
+//! workspace's sessions (`workspace = true`), whether it acts on any of
+//! them, not only those it hosts, and reads them (`sessions = true`), and
+//! whether it changes the theme (`theme = true`).
 //!
-//! `uses = [..]` names what of the host's beyond the document it uses --
-//! an interface (`"sessions"`), or one function or resource of one
-//! (`"session-control.show"`, `"modal.modal"`); the host gives it nothing
-//! else of those, and refuses a name it has not. It names, too, an
-//! interface another extension provides, whole
-//! (`"horizon-ext:agent/sessions"`): the world imports it, its WIT read
-//! from that extension's `wit` directory beside the plugin's
-//! (`../agent/wit`), and its bindings are `horizon_ext::agent::sessions`
-//! in the module.
+//! `uses = [..]` names the interfaces other extensions provide that it
+//! uses, each whole (`"horizon-ext:agent/sessions"`): the world imports
+//! it, its WIT read from that extension's `wit` directory beside the
+//! plugin's (`../agent/wit`), and its bindings are
+//! `horizon_ext::agent::sessions` in the module. The host's own
+//! interfaces are in every plugin's world: what the component imports of
+//! them is what its code calls, and the host reads that, and what it
+//! uses and provides of extensions', from the component's type.
 //!
 //! `provides = [..]` names the interfaces the plugin provides to other
 //! extensions (`docs/agent-as-extension-design.md`), each written by hand
@@ -136,10 +138,16 @@ struct About {
     fetch: Vec<String>,
     /// Whether it starts programs (`access(start = true)`).
     start: bool,
-    /// What of the host's beyond the document it uses (`uses = [..]`):
-    /// an interface, or one function or resource of one
-    /// (`interface.item`). The host checks the names. One that begins
-    /// with [`PROVIDED`] is another extension's interface.
+    /// Whether it reads the workspace's sessions
+    /// (`access(workspace = true)`).
+    workspace: bool,
+    /// Whether it acts on any of the workspace's sessions
+    /// (`access(sessions = true)`).
+    sessions: bool,
+    /// Whether it changes the theme (`access(theme = true)`).
+    theme: bool,
+    /// The interfaces of other extensions' it uses (`uses = [..]`), each
+    /// beginning with [`PROVIDED`].
     uses: Vec<String>,
     /// The interfaces it provides to other extensions (`provides = [..]`).
     provides: Vec<String>,
@@ -1167,7 +1175,13 @@ fn extensions(about: &About, package: &str) -> syn::Result<(String, Vec<String>)
     let mut wit = Vec::new();
     for used in &about.uses {
         let Some(interface) = used.strip_prefix(PROVIDED) else {
-            continue;
+            return Err(syn::Error::new(
+                Span::call_site(),
+                format!(
+                    "`uses` names {used:?}: it names interfaces of other extensions, \
+                     `{PROVIDED}<extension>/<interface>`; the host's are every plugin's"
+                ),
+            ));
         };
         let Some((provider, _)) = interface.split_once('/') else {
             return Err(syn::Error::new(
@@ -1217,11 +1231,6 @@ fn distinct(crate_directory: &str, directories: Vec<String>) -> Vec<String> {
 
 /// The manifest: what the component's type does not carry, as JSON.
 fn manifest(about: &About, parts: &Parts, name: &str, title: &str) -> String {
-    // (The interface its second instance answers, by its whole name.)
-    let background: Vec<String> = (!parts.background.is_empty())
-        .then(|| format!("horizon-plugin:{}/{BACKGROUND}", kebab(name)))
-        .into_iter()
-        .collect();
     let mut manifest = serde_json::json!({
         "plugin": { "name": name, "title": title },
         "commands": parts.commands.described(),
@@ -1230,10 +1239,10 @@ fn manifest(about: &About, parts: &Parts, name: &str, title: &str) -> String {
             "write": about.write,
             "fetch": about.fetch,
             "start": about.start,
+            "workspace": about.workspace,
+            "sessions": about.sessions,
+            "theme": about.theme,
         },
-        "uses": about.uses,
-        "provides": about.provides,
-        "background": background,
     });
     if let Some(opener) = &parts.opener {
         manifest["opens"] = serde_json::json!(opener.types);
@@ -1354,9 +1363,7 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
     let manifest = LitByteStr::new(manifest.as_bytes(), Span::call_site());
 
     // Another extension's interface has its bindings made here.
-    let generated: Vec<&String> = (about.uses.iter())
-        .filter(|used| used.starts_with(PROVIDED))
-        .collect();
+    let generated: Vec<&String> = about.uses.iter().collect();
     // (The boundary's own WIT is the SDK's, `crates/horizon-ui/wit` from
     // the plugin's crate.)
     let world_name = format!("horizon-plugin:{package}/plugin");
@@ -1393,10 +1400,13 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
                     "horizon:ui/agent-program": ::horizon_ui::guest::bindings::horizon::ui::agent_program,
                     "horizon:ui/settings": ::horizon_ui::guest::bindings::horizon::ui::settings,
                     "horizon:ui/process": ::horizon_ui::guest::bindings::horizon::ui::process,
-                    "horizon:ui/network": ::horizon_ui::guest::bindings::horizon::ui::network,
                     // (A listing holds a stream, so the finder is bound
                     // from a world of its own in the SDK.)
                     "horizon:ui/finder": ::horizon_ui::guest::finder,
+                    // (Its directory is a descriptor of WASI's.)
+                    "wasi:filesystem/types@0.3.0": ::horizon_ui::guest::finder_bindings::wasi::filesystem::types,
+                    "wasi:clocks/system-clock@0.3.0": ::horizon_ui::guest::finder_bindings::wasi::clocks::system_clock,
+                    "wasi:clocks/types@0.3.0": ::horizon_ui::guest::finder_bindings::wasi::clocks::types,
                     #(#generated: generate,)*
                 },
                 additional_derives: [#(#derives),*],
@@ -1450,8 +1460,19 @@ pub(crate) fn plugin(arguments: TokenStream, input: TokenStream) -> TokenStream 
                 } else if meta.path.is_ident("start") {
                     about.start = meta.value()?.parse::<syn::LitBool>()?.value();
                     Ok(())
+                } else if meta.path.is_ident("workspace") {
+                    about.workspace = meta.value()?.parse::<syn::LitBool>()?.value();
+                    Ok(())
+                } else if meta.path.is_ident("sessions") {
+                    about.sessions = meta.value()?.parse::<syn::LitBool>()?.value();
+                    Ok(())
+                } else if meta.path.is_ident("theme") {
+                    about.theme = meta.value()?.parse::<syn::LitBool>()?.value();
+                    Ok(())
                 } else {
-                    Err(meta.error("`read`, `write`, `fetch` or `start`"))
+                    Err(meta.error(
+                        "`read`, `write`, `fetch`, `start`, `workspace`, `sessions` or `theme`",
+                    ))
                 }
             })?;
         } else if meta.path.is_ident("uses") {

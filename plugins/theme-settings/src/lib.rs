@@ -7,7 +7,11 @@
 
 mod view;
 
-#[horizon_ui::plugin(name = "theme-settings", title = "Theme Settings", uses = ["theme"])]
+#[horizon_ui::plugin(
+    name = "theme-settings",
+    title = "Theme Settings",
+    access(theme = true)
+)]
 mod theme_settings {
     /// The theme's seed, to change and save.
     #[view(

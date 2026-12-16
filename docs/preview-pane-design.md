@@ -9,7 +9,7 @@ when the file on disk changes.
 ## Mechanism
 
 A view is a function that builds elements once and follows signals
-afterwards, through `horizon-ui`'s `El` and `Page`. For `wasm32-wasip2`
+afterwards, through `horizon-ui`'s `El` and `Page`. For `wasm32-wasip3`
 `horizon-ui` is a different implementation of the same names
 (`crates/horizon-ui/src/guest.rs`): an `El` is a number, and what the view
 does to it is a call out of the component
@@ -87,7 +87,7 @@ Horizon is how an agent asks a person to look at a view.
 
 - An extension being written, from any checkout:
   `scripts/extensions.sh build`, then
-  `horizon new preview target/wasm32-wasip2/debug/horizon_<name>_plugin.wasm <arguments>`.
+  `horizon new preview target/wasm32-wasip3/debug/horizon_<name>_plugin.wasm <arguments>`.
 - The components' gallery (`plugins/gallery`): every component of
   `horizon-components` in every kind it has. It is an extension the shell
   does not come with, there to be looked at in a preview pane.

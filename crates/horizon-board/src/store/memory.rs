@@ -1,7 +1,7 @@
 //! The in-memory source: a fixed list of envelopes, read-only.
 //!
 //! It exists so a board can be shown where no event file and no daemon are
-//! reachable — a `wasm32-wasip2` guest, or a test that wants a board without
+//! reachable — a `wasm32-wasip3` guest, or a test that wants a board without
 //! touching the filesystem. The envelopes go through the same
 //! `store::query` code and the same `model::fold` as the file source, so
 //! what such a store answers is what the real board logic answers for those
