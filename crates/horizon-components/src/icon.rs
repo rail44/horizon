@@ -26,26 +26,33 @@ mod styles {
                  width: calc(var(--u2) * 3); height: calc(var(--u2) * 3);
                  box-sizing: border-box; border-radius: 50%;
                  background: var(--tone); }
-        .badge.muted { display: block; --tone: var(--text-muted);
-                       --tone-faint: var(--chip-muted-surface); }
-        .badge.accent { display: block; --tone: var(--accent);
-                        --tone-faint: var(--chip-accent-surface); }
-        .badge.success { display: block; --tone: var(--success);
-                         --tone-faint: var(--chip-success-surface); }
-        .badge.info { display: block; --tone: var(--info);
-                      --tone-faint: var(--chip-info-surface); }
-        .badge.warning { display: block; --tone: var(--warning);
-                         --tone-faint: var(--chip-warning-surface); }
-        .badge.danger { display: block; --tone: var(--danger);
-                        --tone-faint: var(--chip-danger-surface); }
+        .badge.muted, .dot.muted { --tone: var(--text-muted);
+                                   --tone-faint: var(--chip-muted-surface); }
+        .badge.accent, .dot.accent { --tone: var(--accent);
+                                     --tone-faint: var(--chip-accent-surface); }
+        .badge.success, .dot.success { --tone: var(--success);
+                                       --tone-faint: var(--chip-success-surface); }
+        .badge.info, .dot.info { --tone: var(--info);
+                                 --tone-faint: var(--chip-info-surface); }
+        .badge.warning, .dot.warning { --tone: var(--warning);
+                                       --tone-faint: var(--chip-warning-surface); }
+        .badge.danger, .dot.danger { --tone: var(--danger);
+                                     --tone-faint: var(--chip-danger-surface); }
+        .badge.muted, .badge.accent, .badge.success, .badge.info, .badge.warning,
+        .badge.danger { display: block; }
+        /* A badge on its own, where there is no icon for it to sit on. */
+        .dot { flex: none; width: calc(var(--u2) * 3); height: calc(var(--u2) * 3);
+               box-sizing: border-box; border-radius: 50%;
+               background: var(--tone); }
         /* At work: a ring a size up, faint, a quarter of it in the tone,
            turning. */
-        .badge.turning { width: calc(var(--u2) * 4.5); height: calc(var(--u2) * 4.5);
-                         right: calc(var(--u2) * -1.75); top: calc(var(--u2) * -1.25);
-                         border: calc(var(--line) * 2) solid var(--tone-faint);
-                         border-top-color: var(--tone);
-                         background: var(--background);
-                         animation: turning 1s linear infinite; }
+        .badge.turning, .dot.turning {
+            width: calc(var(--u2) * 4.5); height: calc(var(--u2) * 4.5);
+            border: calc(var(--line) * 2) solid var(--tone-faint);
+            border-top-color: var(--tone);
+            background: var(--background);
+            animation: turning 1s linear infinite; }
+        .badge.turning { right: calc(var(--u2) * -1.75); top: calc(var(--u2) * -1.25); }
         @keyframes turning { to { transform: rotate(1turn); } }
     "}
 }
@@ -143,6 +150,28 @@ impl Component for BadgedIcon {
             (tone, turning)
         });
         el("span").class(styles::BADGED).child(icon).child(drawn)
+    }
+}
+
+/// A [`Badge`] on its own, where there is no icon for it to sit on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Dot(pub Badge);
+
+impl Component for Dot {
+    fn view(self) -> El {
+        let Dot(badge) = self;
+        let tone = match badge.tone {
+            Tone::Muted => styles::MUTED,
+            Tone::Accent => styles::ACCENT,
+            Tone::Success => styles::SUCCESS,
+            Tone::Info => styles::INFO,
+            Tone::Warning => styles::WARNING,
+            Tone::Danger => styles::DANGER,
+        };
+        el("span")
+            .class(styles::DOT)
+            .class(tone)
+            .class(badge.turning.then_some(styles::TURNING))
     }
 }
 

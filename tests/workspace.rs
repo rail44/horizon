@@ -1085,11 +1085,119 @@ fn a_tabs_label_has_its_titles_pane_before_the_title_and_the_others_after() {
             })
             .collect()
     };
-    assert_eq!(order(), ["pane-icon", "title", "close"]);
+    assert_eq!(
+        order(),
+        ["pane-icon", "title", "pane-icons", "pane-fold", "close"]
+    );
     opened.chord();
     opened.character("s");
     opened.settle();
-    assert_eq!(order(), ["pane-icon", "title", "pane-icon", "close"]);
+    assert_eq!(
+        order(),
+        ["pane-icon", "title", "pane-icons", "pane-fold", "close"]
+    );
+    let group = horizon_ui::testing::find(&opened.app, label, "pane-icons")[0];
+    let inside = horizon_ui::testing::find(&opened.app, group, "pane-icon");
+    assert_eq!(inside.len(), 1);
+}
+
+/// A tab's other panes are a dot each over the close button's place while
+/// the label is not hovered, and the row of their icons while it is.
+#[test]
+fn a_tabs_other_panes_fold_into_dots_until_the_label_is_hovered() {
+    let opened = open();
+    opened.chord();
+    opened.character("s");
+    opened.chord();
+    opened.character("s");
+    opened.settle();
+    let label = opened.all("tab-label")[0];
+    let close = opened.all("close")[0];
+    let (cx, cy, cw, ch) = opened.bounds(close);
+    let fold = horizon_ui::testing::find(&opened.app, label, "pane-fold")[0];
+    let dots: Vec<_> = (horizon_ui::testing::find(&opened.app, fold, "dot").iter())
+        .map(|dot| opened.bounds(*dot))
+        .collect();
+    assert_eq!(dots.len(), 2);
+    assert!(
+        dots.iter()
+            .all(|(_, _, width, height)| (*width, *height) == (6., 6.)),
+        "{dots:?}"
+    );
+    let (last_x, last_y, last_width, last_height) = dots[1];
+    assert_eq!(
+        last_x + last_width,
+        cx + cw,
+        "the dots over the close button"
+    );
+    assert_eq!(
+        last_y + last_height / 2.,
+        cy + ch / 2.,
+        "the dots on the line"
+    );
+    // Hovered: the icons, in a row that ends before the close button.
+    let (x, y) = opened.middle(label);
+    pointer(&opened.app, x, y, Pointer::Move);
+    opened.settle();
+    let row = horizon_ui::testing::find(&opened.app, label, "pane-icons")[0];
+    let icons: Vec<_> = (horizon_ui::testing::find(&opened.app, row, "pane-icon").iter())
+        .map(|icon| opened.bounds(*icon))
+        .collect();
+    assert_eq!(icons.len(), 2);
+    assert!(
+        icons.iter().all(|(_, _, width, _)| *width == 24.),
+        "{icons:?}"
+    );
+    assert!(
+        icons[1].0 + icons[1].2 < cx,
+        "{icons:?} ends before the close button at {cx}"
+    );
+    let (_, _, fold_width, _) = opened.bounds(fold);
+    assert_eq!(fold_width, 0., "the dots hidden while hovered");
+}
+
+/// A folded pane's dot is in the tone of what its session is doing, and
+/// the muted one where it is at rest.
+#[test]
+fn a_folded_panes_dot_is_in_the_tone_of_what_it_is_doing() {
+    use horizon_workspace::types::ProgramState;
+    let opened = open();
+    let reporting = Reporting::of(&opened);
+    reporting.says(
+        "blocked",
+        ":kind=permission:msg=YXBwcm92ZSBCYXNoOiBscw==",
+        ProgramState::Blocked,
+    );
+    opened.chord();
+    opened.character("s");
+    opened.chord();
+    opened.character("s");
+    opened.settle();
+    assert_eq!(reporting.dots(0), ["waits"]);
+    let label = opened.all("tab-label")[0];
+    let fold = horizon_ui::testing::find(&opened.app, label, "pane-fold")[0];
+    let tones: Vec<String> = (horizon_ui::testing::find(&opened.app, fold, "dot").iter())
+        .map(|dot| {
+            let document = opened.app.document();
+            let document = document.borrow();
+            let classes = document
+                .get_node(*dot)
+                .unwrap()
+                .attr(horizon_ui::blitz_dom::LocalName::from("class"))
+                .unwrap_or("")
+                .to_string();
+            ["muted", "accent", "success", "info", "warning", "danger"]
+                .into_iter()
+                .find(|tone| {
+                    classes
+                        .split_whitespace()
+                        .any(|class| class.starts_with(tone))
+                })
+                .unwrap_or("?")
+                .to_string()
+        })
+        .collect();
+    assert_eq!(tones, ["warning", "muted"]);
 }
 
 /// A pane's icon on a tab's label pressed, while another tab is shown:
@@ -1107,10 +1215,13 @@ fn a_panes_icon_on_its_tabs_label_pressed_shows_it_with_the_focus() {
     opened.settle();
     assert_eq!(opened.model(Workspace::active_tab_index), 1);
     // The first tab's label: its focused pane before the title, the other
-    // after it.
+    // after it, in the row that hovering the label spreads out.
     let label = opened.all("tab-label")[0];
     let icons = horizon_ui::testing::find(&opened.app, label, "pane-icon");
     assert_eq!(icons.len(), 2);
+    let (x, y) = opened.middle(label);
+    pointer(&opened.app, x, y, Pointer::Move);
+    opened.settle();
     let (x, y) = opened.middle(icons[1]);
     click_at(&opened.app, x, y);
     opened.settle();
@@ -1127,6 +1238,9 @@ fn a_tabs_close_button_is_as_square_as_a_panes_icon_after_the_title() {
     opened.character("s");
     opened.settle();
     let label = opened.all("tab-label")[0];
+    let (x, y) = opened.middle(label);
+    pointer(&opened.app, x, y, Pointer::Move);
+    opened.settle();
     let icon = horizon_ui::testing::find(&opened.app, label, "pane-icon")[1];
     let close = opened.all("close")[0];
     let document = opened.app.document();

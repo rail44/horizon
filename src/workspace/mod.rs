@@ -113,22 +113,38 @@ pub(crate) mod styles {
            where its session is doing something. */
         .tab-label .pane-icon { flex: none; align-self: center; display: flex;
                            margin-right: var(--u8); }
+        /* The others, over the close button's place while the label is not
+           hovered: a dot for each, in the tone of what its session is doing
+           and the muted one where it is at rest; the row of their icons, as
+           far apart as they are without a ground, while it is. */
+        .tab-label .pane-icons { flex: none; display: none; align-items: center;
+                                 margin-right: calc(var(--u4) * -6 - var(--u8)); }
+        .tab-label .title + .pane-icons { margin-left: calc(var(--u8) - var(--u2)); }
+        .tab-label .pane-fold { flex: none; display: flex; align-self: center;
+                                align-items: center; gap: var(--u4);
+                                margin-left: var(--u4);
+                                margin-right: calc(var(--u4) * -6 - var(--u8)); }
+        .tab-label .pane-fold:empty { margin-left: 0; margin-right: 0; }
         /* One after the title is pressed to go to its pane: a button's
            ground under the pointer, a little out from the icon, the icons
            as far apart as they are without it. */
-        .tab-label .title ~ .pane-icon { margin-right: 0; padding: var(--u2);
-                                         border-radius: var(--radius); }
-        .tab-label .title ~ .pane-icon:hover { background: var(--hover); }
-        .tab-label .title + .pane-icon, .tab-label .pane-icon + .more-panes {
-            margin-left: calc(var(--u8) - var(--u2)); }
-        .tab-label .pane-icon + .pane-icon { margin-left: var(--u4); }
-        .tab-label .more-panes { flex: none; margin-left: var(--u4); font-size: var(--meta-size); }
+        .tab-label .pane-icons > .pane-icon { margin-right: 0; padding: var(--u2);
+                                              box-sizing: border-box;
+                                              border-radius: var(--radius); }
+        .tab-label .pane-icons > .pane-icon:hover { background: var(--hover); }
+        .tab-label .more-panes { flex: none; font-size: var(--meta-size); }
+        .tab-label:hover .pane-icons { display: flex; margin-right: 0; }
+        .tab-label .pane-icons:empty { display: none; }
+        .tab-label:hover .pane-icons > .pane-icon + .pane-icon { margin-left: var(--u4); }
+        .tab-label:hover .pane-icons > .more-panes { margin-left: calc(var(--u8) - var(--u2)); }
+        .tab-label:hover .pane-fold { display: none; }
         /* Square, as tall as the line, as the icons' grounds are. */
         .tab-label .close { flex: none; width: calc(var(--u4) * 6); text-align: center;
                             border-radius: var(--radius);
                             opacity: 0; }
         /* Apart from the icons before it, as they are from each other. */
-        .tab-label .pane-icon + .close, .tab-label .more-panes + .close { margin-left: var(--u8); }
+        .tab-label .pane-fold + .close { margin-left: var(--u8); }
+        .tab-label .pane-fold:empty + .close { margin-left: 0; }
         .tab-label:hover .close { opacity: 1; }
         .tab-label .close:hover { background: var(--hover); }
         .tabs > .new-tab { width: var(--u28); margin-left: auto; padding: 0;
