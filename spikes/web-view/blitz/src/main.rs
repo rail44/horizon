@@ -175,6 +175,57 @@ fn paint(document: &mut BaseDocument, (width, height): (u32, u32)) -> Vec<u8> {
     )
 }
 
+/// What one frame costs as a stream of draw commands: recorded from the
+/// document, turned into its portable form (resources by ID), replayed
+/// into a renderer.
+#[derive(Default)]
+struct Recorded {
+    record_ms: f64,
+    commands: usize,
+    json_bytes: usize,
+    deflated_bytes: usize,
+    fonts: usize,
+    font_bytes: usize,
+    images: usize,
+    image_bytes: usize,
+    replay_ms: f64,
+}
+
+fn record(document: &mut BaseDocument, (width, height): (u32, u32)) -> Recorded {
+    use anyrender_serialize::{SceneArchive, SerializeConfig};
+    use std::io::Write as _;
+
+    let started = Instant::now();
+    let mut scene = anyrender::recording::Scene::new();
+    blitz_paint::paint_scene(&mut scene, document, 1.0, width, height, 0, 0);
+    let record_ms = started.elapsed().as_secs_f64() * 1000.;
+
+    let archive = SceneArchive::from_scene(&scene, &SerializeConfig::new()).expect("an archive");
+    let json = serde_json::to_vec(&archive.commands).expect("commands as JSON");
+    let mut deflater =
+        flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
+    deflater.write_all(&json).unwrap();
+    let deflated = deflater.finish().unwrap();
+
+    let replaying = Instant::now();
+    let _ = render_to_buffer::<VelloCpuImageRenderer, _>(
+        |painter| scene.replay(painter, Default::default()),
+        width,
+        height,
+    );
+    Recorded {
+        record_ms,
+        commands: scene.commands.len(),
+        json_bytes: json.len(),
+        deflated_bytes: deflated.len(),
+        fonts: archive.fonts.len(),
+        font_bytes: archive.fonts.iter().map(|font| font.data().len()).sum(),
+        images: archive.images.len(),
+        image_bytes: archive.images.iter().map(|image| image.data.data().len()).sum(),
+        replay_ms: replaying.elapsed().as_secs_f64() * 1000.,
+    }
+}
+
 fn save(bytes: Vec<u8>, (width, height): (u32, u32), path: PathBuf) {
     image::RgbaImage::from_raw(width, height, bytes)
         .expect("a whole frame")
@@ -220,6 +271,20 @@ fn native_probe(document: &BaseDocument) -> serde_json::Value {
         "tables": count("table"),
         "diffCells": count("td.blob-code, td.diff-text-cell, [class*='diff-text'], code.diff-text"),
         "scrollHeight": document.root_element().final_layout().size.height,
+    })
+}
+
+fn recorded_json(recorded: &Recorded) -> serde_json::Value {
+    serde_json::json!({
+        "commands": recorded.commands,
+        "json_bytes": recorded.json_bytes,
+        "deflated_bytes": recorded.deflated_bytes,
+        "fonts": recorded.fonts,
+        "font_bytes": recorded.font_bytes,
+        "images": recorded.images,
+        "image_bytes": recorded.image_bytes,
+        "record_ms": recorded.record_ms,
+        "replay_ms": recorded.replay_ms,
     })
 }
 
@@ -309,6 +374,7 @@ fn main() {
     let painting = Instant::now();
     let frame = paint(&mut document.inner_mut(), arguments.size);
     let first_paint = painting.elapsed();
+    let loaded_recorded = record(&mut document.inner_mut(), arguments.size);
     save(frame, arguments.size, arguments.out.join("loaded.png"));
     let after_load = resident_mib();
 
@@ -335,6 +401,7 @@ fn main() {
     let (x, y) = (arguments.size.0 as f32 / 2., arguments.size.1 as f32 / 2.);
     let mut waits = Vec::new();
     let mut resolves = Vec::new();
+    let mut recorded = Vec::new();
     for _ in 0..arguments.wheels {
         let sent = Instant::now();
         let now = Timestamp::from_duration(origin.elapsed());
@@ -361,6 +428,7 @@ fn main() {
         document.resolve_and_settle(Timestamp::from_duration(origin.elapsed()), None);
         resolves.push(sent.elapsed().as_secs_f64() * 1000.);
         let _ = paint(&mut document.inner_mut(), arguments.size);
+        recorded.push(record(&mut document.inner_mut(), arguments.size));
         waits.push(sent.elapsed().as_secs_f64() * 1000.);
     }
     let scrolled_to = document.inner().viewport_scroll().y;
@@ -393,6 +461,18 @@ fn main() {
         "js_errors": errors.len(),
         "js_errors_first": errors.iter().take(40).collect::<Vec<_>>(),
         "probe": probe,
+        "recorded": {
+            "loaded": recorded_json(&loaded_recorded),
+            "per_scroll_frame": {
+                "commands_median": part(&recorded.iter().map(|r| r.commands as f64).collect::<Vec<_>>(), 0.5),
+                "json_bytes_median": part(&recorded.iter().map(|r| r.json_bytes as f64).collect::<Vec<_>>(), 0.5),
+                "deflated_bytes_median": part(&recorded.iter().map(|r| r.deflated_bytes as f64).collect::<Vec<_>>(), 0.5),
+                "record_ms_median": part(&recorded.iter().map(|r| r.record_ms).collect::<Vec<_>>(), 0.5),
+                "replay_ms_median": part(&recorded.iter().map(|r| r.replay_ms).collect::<Vec<_>>(), 0.5),
+                "fonts_max": recorded.iter().map(|r| r.fonts).max(),
+                "images_max": recorded.iter().map(|r| r.images).max(),
+            },
+        },
         "wheel": {
             "sent": arguments.wheels,
             "ms_median": part(&waits, 0.5),

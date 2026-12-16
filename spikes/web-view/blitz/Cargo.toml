@@ -15,8 +15,10 @@ blitz-net = { git = "https://github.com/DioxusLabs/blitz", rev = "65464e988936bc
 blitz-paint = { git = "https://github.com/DioxusLabs/blitz", rev = "65464e988936bcda2441eec9c28d488c793279eb" }
 blitz-traits = { git = "https://github.com/DioxusLabs/blitz", rev = "65464e988936bcda2441eec9c28d488c793279eb" }
 blitz-vibey-script = { git = "https://github.com/DioxusLabs/blitz", rev = "65464e988936bcda2441eec9c28d488c793279eb" }
-anyrender = "0.16.0"
+anyrender = { version = "0.16.0", features = ["serde"] }
 anyrender_vello_cpu = "0.20.0"
+anyrender_serialize = "0.10.0"
+flate2 = "1"
 peniko = "0.6.0"
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde_json = "1"
