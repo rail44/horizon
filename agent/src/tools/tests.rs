@@ -375,7 +375,6 @@ fn a_projects_grants_follow_its_repository_wherever_a_session_starts() {
     let grant = |root: PathBuf| crate::config::ProjectGrant {
         root,
         trees: vec![tree.clone()],
-        loopback_connect: Vec::new(),
         domains: vec!["build-cache.internal".to_string()],
     };
     let places = place::Places::new(

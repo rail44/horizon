@@ -1,9 +1,6 @@
 //! Resolve each authority category in config order, retaining refusal diagnostics.
 
-use super::{
-    ProjectGrant, RawProjectGrant, expand, push_unique, validate_domain_entry,
-    validate_loopback_endpoint,
-};
+use super::{ProjectGrant, RawProjectGrant, expand, push_unique, validate_domain_entry};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
@@ -32,11 +29,10 @@ pub fn resolve(
             continue;
         };
         let trees = resolve_trees(entry, home, &mut warnings);
-        let (loopback_connect, domains) = resolve_network(entry, &mut warnings);
+        let domains = resolve_network(entry, &mut warnings);
         resolved.push(ProjectGrant {
             root,
             trees,
-            loopback_connect,
             domains,
         });
     }
@@ -74,38 +70,28 @@ fn resolve_trees(
     trees
 }
 
-fn resolve_network(
-    entry: &RawProjectGrant,
-    warnings: &mut Vec<String>,
-) -> (Vec<SocketAddr>, Vec<String>) {
-    let mut loopback_connect = Vec::new();
+fn resolve_network(entry: &RawProjectGrant, warnings: &mut Vec<String>) -> Vec<String> {
     let mut domains = Vec::new();
     for value in &entry.network {
         let trimmed = value.trim();
-        if let Ok(addr) = trimmed.parse::<SocketAddr>() {
-            match validate_loopback_endpoint(addr) {
-                Ok(addr) => push_unique(&mut loopback_connect, &addr),
-                Err(reason) => {
-                    warnings.push(format!(
-                        "[[grants.project]] root {:?}: network entry {value:?} -- {reason}; an \
-                         external host should be written as a bare domain name instead, which \
-                         is routed through the session's network proxy, ignoring it",
-                        entry.root
-                    ));
-                }
-            }
-        } else {
-            match validate_domain_entry(trimmed) {
-                Ok(domain) => push_unique(&mut domains, &domain),
-                Err(reason) => {
-                    warnings.push(format!(
-                        "[[grants.project]] root {:?}: network entry {value:?} -- {reason}, \
-                         ignoring it",
-                        entry.root
-                    ));
-                }
+        if trimmed.parse::<SocketAddr>().is_ok() {
+            warnings.push(format!(
+                "[[grants.project]] root {:?}: network entry {value:?} -- it is an ip:port \
+                 address, and only domain names are taken, ignoring it",
+                entry.root
+            ));
+            continue;
+        }
+        match validate_domain_entry(trimmed) {
+            Ok(domain) => push_unique(&mut domains, &domain),
+            Err(reason) => {
+                warnings.push(format!(
+                    "[[grants.project]] root {:?}: network entry {value:?} -- {reason}, \
+                     ignoring it",
+                    entry.root
+                ));
             }
         }
     }
-    (loopback_connect, domains)
+    domains
 }

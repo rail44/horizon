@@ -5,32 +5,16 @@
 //! [[grants.project]]
 //! root    = "/home/satoshi/src/github.com/rail44/horizon"
 //! trees   = ["~/.cargo"]
-//! network = ["127.0.0.1:4226", "build-cache.internal"]
+//! network = ["build-cache.internal"]
 //! ```
 //!
-//! `network` entries are dispatched by shape, not by a separate key
-//! (unifying two previously asymmetric surfaces -- see below): one that parses as a `SocketAddr` (an `ip:port` string,
-//! e.g. `127.0.0.1:4226`) is validated as a direct-connect endpoint the
-//! seccomp-notify enforcement layer lets the sandboxed session reach
-//! alongside its own domain proxy (`crates/horizon-sandbox-runtime/src/
-//! linux/network.rs`'s `NetworkEnforcement::ProxyOnly`); only IPv4 loopback
-//! (`127.0.0.0/8`) with a non-zero port is accepted this way, and anything
-//! else shaped like `ip:port` (IPv6, a non-loopback IPv4 address, port `0`)
-//! is refused with a warning suggesting a domain name instead. Everything
-//! that does NOT parse as a `SocketAddr` is treated as a domain name and
-//! for the session's sandbox, so a project-trusted domain needs no
-//! approval round trip. Validation there is a light syntax check only (non-empty,
-//! no URL scheme, no `/`, no whitespace); the proxy itself is the real gate
-//! at connect time.
+//! `network` entries are domain names (`crates.io`, `*.example.com`) the
+//! session's sandbox proxy lets through, so a project-trusted domain needs
+//! no approval round trip. Validation is a light syntax check only
+//! (non-empty, no URL scheme, no `/`, no whitespace, and not an `ip:port`
+//! address); the proxy itself is the real gate at connect time.
 //!
-//! Before this, the same request ("let this project reach X") lived on two
-//! asymmetric surfaces: loopback endpoints had this static `loopback_connect`
-//! key (added 2026-08-02, a few hours before this unification) while domains
-//! had no config surface at all, only the runtime judge/approval flow.
-//! `loopback_connect` is retired outright with no compatibility alias -- it
-//! shipped with zero users.
-//!
-//! Three further properties of this section are deliberate, not incidental:
+//! Three properties of this section are deliberate, not incidental:
 //!
 //! - **It lives in the user's own config file, never in the repository.**
 //!   A tracked project file would let a cloned repository widen its own
@@ -59,7 +43,6 @@ mod resolution;
 
 pub use resolution::resolve;
 
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -85,13 +68,10 @@ pub struct RawProjectGrant {
     /// Directories granted read-write, as whole trees, to every session of
     /// this project.
     pub trees: Vec<String>,
-    /// Network destinations a sandboxed session of this project may reach
-    /// beyond the empty runtime-approval default, dispatched by shape (see
-    /// the module doc): an `ip:port` string is validated as a direct-connect
-    /// endpoint (sccache on `127.0.0.1:4226` is the intended use, owner
-    /// decision 2026-08-02), anything else as a domain name pre-seeded into
-    /// the session's network-proxy allowlist. Replaces the short-lived
-    /// `loopback_connect` key with no compatibility alias.
+    /// Domain names a sandboxed session of this project may reach beyond
+    /// the empty runtime-approval default, pre-seeded into the session's
+    /// network-proxy allowlist. An `ip:port` entry is refused: only domain
+    /// names are taken.
     pub network: Vec<String>,
 }
 
@@ -102,11 +82,8 @@ pub struct RawProjectGrant {
 pub struct ProjectGrant {
     pub root: PathBuf,
     pub trees: Vec<PathBuf>,
-    /// Validated direct-connect endpoints dispatched from `network`, each an
-    /// IPv4 loopback `ip:port`.
-    pub loopback_connect: Vec<SocketAddr>,
-    /// Validated domain names dispatched from `network`, pre-seeded into a
-    /// spawned session's `SessionDomainPolicy`.
+    /// Validated domain names from `network`, pre-seeded into a spawned
+    /// session's `SessionDomainPolicy`.
     pub domains: Vec<String>,
 }
 
@@ -119,22 +96,9 @@ pub fn trees_for_project(entries: &[ProjectGrant], project_root: &Path) -> Vec<P
     collect_for_project(entries, project_root, |entry| &entry.trees)
 }
 
-/// The loopback endpoints granted to a session whose project root is
-/// `project_root`. Entries are matched by exact root path, same as
-/// [`trees_for_project`]. Several entries naming the same root contribute
-/// all of their endpoints.
-pub fn loopback_connect_for_project(
-    entries: &[ProjectGrant],
-    project_root: &Path,
-) -> Vec<SocketAddr> {
-    collect_for_project(entries, project_root, |entry| &entry.loopback_connect)
-}
-
 /// The domain names granted to a session whose project root is
-/// `project_root`, dispatched from `network` entries that did not parse as
-/// an `ip:port` endpoint. Same exact-root matching as
-/// [`trees_for_project`]/[`loopback_connect_for_project`]; several entries
-/// naming the same root contribute all of their domains.
+/// `project_root`. Same exact-root matching as [`trees_for_project`];
+/// several entries naming the same root contribute all of their domains.
 pub fn domains_for_project(entries: &[ProjectGrant], project_root: &Path) -> Vec<String> {
     collect_for_project(entries, project_root, |entry| &entry.domains)
 }
@@ -182,37 +146,11 @@ pub(crate) fn expand(value: &str, home: Option<&Path>) -> Option<PathBuf> {
     expanded.is_absolute().then_some(expanded)
 }
 
-/// Validates a `network` entry that parsed as `addr` (the direct-connect
-/// dispatch branch, see the module doc). Accepts only an IPv4 loopback
-/// address (`127.0.0.0/8`) with a non-zero port -- the shape the
-/// seccomp-notify enforcement layer can proxy-connect (it builds a
-/// `sockaddr_in` on a duplicated `AF_INET` socket). IPv6 loopback (`[::1]`)
-/// is refused here rather than silently failing at enforcement time, where
-/// the `AF_INET` socket-domain check would deny it. Returns a
-/// human-readable reason on failure so `resolve` can fold it into its
-/// warn-and-ignore warning, matching the over-broad-tree refusal pattern.
-fn validate_loopback_endpoint(addr: SocketAddr) -> Result<SocketAddr, String> {
-    match addr {
-        SocketAddr::V4(v4) if v4.ip().is_loopback() && v4.port() != 0 => Ok(SocketAddr::V4(v4)),
-        SocketAddr::V4(v4) if v4.port() == 0 => {
-            Err(format!("{addr} has port 0; a non-zero port is required"))
-        }
-        SocketAddr::V4(_) => Err(format!(
-            "{addr} is not a loopback address (only 127.0.0.0/8 is accepted)"
-        )),
-        SocketAddr::V6(_) => Err(format!(
-            "{addr} is IPv6; only IPv4 loopback is supported (the enforcement layer \
-             proxy-connects on an AF_INET socket)"
-        )),
-    }
-}
-
-/// Parses and validates one `network` entry that did NOT parse as a
-/// `SocketAddr` -- the domain-name dispatch branch (see the module doc).
-/// Only a light syntax check: reject anything empty, carrying a URL scheme,
-/// a path separator, or whitespace, since none of those is a bare domain
-/// name a proxy `CONNECT` target could be. The proxy itself, not this
-/// function, is the real gate at connect time.
+/// Validates one `network` entry as a domain name. Only a light syntax
+/// check: reject anything empty, carrying a URL scheme, a path separator,
+/// or whitespace, since none of those is a bare domain name a proxy
+/// `CONNECT` target could be. The proxy itself, not this function, is the
+/// real gate at connect time.
 fn validate_domain_entry(value: &str) -> Result<String, String> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
@@ -259,7 +197,6 @@ mod tests {
             vec![ProjectGrant {
                 root: PathBuf::from("/src/project"),
                 trees: vec![PathBuf::from("/home/someone/.cargo")],
-                loopback_connect: Vec::new(),
                 domains: Vec::new(),
             }]
         );
@@ -386,7 +323,7 @@ mod tests {
         );
     }
 
-    // --- network: direct-connect endpoints (ip:port-shaped entries) -------
+    // --- network: domain names --------------------------------------------
 
     fn entry_with_network(root: &str, network: &[&str]) -> RawProjectGrant {
         RawProjectGrant {
@@ -397,88 +334,27 @@ mod tests {
     }
 
     #[test]
-    fn an_ip_port_entry_is_parsed_into_a_direct_connect_socket_addr() {
-        let (resolved, warnings) = resolve(
-            &[entry_with_network("/src/project", &["127.0.0.1:4226"])],
-            None,
-        );
-        assert!(warnings.is_empty(), "warnings = {warnings:?}");
-        assert_eq!(
-            resolved[0].loopback_connect,
-            vec!["127.0.0.1:4226".parse().unwrap()]
-        );
-        assert!(resolved[0].domains.is_empty());
+    fn an_ip_port_entry_is_refused_because_only_domain_names_are_taken() {
+        for value in [
+            "127.0.0.1:4226",
+            "10.0.0.1:4226",
+            "[::1]:4226",
+            "127.0.0.1:0",
+        ] {
+            let (resolved, warnings) =
+                resolve(&[entry_with_network("/src/project", &[value])], None);
+            assert!(resolved[0].domains.is_empty(), "{value}");
+            assert_eq!(warnings.len(), 1, "{value}: {warnings:?}");
+            assert!(warnings[0].contains(value), "{value}: {warnings:?}");
+            assert!(
+                warnings[0].contains("only domain names are taken"),
+                "{value}: {warnings:?}"
+            );
+        }
     }
 
     #[test]
-    fn a_non_loopback_ip_port_entry_is_refused_with_a_named_warning() {
-        let (resolved, warnings) = resolve(
-            &[entry_with_network("/src/project", &["10.0.0.1:4226"])],
-            None,
-        );
-        assert!(resolved[0].loopback_connect.is_empty());
-        assert_eq!(warnings.len(), 1, "warnings = {warnings:?}");
-        assert!(warnings[0].contains("not a loopback"));
-        assert!(warnings[0].contains("bare domain name"));
-    }
-
-    #[test]
-    fn an_ipv6_ip_port_entry_is_refused_with_a_named_warning() {
-        let (resolved, warnings) =
-            resolve(&[entry_with_network("/src/project", &["[::1]:4226"])], None);
-        assert!(resolved[0].loopback_connect.is_empty());
-        assert_eq!(warnings.len(), 1, "warnings = {warnings:?}");
-        assert!(warnings[0].contains("IPv6"));
-    }
-
-    #[test]
-    fn a_zero_port_entry_is_refused() {
-        let (resolved, warnings) = resolve(
-            &[entry_with_network("/src/project", &["127.0.0.1:0"])],
-            None,
-        );
-        assert!(resolved[0].loopback_connect.is_empty());
-        assert_eq!(warnings.len(), 1, "warnings = {warnings:?}");
-        assert!(warnings[0].contains("port 0"));
-    }
-
-    #[test]
-    fn duplicate_direct_connect_entries_collapse() {
-        let (resolved, _) = resolve(
-            &[entry_with_network(
-                "/src/project",
-                &["127.0.0.1:4226", "127.0.0.1:4226"],
-            )],
-            None,
-        );
-        assert_eq!(resolved[0].loopback_connect.len(), 1);
-    }
-
-    #[test]
-    fn direct_connect_endpoints_are_looked_up_by_exact_project_root() {
-        let (resolved, _) = resolve(
-            &[
-                entry_with_network("/src/project", &["127.0.0.1:4226"]),
-                entry_with_network("/src/other", &["127.0.0.1:9999"]),
-                entry_with_network("/src/project", &["127.0.0.2:4226"]),
-            ],
-            None,
-        );
-        assert_eq!(
-            loopback_connect_for_project(&resolved, Path::new("/src/project")),
-            vec![
-                "127.0.0.1:4226".parse().unwrap(),
-                "127.0.0.2:4226".parse().unwrap()
-            ],
-            "every entry naming this root contributes"
-        );
-        assert!(loopback_connect_for_project(&resolved, Path::new("/src/unlisted")).is_empty());
-    }
-
-    // --- network: domain names (anything that isn't ip:port-shaped) -------
-
-    #[test]
-    fn a_bare_domain_entry_is_dispatched_as_a_domain() {
+    fn a_bare_domain_entry_is_taken_as_a_domain() {
         let (resolved, warnings) = resolve(
             &[entry_with_network(
                 "/src/project",
@@ -491,15 +367,13 @@ mod tests {
             resolved[0].domains,
             vec!["build-cache.internal".to_string()]
         );
-        assert!(resolved[0].loopback_connect.is_empty());
     }
 
     #[test]
-    fn a_value_that_is_neither_ip_port_nor_a_real_domain_still_dispatches_as_one() {
-        // The dispatch rule is purely "does it parse as a `SocketAddr`" --
-        // this deliberately accepts domain-shaped strings that aren't valid
-        // DNS names either; the proxy is the real gate at connect time (see
-        // the module doc).
+    fn a_value_that_is_not_an_ip_port_address_is_taken_as_a_domain() {
+        // Only `ip:port` addresses are refused: this deliberately accepts
+        // domain-shaped strings that aren't valid DNS names either; the
+        // proxy is the real gate at connect time (see the module doc).
         let (resolved, warnings) = resolve(
             &[entry_with_network("/src/project", &["not-an-address"])],
             None,
@@ -572,7 +446,7 @@ mod tests {
     }
 
     #[test]
-    fn a_mixed_network_list_dispatches_each_entry_by_its_own_shape() {
+    fn a_mixed_network_list_keeps_its_domains_and_refuses_an_ip_port_entry() {
         let (resolved, warnings) = resolve(
             &[entry_with_network(
                 "/src/project",
@@ -580,11 +454,8 @@ mod tests {
             )],
             None,
         );
-        assert!(warnings.is_empty(), "warnings = {warnings:?}");
-        assert_eq!(
-            resolved[0].loopback_connect,
-            vec!["127.0.0.1:4226".parse().unwrap()]
-        );
+        assert_eq!(warnings.len(), 1, "warnings = {warnings:?}");
+        assert!(warnings[0].contains("127.0.0.1:4226"));
         assert_eq!(
             resolved[0].domains,
             vec!["build-cache.internal".to_string()]
@@ -619,7 +490,6 @@ mod tests {
         let grant = |root: &str, number: u16| ProjectGrant {
             root: root.into(),
             trees: vec![format!("/cache/{number}").into()],
-            loopback_connect: vec![format!("127.0.0.1:{number}").parse().unwrap()],
             domains: vec![format!("{number}.example")],
         };
         let entries = [
@@ -632,13 +502,6 @@ mod tests {
         assert_eq!(
             trees_for_project(&entries, root),
             [PathBuf::from("/cache/2"), PathBuf::from("/cache/1")]
-        );
-        assert_eq!(
-            loopback_connect_for_project(&entries, root),
-            [
-                "127.0.0.1:2".parse::<SocketAddr>().unwrap(),
-                "127.0.0.1:1".parse().unwrap()
-            ]
         );
         assert_eq!(
             domains_for_project(&entries, root),

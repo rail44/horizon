@@ -77,7 +77,6 @@ pub struct Containment {
     pub writable: Vec<PathBuf>,       // trees the command may write
     pub read_only: Vec<PathBuf>,      // existing paths inside them kept read-only
     pub domains: Vec<String>,         // hosts the proxy lets through
-    pub loopback_ports: Vec<u16>,     // host 127.0.0.1 ports it may connect to
     pub temp_dir: Option<PathBuf>,    // writable, and the call's TMPDIR
 }
 
@@ -146,9 +145,8 @@ not ship it.
 | Any of the above | plus `[[grants.project]] trees` | — |
 
 `domains` is the session's domains (`[[grants.project]] network` names,
-plus what a `web_fetch` approval added) and the hosts this call was
-approved for (below). `loopback_ports` comes from `network`
-`127.0.0.1:<port>` entries. The
+which are domain names only, plus what a `web_fetch` approval added) and
+the hosts this call was approved for (below). The
 over-broad tree rule (`is_overbroad_tree`, refusing `$HOME`, `/`, system
 roots) checks `[[grants.project]] trees` when the config is read
 (`agent/src/config/grants/resolution.rs`); no grant is checked again before
