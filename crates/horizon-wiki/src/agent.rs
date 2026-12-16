@@ -298,9 +298,7 @@ pub fn unanswered(thread: &Thread) -> Vec<&Annotation> {
 pub fn thread_instructions() -> String {
     let skill = crate::skill::SKILL_SOURCE;
     // The skill's front matter is for a skill registry, not for the model.
-    let body = (skill.strip_prefix("---"))
-        .and_then(|rest| rest.split_once("\n---"))
-        .map_or(skill, |(_, body)| body);
+    let body = horizon_markdown::front_matter(skill).map_or(skill, |front| front.body());
     format!(
         "{THREAD_ROLE_PROMPT}\n\nThe `project-wiki` skill:\n\n{}",
         body.trim()

@@ -1,7 +1,17 @@
 //! What the Markdown view reads out of a file before drawing it: the
-//! front matter split from the body, and where a link in the body points.
+//! front matter split from the body, the parser options it draws with, and
+//! where a link in the body points.
 
 use std::path::{Path, PathBuf};
+
+use pulldown_cmark::Options;
+
+/// The Markdown constructs Horizon parses: tables, strikethrough and task
+/// lists. The Markdown view draws with these, and the wiki's logical text
+/// is built from the same events.
+pub fn options() -> Options {
+    Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS
+}
 
 /// A file's source, split into its front matter and the Markdown body.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -14,14 +24,86 @@ pub struct Document {
     pub body: String,
 }
 
+/// A leading YAML front matter block (`---` … `---`) split off a source,
+/// with the Markdown body that follows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrontMatter<'a> {
+    /// The lines between the opening and closing fences.
+    front: &'a str,
+    /// The Markdown after the front matter.
+    body: &'a str,
+}
+
+impl<'a> FrontMatter<'a> {
+    /// The Markdown after the front matter.
+    pub fn body(&self) -> &'a str {
+        self.body
+    }
+
+    /// Every `key: value` line of the block, in file order: key and value
+    /// trimmed, the value still quoted.
+    pub fn entries(&self) -> impl Iterator<Item = (&'a str, &'a str)> {
+        let front = self.front;
+        front.lines().filter_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            Some((key.trim(), value.trim()))
+        })
+    }
+
+    /// The first raw value of `key`, still quoted.
+    pub fn get(&self, key: &str) -> Option<&'a str> {
+        self.entries()
+            .find(|(entry_key, _)| *entry_key == key)
+            .map(|(_, value)| value)
+    }
+
+    /// The first top-level scalar value of `key`, unquoted.
+    pub fn scalar(&self, key: &str) -> Option<&'a str> {
+        self.scalars()
+            .find(|(entry_key, _)| *entry_key == key)
+            .map(|(_, value)| value)
+    }
+
+    /// The top-level `key: value` scalars the block reads: a nested map, a
+    /// list, a comment or a block scalar has no one-line rendering, so its
+    /// lines are skipped rather than shown half-parsed.
+    fn scalars(&self) -> impl Iterator<Item = (&'a str, &'a str)> {
+        let front = self.front;
+        front.lines().filter_map(|line| {
+            if line.starts_with([' ', '\t', '#', '-']) {
+                return None;
+            }
+            let (key, value) = line.split_once(':')?;
+            let key = key.trim();
+            let value = unquote(value.trim());
+            if key.is_empty() || value.is_empty() || value == "|" || value == ">" {
+                return None;
+            }
+            Some((key, value))
+        })
+    }
+}
+
 /// Splits a leading YAML front matter block (`---` … `---`) off `source`.
+/// Without a closing fence there is none, and the whole source is the body,
+/// as a Markdown renderer would treat it.
+pub fn front_matter(source: &str) -> Option<FrontMatter<'_>> {
+    let (front, body_start) = split_front_matter(source)?;
+    Some(FrontMatter {
+        front,
+        body: &source[body_start..],
+    })
+}
+
+/// Reads a file's front matter and body: its `title`, every other
+/// top-level scalar in file order, and the Markdown after the block.
 ///
 /// Only top-level `key: value` scalars are read: a nested map, a list, or a
 /// block scalar has no one-line rendering, so those lines are skipped
 /// rather than shown half-parsed. Without a closing fence the whole source
 /// is the body, as a Markdown renderer would treat it.
 pub fn parse(source: &str) -> Document {
-    let Some((front, body)) = split_front_matter(source) else {
+    let Some(front) = front_matter(source) else {
         return Document {
             body: source.to_string(),
             ..Document::default()
@@ -29,18 +111,7 @@ pub fn parse(source: &str) -> Document {
     };
     let mut title = None;
     let mut fields = Vec::new();
-    for line in front.lines() {
-        if line.starts_with([' ', '\t', '#', '-']) {
-            continue;
-        }
-        let Some((key, value)) = line.split_once(':') else {
-            continue;
-        };
-        let key = key.trim();
-        let value = unquote(value.trim());
-        if key.is_empty() || value.is_empty() || value == "|" || value == ">" {
-            continue;
-        }
+    for (key, value) in front.scalars() {
         if key == "title" && title.is_none() {
             title = Some(value.to_string());
         } else {
@@ -50,19 +121,20 @@ pub fn parse(source: &str) -> Document {
     Document {
         title,
         fields,
-        body: body.to_string(),
+        body: front.body().to_string(),
     }
 }
 
-fn split_front_matter(source: &str) -> Option<(&str, &str)> {
-    let rest = source
+fn split_front_matter(source: &str) -> Option<(&str, usize)> {
+    let (rest, opening) = source
         .strip_prefix("---\n")
-        .or_else(|| source.strip_prefix("---\r\n"))?;
+        .map(|rest| (rest, 4))
+        .or_else(|| source.strip_prefix("---\r\n").map(|rest| (rest, 5)))?;
     let mut offset = 0;
     for line in rest.split_inclusive('\n') {
         let bare = line.trim_end_matches(['\n', '\r']);
         if bare == "---" || bare == "..." {
-            return Some((&rest[..offset], &rest[offset + line.len()..]));
+            return Some((&rest[..offset], opening + offset + line.len()));
         }
         offset += line.len();
     }

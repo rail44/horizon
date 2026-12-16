@@ -286,8 +286,7 @@ fn draw(
     links: Option<Links>,
 ) -> El {
     let bare_urls = links.map(|links| links.open);
-    let options =
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let options = horizon_markdown::options();
     let body = el("div").class(styles::BODY);
     if headings == Headings::AsText {
         body.class(styles::PLAIN_HEADINGS);
