@@ -116,8 +116,12 @@ pub(crate) mod styles {
         /* The others, over the close button's place while the label is not
            hovered: a dot for each, in the tone of what its session is doing
            and the muted one where it is at rest; the row of their icons, as
-           far apart as they are without a ground, while it is. */
-        .tab-label .pane-icons { flex: none; display: none; align-items: center;
+           far apart as they are without a ground, while it is. The one not
+           shown is out of the flow and hidden by visibility rather than
+           display, so a ring turning in it keeps its phase to come back
+           with. */
+        .tab-label .pane-icons { flex: none; display: flex; align-items: center;
+                                 position: absolute; visibility: hidden;
                                  margin-right: calc(var(--u4) * -6 - var(--u8)); }
         .tab-label .title + .pane-icons { margin-left: calc(var(--u8) - var(--u2)); }
         .tab-label .pane-fold { flex: none; display: flex; align-self: center;
@@ -133,11 +137,12 @@ pub(crate) mod styles {
                                               border-radius: var(--radius); }
         .tab-label .pane-icons > .pane-icon:hover { background: var(--hover); }
         .tab-label .more-panes { flex: none; font-size: var(--meta-size); }
-        .tab-label:hover .pane-icons { display: flex; margin-right: 0; }
+        .tab-label:hover .pane-icons { position: static; visibility: visible;
+                                       margin-right: 0; }
         .tab-label .pane-icons:empty { display: none; }
         .tab-label:hover .pane-icons > .pane-icon + .pane-icon { margin-left: var(--u4); }
         .tab-label:hover .pane-icons > .more-panes { margin-left: calc(var(--u8) - var(--u2)); }
-        .tab-label:hover .pane-fold { display: none; }
+        .tab-label:hover .pane-fold { position: absolute; visibility: hidden; }
         /* Square, as tall as the line, as the icons' grounds are. */
         .tab-label .close { flex: none; width: calc(var(--u4) * 6); text-align: center;
                             border-radius: var(--radius);
