@@ -22,14 +22,14 @@ pub async fn get(url: &str) -> Result<StreamReader<u8>, String> {
         let (trailers, no_trailers) = wit_future::new(|| Ok(None));
         drop(trailers);
         let (request, _sent) = Request::new(Fields::new(), None, no_trailers, None);
-        let scheme = match parts.scheme {
+        let scheme = match parts.scheme.as_str() {
             "https" => Scheme::Https,
             "http" => Scheme::Http,
             other => Scheme::Other(other.to_string()),
         };
         let set = [
             request.set_scheme(Some(&scheme)),
-            request.set_authority(Some(parts.authority)),
+            request.set_authority(Some(&parts.authority)),
             request.set_path_with_query(Some(&parts.path)),
         ];
         if set.iter().any(Result::is_err) {
@@ -44,7 +44,7 @@ pub async fn get(url: &str) -> Result<StreamReader<u8>, String> {
                 return Err(format!("{url}: {status} names nowhere"));
             };
             let location = String::from_utf8_lossy(location);
-            url = parts.joined(&location);
+            url = parts.joined(&location)?;
             continue;
         }
         if !(200..300).contains(&status) {

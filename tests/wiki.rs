@@ -365,6 +365,32 @@ fn a_comment_sent_starts_a_thread_on_the_passage() {
     );
 }
 
+/// Enter pressed twice before the comment it sends is written writes it
+/// once.
+#[test]
+fn a_comment_sent_twice_at_once_is_written_once() {
+    use horizon_ui::blitz_traits::events::{BlitzKeyEvent, KeyState, UiEventData};
+
+    let opened = open("twice");
+    opened.commenting();
+    opened.commit("Which helper?");
+    for _ in 0..2 {
+        opened.app.dispatch(UiEventData::KeyDown(BlitzKeyEvent {
+            text: None,
+            key: Key::Named(NamedKey::Enter),
+            code: keyboard_types::Code::Enter,
+            modifiers: keyboard_types::Modifiers::default(),
+            location: keyboard_types::Location::Standard,
+            is_auto_repeating: false,
+            is_composing: false,
+            state: KeyState::Pressed,
+        }));
+    }
+    opened.until("the thread", || !opened.all("thread").is_empty());
+    opened.settle();
+    assert_eq!(opened.threads().len(), 1);
+}
+
 /// The pane has room for a margin: the thread is beside the text, level
 /// with the block its passage is in.
 #[test]

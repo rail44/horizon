@@ -53,6 +53,67 @@ struct Written {
     started: Option<String>,
 }
 
+/// A comment as it was sent: what it is written to is the page shown
+/// then, whatever is shown once it is written.
+struct Comment {
+    store: Store,
+    /// The page's file.
+    path: PathBuf,
+    /// The page's name.
+    name: String,
+    text: String,
+    on: On,
+}
+
+/// What a comment is on.
+enum On {
+    /// A new thread on the page's logical characters.
+    Selection(Range<usize>),
+    /// A reply in the thread of `root` on `page`, after its comment
+    /// `last`.
+    Reply {
+        page: uuid::Uuid,
+        root: String,
+        last: String,
+    },
+}
+
+impl Comment {
+    /// Writes it as the owner's comment, where the wiki has an owner.
+    fn write(&self) -> Option<Result<Written, String>> {
+        // (The owner is the installation's, kept beside the wiki.)
+        let owner = (self.path.parent().and_then(Path::parent))
+            .and_then(|root| horizon_wiki::thread::owner_id(root).ok())?;
+        let creator = Agent::person(owner, "owner");
+        let store = &self.store;
+        Some(match &self.on {
+            On::Selection(chars) => store
+                .ask(
+                    &self.name,
+                    chars.clone(),
+                    creator,
+                    markdown_body(&self.text),
+                )
+                .map(|(page, root)| Written {
+                    store: store.clone(),
+                    page,
+                    thread: root.id.clone(),
+                    started: Some(root.id),
+                })
+                .map_err(|error| error.to_string()),
+            On::Reply { page, root, last } => store
+                .reply(*page, last, creator, markdown_body(&self.text))
+                .map(|_| Written {
+                    store: store.clone(),
+                    page: *page,
+                    thread: root.clone(),
+                    started: None,
+                })
+                .map_err(|error| error.to_string()),
+        })
+    }
+}
+
 /// What the view keeps that is not a signal.
 pub(super) struct Held {
     /// The watches on the files drawn from: a change of one reads the
@@ -64,8 +125,9 @@ pub(super) struct Held {
     /// the item's slot. And each slot's element.
     pub(super) beside: RefCell<Vec<(usize, String)>>,
     pub(super) asides: RefCell<HashMap<String, El>>,
-    /// Who comments here: the installation's owner.
-    pub(super) owner: Cell<Option<uuid::Uuid>>,
+    /// Whether a comment sent is being written: another is not sent
+    /// until it is.
+    pub(super) sending: Cell<bool>,
 }
 
 /// What the view keeps.
@@ -253,7 +315,7 @@ impl State {
                 blocks: RefCell::default(),
                 beside: RefCell::default(),
                 asides: RefCell::default(),
-                owner: Cell::new(None),
+                sending: Cell::new(false),
             })),
             element: el("div").class(styles::WIKI).attr("tabindex", "0"),
             scroll: el("div").class(styles::SCROLL),
@@ -274,18 +336,10 @@ impl State {
         (path.file_stem()).map(|stem| stem.to_string_lossy().into_owned())
     }
 
-    /// The page at `path` is the one shown now: what was kept of the one
-    /// before goes, and it is watched and read.
-    pub(super) fn show(&self, path: PathBuf) {
+    /// A page is the one shown now: what was kept of the one before goes,
+    /// and it is watched and read.
+    pub(super) fn show(&self) {
         self.scroll.scroll_to(0., 0.);
-        let held = self.held();
-        // (Read, or made, in a task: what shows a page may not wait on a
-        // file.)
-        horizon_ui::guest::spawn(async move {
-            let owner = (path.parent().and_then(Path::parent))
-                .and_then(|root| horizon_wiki::thread::owner_id(root).ok());
-            held.owner.set(owner);
-        });
         self.watch();
     }
 
@@ -446,22 +500,54 @@ impl State {
     /// Writes what is typed: a new thread on the passage, or a reply in
     /// the thread.
     pub(super) fn send(&self) {
+        let held = self.held();
+        if held.sending.get() {
+            return;
+        }
         let text = self.typed.get_untracked().trim().to_string();
-        let Some(target) = self.target.get_untracked() else {
+        let Some(comment) = (self.target.get_untracked()).and_then(|on| self.comment(on, text))
+        else {
             return;
         };
+        held.sending.set(true);
         let this = *self;
         // (Written in a task: the key's handler may not wait on a file.)
         horizon_ui::guest::spawn(async move {
-            if let Some(written) = this.write(&target, &text) {
-                this.sent(written);
+            let written = comment.write();
+            held.sending.set(false);
+            if let Some(written) = written {
+                this.sent(&comment.path, written);
             }
         });
     }
 
-    /// Takes what [`write`](Self::write) wrote: the thread's session is
-    /// handed it, and the field and the thread follow.
-    fn sent(&self, written: Result<Written, String>) {
+    /// `text` as a comment on `target` of the page shown, where there is
+    /// something to write it to.
+    fn comment(&self, target: Target, text: String) -> Option<Comment> {
+        let (store, path) = (self.store()?, self.path.get_untracked()?);
+        let name = Self::page_name(&path).filter(|_| !text.is_empty())?;
+        let on = match target {
+            Target::Selection(chars) => On::Selection(chars),
+            Target::Thread(root) => {
+                let page = self.page.get_untracked().and_then(|page| page.id)?;
+                let last = self.placed(&root)?.thread.last().id.clone();
+                On::Reply { page, root, last }
+            }
+        };
+        Some(Comment {
+            store,
+            path,
+            name,
+            text,
+            on,
+        })
+    }
+
+    /// Takes what a comment on the page at `path` wrote: the thread's
+    /// session is handed it, and the field and the thread follow where
+    /// that page is still the one shown.
+    fn sent(&self, path: &Path, written: Result<Written, String>) {
+        let shown = (self.path.try_get_untracked()).is_some_and(|now| now.as_deref() == Some(path));
         match written {
             Ok(Written {
                 store,
@@ -476,6 +562,9 @@ impl State {
                     page.to_string(),
                     thread.clone(),
                 ));
+                if !shown {
+                    return;
+                }
                 self.set_notice.set(None);
                 self.set_typed.set(String::new());
                 // A new thread is open and in focus; the keys go back to
@@ -495,44 +584,9 @@ impl State {
                 }
                 self.reload();
             }
-            Err(error) => self.set_notice.set(Some(error.to_string())),
+            Err(error) if shown => self.set_notice.set(Some(error)),
+            Err(_) => {}
         }
-    }
-
-    /// Writes `text` as the owner's comment on `target`, where there is
-    /// something to write it to.
-    fn write(&self, target: &Target, text: &str) -> Option<Result<Written, String>> {
-        let (store, path, owner) = (
-            self.store()?,
-            self.path.get_untracked()?,
-            self.held().owner.get()?,
-        );
-        let name = Self::page_name(&path).filter(|_| !text.is_empty())?;
-        let creator = Agent::person(owner, "owner");
-        Some(match target {
-            Target::Selection(chars) => store
-                .ask(&name, chars.clone(), creator, markdown_body(text))
-                .map(|(page, root)| Written {
-                    store: store.clone(),
-                    page,
-                    thread: root.id.clone(),
-                    started: Some(root.id),
-                })
-                .map_err(|error| error.to_string()),
-            Target::Thread(root) => {
-                let id = self.page.get_untracked().and_then(|page| page.id)?;
-                let placed = self.placed(root)?;
-                store
-                    .reply(id, &placed.thread.last().id, creator, markdown_body(text))
-                    .map(|_| Written {
-                        store: store.clone(),
-                        page: id,
-                        thread: root.clone(),
-                        started: None,
-                    })
-                    .map_err(|error| error.to_string())
-            }
-        })
     }
 
     pub(super) fn follow_link(&self, target: &str) {

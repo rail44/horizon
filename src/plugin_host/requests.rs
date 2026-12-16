@@ -65,7 +65,7 @@ impl WasiHttpHooks for Requests {
             permitted.await?;
             let fetcher = fetcher.ok_or(Error::HttpRequestDenied)?;
             let (parts, body) = request.into_parts();
-            let body = body.collect().await?.to_bytes().to_vec();
+            let body = sent(body).await?;
             let request = http::Request::from_parts(parts, body);
             let (answer, answered) = tokio::sync::oneshot::channel();
             std::thread::spawn(move || _ = answer.send(fetcher(request)));
@@ -82,6 +82,24 @@ impl WasiHttpHooks for Requests {
             Ok((http::Response::from_parts(parts, body), done as _))
         })
     }
+}
+
+/// The most bytes of a request's body the shell holds to send.
+const MOST_SENT: usize = 16 << 20;
+
+/// What a request's body holds, read whole before it is sent: refused
+/// where it goes on past [`MOST_SENT`].
+async fn sent(mut body: WasiBody) -> wasmtime_wasi_http::Result<Vec<u8>> {
+    let mut sent = Vec::new();
+    while let Some(frame) = body.frame().await {
+        if let Ok(data) = frame?.into_data() {
+            sent.extend_from_slice(&data);
+            if sent.len() > MOST_SENT {
+                return Err(Error::HttpRequestBodySize(Some(sent.len() as u64)));
+            }
+        }
+    }
+    Ok(sent)
 }
 
 impl Requests {
@@ -130,5 +148,31 @@ impl Requests {
                 },
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use http_body_util::{BodyExt, Full};
+
+    use super::*;
+
+    fn body(size: usize) -> WasiBody {
+        (Full::new(Bytes::from(vec![b'x'; size])))
+            .map_err(|never| match never {})
+            .boxed_unsync()
+    }
+
+    /// A request's body is held to be sent up to its limit, and refused
+    /// past it.
+    #[test]
+    fn a_body_past_the_limit_is_refused() {
+        let held = futures::executor::block_on(sent(body(MOST_SENT))).unwrap();
+        assert_eq!(held.len(), MOST_SENT);
+        let refused = futures::executor::block_on(sent(body(MOST_SENT + 1)));
+        assert!(matches!(
+            refused,
+            Err(Error::HttpRequestBodySize(Some(size))) if size == (MOST_SENT + 1) as u64
+        ));
     }
 }

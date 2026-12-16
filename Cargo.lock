@@ -2626,6 +2626,7 @@ dependencies = [
  "keyboard-types",
  "reactive_graph",
  "taffy",
+ "url",
  "wit-bindgen 0.64.1",
 ]
 

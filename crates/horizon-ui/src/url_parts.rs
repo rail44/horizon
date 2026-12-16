@@ -1,48 +1,45 @@
 //! A URL in the parts an HTTP request is given (`guest::fetch`), and
 //! where a redirect from it goes.
 
+use url::Url;
+
 /// A URL in the parts a request is given.
-pub(crate) struct Parts<'a> {
-    pub scheme: &'a str,
-    pub authority: &'a str,
-    /// From its first `/` or `?`, which a `/` is put before.
+pub(crate) struct Parts {
+    url: Url,
+    /// Lower case, as the URL is read.
+    pub scheme: String,
+    /// Its host, and its port where it names one.
+    pub authority: String,
+    /// Its path, and its query where it has one: never its fragment.
     pub path: String,
 }
 
-impl<'a> Parts<'a> {
-    pub fn of(url: &'a str) -> Result<Self, String> {
-        let (scheme, rest) = (url.split_once("://")).ok_or_else(|| format!("{url}: no scheme"))?;
-        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-        let (authority, path) = rest.split_at(end);
-        let path = path.split('#').next().unwrap_or_default();
+impl Parts {
+    pub fn of(url: &str) -> Result<Self, String> {
+        let url = Url::parse(url).map_err(|error| format!("{url}: {error}"))?;
+        let host = url.host_str().ok_or_else(|| format!("{url}: no host"))?;
+        let authority = match url.port() {
+            Some(port) => format!("{host}:{port}"),
+            None => host.to_string(),
+        };
+        let path = match url.query() {
+            Some(query) => format!("{}?{query}", url.path()),
+            None => url.path().to_string(),
+        };
         Ok(Self {
-            scheme,
+            scheme: url.scheme().to_string(),
             authority,
-            path: match path.starts_with('/') {
-                true => path.to_string(),
-                false => format!("/{path}"),
-            },
+            path,
+            url,
         })
     }
 
-    /// Where a redirect to `location` goes from here: `location` itself
-    /// where it is a whole URL, else the place it names on this host.
-    pub fn joined(&self, location: &str) -> String {
-        let Self {
-            scheme, authority, ..
-        } = self;
-        if location.contains("://") {
-            return location.to_string();
-        }
-        if let Some(rest) = location.strip_prefix("//") {
-            return format!("{scheme}://{rest}");
-        }
-        if location.starts_with('/') {
-            return format!("{scheme}://{authority}{location}");
-        }
-        let path = self.path.split('?').next().unwrap_or_default();
-        let directory = &path[..path.rfind('/').map_or(0, |slash| slash + 1)];
-        format!("{scheme}://{authority}{directory}{location}")
+    /// Where a redirect to `location` goes from here, resolved as a
+    /// reference against this URL.
+    pub fn joined(&self, location: &str) -> Result<String, String> {
+        (self.url.join(location))
+            .map(String::from)
+            .map_err(|error| format!("{location}: {error}"))
     }
 }
 
@@ -53,20 +50,34 @@ mod tests {
     #[test]
     fn a_redirect_goes_where_its_location_says() {
         let from = Parts::of("https://a.example/one/two?x=1").unwrap();
-        assert_eq!(from.joined("https://b.example/x"), "https://b.example/x");
-        assert_eq!(from.joined("//b.example/x"), "https://b.example/x");
-        assert_eq!(from.joined("/three"), "https://a.example/three");
-        assert_eq!(from.joined("three"), "https://a.example/one/three");
+        let joined = |location| from.joined(location).unwrap();
+        assert_eq!(joined("https://b.example/x"), "https://b.example/x");
+        assert_eq!(joined("HTTPS://b.example/x"), "https://b.example/x");
+        assert_eq!(joined("//b.example/x"), "https://b.example/x");
+        assert_eq!(joined("/three"), "https://a.example/three");
+        assert_eq!(joined("three"), "https://a.example/one/three");
+        assert_eq!(joined("../three"), "https://a.example/three");
+        assert_eq!(joined("?page=2"), "https://a.example/one/two?page=2");
+        assert_eq!(
+            joined("/login?next=https://c.example/x"),
+            "https://a.example/login?next=https://c.example/x"
+        );
+        assert_eq!(joined("/a b"), "https://a.example/a%20b");
     }
 
     #[test]
-    fn a_url_with_no_path_asks_for_the_root() {
-        let parts = Parts::of("https://a.example?x=1#y").unwrap();
+    fn a_url_is_in_the_parts_a_request_is_given() {
+        let parts = Parts::of("HTTPS://a.example:8443?x=1#y").unwrap();
         assert_eq!(
-            (parts.authority, parts.path.as_str()),
-            ("a.example", "/?x=1")
+            (
+                parts.scheme.as_str(),
+                parts.authority.as_str(),
+                parts.path.as_str()
+            ),
+            ("https", "a.example:8443", "/?x=1")
         );
         let parts = Parts::of("https://a.example").unwrap();
         assert_eq!(parts.path, "/");
+        assert!(Parts::of("/no/scheme").is_err());
     }
 }
