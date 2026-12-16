@@ -17,6 +17,8 @@ blitz-traits = { git = "https://github.com/DioxusLabs/blitz", rev = "65464e98893
 blitz-vibey-script = { git = "https://github.com/DioxusLabs/blitz", rev = "65464e988936bcda2441eec9c28d488c793279eb" }
 anyrender = { version = "0.16.0", features = ["serde"] }
 anyrender_vello_cpu = "0.20.0"
+anyrender_vello = "0.17.0"
+vello = "0.12.1"
 anyrender_serialize = "0.10.0"
 flate2 = "1"
 peniko = "0.6.0"
@@ -24,6 +26,9 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 rmp-serde = "1"
+keyboard-types = "0.8"
+cursor-icon = "1"
+smol_str = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 url = "2.5"
 

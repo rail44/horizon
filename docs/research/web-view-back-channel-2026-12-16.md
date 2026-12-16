@@ -95,7 +95,106 @@
 - **ダイアログとファイル選択**: 未実装(`packages/engine/src/cdp/page.ts:757, 944`)。
 - **資源**: 画像は内容のハッシュで参照する。使うシーンより先に送り、送ったものを文書ごとに記録する(`rbi.ts:16-17`、`scene-stream.ts:100-108`)。
 
+## 戻りの通知をプロセス間でつないだ結果
+
+`spikes/web-view/blitz/src/bin/backchannel.rs` で試した。経路は `stream` と同じで、ホストが自分を子として起動し、標準入出力でやり取りする。
+
+- エンジン側は、文書に `ShellProvider` と `NavigationProvider` を渡す。どちらも、呼ばれるたびにホスト宛てのメッセージを溜める。
+- 溜めたメッセージは、イベントを処理したあと、フレームより先に送る。
+- ホストからは、ポインタ(ビューポート座標)、キー、IME、貼り付けの返事を送る。ページ座標への換算(スクロール量を足す)はエンジン側で行う。
+
+ページは自前の小さなもの(リンク、`cursor: pointer` の要素、段落、入力欄、テキストエリア、`<select>`)で、800×600。
+
+| 手順 | 戻ってきたもの |
+|---|---|
+| 読み込み | `Title("Back-channel page")` |
+| リンクの上へ | `Cursor("pointer")` |
+| `cursor: pointer` の要素の上へ | `Cursor("pointer")` |
+| 段落の上へ | `Cursor("text")` |
+| 何もない所へ | `Cursor("default")` |
+| 段落をドラッグで選択して Ctrl+C | `ClipboardSet("electable text: the quick brown fox j")` |
+| 入力欄をクリック | `ImeEnabled(true)`、`ImeArea { x: 23, y: 167, width: 300, height: 19 }`、`Cursor("text")` |
+| `hello` と打つ | なし(画には出る) |
+| IME の変換中 `にほん` | なし(画には下線つきで出る) |
+| IME の確定 `日本` | なし(画には出る) |
+| Ctrl+V | `ClipboardRequest` |
+| ホストが `Paste(" pasted")` を返す | なし(画には出る) |
+| テキストエリアをクリック | `ImeEnabled(false)`、`ImeEnabled(true)`、`ImeArea { x: 23, y: 212, width: 300, height: 80 }`、`Cursor("text")` |
+| `<select>` をクリック | `ImeEnabled(false)`、`Cursor("default")`。一覧を開く通知はない |
+| リンクをクリック | `Navigate { url: "https://example.com/next", method: "GET" }` |
+
+- 入力から通知やフレームが届くまでは、どの手順も 1 ms 未満だった(小さなページで、ホスト側の再生を含まない)。
+- 例外は IME の最初の変換中の文字列で、フレームまで 203〜412 ms かかった。続く変換中の文字列は 0.7 ms だった。初めての日本語の文字に対するフォントの代替探索と見ているが、内訳は測っていない。
+- `ImeArea` は入力欄にフォーカスしたときに一度だけ届き、文字を打ってキャレットが動いても更新されなかった。矩形は入力欄の内容領域全体である。
+- `<select>` は画面に描かれなかった(読み込み直後の画にもない)。
+- 段落の選択は、ポインタを押したまま動かす間、ボタンが押されている状態をイベントに入れて初めて効いた。
+- ファイル選択(`open_file_dialog`)は Blitz では同期の呼び出しで、答えが返るまで文書が待つ。パイプ越しに答えを待つとエンジンが止まるため、このスパイクは空を返している。
+
+## 拡張の境界に足すときに触れるもの
+
+`/home/user/horizon` のコードを読んだ観察。コード上の推測は推測と書く。
+
+**描く要素**
+- `blitz_dom::Widget::paint` は anyrender の `Scene` を返す。テクスチャは任意である(blitz-dom 0.3.0-beta.7 `src/node/custom_widget.rs:126-140`)。
+- 返された `Scene` は `append_scene` でホストのシーンに再生される(blitz-paint 0.3.0-beta.7 `src/render.rs:1455-1465`)。
+- 端末のウィジェットもこの口を使い、`El::widget` で要素に付けている(`src/terminal/mod.rs:379-382`、`crates/horizon-ui/src/el.rs:380-390`)。
+- 受け取った `Scene` を返すだけのウィジェットなら、テクスチャなしでホストの絵に入る(推測)。
+- クリップは要素のスタイルが求めるときだけ掛かる(`render.rs:708-743`)。
+- ウィジェットは `handle_event` で入力も受け取れる(`custom_widget.rs:115`)。
+- `SubDocument` も beta.7 にあるが、同じプロセスの生きた文書を要するので、別プロセスの命令を再生する用途には合わない(`src/node/element.rs:373`、`document.rs:1067-1082`)。
+
+**要素の種類**
+- WIT の `document` は汎用の DOM 操作だけで、ホストが用意する要素の種類を作る口はない(`crates/horizon-ui/wit/plugin.wit:51-147`、`src/plugin_host/document.rs:52-54`)。
+- 一番近い先例は `modal` で、ゲストのノードを受け取る資源である(`plugin.wit:549-557`、`src/plugin_host/hosts.rs:437-458`)。
+
+**プロセスの出力の経路**
+- `process` の標準出力は、ホストのスレッドが 64 KiB ずつ読み、チャネルに入れる(`src/agent_program.rs:164-213`)。
+- ゲストの `read()` がそれを受け取り、ゲストのメモリへ写す(`hosts.rs:307-314`、`src/plugin_host/process_streams.rs:19-55`)。
+- 拡張の呼び出しは UI スレッドで、拡張の Future を回したときにしか進まない(`docs/extension-threads-design.md:8-16`)。
+- 出力の受け口は一度だけ取れる `Arc<Mutex<Option<Output>>>` で(`agent_program.rs:179-186, 248-251`)、ゲストを通さずホスト側の要素が取ることも構造上はできる。今そうしている箇所はない。
+- 端末は読み取りスレッドが Waker で UI を起こし、レイアウトのたびに取り込む(`src/terminal/session.rs:90-117, 428-445`、`src/terminal/mod.rs:392-393`)。
+
+**入力、IME、クリップボード、カーソル**
+- 拡張のビューへの入力は、ホストが要素に付けたハンドラから、ゲストの `handle` を同期で呼ぶ形で届く(`src/plugin_host/asks.rs:490-515`、`src/plugin_host/driving.rs:236-300`)。
+- 端末はホストのクロージャで直接受けている(`src/terminal/mod.rs:355-366`)。
+- 入力欄以外の IME の場所は `takes_text` で登録し、レイアウトのたびに `set_ime_cursor_area` へ渡る(`el.rs:336-348`、`crates/horizon-ui/src/input_method.rs:55-80`)。WIT からは届かない。
+- クリップボード(`horizon_ui::copy`、`request_paste`、`src/primary.rs`)も WIT からは届かない。届くのは画像の貼り付けだけ(`el.rs:545-557`、`plugin.wit:285-310`)。
+- マウスカーソルの形は、ホバーしたノードの CSS `cursor` から決まる(blitz-dom `document.rs:2824-2849`)。拡張は `set-style` で今も変えられる(推測)。
+
+**権限**
+- 拡張がプロセスを起こすときは「“X” に <program> を起動させますか」と尋ねる(`src/workspace/permit.rs:140-185`)。
+- 起動したプロセスにサンドボックスも通信の制限もない(`agent_program.rs:149-163`)。
+- `wasi:http` のホスト単位の許可(`src/plugin_host/requests.rs:104-150`)は、子プロセスの通信には及ばない。
+
+**窓なしの検証**
+- CPU のレンダラは登録済みのテクスチャ(`Paint::Resource`)を透明に描く(anyrender_vello_cpu 0.20.0 `src/scene.rs:258-260`)。
+- ウィジェットが返す命令は、他の描画と同じく再生される。
+
+## vello での再生と GPU
+
+`spikes/web-view/blitz/src/bin/vello_replay.rs` で測った。
+
+- 同じ文書を、二通りで vello のシーンに積む。
+  - **直接**: `paint_scene` を `VelloScenePainter` に流す。Horizon の中で文書を描く場合に当たる。
+  - **受け取りの再生**: `stream` と同じ送る形(フォントを ID に、MessagePack)を通した命令を、`VelloScenePainter` に再生する。
+- ページは同じ PR(JS なし)、CSS で 1280×900、倍率 1。
+
+| | 中央値 | p90 |
+|---|---|---|
+| vello のシーンを積む: 直接 | 1.42 ms | 1.57 ms |
+| vello のシーンを積む: 受け取りの再生 | 0.19 ms | 0.22 ms |
+
+- 30 フレームすべてで、二つの vello のエンコーディング(パスのタグとデータ、描画のタグとデータ、変換、スタイル)が一致した。
+  - GPU に渡るものは、命令を受け取って再生しても直接描いても同じである。
+  - したがって GPU 側の費用は、Horizon の中で同じ文書を描く場合と変わらない。
+- 受け取りの再生が直接より軽いのは、直接の側が文書の木をたどって命令を作る仕事を含むからで、その仕事は送り手のプロセスに移る。
+- `--gpu` では、mesa のソフトウェア Vulkan(lavapipe)で両方を wgpu の vello に描かせ、画素を比べた(10 フレーム)。
+  - 120 万画素のうち、違った画素は中央値 0、最大 9 だった。
+  - 時間(描画と読み出しで中央値約 165 ms)は CPU で模した GPU のもので、実際の GPU の値ではない。
+- 実際の GPU での時間はこの環境では測れない。ただ、上の一致から、直接描く場合との差は出ないと見込める。
+
 ## 未確認
 
-- 窓なしの Blitz 文書を別プロセスで動かし、上の口をプロセス間でつないだものは作っていない。
-- 同じ入力から、二つのプロセスの Blitz が同じレイアウトになるか(フォント、時刻、乱数、ネットワークの到着順)は確かめていない。
+- 同じ入力から、二つのプロセスの Blitz が同じレイアウトになるか(フォント、時刻、乱数、ネットワークの到着順)は確かめていない。描画命令を送る形では必要ない。
+- 実際の GPU での描画時間。
+- 拡張の境界に要素とプロセスの受け口を足した試作は作っていない。
