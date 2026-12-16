@@ -189,7 +189,9 @@ wrap_load_handler! {
                 error_text.map(|text| text.to_string()).unwrap_or_default(),
                 failed_url.map(|text| text.to_string()).unwrap_or_default()
             );
-            SEEN.with(|seen| seen.failed.borrow_mut().get_or_insert(said));
+            SEEN.with(|seen| {
+                seen.failed.borrow_mut().get_or_insert(said);
+            });
         }
     }
 }
