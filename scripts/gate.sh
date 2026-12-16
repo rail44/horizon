@@ -89,6 +89,7 @@ fi
 
 step cargo fmt --all -- --check
 step ./scripts/agent.sh fmt --all -- --check
+step ./scripts/web-engine.sh fmt -- --check
 # `-D warnings` is for what rustc and clippy say of the code. What Cargo
 # says of a manifest (a dependency declared and not used) is a warning of
 # its own, which `build.warnings` has fail the step.
@@ -99,8 +100,12 @@ step ./scripts/agent.sh clippy --workspace --all-targets --locked -- -D warnings
 # own target, and the tests that show them load their components from
 # where this builds them.
 step ./scripts/extensions.sh clippy --locked -- -D warnings
+# The program that draws the web extension's page is a workspace of its
+# own, run by `tests/drawing.rs`.
+step ./scripts/web-engine.sh clippy --all-targets --locked -- -D warnings
 unset CARGO_BUILD_WARNINGS
 step ./scripts/extensions.sh build --locked
+step ./scripts/web-engine.sh build --locked
 # The agent session's fold and view model are for an extension too
 # (`docs/agent-as-extension-design.md`): they build for its target.
 step cargo check -p horizon-session-model --target wasm32-wasip3 --locked

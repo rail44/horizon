@@ -304,6 +304,10 @@ pub(super) enum Asked {
     OpenModal(NodeId, Arc<ModalThere>),
     CloseModal(NodeId),
     SetCursor(NodeId, Option<String>),
+    /// A program is to draw one of its elements, by the number it names
+    /// the drawing by, or no longer.
+    Draw(u64, drawn::ToDraw),
+    EndDrawing(u64),
     /// One of its jobs began, or ended.
     JobBegan(u64),
     JobEnded(u64),
@@ -448,6 +452,13 @@ impl Loaded {
                 if let Some(modal) = &self.asks.modal {
                     (modal.close)(node);
                 }
+            }
+            Asked::Draw(id, to_draw) => {
+                let drawn = to_draw.draw(self.woken.page.clone());
+                self.drawn.borrow_mut().insert(id, drawn);
+            }
+            Asked::EndDrawing(id) => {
+                self.drawn.borrow_mut().remove(&id);
             }
             Asked::JobBegan(id) => {
                 if let Some(jobs) = &self.asks.jobs {

@@ -1,0 +1,20 @@
+[package]
+name = "horizon-drawing"
+description = "What a program that draws an element of Horizon's and the host say to each other."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Both ends link it: the host, and the program, which is built in a
+# workspace of its own. The scene's types are in what crosses, so both have
+# the same anyrender and peniko.
+[dependencies]
+anyrender = { version = "0.16", features = ["serde"] }
+peniko = "0.6"
+rmp-serde = "1"
+serde = { version = "1.0", features = ["derive"] }
+# A font's bytes as bytes: serde's own form of a `Vec<u8>` is a number each.
+serde_bytes = "0.11"
+
+[lints]
+workspace = true

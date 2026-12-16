@@ -7,6 +7,7 @@ pub mod background;
 mod config_document;
 pub mod control;
 pub mod desktop_notify;
+mod drawing;
 pub mod extension;
 pub mod extension_settings;
 pub mod fetch;

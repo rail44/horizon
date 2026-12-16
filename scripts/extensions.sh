@@ -3,7 +3,8 @@
 # (`plugins/*`), for the target they are built for: wasm components,
 # which `cargo build --workspace` does not build. Eight Horizon comes
 # with (the agent's client among them); the components' gallery is one to
-# look at in a preview pane, and the fixtures are what tests drive the
+# look at in a preview pane, the web page (`plugins/web`) a prototype whose
+# drawing program `scripts/web-engine.sh` builds, and the fixtures are what tests drive the
 # host with.
 #
 #   scripts/extensions.sh build              # beside a debug Horizon
@@ -43,4 +44,5 @@ exec cargo "$command" \
   -p horizon-fixture-plugin \
   -p horizon-fixture-provider-plugin \
   -p horizon-agent-plugin \
+  -p horizon-web-plugin \
   --target wasm32-wasip3 "$@"

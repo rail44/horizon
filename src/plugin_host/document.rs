@@ -116,6 +116,9 @@ impl Host for State {
             if self.cursored.remove(node) {
                 self.ask(Asked::SetCursor(*node, None));
             }
+            if let Some(drawing) = self.drawn.remove(node) {
+                self.ask(Asked::EndDrawing(drawing));
+            }
         }
         Ok(gone.into_iter().map(|node| node.as_u64()).collect())
     }

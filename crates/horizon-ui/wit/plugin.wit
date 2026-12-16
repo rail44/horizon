@@ -728,6 +728,31 @@ interface process {
     start: async func(name: string, command: list<string>) -> result<process, string>;
 }
 
+/// An element of a plugin's view that a program draws.
+interface drawing {
+    use process.{process};
+
+    /// An element a process draws. The process's standard input and output
+    /// are the host's from here, in the form `horizon-drawing` gives them:
+    /// the host shows the picture the process sends in the element's box,
+    /// and tells the process the box's size, and what the plugin's person
+    /// does to the element -- the pointer, the wheel, the keys, the input
+    /// method and the clipboard. The process is the plugin's still: let go
+    /// of, it ends, and the element keeps its last picture.
+    ///
+    /// Dropped, the element is drawn no more.
+    resource drawing {
+        /// Has `process`, whose output was not read, draw `node`.
+        constructor(node: u64, process: borrow<process>);
+        /// Hands the process the plugin's own words, after what it was
+        /// told before.
+        tell: func(words: string);
+        /// The process's own words for the plugin; it ends once the
+        /// process has. Read once, as a process's output is.
+        told: func() -> stream<string>;
+    }
+}
+
 /// Sessions an extension hosts, as the workspace keeps them
 /// (`docs/agent-as-extension-design.md`): an extension that hosts
 /// sessions exports this, and the workspace holds a `session` for each
@@ -892,6 +917,7 @@ world imports {
     import agent-program;
     import settings;
     import process;
+    import drawing;
 }
 
 /// The shared exports with the imports: what the SDK's bindings are made

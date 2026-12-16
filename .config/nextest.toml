@@ -47,7 +47,7 @@ max-threads = 3
 # run, against its 20 s wait for the extensions, and the tests beside it
 # slow down with it. The group lets only a few run at once.
 [[profile.default.overrides]]
-filter = 'binary_id(horizon::extension) + binary_id(horizon::agent_view) + binary_id(horizon::sessions) + binary_id(horizon::wiki) + binary_id(horizon::board) + binary_id(horizon::preview) + binary_id(horizon::status_bar) + binary_id(horizon::image)'
+filter = 'binary_id(horizon::extension) + binary_id(horizon::agent_view) + binary_id(horizon::sessions) + binary_id(horizon::wiki) + binary_id(horizon::board) + binary_id(horizon::preview) + binary_id(horizon::status_bar) + binary_id(horizon::image) + binary_id(horizon::drawing)'
 test-group = 'wasm-guests'
 
 [test-groups.wasm-guests]
@@ -117,7 +117,7 @@ slow-timeout = { period = "60s", terminate-after = 3 }
 # `runtime::tests::` until the clients moved to a crate of their own.
 # The shell's view tests that show a terminal (`horizon::terminal`,
 # `horizon::workspace`, `horizon::preview`, `horizon::extension`,
-# `horizon::status_bar`, `horizon::board`) open a real PTY
+# `horizon::status_bar`, `horizon::board`, `horizon::drawing`) open a real PTY
 # through `tests/support`'s `openpty`, which the sandbox denies before the test's
 # own code runs ("failed to openpty: Operation not permitted"). They are boundary
 # tests: they stay out of this profile and run in the default one.
@@ -141,6 +141,7 @@ default-filter = '''
         + binary_id(horizon::agent_view)
         + binary_id(horizon::status_bar)
         + binary_id(horizon::board)
+        + binary_id(horizon::drawing)
         + test(/^host::listener::tests::/)
         + (binary_id(horizon-control) & test(/^client::tests::/))
         + (binary_id(horizon) & test(/^finder::listing::tests::a_listing_does_not_descend/))

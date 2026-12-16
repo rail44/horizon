@@ -1400,6 +1400,7 @@ fn expand(about: About, module: ItemMod) -> syn::Result<Tokens> {
                     "horizon:ui/agent-program": ::horizon_ui::guest::bindings::horizon::ui::agent_program,
                     "horizon:ui/settings": ::horizon_ui::guest::bindings::horizon::ui::settings,
                     "horizon:ui/process": ::horizon_ui::guest::bindings::horizon::ui::process,
+                    "horizon:ui/drawing": ::horizon_ui::guest::bindings::horizon::ui::drawing,
                     // (A listing holds a stream, so the finder is bound
                     // from a world of its own in the SDK.)
                     "horizon:ui/finder": ::horizon_ui::guest::finder,

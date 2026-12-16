@@ -69,7 +69,7 @@ pub use app::{App, Live};
 #[cfg(not(target_family = "wasm"))]
 pub use dispatch::{capture_pointer, prevent_default, stop_propagation};
 #[cfg(not(target_family = "wasm"))]
-pub use el::{El, copy, el, is_text_field, request_paste, svg};
+pub use el::{El, copy, cursor_changed, el, is_text_field, request_paste, svg};
 #[cfg(not(target_family = "wasm"))]
 pub use frame::{each_effects, frame, relayout};
 #[cfg(target_family = "wasm")]

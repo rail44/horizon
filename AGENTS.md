@@ -23,6 +23,8 @@ Horizon runs:
   alone.
 - The extensions (`plugins/*`) are wasm components built only by
   `./scripts/extensions.sh build` (`--release` for a release Horizon).
+- The program that draws the web extension's page (`plugins/web/engine`) is
+  a workspace of its own, built only by `./scripts/web-engine.sh build`.
 
 One never built, or stale, leaves its panes without a runtime. A change to
 the terminal protocol (`TERMINAL_PROTOCOL_VERSION`) needs Horizon itself

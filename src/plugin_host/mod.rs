@@ -80,6 +80,7 @@ wasmtime::component::bindgen!({
         "horizon:ui/process.[method]process.read": store | trappable,
         "horizon:ui/process.[method]process.write": store | trappable,
         "horizon:ui/process.[method]process.superseded": async | store | trappable,
+        "horizon:ui/drawing.[method]drawing.told": store | trappable,
         default: trappable,
     },
     // Every call is made through the accessor, beside the plugin's tasks.
@@ -93,6 +94,7 @@ wasmtime::component::bindgen!({
         "horizon:ui/modal.modal": ModalShown,
         "horizon:ui/jobs.job": JobHeld,
         "horizon:ui/process.process": crate::agent_program::AgentProcess,
+        "horizon:ui/drawing.drawing": drawn::DrawingHeld,
     },
 });
 
@@ -151,6 +153,7 @@ pub struct WorkingDirectory(pub PathBuf);
 mod asks;
 mod background;
 mod document;
+mod drawn;
 mod driving;
 mod finder;
 mod hosts;
@@ -259,6 +262,11 @@ pub struct State {
     cursored: HashSet<NodeId>,
     /// The number the next job it begins is told by.
     jobs: u64,
+    /// The number the next element it has a program draw is told by.
+    drawings: u64,
+    /// The elements programs draw, with their drawings' numbers: one
+    /// taken out of the page is drawn no more.
+    drawn: std::collections::HashMap<NodeId, u64>,
     /// The interfaces of other extensions' it imports, and of its own its
     /// second instance answers.
     uses: Uses,
@@ -469,6 +477,8 @@ pub struct Loaded {
     /// The views it moved the cursor from: each takes it back when the
     /// plugin goes.
     cursored: RefCell<HashSet<NodeId>>,
+    /// The elements it has programs draw, by its numbers for them.
+    drawn: RefCell<std::collections::HashMap<u64, crate::drawing::Drawn>>,
     /// Whether, made for a call, what it ran is done.
     done: Cell<bool>,
     /// The resources of other extensions' it holds (`State::held`).

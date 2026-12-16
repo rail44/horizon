@@ -549,6 +549,15 @@ pub fn copy(text: String) {
     });
 }
 
+/// From [`each_layout`](crate::each_layout) work: tells the window the
+/// pointer's shape again, the `cursor` of what is under it having changed.
+/// blitz-dom tells it only as the pointer comes over something else.
+pub fn cursor_changed() {
+    write(|document| {
+        document.shell_provider.set_cursor(document.get_cursor());
+    });
+}
+
 /// Asks for the clipboard's text, which arrives as a paste.
 pub fn request_paste() {
     write(|document| {

@@ -185,6 +185,8 @@ async fn driven(
             modal: false,
             workspace: None,
             cursored: HashSet::new(),
+            drawings: 0,
+            drawn: std::collections::HashMap::new(),
             // (Its jobs are told apart from the first instance's.)
             jobs: 1 << 32,
             uses,

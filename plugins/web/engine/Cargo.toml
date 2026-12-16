@@ -1,0 +1,38 @@
+[package]
+name = "horizon-web-engine"
+description = "Draws a web page for the web extension: Blitz, in a process of its own."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# A workspace of its own (`scripts/web-engine.sh`): its Blitz is upstream's
+# main branch, where its browser is, not the release the shell is drawn
+# with, and neither's features reach the other's build.
+[workspace]
+
+[dependencies]
+horizon-drawing = { path = "../../../crates/horizon-drawing" }
+anyrender = "0.16"
+blitz-dom = { git = "https://github.com/DioxusLabs/blitz", rev = "65464e988936bcda2441eec9c28d488c793279eb", features = ["floats"] }
+blitz-html = { git = "https://github.com/DioxusLabs/blitz", rev = "65464e988936bcda2441eec9c28d488c793279eb" }
+blitz-net = { git = "https://github.com/DioxusLabs/blitz", rev = "65464e988936bcda2441eec9c28d488c793279eb", features = ["http2", "cookies"] }
+blitz-paint = { git = "https://github.com/DioxusLabs/blitz", rev = "65464e988936bcda2441eec9c28d488c793279eb" }
+blitz-traits = { git = "https://github.com/DioxusLabs/blitz", rev = "65464e988936bcda2441eec9c28d488c793279eb" }
+cursor-icon = "1"
+keyboard-types = "0.8"
+parley = "0.14"
+peniko = "0.6"
+serde_json = "1"
+smol_str = "0.3"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+url = "2.5"
+
+# As the shell's own workspace: laying out and shaping are in the
+# dependencies.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false

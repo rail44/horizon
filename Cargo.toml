@@ -22,6 +22,7 @@ members = [
     "crates/horizon-components",
     "crates/horizon-ui-macros",
     "crates/horizon-theme-css",
+    "crates/horizon-drawing",
     "plugins/markdown",
     "plugins/theme-settings",
     "plugins/wiki",
@@ -33,6 +34,7 @@ members = [
     "plugins/fixture",
     "plugins/fixture-provider",
     "plugins/agent",
+    "plugins/web",
 ]
 resolver = "3"
 # The DuckDB extensions are a sub-workspace (pinned to DuckDB's unstable C
@@ -40,7 +42,8 @@ resolver = "3"
 # agent runtime is one too: oi-kit pins an ACP schema the agent extension's
 # does not fit in one lockfile with (docs/agent-oikit-runtime-design.md);
 # `scripts/agent.sh` runs cargo over it.
-exclude = ["duckdb-ext", "agent"]
+# So is what draws the web extension's page, over a Blitz of its own.
+exclude = ["duckdb-ext", "agent", "plugins/web/engine"]
 
 # The one workspace-wide remoc pin (docs/remoc-adoption-design.md §1,
 # "remoc version policy"): exact version (`=`), reviewed against the remoc
@@ -105,6 +108,8 @@ publish = false
 [dependencies]
 horizon-ui = { path = "crates/horizon-ui" }
 horizon-components = { path = "crates/horizon-components" }
+# What a program that draws an element says and is told (`src/drawing.rs`).
+horizon-drawing = { path = "crates/horizon-drawing" }
 horizon-workspace = { path = "crates/horizon-workspace" }
 keyboard-types = "0.8"
 pulldown-cmark = "0.13"
@@ -195,6 +200,8 @@ horizon-wiki = { path = "crates/horizon-wiki" }
 horizon-board = { path = "crates/horizon-board" }
 # An image larger than the window, written for the image viewer's test.
 png = "0.18"
+# The pointer's shape, as the document tells the window (`tests/drawing.rs`).
+cursor-icon = "1"
 # A component written as text, for what the host says of one it cannot
 # take (`src/plugin_host/`).
 wat = "1"
