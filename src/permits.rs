@@ -59,7 +59,7 @@ impl Reach {
         match self {
             Self::Fetch { .. } => None,
             Self::Start { .. } => {
-                let located = crate::agent_program::located(Path::new(self.named()));
+                let located = crate::process::located(Path::new(self.named()));
                 located.is_file().then_some(located)
             }
         }

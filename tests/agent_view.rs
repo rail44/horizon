@@ -144,6 +144,7 @@ fn open_shell_reading(
     let opening = Opening {
         model,
         agent_program: Some(Arc::new(agents)),
+        starter: Some(Arc::new(horizon::process::Starter::default())),
         config,
         ..Opening::default()
     };
@@ -1641,6 +1642,7 @@ fn another_agents_program_is_started_once_its_person_permits_it() {
         &[],
         Opening {
             agent_program: Some(Arc::new(two_agents("other-session").0)),
+            starter: Some(Arc::new(horizon::process::Starter::default())),
             permits: Some(Arc::new(permits)),
             config,
             ..Opening::default()
@@ -1698,6 +1700,7 @@ fn another_agents_program_refused_is_not_started_and_is_asked_for_again() {
         &[],
         Opening {
             agent_program: Some(Arc::new(agents)),
+            starter: Some(Arc::new(horizon::process::Starter::default())),
             permits: Some(Arc::new(permits)),
             config,
             ..Opening::default()
@@ -1736,6 +1739,7 @@ fn sessions_of_an_agent_asked_for_at_once_are_refused_together() {
         &[],
         Opening {
             agent_program: Some(Arc::new(agents)),
+            starter: Some(Arc::new(horizon::process::Starter::default())),
             permits: Some(Arc::new(permits)),
             config,
             ..Opening::default()
@@ -1878,6 +1882,7 @@ fn with_a_registry(digest: Option<&str>, named: &[&str]) -> Registry {
         &[],
         Opening {
             agent_program: Some(Arc::new(agents)),
+            starter: Some(Arc::new(horizon::process::Starter::default())),
             fetcher: Some(fetcher),
             config,
             settings_file: Some(settings.clone()),
@@ -3084,6 +3089,7 @@ fn paint_the_list_of_agents() {
         &[],
         Opening {
             agent_program: Some(Arc::new(agents)),
+            starter: Some(Arc::new(horizon::process::Starter::default())),
             config,
             ..Opening::default()
         },

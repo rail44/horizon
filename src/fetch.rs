@@ -6,14 +6,15 @@
 use std::io::Read;
 use std::sync::Arc;
 
-use crate::agent_program::Output;
-
 /// A request as the extension sent it: its whole body read.
 pub type Request = http::Request<Vec<u8>>;
 
+/// An answer's body, as it comes: bytes, then none where the body ends.
+pub type Body = tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>;
+
 /// What a request was answered with: the body as it comes, which ends
 /// where the body does, or where the connection does before it.
-pub type Answer = http::Response<Output>;
+pub type Answer = http::Response<Body>;
 
 /// Makes one request; blocks until it is answered.
 pub type Fetcher = Arc<dyn Fn(Request) -> Result<Answer, String> + Send + Sync>;

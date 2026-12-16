@@ -1360,6 +1360,7 @@ fn an_extension_starts_the_agents_program_and_speaks_with_it() {
         agent_program: Some(Arc::new(horizon::agent_program::AgentProgram::own(
             PathBuf::from("cat"),
         ))),
+        starter: Some(Arc::new(horizon::process::Starter::default())),
         ..Opening::default()
     });
     opened.new_fixture("program");
@@ -1386,6 +1387,7 @@ fn what_an_extension_reaches_for_twice_is_asked_once() {
         agent_program: Some(Arc::new(horizon::agent_program::AgentProgram::own(
             PathBuf::from("cat"),
         ))),
+        starter: Some(Arc::new(horizon::process::Starter::default())),
         ..Opening::default()
     });
     // (Two panes of the view, each starting the program; their states are
@@ -1811,7 +1813,11 @@ fn what_an_extensions_command_answers_or_refuses_is_the_answer() {
 /// own, which is given too. The agent reads its places from the
 /// environment it inherits: a test that calls this is the only one in its
 /// process.
-fn offline_agent() -> (PathBuf, Arc<horizon::agent_program::AgentProgram>) {
+fn offline_agent() -> (
+    PathBuf,
+    Arc<horizon::agent_program::AgentProgram>,
+    Arc<horizon::process::Starter>,
+) {
     let root = support::package_dir();
     let program = root.join("target/debug/rad-agent");
     assert!(
@@ -1841,11 +1847,12 @@ fn offline_agent() -> (PathBuf, Arc<horizon::agent_program::AgentProgram>) {
         std::env::set_var("RAD_AGENT_SESSIONS_DIR", dir.join("sessions"));
         std::env::set_var("XDG_DATA_HOME", dir.join("data"));
     }
-    let program = Arc::new(horizon::agent_program::AgentProgram {
+    let program = Arc::new(horizon::agent_program::AgentProgram::own(program));
+    let starter = Arc::new(horizon::process::Starter {
         log: Some(dir.join("agent.log")),
-        ..horizon::agent_program::AgentProgram::own(program)
+        ..horizon::process::Starter::default()
     });
-    (dir, program)
+    (dir, program, starter)
 }
 
 /// An agent session of the workspace, through the agent extension that
@@ -1854,7 +1861,7 @@ fn offline_agent() -> (PathBuf, Arc<horizon::agent_program::AgentProgram>) {
 /// with it from the command line, told `hello`: the shell, the agent's
 /// directory, the agent's name for the session and the workspace's.
 fn an_agent_session() -> (Opened, PathBuf, String, SessionId) {
-    let (dir, program) = offline_agent();
+    let (dir, program, starter) = offline_agent();
     let mut config = support::permitting("agent", &program);
     let entry = toml::to_string(&toml::Table::from_iter([(
         "command".to_string(),
@@ -1866,6 +1873,7 @@ fn an_agent_session() -> (Opened, PathBuf, String, SessionId) {
         extensions: vec![built("agent"), built("sessions")],
         config,
         agent_program: Some(program),
+        starter: Some(starter),
         ..Opening::default()
     });
     let answer = opened.answered(
@@ -1951,11 +1959,12 @@ fn an_agent_session_terminated_is_let_go_of() {
 /// and not asked for again.
 #[test]
 fn an_agent_session_the_agent_has_not_is_out_of_reach() {
-    let (_dir, program) = offline_agent();
+    let (_dir, program, starter) = offline_agent();
     let opened = open_with(Opening {
         extensions: vec![built("agent")],
         config: support::permitting("agent", &program),
         agent_program: Some(program),
+        starter: Some(starter),
         ..Opening::default()
     });
     let gone = SessionId::new();
@@ -1976,11 +1985,12 @@ fn an_agent_session_the_agent_has_not_is_out_of_reach() {
 /// instance started, and is sent to there.
 #[test]
 fn an_agent_session_goes_on_when_its_extension_is_used_from_a_file() {
-    let (dir, program) = offline_agent();
+    let (dir, program, starter) = offline_agent();
     let opened = open_with(Opening {
         extensions: vec![built("agent")],
         config: support::permitting("agent", &program),
         agent_program: Some(program),
+        starter: Some(starter),
         ..Opening::default()
     });
     let answer = opened.answered(
@@ -2038,11 +2048,12 @@ fn an_agent_session_goes_on_when_its_extension_is_used_from_a_file() {
 /// keeps the session, its title what it was first sent.
 #[test]
 fn the_agent_extension_starts_a_session_another_extension_prompts() {
-    let (dir, program) = offline_agent();
+    let (dir, program, starter) = offline_agent();
     let opened = open_with(Opening {
         extensions: vec![fixture(), built("agent")],
         config: support::permitting("agent", &program),
         agent_program: Some(program),
+        starter: Some(starter),
         ..Opening::default()
     });
     opened.new_fixture("agent");

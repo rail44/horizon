@@ -23,6 +23,7 @@ pub(super) struct Making {
     /// The most memory it may take.
     pub(super) memory: usize,
     pub(super) agent_program: Option<Arc<crate::agent_program::AgentProgram>>,
+    pub(super) starter: Option<Arc<crate::process::Starter>>,
     pub(super) permits: Option<Reaching>,
     /// Where the first instance leaves what it asks, and this one too.
     pub(super) left: Arc<Mutex<Left>>,
@@ -151,6 +152,7 @@ async fn driven(
         uses,
         memory,
         agent_program,
+        starter,
         permits,
         left,
         held,
@@ -191,6 +193,7 @@ async fn driven(
             held,
             laid_out: LaidOut::default(),
             agent_program,
+            starter,
             writable,
             permits,
             background: Some(waker),

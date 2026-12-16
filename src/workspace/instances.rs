@@ -209,9 +209,11 @@ impl Shell {
             }),
             provided: Some(self.provided_asks()),
             finder: Some(self.finder_asks(extension.name)),
-            // (What starts Horizon's own agent and its MCP servers, for
-            // one that starts programs.)
+            // (What starts Horizon's own agent and its MCP servers, and
+            // what starts the processes it asks for, for one that starts
+            // programs.)
             agent_program: (kept.agent_program.clone()).filter(|_| extension.reaches.start),
+            starter: (kept.starter.clone()).filter(|_| extension.reaches.start),
             permits: Some(self.permit_asks(extension)),
         };
         // (The shell's, not that of whatever asked first: the instance

@@ -359,6 +359,8 @@ pub struct Opening {
     pub notify: Option<Notify>,
     /// The agent's program, for the extension that is its client.
     pub agent_program: Option<Arc<crate::agent_program::AgentProgram>>,
+    /// What starts the processes an extension asks for.
+    pub starter: Option<Arc<crate::process::Starter>>,
     /// What each extension is permitted to reach outside the page, and
     /// the file what is permitted later is written to. None: what
     /// `config` permits, with what is permitted later kept nowhere.
@@ -395,6 +397,7 @@ impl Default for Opening {
             open_url: None,
             notify: None,
             agent_program: None,
+            starter: None,
             permits: None,
             fetcher: None,
             reload_terminals: None,
@@ -579,6 +582,7 @@ struct Kept {
     open_url: OpenUrl,
     notify: Option<Notify>,
     agent_program: Option<Arc<crate::agent_program::AgentProgram>>,
+    starter: Option<Arc<crate::process::Starter>>,
     reload_terminals: Option<ReloadTerminals>,
     reloading: Cell<Option<Reloading>>,
     /// The agent sessions this shell started that the agent has not named
@@ -1568,6 +1572,7 @@ fn open(spawn: Spawn, opening: Opening) -> Shell {
             open_url: opening.open_url.unwrap_or_else(|| Rc::new(|_| {})),
             notify: opening.notify,
             agent_program: opening.agent_program,
+            starter: opening.starter,
             reload_terminals: opening.reload_terminals,
             reloading: Cell::new(None),
             unnamed: RefCell::default(),
