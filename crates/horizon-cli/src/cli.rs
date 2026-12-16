@@ -74,7 +74,6 @@ pub enum Subcommand {
     TerminateSession {
         session_id: String,
     },
-    TerminateAllDetached,
     Approve {
         session_id: String,
         occurrence_id: String,
@@ -119,15 +118,6 @@ pub enum Subcommand {
         session_id: String,
         level: String,
     },
-    /// Has `horizon-terminald` hand every terminal to its next image, the
-    /// rebuilt binary (`docs/terminald-handover-design.md`).
-    ReloadTerminalRuntime,
-    ReloadConfig,
-    /// Opens a new terminal tab whose cwd is the active session's directory
-    /// -- a bare invoke
-    /// like `ReloadConfig`, since v1 always targets
-    /// "whichever session is active", never a client-supplied id.
-    OpenTerminalInSessionDirectory,
     Sessions,
     State,
     /// `extension use <file>`: the extension whose component is `file`
@@ -182,16 +172,12 @@ Subcommands:\n  \
       new <extension's name> [<argument>...]\n  \
   attach <session-id> [--active]\n  \
   terminate-session <session-id>\n  \
-  terminate-all-detached\n  \
   approve <session-id> <occurrence-id>\n  \
   deny <session-id> <occurrence-id> [--reason <text>]\n  \
   cancel-turn <session-id>\n  \
   send <session-id> [text]\n  \
   set-model <session-id> <provider> <model>\n  \
   set-effort <session-id> <level>\n  \
-  reload-terminal-runtime\n  \
-  reload-config\n  \
-  open-terminal-in-session-directory\n  \
   sessions\n  \
   state\n  \
   extension use <extension.wasm>\n  \
@@ -202,7 +188,10 @@ Subcommands:\n  \
       lets go of what `extension use` put in: the one named, or all\n  \
   extension list\n  \
       the extensions loaded, and where each is from\n  \
-  <command>    a command of the plugin the cursor's pane shows";
+  <command>    a command of the shell's or the plugin the cursor's pane\n  \
+      shows (reload-config, reload-terminal-runtime,\n  \
+      open-terminal-in-session-directory, terminate-all-detached-sessions,\n  \
+      back, ...)";
 
 /// Parses `argv` (already stripped of `argv[0]`). Global flags
 /// (`--socket`/`--json`/`--yes`/`--prompt`/`--split`/`--active`)
@@ -260,10 +249,6 @@ pub fn parse(args: &[String]) -> Result<ParsedArgs, UsageError> {
             reject_extra(&mut positionals, "terminate-session")?;
             Subcommand::TerminateSession { session_id }
         }
-        "terminate-all-detached" => {
-            reject_extra(&mut positionals, "terminate-all-detached")?;
-            Subcommand::TerminateAllDetached
-        }
         "approve" => {
             let session_id = next_required(&mut positionals, "approve", "session-id")?;
             let occurrence_id = next_required(&mut positionals, "approve", "occurrence-id")?;
@@ -310,18 +295,6 @@ pub fn parse(args: &[String]) -> Result<ParsedArgs, UsageError> {
             let level = next_required(&mut positionals, "set-effort", "level")?;
             reject_extra(&mut positionals, "set-effort")?;
             Subcommand::SetEffort { session_id, level }
-        }
-        "reload-terminal-runtime" => {
-            reject_extra(&mut positionals, "reload-terminal-runtime")?;
-            Subcommand::ReloadTerminalRuntime
-        }
-        "reload-config" => {
-            reject_extra(&mut positionals, "reload-config")?;
-            Subcommand::ReloadConfig
-        }
-        "open-terminal-in-session-directory" => {
-            reject_extra(&mut positionals, "open-terminal-in-session-directory")?;
-            Subcommand::OpenTerminalInSessionDirectory
         }
         "sessions" => {
             reject_extra(&mut positionals, "sessions")?;
@@ -697,8 +670,13 @@ mod tests {
 
     #[test]
     fn parses_yes_flag_after_the_subcommand() {
-        let parsed = parse(&args(&["terminate-all-detached", "--yes"])).unwrap();
-        assert_eq!(parsed.subcommand, Subcommand::TerminateAllDetached);
+        let parsed = parse(&args(&["terminate-all-detached-sessions", "--yes"])).unwrap();
+        assert_eq!(
+            parsed.subcommand,
+            Subcommand::PluginCommand {
+                name: "terminate-all-detached-sessions".to_string()
+            }
+        );
         assert!(parsed.global.yes);
     }
 
@@ -836,28 +814,35 @@ mod tests {
     }
 
     #[test]
-    fn parses_cancel_turn_and_reload() {
+    fn parses_cancel_turn_and_shell_commands_through_the_generic_path() {
         assert_eq!(
             parse(&args(&["cancel-turn", "s-1"])).unwrap().subcommand,
             Subcommand::CancelTurn {
                 session_id: "s-1".to_string()
             }
         );
+        for name in [
+            "reload-terminal-runtime",
+            "reload-config",
+            "open-terminal-in-session-directory",
+            "terminate-all-detached-sessions",
+        ] {
+            assert_eq!(
+                parse(&args(&[name])).unwrap().subcommand,
+                Subcommand::PluginCommand {
+                    name: name.to_string()
+                },
+                "{name}"
+            );
+        }
+        // (The old dedicated name is not an alias for the command model's.)
         assert_eq!(
-            parse(&args(&["reload-terminal-runtime"]))
+            parse(&args(&["terminate-all-detached"]))
                 .unwrap()
                 .subcommand,
-            Subcommand::ReloadTerminalRuntime
-        );
-        assert_eq!(
-            parse(&args(&["reload-config"])).unwrap().subcommand,
-            Subcommand::ReloadConfig
-        );
-        assert_eq!(
-            parse(&args(&["open-terminal-in-session-directory"]))
-                .unwrap()
-                .subcommand,
-            Subcommand::OpenTerminalInSessionDirectory
+            Subcommand::PluginCommand {
+                name: "terminate-all-detached".to_string()
+            }
         );
     }
 

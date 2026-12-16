@@ -7,7 +7,7 @@ use horizon_control::contract::{
 };
 use horizon_control::host::executor::{ControlRequest, error_body};
 use horizon_shell_runtime::control_invoke::{self, Command};
-use horizon_workspace::commands::{CommandId, core_commands};
+use horizon_workspace::commands::core_commands;
 use horizon_workspace::types::{Attention, SessionActivity};
 use horizon_workspace::{PaneId, PluginPane, SessionId, SessionKind, Workspace, parse_session_id};
 
@@ -140,14 +140,6 @@ impl Shell {
                 true => done,
                 false => Err("unknown session".to_string()),
             },
-            Command::TerminateAllDetached => {
-                self.execute(CommandId::TerminateAllDetachedSessions);
-                done
-            }
-            Command::Execute(command) => {
-                self.execute(command);
-                done
-            }
             Command::New {
                 plugin,
                 arguments,
@@ -424,10 +416,7 @@ fn state_flags(activity: Option<&SessionActivity>) -> (bool, bool) {
 fn destructive_commands() -> Vec<String> {
     (core_commands().into_iter())
         .filter(|spec| spec.destructive)
-        .filter_map(|spec| match spec.id {
-            CommandId::TerminateAllDetachedSessions => Some("terminate-all-detached".to_string()),
-            _ => None,
-        })
+        .map(|spec| spec.name.to_string())
         .chain(std::iter::once("terminate-session".to_string()))
         .collect()
 }
@@ -486,5 +475,17 @@ mod tests {
         assert_eq!(state_flags(Some(&approving)), (true, false));
         let running = agent("running-a-tool");
         assert_eq!(state_flags(Some(&running)), (false, true));
+    }
+
+    #[test]
+    fn destructive_commands_names_every_destructive_shell_command_and_terminate_session() {
+        assert_eq!(
+            destructive_commands(),
+            vec![
+                "terminate-active-session".to_string(),
+                "terminate-all-detached-sessions".to_string(),
+                "terminate-session".to_string(),
+            ]
+        );
     }
 }

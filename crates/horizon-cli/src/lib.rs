@@ -175,23 +175,23 @@ pub fn run(
         return error_exit(stderr, err);
     }
 
-    if commands::is_destructive(&parsed.subcommand) {
-        let name = commands::external_name(&parsed.subcommand);
-        let state = match conn.query_state() {
-            Ok(state) => state,
-            Err(err) => return error_exit(stderr, err),
-        };
-        if state.destructive_commands.iter().any(|c| c == name)
-            && let Err(message) = confirm::resolve(parsed.global.yes, stdin_is_tty, name, ask)
-        {
-            return error_exit(stderr, message);
-        }
+    let name = commands::external_name(&parsed.subcommand);
+    let state = match conn.query_state() {
+        Ok(state) => state,
+        Err(err) => return error_exit(stderr, err),
+    };
+    if state.destructive_commands.iter().any(|c| c == name)
+        && let Err(message) = confirm::resolve(parsed.global.yes, stdin_is_tty, name, ask)
+    {
+        return error_exit(stderr, message);
     }
 
     // The issuer session id (from `HORIZON_SESSION_ID`) is carried as the
-    // `"issuer"` wire key so the shell can parent the new session to the
-    // dispatching pane rather than the focused pane (issue 013). An empty
-    // string is treated as absent -- it is not a valid session id.
+    // `"issuer"` wire key so the shell can start the new session where the
+    // issuer is (a hosted session in the issuer's directory, a terminal in
+    // the working directory of the issuer's process); there is no parent
+    // relation, and an explicit split target wins over it. An empty string
+    // is treated as absent -- it is not a valid session id.
     let issuer = env_session_id.as_deref().filter(|value| !value.is_empty());
     let request = commands::to_request(&parsed.subcommand, resolved_split.as_deref(), issuer);
     match conn.send_request(request) {

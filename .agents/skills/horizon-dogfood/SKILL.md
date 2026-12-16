@@ -77,7 +77,9 @@ without a working sandbox (no Fence, or Linux without `bwrap`/`socat`),
 every `bash` call asks and an approved one runs once on the host.
 
 **Inspect the work.** `horizon open-terminal-in-session-directory`
-opens a terminal in the *active* session's directory; or `cd` to the
+opens a terminal in the *active* session's directory (shell commands
+such as this, `reload-config` and `reload-terminal-runtime` are run by
+their command-model names); or `cd` to the
 worktree yourself and use `git diff`/`git log` — every tier-1 write is
 an ordinary commit-able change on the session's branch.
 

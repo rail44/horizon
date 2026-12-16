@@ -70,6 +70,36 @@ fn our_hello_ack() -> EnvelopeBody {
     })
 }
 
+/// The state the client asks for before every request, with nothing
+/// destructive listed.
+fn neutral_state() -> EnvelopeBody {
+    EnvelopeBody::State(State {
+        tab_count: 0,
+        visible_pane_count: 0,
+        has_active_session: false,
+        detached_session_count: 0,
+        has_pending_approval: false,
+        has_turn_in_flight: false,
+        destructive_commands: vec![],
+    })
+}
+
+/// Answers the state query `horizon_cli::run` sends first, then reads the
+/// request the invocation itself makes.
+fn answer_state_and_read_request(
+    reader: &mut impl std::io::BufRead,
+    writer: &mut impl std::io::Write,
+) -> Envelope {
+    let state = wire::read_envelope(reader).unwrap().unwrap();
+    assert!(
+        matches!(&state.body, EnvelopeBody::Query(query) if query.what == "state"),
+        "expected the state query, got {:?}",
+        state.body
+    );
+    wire::write_envelope(writer, &Envelope::new(state.id, neutral_state())).unwrap();
+    wire::read_envelope(reader).unwrap().unwrap()
+}
+
 /// Runs `horizon_cli::run` with a fixed, never-asked confirmation callback
 /// (tests that need the interactive path pass their own `ask` inline
 /// instead) and returns `(exit_code, stdout, stderr)`.
@@ -143,15 +173,18 @@ fn sessions_query_round_trips_through_the_handshake() {
     stub_server(
         socket_path.clone(),
         our_hello_ack(),
-        vec![EnvelopeBody::Sessions(Sessions {
-            sessions: vec![SessionEntry {
-                session_id: "s-1".to_string(),
-                kind: "agent".to_string(),
-                attached: true,
-                title: "agent: fix bug".to_string(),
-                activity: None,
-            }],
-        })],
+        vec![
+            neutral_state(),
+            EnvelopeBody::Sessions(Sessions {
+                sessions: vec![SessionEntry {
+                    session_id: "s-1".to_string(),
+                    kind: "agent".to_string(),
+                    attached: true,
+                    title: "agent: fix bug".to_string(),
+                    activity: None,
+                }],
+            }),
+        ],
     );
 
     let (code, stdout, stderr) = run_ctl(&["sessions"], &socket_path, false);
@@ -167,15 +200,18 @@ fn state_query_supports_json_output() {
     stub_server(
         socket_path.clone(),
         our_hello_ack(),
-        vec![EnvelopeBody::State(State {
-            tab_count: 2,
-            visible_pane_count: 3,
-            has_active_session: true,
-            detached_session_count: 1,
-            has_pending_approval: false,
-            has_turn_in_flight: true,
-            destructive_commands: vec!["terminate-session".to_string()],
-        })],
+        vec![
+            neutral_state(),
+            EnvelopeBody::State(State {
+                tab_count: 2,
+                visible_pane_count: 3,
+                has_active_session: true,
+                detached_session_count: 1,
+                has_pending_approval: false,
+                has_turn_in_flight: true,
+                destructive_commands: vec!["terminate-session".to_string()],
+            }),
+        ],
     );
 
     let (code, stdout, stderr) = run_ctl(&["--json", "state"], &socket_path, false);
@@ -192,7 +228,7 @@ fn invoke_new_terminal_reports_ok() {
     stub_server(
         socket_path.clone(),
         our_hello_ack(),
-        vec![EnvelopeBody::Ok { session_id: None }],
+        vec![neutral_state(), EnvelopeBody::Ok { session_id: None }],
     );
 
     let (code, stdout, stderr) = run_ctl(&["new", "terminal"], &socket_path, false);
@@ -217,7 +253,7 @@ fn new_agent_with_prompt_reaches_the_server_and_reports_ok() {
         let hello = wire::read_envelope(&mut reader).unwrap().unwrap();
         wire::write_envelope(&mut writer, &Envelope::new(hello.id, our_hello_ack())).unwrap();
 
-        let request = wire::read_envelope(&mut reader).unwrap().unwrap();
+        let request = answer_state_and_read_request(&mut reader, &mut writer);
         if let EnvelopeBody::Invoke(invoke) = request.body {
             *received_command_clone.lock().unwrap() = Some((invoke.command, invoke.args));
         }
@@ -265,9 +301,12 @@ fn new_agent_reports_created_session_id_in_json_output() {
     stub_server(
         socket_path.clone(),
         our_hello_ack(),
-        vec![EnvelopeBody::Ok {
-            session_id: Some("00000000-0000-0000-0000-000000000001".to_string()),
-        }],
+        vec![
+            neutral_state(),
+            EnvelopeBody::Ok {
+                session_id: Some("00000000-0000-0000-0000-000000000001".to_string()),
+            },
+        ],
     );
 
     let (code, stdout, stderr) = run_ctl(&["--json", "new", "agent"], &socket_path, false);
@@ -309,9 +348,12 @@ fn server_error_reply_is_reported_and_exits_with_a_server_error_code() {
     stub_server(
         socket_path.clone(),
         our_hello_ack(),
-        vec![EnvelopeBody::Error(ErrorMessage {
-            message: "no such session".to_string(),
-        })],
+        vec![
+            neutral_state(),
+            EnvelopeBody::Error(ErrorMessage {
+                message: "no such session".to_string(),
+            }),
+        ],
     );
 
     let (code, _stdout, stderr) = run_ctl(&["cancel-turn", "s-1"], &socket_path, false);
@@ -356,11 +398,11 @@ fn destructive_subcommand_without_yes_is_refused_when_not_a_tty() {
             detached_session_count: 1,
             has_pending_approval: false,
             has_turn_in_flight: false,
-            destructive_commands: vec!["terminate-all-detached".to_string()],
+            destructive_commands: vec!["terminate-all-detached-sessions".to_string()],
         })],
     );
 
-    let (code, stdout, stderr) = run_ctl(&["terminate-all-detached"], &socket_path, false);
+    let (code, stdout, stderr) = run_ctl(&["terminate-all-detached-sessions"], &socket_path, false);
     assert_eq!(code, 1);
     assert!(stdout.is_empty());
     assert!(stderr.contains("--yes"), "stderr: {stderr}");
@@ -382,13 +424,17 @@ fn destructive_subcommand_with_yes_proceeds_without_a_tty() {
                 detached_session_count: 1,
                 has_pending_approval: false,
                 has_turn_in_flight: false,
-                destructive_commands: vec!["terminate-all-detached".to_string()],
+                destructive_commands: vec!["terminate-all-detached-sessions".to_string()],
             }),
             EnvelopeBody::Ok { session_id: None },
         ],
     );
 
-    let (code, stdout, stderr) = run_ctl(&["terminate-all-detached", "--yes"], &socket_path, false);
+    let (code, stdout, stderr) = run_ctl(
+        &["terminate-all-detached-sessions", "--yes"],
+        &socket_path,
+        false,
+    );
     assert_eq!(code, 0, "stderr: {stderr}");
     assert_eq!(stdout, "OK\n");
 
@@ -439,7 +485,7 @@ fn destructive_subcommand_on_a_tty_asks_and_honors_the_answer() {
                 detached_session_count: 1,
                 has_pending_approval: false,
                 has_turn_in_flight: false,
-                destructive_commands: vec!["terminate-all-detached".to_string()],
+                destructive_commands: vec!["terminate-all-detached-sessions".to_string()],
             }),
             EnvelopeBody::Ok { session_id: None },
         ],
@@ -448,7 +494,7 @@ fn destructive_subcommand_on_a_tty_asks_and_honors_the_answer() {
     let mut asked_for = None;
     let mut stdin = std::io::empty();
     let (code, stdout, stderr) = run_ctl_with_ask(
-        &["terminate-all-detached"],
+        &["terminate-all-detached-sessions"],
         &socket_path,
         true,
         &mut stdin,
@@ -459,7 +505,10 @@ fn destructive_subcommand_on_a_tty_asks_and_honors_the_answer() {
     );
     assert_eq!(code, 0, "stderr: {stderr}");
     assert_eq!(stdout, "OK\n");
-    assert_eq!(asked_for.as_deref(), Some("terminate-all-detached"));
+    assert_eq!(
+        asked_for.as_deref(),
+        Some("terminate-all-detached-sessions")
+    );
 
     let _ = std::fs::remove_file(&socket_path);
 }
@@ -504,8 +553,8 @@ fn a_socket_with_no_listener_is_a_clear_connection_error_not_a_panic() {
 #[test]
 fn new_agent_carries_the_issuer_session_id_in_the_wire_args() {
     // Issue 013: the CLI must carry the dispatching pane's session id
-    // (HORIZON_SESSION_ID) as the "issuer" wire key so the shell parents
-    // the new session to the issuer, not the focused pane.
+    // (HORIZON_SESSION_ID) as the "issuer" wire key so the shell starts
+    // the new session where the issuer is, not where the focused pane is.
     let socket_path = temp_socket_path("new-agent-issuer");
     let listener = UnixListener::bind(&socket_path).expect("bind stub socket");
     let received_command: std::sync::Arc<std::sync::Mutex<Option<(String, serde_json::Value)>>> =
@@ -519,7 +568,7 @@ fn new_agent_carries_the_issuer_session_id_in_the_wire_args() {
         let hello = wire::read_envelope(&mut reader).unwrap().unwrap();
         wire::write_envelope(&mut writer, &Envelope::new(hello.id, our_hello_ack())).unwrap();
 
-        let request = wire::read_envelope(&mut reader).unwrap().unwrap();
+        let request = answer_state_and_read_request(&mut reader, &mut writer);
         if let EnvelopeBody::Invoke(invoke) = request.body {
             *received_command_clone.lock().unwrap() = Some((invoke.command, invoke.args));
         }
@@ -587,7 +636,7 @@ fn send_with_text_arg_reaches_the_server_and_reports_ok() {
         let hello = wire::read_envelope(&mut reader).unwrap().unwrap();
         wire::write_envelope(&mut writer, &Envelope::new(hello.id, our_hello_ack())).unwrap();
 
-        let request = wire::read_envelope(&mut reader).unwrap().unwrap();
+        let request = answer_state_and_read_request(&mut reader, &mut writer);
         if let EnvelopeBody::Invoke(invoke) = request.body {
             *received_command_clone.lock().unwrap() = Some((invoke.command, invoke.args));
         }
@@ -641,7 +690,7 @@ fn send_without_text_arg_reads_stdin_for_the_body() {
         let hello = wire::read_envelope(&mut reader).unwrap().unwrap();
         wire::write_envelope(&mut writer, &Envelope::new(hello.id, our_hello_ack())).unwrap();
 
-        let request = wire::read_envelope(&mut reader).unwrap().unwrap();
+        let request = answer_state_and_read_request(&mut reader, &mut writer);
         if let EnvelopeBody::Invoke(invoke) = request.body {
             *received_command_clone.lock().unwrap() = Some((invoke.command, invoke.args));
         }

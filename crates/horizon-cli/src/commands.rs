@@ -20,41 +20,26 @@ pub enum Request {
 }
 
 /// The stable external name for a subcommand -- identical to the CLI
-/// subcommand string by construction (task spec: "外部名と1:1").
-pub fn external_name(subcommand: &Subcommand) -> &'static str {
+/// subcommand string by construction (task spec: "外部名と1:1"). A generic
+/// command's external name is the command name given.
+pub fn external_name(subcommand: &Subcommand) -> &str {
     match subcommand {
         Subcommand::New { .. } => "new",
-        Subcommand::PluginCommand { .. } => "plugin-command",
+        Subcommand::PluginCommand { name } => name,
         Subcommand::Attach { .. } => "attach",
         Subcommand::TerminateSession { .. } => "terminate-session",
-        Subcommand::TerminateAllDetached => "terminate-all-detached",
         Subcommand::Approve { .. } => "approve",
         Subcommand::Deny { .. } => "deny",
         Subcommand::CancelTurn { .. } => "cancel-turn",
         Subcommand::Send { .. } => "send",
         Subcommand::SetModel { .. } => "set-model",
         Subcommand::SetEffort { .. } => "set-effort",
-        Subcommand::ReloadTerminalRuntime => "reload-terminal-runtime",
-        Subcommand::ReloadConfig => "reload-config",
-        Subcommand::OpenTerminalInSessionDirectory => "open-terminal-in-session-directory",
         Subcommand::Sessions => "sessions",
         Subcommand::State => "state",
         Subcommand::ExtensionUse { .. } => "extension-use",
         Subcommand::ExtensionReset { .. } => "extension-reset",
         Subcommand::ExtensionList => "extensions",
     }
-}
-
-/// Whether this subcommand is even a *candidate* for the design doc's
-/// client-side destructive confirmation -- independent of whether the
-/// server currently lists it in `State::destructive_commands` (checked at
-/// runtime; see `crate::run`). Only the two subcommands the task spec calls
-/// out ever require the check.
-pub fn is_destructive(subcommand: &Subcommand) -> bool {
-    matches!(
-        subcommand,
-        Subcommand::TerminateSession { .. } | Subcommand::TerminateAllDetached
-    )
 }
 
 /// Builds the wire request for `subcommand`. `resolved_split` is
@@ -66,11 +51,15 @@ pub fn is_destructive(subcommand: &Subcommand) -> bool {
 /// principle); every other subcommand ignores this parameter. `issuer` is
 /// the session id of the pane that launched this CLI invocation (from
 /// `HORIZON_SESSION_ID`), carried as the `"issuer"` wire key so the shell
-/// can parent the new session to the issuer rather than the focused pane
-/// (issue 013); `None` (no `HORIZON_SESSION_ID`, or it is empty) omits the
-/// key, and the new session becomes a root. `args` interpretation on the
-/// server side is entirely its own concern (per [`Invoke`]'s doc comment);
-/// this function's only job is to fill it in consistently.
+/// can start the new session where the issuer is: a hosted session in the
+/// issuer's directory (the repository when the issuer works in a linked
+/// worktree), a terminal in the working directory of the issuer's
+/// process, sampled by `horizon-terminald`. The new session is not
+/// parented to the issuer, and an explicit split target takes precedence
+/// over it. `None` (no `HORIZON_SESSION_ID`, or it is empty) omits the
+/// key. `args` interpretation on the server side is entirely its own
+/// concern (per [`Invoke`]'s doc comment); this function's only job is to
+/// fill it in consistently.
 pub fn to_request(
     subcommand: &Subcommand,
     resolved_split: Option<&str>,
@@ -103,7 +92,7 @@ pub fn to_request(
             invoke(command_name, args)
         }
         Subcommand::PluginCommand { name } => {
-            invoke(command_name, serde_json::json!({ "name": name }))
+            invoke("plugin-command", serde_json::json!({ "name": name }))
         }
         Subcommand::Attach {
             session_id,
@@ -116,7 +105,6 @@ pub fn to_request(
             command_name,
             serde_json::json!({ "session_id": session_id }),
         ),
-        Subcommand::TerminateAllDetached => invoke(command_name, serde_json::json!({})),
         // An agent session's verbs are the agent extension's commands
         // (board #114, 2026-11-28), each argument WAVE text.
         Subcommand::Approve {
@@ -152,9 +140,6 @@ pub fn to_request(
         Subcommand::SetEffort { session_id, level } => {
             agent_command(command_name, &[wave(session_id), wave(level)])
         }
-        Subcommand::ReloadTerminalRuntime => invoke(command_name, serde_json::json!({})),
-        Subcommand::ReloadConfig => invoke(command_name, serde_json::json!({})),
-        Subcommand::OpenTerminalInSessionDirectory => invoke(command_name, serde_json::json!({})),
         Subcommand::Sessions => query(command_name),
         Subcommand::State => query(command_name),
         Subcommand::ExtensionUse { file } => {
@@ -327,9 +312,8 @@ mod tests {
     }
 
     #[test]
-    fn new_is_not_destructive_and_keeps_its_external_name() {
+    fn new_keeps_its_external_name() {
         assert_eq!(external_name(&new_terminal(None, false)), "new");
-        assert!(!is_destructive(&new_terminal(None, false)));
     }
 
     #[test]
@@ -345,6 +329,22 @@ mod tests {
     }
 
     #[test]
+    fn a_shell_command_goes_through_the_generic_path_by_its_name() {
+        let command = Subcommand::PluginCommand {
+            name: "terminate-all-detached-sessions".to_string(),
+        };
+        assert_eq!(external_name(&command), "terminate-all-detached-sessions");
+        let Request::Invoke(invoke) = to_request(&command, None, None) else {
+            panic!("expected an invoke");
+        };
+        assert_eq!(invoke.command, "plugin-command");
+        assert_eq!(
+            invoke.args,
+            serde_json::json!({ "name": "terminate-all-detached-sessions" })
+        );
+    }
+
+    #[test]
     fn external_name_matches_the_cli_subcommand_string() {
         assert_eq!(external_name(&new_terminal(None, false)), "new");
         assert_eq!(
@@ -355,8 +355,10 @@ mod tests {
             "attach"
         );
         assert_eq!(
-            external_name(&Subcommand::TerminateAllDetached),
-            "terminate-all-detached"
+            external_name(&Subcommand::PluginCommand {
+                name: "reload-config".to_string(),
+            }),
+            "reload-config"
         );
         assert_eq!(external_name(&Subcommand::Sessions), "sessions");
         assert_eq!(external_name(&Subcommand::State), "state");
@@ -375,27 +377,6 @@ mod tests {
             }),
             "set-model"
         );
-    }
-
-    #[test]
-    fn only_the_two_terminate_subcommands_are_destructive_candidates() {
-        assert!(is_destructive(&Subcommand::TerminateAllDetached));
-        assert!(is_destructive(&Subcommand::TerminateSession {
-            session_id: "s-1".to_string()
-        }));
-        assert!(!is_destructive(&new_terminal(None, false)));
-        assert!(!is_destructive(&Subcommand::Attach {
-            session_id: "s-1".to_string(),
-            activate: false,
-        }));
-        assert!(!is_destructive(&Subcommand::CancelTurn {
-            session_id: "s-1".to_string()
-        }));
-        assert!(!is_destructive(&Subcommand::Sessions));
-        assert!(!is_destructive(&Subcommand::Send {
-            session_id: "s-1".to_string(),
-            text: None
-        }));
     }
 
     #[test]
@@ -515,51 +496,6 @@ mod tests {
                 serde_json::json!([r#""s-1""#, r#""high""#])
             )
         );
-    }
-
-    #[test]
-    fn reload_terminal_runtime_is_a_bare_invoke_named_like_its_command() {
-        // `docs/terminald-split-design.md` decision 3: the CLI verb is the
-        // external name of `CommandId::ReloadTerminalRuntime`, carries no
-        // arguments.
-        assert_eq!(
-            external_name(&Subcommand::ReloadTerminalRuntime),
-            "reload-terminal-runtime"
-        );
-        let Request::Invoke(invoke) = to_request(&Subcommand::ReloadTerminalRuntime, None, None)
-        else {
-            panic!("expected an invoke request");
-        };
-        assert_eq!(invoke.command, "reload-terminal-runtime");
-        assert_eq!(invoke.args, serde_json::json!({}));
-    }
-
-    #[test]
-    fn reload_config_is_a_bare_invoke() {
-        assert_eq!(external_name(&Subcommand::ReloadConfig), "reload-config");
-
-        let Request::Invoke(invoke) = to_request(&Subcommand::ReloadConfig, None, None) else {
-            panic!("expected an Invoke request");
-        };
-        assert_eq!(invoke.command, "reload-config");
-        assert_eq!(invoke.args, serde_json::json!({}));
-    }
-
-    #[test]
-    fn open_terminal_in_session_directory_is_a_bare_invoke() {
-        assert_eq!(
-            external_name(&Subcommand::OpenTerminalInSessionDirectory),
-            "open-terminal-in-session-directory"
-        );
-        assert!(!is_destructive(&Subcommand::OpenTerminalInSessionDirectory));
-
-        let Request::Invoke(invoke) =
-            to_request(&Subcommand::OpenTerminalInSessionDirectory, None, None)
-        else {
-            panic!("expected an Invoke request");
-        };
-        assert_eq!(invoke.command, "open-terminal-in-session-directory");
-        assert_eq!(invoke.args, serde_json::json!({}));
     }
 
     #[test]
