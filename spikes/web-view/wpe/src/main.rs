@@ -28,6 +28,7 @@ struct Arguments {
     out: PathBuf,
     profile: Option<PathBuf>,
     wheels: usize,
+    linger: Duration,
     probe: String,
 }
 
@@ -39,6 +40,7 @@ fn arguments() -> Arguments {
         out: PathBuf::from("out"),
         profile: None,
         wheels: 30,
+        linger: Duration::ZERO,
         probe: String::new(),
     };
     while let Some(name) = given.next() {
@@ -57,6 +59,7 @@ fn arguments() -> Arguments {
             "--out" => arguments.out = PathBuf::from(value()),
             "--profile" => arguments.profile = Some(PathBuf::from(value())),
             "--wheels" => arguments.wheels = value().parse().unwrap(),
+            "--linger" => arguments.linger = Duration::from_millis(value().parse().unwrap()),
             "--probe" => arguments.probe = std::fs::read_to_string(value()).expect("the probe"),
             other => panic!("unknown argument {other}"),
         }
@@ -247,6 +250,9 @@ fn main() {
     let complete = started.elapsed();
     settle(&seen, Duration::from_millis(1500), Duration::from_secs(20));
     let settled = started.elapsed();
+    // The page fetches the rest of its diff after it has gone quiet once.
+    let lingered = Instant::now();
+    spin(arguments.linger, || lingered.elapsed() >= arguments.linger);
     let read = save(&seen, arguments.out.join("loaded.png"));
     let after_load = resident();
     let probe = match arguments.probe.is_empty() {
@@ -279,6 +285,8 @@ fn main() {
         });
     }
     settle(&seen, Duration::from_millis(800), Duration::from_secs(10));
+    let lingered = Instant::now();
+    spin(arguments.linger, || lingered.elapsed() >= arguments.linger);
     save(&seen, arguments.out.join("scrolled.png"));
     let scrolled_to = evaluate(&webview, "window.scrollY");
 
