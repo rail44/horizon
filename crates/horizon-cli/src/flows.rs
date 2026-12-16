@@ -79,7 +79,7 @@ pub fn tools() -> Vec<(&'static str, &'static str, &'static str, Value, bool)> {
             "Answer a flow that stopped",
             "Answers the session of the step a flow stopped at. The flow goes on by how the \
              session's turn after the answer ends. Only a step that stopped is answered, and \
-             not one that failed.",
+             not one that failed. The session is told that an agent answered, not a person.",
             json!({
                 "type": "object",
                 "properties": {
@@ -94,6 +94,11 @@ pub fn tools() -> Vec<(&'static str, &'static str, &'static str, Value, bool)> {
         ),
     ]
 }
+
+/// What an answer given with `flow_answer` begins with: the session it is
+/// sent to has it as a user message.
+const ANSWERED_BY_AGENT: &str =
+    "This answer is from the agent session that started this flow. No person wrote it.";
 
 /// Carries out the tool `name` with `input` for a session working in
 /// `dir`, through the Horizon at `socket`: what it answers, or why not.
@@ -120,6 +125,7 @@ pub fn call(
         }
         "flow_answer" => {
             let (flow, step, text) = (needed("flow")?, needed("step")?, needed("text")?);
+            let text = format!("{ANSWERED_BY_AGENT}\n\n{text}");
             let answered = run(socket, "answer-flow", &[&flow, &step, &text])?;
             Ok(json!({"answered": answered}))
         }
@@ -207,4 +213,49 @@ fn unexpected(answered: EnvelopeBody) -> String {
 /// The control socket a server started by an agent reaches.
 pub fn socket() -> PathBuf {
     crate::cli::resolve_socket_path(None, std::env::var("HORIZON_SOCKET").ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::net::UnixListener;
+
+    use horizon_control::contract::{CONTROL_VERSION, Envelope, HelloAck};
+    use horizon_control::wire;
+
+    use super::*;
+
+    /// The session answered has the answer as a user message, which says
+    /// itself that no person wrote it.
+    #[test]
+    fn an_agents_answer_says_no_person_wrote_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("control.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let horizon = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let hello = wire::read_envelope(&mut reader).unwrap().unwrap();
+            let ack = EnvelopeBody::HelloAck(HelloAck {
+                control_version: CONTROL_VERSION,
+                binary_id: "test".to_string(),
+                capabilities: Vec::new(),
+            });
+            wire::write_envelope(&mut stream, &Envelope::new(hello.id, ack)).unwrap();
+            let asked = wire::read_envelope(&mut reader).unwrap().unwrap();
+            let text = "write".to_string();
+            let answered = EnvelopeBody::Answered { text };
+            wire::write_envelope(&mut stream, &Envelope::new(asked.id, answered)).unwrap();
+            asked.body
+        });
+        let input = json!({"flow": "f1", "step": "write", "text": "on main"});
+        let answered = call(&socket, dir.path(), None, "flow_answer", &input);
+        assert_eq!(answered, Ok(json!({"answered": "write"})));
+        let EnvelopeBody::Invoke(invoke) = horizon.join().unwrap() else {
+            panic!("no command");
+        };
+        assert_eq!(invoke.args["name"], "answer-flow");
+        let sent = invoke.args["arguments"][2].as_str().unwrap();
+        assert!(sent.contains("No person wrote it"), "{sent}");
+        assert!(sent.contains("on main"), "{sent}");
+    }
 }

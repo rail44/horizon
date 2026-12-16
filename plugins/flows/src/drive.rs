@@ -280,14 +280,16 @@ async fn done(running: Rc<Running>, step: String, next: Do) -> Record {
         } => (ask(&running, &step, &session, &marker, &prompt).await).map(|said| Record::Ended {
             step: step.clone(),
             said,
+            answer: None,
         }),
         Do::Await {
             session,
             marker,
             turn,
-        } => (answered(&running, &step, &session, &marker, turn).await).map(|said| Record::Ended {
+        } => (answered(&running, &step, &session, &marker, turn).await).map(|turn| Record::Ended {
             step: step.clone(),
-            said,
+            said: turn.said,
+            answer: Some(turn.asked),
         }),
         Do::Decide(question) => (decide(&question).await).map(|(outcome, sure, threshold)| {
             (running.flow.borrow()).decided(&step, &outcome, sure, threshold)
@@ -514,9 +516,8 @@ async fn ask(
     }
 }
 
-/// What the flow's session `name` says last in its turn `nth`, counted
-/// from the one of the prompt that carries `marker`, once that turn has
-/// ended: the flow stopped at `step`, and whoever answers the session
+/// The turn `nth` of the flow's session `name`, counted from the one of
+/// the prompt that carries `marker`, once it has ended: the flow stopped at `step`, and whoever answers the session
 /// prompts the turn.
 async fn answered(
     running: &Running,
@@ -524,7 +525,7 @@ async fn answered(
     name: &str,
     marker: &str,
     nth: usize,
-) -> Result<String, String> {
+) -> Result<turn::Ended, String> {
     // (A session the flow stopped at has been started, and asked.)
     let session = held(running, step, name, "").await?;
     let (past, mut coming) = session.messages();
@@ -535,10 +536,10 @@ async fn answered(
     for message in &seen {
         approvals.take_in(message);
     }
-    let mut said = turn::nth(&seen, marker, nth);
+    let mut turn = turn::nth(&seen, marker, nth);
     loop {
-        if let Some(said) = said {
-            return Ok(said);
+        if let Some(turn) = turn {
+            return Ok(turn);
         }
         let Some(message) = coming.next().await else {
             return Err(format!(
@@ -556,7 +557,7 @@ async fn answered(
         let idle = message["params"]["update"]["state"] == "idle";
         seen.push(message);
         if idle {
-            said = turn::nth(&seen, marker, nth);
+            turn = turn::nth(&seen, marker, nth);
         }
     }
 }

@@ -823,6 +823,18 @@ fn a_stopped_flow_goes_on_once_its_session_is_answered() {
             "session", "ended", "moved"
         ]
     );
+    // What it was answered is kept, and the reviewer, another session, is
+    // asked with it. (The scripted agent says its prompt back.)
+    let ended: Vec<Value> = (opened.log(session).into_iter())
+        .filter(|record| record["record"] == "ended")
+        .collect();
+    assert_eq!(ended[0].get("answer"), None);
+    assert_eq!(ended[1]["answer"], "on the main branch");
+    let reviewed = ended[2]["said"].as_str().unwrap_or_default();
+    assert!(
+        reviewed.contains("What it was answered:\n\non the main branch"),
+        "{reviewed}"
+    );
 }
 
 /// A step whose session waits for an approval is shown as waiting on its

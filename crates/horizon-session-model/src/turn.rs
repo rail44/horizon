@@ -50,13 +50,21 @@ pub fn after(messages: &[Value], marker: &str) -> Turn {
     }
 }
 
-/// What the agent said last in the turn `nth` of the session whose
-/// `messages` these are (in order), once that turn has ended; empty when
-/// it gave no message. A turn begins with a user message, and the turns
+/// A turn that has ended.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Ended {
+    /// The user message it began with.
+    pub asked: String,
+    /// The agent's last message in it, empty when it gave none.
+    pub said: String,
+}
+
+/// The turn `nth` of the session whose
+/// `messages` these are (in order), once it has ended. A turn begins with a user message, and the turns
 /// are counted from the one of the last user message with `marker` in
 /// it, which is turn 0. A turn has ended where the session went idle
 /// after it began, or another began.
-pub fn nth(messages: &[Value], marker: &str, nth: usize) -> Option<String> {
+pub fn nth(messages: &[Value], marker: &str, nth: usize) -> Option<Ended> {
     let updates: Vec<&Value> = (messages.iter())
         .filter(|message| message["method"] == "session/update")
         .map(|message| &message["params"]["update"])
@@ -66,20 +74,23 @@ pub fn nth(messages: &[Value], marker: &str, nth: usize) -> Option<String> {
     let first = users
         .iter()
         .rposition(|message| message.text.contains(marker))?;
-    let begins = users.get(first + nth)?.at;
+    let Message {
+        at: begins,
+        text: asked,
+        ..
+    } = users.get(first + nth)?;
     let next = users.get(first + nth + 1).map(|message| message.at);
-    let turn = &updates[begins..next.unwrap_or(updates.len())];
+    let turn = &updates[*begins..next.unwrap_or(updates.len())];
     let ended = match turn.iter().position(|update| is_idle(update)) {
         Some(ended) => ended,
         None => next.map(|_| turn.len())?,
     };
     let mut said = Vec::new();
     read_messages(&mut said, &turn[..ended], "agent");
-    Some(
-        said.last()
-            .map(|message| message.text.clone())
-            .unwrap_or_default(),
-    )
+    Some(Ended {
+        asked: asked.clone(),
+        said: (said.pop()).map(|message| message.text).unwrap_or_default(),
+    })
 }
 
 /// Whether the session rests after `message` (one of its own), no turn of
@@ -200,6 +211,13 @@ mod tests {
         update(json!({ "sessionUpdate": "state_update", "state": "idle" }))
     }
 
+    fn turn(asked: &str, said: &str) -> Option<Ended> {
+        Some(Ended {
+            asked: asked.to_string(),
+            said: said.to_string(),
+        })
+    }
+
     #[test]
     fn a_sessions_turns_are_counted_from_the_marked_prompts() {
         let mut messages = vec![
@@ -212,8 +230,8 @@ mod tests {
             idle(),
         ];
         assert_eq!(
-            nth(&messages, "(mark)", 0).as_deref(),
-            Some("which branch?")
+            nth(&messages, "(mark)", 0),
+            turn("do it (mark)", "which branch?")
         );
         // The turn after has not begun.
         assert_eq!(nth(&messages, "(mark)", 1), None);
@@ -222,10 +240,10 @@ mod tests {
         // Begun, it has not ended.
         assert_eq!(nth(&messages, "(mark)", 1), None);
         messages.push(idle());
-        assert_eq!(nth(&messages, "(mark)", 1).as_deref(), Some("done on main"));
+        assert_eq!(nth(&messages, "(mark)", 1), turn("main", "done on main"));
         assert_eq!(
-            nth(&messages, "(mark)", 0).as_deref(),
-            Some("which branch?")
+            nth(&messages, "(mark)", 0),
+            turn("do it (mark)", "which branch?")
         );
         assert_eq!(nth(&messages, "(none)", 0), None);
     }
@@ -247,8 +265,8 @@ mod tests {
             says("user", "u2", "main"),
         ];
         assert_eq!(
-            nth(&messages, "(mark)", 0).as_deref(),
-            Some("which branch?")
+            nth(&messages, "(mark)", 0),
+            turn("do it (mark)", "which branch?")
         );
         assert_eq!(nth(&messages, "(mark)", 1), None);
     }
