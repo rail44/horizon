@@ -123,7 +123,7 @@ pub(crate) mod styles {
         .tab-label .pane-fold { flex: none; display: flex; align-self: center;
                                 align-items: center; gap: var(--u4);
                                 margin-left: var(--u4);
-                                margin-right: calc(var(--u4) * -6 - var(--u8)); }
+                                margin-right: calc(var(--u4) * -6 - var(--u8) + var(--u4)); }
         .tab-label .pane-fold:empty { margin-left: 0; margin-right: 0; }
         /* One after the title is pressed to go to its pane: a button's
            ground under the pointer, a little out from the icon, the icons

@@ -1127,8 +1127,8 @@ fn a_tabs_other_panes_fold_into_dots_until_the_label_is_hovered() {
     let (last_x, last_y, last_width, last_height) = dots[1];
     assert_eq!(
         last_x + last_width,
-        cx + cw,
-        "the dots over the close button"
+        cx + cw - 4.,
+        "the dots 4px in from the close button's right edge"
     );
     assert_eq!(
         last_y + last_height / 2.,
