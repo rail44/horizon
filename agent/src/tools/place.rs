@@ -41,10 +41,15 @@ impl Places {
         }
     }
 
-    /// Session `id`'s place, working in `root`; its grants are those of
-    /// `project`, the directory the session was started in.
+    /// Session `id`'s place, working in `root`; its grants are those of the
+    /// repository `project` is in, looked up by its main checkout's top
+    /// level (or `project` itself outside a repository).
     pub(crate) fn place(&self, id: &str, root: &Path, project: &Path) -> Place {
-        let project = (project.canonicalize()).unwrap_or_else(|_| project.to_path_buf());
+        let project = super::worktree::project_root(project).unwrap_or_else(|| {
+            project
+                .canonicalize()
+                .unwrap_or_else(|_| project.to_path_buf())
+        });
         let grants = Grants {
             trees: crate::config::grants::trees_for_project(&self.grants, &project),
             domains: crate::config::grants::domains_for_project(&self.grants, &project),

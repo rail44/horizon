@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::tools::worktree::{self, GitDirs};
+use crate::tools::worktree;
 
 /// The user's home, and the projects trusted to add to the prompt.
 #[derive(Clone, Debug, Default)]
@@ -42,16 +42,7 @@ impl Prompting {
     /// Whether `root`'s project is trusted: its main checkout's top level
     /// (or `root` itself, outside a repository) is one of `trusted`.
     pub(crate) fn trusts(&self, root: &Path) -> bool {
-        let top = match worktree::git_dirs(root) {
-            Some(GitDirs::Primary { dot_git }) => dot_git.parent().map(Path::to_path_buf),
-            Some(GitDirs::Linked { common, .. }) => common.parent().map(Path::to_path_buf),
-            None => Some(root.to_path_buf()),
-        };
-        let Some(top) = top else {
-            return false;
-        };
-        let top = top.canonicalize().unwrap_or(top);
-        self.trusted.contains(&top)
+        worktree::project_root(root).is_some_and(|top| self.trusted.contains(&top))
     }
 }
 

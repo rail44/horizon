@@ -366,6 +366,91 @@ fn repository(dir: &std::path::Path) -> std::path::PathBuf {
 }
 
 #[test]
+fn a_projects_grants_follow_its_repository_wherever_a_session_starts() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = repository(dir.path());
+    let tree = dir.path().join("granted-tree");
+    std::fs::create_dir_all(&tree).unwrap();
+    let tree = tree.canonicalize().unwrap();
+    let grant = |root: PathBuf| crate::config::ProjectGrant {
+        root,
+        trees: vec![tree.clone()],
+        loopback_connect: Vec::new(),
+        domains: vec!["build-cache.internal".to_string()],
+    };
+    let places = place::Places::new(
+        vec![grant(repo.clone())],
+        Arc::new(place::NoSandbox),
+        dir.path().join("tmp"),
+    );
+    let grants = |start: &std::path::Path| {
+        let place = places.place("s", start, start);
+        (place.grants().trees.clone(), place.grants().domains.clone())
+    };
+    let expected = (vec![tree.clone()], vec!["build-cache.internal".to_string()]);
+    // At the top level.
+    assert_eq!(grants(&repo), expected);
+    // In a subdirectory.
+    let sub = repo.join("src");
+    std::fs::create_dir_all(&sub).unwrap();
+    assert_eq!(grants(&sub), expected);
+    // In a linked worktree inside the main checkout's directory.
+    let inside = worktree::enter(&repo).unwrap();
+    assert_eq!(grants(&inside.worktree), expected);
+    // In a linked worktree outside the main checkout's directory.
+    let outside = dir.path().join("outside-worktree");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "outside",
+            outside.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(grants(&outside), expected);
+    // Outside a repository, by its own directory.
+    let plain = dir.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let plain_places = place::Places::new(
+        vec![grant(plain.canonicalize().unwrap())],
+        Arc::new(place::NoSandbox),
+        dir.path().join("tmp-plain"),
+    );
+    let place = plain_places.place("s", &plain, &plain);
+    assert_eq!(place.grants().trees, vec![tree.clone()]);
+    // A parent directory of the repository grants nothing to it.
+    let parent_places = place::Places::new(
+        vec![grant(dir.path().canonicalize().unwrap())],
+        Arc::new(place::NoSandbox),
+        dir.path().join("tmp-parent"),
+    );
+    assert!(
+        parent_places
+            .place("s", &repo, &repo)
+            .grants()
+            .trees
+            .is_empty()
+    );
+    // A different repository cloned inside the project's directory gets none.
+    let nested = repo.join("nested");
+    git(
+        dir.path(),
+        &[
+            "clone",
+            "-q",
+            repo.to_str().unwrap(),
+            nested.to_str().unwrap(),
+        ],
+    );
+    let place = places.place("s", &nested, &nested);
+    assert!(place.grants().trees.is_empty(), "{:?}", place.grants());
+    assert!(place.grants().domains.is_empty());
+}
+
+#[test]
 fn a_primary_checkout_is_written_only_once_a_person_allowed_it() {
     let dir = tempfile::tempdir().unwrap();
     let repo = repository(dir.path());

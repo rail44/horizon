@@ -133,10 +133,11 @@
 # any tool configuration living inside it, which can influence later runs of
 # that tool.
 #
-# Read when the agent's process starts, for the sessions whose working
-# directory is the entry's root: the trees are readable without asking and
-# writable by `bash` in the sandbox, the hosts reachable from it. Hosts
-# given as `ip:port` are not used by the agent on oi-kit yet.
+# Read when the agent's process starts, for the sessions of the repository
+# whose main checkout's top level is the entry's root: the trees are
+# readable without asking and writable by `bash` in the sandbox, the hosts
+# reachable from it. Hosts given as `ip:port` are not used by the agent on
+# oi-kit yet.
 #
 # Commented out: there is no built-in default, and an active entry here
 # would grant real access to anyone who copied this file verbatim.
