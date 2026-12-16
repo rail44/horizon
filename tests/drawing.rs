@@ -46,6 +46,26 @@ const PAGE: &str = r#"<!doctype html><html><head><title>First</title><style>
     <div style="height: 2000px"></div>
 </body></html>"#;
 
+/// A page a script of its own makes: what it says is the script's.
+const SCRIPTED: &str = r#"<!doctype html><title>Not run</title><style>
+    body { margin: 0; }
+    div { height: 100px; }
+</style><body><div></div><script src="script.js"></script>"#;
+
+/// Paints the band, and says as the page's title, after a timer, what it
+/// reads of its own server and of `OTHER`, and later that it was pressed.
+/// (`document.title` is only read in the engine's scripts.)
+const SCRIPT: &str = r#"
+    const say = (what) => { document.querySelector("title").textContent = what; };
+    const band = document.querySelector("div");
+    band.style.background = "red";
+    band.addEventListener("click", () => say("Pressed"));
+    const read = (url) => fetch(url).then((read) => read.text(), () => "refused");
+    setTimeout(async () => {
+        say(`${await read("word")}, ${await read("OTHER/word")}`);
+    }, 10);
+"#;
+
 /// What the document asks of the window, in place of one.
 #[derive(Default)]
 struct Asked {
@@ -100,9 +120,10 @@ fn engine() -> String {
     engine.to_string_lossy().into_owned()
 }
 
-/// A server of the two pages for as long as the test's process lives: the
-/// address of the first.
-fn served() -> String {
+/// A server of the pages for as long as the test's process lives: its
+/// address. `other` is the one the script asks besides its own.
+fn served(other: &str) -> String {
+    let script = SCRIPT.replace("OTHER", other);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     std::thread::spawn(move || {
@@ -116,25 +137,32 @@ fn served() -> String {
             while lines.read_line(&mut line).is_ok_and(|read| read > 2) {
                 line.clear();
             }
-            let page = match asked.contains("second.html") {
-                true => "<!doctype html><title>Second</title><p>the second page",
-                false => PAGE,
+            let path = asked.split([' ', '?']).nth(1).unwrap_or_default();
+            let (kind, body) = match path {
+                "/second.html" => (
+                    "text/html",
+                    "<!doctype html><title>Second</title><p>the second page",
+                ),
+                "/scripted.html" => ("text/html", SCRIPTED),
+                "/script.js" => ("text/javascript", script.as_str()),
+                "/word" => ("text/plain", "read"),
+                _ => ("text/html", PAGE),
             };
             let _ = write!(
                 stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
-                 Connection: close\r\n\r\n{page}",
-                page.len(),
+                "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n{body}",
+                body.len(),
             );
         }
     });
-    format!("http://{address}/first.html")
+    format!("http://{address}")
 }
 
 /// A shell with a pane of the first page, drawn by `program`, which its
 /// person has permitted.
 fn open(program: Vec<String>) -> Opened {
-    open_at(served(), program)
+    open_at(format!("{}/first.html", served("")), program)
 }
 
 /// [`open`], of the page at `url`.
@@ -314,6 +342,20 @@ fn a_link_has_its_cursor_and_is_followed() {
     });
     click_at(&opened.app, x, y);
     opened.until("the second page", || opened.title() == "Second");
+}
+
+/// A page's scripts change it, have their timers and hear what its person
+/// does. They read their own server and no other, which might be one only
+/// this machine reaches.
+#[test]
+fn a_pages_scripts_are_run() {
+    let page = format!("{}/scripted.html", served(&served("")));
+    let opened = open_at(page, vec![engine()]);
+    opened.until("the script's color", || opened.color(20., 20.) == RED);
+    opened.until("what the script read", || opened.title() == "read, refused");
+    let (x, y) = opened.at(20., 20.);
+    click_at(&opened.app, x, y);
+    opened.until("the script's answer", || opened.title() == "Pressed");
 }
 
 /// The shell's own chords are the shell's, also while the keys go to the

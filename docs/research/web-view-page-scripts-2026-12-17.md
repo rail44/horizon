@@ -25,9 +25,35 @@ Chromium 159(headless)で、Web API の関数とプロパティに数える細�
 | `project-oxi/oxibrowser`(`2c99c75`) | 自前の DOM、描画に Blitz | Boa | 183 / 347 |
 | `gterzian/formal-web`(`e116882d5`) | Blitz のフォーク | V8 か Boa | 123 / 347 |
 | `h4ckf0r0day/obscura`(`093cfae`) | 自前 | V8 | 291 / 347 |
+| `JohannaWeb/Aurora`(`9481925`) | 自前の DOM を Blitz の文書に写す | V8 | 246 / 347 |
 
 - `blitz-vibey-script` にないもの: `customElements`、`MutationObserver`、`IntersectionObserver`、`AbortController`、`FormData`、`cookie`、`attachShadow` など。GitHub の画面を組み立てる部品はカスタム要素である。
 - どの実装も、この PR ページで実際に動くかは確かめていない。
+
+## 描画命令を外から取り出せるか
+
+anyrender の命令の列を、改造なしで受け取れるかをソースで見た。
+
+| 実装 | 命令を出すか | 取り出し口 |
+|---|---|---|
+| 上流の Blitz(`blitz-vibey-script` を含む) | 出す | `ScriptDocument` は `BaseDocument` を持ち、公開の `paint_scene` に渡せる |
+| `tinybrowser` | 出す | ない。`renderer` の公開関数は画像を返し、描画先は `TinySkiaScenePainter` に固定 |
+| `formal-web` | 出し、別プロセスへ送る | 内部のプロセス間通信だけ(`publish = false`) |
+| `Aurora` | 出す | 描画先を渡せる関数は非公開のモジュールの中 |
+| `oxibrowser` | 出す | PNG にする非公開の関数の中で使い切る |
+| `obscura` | 出さない(`tiny-skia` に直接描く) | ない |
+
+## `blitz-vibey-script` と同じ仕事をする部品
+
+Blitz の文書に対して JS を実行し、DOM の API、イベント、タイマーをつなぐ部品を、GitHub のコード検索、crates.io で `blitz-dom` に依存するクレート、上流の一覧(`DioxusLabs/blitz` #613)から探した。ソースを読んだだけで、動かしていない。
+
+| 部品 | JS エンジン | 名前がある数 | 分かったこと |
+|---|---|---|---|
+| `Chomeles/sharko-browser` の `crates/script` | V8 | 326 / 347 | `BaseDocument` を呼び出し側が持ち、`&mut` で渡す独立したクレート。`customElements`、`MutationObserver`、import map もある。ライセンスは PolyForm Strict(非商用、再配布と改変は不可)。手元に複製した `blitz-dom` と `blitz-paint` に改造の印が 247 か所ある |
+| `krazyjakee/blitsen` | QuickJS / Bun | 224 / 347 | 自作アプリ用で、任意のサイトは対象外と書いてある。`customElements` なし |
+| `ps-blitz-script`(crates.io) | 自作のインタプリタ | 158 / 347 | Pathscale の Blitz のフォーク専用。import map に未対応 |
+| `hpx-browser`(crates.io) | V8(`deno_core`) | 132 / 347 | 上流の `blitz-dom` を使う。UI イベントを文書に渡す処理が見当たらない。`customElements` なし |
+| `kiln-app`(crates.io) | QuickJS | 124 / 347 | アプリを動かすプログラムで、ライブラリの口がない |
 
 ## `tinybrowser`
 

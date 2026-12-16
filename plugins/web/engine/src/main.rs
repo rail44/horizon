@@ -1,7 +1,7 @@
 //! Draws a web page for Horizon's web extension: a Blitz document, whose
 //! picture is written to standard output as draw commands and whose
 //! events are read from standard input (`horizon_drawing`). It opens no
-//! window and draws no pixel. Scripts are not run.
+//! window and draws no pixel. The page's scripts are run (`scripts`).
 //!
 //! The extension's words (`Told`) are JSON: `{"go": <url>}` to it, and
 //! from it where the page is, whole each time it changes: `{"url",
@@ -9,22 +9,24 @@
 
 use std::io::{BufReader, Write};
 use std::sync::{Arc, Mutex, mpsc};
+use std::task::{Context, Wake, Waker};
 use std::time::{Duration, Instant};
 
 use anyrender::{AntiAliasing, PaintScene as _, recording::Scene};
 use blitz_dom::{Document, DocumentConfig};
-use blitz_html::HtmlDocument;
 use blitz_net::Provider;
 use blitz_traits::navigation::{NavigationOptions, NavigationProvider};
 use blitz_traits::net::{NetWaker, Request};
 use blitz_traits::shell::{ClipboardError, ColorScheme, ShellProvider, Viewport};
 use blitz_traits::time::Timestamp;
+use blitz_vibey_script::ScriptDocument;
 use horizon_drawing::{FromProgram, Sending, ToProgram};
 use peniko::kurbo::{Affine, Rect};
 use serde_json::{Value, json};
 use url::Url;
 
 mod events;
+mod scripts;
 
 /// How long after a picture the next one of a page that moves by itself
 /// is drawn.
@@ -33,14 +35,15 @@ const FRAME: Duration = Duration::from_millis(16);
 /// What the page's thread waits on.
 enum Event {
     Host(ToProgram),
-    /// Something the page asked the network for has come.
-    Arrived,
+    /// Something the page asked the network for has come, or a timer of
+    /// its scripts is due.
+    Woken,
     /// The page asked to be somewhere else.
     Go(Box<Request>),
     /// The page the `.0`th going asked for, with where it is.
     Loaded(u64, Result<(String, Vec<u8>), String>),
-    /// The host has closed the input.
-    Closed,
+    /// The scripts that page names have been fetched.
+    Scripts(u64),
 }
 
 type Events = mpsc::Sender<Event>;
@@ -81,11 +84,18 @@ impl NavigationProvider for Navigation {
     }
 }
 
-struct Arrivals(Mutex<Events>);
+/// Has the page looked at again.
+struct Waking(Mutex<Events>);
 
-impl NetWaker for Arrivals {
+impl NetWaker for Waking {
     fn wake(&self, _: usize) {
-        let _ = self.0.lock().unwrap().send(Event::Arrived);
+        let _ = self.0.lock().unwrap().send(Event::Woken);
+    }
+}
+
+impl Wake for Waking {
+    fn wake(self: Arc<Self>) {
+        NetWaker::wake(&*self, 0);
     }
 }
 
@@ -93,11 +103,15 @@ struct Page {
     runtime: tokio::runtime::Runtime,
     net: Arc<Provider>,
     events: Events,
+    waker: Waker,
     asked: Arc<Asked>,
     /// The fonts, one set for every page: a font read again for the next
     /// page would be another to the host, and sent again.
     fonts: parley::FontContext,
-    document: HtmlDocument,
+    document: ScriptDocument,
+    /// Whether the document's scripts have been run. Until then it is not
+    /// polled, which would run them.
+    running: bool,
     /// Width and height in the display's pixels, and the scale.
     shown: (u32, u32, f32),
     origin: Instant,
@@ -122,7 +136,9 @@ fn main() {
                 return;
             }
         }
-        let _ = host.send(Event::Closed);
+        // (Not left to the page's thread, which a script may never give
+        // back.)
+        std::process::exit(0);
     });
     let mut page = Page::new(events);
     loop {
@@ -140,10 +156,7 @@ fn main() {
         };
         // What has come meanwhile goes into the same picture.
         for event in first.into_iter().chain(heard.try_iter()) {
-            match event {
-                Event::Closed => return,
-                event => page.take(event),
-            }
+            page.take(event);
         }
         if page.write().is_err() {
             return;
@@ -158,10 +171,10 @@ impl Page {
             .enable_all()
             .build()
             .expect("a runtime");
+        let waking = Arc::new(Waking(Mutex::new(events.clone())));
         let net = {
             let _entered = runtime.enter();
-            let waker = Arrivals(Mutex::new(events.clone()));
-            Arc::new(Provider::new(Some(Arc::new(waker))))
+            Arc::new(Provider::new(Some(waking.clone())))
         };
         let mut fonts = parley::FontContext::new();
         fonts.source_cache.make_shared();
@@ -172,8 +185,10 @@ impl Page {
             runtime,
             net,
             events,
+            waker: waking.into(),
             asked: Arc::default(),
-            document: HtmlDocument::from_markup("", DocumentConfig::default()),
+            document: ScriptDocument::from_markup("", DocumentConfig::default()),
+            running: false,
             fonts,
             shown: (0, 0, 1.),
             origin: Instant::now(),
@@ -224,10 +239,11 @@ impl Page {
                     self.document.handle_ui_event(event);
                 }
             }
-            Event::Arrived | Event::Closed => {}
+            Event::Woken => {}
             Event::Go(request) => self.go(*request),
             Event::Loaded(going, loaded) if going == self.goings => self.loaded(loaded),
-            Event::Loaded(..) => {}
+            Event::Scripts(going) if going == self.goings => self.run(),
+            Event::Loaded(..) | Event::Scripts(_) => {}
         }
     }
 
@@ -246,10 +262,12 @@ impl Page {
     }
 
     fn loaded(&mut self, loaded: Result<(String, Vec<u8>), String>) {
-        self.loading = false;
         let (url, bytes) = match loaded {
             Ok(loaded) => loaded,
-            Err(error) => return self.error = Some(error),
+            Err(error) => {
+                self.loading = false;
+                return self.error = Some(error);
+            }
         };
         let config = DocumentConfig {
             base_url: Some(url.clone()),
@@ -262,10 +280,33 @@ impl Page {
             ..Default::default()
         };
         let _entered = self.runtime.enter();
-        self.document = HtmlDocument::from_markup(&String::from_utf8_lossy(&bytes), config);
+        let sources = scripts::Sources::default();
+        self.document = scripts::document(
+            &url,
+            &String::from_utf8_lossy(&bytes),
+            config,
+            sources.clone(),
+            self.net.clone(),
+            self.runtime.handle().clone(),
+        );
+        self.running = false;
         self.url = url;
         // (Nothing of it is under the pointer until that moves.)
         self.asked.ask(FromProgram::Cursor(None));
+        // It is shown as it is until its scripts are there.
+        let fetching = sources.fetch(self.net.clone(), self.document.external_script_urls());
+        let (events, going) = (self.events.clone(), self.goings);
+        self.runtime.spawn(async move {
+            fetching.await;
+            let _ = events.send(Event::Scripts(going));
+        });
+    }
+
+    fn run(&mut self) {
+        let _entered = self.runtime.enter();
+        scripts::run(&mut self.document);
+        self.running = true;
+        self.loading = false;
     }
 
     /// Lays the page out and writes what has changed of it.
@@ -275,8 +316,10 @@ impl Page {
         if width > 0 && height > 0 {
             let now = self.now();
             let _entered = self.runtime.enter();
-            self.document.poll(None);
-            self.document.resolve_and_settle(now, None);
+            if self.running {
+                self.document.poll(Some(Context::from_waker(&self.waker)));
+            }
+            self.document.resolve_and_settle(now, Some(&self.waker));
             let mut scene = Scene::new();
             scene.fill(
                 peniko::Fill::NonZero,
@@ -291,6 +334,9 @@ impl Page {
             blitz_paint::paint_scene(&mut scene, &mut document, 1., width, height, 0, 0);
             drop(document);
             messages = self.sending.picture(scene);
+        }
+        for error in self.document.take_js_errors() {
+            eprintln!("{}: {error}", self.url);
         }
         let edited_at = events::edited_at(&self.document.inner(), scale);
         if edited_at != self.edited_at {
