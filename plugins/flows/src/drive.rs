@@ -561,6 +561,31 @@ async fn answered(
     }
 }
 
+/// Answers the session of `step`, where the flow `id` has stopped, with
+/// `text`: the flow goes on by how the turn after ends, as it does
+/// whoever answers the session.
+pub async fn answer(id: &str, step: &str, text: &str) -> Result<(), String> {
+    let running = crate::running::running(id).ok_or("that flow is not being carried out")?;
+    let name = {
+        let flow = running.flow.borrow();
+        let place = (flow.places().iter())
+            .find(|place| place.step() == step)
+            .ok_or_else(|| format!("the flow is not at the step `{step}`"))?;
+        match place.stopped() {
+            None => return Err(format!("the flow has not stopped at the step `{step}`")),
+            Some(Why::Failed { error }) => {
+                return Err(format!(
+                    "the step `{step}` failed, and no answer carries the flow on: {error}"
+                ));
+            }
+            Some(_) => flow.definition().steps[step].session.clone(),
+        }
+    };
+    // (A session the flow stopped at has been started, and asked.)
+    held(&running, step, &name, "").await?.prompt(text);
+    Ok(())
+}
+
 /// Shows the session of `step`, which the flow `id` is at, in a pane of
 /// its own, where it is read, answered and approved as any agent session
 /// is: its name in the definition, or why there is none to show. With no
@@ -587,7 +612,7 @@ pub fn open(id: &str, step: Option<&str>) -> Result<String, String> {
 }
 
 /// Whether `message` says its session has ended.
-fn ended(message: &Value) -> bool {
+pub fn ended(message: &Value) -> bool {
     message["method"] == "horizon/ended"
 }
 

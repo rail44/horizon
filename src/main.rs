@@ -76,14 +76,19 @@ fn run_window() {
     // board`, `horizon mcp wiki`, `horizon mcp flows`).
     let mcp_servers = (std::env::current_exe().ok().into_iter())
         .flat_map(|horizon| {
-            ["board", "wiki", "flows"].map(|name| horizon::agent_program::McpServer {
-                name: name.into(),
-                program: horizon.clone(),
-                args: ["mcp", name, "--dir", "{directory}"]
-                    .map(String::from)
-                    .to_vec(),
-                // Horizon's own text.
-                trusted_descriptions: true,
+            ["board", "wiki", "flows"].map(|name| {
+                let mut args = vec!["mcp", name, "--dir", "{directory}"];
+                if name == "flows" {
+                    // (A flow tells the session that started it.)
+                    args.extend(["--token", "{token}"]);
+                }
+                horizon::agent_program::McpServer {
+                    name: name.into(),
+                    program: horizon.clone(),
+                    args: args.into_iter().map(String::from).collect(),
+                    // Horizon's own text.
+                    trusted_descriptions: true,
+                }
             })
         })
         .collect();

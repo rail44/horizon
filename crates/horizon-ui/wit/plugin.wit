@@ -681,7 +681,8 @@ interface agent-program {
     record mcp-server {
         name: string,
         program: string,
-        /// `{directory}` in one is the session's directory.
+        /// `{directory}` in one is the session's directory, and
+        /// `{token}` a token of the session's own.
         args: list<string>,
         /// Its tools' descriptions are Horizon's own text, which the agent
         /// may hand its approval judge.

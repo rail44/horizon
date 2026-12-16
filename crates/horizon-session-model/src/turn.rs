@@ -82,6 +82,14 @@ pub fn nth(messages: &[Value], marker: &str, nth: usize) -> Option<String> {
     )
 }
 
+/// Whether the session rests after `message` (one of its own), no turn of
+/// it being under way, where the message says either.
+pub fn rests(message: &Value) -> Option<bool> {
+    let update = &message["params"]["update"];
+    (message["method"] == "session/update" && update["sessionUpdate"] == "state_update")
+        .then(|| is_idle(update))
+}
+
 /// What `message` (one of a session's) says of an approval the session
 /// waits for.
 #[derive(Debug, PartialEq, Eq)]
@@ -220,6 +228,14 @@ mod tests {
             Some("which branch?")
         );
         assert_eq!(nth(&messages, "(none)", 0), None);
+    }
+
+    #[test]
+    fn a_session_rests_where_it_says_it_is_idle() {
+        let running = update(json!({ "sessionUpdate": "state_update", "state": "running" }));
+        assert_eq!(rests(&idle()), Some(true));
+        assert_eq!(rests(&running), Some(false));
+        assert_eq!(rests(&says("agent", "a1", "idle")), None);
     }
 
     #[test]

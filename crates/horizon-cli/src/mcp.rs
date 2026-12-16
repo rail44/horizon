@@ -2,7 +2,9 @@
 //! `horizon mcp flows --dir <dir>`: the board, or the wiki, of the project
 //! `dir` is in, or the flows to start there, as an MCP server over
 //! standard input and output, for an agent session a client names it for
-//! (`docs/agent-sessions-on-demand-design.md`). A board comment's author
+//! (`docs/agent-sessions-on-demand-design.md`). `horizon mcp flows` takes
+//! a `--token <token>` too, what the agent extension knows the session by:
+//! a flow started tells that session how it goes. A board comment's author
 //! is the session in `HORIZON_SESSION_ID`, which the agent sets for the
 //! servers it starts.
 
@@ -20,15 +22,21 @@ use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde_json::Value;
 
-const USAGE: &str = "usage: horizon mcp board|wiki|flows --dir <dir>";
+const USAGE: &str = "usage: horizon mcp board|wiki --dir <dir>\n\
+       horizon mcp flows --dir <dir> [--token <token>]";
 
 /// Runs `horizon mcp ...` when `args` names it; `None` otherwise.
 pub fn try_run(args: &[String], stderr: &mut impl Write) -> Option<u8> {
     if args.first().map(String::as_str) != Some("mcp") {
         return None;
     }
-    let (server, dir) = match &args[1..] {
-        [server, flag, dir] if flag == "--dir" => (server.as_str(), PathBuf::from(dir)),
+    let (server, dir, token) = match &args[1..] {
+        [server, flag, dir] if flag == "--dir" => (server.as_str(), PathBuf::from(dir), None),
+        [server, flag, dir, also, token]
+            if server == "flows" && flag == "--dir" && also == "--token" =>
+        {
+            (server.as_str(), PathBuf::from(dir), Some(token.clone()))
+        }
         _ => return Some(usage(stderr)),
     };
     // A directory with no board or wiki (outside a git repository) gets a
@@ -47,6 +55,7 @@ pub fn try_run(args: &[String], stderr: &mut impl Write) -> Option<u8> {
             FlowsServer {
                 socket: crate::flows::socket(),
                 dir,
+                token,
             },
             stderr,
         )),
@@ -179,6 +188,8 @@ impl ServerHandler for WikiServer {
 struct FlowsServer {
     socket: PathBuf,
     dir: PathBuf,
+    /// What the agent extension knows the session by.
+    token: Option<String>,
 }
 
 impl ServerHandler for FlowsServer {
@@ -208,11 +219,13 @@ impl ServerHandler for FlowsServer {
     ) -> Result<CallToolResponse, ErrorData> {
         let input = request.arguments.map(Value::Object).unwrap_or(Value::Null);
         let (socket, dir, name) = (self.socket.clone(), self.dir.clone(), request.name);
+        let token = self.token.clone();
         // (It waits on the running Horizon, off the server's own thread.)
-        let result =
-            tokio::task::spawn_blocking(move || crate::flows::call(&socket, &dir, &name, &input))
-                .await
-                .unwrap_or_else(|error| Err(error.to_string()));
+        let result = tokio::task::spawn_blocking(move || {
+            crate::flows::call(&socket, &dir, token.as_deref(), &name, &input)
+        })
+        .await
+        .unwrap_or_else(|error| Err(error.to_string()));
         Ok(answered(result, |value| {
             CallToolResult::success(vec![ContentBlock::text(value.to_string())])
         }))
@@ -317,6 +330,7 @@ mod tests {
         let server = FlowsServer {
             socket: dir.path().join("no-horizon.sock"),
             dir: dir.path().to_path_buf(),
+            token: None,
         };
         let (client_side, server_side) = tokio::io::duplex(1 << 16);
         tokio::spawn(async move {
@@ -336,6 +350,8 @@ mod tests {
             [
                 ("flow_list".to_string(), Some(true)),
                 ("flow_start".to_string(), Some(false)),
+                ("flow_status".to_string(), Some(true)),
+                ("flow_answer".to_string(), Some(false)),
             ]
         );
         let arguments = serde_json::json!({"flow": "reviewed", "request": "add a flag"});

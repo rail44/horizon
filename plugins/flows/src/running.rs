@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::task::Waker;
 
 use horizon_flow::{Flow, Place, Record, Why};
 use horizon_ui::{Accessor, Owner, Setter};
@@ -46,6 +47,8 @@ pub struct Running {
     /// The steps it is at that wait their turn at a session kept across
     /// flows, each with the session's name.
     waiting: RefCell<BTreeMap<String, String>>,
+    /// What is woken by the next record.
+    wakers: RefCell<Vec<Waker>>,
     /// How many of the workspace's sessions of it are held.
     holders: Cell<usize>,
     /// What carries it out is started under: it stops when this goes.
@@ -76,7 +79,18 @@ impl Running {
             self.records.borrow_mut().push(record);
         }
         crate::kept::release_unneeded(self);
+        for waker in self.wakers.take() {
+            waker.wake();
+        }
         changed();
+    }
+
+    /// Wakes `waker` at the next record.
+    pub fn wake_when_noted(&self, waker: &Waker) {
+        let mut wakers = self.wakers.borrow_mut();
+        if !wakers.iter().any(|known| known.will_wake(waker)) {
+            wakers.push(waker.clone());
+        }
     }
 
     /// The session kept across flows that `step`, which the flow is at,
@@ -144,7 +158,8 @@ pub fn let_go(id: &str) {
 }
 
 /// Carries out the flow that `records` tell of, held once: `carry` is
-/// what does, run for as long as the flow is held.
+/// what does, run for as long as the flow is held, and beside it the
+/// session that started the flow is told of it (`told`).
 pub fn begin<F>(
     id: &str,
     records: Vec<Record>,
@@ -160,13 +175,18 @@ where
         sessions: RefCell::new(HashMap::new()),
         approving: RefCell::default(),
         waiting: RefCell::default(),
+        wakers: RefCell::default(),
         holders: Cell::new(1),
         owner: RefCell::new(None),
     });
     FLOWS.with_borrow_mut(|flows| flows.insert(id.to_string(), running.clone()));
     let owner = Owner::new();
     let carried = carry(running.clone());
-    owner.with(|| horizon_ui::guest::spawn(carried));
+    let told = crate::told::tell(running.clone());
+    owner.with(|| {
+        horizon_ui::guest::spawn(carried);
+        horizon_ui::guest::spawn(told);
+    });
     *running.owner.borrow_mut() = Some(owner);
     changed();
     Ok(running)

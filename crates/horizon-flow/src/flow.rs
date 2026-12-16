@@ -34,6 +34,10 @@ pub enum Record {
         /// declared when it started.
         #[serde(default, skip_serializing_if = "Declared::is_empty")]
         kept: Declared,
+        /// The agent's session that started it, where one did: it is told
+        /// where the flow stops, and that it has finished ([`Notice`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        upstream: Option<String>,
     },
     /// The session the definition names `name` was started, as `id`, by
     /// `route` where whoever carries the flow out has routes.
@@ -63,6 +67,23 @@ pub enum Record {
     /// The flow stopped at `step`. What else is under way side by side
     /// goes on.
     Stopped { step: String, why: Why },
+    /// The session that started the flow was told the notice `notice`
+    /// ([`Notice::nth`]).
+    Told { notice: usize },
+    /// The session that started the flow has ended: nothing is told it
+    /// any more.
+    UpstreamEnded,
+}
+
+/// What the session that started a flow is to be told of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Notice {
+    /// Which of the flow's notices it is, from 1 on.
+    pub nth: usize,
+    /// The step the flow stopped at, and why. None: it has finished.
+    pub stopped: Option<(String, Why)>,
+    /// What was said last before it.
+    pub said: String,
 }
 
 /// Why a flow stopped at a step. All but a failure leave the step's
@@ -125,6 +146,14 @@ impl Place {
 
     pub fn step(&self) -> &str {
         &self.step
+    }
+
+    /// What was said last here: what the step's turn that ended last ended
+    /// with, else what the steps before did.
+    pub fn said(&self) -> &str {
+        (self.said.as_deref())
+            .or_else(|| self.before.last().map(|(_, said)| said.as_str()))
+            .unwrap_or_default()
     }
 
     /// Why the flow stopped here, where it has.
@@ -230,6 +259,12 @@ pub struct Flow {
     /// The steps it is at, in the order they were started in. None: it
     /// has finished.
     places: Vec<Place>,
+    /// The session that started it, where one did and has not ended.
+    upstream: Option<String>,
+    /// How many notices there have been for that session, and those it
+    /// has not been told.
+    notices: usize,
+    owed: Vec<Notice>,
 }
 
 impl Flow {
@@ -242,6 +277,7 @@ impl Flow {
             request,
             directory,
             kept,
+            upstream,
         }) = records.next()
         else {
             return Err(format!("the flow {id} has no record of its start"));
@@ -262,6 +298,9 @@ impl Flow {
             routes: BTreeMap::new(),
             runs: BTreeMap::new(),
             asked: BTreeMap::new(),
+            upstream,
+            notices: 0,
+            owed: Vec::new(),
         };
         for record in records {
             flow.take_in(&record);
@@ -311,13 +350,18 @@ impl Flow {
                 }
                 self.places[at].said = Some(said.clone());
                 self.places[at].state = State::Deciding;
+                // (A stop that has been answered is no news any more.)
+                (self.owed).retain(|notice| {
+                    (notice.stopped.as_ref()).is_none_or(|(stopped, _)| stopped != step)
+                });
             }
             Record::Moved { step, to, .. } => {
                 let Some(at) = self.place(step, |state| *state == State::Deciding) else {
                     return;
                 };
                 let from = self.places.remove(at);
-                let before = vec![(from.step, from.said.unwrap_or_default())];
+                let said = from.said.unwrap_or_default();
+                let before = vec![(from.step, said.clone())];
                 for (nth, next) in to.iter().enumerate() {
                     let state = match self.definition.steps.get(next) {
                         Some(step) if step.join => State::Joining,
@@ -326,14 +370,38 @@ impl Flow {
                     (self.places).insert(at + nth, Place::entered(next, state, before.clone()));
                 }
                 self.join();
+                if self.finished() {
+                    self.owe(None, said);
+                }
             }
             Record::Stopped { step, why } => {
                 let Some(at) = self.place(step, |state| *state != State::Joining) else {
                     return;
                 };
                 self.places[at].state = State::Stopped(why.clone());
+                let said = self.places[at].said().to_string();
+                self.owe(Some((step.clone(), why.clone())), said);
+            }
+            Record::Told { notice } => self.owed.retain(|owed| owed.nth != *notice),
+            Record::UpstreamEnded => {
+                self.upstream = None;
+                self.owed.clear();
             }
         }
+    }
+
+    /// Has the session that started the flow, where one did, to be told
+    /// that it stopped, or finished.
+    fn owe(&mut self, stopped: Option<(String, Why)>, said: String) {
+        if self.upstream.is_none() {
+            return;
+        }
+        self.notices += 1;
+        self.owed.push(Notice {
+            nth: self.notices,
+            stopped,
+            said,
+        });
     }
 
     /// Where every step under way has come to the `join` step, the flow
@@ -368,6 +436,23 @@ impl Flow {
     /// The directory its sessions work in.
     pub fn directory(&self) -> &str {
         &self.directory
+    }
+
+    /// The agent's session that started it, where one did and has not
+    /// ended.
+    pub fn upstream(&self) -> Option<&str> {
+        self.upstream.as_deref()
+    }
+
+    /// What the session that started it is to be told next, if anything.
+    pub fn owed(&self) -> Option<&Notice> {
+        self.owed.first()
+    }
+
+    /// The line that ends the message `notice` is told in: what tells it
+    /// apart in the session.
+    pub fn notice_marker(&self, notice: &Notice) -> String {
+        format!("(flow {} notice #{})", self.id, notice.nth)
     }
 
     /// The session `name` its steps ask, as it is written: the flow's
@@ -597,9 +682,83 @@ mod tests {
                 request: request.to_string(),
                 directory: "/work".to_string(),
                 kept: Declared::new(),
+                upstream: None,
             }],
         )
         .expect("a flow")
+    }
+
+    #[test]
+    fn the_session_that_started_a_flow_is_told_its_stops_and_its_end() {
+        let definition = Definition::from_toml(REVIEWED, &Declared::new()).expect("the flow");
+        let start = definition.start.clone();
+        let mut records = vec![Record::Started {
+            definition,
+            request: String::new(),
+            directory: "/work".to_string(),
+            kept: Declared::new(),
+            upstream: Some("s0".to_string()),
+        }];
+        let ended = |said: &str| Record::Ended {
+            step: start.clone(),
+            said: said.to_string(),
+        };
+        let stopped = || Record::Stopped {
+            step: start.clone(),
+            why: Why::Asks,
+        };
+        records.extend([
+            Record::Prompted {
+                step: start.clone(),
+            },
+            ended("which branch?"),
+            stopped(),
+        ]);
+        // (As a log has them, which is all a flow resumed has.)
+        let read = |records: &[Record]| {
+            let lines = (records.iter()).map(|record| serde_json::to_string(record).unwrap());
+            let read = lines.map(|line| serde_json::from_str(&line).unwrap());
+            Flow::read("f1", read).expect("a flow")
+        };
+        let owed = read(&records).owed().cloned().expect("a notice");
+        let expected = Notice {
+            nth: 1,
+            stopped: Some((start.clone(), Why::Asks)),
+            said: "which branch?".to_string(),
+        };
+        assert_eq!(owed, expected);
+        assert_eq!(read(&records).notice_marker(&owed), "(flow f1 notice #1)");
+
+        // Told, it is owed no more; nor is one answered before it was.
+        let mut told = records.clone();
+        told.push(Record::Told { notice: 1 });
+        assert_eq!(read(&told).owed(), None);
+        records.push(ended("and now?"));
+        assert_eq!(read(&records).owed(), None);
+        records.push(stopped());
+        assert_eq!(read(&records).owed().map(|notice| notice.nth), Some(2));
+
+        // The end is told with what was said last.
+        told.extend([
+            ended("done on main"),
+            Record::Moved {
+                step: start.clone(),
+                outcome: DONE.to_string(),
+                confidence: 1.0,
+                to: Vec::new(),
+            },
+        ]);
+        let flow = read(&told);
+        let owed = flow.owed().expect("a notice");
+        assert!(flow.finished());
+        assert_eq!(
+            (owed.nth, &owed.stopped, owed.said.as_str()),
+            (2, &None, "done on main")
+        );
+        // Nothing is owed a session that has ended.
+        told.push(Record::UpstreamEnded);
+        assert_eq!(read(&told).owed(), None);
+        assert_eq!(read(&told).upstream(), None);
     }
 
     #[test]
@@ -616,6 +775,7 @@ mod tests {
             request: String::new(),
             directory: "/work".to_string(),
             kept,
+            upstream: None,
         };
         // (As a line of a log, which is all a flow resumed has of it.)
         let line = serde_json::to_string(&started).expect("as JSON");
@@ -993,6 +1153,7 @@ mod tests {
             request: "add a flag".to_string(),
             directory: "/work".to_string(),
             kept: Declared::new(),
+            upstream: None,
         }];
         records.extend(run(&mut flow, "planned", DONE));
         records.push(Record::Session {

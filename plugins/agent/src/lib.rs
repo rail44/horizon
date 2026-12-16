@@ -240,6 +240,10 @@ mod agent {
         async fn resume(id: String) -> Result<sessions::Session, String> {
             Ok(sessions::Session::new(Held::resume(id).await?))
         }
+
+        fn session_of(token: String) -> Option<String> {
+            client::session_of(&token)
+        }
     }
 
     /// A session as the workspace keeps it.

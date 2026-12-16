@@ -81,6 +81,9 @@ struct Agent {
     /// workspace's id, as `session/new` is answered after the agent has
     /// begun to tell of it.
     early: RefCell<HashMap<String, Vec<v2::SessionUpdate>>>,
+    /// The workspace's id of the session whose MCP servers were given
+    /// each token: they are named before the agent names the session.
+    tokens: RefCell<HashMap<String, String>>,
 }
 
 /// What a prompt carries besides its text.
@@ -158,10 +161,11 @@ impl Generation {
         self.takes.borrow().system_prompt.is_some()
     }
 
-    /// The MCP servers a session in `directory` is given, and a warning
-    /// naming those it is not, when the agent takes none.
-    fn mcp_servers(&self, directory: &str) -> (Vec<v2::McpServer>, Option<String>) {
-        let servers = mcp_servers(directory);
+    /// The MCP servers a session in `directory` is given, told apart by
+    /// `token`, and a warning naming those it is not, when the agent takes
+    /// none.
+    fn mcp_servers(&self, directory: &str, token: &str) -> (Vec<v2::McpServer>, Option<String>) {
+        let servers = mcp_servers(directory, token);
         if servers.is_empty() || self.takes_stdio_mcp() {
             return (servers, None);
         }
@@ -383,12 +387,31 @@ fn cancelled() -> v2::RequestPermissionResponse {
     ))
 }
 
-/// The MCP servers a session in `directory` is named.
-fn mcp_servers(directory: &str) -> Vec<v2::McpServer> {
+/// A token for the MCP servers of one session.
+fn new_token() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+/// The workspace's id of the session whose MCP servers were given
+/// `token`.
+pub fn session_of(token: &str) -> Option<String> {
+    AGENT.with(|agent| agent.tokens.borrow().get(token).cloned())
+}
+
+/// Keeps that the MCP servers of the session `id` were given `token`.
+fn given(token: String, id: &str) {
+    AGENT.with(|agent| agent.tokens.borrow_mut().insert(token, id.to_string()));
+}
+
+/// The MCP servers a session in `directory` is named, its token `token`.
+fn mcp_servers(directory: &str, token: &str) -> Vec<v2::McpServer> {
     (agent_program::mcp_servers().into_iter())
         .map(|server| {
             let args = (server.args.iter())
-                .map(|arg| arg.replace("{directory}", directory))
+                .map(|arg| {
+                    arg.replace("{directory}", directory)
+                        .replace("{token}", token)
+                })
                 .collect();
             let mut stdio =
                 v2::McpServerStdio::new(server.name, PathBuf::from(server.program)).args(args);
@@ -514,7 +537,8 @@ pub struct Start {
 pub async fn start(start: Start) -> Result<Rc<Session>, String> {
     let agent = start.agent.unwrap_or_else(crate::agents::default_agent);
     let generation = current(&agent).await?;
-    let (servers, left) = generation.mcp_servers(&start.directory);
+    let token = new_token();
+    let (servers, left) = generation.mcp_servers(&start.directory, &token);
     let mut request =
         v2::NewSessionRequest::new(PathBuf::from(&start.directory)).mcp_servers(servers);
     if generation.takes_options() {
@@ -547,6 +571,7 @@ pub async fn start(start: Start) -> Result<Rc<Session>, String> {
         }
     });
     let session = Session::new(own, generation, Some(start.directory));
+    given(token, &session.id);
     let options = v2::ConfigOptionUpdate::new(response.config_options.clone());
     session.update(v2::SessionUpdate::ConfigOptionUpdate(options));
     session.offered(response.available_commands);
@@ -644,7 +669,9 @@ async fn resume_on(
     }
     // (Held before it is asked for: its history comes before the answer.)
     adopt(&session);
-    let (servers, left) = generation.mcp_servers(&directory);
+    let token = new_token();
+    let (servers, left) = generation.mcp_servers(&directory, &token);
+    given(token, &id);
     let request = v2::ResumeSessionRequest::new(info.session_id.clone(), info.cwd.0.clone())
         .mcp_servers(servers)
         .system_prompt(instructions)

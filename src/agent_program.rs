@@ -103,8 +103,10 @@ pub(crate) fn located(program: &Path) -> PathBuf {
         .unwrap_or_else(|| program.to_path_buf())
 }
 
-/// An MCP server over stdio to name for each session: an argument
-/// `{directory}` is the session's directory.
+/// An MCP server over stdio to name for each session: in an argument,
+/// `{directory}` is the session's directory, and `{token}` a token of the
+/// session's own, which the agent extension knows it by
+/// (`horizon-ext:agent/sessions`' `session-of`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct McpServer {
     pub name: String,

@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use horizon_flow::{By, Flow, Place, Record, Routed, Why};
 use horizon_ui::Keyed;
+use serde_json::{Value, json};
 
 use crate::running::{self, Running};
 
@@ -186,11 +187,53 @@ pub fn text(id: &str) -> String {
                 route.name,
                 by(route)
             )),
-            Record::Started { .. } | Record::Session { .. } | Record::Ended { .. } => {}
+            Record::Started { .. }
+            | Record::Session { .. }
+            | Record::Ended { .. }
+            | Record::Told { .. }
+            | Record::UpstreamEnded => {}
         }
     }
     if flow.finished() {
         lines.push("Finished.".to_string());
     }
     lines.join("\n")
+}
+
+/// How the flow `id` stands, as JSON, for the session that started it:
+/// the steps it is at, each with what it does there and what was said
+/// last, and what the flow's last turn ended with.
+pub fn status(id: &str) -> Result<Value, String> {
+    let running = running::running(id).ok_or("that flow is not being carried out")?;
+    let flow = running.flow.borrow();
+    let steps: Vec<Value> = (flow.places().iter())
+        .map(|place| {
+            let state = match place.stopped() {
+                Some(Why::Failed { .. }) => "failed",
+                Some(_) => "stopped",
+                None if place.joining() || running.waiting(place.step()).is_some() => "waiting",
+                None if running.approving(place.step()) => "waiting for an approval",
+                None => "under way",
+            };
+            json!({
+                "step": place.step(),
+                "session": flow.definition().steps[place.step()].session,
+                "state": state,
+                "why": doing(&running, place),
+                "said": place.said(),
+            })
+        })
+        .collect();
+    let records = running.records.borrow();
+    let said = (records.iter().rev()).find_map(|record| match record {
+        Record::Ended { said, .. } => Some(said.as_str()),
+        _ => None,
+    });
+    Ok(json!({
+        "flow": id,
+        "request": flow.request(),
+        "finished": flow.finished(),
+        "steps": steps,
+        "said": said,
+    }))
 }

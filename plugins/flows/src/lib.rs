@@ -10,6 +10,9 @@
 //! A session a step asks that is none of the flow's own is one kept across
 //! flows (`kept`).
 //!
+//! A flow an agent's session started (`horizon mcp flows`) tells that
+//! session where it stops, and that it has finished (`told`).
+//!
 //! The decision model that tells how a step's turn ended is this
 //! extension's own, in its settings; the key it is asked with is the
 //! credentials extension's to put on the request:
@@ -28,6 +31,7 @@ mod found;
 mod kept;
 mod running;
 mod shown;
+mod told;
 
 mod styles {
     horizon_ui::css_module! {"
@@ -68,6 +72,28 @@ mod flows {
     )]
     pub fn list_flows(directory: String) -> Result<String, String> {
         serde_json::to_string(&found::all(&directory)).map_err(|error| error.to_string())
+    }
+
+    /// How the flow `flow` stands, as JSON: the steps it is at, what it
+    /// does at each, and what was said last. For the tools of the agents
+    /// that start flows (`horizon mcp flows`).
+    #[command(
+        title = "Flow's Status",
+        description = "Answer how a flow stands: the steps it is at, and why it stopped."
+    )]
+    pub fn flow_status(flow: String) -> Result<String, String> {
+        shown::status(&flow).map(|status| status.to_string())
+    }
+
+    /// Answers the session of `step`, where the flow `flow` has stopped,
+    /// with `text`: the flow goes on by how the turn after ends.
+    #[command(
+        title = "Answer Flow",
+        description = "Answer the session of a step a flow stopped at."
+    )]
+    pub async fn answer_flow(flow: String, step: String, text: String) -> Result<String, String> {
+        drive::answer(&flow, &step, &text).await?;
+        Ok(step)
     }
 
     /// Shows the session of `step`, which the flow `flow` (the
@@ -348,15 +374,17 @@ mod flows {
 
         /// A flow started: the one `variant` names, or the one written out
         /// as `--definition`, asked `prompt`, its sessions working in
-        /// `directory`. What keeps it from being carried out is said
-        /// before anything is started.
+        /// `directory`. The agent's session `--token` is of is told how it
+        /// goes. What keeps it from being carried out is said before
+        /// anything is started.
         async fn start(
             start: hosted_sessions::SessionStart,
         ) -> Result<hosted_sessions::Session, String> {
-            let mut written = None;
+            let (mut written, mut token) = (None, None);
             for (name, value) in start.named {
                 match name.as_str() {
                     "definition" => written = Some(value),
+                    "token" => token = Some(value),
                     _ => return Err(format!("a flow takes no `--{name}`")),
                 }
             }
@@ -372,12 +400,20 @@ mod flows {
             drive::decision()?;
             let kept = definition.kept(&declared);
             drive::check_routes(&definition, &kept)?;
+            let upstream = match token {
+                Some(token) => Some(
+                    (crate::flows::horizon_ext::agent::sessions::session_of(&token))
+                        .ok_or("`--token` is of no agent's session")?,
+                ),
+                None => None,
+            };
             let id = uuid::Uuid::new_v4().to_string();
             let started = Record::Started {
                 definition,
                 request: start.prompt.unwrap_or_default(),
                 directory: start.directory,
                 kept,
+                upstream,
             };
             running::create(&id, &started)?;
             running::begin(&id, vec![started], drive::carry)?;

@@ -40,8 +40,10 @@ pub fn tools() -> Vec<(&'static str, &'static str, &'static str, Value, bool)> {
              or one written out as `definition` (TOML, or JSON as an object), never both. \
              `request` is what the whole flow is asked to do; each step's session is told it. \
              The flow is a session of its own, shown in Horizon's session list, which answers \
-             with its id. A flow that cannot be carried out is refused with why, and nothing \
-             is started.",
+             with its id. This session is told in a message of its own, between its turns, \
+             where the flow stops and when it has finished: end the turn rather than wait for \
+             it. A flow that cannot be carried out is refused with why, and nothing is \
+             started.",
             json!({
                 "type": "object",
                 "properties": {
@@ -57,37 +59,78 @@ pub fn tools() -> Vec<(&'static str, &'static str, &'static str, Value, bool)> {
             }),
             false,
         ),
+        (
+            "flow_status",
+            "Show how a flow stands",
+            "How a flow stands: whether it has finished, the steps it is at, each with its \
+             state, why it waits or stopped there, and what its session said last.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "flow": {"type": "string", "description": "The flow's id, as `flow_start` gave it."}
+                },
+                "required": ["flow"],
+                "additionalProperties": false
+            }),
+            true,
+        ),
+        (
+            "flow_answer",
+            "Answer a flow that stopped",
+            "Answers the session of the step a flow stopped at. The flow goes on by how the \
+             session's turn after the answer ends. Only a step that stopped is answered, and \
+             not one that failed.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "flow": {"type": "string", "description": "The flow's id, as `flow_start` gave it."},
+                    "step": {"type": "string", "description": "The step it stopped at."},
+                    "text": {"type": "string", "description": "What its session is told."}
+                },
+                "required": ["flow", "step", "text"],
+                "additionalProperties": false
+            }),
+            false,
+        ),
     ]
 }
 
 /// Carries out the tool `name` with `input` for a session working in
 /// `dir`, through the Horizon at `socket`: what it answers, or why not.
-pub fn call(socket: &Path, dir: &Path, name: &str, input: &Value) -> Result<Value, String> {
+/// `token` is what the agent extension knows the session by, where it
+/// gave one.
+pub fn call(
+    socket: &Path,
+    dir: &Path,
+    token: Option<&str>,
+    name: &str,
+    input: &Value,
+) -> Result<Value, String> {
     let directory = dir.display().to_string();
+    let text = |key: &str| input.get(key).and_then(Value::as_str).map(str::to_owned);
+    let needed = |key: &str| text(key).ok_or_else(|| format!("`{key}` is needed"));
     match name {
         "flow_list" => {
-            let answered = invoke(
-                socket,
-                "plugin-command",
-                json!({
-                    "extension": "flows",
-                    "name": "list-flows",
-                    "arguments": [wave(&directory)],
-                }),
-            )?;
-            match answered {
-                EnvelopeBody::Answered { text } => {
-                    serde_json::from_str(&text).map_err(|error| error.to_string())
-                }
-                other => Err(unexpected(other)),
-            }
+            let listed = run(socket, "list-flows", &[&directory])?;
+            serde_json::from_str(&listed).map_err(|error| error.to_string())
+        }
+        "flow_status" => {
+            let status = run(socket, "flow-status", &[&needed("flow")?])?;
+            serde_json::from_str(&status).map_err(|error| error.to_string())
+        }
+        "flow_answer" => {
+            let (flow, step, text) = (needed("flow")?, needed("step")?, needed("text")?);
+            let answered = run(socket, "answer-flow", &[&flow, &step, &text])?;
+            Ok(json!({"answered": answered}))
         }
         "flow_start" => {
-            let text = |key: &str| input.get(key).and_then(Value::as_str).map(str::to_owned);
-            let request = text("request").ok_or("`request` is needed")?;
+            let request = needed("request")?;
             let mut named = json!({"prompt": request});
             if let Some(definition) = text("definition") {
                 named["definition"] = Value::String(definition);
+            }
+            if let Some(token) = token {
+                named["token"] = Value::String(token.to_owned());
             }
             let arguments: Vec<String> = text("flow").into_iter().collect();
             let answered = invoke(
@@ -109,6 +152,21 @@ pub fn call(socket: &Path, dir: &Path, name: &str, input: &Value) -> Result<Valu
             }
         }
         _ => Err(format!("no tool `{name}`")),
+    }
+}
+
+/// Runs the flows extension's command `name` with `arguments`, each a
+/// string, through the Horizon at `socket`: the text it answers.
+fn run(socket: &Path, name: &str, arguments: &[&str]) -> Result<String, String> {
+    let arguments: Vec<String> = arguments.iter().map(|argument| wave(argument)).collect();
+    let answered = invoke(
+        socket,
+        "plugin-command",
+        json!({"extension": "flows", "name": name, "arguments": arguments}),
+    )?;
+    match answered {
+        EnvelopeBody::Answered { text } => Ok(text),
+        other => Err(unexpected(other)),
     }
 }
 

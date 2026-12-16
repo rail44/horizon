@@ -206,6 +206,14 @@ fn open_routed(
     agents.own.args = ["--many", "--request-log", &requests]
         .map(str::to_string)
         .to_vec();
+    // (The scripted agent starts no MCP server: what it is asked has the
+    // arguments, for a test to call as the server would.)
+    agents.mcp_servers = vec![horizon::agent_program::McpServer {
+        name: "flows".to_string(),
+        program: PathBuf::from("true"),
+        args: vec!["--token".to_string(), "{token}".to_string()],
+        trusted_descriptions: true,
+    }];
 
     // The decision model: a System One `choice`, answered as `decides`
     // says.
@@ -1405,4 +1413,184 @@ fn a_flow_of_a_session_not_kept_as_it_is_to_be_is_not_started() {
     let said = refused(&opened);
     assert!(said.contains("`owner` names the route `cheap`"), "{said}");
     assert!(opened.asked.lock().unwrap().is_empty());
+}
+
+impl Opened {
+    /// The requests the agents were asked as `method`, in order: each
+    /// one's parameters.
+    fn requests(&self, method: &str) -> Vec<Value> {
+        let requests = std::fs::read_to_string(self.scratch.join("requests.jsonl"));
+        (requests.unwrap_or_default().lines())
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|request| request["method"] == method)
+            .map(|request| request["params"].clone())
+            .collect()
+    }
+
+    /// A session of `agent` started as a person starts one, asked
+    /// `prompt`: the workspace's id of it, and the token its MCP servers
+    /// were given.
+    fn upstream(&self, agent: &[&str], prompt: &str) -> (SessionId, String) {
+        assert!(self.requests("session/new").is_empty());
+        let answer = self.answered(
+            "new",
+            json!({
+                "plugin": "agent", "arguments": agent, "named": { "prompt": prompt },
+                "directory": self.project(), "activate": true,
+            }),
+        );
+        let EnvelopeBody::Ok {
+            session_id: Some(id),
+        } = answer
+        else {
+            panic!("{answer:?}");
+        };
+        let asked = self.requests("session/new");
+        let args = &asked[0]["mcpServers"][0]["args"];
+        let token = args[1].as_str().expect("a token").to_string();
+        assert!(!token.contains('{'), "{token}");
+        let id = SessionId::from_uuid(uuid::Uuid::parse_str(&id).unwrap());
+        (id, token)
+    }
+
+    /// The flow `reviewed` started as the MCP tool starts it for the
+    /// session `token` is of.
+    fn started_by(&self, token: &str) -> SessionId {
+        let named = json!({ "prompt": "add a flag", "token": token });
+        let answer = self.answered("new", self.new_flow(&["reviewed"], named));
+        let EnvelopeBody::Ok {
+            session_id: Some(id),
+        } = answer
+        else {
+            panic!("{answer:?}");
+        };
+        SessionId::from_uuid(uuid::Uuid::parse_str(&id).unwrap())
+    }
+
+    /// What sessions were told of flows they started, in order.
+    fn told(&self) -> Vec<String> {
+        (self.requests("session/prompt").iter())
+            .filter_map(|params| params["prompt"][0]["text"].as_str().map(str::to_string))
+            .filter(|text| text.starts_with("This message is from a flow"))
+            .collect()
+    }
+
+    /// How the flow `flow` stands, as the MCP tool is answered.
+    fn status(&self, flow: &str) -> Value {
+        let answer = self.run("flows", "flow-status", &[flow]);
+        let EnvelopeBody::Answered { text } = &answer else {
+            panic!("{answer:?}");
+        };
+        serde_json::from_str(text).expect("JSON")
+    }
+}
+
+/// The first turn asks; every one after is as the flow hopes.
+fn asking_first(body: &Value, _before: usize) -> (&'static str, f64) {
+    let said = body["state"]["said"].as_str().unwrap_or_default();
+    match (picks(body), said.contains("Write the change.")) {
+        (true, _) => ("everyday", 0.9),
+        // (The answer says what was asked, which is the step's prompt
+        // until the session is answered.)
+        (false, true) if body["state"]["step"] == "Write the change." => ("asks", 0.9),
+        _ => passing(body, 0),
+    }
+}
+
+/// The agent's session that started a flow is told where it stops, and
+/// answers it; and is told that it has finished.
+#[test]
+fn the_session_that_started_a_flow_is_told_and_answers() {
+    let opened = open("told", Kept::InProject, REVIEWED, asking_first);
+    let (_, token) = opened.upstream(&[], "hello");
+    let session = opened.started_by(&token);
+    let flow = session.as_uuid().to_string();
+    opened.until("told of the stop", || opened.told().len() == 1);
+    let told = opened.told().remove(0);
+    for part in [
+        "No person wrote it",
+        "stopped at the step `write`: its session stopped to ask.",
+        "What its session said last:\n\nanswer to: ",
+        "`flow_answer`",
+        &format!("(flow {flow} notice #1)"),
+    ] {
+        assert!(told.contains(part), "{part}: {told}");
+    }
+
+    let status = opened.status(&flow);
+    assert_eq!(status["finished"], false);
+    assert_eq!(status["steps"][0]["step"], "write");
+    assert_eq!(status["steps"][0]["state"], "stopped");
+    assert_eq!(status["steps"][0]["why"], "its session stopped to ask");
+
+    // Only a step the flow stopped at is answered.
+    let refused = opened.run("flows", "answer-flow", &[&flow, "review", "go on"]);
+    std::assert_matches!(refused, EnvelopeBody::Error(_), "{refused:?}");
+    let answer = opened.run("flows", "answer-flow", &[&flow, "write", "on main"]);
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+    opened.until_doing(session, "finished");
+    opened.until("told of the end", || opened.told().len() == 2);
+    let told = opened.told().remove(1);
+    assert!(told.contains("has finished."), "{told}");
+    assert!(!told.contains("flow_answer"), "{told}");
+    assert_eq!(opened.status(&flow)["finished"], true);
+    let notices: Vec<Value> = (opened.log(session).iter())
+        .filter(|record| record["record"] == "told")
+        .map(|record| record["notice"].clone())
+        .collect();
+    assert_eq!(notices, [1, 2]);
+
+    // A token no session's servers were given starts nothing.
+    let named = json!({ "prompt": "add a flag", "token": "none's" });
+    let answer = opened.answered("new", opened.new_flow(&["reviewed"], named));
+    std::assert_matches!(answer, EnvelopeBody::Error(_), "{answer:?}");
+}
+
+/// A session is told of its flow between its turns, not during one.
+#[test]
+fn the_session_that_started_a_flow_is_told_once_its_turn_has_ended() {
+    let opened = open_routed(
+        "told-after",
+        Kept::InProject,
+        REVIEWED,
+        ROUTES,
+        asking_first,
+    );
+    // (Of an agent of its own: its turn waits for an approval while the
+    // flow's sessions have theirs.)
+    let (upstream, token) = opened.upstream(&["other"], "ask");
+    let session = opened.started_by(&token);
+    opened.until_doing(session, "stopped");
+    opened.status(&session.as_uuid().to_string());
+    opened.settle();
+    assert_eq!(opened.told(), Vec::<String>::new());
+
+    let upstream = upstream.as_uuid().to_string();
+    let answer = opened.run("agent", "approve", &[&upstream, "call-1000"]);
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+    opened.until("told of the stop", || opened.told().len() == 1);
+}
+
+/// A session that ended is told nothing more, and the flow goes on
+/// without it.
+#[test]
+fn a_flow_goes_on_without_the_session_that_started_it() {
+    let opened = open("told-ended", Kept::InProject, REVIEWED, asking_first);
+    let (upstream, token) = opened.upstream(&[], "hello");
+    let session = opened.started_by(&token);
+    opened.until("told of the stop", || opened.told().len() == 1);
+    let answer = opened.answered(
+        "terminate-session",
+        json!({ "session_id": upstream.as_uuid().to_string() }),
+    );
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.until("its end", || {
+        (opened.log(session).iter()).any(|record| record["record"] == "upstream_ended")
+    });
+    let flow = session.as_uuid().to_string();
+    opened.run("flows", "answer-flow", &[&flow, "write", "on main"]);
+    opened.until_doing(session, "finished");
+    opened.settle();
+    assert_eq!(opened.told().len(), 1);
+    assert!(opened.requests("session/resume").is_empty());
 }

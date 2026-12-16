@@ -60,4 +60,9 @@ interface sessions {
     start: async func(start: session-start) -> result<session, string>;
     /// The session the agent names `id`, from where it rests or runs.
     resume: async func(id: string) -> result<session, string>;
+    /// The id of the session whose MCP servers were given `token` (in
+    /// place of `{token}` in their arguments): which session a server's
+    /// call came from, which the server itself is not told. None: no
+    /// session's here.
+    session-of: func(token: string) -> option<string>;
 }
