@@ -93,6 +93,10 @@ join = true
 /// URL, its `Authorization`, and its body.
 type Asked = Arc<Mutex<Vec<(String, String, Value)>>>;
 
+/// How long a test waits for the session list before it fails, as long as
+/// `Driven::until` waits.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(20);
+
 struct Opened {
     app: App,
     shell: Shell,
@@ -401,12 +405,37 @@ impl Opened {
         }
     }
 
-    /// Waits for the session list to show `session` as `state`.
+    /// Waits for the session list to show `session` as `state`, and
+    /// returns the summary that did.
     fn until_doing(&self, session: SessionId, state: &str) -> (HostedActivity, Option<String>) {
-        self.until(state, || {
-            (self.doing(session)).is_some_and(|(hosted, _)| hosted.state == state)
-        });
-        self.doing(session).expect("the session's activity")
+        self.until_summary(session, state, |hosted, _| hosted.state == state)
+    }
+
+    /// Waits for the session list to show `session` as `state` and `met`
+    /// hold of it, and returns the summary that did. A time-out says the
+    /// last summary read.
+    fn until_summary(
+        &self,
+        session: SessionId,
+        what: &str,
+        mut met: impl FnMut(&HostedActivity, Option<&str>) -> bool,
+    ) -> (HostedActivity, Option<String>) {
+        let started = std::time::Instant::now();
+        loop {
+            self.settle();
+            let doing = self.doing(session);
+            if let Some((hosted, detail)) = &doing
+                && met(hosted, detail.as_deref())
+            {
+                return doing.expect("the summary read");
+            }
+            assert!(
+                started.elapsed() < PATIENCE,
+                "no {what}; the last summary of {}: {doing:?}",
+                session.as_uuid()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 
     /// How many of the agent's sessions the agent was asked to end.
@@ -972,10 +1001,9 @@ fn a_flow_says_its_session_waits_for_an_approval() {
     let asks = REVIEWED.replace("prompt = \"Write the change.\"", "prompt = \"ask\"");
     let opened = open("approval", Kept::InProject, &asks, passing);
     let session = opened.started("");
-    opened.until("the approval asked for", || {
-        (opened.doing(session)).is_some_and(|(hosted, _)| hosted.attention.is_some())
+    let (hosted, detail) = opened.until_summary(session, "the approval asked for", |hosted, _| {
+        hosted.attention.is_some()
     });
-    let (hosted, detail) = opened.doing(session).unwrap();
     assert_eq!(hosted.state, "write");
     assert_eq!(hosted.attention, Some(Attention::Input));
     assert_eq!(
@@ -1045,10 +1073,17 @@ fn steps_side_by_side_are_carried_out_at_once_and_waited_for() {
             .find(|record| record["record"] == "moved" && record["step"] == step)
             .cloned()
     };
-    opened.until("the back to come to the last step", || {
-        moved_from("back").is_some()
-    });
-    let (hosted, detail) = opened.until_doing(session, "stopped");
+    // (The front waits to be answered, and the back has moved on to the
+    // step that waits for both.)
+    let (hosted, detail) = opened.until_summary(
+        session,
+        "the front stopped and the back moved on",
+        |hosted, detail| {
+            hosted.state == "stopped"
+                && !hosted.working
+                && detail == Some("front: its session stopped to ask")
+        },
+    );
     assert_eq!(hosted.attention, Some(Attention::Input));
     assert!(!hosted.working && !hosted.finished, "{hosted:?}");
     assert_eq!(detail.as_deref(), Some("front: its session stopped to ask"));
@@ -1121,19 +1156,17 @@ fn the_session_of_a_step_named_is_opened() {
         },
     );
     let session = opened.started("");
-    opened.until("both to have stopped", || {
-        let stopped = (opened.log(session).iter())
-            .filter(|record| record["record"] == "stopped")
-            .count();
-        stopped == 2
-    });
-    let (hosted, detail) = opened.until_doing(session, "stopped");
-    assert_eq!(hosted.attention, Some(Attention::Input));
-    let detail = detail.unwrap_or_default();
-    for part in [
+    let parts = [
         "front: its session stopped to ask",
         "back: its session stopped to ask",
-    ] {
+    ];
+    let (hosted, detail) = opened.until_summary(session, "both steps stopped", |hosted, detail| {
+        hosted.state == "stopped"
+            && detail.is_some_and(|detail| parts.iter().all(|part| detail.contains(part)))
+    });
+    assert_eq!(hosted.attention, Some(Attention::Input));
+    let detail = detail.unwrap_or_default();
+    for part in parts {
         assert!(detail.contains(part), "no {part:?} in {detail}");
     }
     let (front, back) = (
@@ -1355,9 +1388,14 @@ fn a_route_whose_option_is_refused_fails_the_step() {
         detail.contains("the route `odd` sets `speed` to `fast`, which the agent refused"),
         "{detail}"
     );
-    opened.until("the session ended", || opened.closed() == 1);
+    // (The session it started is ended: asked of the agent, and in the
+    // flow's log.)
+    opened.until("the session ended", || {
+        opened.closed() == 1 && opened.ended_sessions(session) == 1
+    });
     // It was asked nothing, and is the flow's no more.
     assert!(opened.told_roles().is_empty());
+    assert_eq!(opened.closed(), 1);
     assert_eq!(opened.ended_sessions(session), 1);
 }
 
@@ -1473,12 +1511,12 @@ impl Opened {
             .collect()
     }
 
-    /// Waits for the session list to say `line` of `session`.
-    fn until_said(&self, session: SessionId, line: &str) {
-        self.until(line, || {
-            (self.doing(session).and_then(|(_, detail)| detail))
-                .is_some_and(|detail| detail.contains(line))
-        });
+    /// Waits for the session list to say `line` of `session`, and returns
+    /// the summary that did.
+    fn until_said(&self, session: SessionId, line: &str) -> (HostedActivity, Option<String>) {
+        self.until_summary(session, line, |_, detail| {
+            detail.is_some_and(|detail| detail.contains(line))
+        })
     }
 }
 
@@ -1539,11 +1577,10 @@ fn a_step_waits_its_turn_at_a_session_kept_across_flows() {
     let first = opened.started("add a flag");
     opened.until_doing(first, "stopped");
     let second = opened.started("add another");
-    opened.until_said(
+    let (hosted, _) = opened.until_said(
         second,
         "waits for the session `owner`, which another flow asks",
     );
-    let (hosted, _) = opened.doing(second).unwrap();
     assert_eq!((hosted.state.as_str(), hosted.attention), ("review", None));
     // (It has not been asked: the owner has the first flow's review only.)
     assert_eq!(opened.asked.lock().unwrap().len(), 3);
@@ -1633,11 +1670,10 @@ fn another_flows_turn_answers_no_stop() {
     let writer = opened.session_of(first, "writer");
     let answer = opened.run("agent", "send", &[&writer, "go on"]);
     std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
-    opened.until_said(first, "as many times as it may be");
+    let (hosted, _) = opened.until_said(first, "as many times as it may be");
     opened.until("what it was asked counted", || {
         (opened.log(first).iter()).any(|record| record["record"] == "counted")
     });
-    let (hosted, _) = opened.doing(first).unwrap();
     assert_eq!(hosted.state, "stopped");
     assert_eq!(opened.asked.lock().unwrap().len(), 6);
 
@@ -1827,6 +1863,15 @@ impl Opened {
             .collect()
     }
 
+    /// The notices the log of the flow `session` says its session that
+    /// started it was told of, in order.
+    fn told_notices(&self, session: SessionId) -> Vec<Value> {
+        (self.log(session).iter())
+            .filter(|record| record["record"] == "told")
+            .map(|record| record["notice"].clone())
+            .collect()
+    }
+
     /// How the flow `flow` stands, as the MCP tool is answered.
     fn status(&self, flow: &str) -> Value {
         let answer = self.run("flows", "flow-status", &[flow]);
@@ -1886,10 +1931,11 @@ fn the_session_that_started_a_flow_is_told_and_answers() {
     assert!(told.contains("has finished."), "{told}");
     assert!(!told.contains("flow_answer"), "{told}");
     assert_eq!(opened.status(&flow)["finished"], true);
-    let notices: Vec<Value> = (opened.log(session).iter())
-        .filter(|record| record["record"] == "told")
-        .map(|record| record["notice"].clone())
-        .collect();
+    // (The log keeps each notice once the session has been told it.)
+    opened.until("the told notices kept", || {
+        opened.told_notices(session).len() == 2
+    });
+    let notices = opened.told_notices(session);
     assert_eq!(notices, [1, 2]);
 
     // A token no session's servers were given starts nothing.
