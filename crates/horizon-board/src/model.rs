@@ -25,8 +25,6 @@ pub struct Item {
     pub parent: Option<u64>,
     pub depends_on: Vec<u64>,
     pub comments: Vec<Comment>,
-    pub session_id: Option<String>,
-    pub review_session_id: Option<String>,
 }
 /// Whether a message extends the read prefix in this task's conversation order.
 /// Unknown current positions are treated as unread; unknown next IDs never advance.

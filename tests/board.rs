@@ -76,9 +76,8 @@ fn tasks() -> Vec<Item> {
     ]
 }
 
-/// A task with a body, three posts (the agent's long enough to fold) and
-/// a bound session nothing has reported on, and a second task with
-/// nothing.
+/// A task with a body and three posts (the agent's long enough to fold),
+/// and a second task with nothing.
 fn thread() -> Vec<Item> {
     let long: String = (1..=60).map(|line| format!("line {line}\n\n")).collect();
     vec![
@@ -93,7 +92,6 @@ fn thread() -> Vec<Item> {
                 post("c2", "agent", &long),
                 post("c3", "system", "a note"),
             ],
-            session_id: Some("a-session-the-workspace-has-not".to_string()),
             ..Item::default()
         },
         item(8, "another", "b", None, ""),
@@ -463,21 +461,6 @@ fn a_task_moved_up_by_the_lists_command_is_written_where_it_went() {
     assert_eq!(opened.stored(), ["second task", "first task"]);
 }
 
-/// A bound session the workspace has said nothing of is being found.
-#[test]
-fn a_task_bound_to_a_session_nothing_reports_on_says_it_is_being_found() {
-    let mut items = tasks();
-    items[3].session_id = Some("a-session-the-workspace-has-not".to_string());
-    let opened = list("bound", items);
-    assert_eq!(opened.texts("activity"), ["Loading"]);
-    // The chip is in the task's own row.
-    let row = opened.all("row")[3];
-    assert_eq!(
-        horizon_ui::testing::find(&opened.app, row, "activity").len(),
-        1
-    );
-}
-
 /// The list, and the second task's thread opened from it by Enter: the
 /// shell, the list's pane, the thread's, and the list's state as text
 /// without its closing brace.
@@ -554,7 +537,7 @@ fn a_task_is_its_band_its_body_and_its_posts() {
     let opened = thread_of("thread", 7, 700);
     assert_eq!(opened.texts("title"), ["the task"]);
     assert_eq!(opened.texts("author"), ["Owner", "Agent", "System"]);
-    assert_eq!(opened.texts("button"), ["Reply", "Close", "Session"]);
+    assert_eq!(opened.texts("button"), ["Reply", "Close"]);
     assert!(
         opened
             .text_of(opened.all("column")[0])
@@ -580,16 +563,6 @@ fn what_is_shown_of_a_thread_is_read_and_a_long_post_read_folds() {
         folded.contains("line 1") && !folded.contains("line 60"),
         "{folded}"
     );
-}
-
-/// The session's button asks for the bound session, which the workspace
-/// has not: it says so.
-#[test]
-fn a_tasks_session_the_workspace_has_not_is_said_so() {
-    let opened = thread_of("session", 7, 700);
-    opened.click(opened.all("button")[2]);
-    opened.until("what went wrong", || !opened.all("notice").is_empty());
-    assert!(opened.texts("notice")[0].contains("no such session"));
 }
 
 /// Task 7's thread, its long post folded once read.
@@ -715,7 +688,7 @@ fn the_actions_are_beside_the_title_or_in_a_narrow_band_under_it() {
 
     // Too narrow: the title has the row, and the actions are at the end
     // of the line under it, after the field.
-    let opened = thread_of("narrow", 7, 420);
+    let opened = thread_of("narrow", 7, 365);
     opened.until("the band stacked", || {
         let (title, actions) = (bounds(&opened, "title"), bounds(&opened, "actions"));
         actions.1 >= title.1 + title.3
@@ -727,7 +700,7 @@ fn the_actions_are_beside_the_title_or_in_a_narrow_band_under_it() {
     assert!(actions.0 >= status.0 + status.2, "{status:?} {actions:?}");
     assert!(title.2 > 300., "the title has the row: {title:?}");
     assert_eq!(opened.all("actions").len(), 1);
-    assert_eq!(opened.texts("button"), ["Reply", "Close", "Session"]);
+    assert_eq!(opened.texts("button"), ["Reply", "Close"]);
 }
 
 /// Another process's write is handed to the board's one writer, the

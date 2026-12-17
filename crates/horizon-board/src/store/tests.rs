@@ -147,7 +147,6 @@ fn writes_on_an_in_memory_store_are_refused() {
             store.set_closed(1, true, None).await,
             store.move_item(1, Position::Bottom).await.map(|_| ()),
             store.edit(1, Some("renamed".into()), None).await,
-            store.bind_session(1, "session").await.map(|_| ()),
             store.mark_read(1, "viewer", "m1").await,
         ] {
             std::assert_matches!(
@@ -159,6 +158,59 @@ fn writes_on_an_in_memory_store_are_refused() {
     });
 
     assert_eq!(store.list(None, true).unwrap().items, before);
+}
+
+#[test]
+fn an_item_written_with_session_fields_is_read_as_written() {
+    let line = serde_json::json!({
+        "schema": crate::SCHEMA,
+        "version": crate::VERSION,
+        "at": 1_767_225_600_000u64,
+        "type": "task-stored",
+        "id": 7,
+        "item": {
+            "id": 7,
+            "title": "the task",
+            "body": "what it is about",
+            "status": "review",
+            "is_closed": true,
+            "rank": "m",
+            "parent": 3,
+            "depends_on": [1, 2],
+            "comments": [{
+                "id": "c1",
+                "author": "session:round:1",
+                "text": "a post",
+                "at": 42,
+                "source": "session:round:1"
+            }],
+            "session_id": "a-session",
+            "review_session_id": "a-review-session"
+        }
+    });
+    let report = crate::read_text(&format!("{line}\n"));
+    assert_eq!(report.corrupt_count, 0);
+    assert_eq!(report.skipped_count, 0);
+    let store = Store::in_memory(report.envelopes);
+    let item = store.show(7).unwrap().expect("the item");
+    assert_eq!(item.id, 7);
+    assert_eq!(item.title, "the task");
+    assert_eq!(item.body, "what it is about");
+    assert_eq!(item.status, "review");
+    assert!(item.is_closed);
+    assert_eq!(item.rank, "m");
+    assert_eq!(item.parent, Some(3));
+    assert_eq!(item.depends_on, vec![1, 2]);
+    assert_eq!(
+        item.comments,
+        vec![Comment {
+            id: "c1".to_string(),
+            author: "session:round:1".to_string(),
+            text: "a post".to_string(),
+            at: Some(42),
+            source: Some("session:round:1".to_string()),
+        }]
+    );
 }
 
 #[test]

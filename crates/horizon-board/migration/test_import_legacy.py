@@ -34,7 +34,8 @@ class ImportTests(unittest.TestCase):
             self.assertEqual(len({m["id"] for m in child["comments"]}), 5)
             self.assertIsNone(child["comments"][-1]["at"])
             self.assertNotIn("workflow", child)
-            self.assertIsNone(child["session_id"])
+            self.assertNotIn("session_id", child)
+            self.assertNotIn("review_session_id", child)
             self.assertEqual(tasks, extract(items, {1, 8}, fingerprint))
             with self.assertRaisesRegex(ValueError, "unselected"):
                 extract(items, {8}, fingerprint)

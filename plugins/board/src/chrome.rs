@@ -9,7 +9,6 @@
 pub const REPLY: &str = "Reply";
 pub const CLOSE: &str = "Close";
 pub const REOPEN: &str = "Reopen";
-pub const SESSION: &str = "Session";
 /// What a closed task's status line reads, alone or after its status.
 pub const CLOSED: &str = "closed";
 
@@ -32,24 +31,6 @@ pub const TO_SEND: &str = "to send";
 pub const OWNER: &str = "Owner";
 pub const SYSTEM: &str = "System";
 pub const AGENT: &str = "Agent";
-
-// ---------------------------------------------------------------------------
-// A bound session's activity
-// ---------------------------------------------------------------------------
-
-pub const LOADING: &str = "Loading";
-pub const UNKNOWN: &str = "Unknown";
-pub const UNREACHABLE: &str = "Unreachable";
-pub const STARTING: &str = "Starting";
-pub const RUNNING: &str = "Running";
-pub const TOOL_RUNNING: &str = "Running a tool";
-pub const WAITING_FOR_INPUT: &str = "Waiting for input";
-pub const WAITING_FOR_APPROVAL: &str = "Waiting for approval";
-pub const CANCELLED: &str = "Cancelled";
-pub const COMPLETED: &str = "Completed";
-pub const FAILED: &str = "Failed";
-pub const PAUSED: &str = "Paused";
-pub const TERMINATED: &str = "Terminated";
 
 // ---------------------------------------------------------------------------
 // Notices

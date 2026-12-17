@@ -38,7 +38,6 @@ pub enum ThreadCommand {
     ToggleClosed,
     /// Writes the status the header's input holds.
     SaveStatus,
-    OpenTaskSession,
     PostMessage,
     /// A post was shown, by its id: the owner's read position moves to it
     /// if it is further on.
@@ -398,15 +397,6 @@ pub fn drop_position_from_half(
             }
         }
     }
-}
-
-// ---------------------------------------------------------------------------
-// The sessions a board binds
-// ---------------------------------------------------------------------------
-
-/// The session id a task's own binding names, if it has one.
-pub fn task_session_id(item: &Item) -> Option<String> {
-    item.session_id.clone()
 }
 
 // ---------------------------------------------------------------------------

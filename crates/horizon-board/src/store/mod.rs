@@ -204,25 +204,6 @@ impl Store {
         .await
     }
 
-    pub async fn bind_session(&self, id: u64, session_id: &str) -> Result<Item, StoreError> {
-        self.bind(id, session_id, false).await
-    }
-
-    pub async fn bind_review_session(&self, id: u64, session_id: &str) -> Result<Item, StoreError> {
-        self.bind(id, session_id, true).await
-    }
-
-    async fn bind(&self, id: u64, session_id: &str, review: bool) -> Result<Item, StoreError> {
-        Self::item(
-            self.ingest(Request::BindSession {
-                id,
-                session_id: session_id.into(),
-                review,
-            })
-            .await?,
-        )
-    }
-
     // -- internals ------------------------------------------------------
 
     async fn done(&self, request: Request) -> Result<(), StoreError> {

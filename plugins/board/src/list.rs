@@ -19,10 +19,7 @@ use horizon_ui::keys::Key;
 use horizon_ui::{Callback, Component, El, OneOf, dispatched, el, stop_propagation};
 use horizon_ui::{Resource, Setter, Stored, effect, memo, signal, untrack};
 
-use crate::activity::task_session_state;
-use crate::views::{
-    Activity, Elements, Job, Source, activity_chip, follow, keyed, tone, unread_chip, write_refusal,
-};
+use crate::views::{Elements, Job, Source, follow, keyed, tone, unread_chip, write_refusal};
 use horizon_components::{
     Chip, Field, LIST_ROW, Notice, NoticeTone, Prompt, ROW_SELECTED, Tone, remembered_selection,
     stepped,
@@ -133,8 +130,6 @@ pub struct BoardList {
     pub notice: Accessor<Option<String>>,
     /// The write refused last, until one is not.
     set_refused: Setter<Option<String>>,
-    /// What the sessions the tasks are bound to are doing.
-    pub activity: Activity,
     typed: Accessor<String>,
     set_typed: Setter<String>,
     held: Stored<Rc<Held>>,
@@ -316,12 +311,7 @@ struct Marks {
     indicator: OneOf<Option<(u64, DropHalf)>>,
 }
 
-fn row(
-    state: BoardList,
-    on_command: Callback<ListCommand>,
-    marks: &Marks,
-    row: Accessor<Row>,
-) -> El {
+fn row(on_command: Callback<ListCommand>, marks: &Marks, row: Accessor<Row>) -> El {
     let (marked, above, below, kept) = (marks.clone(), marks.clone(), marks.clone(), marks.clone());
     let id = row.with_untracked(|row| row.item.id);
     let has_children = move || row.with(|row| row.has_children);
@@ -351,10 +341,6 @@ fn row(
         move || row.with(|row| (row.subtree_unread > row.unread).then_some(row.subtree_unread));
     let tail = el("div").class(styles::TAIL);
     unread_chip(tail, move || folded_unread().unwrap_or_default());
-    let activity = state.activity;
-    activity_chip(tail, move || {
-        row.with(|row| activity.with(|states| task_session_state(&row.item, states)))
-    });
     // The status: a dot for a finished task or one with none, a chip
     // saying it otherwise.
     let status = move || {
@@ -468,7 +454,7 @@ fn landing(
 impl BoardList {
     /// The list over `source`'s store, read at once and again whenever
     /// its log takes a write; `ask` hears what the list asks for.
-    pub fn new(source: Source, activity: Activity, ask: impl Fn(Asked) + 'static) -> Self {
+    pub fn new(source: Source, ask: impl Fn(Asked) + 'static) -> Self {
         // Read at once, and again as asked; what was read stays until
         // what is read next comes.
         let read = Accessor::value(source.clone()).load(move |source| {
@@ -524,7 +510,6 @@ impl BoardList {
             set_finished_expanded,
             notice,
             set_refused,
-            activity,
             typed,
             set_typed,
             held: Stored::new(Rc::new(Held {
@@ -640,7 +625,7 @@ fn rows(
     let task_row = move |known: Elements<u64>, marks: Marks| {
         move |task: Accessor<Row>| {
             let id = task.with_untracked(|task| task.item.id);
-            let element = row(state, on_command, &marks, task).on("pointerdown", move |event| {
+            let element = row(on_command, &marks, task).on("pointerdown", move |event| {
                 if let DomEventData::PointerDown(pointer) = &event.data {
                     drag.set_pressed
                         .set(Some((id, pointer.page_x(), pointer.page_y())));

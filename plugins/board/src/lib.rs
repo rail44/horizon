@@ -8,13 +8,12 @@
 //! a view writes, then reads again, and reads again too when the file is
 //! written by whoever else writes it.
 //!
-//! What the views decide from has no UI in it (`model`, `activity`,
-//! `chrome`, `measure`): the tree order, folding, where a dragged row
+//! What the views decide from has no UI in it (`model`, `chrome`,
+//! `measure`): the tree order, folding, where a dragged row
 //! lands, the key maps and the fixed labels. Those build for
 //! any target, and are tested where the workspace is; the views are a
 //! guest's.
 
-pub mod activity;
 pub mod chrome;
 pub mod measure;
 pub mod model;

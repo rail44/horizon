@@ -1,6 +1,5 @@
-//! What the board's two views share -- the store, what reads and writes
-//! it, what the sessions its tasks are bound to are doing -- and each view
-//! as a pane shows it, with its commands.
+//! What the board's two views share -- the store and what reads and writes
+//! it -- and each view as a pane shows it, with its commands.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -15,13 +14,12 @@ use horizon_components::{Chip, Tone};
 use horizon_ui::commands::Command;
 use horizon_ui::guest::bindings::horizon::ui::workspace;
 use horizon_ui::guest::{self, Place};
-use horizon_ui::{Accessor, Callback, Component, El, memo, on_cleanup};
+use horizon_ui::{Accessor, Callback, Component, El, on_cleanup};
 
-use crate::activity::BoardSessionActivity;
 use crate::chrome;
 use crate::list::{self, BoardList, BoardListView};
 use crate::model::{Keyed, ListCommand, ThreadCommand};
-use crate::thread::{self, BoardThread, BoardThreadView};
+use crate::thread::{BoardThread, BoardThreadView};
 
 /// The project `directory` is in, by its main root.
 pub fn project_of(directory: &str) -> Result<String, String> {
@@ -73,28 +71,10 @@ pub fn follow(source: &Source, written: impl Fn() + 'static) -> guest::Watch {
     guest::watch(&source.path().to_string_lossy(), written)
 }
 
-/// What the sessions a board's tasks are bound to are doing, by their ids.
-pub type Activity = Accessor<HashMap<String, BoardSessionActivity>>;
-
 /// The workspace as it is now, read once.
 fn workspace_now() -> workspace::State {
     let (now, _) = workspace::workspace();
     now
-}
-
-/// What the workspace's sessions are doing, as a board row says it.
-fn activity() -> Activity {
-    let workspace = guest::state(workspace::workspace());
-    memo(move |_| {
-        workspace.with(|at| {
-            (at.sessions.iter())
-                .filter_map(|session| {
-                    let doing = session.activity.as_ref()?;
-                    Some((session.id.clone(), BoardSessionActivity::of(&doing.state)))
-                })
-                .collect()
-        })
-    })
 }
 
 /// The tone a task's status is drawn in, as a chip or a dot.
@@ -109,42 +89,6 @@ pub fn tone(item: &Item) -> Tone {
         "進行中" | "doing" | "設計中" => Tone::Accent,
         _ => Tone::Muted,
     }
-}
-
-/// A chip in `into` for what the session a task is bound to is doing
-/// (`activity`), there while the task is bound to one.
-pub fn activity_chip(
-    into: El,
-    activity: impl Fn() -> Option<BoardSessionActivity> + Clone + 'static,
-) {
-    let shown = activity.clone();
-    let (toned, said) = (activity.clone(), activity);
-    into.when(
-        move || shown().is_some(),
-        move || {
-            let (toned, said) = (toned.clone(), said.clone());
-            // (Named for whoever looks for it; no rule is about it.)
-            Chip {
-                tone: (move || match toned() {
-                    Some(BoardSessionActivity::Failed) => Tone::Danger,
-                    Some(
-                        BoardSessionActivity::Running
-                        | BoardSessionActivity::ToolRunning
-                        | BoardSessionActivity::WaitingForApproval,
-                    ) => Tone::Accent,
-                    _ => Tone::Muted,
-                })
-                .into(),
-                text: (move || {
-                    said()
-                        .map(|state| state.label().to_string())
-                        .unwrap_or_default()
-                })
-                .into(),
-            }
-            .class("activity")
-        },
-    );
 }
 
 /// A chip in `into` saying how much of it is unread (`unread`), there while
@@ -234,7 +178,7 @@ impl<K: Clone + Eq + Hash + 'static> Elements<K> {
 /// The task list of `project`'s board, with its commands.
 pub fn list(project: String) -> El {
     let shown = project.clone();
-    let list = BoardList::new(store_of(&project), activity(), move |asked| match asked {
+    let list = BoardList::new(store_of(&project), move |asked| match asked {
         // (Beside the list: in the tab's thread pane, else a split.)
         list::Asked::OpenThread(task) => {
             let state = crate::board::thread::State {
@@ -305,21 +249,7 @@ pub fn list(project: String) -> El {
 
 /// The thread of `project`'s task `task`, with its commands.
 pub fn thread(project: String, task: u64) -> El {
-    let thread = BoardThread::new(
-        store_of(&project),
-        Accessor::value(task),
-        activity(),
-        move |asked| match asked {
-            // (A task's session the workspace has is shown.)
-            thread::Asked::OpenSession { session, failed } => {
-                let known = (workspace_now().sessions.iter()).any(|known| known.id == session);
-                match known {
-                    true => guest::bindings::horizon::ui::session_control::show(&session),
-                    false => failed.run("the workspace has no such session".to_string()),
-                }
-            }
-        },
-    );
+    let thread = BoardThread::new(store_of(&project), Accessor::value(task));
     let view = BoardThreadView {
         thread,
         on_command: Callback::new(move |command| thread.execute(command)),
@@ -329,12 +259,6 @@ pub fn thread(project: String, task: u64) -> El {
         Command::new(name, title, move || thread.execute(command.clone())).description(description)
     };
     view.commands(vec![
-        command(
-            "open-board-task-session",
-            "Open Task Working History",
-            "Open the ordinary agent session associated with this task.",
-            ThreadCommand::OpenTaskSession,
-        ),
         Command::new("back-board-list", "Back to Task List", move || {
             let state = crate::board::list::State {
                 project: project.clone(),

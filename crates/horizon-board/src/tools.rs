@@ -24,7 +24,7 @@ pub fn tools() -> Vec<Tool> {
             description: "Read the task board. If `id` is given, show that item with its full \
                 comment thread; otherwise list all items in rank order, optionally filtered by \
                 status. Items include their hierarchy, priority, dependencies, completion, \
-                associated sessions, and conversation.",
+                and conversation.",
             input_schema: json!({
                 "type": "object",
                 "additionalProperties": false,

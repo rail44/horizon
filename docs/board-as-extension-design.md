@@ -72,9 +72,6 @@ What "An extension's shape" leaves for the board:
   tab's thread pane made again on the task, else a split), and going
   back to the list is `Place::Beside` of the list's state (the tab's list
   pane takes the focus).
-- **A task's session** is shown with `horizon:ui/session-control`'s
-  `show`, and what the sessions bound to tasks are doing is read from
-  `horizon:ui/sessions` (`activity`).
 - **Which view is at the bottom of the window**, from the configuration,
   waits for an extension with two of them: the board has none.
 

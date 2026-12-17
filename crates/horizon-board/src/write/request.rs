@@ -31,11 +31,6 @@ pub enum Request {
         id: u64,
         depends_on: Vec<u64>,
     },
-    BindSession {
-        id: u64,
-        session_id: String,
-        review: bool,
-    },
     PostMessage {
         id: u64,
         message: crate::Comment,
@@ -84,7 +79,7 @@ pub enum Request {
 /// corresponding `Store` method returns.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub enum Reply {
-    /// The created task or atomically bound task session.
+    /// The created task.
     Item(crate::Item),
     /// Successful mutation with no returned data.
     Done,

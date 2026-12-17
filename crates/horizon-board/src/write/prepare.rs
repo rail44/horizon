@@ -158,26 +158,5 @@ pub fn prepare(report: &ReadReport, request: Request) -> Result<Prepared, StoreE
             }
             Ok(())
         }),
-        Request::BindSession {
-            id,
-            session_id,
-            review,
-        } => bind_session(take_item(&mut items, id)?, session_id, review),
     }
-}
-
-fn bind_session(mut item: Item, session_id: String, review: bool) -> Result<Prepared, StoreError> {
-    if session_id.trim().is_empty() {
-        return Err(invalid("Session ID must not be empty"));
-    }
-    let slot = if review {
-        &mut item.review_session_id
-    } else {
-        &mut item.session_id
-    };
-    if slot.as_deref() == Some(session_id.as_str()) || (!review && slot.is_some()) {
-        return Ok(Prepared::unchanged(Reply::Item(item)));
-    }
-    *slot = Some(session_id);
-    Ok(Prepared::store(item.clone(), Reply::Item(item)))
 }

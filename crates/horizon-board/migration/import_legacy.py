@@ -74,7 +74,7 @@ def extract(items, selected, fingerprint):
         result.append({"id": id, "title": old.get("title", ""), "body": body,
                        "status": old.get("status", ""), "completed": old.get("status") == "done",
                        "rank": old["rank"], "parent": parent, "depends_on": dependencies,
-                       "comments": messages, "session_id": None, "review_session_id": None})
+                       "comments": messages})
     return result
 
 

@@ -276,7 +276,7 @@ fn relationships_reject_missing_references_and_cycles() {
     );
 }
 #[test]
-fn closure_is_independent_of_project_status_and_session_binding_is_atomic() {
+fn closure_is_independent_of_project_status() {
     let b = Board::new();
     let id = b.add(None);
     b.write(Request::SetStatus {
@@ -290,21 +290,6 @@ fn closure_is_independent_of_project_status_and_session_binding_is_atomic() {
         status: None,
     })
     .unwrap();
-    b.write(Request::BindSession {
-        id,
-        session_id: "first".into(),
-        review: false,
-    })
-    .unwrap();
-    let reply = b
-        .write(Request::BindSession {
-            id,
-            session_id: "second".into(),
-            review: false,
-        })
-        .unwrap();
-    assert!(reply.1.is_none());
-    assert_eq!(b.item(id).session_id.as_deref(), Some("first"));
     assert!(
         Store::own(b.0.clone())
             .list(None, false)
@@ -313,37 +298,6 @@ fn closure_is_independent_of_project_status_and_session_binding_is_atomic() {
             .is_empty()
     );
     assert_eq!(b.item(id).status, "waiting for artifact");
-}
-#[test]
-fn a_new_review_replaces_only_the_review_session_binding() {
-    let b = Board::new();
-    let id = b.add(None);
-    for (session_id, review) in [("task", false), ("review-one", true), ("review-two", true)] {
-        b.write(Request::BindSession {
-            id,
-            session_id: session_id.into(),
-            review,
-        })
-        .unwrap();
-    }
-    let item = b.item(id);
-    assert_eq!(item.session_id.as_deref(), Some("task"));
-    assert_eq!(item.review_session_id.as_deref(), Some("review-two"));
-    let duplicate = b
-        .write(Request::BindSession {
-            id,
-            session_id: "review-two".into(),
-            review: true,
-        })
-        .unwrap();
-    assert!(duplicate.1.is_none());
-    b.write(Request::BindSession {
-        id,
-        session_id: "replacement-task".into(),
-        review: false,
-    })
-    .unwrap();
-    assert_eq!(b.item(id).session_id.as_deref(), Some("task"));
 }
 
 #[test]

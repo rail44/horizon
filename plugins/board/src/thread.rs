@@ -8,19 +8,16 @@ use std::rc::Rc;
 use crate::chrome;
 use crate::model::{
     self, THREAD_KEYS, ThreadCommand, Voice, fold_preview, read_through, status_text, step_post,
-    task_session_id, unread_count, voice,
+    unread_count, voice,
 };
 use horizon_board::{Comment, Item, read_position_advances};
 use horizon_ui::{Accessor, Keyed, memo, untrack};
 use horizon_ui::{Callback, Component, El, OneOf, each_layout, el, relayout, stop_propagation};
 use horizon_ui::{Resource, Setter, Stored, effect, on_cleanup, signal};
 
-use crate::activity::task_session_state;
 use horizon_ui::keys::Key;
 
-use crate::views::{
-    Activity, Elements, Job, Source, activity_chip, follow, keyed, tone, unread_chip, write_refusal,
-};
+use crate::views::{Elements, Job, Source, follow, keyed, tone, unread_chip, write_refusal};
 use horizon_components::markdown::{Headings, render};
 use horizon_components::{Button, ButtonKind, Chip, Field, Notice, NoticeTone, Prompt, Tone};
 
@@ -92,30 +89,9 @@ mod styles {
 "}
 }
 
-/// What the thread asks of whatever holds it.
-#[derive(Clone, Debug)]
-pub enum Asked {
-    /// The agent session bound to the task, in a pane. `failed` is told
-    /// what went wrong.
-    OpenSession {
-        session: String,
-        failed: Callback<String>,
-    },
-}
-
-/// (What is asked is the same whoever is to be told of a failure.)
-impl PartialEq for Asked {
-    fn eq(&self, other: &Self) -> bool {
-        let (Self::OpenSession { session, .. }, Self::OpenSession { session: other, .. }) =
-            (self, other);
-        session == other
-    }
-}
-
 /// What the thread keeps that is not a signal.
 struct Held {
     source: Source,
-    ask: Box<dyn Fn(Asked)>,
 }
 
 /// A task's thread as a pane keeps it: the task read from the store,
@@ -143,8 +119,6 @@ pub struct BoardThread {
     pub notice: Accessor<Option<String>>,
     /// What went wrong last, with the task it went wrong in.
     set_said: Setter<Option<(u64, String)>>,
-    /// What the sessions the task is bound to are doing.
-    pub activity: Activity,
     typed: Accessor<String>,
     set_typed: Setter<String>,
     status_typed: Accessor<String>,
@@ -162,12 +136,6 @@ type Read = (Option<Item>, HashMap<u64, String>);
 impl BoardThread {
     fn held(&self) -> Rc<Held> {
         self.held.with(Rc::clone)
-    }
-
-    /// Says what went wrong with something asked for, on the notice line.
-    fn failed(&self) -> Callback<String> {
-        let (said, task) = (self.set_said, self.task);
-        Callback::new(move |error| said.set(Some((task.get_untracked(), error))))
     }
 
     /// Reads the task again.
@@ -188,12 +156,6 @@ impl BoardThread {
                 Err(error) => this.set_said.set(Some((task, write_refusal(&error)))),
             }
         });
-    }
-
-    /// The agent session bound to the task.
-    pub fn task_session(&self) -> Option<String> {
-        self.item
-            .with_untracked(|item| item.as_ref().and_then(task_session_id))
     }
 
     fn posts(&self) -> usize {
@@ -287,14 +249,6 @@ impl BoardThread {
                     Box::pin(async move { store.set_status(id, &status).await })
                 });
             }
-            ThreadCommand::OpenTaskSession => {
-                if let Some(session) = self.task_session() {
-                    (self.held().ask)(Asked::OpenSession {
-                        session,
-                        failed: self.failed(),
-                    });
-                }
-            }
             ThreadCommand::PostMessage => {
                 let id = self.task.get_untracked();
                 let text = self.typed.get_untracked().trim().to_string();
@@ -335,8 +289,8 @@ fn action(
 }
 
 /// The task's actions: the same wherever in the band they are.
-fn actions(on_command: Callback<ThreadCommand>, closed: bool, has_session: bool) -> El {
-    let actions = el("div")
+fn actions(on_command: Callback<ThreadCommand>, closed: bool) -> El {
+    el("div")
         .class(styles::ACTIONS)
         .child(action(
             ButtonKind::Primary,
@@ -353,21 +307,11 @@ fn actions(on_command: Callback<ThreadCommand>, closed: bool, has_session: bool)
             },
             on_command,
             ThreadCommand::ToggleClosed,
-        ));
-    if has_session {
-        actions.child(action(
-            ButtonKind::Plain,
-            chrome::SESSION,
-            on_command,
-            ThreadCommand::OpenTaskSession,
-        ));
-    }
-    actions
+        ))
 }
 
-/// What the band says of the task under its title: its status, what its
-/// session is doing, how much of it is unread and when it was last
-/// written to, each following the task.
+/// What the band says of the task under its title: its status, how much of
+/// it is unread and when it was last written to, each following the task.
 fn chips(state: BoardThread) -> El {
     let status =
         move || (state.item).with(|item| item.as_ref().map(status_text).unwrap_or_default());
@@ -392,13 +336,6 @@ fn chips(state: BoardThread) -> El {
             text: status.into(),
         },
     );
-    let activity = state.activity;
-    activity_chip(line, move || {
-        (state.item).with(|item| {
-            let item = item.as_ref()?;
-            activity.with(|states| task_session_state(item, states))
-        })
-    });
     unread_chip(line, unread);
     line.when(
         move || updated().is_some(),
@@ -541,13 +478,11 @@ fn post(
 
 impl BoardThread {
     /// The thread of `task` over `source`'s store, read at once and again
-    /// whenever its log takes a write; `ask` hears what it asks for.
+    /// whenever its log takes a write.
     pub fn new(
         source: Source,
         // The task the thread is of: it follows it.
         given: Accessor<u64>,
-        activity: Activity,
-        ask: impl Fn(Asked) + 'static,
     ) -> Self {
         // The task given, read at once and again as asked; what was read
         // of it stays until what is read next comes.
@@ -636,7 +571,6 @@ impl BoardThread {
             set_opened,
             notice,
             set_said,
-            activity,
             typed,
             set_typed,
             status_typed,
@@ -645,7 +579,6 @@ impl BoardThread {
             set_composing,
             held: Stored::new(Rc::new(Held {
                 source: source.clone(),
-                ask: Box::new(ask),
             })),
         };
         let stop = follow(&source, move || thread.load());
@@ -737,9 +670,7 @@ fn band(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
     });
     let slot = move |stacked_now: bool| {
         move || {
-            let shown = (state.item).with(|item| {
-                (item.as_ref()).map(|item| (item.is_closed, item.session_id.is_some()))
-            });
+            let shown = (state.item).with(|item| (item.as_ref()).map(|item| item.is_closed));
             (shown.filter(|_| stacked.get() == stacked_now))
                 .into_iter()
                 .collect::<Vec<_>>()
@@ -756,8 +687,8 @@ fn band(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
     // the width they take.
     let actions_placed = move |in_the_line: bool| {
         Accessor::from(slot(in_the_line)).map_keyed(move |item| {
-            let (closed, has_session) = &item.get();
-            let built = actions(on_command, *closed, *has_session);
+            let closed = item.get();
+            let built = actions(on_command, closed);
             set_actions_size.set(Some(built.size()));
             built
         })

@@ -14,9 +14,9 @@ crate-type = ["cdylib"]
 [dependencies]
 # The board's store, which this extension is the one writer of.
 horizon-board = { path = "../../crates/horizon-board" }
-horizon-ui = { path = "../../crates/horizon-ui" }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
+horizon-ui = { path = "../../crates/horizon-ui" }
 horizon-components = { path = "../../crates/horizon-components" }
 horizon-project = { path = "../../crates/horizon-project" }
 # What another process hands the board's one writer, as JSON.
