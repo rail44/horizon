@@ -2,6 +2,7 @@
 name = "horizon-terminal-core"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 
 # The terminal's byte-driven brain (the engine and the session loop), with
 # no UI dependency. PTY ownership stays in `horizon-terminald`; this crate

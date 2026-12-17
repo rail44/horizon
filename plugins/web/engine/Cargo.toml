@@ -3,6 +3,7 @@ name = "horizon-web-engine"
 description = "Draws a web page for the web extension: Blitz, in a process of its own."
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 publish = false
 
 # A workspace of its own (`scripts/web-engine.sh`): its Blitz is upstream's

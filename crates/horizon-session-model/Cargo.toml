@@ -3,6 +3,7 @@ name = "horizon-session-model"
 description = "Sessions as views read them: a session title's shape, and an agent session folded from what its ACP agent sends, adapted for a pane. Builds for wasm too, so an extension can be the agent's view."
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 publish = false
 
 [dependencies]

@@ -3,6 +3,7 @@ name = "horizon-fixture-plugin"
 description = "Views the shell's tests drive the host of extensions with: not an extension the shell comes with."
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 publish = false
 
 # Built for `wasm32-wasip3` (`scripts/extensions.sh`); for any other

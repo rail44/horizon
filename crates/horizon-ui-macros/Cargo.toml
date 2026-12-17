@@ -3,6 +3,7 @@ name = "horizon-ui-macros"
 description = "The macros horizon-ui gives a view: a CSS module read at compile time, and a plugin described once in Rust."
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 publish = false
 
 [lib]

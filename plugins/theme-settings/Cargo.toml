@@ -3,6 +3,7 @@ name = "horizon-theme-settings-plugin"
 description = "The theme settings, an extension: a wasm component a pane loads."
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 publish = false
 
 # Built for `wasm32-wasip3` (`scripts/gate.sh`); for any other

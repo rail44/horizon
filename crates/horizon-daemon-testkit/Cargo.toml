@@ -2,6 +2,7 @@
 name = "horizon-daemon-testkit"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 
 # Test support only: this crate is a `[dev-dependencies]` entry of the
 # daemon crates and is never linked into a shipped binary. It depends on no
