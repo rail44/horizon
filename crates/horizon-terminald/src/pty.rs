@@ -28,12 +28,34 @@ pub(crate) struct Program<'a> {
     pub(crate) cwd: &'a Path,
 }
 
+/// The mark a PTY carries once it is given to the daemon's next image:
+/// its writers then end without an end-of-file. Whoever holds the mark can
+/// tell whether the session it was started for was given away without
+/// keeping the PTY or its master descriptor open.
+#[derive(Clone)]
+pub(crate) struct HandedOver(Arc<AtomicBool>);
+
+impl HandedOver {
+    /// The mark of a PTY that is still this image's.
+    pub(crate) fn unmarked() -> Self {
+        Self(Arc::new(AtomicBool::new(false)))
+    }
+
+    /// The PTY is given to the next image.
+    pub(crate) fn mark(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether the PTY was given to the next image.
+    pub(crate) fn is_marked(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
 /// The master side of a PTY.
 pub(crate) struct Pty {
     master: OwnedFd,
-    /// Set once the PTY is given to the daemon's next image: its writers
-    /// then end without an end-of-file.
-    handed_over: Arc<AtomicBool>,
+    handed_over: HandedOver,
 }
 
 impl Pty {
@@ -80,7 +102,7 @@ impl Pty {
     fn around(master: OwnedFd) -> Self {
         Self {
             master,
-            handed_over: Arc::new(AtomicBool::new(false)),
+            handed_over: HandedOver::unmarked(),
         }
     }
 
@@ -98,7 +120,12 @@ impl Pty {
 
     /// The PTY is given to the next image: its writers end quietly.
     pub(crate) fn mark_handed_over(&self) {
-        self.handed_over.store(true, Ordering::SeqCst);
+        self.handed_over.mark();
+    }
+
+    /// The mark that says this PTY was given to the next image.
+    pub(crate) fn handed_over(&self) -> HandedOver {
+        self.handed_over.clone()
     }
 
     pub(crate) fn master_fd(&self) -> RawFd {
@@ -239,7 +266,7 @@ impl ReadStop {
 
 pub(crate) struct PtyWriter {
     master: File,
-    handed_over: Arc<AtomicBool>,
+    handed_over: HandedOver,
 }
 
 impl Write for PtyWriter {
@@ -255,7 +282,7 @@ impl Write for PtyWriter {
 impl Drop for PtyWriter {
     fn drop(&mut self) {
         // The program goes on with the next image.
-        if self.handed_over.load(Ordering::SeqCst) {
+        if self.handed_over.is_marked() {
             return;
         }
         // SAFETY: an all-zero `termios` is a valid value of the plain C

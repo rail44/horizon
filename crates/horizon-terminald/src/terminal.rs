@@ -5,7 +5,6 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -20,7 +19,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use uuid::Uuid;
 
 use crate::handover::{Handed, Taken};
-use crate::pty::{self, Pty, ReadStop};
+use crate::pty::{self, HandedOver, Pty, ReadStop};
 use crate::session::{Start, spawn_terminal, start_session};
 
 /// How long [`TerminalHost::create`] waits for a PTY spawn before reporting
@@ -46,9 +45,6 @@ pub(crate) struct TerminalHost {
     /// bridge dies. A client that attaches asks for the terminal's state
     /// itself (`TerminalCommand::WantState`).
     subscribers: Arc<Mutex<HashMap<Uuid, Subscriber>>>,
-    /// Set while the sessions are given to the next image: a session whose
-    /// loop ends then has not exited, and is not torn down.
-    handing_over: Arc<AtomicBool>,
 }
 
 /// What the host keeps of one session: the handles its threads answer to,
@@ -69,6 +65,16 @@ pub(crate) struct HostedTerminal {
     pub(crate) program_status: Option<TerminalProgramStatus>,
     /// What the session gives the next image; none for a test's session.
     pub(crate) handing: Option<Handing>,
+}
+
+impl HostedTerminal {
+    /// The mark that says this session's PTY was given to the next image.
+    /// A session with nothing to hand over is never given away.
+    pub(crate) fn handed_over(&self) -> HandedOver {
+        self.handing
+            .as_ref()
+            .map_or_else(HandedOver::unmarked, |handing| handing.pty.handed_over())
+    }
 }
 
 /// What [`TerminalHost::hand_over`] needs of a session.
@@ -116,7 +122,6 @@ impl TerminalHost {
         Self {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             subscribers: Arc::new(Mutex::new(HashMap::new())),
-            handing_over: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -242,7 +247,6 @@ impl TerminalHost {
     /// are no longer served here: the caller starts the next image with
     /// them, or takes them back ([`Self::take`]).
     pub(crate) fn hand_over(&self) -> Vec<Handed> {
-        self.handing_over.store(true, Ordering::SeqCst);
         let sessions: Vec<(Uuid, HostedTerminal)> = self.sessions.lock().unwrap().drain().collect();
         self.subscribers.lock().unwrap().clear();
         let mut asked = Vec::new();
@@ -286,7 +290,6 @@ impl TerminalHost {
     /// Serves sessions handed over: from the previous image, or back from
     /// a [`Self::hand_over`] whose next image did not start.
     pub(crate) fn take(&self, taken: Vec<Taken>) {
-        self.handing_over.store(false, Ordering::SeqCst);
         for taken in taken {
             let session_id = taken.session_id;
             let pty = match Pty::adopt(taken.master) {
@@ -300,8 +303,9 @@ impl TerminalHost {
                 Ok((mut session, activity_rx, update_rx)) => {
                     session.cwd = taken.cwd;
                     session.program_status = taken.program_status;
+                    let handed_over = session.handed_over();
                     if self.install_if_vacant(session_id, session) {
-                        self.forward_updates(session_id, activity_rx, update_rx);
+                        self.forward_updates(session_id, handed_over, activity_rx, update_rx);
                     }
                 }
                 Err(error) => {
@@ -423,6 +427,7 @@ impl TerminalHost {
             }
         };
         let pid = session.pid;
+        let handed_over = session.handed_over();
         if self.install_if_vacant(session_id, session) {
             let _ = result_tx.send(Ok(()));
             self.publish_cwd(
@@ -430,7 +435,7 @@ impl TerminalHost {
                 pid.and_then(sample_cwd)
                     .unwrap_or_else(|| cwd.to_path_buf()),
             );
-            self.forward_updates(session_id, activity_rx, update_rx);
+            self.forward_updates(session_id, handed_over, activity_rx, update_rx);
         }
         // Occupied: a different attempt (an earlier one that timed out here
         // but finished late, or a fresh `create` for the same id that raced
@@ -564,12 +569,19 @@ impl TerminalHost {
     /// armed; when it passes with no further write, the shell's cwd is
     /// re-read ([`Self::refresh_cwd`]). With no write since the last read
     /// the deadline is disarmed, so an idle session costs no wakeups.
+    ///
+    /// `handed_over` is the mark of the session this forwarder is started
+    /// for: once it is set, the session was given to the next image, and
+    /// what ends here is not an exit. The mark is held instead of the PTY,
+    /// so a forwarder still running does not keep the master descriptor
+    /// open.
     fn forward_updates(
         &self,
         session_id: Uuid,
+        handed_over: HandedOver,
         activity_rx: Receiver<()>,
         update_rx: Receiver<TerminalUpdate>,
-    ) {
+    ) -> thread::JoinHandle<()> {
         let host = self.clone();
         thread::spawn(move || {
             // Once a channel closes, park it on a `never()` receiver so the
@@ -590,7 +602,7 @@ impl TerminalHost {
                     recv(update_rx) -> update => {
                         let Ok(update) = update else {
                             // Given to the next image: not an exit.
-                            if host.handing_over.load(Ordering::SeqCst) {
+                            if handed_over.is_marked() {
                                 return;
                             }
                             // `update_rx` closed with no `Exited` — every
@@ -616,7 +628,7 @@ impl TerminalHost {
                     }
                 }
             }
-        });
+        })
     }
 }
 
@@ -852,7 +864,7 @@ mod tests {
         // one whose close drives the teardown arm.
         let (_, activity_rx) = crossbeam_channel::unbounded::<()>();
         let (update_tx, update_rx) = crossbeam_channel::unbounded::<TerminalUpdate>();
-        host.forward_updates(session_id, activity_rx, update_rx);
+        host.forward_updates(session_id, HandedOver::unmarked(), activity_rx, update_rx);
 
         // Close the update channel without ever sending `Exited`.
         drop(update_tx);
@@ -883,6 +895,57 @@ mod tests {
                 .await
                 .expect("Exited must be delivered promptly"),
             Some(TerminalUpdate::Exited)
+        );
+    }
+
+    /// A terminal given to the next image and then taken back is a new
+    /// session, with a PTY of its own and a mark not set, under the same
+    /// id. The old session's forwarder can still be running when the old
+    /// session's update channel closes, and must leave the session taken
+    /// back and its subscriber alone: it looks at the mark of the session
+    /// it was started for, not at what is under that id now.
+    #[tokio::test]
+    async fn the_forwarder_of_a_session_given_away_leaves_the_session_taken_back_alone() {
+        let host = TerminalHost::new();
+        let session_id = Uuid::new_v4();
+
+        let (old_session, _old_command_rx, _old_killed) = fake_session();
+        assert!(host.install_if_vacant(session_id, old_session));
+        let handed_over = HandedOver::unmarked();
+        let (_, activity_rx) = crossbeam_channel::unbounded::<()>();
+        let (update_tx, update_rx) = crossbeam_channel::unbounded::<TerminalUpdate>();
+        let forwarder =
+            host.forward_updates(session_id, handed_over.clone(), activity_rx, update_rx);
+
+        // `hand_over`: the session's PTY is marked and the session leaves
+        // the map, so it is no longer served here.
+        handed_over.mark();
+        host.sessions.lock().unwrap().remove(&session_id);
+        host.clear_subscribers();
+
+        // The next image did not start: `take` installs the terminal
+        // again, as a new session under the same id, before the old
+        // session's update channel closes.
+        let (taken_back, _taken_command_rx, _taken_killed) = fake_session();
+        assert!(host.install_if_vacant(session_id, taken_back));
+        let mut subscriber = host
+            .attach_subscribe(session_id)
+            .expect("the session taken back");
+
+        drop(update_tx);
+        forwarder.join().expect("the old forwarder ends");
+
+        assert!(
+            host.sessions.lock().unwrap().contains_key(&session_id),
+            "the session taken back must still be installed"
+        );
+        assert!(
+            host.subscribers.lock().unwrap().contains_key(&session_id),
+            "the subscriber of the session taken back must still be there"
+        );
+        assert!(
+            subscriber.events.try_recv().is_err(),
+            "the subscriber must not be told the session exited"
         );
     }
 }
