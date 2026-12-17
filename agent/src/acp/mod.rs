@@ -14,21 +14,19 @@ mod updates;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use agent_client_protocol::v2::{Responder, schema as v2};
 use agent_client_protocol::{ConnectTo, Stdio};
 use tokio_util::sync::CancellationToken;
 
+use crate::Start;
 use crate::client_tools::Servers;
-use crate::decision::Decisions;
-use crate::parts::{Calls, Part, Server, Settings, Show, Shown, Take};
-use crate::provider::{Models, Unreached};
+use crate::configuration::{Configuration, Current, Live, Unusable};
+use crate::parts::{Part, Server, Show, Shown, Take};
 use crate::record::{Entry, Folded, Record};
-use crate::tools::place::Places;
 use crate::turn::Store;
-use crate::{DecisionModel, ModelChoice, Services, Start};
 use crate::{assembly, provider};
 use rpc::{Out, RpcError};
 
@@ -37,27 +35,15 @@ use rpc::{Out, RpcError};
 /// recorded in its sessions directory; their turns run on one of its models,
 /// or end at once with why there is none.
 pub async fn serve(start: Start) -> anyhow::Result<()> {
-    let decisions = match start.decisions {
-        Some(Ok(DecisionModel(decisions))) => Some(decisions),
-        Some(Err(why)) => {
-            eprintln!("rad-agent: no decision model: {why}");
-            None
-        }
-        None => None,
-    };
     let agent = Arc::new(Agent {
         dir: start.sessions,
-        models: start.model.map(|ModelChoice(models)| Arc::new(models)),
-        settings: assembly::settings(decisions.is_some()),
+        live: start.live,
         takes: assembly::takes(),
-        decisions: decisions.map(Arc::new),
-        places: start.places,
-        calls: assembly::calls(&start.services),
-        services: start.services,
-        context: start.context,
         servers: Arc::default(),
         out: Out::default(),
         sessions: Mutex::default(),
+        changes: tokio::sync::Mutex::new(()),
+        holding: tokio::sync::Mutex::new(()),
         ending: AtomicBool::new(false),
     });
     let served = agent.clone().connection().connect_to(Stdio::new()).await;
@@ -67,24 +53,20 @@ pub async fn serve(start: Start) -> anyhow::Result<()> {
 
 struct Agent {
     dir: PathBuf,
-    models: Result<Arc<Models>, Unreached>,
-    /// The decision model the judge and the continuation check ask.
-    decisions: Option<Arc<Decisions>>,
-    places: Places,
-    /// What every session's turns are given beyond where they work.
-    services: Services,
-    /// What shows the sessions' tool calls.
-    calls: Calls,
-    /// The settings the parts give a session.
-    settings: Vec<Arc<dyn Settings>>,
+    /// What the configuration files say, read again when they change.
+    live: Arc<Live>,
     /// What the parts take from a session's client.
     takes: Vec<Take>,
-    /// Whether clearing and compaction run.
-    context: crate::config::Context,
     /// The MCP servers the client hands its sessions.
     servers: Arc<Servers>,
     out: Out,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
+    /// One holding of a session not held yet at a time, so that two
+    /// resumes of one session make one session of it.
+    holding: tokio::sync::Mutex<()>,
+    /// One telling of a change's options at a time, so that two changes
+    /// are told in their order.
+    changes: tokio::sync::Mutex<()>,
     /// Whether the client is gone: a turn it stops leaves what waits for a
     /// person in the record, to be asked again when the session is resumed.
     ending: AtomicBool,
@@ -104,6 +86,9 @@ struct Session {
     /// The state the client was told last, without its background list:
     /// told again when the list changes.
     state: Mutex<Option<v2::StateUpdate>>,
+    /// The change of the configuration files whose settings could not be
+    /// used that this session's client was told of last.
+    told_unusable: AtomicU64,
 }
 
 /// What a session's turns are doing.
@@ -156,22 +141,90 @@ impl Input {
 }
 
 impl Agent {
-    /// Session `id`'s config options: its mechanisms' alone when there is
-    /// no model to run on; none when there is no such session here.
-    fn config_options(&self, id: &str) -> Vec<v2::SessionConfigOption> {
+    /// Reads the configuration again when its files changed; what is read
+    /// now. When it read them again, the model list is read again and the
+    /// sessions that are open are told their options when a change moved
+    /// them.
+    async fn refresh(self: &Arc<Self>) -> Current {
+        let current = self.live.current().await;
+        if let Some(previous) = &current.replaced {
+            self.configuration_changed(previous.clone(), current.configuration.clone());
+        }
+        current
+    }
+
+    /// After the configuration changed from `previous` to `now`: the model
+    /// list is fetched again, and each session that is open is sent its
+    /// options again when they differ from what they were.
+    fn configuration_changed(
+        self: &Arc<Self>,
+        previous: Arc<Configuration>,
+        now: Arc<Configuration>,
+    ) {
+        let agent = self.clone();
+        tokio::spawn(async move {
+            let _telling = agent.changes.lock().await;
+            if let Ok(models) = &now.models {
+                models.groups().await;
+            }
+            let ids: Vec<String> = (agent
+                .sessions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner))
+            .iter()
+            .filter(|(_, session)| !session.child)
+            .map(|(id, _)| id.clone())
+            .collect();
+            for id in ids {
+                let Some(session) = agent.held(&id) else {
+                    continue;
+                };
+                let Ok(loaded) = session.store.load() else {
+                    continue;
+                };
+                let before = agent.options_of(&loaded.folded, &previous);
+                let after = agent.options_of(&loaded.folded, &now);
+                if before != after {
+                    agent.update(&id, updates::options(after));
+                }
+            }
+        });
+    }
+
+    /// Tells session `id`'s client, once per change, of a changed file the
+    /// agent cannot use: the settings from before are used.
+    fn tell_unusable(&self, id: &str, session: &Session, unusable: &Unusable) {
+        if session.told_unusable.load(Ordering::SeqCst) != unusable.id {
+            session.told_unusable.store(unusable.id, Ordering::SeqCst);
+            self.update(id, updates::configuration_not_used(&unusable.why));
+        }
+    }
+
+    /// Session `id`'s config options, as `configuration` has them: its
+    /// mechanisms' alone when there is no model to run on; none when there
+    /// is no such session here.
+    fn config_options(
+        &self,
+        id: &str,
+        configuration: &Configuration,
+    ) -> Vec<v2::SessionConfigOption> {
         let Some(session) = self.held(id) else {
             return Vec::new();
         };
         let Ok(loaded) = session.store.load() else {
             return Vec::new();
         };
-        self.options_of(&loaded.folded)
+        self.options_of(&loaded.folded, configuration)
     }
 
     /// The config options of a session as `folded`: its mechanisms' alone
     /// when there is no model to run on.
-    fn options_of(&self, folded: &Folded) -> Vec<v2::SessionConfigOption> {
-        let mut options = match &self.models {
+    fn options_of(
+        &self,
+        folded: &Folded,
+        configuration: &Configuration,
+    ) -> Vec<v2::SessionConfigOption> {
+        let mut options = match &configuration.models {
             Ok(models) => {
                 let selection = provider::selection(models, folded);
                 let groups = models.groups_read().unwrap_or_default();
@@ -179,28 +232,30 @@ impl Agent {
             }
             Err(_) => Vec::new(),
         };
-        let settings = (self.settings.iter()).flat_map(|part| part.settings(folded));
+        let settings = (configuration.settings.iter()).flat_map(|part| part.settings(folded));
         options.extend(options::of_settings(settings.collect()));
         options
     }
 
     /// The entry that records setting the option `config_id` to `value`
-    /// for a session as `folded`; why not, for an option it does not have
-    /// or a value the option does not take.
+    /// for a session as `folded`, as `configuration` has its options; why
+    /// not, for an option it does not have or a value the option does not
+    /// take.
     fn option_change(
         &self,
         folded: &Folded,
+        configuration: &Configuration,
         config_id: &str,
         value: &v2::SessionConfigOptionValue,
     ) -> Result<Entry, RpcError> {
         let set = options::set_of(value);
-        match (self.settings.iter()).find_map(|part| part.set(config_id, set)) {
+        match (configuration.settings.iter()).find_map(|part| part.set(config_id, set)) {
             Some(value) => Ok(Entry::OptionChange {
                 config_id: config_id.to_string(),
                 value: value.map_err(RpcError::invalid_params)?,
             }),
             None => {
-                let models = (self.models.as_ref())
+                let models = (configuration.models.as_ref())
                     .map_err(|why| RpcError::invalid_params(format!("no option to set: {why}")))?;
                 let selection = provider::selection(models, folded);
                 options::change(models, &selection, config_id, value)
@@ -210,8 +265,8 @@ impl Agent {
 
     /// Reads the models the providers list, when they were not read yet,
     /// and then tells session `id` its options again.
-    fn list_models_for(self: &Arc<Self>, id: &str) {
-        let Ok(models) = &self.models else {
+    fn list_models_for(self: &Arc<Self>, id: &str, configuration: Arc<Configuration>) {
+        let Ok(models) = &configuration.models else {
             return;
         };
         if models.groups_read().is_some() {
@@ -220,7 +275,12 @@ impl Agent {
         let (agent, models, id) = (self.clone(), models.clone(), id.to_string());
         tokio::spawn(async move {
             models.groups().await;
-            let options = agent.config_options(&id);
+            // (When the configuration changed meanwhile, the change told
+            // the session its new options.)
+            if !Arc::ptr_eq(&agent.live.latest().configuration, &configuration) {
+                return;
+            }
+            let options = agent.config_options(&id, &configuration);
             if !options.is_empty() {
                 agent.update(&id, updates::options(options));
             }
@@ -260,6 +320,7 @@ impl Agent {
         record: Record,
         cwd: &std::path::Path,
         servers: Vec<Server>,
+        configuration: &Configuration,
     ) -> Arc<Session> {
         let client_tools = match self.servers.session(id, cwd, servers) {
             Ok(client_tools) => client_tools,
@@ -281,12 +342,15 @@ impl Agent {
         let store = Store::new(
             id,
             record.clone(),
-            self.places.clone(),
+            configuration.places.clone(),
             cwd,
             data,
             client_tools,
         );
-        let parts = assembly::session_parts(&store, record, self.models.clone());
+        let live = self.live.clone();
+        let parts = assembly::session_parts(&store, record, move || {
+            live.latest().configuration.models.clone()
+        });
         let (agent, session_id) = (Arc::downgrade(self), id.to_string());
         let show: Show = Arc::new(move |shown| {
             if let Some(agent) = agent.upgrade() {
@@ -304,6 +368,7 @@ impl Agent {
             child: false,
             rested: tokio::sync::Notify::new(),
             state: Mutex::default(),
+            told_unusable: AtomicU64::new(0),
         });
         (self.sessions.lock().unwrap_or_else(PoisonError::into_inner))
             .insert(id.to_string(), session.clone());
@@ -318,9 +383,10 @@ impl Agent {
         record: Record,
         cwd: &std::path::Path,
         handed: Option<Arc<crate::client_tools::ClientTools>>,
+        configuration: &Configuration,
     ) -> Arc<Session> {
         let data = assembly::data(&record, cwd);
-        let store = Store::new(id, record, self.places.clone(), cwd, data, handed);
+        let store = Store::new(id, record, configuration.places.clone(), cwd, data, handed);
         let session = Arc::new(Session {
             store: Arc::new(store),
             parts: Vec::new(),
@@ -328,6 +394,7 @@ impl Agent {
             child: true,
             rested: tokio::sync::Notify::new(),
             state: Mutex::default(),
+            told_unusable: AtomicU64::new(0),
         });
         (self.sessions.lock().unwrap_or_else(PoisonError::into_inner))
             .insert(id.to_string(), session.clone());

@@ -146,15 +146,15 @@ pub(crate) fn keys() -> Vec<&'static crate::parts::KeyTaken> {
 
 /// The parts of a session a person started, of `store` and its `record`:
 /// the versions of the files it read, its jobs and children, its title
-/// (made with one of `models`) and its worktree.
+/// (made with one of the models `models` gives now) and its worktree.
 pub(crate) fn session_parts(
     store: &Store,
     record: Record,
-    models: Result<Arc<Models>, Unreached>,
+    models: impl Fn() -> Result<Arc<Models>, Unreached> + Send + Sync + 'static,
 ) -> Vec<Arc<dyn Part>> {
     let maker: titles::Maker = Box::new(move |folded| {
-        let models = models.as_ref().ok()?;
-        let selection = provider::selection(models, folded);
+        let models = models().ok()?;
+        let selection = provider::selection(&models, folded);
         models.titling(&selection.choice).ok()
     });
     vec![

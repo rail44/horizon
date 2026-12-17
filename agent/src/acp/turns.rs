@@ -21,7 +21,9 @@ use super::rpc::{self, RpcError};
 use super::tasks::Tasks;
 use super::updates::{self, Stop};
 use super::{Agent, Input, Session, Work, tool_calls};
+use crate::configuration::Configuration;
 use crate::judge;
+use crate::parts::Calls;
 use crate::provider::{self, Unreached};
 use crate::record::{Entry, Folded};
 use crate::tools::output;
@@ -85,6 +87,9 @@ impl Agent {
     /// Runs `session`'s waiting work, one turn each, until none waits.
     pub(super) async fn drive(self: Arc<Self>, id: String, session: Arc<Session>) {
         loop {
+            // (The files are checked before the prompt is recorded, so that
+            // a title is made with the models as they are now.)
+            let _ = self.refresh().await;
             let (turn, cancel) = {
                 let mut turns = session.turns();
                 let Some(work) = turns.waiting.pop_front() else {
@@ -148,20 +153,30 @@ impl Agent {
     ) -> Stop {
         // (Before anything that can fail: a turn that fails was at work.)
         self.at_work(id, session);
+        let current = self.refresh().await;
+        let configuration = current.configuration;
+        if let Some(unusable) = &current.unusable {
+            self.tell_unusable(id, session, unusable);
+        }
+        session.store.set_places(configuration.places.clone());
         loop {
             // (Read again each time round: the mode and the model switched
-            // while a call waited to be confirmed are the next run's.)
+            // while a call waited to be confirmed are the next run's. What
+            // the files said when the turn started stays.)
             let loaded = match session.store.load() {
                 Ok(loaded) => loaded,
                 Err(error) => return Stop::Failed(error.to_string()),
             };
-            let run = match self.turn_run(id, &loaded.folded) {
+            let run = match self.turn_run(id, &loaded.folded, &configuration) {
                 Ok(run) => run,
                 Err(stop) => return stop,
             };
             let pending = unanswered(&loaded.folded.conversation);
             let judged = judge::kept(&loaded.folded);
-            if let Err(stop) = self.confirm(id, session, pending, &judged, cancel).await {
+            if let Err(stop) = self
+                .confirm(id, session, pending, &judged, cancel, &configuration.calls)
+                .await
+            {
                 return stop;
             }
             self.at_work(id, session);
@@ -169,7 +184,7 @@ impl Agent {
                 self.out.clone(),
                 id.to_string(),
                 session.store.place().root().to_path_buf(),
-                self.calls.clone(),
+                configuration.calls.clone(),
             );
             let emit = Emitter::new(events, cancel.clone());
             let before = session.store.place().root().to_path_buf();
@@ -206,14 +221,20 @@ impl Agent {
     }
 
     /// What one run of the machine over the session `id` is given: the
-    /// model and effort switched to last, the mode, and the agent's own;
-    /// how the turn ends when there is no model to run on.
-    fn turn_run(self: &Arc<Self>, id: &str, folded: &Folded) -> Result<turn::Run, Stop> {
+    /// model and effort switched to last, the mode, and what the
+    /// configuration `configuration` says; how the turn ends when there is
+    /// no model to run on.
+    fn turn_run(
+        self: &Arc<Self>,
+        id: &str,
+        folded: &Folded,
+        configuration: &Arc<Configuration>,
+    ) -> Result<turn::Run, Stop> {
         let unreached = |unreached: Unreached| match unreached.configure {
             true => Stop::Unauthenticated(unreached.why),
             false => Stop::Failed(unreached.why),
         };
-        let models = (self.models.as_ref()).map_err(|why| unreached(why.clone()))?;
+        let models = (configuration.models.as_ref()).map_err(|why| unreached(why.clone()))?;
         let selection = provider::selection(models, folded);
         let mut model = models.model(&selection.choice).map_err(unreached)?;
         if let Some(effort) = selection.effort {
@@ -221,10 +242,10 @@ impl Agent {
         }
         Ok(turn::Run {
             model,
-            decisions: self.decisions.clone(),
-            tasks: Some(Arc::new(Tasks::new(self.clone()))),
-            context: self.context,
-            services: self.services.clone(),
+            decisions: configuration.decisions.clone(),
+            tasks: Some(Arc::new(Tasks::new(self.clone(), configuration.clone()))),
+            context: configuration.context,
+            services: configuration.services.clone(),
             show: {
                 let (agent, id) = (self.clone(), id.to_string());
                 Arc::new(move |shown| agent.show(&id, shown))
@@ -242,6 +263,7 @@ impl Agent {
         pending: Vec<Confirmation>,
         judged: &BTreeMap<String, judge::Verdict>,
         cancel: &CancellationToken,
+        calls: &Calls,
     ) -> Result<(), Stop> {
         if pending.is_empty() {
             return Ok(());
@@ -249,7 +271,13 @@ impl Agent {
         self.update(id, updates::requires_action());
         for confirmation in pending {
             let Some(permission) = self
-                .ask(id, &confirmation, judged.get(&confirmation.id), cancel)
+                .ask(
+                    id,
+                    &confirmation,
+                    judged.get(&confirmation.id),
+                    cancel,
+                    calls,
+                )
                 .await
             else {
                 if !self.ending.load(std::sync::atomic::Ordering::SeqCst) {
@@ -278,11 +306,12 @@ impl Agent {
         confirmation: &Confirmation,
         judged: Option<&judge::Verdict>,
         cancel: &CancellationToken,
+        calls: &Calls,
     ) -> Option<Permission> {
         let input = Value::Object(confirmation.arguments.clone());
         let call = v2::ToolCallUpdate::new(confirmation.id.clone())
             .name(confirmation.tool.clone())
-            .title(self.calls.shown(&confirmation.tool, &input).title)
+            .title(calls.shown(&confirmation.tool, &input).title)
             .raw_input(input);
         let mut request = v2::RequestPermissionRequest::new(
             v2::SessionId::new(id),
@@ -427,9 +456,13 @@ fn unanswered(conversation: &Conversation) -> Vec<Confirmation> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
     use oi_kit_provider_types::conversation::message::Message;
 
     use super::*;
+    use crate::configuration::Live;
 
     fn asked(id: &str) -> Message {
         Message::assistant().with_action_required(
@@ -458,5 +491,95 @@ mod tests {
             Message::user().with_tool_response("b", Ok(output::error("x").into_result())),
         ]);
         assert_eq!(ids(&conversation), ["c"]);
+    }
+
+    /// A keystore that is locked: it answers no key while it is.
+    struct Locked {
+        keys: crate::keys::Held,
+        locked: AtomicBool,
+    }
+
+    impl crate::Keys for Locked {
+        fn get(&self, name: &str) -> Result<Option<String>, String> {
+            if self.locked.load(Ordering::SeqCst) {
+                return Err("the keystore is locked".to_string());
+            }
+            self.keys.get(name)
+        }
+
+        fn set(&self, name: &str, key: &str) -> Result<(), String> {
+            self.keys.set(name, key)
+        }
+
+        fn remove(&self, name: &str) -> Result<(), String> {
+            self.keys.remove(name)
+        }
+    }
+
+    /// An agent over `dir`, its configuration read from `config` with
+    /// `keys` as the keystore.
+    fn agent(
+        dir: &std::path::Path,
+        config: &std::path::Path,
+        keys: Arc<dyn crate::Keys>,
+    ) -> Arc<Agent> {
+        let live = Live::start(
+            Some(config.to_path_buf()),
+            |_| None,
+            &crate::Home::at(dir),
+            keys,
+        );
+        Arc::new(Agent {
+            dir: dir.to_path_buf(),
+            live: Arc::new(live),
+            takes: crate::assembly::takes(),
+            servers: Arc::default(),
+            out: rpc::Out::default(),
+            sessions: Mutex::default(),
+            holding: tokio::sync::Mutex::new(()),
+            changes: tokio::sync::Mutex::new(()),
+            ending: AtomicBool::new(false),
+        })
+    }
+
+    #[tokio::test]
+    async fn a_turn_tells_once_of_a_keystore_that_does_not_answer_and_takes_the_change_once_it_does()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let config = dir.path().join("config.toml");
+        std::fs::write(&config, "[context]\ncompaction = true\n").unwrap();
+        let keys = Arc::new(Locked {
+            keys: crate::keys::Held::of(&[("web_search.exa", "search-key")]),
+            locked: AtomicBool::new(false),
+        });
+        let agent = agent(
+            dir.path(),
+            &config,
+            Arc::clone(&keys) as Arc<dyn crate::Keys>,
+        );
+        let record = crate::record::Record::create(dir.path(), "s", &work).unwrap();
+        let configuration = agent.live.latest().configuration;
+        let session = agent.hold("s", record, &work, Vec::new(), &configuration);
+        let cancel = CancellationToken::new();
+
+        // Locked, a change is not taken, and the turn tells the session.
+        keys.locked.store(true, Ordering::SeqCst);
+        std::fs::write(&config, "[context]\ncompaction = false\n").unwrap();
+        let _ = agent.settle("s", &session, None, &cancel).await;
+        assert!(agent.live.latest().configuration.context.compaction);
+        let told = session.told_unusable.load(Ordering::SeqCst);
+        assert_ne!(told, 0, "the session was told of the change");
+
+        // The same change on the next turn: not told again.
+        let _ = agent.settle("s", &session, None, &cancel).await;
+        assert_eq!(session.told_unusable.load(Ordering::SeqCst), told);
+        assert!(agent.live.latest().configuration.context.compaction);
+
+        // Unlocked, the change is taken without a file changing.
+        keys.locked.store(false, Ordering::SeqCst);
+        let _ = agent.settle("s", &session, None, &cancel).await;
+        assert!(!agent.live.latest().configuration.context.compaction);
     }
 }

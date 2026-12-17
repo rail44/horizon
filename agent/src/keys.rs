@@ -3,14 +3,15 @@
 //! said so because there is none to reach, a file beside what is set up.
 //! Each key is under the name of what it is the key of
 //! (docs/provider-configuration.md, "Keys"). `rad-agent configure`
-//! writes them; the agent reads them as it starts.
+//! writes them; the agent reads them as it starts and again when its
+//! configuration files change.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::provider::setup::Home;
+use crate::provider::setup::{Home, Setup};
 use std::sync::{Mutex, PoisonError};
 
 /// The service the keystore's entries are under.
@@ -42,15 +43,59 @@ pub trait Keys: Send + Sync {
     fn remove(&self, name: &str) -> Result<(), String>;
 }
 
-/// The keys the process reads, where what is set up at `home` keeps them.
-pub fn open(home: &Home) -> Box<dyn Keys> {
-    let kept = home.setup().map(|setup| setup.keys).unwrap_or_else(|why| {
-        eprintln!("rad-agent: {why}");
-        Kept::default()
-    });
-    match (kept, home.keys_file()) {
-        (Kept::File, Some(file)) => Box::new(KeyFile(file)),
-        _ => Box::new(Keystore),
+/// Whether `setup` keeps the keys in `keys.toml` beside `providers.toml`,
+/// and `home` has a directory for it.
+pub(crate) fn in_file(home: &Home, setup: &Setup) -> bool {
+    setup.keys == Kept::File && home.keys_file().is_some()
+}
+
+/// The keys where `setup` says they are kept: `keys.toml` when it says a
+/// file and `home` has a directory for it, else `keystore`.
+pub(crate) fn of<'a>(home: &Home, setup: &Setup, keystore: &'a dyn Keys) -> KeptIn<'a> {
+    match (setup.keys, home.keys_file()) {
+        (Kept::File, Some(file)) => KeptIn::File(KeyFile(file)),
+        _ => KeptIn::Keystore(keystore),
+    }
+}
+
+/// Where the keys are kept, as `providers.toml` says.
+pub(crate) enum KeptIn<'a> {
+    /// The operating system's keystore.
+    Keystore(&'a dyn Keys),
+    /// `keys.toml` beside `providers.toml`.
+    File(KeyFile),
+}
+
+impl KeptIn<'_> {
+    /// The file the keys are in, when they are in one.
+    pub(crate) fn file(&self) -> Option<&KeyFile> {
+        match self {
+            Self::Keystore(_) => None,
+            Self::File(file) => Some(file),
+        }
+    }
+}
+
+impl Keys for KeptIn<'_> {
+    fn get(&self, name: &str) -> Result<Option<String>, String> {
+        match self {
+            Self::Keystore(keystore) => keystore.get(name),
+            Self::File(file) => file.get(name),
+        }
+    }
+
+    fn set(&self, name: &str, key: &str) -> Result<(), String> {
+        match self {
+            Self::Keystore(keystore) => keystore.set(name, key),
+            Self::File(file) => file.set(name, key),
+        }
+    }
+
+    fn remove(&self, name: &str) -> Result<(), String> {
+        match self {
+            Self::Keystore(keystore) => keystore.remove(name),
+            Self::File(file) => file.remove(name),
+        }
     }
 }
 
@@ -89,6 +134,11 @@ impl Keys for Keystore {
 pub struct KeyFile(pub PathBuf);
 
 impl KeyFile {
+    /// Whether the file can be read and parsed: why not.
+    pub(crate) fn check(&self) -> Result<(), String> {
+        self.read().map(|_| ())
+    }
+
     fn read(&self) -> Result<BTreeMap<String, String>, String> {
         let failed = |error: &dyn std::fmt::Display| format!("{}: {error}", self.0.display());
         match std::fs::read_to_string(&self.0) {
@@ -202,8 +252,9 @@ mod tests {
         let open_to_all = std::fs::Permissions::from_mode(0o644);
         std::fs::set_permissions(dir.join("keys.toml"), open_to_all).unwrap();
         let home = Home::at(&dir);
-        open(&home).set("openai", "one").unwrap();
-        assert_eq!(open(&home).get("openai"), Ok(Some("one".to_string())));
+        let keys = || of(&home, &home.setup().unwrap(), &Keystore);
+        keys().set("openai", "one").unwrap();
+        assert_eq!(keys().get("openai"), Ok(Some("one".to_string())));
         let mode = std::fs::metadata(dir.join("keys.toml")).unwrap();
         assert_eq!(mode.permissions().mode() & 0o777, 0o600);
         std::fs::remove_dir_all(dir).unwrap();

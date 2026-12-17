@@ -126,7 +126,7 @@ impl Stored<'_> {
             return file.set(name, key);
         }
         let Err(why) = self.keystore.set(name, key) else {
-            return Ok(());
+            return self.touch();
         };
         let file = self.file()?;
         let choices = [
@@ -149,8 +149,22 @@ impl Stored<'_> {
     fn remove(&self, name: &str) -> Result<(), String> {
         match self.kept()? {
             Some(file) => file.remove(name),
-            None => self.keystore.remove(name),
+            None => {
+                self.keystore.remove(name)?;
+                self.touch()
+            }
         }
+    }
+
+    /// Writes `providers.toml` again: a key the keystore keeps changes no
+    /// file of its own, and the agent reads the change in the files it
+    /// watches.
+    fn touch(&self) -> Result<(), String> {
+        if self.home.providers_file().is_none() {
+            return Ok(());
+        }
+        let setup = self.home.setup()?;
+        self.home.save(&setup)
     }
 }
 
@@ -621,6 +635,28 @@ mod tests {
     }
 
     #[test]
+    fn a_key_the_keystore_keeps_writes_providers_toml_again() {
+        let (dir, home) = home("keystore-touch");
+        let keys = Held::default();
+        // A key kept in the keystore changes no file of its own: the file
+        // beside it is written again, so that the agent sees the change.
+        let mut person = Scripted::of(&["Exa [web_search.exa]", "search-key", "Done"]);
+        run(&home, &keys, &mut person).unwrap();
+        assert_eq!(
+            keys.get("web_search.exa"),
+            Ok(Some("search-key".to_string()))
+        );
+        assert!(dir.join("providers.toml").exists());
+        // So is one that is removed.
+        std::fs::remove_file(dir.join("providers.toml")).unwrap();
+        let mut person = Scripted::of(&["✓ Exa", "Remove it", "Done"]);
+        run(&home, &keys, &mut person).unwrap();
+        assert_eq!(keys.get("web_search.exa"), Ok(None));
+        assert!(dir.join("providers.toml").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn an_endpoint_without_a_key_is_reached_without_one_and_exas_key_is_stored() {
         let (dir, home) = home("keyless");
         let keys = Held::default();
@@ -697,7 +733,7 @@ mod tests {
         let setup = home.setup().unwrap();
         assert_eq!(setup.keys, Kept::File);
         assert_eq!(setup.enabled, ["deepseek", "groq"]);
-        let keys = crate::keys::open(&home);
+        let keys = crate::keys::of(&home, &setup, &Unreached);
         assert_eq!(keys.get("deepseek"), Ok(Some("secret".to_string())));
         assert_eq!(keys.get("groq"), Ok(Some("other".to_string())));
 

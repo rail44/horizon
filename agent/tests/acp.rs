@@ -1374,6 +1374,66 @@ fn a_call_left_waiting_for_a_person_is_asked_again_when_the_session_is_resumed()
     assert!(again.end().success());
 }
 
+#[test]
+fn two_resumes_of_one_session_sent_together_make_one_session_of_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (agent, session, _heard) = asked_about_bash(dir.path());
+    // The process goes with the question unanswered.
+    assert!(agent.end().success());
+
+    let mut again = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    again.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    // Two resumes at once, neither answered before the other is sent.
+    let params = json!({
+        "sessionId": session,
+        "cwd": dir.path().join("work"),
+        "mcpServers": [],
+    });
+    let ids = [again.next_id + 1, again.next_id + 2];
+    again.next_id += 2;
+    for id in ids {
+        again.send(json!({
+            "jsonrpc": "2.0", "id": id, "method": "session/resume", "params": params
+        }));
+    }
+    let asks = |message: &Value| message["method"] == json!("session/request_permission");
+    let mut answered = 0;
+    while answered < ids.len() || !heard.iter().any(asks) {
+        let message = again.next();
+        if ids.iter().any(|id| message["id"] == json!(id)) {
+            assert!(message.get("error").is_none(), "{message}");
+            answered += 1;
+        }
+        heard.push(message);
+    }
+    // The call waits for a person, asked about once: one session of it.
+    let question = heard.iter().find(|message| asks(message)).unwrap().clone();
+    again.send(json!({
+        "jsonrpc": "2.0", "id": question["id"],
+        "result": { "outcome": { "outcome": "selected", "optionId": "allow_once" } }
+    }));
+    again.updates_until(&mut heard, is_idle);
+    assert_eq!(
+        (heard.iter()).filter(|message| asks(message)).count(),
+        1,
+        "{heard:?}"
+    );
+    let ran = tool_call(&heard, "call_bash", "completed").expect("bash ran once approved");
+    assert!(
+        ran["rawOutput"]["output"]
+            .as_str()
+            .unwrap()
+            .contains("resumed-run"),
+        "{ran}"
+    );
+    assert!(again.end().success());
+}
+
 /// The answer to request `id`, from `heard` or from what the agent says
 /// next; what it says before it is kept in `heard`.
 fn answer_to(agent: &Agent, heard: &mut Vec<Value>, id: u64) -> Value {
@@ -3583,4 +3643,443 @@ fn a_job_the_client_cancels_ends_without_telling_the_model() {
     assert!(!marker.exists());
     assert!(agent.end().success());
     assert_eq!(bodies.try_iter().count(), 2);
+}
+
+/// The config file of `dir` naming `model` of the provider `local`.
+fn configured_on(dir: &Path, model: &str) {
+    std::fs::write(
+        dir.join("config.toml"),
+        format!("default_model = {{ provider = \"local\", model = \"{model}\" }}\n"),
+    )
+    .unwrap();
+}
+
+/// Waits for the options the agent sends when the configuration changed,
+/// and answers the model option they carry.
+fn changed_model(agent: &mut Agent, heard: &mut Vec<Value>) -> Value {
+    let changed = |message: &Value| kind(message) == "config_option_update";
+    if !heard.iter().any(changed) {
+        agent.updates_until(heard, changed);
+    }
+    let last = heard.iter().rfind(|message| changed(message)).unwrap();
+    option(&update(last)["configOptions"], "model")["currentValue"].clone()
+}
+
+#[test]
+fn a_changed_default_model_grant_and_trusted_project_reach_the_next_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("work");
+    let outside = dir.path().join("outside");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(work.join("AGENTS.md"), "Answer in one word.\n").unwrap();
+    let secret = outside.join("secret.txt");
+    std::fs::write(&secret, "outside text\n").unwrap();
+    let (url, bodies) = serve_endpoint(
+        vec![
+            Reply::Text(&["one"]),
+            Reply::Call(
+                "call_read",
+                "fs_read",
+                json!({ "path": secret.display().to_string() }),
+            ),
+            Reply::Text(&["two"]),
+        ],
+        json!({ "data": [{ "id": "m" }, { "id": "m2" }, { "id": "n" }] }),
+    );
+    configure(dir.path(), &url);
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": work, "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    // The options come again once the models are listed.
+    let is_update = |message: &Value| kind(message) == "config_option_update";
+    if !heard.iter().any(is_update) {
+        agent.updates_until(&mut heard, is_update);
+    }
+    heard.clear();
+
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "hello" }] }),
+        &mut heard,
+    );
+    agent.updates_until(&mut heard, is_idle);
+    let first = bodies.recv().unwrap();
+    assert_eq!(first["model"], json!("m"), "{first}");
+    let system = first["messages"][0]["content"].to_string();
+    assert!(!system.contains("Answer in one word."), "{system}");
+
+    // The default model, the project's trust and a grant change together.
+    std::fs::write(
+        dir.path().join("config.toml"),
+        format!(
+            "trusted_projects = [\"{work}\"]\n\
+             default_model = {{ provider = \"local\", model = \"m2\" }}\n\
+             [[grants.project]]\n\
+             root = \"{work}\"\n\
+             trees = [\"{outside}\"]\n",
+            work = work.display(),
+            outside = outside.display(),
+        ),
+    )
+    .unwrap();
+    heard.clear();
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "read it" }] }),
+        &mut heard,
+    );
+    agent.updates_until(&mut heard, is_idle);
+    assert!(
+        !(heard.iter()).any(|message| message["method"] == json!("session/request_permission")),
+        "the granted tree is read unasked: {heard:?}"
+    );
+    let read = tool_call(&heard, "call_read", "completed").expect("the granted file was read");
+    assert!(
+        read["rawOutput"]["content"]
+            .as_str()
+            .unwrap()
+            .contains("outside text"),
+        "{read}"
+    );
+    let second = bodies.recv().unwrap();
+    assert_eq!(second["model"], json!("m2"), "{second}");
+    let system = second["messages"][0]["content"].to_string();
+    assert!(system.contains("Answer in one word."), "{system}");
+    let third = bodies.recv().unwrap();
+    assert_eq!(third["model"], json!("m2"), "{third}");
+    assert!(third.to_string().contains("outside text"), "{third}");
+
+    // The options follow the change, with the models listed again.
+    let changed = changed_model(&mut agent, &mut heard);
+    assert_eq!(changed, json!("local/m2"));
+    let told = (heard.iter())
+        .rfind(|message| kind(message) == "config_option_update")
+        .unwrap();
+    let listed = values(option(&update(told)["configOptions"], "model"));
+    assert!(
+        listed.contains(&"local/n".to_string()) && listed.contains(&"local/m2".to_string()),
+        "{listed:?}"
+    );
+    assert!(agent.end().success());
+}
+
+#[test]
+fn a_session_that_switched_models_keeps_its_model_when_the_default_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, bodies) = serve_endpoint(
+        vec![Reply::Text(&["ok"])],
+        json!({ "data": [{ "id": "m" }, { "id": "n" }] }),
+    );
+    configure(dir.path(), &url);
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": "/", "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    agent.ask(
+        "session/set_config_option",
+        json!({ "sessionId": session, "configId": "model",
+                "type": "id", "value": "local/n" }),
+        &mut heard,
+    );
+    configured_on(dir.path(), "m2");
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "go" }] }),
+        &mut heard,
+    );
+    agent.updates_until(&mut heard, is_idle);
+    let sent = bodies.recv().unwrap();
+    assert_eq!(sent["model"], json!("n"), "{sent}");
+    assert!(agent.end().success());
+}
+
+#[test]
+fn a_running_turn_keeps_the_settings_it_started_with() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let (url, bodies) = serve_script(vec![
+        Reply::Call(
+            "call_bash",
+            "bash",
+            json!({ "command": "echo ran", "outside_sandbox": true }),
+        ),
+        Reply::Text(&["done"]),
+        Reply::Text(&["next"]),
+    ]);
+    configure(dir.path(), &url);
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": work, "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "go" }] }),
+        &mut heard,
+    );
+    agent.updates_until(&mut heard, |message| {
+        message["method"] == json!("session/request_permission")
+    });
+    // The files change while the turn waits for the person.
+    configured_on(dir.path(), "m2");
+    let asked = heard.last().unwrap().clone();
+    agent.send(json!({ "jsonrpc": "2.0", "id": asked["id"],
+                       "result": { "outcome": { "outcome": "selected", "optionId": "allow_once" } } }));
+    agent.updates_until(&mut heard, is_idle);
+    let first = bodies.recv().unwrap();
+    let second = bodies.recv().unwrap();
+    assert_eq!(first["model"], json!("m"), "{first}");
+    assert_eq!(second["model"], json!("m"), "{second}");
+
+    // The next turn runs on what the files say now.
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "again" }] }),
+        &mut heard,
+    );
+    agent.updates_until(&mut heard, is_idle);
+    let third = bodies.recv().unwrap();
+    assert_eq!(third["model"], json!("m2"), "{third}");
+    assert!(agent.end().success());
+}
+
+#[test]
+fn a_config_that_does_not_parse_keeps_the_settings_and_is_told_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, bodies) = serve_endpoint(
+        vec![
+            Reply::Text(&["one"]),
+            Reply::Text(&["two"]),
+            Reply::Text(&["three"]),
+            Reply::Text(&["four"]),
+        ],
+        json!({ "data": [{ "id": "m" }, { "id": "m2" }, { "id": "n" }] }),
+    );
+    configure(dir.path(), &url);
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": "/", "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    let prompt = |agent: &mut Agent, text: &str, heard: &mut Vec<Value>| {
+        agent.ask(
+            "session/prompt",
+            json!({ "sessionId": session, "prompt": [{ "type": "text", "text": text }] }),
+            heard,
+        );
+        agent.updates_until(heard, is_idle);
+    };
+    prompt(&mut agent, "one", &mut heard);
+    let first = bodies.recv().unwrap();
+    assert_eq!(first["model"], json!("m"), "{first}");
+
+    // A file that does not parse: the settings stay as they were, and the
+    // session is told once.
+    std::fs::write(dir.path().join("config.toml"), "default_model = {\n").unwrap();
+    heard.clear();
+    prompt(&mut agent, "two", &mut heard);
+    let second = bodies.recv().unwrap();
+    assert_eq!(second["model"], json!("m"), "{second}");
+    let notices: Vec<&Value> = (heard.iter())
+        .filter(|message| kind(message) == "notice")
+        .map(update)
+        .collect();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0]["severity"], json!("warning"), "{notices:?}");
+    let description = notices[0]["description"].as_str().unwrap();
+    assert!(description.contains("config.toml"), "{description}");
+    assert!(description.contains("could not parse"), "{description}");
+    assert!(
+        description.contains("settings from before are used"),
+        "{description}"
+    );
+
+    // Still broken: not told again.
+    heard.clear();
+    prompt(&mut agent, "three", &mut heard);
+    let third = bodies.recv().unwrap();
+    assert_eq!(third["model"], json!("m"), "{third}");
+    assert!(
+        !(heard.iter()).any(|message| kind(message) == "notice"),
+        "{heard:?}"
+    );
+
+    // Right again: the change is taken, and the model list read again.
+    configured_on(dir.path(), "m2");
+    heard.clear();
+    prompt(&mut agent, "four", &mut heard);
+    let fourth = bodies.recv().unwrap();
+    assert_eq!(fourth["model"], json!("m2"), "{fourth}");
+    assert!(
+        !(heard.iter()).any(|message| kind(message) == "notice"),
+        "{heard:?}"
+    );
+    let changed = changed_model(&mut agent, &mut heard);
+    assert_eq!(changed, json!("local/m2"));
+    let told = (heard.iter())
+        .rfind(|message| kind(message) == "config_option_update")
+        .unwrap();
+    let listed = values(option(&update(told)["configOptions"], "model"));
+    assert!(
+        listed.contains(&"local/n".to_string()),
+        "the list was read again: {listed:?}"
+    );
+    assert!(agent.end().success());
+}
+
+#[test]
+fn the_versions_of_the_files_a_session_read_are_kept_when_the_configuration_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("a.txt"), "hello\n").unwrap();
+    let (url, bodies) = serve_script(vec![
+        Reply::Call("call_read", "fs_read", json!({ "path": "a.txt" })),
+        Reply::Text(&["one"]),
+        Reply::Call(
+            "call_edit",
+            "fs_edit",
+            json!({ "path": "a.txt", "edits": [
+                { "old_string": "hello", "new_string": "goodbye" }
+            ] }),
+        ),
+        Reply::Text(&["two"]),
+    ]);
+    configure(dir.path(), &url);
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": work, "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "read" }] }),
+        &mut heard,
+    );
+    agent.updates_until(&mut heard, is_idle);
+    assert!(tool_call(&heard, "call_read", "completed").is_some());
+
+    configured_on(dir.path(), "m2");
+    heard.clear();
+    agent.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": "edit" }] }),
+        &mut heard,
+    );
+    agent.updates_until(&mut heard, is_idle);
+    let edited = tool_call(&heard, "call_edit", "completed").expect("the edit ran without a read");
+    assert!(
+        !edited.to_string().contains("has not been read"),
+        "{edited}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(work.join("a.txt")).unwrap(),
+        "goodbye\n"
+    );
+    let _ = bodies.try_iter().count();
+    assert!(agent.end().success());
+}
+
+#[test]
+fn a_changed_configuration_is_read_before_a_session_is_made_resumed_or_asked_its_options() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, _bodies) = serve_endpoint(
+        vec![Reply::Text(&["ok"])],
+        json!({ "data": [{ "id": "m" }, { "id": "m2" }, { "id": "n" }] }),
+    );
+    configure(dir.path(), &url);
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let asked = |agent: &mut Agent, params: Value, heard: &mut Vec<Value>| {
+        let options = agent.ask("session/options", params, heard);
+        option(&options["configOptions"], "model")["currentValue"].clone()
+    };
+    assert_eq!(
+        asked(&mut agent, json!({ "cwd": "/" }), &mut heard),
+        json!("local/m")
+    );
+    configured_on(dir.path(), "m2");
+    assert_eq!(
+        asked(&mut agent, json!({ "cwd": "/" }), &mut heard),
+        json!("local/m2")
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": "/", "mcpServers": [] }),
+        &mut heard,
+    );
+    assert_eq!(
+        option(&started["configOptions"], "model")["currentValue"],
+        json!("local/m2")
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    configured_on(dir.path(), "n");
+    let resumed = agent.ask(
+        "session/resume",
+        json!({ "sessionId": session, "cwd": "/", "mcpServers": [] }),
+        &mut heard,
+    );
+    assert_eq!(
+        option(&resumed["configOptions"], "model")["currentValue"],
+        json!("local/n")
+    );
+    assert_eq!(
+        asked(
+            &mut agent,
+            json!({ "cwd": "/", "sessionId": session }),
+            &mut heard
+        ),
+        json!("local/n")
+    );
+    assert!(agent.end().success());
 }

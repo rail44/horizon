@@ -218,6 +218,18 @@ pub(crate) fn server_not_started(why: &str) -> v2::SessionUpdate {
     )
 }
 
+/// What the person is told of a changed configuration file the agent
+/// cannot use: the settings from before are used.
+pub(crate) fn configuration_not_used(why: &str) -> v2::SessionUpdate {
+    v2::SessionUpdate::Notice(
+        v2::Notice::new(
+            v2::NoticeSeverity::Warning,
+            "The agent's configuration is not used",
+        )
+        .description(format!("{why} -- the settings from before are used")),
+    )
+}
+
 /// That the session's information changed: the client reads where it
 /// works again.
 pub(crate) fn moved() -> v2::SessionUpdate {

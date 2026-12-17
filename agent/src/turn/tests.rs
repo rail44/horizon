@@ -210,14 +210,12 @@ fn a_session_opened_in_its_worktree_restores_the_versions_it_read_there() {
         assembly::data(&record, &started),
         None,
     );
-    let parts = assembly::session_parts(
-        &store,
-        record.clone(),
+    let parts = assembly::session_parts(&store, record.clone(), || {
         Err(crate::provider::Unreached {
             why: "none".to_string(),
             configure: false,
-        }),
-    );
+        })
+    });
     for part in &parts {
         part.held();
     }
@@ -271,5 +269,63 @@ fn the_sections_the_parts_give_are_set_and_one_no_part_gives_is_removed_unless_t
             ]
         )
         .is_empty()
+    );
+}
+
+#[test]
+fn a_place_takes_new_grants_and_sandbox_keeping_its_root_temp_dir_and_versions() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("work");
+    let tree = dir.path().join("cache");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::create_dir_all(&tree).unwrap();
+    let record = Record::create(dir.path(), "s", &work).unwrap();
+    let store = Store::new(
+        "s",
+        record.clone(),
+        Places::for_test(dir.path()),
+        &work,
+        assembly::data(&record, &work),
+        None,
+    );
+    let file = work.join("a.txt");
+    std::fs::write(&file, "x\n").unwrap();
+    let mtime = std::fs::metadata(&file).unwrap().modified().unwrap();
+    let before = store.place();
+    before.record_mtime(file.canonicalize().unwrap(), mtime);
+    let root = before.root().to_path_buf();
+    let temp = before.temp_dir().unwrap();
+    let allowed = store.data.get_or_default::<crate::approval::Allowed>();
+    allowed.allow_primary();
+
+    let places = Places::new(
+        vec![crate::config::ProjectGrant {
+            root: work.canonicalize().unwrap(),
+            trees: vec![tree.canonicalize().unwrap()],
+            domains: vec!["crates.io".to_string()],
+        }],
+        Arc::new(crate::tools::place::NoSandbox),
+        dir.path().join(".tmp"),
+    );
+    let sandbox = places.sandbox();
+    store.set_places(places);
+
+    let loaded = store.load().unwrap();
+    let place = loaded.place();
+    assert_eq!(place.root(), root);
+    assert_eq!(place.temp_dir(), Some(temp));
+    assert_eq!(
+        place.recorded_mtime(&file.canonicalize().unwrap()),
+        Some(mtime)
+    );
+    assert_eq!(place.grants().trees, [tree.canonicalize().unwrap()]);
+    assert!(place.grants_host("crates.io"));
+    assert!(Arc::ptr_eq(place.sandbox(), &sandbox));
+    // What a person allowed stays with the session.
+    assert!(
+        store
+            .data
+            .get_or_default::<crate::approval::Allowed>()
+            .primary()
     );
 }

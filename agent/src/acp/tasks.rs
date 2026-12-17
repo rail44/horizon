@@ -28,6 +28,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::updates::{self, Stop};
 use super::{Agent, Session};
+use crate::configuration::Configuration;
 use crate::parts::Shown;
 use crate::provider::{self, effort_word};
 use crate::record::{Entry, Record, Section};
@@ -71,11 +72,16 @@ pub(crate) struct StopInput {
 /// The `task` and `task_stop` tools, for a session a person started.
 pub(crate) struct Tasks {
     agent: Arc<Agent>,
+    /// The configuration the turn that runs the tool started with.
+    configuration: Arc<Configuration>,
 }
 
 impl Tasks {
-    pub(crate) fn new(agent: Arc<Agent>) -> Self {
-        Self { agent }
+    pub(crate) fn new(agent: Arc<Agent>, configuration: Arc<Configuration>) -> Self {
+        Self {
+            agent,
+            configuration,
+        }
     }
 }
 
@@ -162,10 +168,17 @@ impl ToolProvider<Loaded> for Tasks {
         }
         let jobs = session.working().jobs().clone();
         let id = uuid::Uuid::new_v4().to_string();
-        if let Err(why) = self.agent.start_task(session, &id, &input, &role) {
+        if let Err(why) = self
+            .agent
+            .start_task(session, &id, &input, &role, &self.configuration)
+        {
             return Ok(output::error(why).into_result());
         }
-        let (agent, parent) = (self.agent.clone(), session.id().to_string());
+        let (agent, parent, configuration) = (
+            self.agent.clone(),
+            session.id().to_string(),
+            self.configuration.clone(),
+        );
         // Kept once the client was told of it, which is before it is listed.
         let child = match jobs.adopt_task(&id, &input.description) {
             Ok(child) => child,
@@ -179,7 +192,10 @@ impl ToolProvider<Loaded> for Tasks {
         let child_id = id.clone();
         tokio::spawn(async move {
             let stop = child.stop.clone();
-            let ending = agent.clone().run_task(&parent, &child_id, stop).await;
+            let ending = agent
+                .clone()
+                .run_task(&parent, &child_id, stop, configuration)
+                .await;
             jobs.task_ended(child, &child_id, ending);
         });
         let body = json!({
@@ -206,8 +222,9 @@ impl Agent {
         id: &str,
         input: &Input,
         role: &str,
+        configuration: &Configuration,
     ) -> Result<(), String> {
-        let models = (self.models.as_ref()).map_err(|unreached| unreached.why.clone())?;
+        let models = (configuration.models.as_ref()).map_err(|unreached| unreached.why.clone())?;
         let selection = provider::selection(models, &parent.folded);
         let cwd = parent.place().root().to_path_buf();
         let task = Task {
@@ -265,6 +282,7 @@ impl Agent {
         parent: &str,
         child: &str,
         cancel: CancellationToken,
+        configuration: Arc<Configuration>,
     ) -> Option<TaskEnding> {
         let record = Record::at(&self.dir, child);
         let header = match record.header() {
@@ -276,7 +294,7 @@ impl Agent {
             .filter(|task| task.role == GENERAL)
             .and_then(|_| self.held(parent))
             .and_then(|session| session.store.client_tools.clone());
-        let session = self.hold_task(child, record, &header.cwd, handed);
+        let session = self.hold_task(child, record, &header.cwd, handed, &configuration);
         self.tell(parent, &child_shown(child, None, true));
         let stop = match self.settle(child, &session, None, &cancel).await {
             _ if cancel.is_cancelled() => Stop::Cancelled,

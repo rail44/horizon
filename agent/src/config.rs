@@ -10,7 +10,7 @@
 //!
 //! A missing file is the defaults. What a file gets wrong is said on
 //! standard error and left out; a file that does not parse is the
-//! defaults.
+//! defaults ([`load`] says why it cannot be used).
 
 pub mod grants;
 
@@ -105,14 +105,15 @@ pub struct Sandbox {
 }
 
 impl Sandbox {
-    /// The configured `fence` path, `~/` expanded; `None` when unset.
-    pub fn fence_path(&self) -> Option<PathBuf> {
+    /// The configured `fence` path, `~/` expanded against `home`; `None`
+    /// when unset.
+    pub fn fence_path(&self, home: Option<&Path>) -> Option<PathBuf> {
         let fence = self.fence.as_deref()?.trim();
         if fence.is_empty() {
             return None;
         }
         Some(match fence.strip_prefix("~/") {
-            Some(rest) => home_dir().map_or_else(|| PathBuf::from(fence), |home| home.join(rest)),
+            Some(rest) => home.map_or_else(|| PathBuf::from(fence), |home| home.join(rest)),
             None => PathBuf::from(fence),
         })
     }
@@ -237,10 +238,11 @@ fn home_dir() -> Option<PathBuf> {
     horizon_sandbox::home_dir()
 }
 
-/// Every validated `[[grants.project]]` entry. Entries refused (over-broad,
-/// unexpandable) are dropped, having been warned of when the file was read.
-pub fn project_grants(config: &Config) -> Vec<ProjectGrant> {
-    grants::resolve(&config.grants.project, home_dir().as_deref()).0
+/// Every validated `[[grants.project]]` entry, a leading `~/` expanded
+/// against `home`. Entries refused (over-broad, unexpandable) are dropped,
+/// having been warned of when the file was read.
+pub fn project_grants(config: &Config, home: Option<&Path>) -> Vec<ProjectGrant> {
+    grants::resolve(&config.grants.project, home).0
 }
 
 /// Every `trusted_projects` entry, expanded as `[[grants.project]]`'s
@@ -262,9 +264,9 @@ fn resolve_trusted(config: &Config, home: Option<&Path>) -> (Vec<PathBuf>, Vec<S
 }
 
 /// The projects trusted to add their skills and `AGENTS.md` instructions
-/// to the prompt (`prompting`).
-pub fn trusted_projects(config: &Config) -> Vec<PathBuf> {
-    resolve_trusted(config, home_dir().as_deref()).0
+/// to the prompt (`prompting`), a leading `~/` expanded against `home`.
+pub fn trusted_projects(config: &Config, home: Option<&Path>) -> Vec<PathBuf> {
+    resolve_trusted(config, home).0
 }
 
 /// The file's contents as a [`Config`], or why they are not one.
@@ -275,39 +277,35 @@ pub fn parse(contents: &str) -> Result<Config, String> {
         .map_err(|error: toml::de::Error| error.to_string())
 }
 
+/// The file at `path`: the defaults where there is none, or why it is not
+/// read or does not parse. What it gets wrong is said on standard error.
+pub fn load(path: Option<&Path>) -> Result<Config, String> {
+    let Some(path) = path else {
+        return Ok(Config::default());
+    };
+    let contents = match std::fs::read_to_string(path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Config::default());
+        }
+        Err(error) => return Err(format!("could not read {}: {error}", path.display())),
+    };
+    let config =
+        parse(&contents).map_err(|error| format!("could not parse {}: {error}", path.display()))?;
+    for warning in warnings(&contents, &config) {
+        warn(warning);
+    }
+    Ok(config)
+}
+
 /// The file at `path`: the defaults where there is none, or where it is
 /// not read or does not parse. What it gets wrong is said on standard
 /// error.
 pub fn read(path: Option<&Path>) -> Config {
-    let Some(path) = path else {
-        return Config::default();
-    };
-    let contents = match std::fs::read_to_string(path) {
-        Ok(contents) => contents,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Config::default(),
-        Err(error) => {
-            warn(format_args!(
-                "could not read {}: {error} -- using the defaults",
-                path.display()
-            ));
-            return Config::default();
-        }
-    };
-    match parse(&contents) {
-        Ok(config) => {
-            for warning in warnings(&contents, &config) {
-                warn(warning);
-            }
-            config
-        }
-        Err(error) => {
-            warn(format_args!(
-                "could not parse {}: {error} -- using the defaults",
-                path.display()
-            ));
-            Config::default()
-        }
-    }
+    load(path).unwrap_or_else(|why| {
+        warn(format_args!("{why} -- using the defaults"));
+        Config::default()
+    })
 }
 
 fn warn(message: impl std::fmt::Display) {

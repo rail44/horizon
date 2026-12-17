@@ -133,7 +133,9 @@ pub(crate) struct Store {
     pub(crate) record: Record,
     /// The directory the session was started in.
     started_in: PathBuf,
-    places: Places,
+    /// Where the session's place is made from: the grants and the sandbox
+    /// runtime as the configuration has them now.
+    places: Mutex<Places>,
     /// Where the session works: where it was started, or the worktree its
     /// record says it entered last.
     place: Mutex<Arc<Place>>,
@@ -161,11 +163,24 @@ impl Store {
             id: id.to_string(),
             record,
             started_in: started_in.to_path_buf(),
-            places,
+            places: Mutex::new(places),
             place: Mutex::new(place),
             data: Arc::new(data),
             client_tools,
         }
+    }
+
+    /// Gives the session's place the grants and the sandbox runtime of
+    /// `places`, keeping where it works, its temporary directory and the
+    /// versions of the files it read.
+    pub(crate) fn set_places(&self, places: Places) {
+        let (grants, sandbox) = {
+            let mut held = self.places.lock().unwrap_or_else(PoisonError::into_inner);
+            *held = places;
+            (held.grants_for(&self.started_in), held.sandbox())
+        };
+        let mut place = self.place.lock().unwrap_or_else(PoisonError::into_inner);
+        *place = Arc::new(place.renewed(grants, sandbox));
     }
 
     /// Where the session works now.
@@ -183,7 +198,8 @@ impl Store {
             let mut place = self.place.lock().unwrap_or_else(PoisonError::into_inner);
             let canonical = root.canonicalize().unwrap_or_else(|_| root.clone());
             if place.root() != canonical {
-                *place = Arc::new(self.places.place(&self.id, &root, &self.started_in));
+                let places = self.places.lock().unwrap_or_else(PoisonError::into_inner);
+                *place = Arc::new(places.place(&self.id, &root, &self.started_in));
             }
             place.clone()
         };

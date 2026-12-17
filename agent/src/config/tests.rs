@@ -161,9 +161,10 @@ fn the_project_grants_of_a_file_are_those_it_writes_that_are_not_refused() {
     );
     let config = read(Some(&path));
     assert_eq!(config.grants.project.len(), 2);
+    let home = std::path::Path::new("/home/a");
     assert_eq!(
         grants::trees_for_project(
-            &project_grants(&config),
+            &project_grants(&config, Some(home)),
             std::path::Path::new("/src/project")
         ),
         vec![
@@ -171,7 +172,7 @@ fn the_project_grants_of_a_file_are_those_it_writes_that_are_not_refused() {
             PathBuf::from("/src/caches/two"),
         ]
     );
-    assert!(project_grants(&parse("").unwrap()).is_empty());
+    assert!(project_grants(&parse("").unwrap(), Some(home)).is_empty());
     std::fs::remove_file(path).unwrap();
 }
 
@@ -197,7 +198,7 @@ fn the_trusted_projects_are_the_absolute_paths_the_file_names_once_each() {
     );
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(warnings[0].contains("relative/path"), "{warnings:?}");
-    assert!(trusted_projects(&Config::default()).is_empty());
+    assert!(trusted_projects(&Config::default(), Some(&home)).is_empty());
 }
 
 #[test]

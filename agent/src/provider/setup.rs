@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use oi_kit_providers::declarative::{DeclarativeProviderConfig, load_custom_providers};
+use oi_kit_providers::declarative::{DeclarativeProviderConfig, deserialize_provider_config};
 use serde::{Deserialize, Serialize};
 
 use crate::keys::Kept;
@@ -53,17 +53,26 @@ impl Home {
         (self.0.as_deref()).ok_or_else(|| "there is no config directory".to_string())
     }
 
+    /// The directory `config.toml` is in, when there is one.
+    pub(crate) fn directory(&self) -> Option<&Path> {
+        self.0.as_deref()
+    }
+
     /// The file that keeps the keys where the keystore does not.
     pub(crate) fn keys_file(&self) -> Option<PathBuf> {
         self.0.as_ref().map(|dir| dir.join("keys.toml"))
     }
 
+    /// `providers.toml`, beside `config.toml`.
+    pub(crate) fn providers_file(&self) -> Option<PathBuf> {
+        self.0.as_ref().map(|dir| dir.join("providers.toml"))
+    }
+
     /// `providers.toml` as it is; one that is not there sets nothing up.
     pub(crate) fn setup(&self) -> Result<Setup, String> {
-        let Some(dir) = &self.0 else {
+        let Some(path) = self.providers_file() else {
             return Ok(Setup::default());
         };
-        let path = dir.join("providers.toml");
         match std::fs::read_to_string(&path) {
             Ok(text) => {
                 toml::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))
@@ -81,12 +90,32 @@ impl Home {
         std::fs::write(&path, text).map_err(|error| failed(&error))
     }
 
-    /// The providers of `providers/`, as their files write them.
+    /// The providers of `providers/`, as their files write them. A file
+    /// that cannot be read or does not parse is named in the error.
     pub(crate) fn custom(&self) -> Result<Vec<DeclarativeProviderConfig>, String> {
         let Some(dir) = &self.0 else {
             return Ok(Vec::new());
         };
-        load_custom_providers(&dir.join("providers")).map_err(|error| error.to_string())
+        let dir = dir.join("providers");
+        if !dir.exists() {
+            return Ok(Vec::new());
+        }
+        let entries =
+            std::fs::read_dir(&dir).map_err(|error| format!("{}: {error}", dir.display()))?;
+        let mut configs = Vec::new();
+        for entry in entries {
+            let path = entry
+                .map_err(|error| format!("{}: {error}", dir.display()))?
+                .path();
+            if path.extension().is_none_or(|extension| extension != "json") {
+                continue;
+            }
+            let failed = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
+            let content = std::fs::read_to_string(&path).map_err(|error| failed(&error))?;
+            let config = deserialize_provider_config(&content).map_err(|error| failed(&error))?;
+            configs.push(config);
+        }
+        Ok(configs)
     }
 
     /// Writes `config` as the file of the provider it names.
