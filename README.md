@@ -9,11 +9,14 @@ releases yet; it is built from source and used daily on macOS and Linux.
 
 ## Motivation
 
-Most development tools are built around one core program: an editor, a
-terminal emulator, or the chat interface of an AI agent. Other tools are
-added to it later and are managed on its terms. The terminal becomes a
-panel inside the editor, the agent becomes a chat in a sidebar, and
-anything else opens as a separate application.
+Most development tools share the same structure:
+
+- They are built around one core program: an editor, a terminal
+  emulator, or the chat interface of an AI agent.
+- Other tools are added to that core later and managed on its terms,
+  such as a terminal as a panel of the editor, or an agent as a chat in
+  its sidebar.
+- Anything that does not fit opens as a separate application.
 
 Horizon has no such core. It sits between a tiling window manager and an
 IDE. Every tool is a view that can be placed in any pane, and all views
