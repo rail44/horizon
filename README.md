@@ -64,7 +64,7 @@ Bundled extensions, in `plugins/`:
 | sessions | List of the sessions in the workspace |
 | status-bar | Key hints for the focused view |
 | theme-settings | Theme settings |
-| credentials | Adds API keys to other extensions' HTTP requests, fetched with a configured command (e.g. a password manager CLI) |
+| credentials | API keys for other extensions' HTTP requests |
 
 ## Architecture
 
