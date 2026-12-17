@@ -13,6 +13,6 @@ pub(crate) mod properties;
 mod tests;
 
 pub use fold::{AgentEvent, AgentModel};
-pub use queries::{actionable_pending_approval_identities_in, state_indicates_turn_in_flight};
+pub use queries::actionable_pending_approval_identities_in;
 pub use transcript::*;
 pub use types::*;

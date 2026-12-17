@@ -25,13 +25,13 @@ use std::rc::Rc;
 use agent_client_protocol_schema::v2::{self, AGENT_METHOD_NAMES, CLIENT_METHOD_NAMES};
 use horizon_session_model::agent_display::local;
 use horizon_session_model::agent_model::{
-    AgentEvent, AgentModel, OptionValue, Permission, PermissionDecision, SessionStatus,
-    ToolCallIdentity,
+    AgentEvent, AgentModel, OptionValue, Permission, PermissionDecision, ToolCallIdentity,
 };
 use horizon_ui::guest::bindings::horizon::ui::{agent_program, process};
 use serde_json::{Value, json};
 
 use crate::rpc::{self, Connection, Incoming};
+use crate::summary::Summary;
 use crate::wait::{Changes, Doing};
 
 thread_local! {
@@ -1137,35 +1137,21 @@ impl Session {
     }
 
     /// What the session list shows of it: its title, its directory, what
-    /// it is doing in this extension's word, and that in a line.
-    pub fn summary(&self) -> (Option<String>, Option<String>, String, Option<String>) {
+    /// it does, and that in a line.
+    pub fn summary(&self) -> Summary {
         use horizon_session_model::agent_view::title::derive_title_from_items;
         use horizon_session_model::title::derive_session_title;
         let model = self.model.borrow();
         let title = (model.title.as_deref())
             .and_then(derive_session_title)
             .or_else(|| derive_title_from_items(&model.frame.items));
-        let doing = match (self.ended.get(), model.frame.status()) {
-            (true, _) => "terminated",
-            (false, None) => "loading",
-            (false, Some(SessionStatus::Starting)) => "starting",
-            (false, Some(SessionStatus::Running)) => "running",
-            (false, Some(SessionStatus::ToolRunning)) => "running-a-tool",
-            (false, Some(SessionStatus::WaitingForInput)) => "waiting-for-input",
-            (false, Some(SessionStatus::WaitingForApproval)) => "waiting-for-approval",
-            (false, Some(SessionStatus::Unknown)) => "unknown",
-            (false, Some(SessionStatus::Cancelled)) => "cancelled",
-            (false, Some(SessionStatus::Completed)) => "completed",
-            (false, Some(SessionStatus::Failed)) => "failed",
-            (false, Some(SessionStatus::Paused)) => "paused",
-            (false, Some(SessionStatus::Terminated)) => "terminated",
-        };
+        let doing = crate::summary::doing(self.ended.get(), model.frame.status());
         let detail = model.frame.words();
-        (
+        Summary {
             title,
-            self.directory.borrow().clone(),
-            doing.to_string(),
+            directory: self.directory.borrow().clone(),
+            doing,
             detail,
-        )
+        }
     }
 }

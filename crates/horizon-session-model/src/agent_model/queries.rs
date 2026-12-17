@@ -3,41 +3,27 @@
 use super::types::*;
 
 impl AgentFrame {
-    /// The execution state: the phase, with a running phase that has a tool
-    /// call in progress read as `ToolRunning`.
-    pub fn state(&self) -> Option<SessionState> {
-        Some(match self.phase? {
-            SessionPhase::Running => {
-                let tool_running = self.items.iter().any(|item| {
-                    matches!(item, AgentFrameItem::ToolCall(call) if call.status == ToolCallStatus::InProgress)
-                });
-                if tool_running {
-                    SessionState::ToolRunning
-                } else {
-                    SessionState::Running
-                }
-            }
-            SessionPhase::RequiresAction => SessionState::WaitingForApproval,
-            SessionPhase::Idle => SessionState::Idle,
-            SessionPhase::Unknown => SessionState::Unknown,
-            SessionPhase::Busy => SessionState::Busy,
-            SessionPhase::Terminated => SessionState::Terminated,
+    /// Whether a tool call is in progress among the frame's items.
+    pub(crate) fn tool_running(&self) -> bool {
+        self.items.iter().any(|item| {
+            matches!(item, AgentFrameItem::ToolCall(call) if call.status == ToolCallStatus::InProgress)
         })
     }
 
-    /// The current state with the retained stop result. A completed,
-    /// failed, cancelled or halted result survives idle until the session
-    /// runs again; idle without a result reads as starting until the
-    /// session has a message.
+    /// The current status: the phase with the retained stop result. A
+    /// running phase with a tool call in progress reads as `ToolRunning`;
+    /// a completed, failed, cancelled or halted result survives idle until
+    /// the session runs again; idle without a result reads as starting
+    /// until the session has a message.
     pub fn status(&self) -> Option<SessionStatus> {
-        Some(match self.state()? {
+        Some(match self.phase? {
+            SessionPhase::Running if self.tool_running() => SessionStatus::ToolRunning,
             // A state not known is shown as busy.
-            SessionState::Running | SessionState::Busy => SessionStatus::Running,
-            SessionState::ToolRunning => SessionStatus::ToolRunning,
-            SessionState::Unknown => SessionStatus::Unknown,
-            SessionState::WaitingForApproval => SessionStatus::WaitingForApproval,
-            SessionState::Terminated => SessionStatus::Terminated,
-            SessionState::Idle => match self.turn_end_reason {
+            SessionPhase::Running | SessionPhase::Busy => SessionStatus::Running,
+            SessionPhase::Unknown => SessionStatus::Unknown,
+            SessionPhase::RequiresAction => SessionStatus::WaitingForApproval,
+            SessionPhase::Terminated => SessionStatus::Terminated,
+            SessionPhase::Idle => match self.turn_end_reason {
                 Some(TurnEndReason::Failed) => SessionStatus::Failed,
                 Some(TurnEndReason::Cancelled) => SessionStatus::Cancelled,
                 Some(TurnEndReason::HaltedByIterationCap | TurnEndReason::MaxTokens) => {
@@ -120,20 +106,16 @@ impl AgentFrame {
     }
 }
 
-/// Whether a turn is in flight and therefore cancellable: running, running
-/// a tool, or waiting on an approval; or in a state not known, which ends
-/// no turn.
-pub fn state_indicates_turn_in_flight(state: Option<SessionState>) -> bool {
-    matches!(
-        state,
-        Some(
-            SessionState::Running
-                | SessionState::ToolRunning
-                | SessionState::WaitingForApproval
-                | SessionState::Unknown
-                | SessionState::Busy
+impl SessionPhase {
+    /// Whether a turn is in flight and therefore cancellable: running (a
+    /// tool or not), or waiting on an approval; or in a state not known,
+    /// which ends no turn.
+    pub fn indicates_turn_in_flight(self) -> bool {
+        matches!(
+            self,
+            Self::Running | Self::RequiresAction | Self::Unknown | Self::Busy
         )
-    )
+    }
 }
 
 /// Permission requests still awaiting the shell's answer, oldest first,

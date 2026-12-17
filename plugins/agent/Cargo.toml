@@ -6,16 +6,19 @@ edition = "2024"
 publish = false
 
 # Built for `wasm32-wasip3` (`scripts/extensions.sh`); for any other
-# target the crate is empty.
+# target the crate is what the session list reads of a session, which has
+# no UI in it and is tested there.
 [lib]
 crate-type = ["cdylib"]
+
+[dependencies]
+# The fold of what the agent sends, and the pane's view model of it.
+horizon-session-model = { path = "../../crates/horizon-session-model" }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 horizon-ui = { path = "../../crates/horizon-ui" }
 horizon-components = { path = "../../crates/horizon-components" }
 keyboard-types = "0.8"
-# The fold of what the agent sends, and the pane's view model of it.
-horizon-session-model = { path = "../../crates/horizon-session-model" }
 # ACP's types, the same as the session model's.
 agent-client-protocol-schema = { version = "=1.25.0", default-features = false, features = ["unstable_protocol_v2", "unstable_session_fork", "unstable_session_cursors", "unstable_session_options"] }
 # A pasted image's bytes as ACP carries them, and as an `img` draws them.
