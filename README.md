@@ -111,103 +111,31 @@ Written in Rust.
 
 ## Building
 
-Requirements:
-
-- Rust 1.100 or later, with the `wasm32-wasip3` target
-- [just](https://github.com/casey/just)
-- Zig 0.17, to build libghostty-vt
-- wasi-sdk, to build the extensions
-
-Install the target, wasi-sdk and libghostty-vt once per machine:
+Requires Rust with the `wasm32-wasip3` target, just, Zig and wasi-sdk.
+`scripts/install-ghostty-vt-prefix.sh` and `scripts/install-wasi-sdk.sh`
+set up the native parts; their headers say how.
 
 ```sh
-rustup target add wasm32-wasip3
-scripts/install-wasi-sdk.sh            # installs into ~/opt/wasi-sdk/current
-scripts/install-ghostty-vt-prefix.sh   # installs into ~/opt/ghostty-vt
+just dev
 ```
-
-Then tell Cargo where libghostty-vt is, in `~/.cargo/config.toml`. Use
-the full path to your home directory:
-
-```toml
-[env]
-GHOSTTY_DIR = "/home/<you>/opt/ghostty-vt/current"
-```
-
-Build and run:
-
-```sh
-just dev            # debug build
-just dev-release    # optimized build
-```
-
-`just dev` builds the shell, `horizon-terminald`, `rad-agent` and the
-extensions, then starts Horizon. Note that `cargo run` only rebuilds the
-shell itself; terminals and agents will not start if their programs have
-not been built. The page engine of the web extension is built
-separately with `./scripts/web-engine.sh build`.
-
-[Fence](https://github.com/fencesandbox/fence) is optional. If it is
-installed, the agent's shell commands run inside a sandbox. Otherwise
-the agent asks for permission before running each command without one.
 
 ## Usage
 
-Press `ctrl+'` to enter workspace mode, then `:` to open the command
-palette. When no tab is open, `:` opens the palette directly. Every
-operation is available as a command in the palette, and the bar at the
-bottom of the window lists the keys that work in the focused view.
-
-Closing a pane or a tab only detaches its sessions. Use the `Terminate
-Active Session` command to end a session.
-
-The same commands can be run from a terminal pane with
-`horizon <subcommand>`. Running a subcommand with an argument it does not
-accept, such as `horizon sessions --help`, prints the list of
-subcommands and their arguments.
+Press `ctrl+'`, then `:` to open the command palette. The bar at the
+bottom of the window shows the keys available.
 
 ## Configuration
 
-Horizon reads an optional configuration file from
-`$XDG_CONFIG_HOME/horizon/config.toml`, falling back to
-`~/.config/horizon/config.toml`. The `HORIZON_CONFIG` environment
-variable overrides the path. See `config.example.toml` for every
-available key.
-
-`rad-agent` has its own configuration file at
-`$XDG_CONFIG_HOME/rad-agent/config.toml` (see
-`agent/config.example.toml`). Its `default_model` names a provider and a
-model. To set up providers, run `rad-agent configure` in a terminal; API
-keys are stored in the operating system's keystore. See
-[docs/provider-configuration.md](docs/provider-configuration.md) for
-details.
+- Horizon: `~/.config/horizon/config.toml` (see `config.example.toml`)
+- `rad-agent`: run `rad-agent configure` to set up AI providers
 
 ## Development
 
-The rules of the project, for both people and coding agents, are in
-`AGENTS.md`.
-
-There is no CI. Run `scripts/gate.sh` before landing a change on `main`;
-it runs the checks that the change affects.
-
-Run the tests with `cargo nextest run --workspace`, and the agent's tests
-with `./scripts/agent.sh nextest run`. Some tests need extra tools: quint
-for the workspace model test and Fence for the sandbox tests. Views are
-tested without opening a window, by painting them to pixels.
-
-To write an extension, start with
-[docs/extension-boundary-design.md](docs/extension-boundary-design.md).
-While an extension is being written, it can be shown from its component
-file in a preview pane
-([docs/preview-pane-design.md](docs/preview-pane-design.md)), or tried in
-place of the installed extension of the same name with
-`horizon extension use <extension.wasm>`.
+See `AGENTS.md`. Run `scripts/gate.sh` before landing a change.
 
 ## Documentation
 
-[docs/roadmap.md](docs/roadmap.md) lists open work and links to the
-design documents. [docs/ux-principles.md](docs/ux-principles.md)
-describes the direction of the product.
+See `docs/roadmap.md`.
 
 ## License
 
