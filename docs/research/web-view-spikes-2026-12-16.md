@@ -8,6 +8,7 @@
 
 - コードは `spikes/web-view/{cef,servo,wpe}`(それぞれ独立のワーク
   スペース)と、三つが共通で評価する `spikes/web-view/probe.js`。
+  今のツリーからは消してあり、`c9ddddf6` にある。
 - 題材は `https://github.com/rail44/horizon/pull/64/files`(公開 PR の
   「Files changed」、86 ファイル、+4,230 −737)。ログインしていない。
 - 各スパイクは 1280×900 のビューを作り、読み込み完了を待ち、フレームを

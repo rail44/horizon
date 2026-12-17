@@ -6,7 +6,8 @@ Blitz の main ブランチで描かせた観察の記録。評価と選択は�
 
 ## 方法
 
-- コードは `spikes/web-view/blitz`(独立のワークスペース)。Blitz は
+- コードは `spikes/web-view/blitz`(独立のワークスペース)。今の
+  ツリーからは消してあり、`c9ddddf6` にある。Blitz は
   main の `65464e98`(2026-12-16)を git で参照する。スクリプト
   エンジンの `blitz-vibey-script` は `publish = false` で crates.io に
   ない。

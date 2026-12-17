@@ -78,6 +78,10 @@ the `horizon` command line.
   has not been consulted on.
 - **Terminal: what Horizon claims to be.** XTVERSION, XTGETTCAP and
   DECRQSS queries are dropped silently; answering them is undecided.
+- **A web page in a pane.** An extension whose page a program of its own
+  draws with Blitz ([design](web-view-design.md)). Built, and not among
+  those Horizon comes with; open: what its pages do not have yet, a
+  sandbox for the program, and macOS.
 - **First-party viewers.** Markdown and image are extensions; a git diff
   view is not started.
 
@@ -133,6 +137,7 @@ Extensions:
 [threads](extension-threads-design.md),
 [host state as streams](host-state-streams-design.md),
 [the preview pane](preview-pane-design.md),
+[a web page in a pane](web-view-design.md),
 [the board](board-as-extension-design.md),
 [the wiki](project-wiki-design.md).
 
