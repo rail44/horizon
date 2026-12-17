@@ -133,10 +133,6 @@ bottom of the window shows the keys available.
 
 See `AGENTS.md`. Run `scripts/gate.sh` before landing a change.
 
-## Documentation
-
-See `docs/roadmap.md`.
-
 ## License
 
 MIT
