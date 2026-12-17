@@ -34,21 +34,14 @@ agents or like to build their own tools.
 
 ## Features
 
-- Panes, splits and tab groups, all managed from the keyboard.
-- One command model. Every operation is a named command that can be run
-  from the command palette, bound to a key, or called with the `horizon`
-  command-line client. Scripts and agents can operate the workspace in
-  the same way a user does.
-- Extensions. Views other than the terminal are WebAssembly components,
-  laid out with HTML and CSS but drawn without a web browser or Electron.
-  The built-in board, wiki and status bar are extensions as well and have
-  no special access. An extension can only use what it has been granted.
-- AI agents. An agent runs as a session, just like a terminal. Horizon
-  comes with its own agent, `rad-agent`, and can run any other agent that
-  speaks the Agent Client Protocol (ACP). Several agents can run at the
-  same time.
-- Persistent sessions. Closing a pane detaches its session instead of
-  ending it, and terminals keep running when Horizon itself is restarted.
+- Tabs and split panes, operated entirely from the keyboard.
+- A command palette. Every operation is a named command, which can also
+  be bound to a key or run with the `horizon` client.
+- Extensions with the same standing as the built-in views.
+- AI agents as sessions beside terminals: `rad-agent`, or any agent that
+  speaks ACP.
+- Sessions that outlive their panes. Terminals survive a restart of
+  Horizon.
 
 ## Extensions
 
