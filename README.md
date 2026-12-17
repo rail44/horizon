@@ -7,8 +7,7 @@ commands.
 
 ![Horizon with the list of sessions on the left, an AI agent at work and a terminal](docs/screenshot.png)
 
-Horizon is in early development and changes quickly. Supported
-platforms are macOS and Linux.
+Horizon is in early development and changes quickly.
 
 ## Motivation
 
@@ -113,7 +112,14 @@ Written in Rust.
 
 ## Building
 
-Requires Rust with the `wasm32-wasip3` target, just, Zig and wasi-sdk.
+Requirements:
+
+- Linux or macOS
+- Rust with the `wasm32-wasip3` target
+- just
+- Zig
+- wasi-sdk
+
 `scripts/install-ghostty-vt-prefix.sh` and `scripts/install-wasi-sdk.sh`
 set up the native parts; their headers say how.
 
