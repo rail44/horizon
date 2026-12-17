@@ -25,6 +25,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use horizon_ui::blitz_traits::events::DomEventData;
+use horizon_ui::keys::Key;
 use horizon_ui::{Accessor, El, capture_pointer, effect};
 
 mod alert;
@@ -107,6 +108,22 @@ pub fn scroll_by(
         let height = size.get_untracked().map_or(0., |(_, height)| height);
         scroll.scroll_by(0., lines * A_LINE + pages * height * A_PAGE);
     }
+}
+
+/// The keys that scroll a document `scroll`, measured by `size`: j/k and
+/// the arrows a few lines, and space, PageDown and PageUp a page.
+pub fn scroll_keys(scroll: El, size: Accessor<Option<(f64, f64)>>) -> Vec<Key> {
+    vec![
+        Key::group("j/k", "scroll")
+            .bind("j", scroll_by(scroll, size, 1., 0.))
+            .bind("k", scroll_by(scroll, size, -1., 0.))
+            .bind("down", scroll_by(scroll, size, 1., 0.))
+            .bind("up", scroll_by(scroll, size, -1., 0.)),
+        Key::group("space", "a page")
+            .bind("space", scroll_by(scroll, size, 0., 1.))
+            .bind("pagedown", scroll_by(scroll, size, 0., 1.))
+            .bind("pageup", scroll_by(scroll, size, 0., -1.)),
+    ]
 }
 
 /// What follows the pointer while a button pressed on an element is held:

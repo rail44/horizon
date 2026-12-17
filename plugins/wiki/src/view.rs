@@ -40,7 +40,7 @@ use horizon_ui::{
 use horizon_ui::{effect, memo, untrack};
 
 use horizon_components::markdown::{self, Headings, Highlight};
-use horizon_components::{Button, ButtonSize, Chip, Notice, NoticeTone, Press, Tone, scroll_by};
+use horizon_components::{Button, ButtonSize, Chip, Notice, NoticeTone, Press, Tone, scroll_keys};
 use horizon_ui::keys::Key;
 use horizon_wiki::view_model::{PlacedThread, WikiPage};
 
@@ -438,7 +438,7 @@ fn next_thread(state: State, forward: bool) -> impl Fn() {
 
 /// The page's keys, in the order they are wanted.
 fn keys(state: State, scroll: El, size: Accessor<Option<(f64, f64)>>) -> Vec<Key> {
-    vec![
+    let mut keys = vec![
         Key::when("esc", "cancel", move || {
             state.target.get_untracked().is_some() && {
                 state.cancel();
@@ -449,20 +449,15 @@ fn keys(state: State, scroll: El, size: Accessor<Option<(f64, f64)>>) -> Vec<Key
         Key::group("n/p", "next thread")
             .bind("n", next_thread(state, true))
             .bind("p", next_thread(state, false)),
-        Key::group("j/k", "scroll")
-            .bind("j", scroll_by(scroll, size, 1., 0.))
-            .bind("k", scroll_by(scroll, size, -1., 0.))
-            .bind("down", scroll_by(scroll, size, 1., 0.))
-            .bind("up", scroll_by(scroll, size, -1., 0.)),
-        Key::group("space", "a page")
-            .bind("space", scroll_by(scroll, size, 0., 1.))
-            .bind("pagedown", scroll_by(scroll, size, 0., 1.))
-            .bind("pageup", scroll_by(scroll, size, 0., -1.)),
+    ];
+    keys.extend(scroll_keys(scroll, size));
+    keys.push(
         Key::group("h", "back")
             .bind("h", move || state.back())
             .bind("backspace", move || state.back())
             .bind("left", move || state.back()),
-    ]
+    );
+    keys
 }
 
 /// What the page's measurement decides: a unit of the text's size, the row

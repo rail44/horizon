@@ -16,7 +16,7 @@ use horizon_ui::{Callback, Component, El, Resource, el};
 use horizon_ui::{Setter, effect, memo, signal, untrack};
 
 use horizon_components::markdown::{Headings, render};
-use horizon_components::{Button, ButtonSize, Chip, Notice, NoticeTone, Tone, scroll_by};
+use horizon_components::{Button, ButtonSize, Chip, Notice, NoticeTone, Tone, scroll_keys};
 use horizon_markdown::{LinkTarget, parse, resolve_link};
 use horizon_ui::keys::Key;
 
@@ -217,21 +217,14 @@ fn header(state: State, can_go_back: Accessor<bool>, on_back: Callback<()>) -> E
 
 /// The view's keys, in the order they are wanted.
 fn keys(scroll: El, size: Accessor<Option<(f64, f64)>>, on_back: Callback<()>) -> Vec<Key> {
-    vec![
-        Key::group("j/k", "scroll")
-            .bind("j", scroll_by(scroll, size, 1., 0.))
-            .bind("k", scroll_by(scroll, size, -1., 0.))
-            .bind("down", scroll_by(scroll, size, 1., 0.))
-            .bind("up", scroll_by(scroll, size, -1., 0.)),
-        Key::group("space", "a page")
-            .bind("space", scroll_by(scroll, size, 0., 1.))
-            .bind("pagedown", scroll_by(scroll, size, 0., 1.))
-            .bind("pageup", scroll_by(scroll, size, 0., -1.)),
+    let mut keys = scroll_keys(scroll, size);
+    keys.push(
         Key::group("h", "back")
             .bind("h", move || on_back.run(()))
             .bind("backspace", move || on_back.run(()))
             .bind("left", move || on_back.run(())),
-    ]
+    );
+    keys
 }
 
 fn build(state: State, can_go_back: Accessor<bool>, on_back: Callback<()>) -> El {

@@ -251,6 +251,13 @@ impl Opened {
         let page = horizon_wiki::page::page_id(&self.store.read_page("sandbox").unwrap()).unwrap();
         self.store.threads(page).unwrap()
     }
+
+    /// Runs the command `name` the cursor's pane's view declares, once it
+    /// is read from its document.
+    fn run(&self, name: &str) {
+        self.until(name, || self.shell.execute_plugin(name));
+        self.settle();
+    }
 }
 
 #[test]
@@ -312,6 +319,21 @@ fn a_page_is_its_header_and_its_blocks() {
     opened.until("the other page", || opened.text().contains("Another page."));
     opened.until("the page kept", || opened.kept().1.contains("other.md"));
     opened.key(Key::Character("h".into()));
+    opened.until("the first page", || opened.text().contains("runs"));
+    opened.until("the page kept again", || {
+        opened.kept().1.contains("sandbox.md")
+    });
+}
+
+/// The extension's command, by the name its manifest gives, carried out
+/// on the cursor's pane: `back` goes back as the key does.
+#[test]
+fn the_pages_command_by_its_name_goes_back_as_the_key_does() {
+    let opened = open("back-command");
+    opened.click(opened.all("link")[0]);
+    opened.until("the other page", || opened.text().contains("Another page."));
+    opened.until("the page kept", || opened.kept().1.contains("other.md"));
+    opened.run("back");
     opened.until("the first page", || opened.text().contains("runs"));
     opened.until("the page kept again", || {
         opened.kept().1.contains("sandbox.md")

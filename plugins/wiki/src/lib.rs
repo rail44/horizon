@@ -29,6 +29,7 @@ mod wiki {
         use std::path::PathBuf;
 
         use horizon_components::Navigation;
+        use horizon_ui::commands::Command;
         use horizon_ui::{Accessor, Callback, Component, El};
 
         use crate::view::Wiki;
@@ -69,6 +70,10 @@ mod wiki {
                     open_url,
                 }
                 .view()
+                .commands(vec![
+                    Command::new("back", "Back", move || navigation.back())
+                        .description("Go back to the page a link was followed from."),
+                ])
                 // The pane is titled for the page shown.
                 .title(move || {
                     path.with(|path| {
