@@ -35,13 +35,19 @@ agents or like to build their own tools.
 ## Features
 
 - Tabs and split panes, operated entirely from the keyboard.
-- A command palette. Every operation is a named command, which can also
-  be bound to a key or run with the `horizon` client.
+- A command palette.
+  - Every operation is a named command.
+  - Commands can also be bound to keys or run with the `horizon` client.
 - Extensions with the same standing as the built-in views.
-- AI agents as sessions beside terminals: `rad-agent`, or any agent that
-  speaks ACP.
-- Sessions that outlive their panes. Terminals survive a restart of
-  Horizon.
+  - Written as WebAssembly components.
+  - Can start external programs when they need to.
+  - Reach the network or start a program only after declaring it and
+    being permitted by the user.
+- AI agents as sessions beside terminals.
+  - Horizon's own `rad-agent`, or any agent that speaks ACP.
+- Sessions that outlive their panes.
+  - Closing a pane detaches its session instead of ending it.
+  - Terminals survive a restart of Horizon.
 
 ## Extensions
 
