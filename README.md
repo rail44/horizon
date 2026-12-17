@@ -18,12 +18,14 @@ Most development tools share the same structure:
   its sidebar.
 - Anything that does not fit opens as a separate application.
 
-Horizon has no such core. It sits between a tiling window manager and an
-IDE. Every tool is a view that can be placed in any pane, and all views
-share one workspace, one list of sessions and one set of commands. A
-tiling window manager or tmux can place applications side by side, but
-those applications know nothing of each other, and the setup depends on
-the operating system. Horizon works the same on macOS and Linux.
+Horizon has no such core:
+
+- It sits between a tiling window manager and an IDE.
+- Every tool is a view that can be placed in any pane.
+- All views share one workspace, one list of sessions and one set of
+  commands. Applications tiled by a window manager or tmux know nothing
+  of each other.
+- It works the same on macOS and Linux.
 
 Horizon is developed mainly for its author's own use, but it is meant to
 be useful to other developers too, especially those who work with AI
