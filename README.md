@@ -50,6 +50,21 @@ agents or like to build their own tools.
 
 ## Extensions
 
+- WebAssembly components (the Component Model, WASI 0.3), run by
+  wasmtime
+- Extension code is not trusted: a component has its own memory, calls
+  only what the shell hands it, runs unchanged on Linux and macOS, and
+  can be reloaded safely
+- Views are built through operations on a document, named and behaving
+  as the DOM, CSS and event standards say, so an extension can express
+  anything a built-in view can
+- Standard WASI interfaces where they fit, such as `wasi:http` and
+  `wasi:filesystem`; Horizon's own interfaces only for what is the
+  workspace's, such as panes, sessions and the theme
+- The shell keeps the authority behind those interfaces: network access
+  and starting programs are declared by the extension and permitted by
+  the user
+
 Bundled extensions, in `plugins/`:
 
 | Extension | Description |
@@ -81,20 +96,7 @@ Written in Rust.
   - Emulation by [libghostty-vt](https://github.com/ghostty-org/ghostty),
     which brings a modern terminal emulator's core with little effort
 - Extensions
-  - WebAssembly components (the Component Model, WASI 0.3), run by
-    wasmtime
-  - Extension code is not trusted: a component has its own memory, calls
-    only what the shell hands it, runs unchanged on Linux and macOS, and
-    can be reloaded safely
-  - Views are built through operations on a document, named and behaving
-    as the DOM, CSS and event standards say, so an extension can express
-    anything a built-in view can
-  - Standard WASI interfaces where they fit, such as `wasi:http` and
-    `wasi:filesystem`; Horizon's own interfaces only for what is the
-    workspace's, such as panes, sessions and the theme
-  - The shell keeps the authority behind those interfaces: network access
-    and starting programs are declared by the extension and permitted by
-    the user
+  - WebAssembly components, run by wasmtime (see [Extensions](#extensions))
 - Agent
   - `rad-agent`, a headless agent harness that speaks
     [ACP](https://agentclientprotocol.com), built on goose's oi-kit
