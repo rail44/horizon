@@ -89,14 +89,34 @@ Written in Rust. Runs as several processes:
           outlives the shell              the agent extension
 ```
 
-| Path | Contents |
-| --- | --- |
-| `src/` | The shell: window, workspace, extension host, control plane |
-| `crates/` | Libraries of the shell, the terminal daemon, the UI toolkit for views |
-| `agent/` | `rad-agent` (separate Cargo workspace) |
-| `plugins/` | Bundled extensions |
-| `tests/` | Tests of the shell with its extensions and processes |
-| `docs/` | Design documents, indexed by `docs/roadmap.md` |
+Components:
+
+- Shell
+  - Drawn by [Blitz](https://github.com/DioxusLabs/blitz), an HTML/CSS
+    engine written in Rust, rendering on the GPU
+  - HTML and CSS are the most standardized way to describe a UI; Blitz
+    gives their benefits without embedding a full browser
+- Terminal
+  - `horizon-terminald` owns every PTY in a process of its own, so
+    terminals survive a restart of the shell
+  - Emulation by [libghostty-vt](https://github.com/ghostty-org/ghostty),
+    which brings a modern terminal emulator's core with little effort
+- Extensions
+  - WebAssembly components, run by wasmtime
+  - Extension code is not trusted: a component has its own memory, calls
+    only what the shell hands it, runs unchanged on Linux and macOS, and
+    can be reloaded safely
+- Agent
+  - `rad-agent`, a headless agent harness that speaks
+    [ACP](https://agentclientprotocol.com), built on goose's oi-kit
+  - Aims at a minimal core with room for extension, in the spirit of pi,
+    on the stack of the Agentic AI Foundation (AAIF) under the Linux
+    Foundation
+  - Other ACP agents run in the same way
+- Command line
+  - `horizon <subcommand>` talks to the shell over a Unix socket and runs
+    the same commands as the palette, so scripts and agents can drive the
+    workspace
 
 ## Building
 
