@@ -18,7 +18,6 @@ the `horizon` command line.
 
 ## Open
 
-- **macOS.** The Blitz shell has not been run there.
 - **The agent on oi-kit.** Features of the earlier runtime are carried
   over one at a time; the table under "移植" in
   [the runtime design](agent-oikit-runtime-design.md) says which are not
