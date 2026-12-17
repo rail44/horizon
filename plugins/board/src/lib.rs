@@ -9,8 +9,8 @@
 //! written by whoever else writes it.
 //!
 //! What the views decide from has no UI in it (`model`, `activity`,
-//! `chrome`, `measure`): the tree order, folding, the selection, where a
-//! dragged row lands, the key maps and the fixed labels. Those build for
+//! `chrome`, `measure`): the tree order, folding, where a dragged row
+//! lands, the key maps and the fixed labels. Those build for
 //! any target, and are tested where the workspace is; the views are a
 //! guest's.
 

@@ -303,21 +303,6 @@ pub fn finished_summary(rows: &[Row]) -> (usize, usize) {
         })
 }
 
-/// The task a selection move lands on. `selected` is the currently selected
-/// task id; `None` selects the first row.
-pub fn step_selection(visible: &[u64], selected: Option<u64>, forward: bool) -> Option<u64> {
-    if visible.is_empty() {
-        return None;
-    }
-    let current = selected.and_then(|id| visible.iter().position(|row| *row == id));
-    let next = match (current, forward) {
-        (None, _) => 0,
-        (Some(index), true) => (index + 1).min(visible.len() - 1),
-        (Some(index), false) => index.saturating_sub(1),
-    };
-    visible.get(next).copied()
-}
-
 /// The post the cursor lands on among `posts` posts. A folded post is still
 /// a post: folding takes nothing out of the order, and `e` on a folded post
 /// is what opens it.
