@@ -3,6 +3,7 @@ name = "horizon-board-plugin"
 description = "The board -- the task list and a task's thread -- an extension: a wasm component a pane loads."
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 publish = false
 
 # Built for `wasm32-wasip3` (`scripts/extensions.sh`); for any other

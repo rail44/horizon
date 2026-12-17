@@ -2,6 +2,7 @@
 name = "horizon-theme"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 
 # The theme's derivation, apart from any UI framework and any
 # configuration file: a seed to a scheme of packed colors

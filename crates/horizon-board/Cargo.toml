@@ -2,6 +2,7 @@
 name = "horizon-board"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 
 [dependencies]
 # A directory's project, and where Horizon's data is.

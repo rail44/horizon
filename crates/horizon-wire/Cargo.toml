@@ -2,6 +2,7 @@
 name = "horizon-wire"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 
 # The domain-free foundation every runtime's wire is built on. It deliberately
 # depends on nothing of Horizon's: no agent crate, no terminal crate, no

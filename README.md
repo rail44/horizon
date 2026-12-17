@@ -1,185 +1,145 @@
 # Horizon
 
-A modern tiling development environment: terminals, AI agents and the
-tools you build sit side by side as equal panes, driven from the
-keyboard through one command model.
+Horizon is a desktop shell for development tools. Terminals, AI agents
+and other tools run in the tabs and split panes of one window, and
+everything is operated from the keyboard through a single set of
+commands.
 
-## Why Horizon
+![Horizon with the list of sessions on the left, an AI agent at work and a terminal](docs/screenshot.png)
 
-Development tools are each built around a core — an editor, a terminal
-emulator, an agent's front end — with everything else added onto it.
-Views and sessions end up managed on that core's terms: the terminal is
-a panel of the editor, the agent is a chat in a side bar, and whatever
-does not fit is another app in another window.
+Horizon is in early development and changes quickly.
 
-Horizon has no such core. It is a hybrid of a tiling window manager and
-an integrated development environment: every application a developer
-works with is an equal, first-class view in one tree of panes, splits
-and tabs.
+## Motivation
 
-- **No centre.** Horizon is not an editor, a terminal emulator, an agent
-  front end, or a tiling window manager. Terminals, agents, a board, a
-  wiki and views of your own sit side by side on the same terms.
-- **More than tiling.** Unlike apps tiled by a window manager or tmux,
-  Horizon's views share one workspace: they see the same sessions, answer
-  to the same commands, and the same workspace runs on macOS and Linux.
-- **Keyboard first, one command model.** Every operation is a named
-  command, reachable from the palette, from keys, and from the `horizon`
-  command line, so scripts and agents drive the workspace the same way a
-  person does.
-- **Extensible by anyone, on equal terms.** Views other than the
-  terminal are WebAssembly components, drawn as HTML and CSS without a
-  browser or Electron. The
-  board, the wiki and the status bar are extensions too, with no more
-  reach than one you write; what an extension may touch is granted, not
-  assumed.
-- **Agents built in, not bolted on, and not tied to one vendor.** Agents
-  run as sessions beside terminals. Horizon's own agent, `rad-agent`, is
-  one choice; any agent that speaks ACP runs the same way, and several
-  can work in parallel while you watch over them.
-- **Work outlives the window.** Closing a pane detaches its session
-  instead of ending it, and terminals survive a restart of Horizon itself.
+Most development tools share the same structure:
 
-Horizon is built first for its author's daily work, and aims to serve
-developers who work alongside AI agents and anyone who wants to shape
-their own tools.
+- They are built around one core program: an editor, a terminal
+  emulator, or the chat interface of an AI agent.
+- Other tools are added to that core later and managed on its terms,
+  such as a terminal as a panel of the editor, or an agent as a chat in
+  its sidebar.
+- Anything that does not fit opens as a separate application.
+
+Horizon has no such core:
+
+- It sits between a tiling window manager and an IDE.
+- Every tool is a view that can be placed in any pane.
+- All views share one workspace, one list of sessions and one set of
+  commands. Applications tiled by a window manager or tmux know nothing
+  of each other.
+- It works the same on macOS and Linux.
+
+Horizon is developed mainly for its author's own use, but it is meant to
+be useful to other developers too, especially those who work with AI
+agents or like to build their own tools.
+
+## Features
+
+- Tabs and split panes, fully keyboard-driven
+- Command palette
+  - Every operation is a named command
+  - Commands can be bound to keys or run from the `horizon` CLI
+- Extensions, on equal footing with the built-in views
+  - WebAssembly components
+  - Can start external programs when needed
+  - Network access and program launches must be declared and approved
+    by the user
+- Persistent sessions
+  - Terminals and extension sessions (e.g. AI agents) keep running when
+    their pane is closed
+  - Terminals also survive a restart of Horizon
+
+## Extensions
+
+- WebAssembly components (the Component Model, WASI 0.3), run by
+  wasmtime
+- Extension code is not trusted: a component has its own memory, calls
+  only what the shell hands it, runs unchanged on Linux and macOS, and
+  can be reloaded safely
+- Views are built through operations on a document, named and behaving
+  as the DOM, CSS and event standards say, so an extension can express
+  anything a built-in view can
+- Standard WASI interfaces where they fit, such as `wasi:http` and
+  `wasi:filesystem`; Horizon's own interfaces only for what is the
+  workspace's, such as panes, sessions and the theme
+- The shell keeps the authority behind those interfaces: network access
+  and starting programs are declared by the extension and permitted by
+  the user
+
+Bundled extensions, in `plugins/`:
+
+| Extension | Description |
+| --- | --- |
+| agent | AI agent pane; runs `rad-agent` or any ACP agent |
+| board | Task list with a discussion thread per task |
+| wiki | Project wiki pages with comment threads |
+| flows | Runs agent sessions through the steps of a flow |
+| markdown | Markdown viewer |
+| image | Image viewer |
+| web | Web page viewer, drawn by a separate program (experimental) |
+| sessions | List of the sessions in the workspace |
+| status-bar | Key hints for the focused view |
+| theme-settings | Theme settings |
+| credentials | API keys for other extensions' HTTP requests |
 
 ## Architecture
 
-Horizon is written in Rust and runs as a few processes:
+Written in Rust.
 
-```text
-┌──────────────────── horizon: the shell ────────────────────┐
-│ window, drawn by Blitz                                      │
-│ workspace: one tree of panes, splits and tab groups         │
-│ command model: palette, keys, control plane                 │
-│ extensions: WebAssembly components on wasmtime              │
-└───────┬────────────────────┬────────────────────┬──────────┘
-        │                    │                    │
-  horizon-terminald     rad-agent, or any    horizon <subcommand>
-  owns every PTY        ACP agent, as the    over a Unix socket
-                        shell's child
-```
+- Shell
+  - Drawn by [Blitz](https://github.com/DioxusLabs/blitz), an HTML/CSS
+    engine written in Rust, rendering on the GPU
+  - HTML and CSS are the most standardized way to describe a UI; Blitz
+    gives their benefits without embedding a full browser
+- Terminal
+  - `horizon-terminald` owns every PTY in a process of its own, so
+    terminals survive a restart of the shell
+  - Emulation by [libghostty-vt](https://github.com/ghostty-org/ghostty),
+    which brings a modern terminal emulator's core with little effort
+- Extensions
+  - WebAssembly components, run by wasmtime (see [Extensions](#extensions))
+- Agent
+  - `rad-agent`, a headless agent harness that speaks
+    [ACP](https://agentclientprotocol.com), built on goose's oi-kit
+  - Aims at a minimal core with room for extension, in the spirit of pi,
+    on the stack of the Agentic AI Foundation (AAIF) under the Linux
+    Foundation
+  - Other ACP agents run in the same way
+- Command line
+  - `horizon <subcommand>` talks to the shell over a Unix socket and runs
+    the same commands as the palette, so scripts and agents can drive the
+    workspace
 
-- **Drawing.** [Blitz](https://github.com/DioxusLabs/blitz), an HTML and
-  CSS engine (Stylo, Taffy, Parley, Vello), draws the window. Views are
-  written in Rust against `crates/horizon-ui`, with
-  `crates/horizon-components` as their shared parts.
-- **Terminals.** `horizon-terminald` is a daemon of its own that owns
-  every PTY, so terminals survive the shell. Emulation is
-  [libghostty-vt](https://github.com/ghostty-org/ghostty).
-- **Agents.** `rad-agent` is an [ACP](https://agentclientprotocol.com)
-  agent whose loop is goose's oi-kit; it records its sessions as JSONL.
-  The agent's pane and its ACP client are an extension (`plugins/agent`),
-  which starts other ACP agents the same way.
-- **Extensions.** WASI 0.3 components run by wasmtime inside the shell,
-  reaching only what they are granted.
-- **Control plane.** `horizon <subcommand>` is a client over a Unix
-  socket. Panes get `HORIZON_SOCKET` in their environment, so a command
-  run inside a pane reaches the Horizon around it.
+## Building
 
-| Path | What it holds |
-| --- | --- |
-| `src/` | the shell: window, workspace, extension host, control plane |
-| `crates/` | the shell's libraries, the terminal daemon and its core, the UI toolkit for views |
-| `agent/` | `rad-agent`, a Cargo workspace of its own |
-| `plugins/` | the extensions: agent, board, wiki, Markdown, image, sessions, status bar, theme settings, web, ... |
-| `tests/` | tests of the shell, its extensions and its processes together |
-| `docs/` | design documents, indexed by `docs/roadmap.md` |
-| `duckdb-ext/` | DuckDB extensions for the code database, a workspace of its own |
+Requirements:
 
-## Status
+- Linux or macOS
+- Rust with the `wasm32-wasip3` target
+- just
+- Zig
+- wasi-sdk
 
-Horizon is early and changes quickly. There are no releases or prebuilt
-binaries: build it from source. It is used daily on macOS and Linux.
-
-## Getting started
-
-You need:
-
-- Rust 1.100 or later, with the `wasm32-wasip3` target
-- [just](https://github.com/casey/just)
-- Zig 0.17, to build libghostty-vt
-- wasi-sdk, to build the extensions
-
-Once per machine, install the target, wasi-sdk and libghostty-vt:
+`scripts/install-ghostty-vt-prefix.sh` and `scripts/install-wasi-sdk.sh`
+set up the native parts; their headers say how.
 
 ```sh
-rustup target add wasm32-wasip3
-scripts/install-wasi-sdk.sh            # into ~/opt/wasi-sdk/current
-scripts/install-ghostty-vt-prefix.sh   # into ~/opt/ghostty-vt
+just dev
 ```
 
-and point the build at libghostty-vt in `~/.cargo/config.toml`, with
-your home directory written out:
+## Usage
 
-```toml
-[env]
-GHOSTTY_DIR = "/home/<you>/opt/ghostty-vt/current"
-```
-
-Then build everything and launch it:
-
-```sh
-just dev            # or `just dev-release` for an optimized build
-```
-
-`just dev` builds the shell, `horizon-terminald`, `rad-agent` and the
-extensions. `cargo run` alone rebuilds only the shell, leaving the panes
-of the others without a runtime. The web extension's page engine is
-built separately, with `./scripts/web-engine.sh build`.
-
-[Fence](https://github.com/fencesandbox/fence) is optional: with it, the
-agent's shell commands run in a sandbox; without it, each one asks before
-running outside one.
-
-## First steps
-
-- Press `ctrl+'` to enter workspace mode, then `:` to open the command
-  palette. With no tab open, `:` opens it directly. Every operation is a
-  command there.
-- The bar at the bottom of the window shows the keys that work where the
-  focus is.
-- Closing a pane or a tab detaches its sessions; `Terminate Active
-  Session` ends one.
-- From a terminal pane, `horizon <subcommand>` runs the same commands.
-  An argument the client does not take (`horizon sessions --help`)
-  prints the subcommands and what each takes.
+Press `ctrl+'`, then `:` to open the command palette. The bar at the
+bottom of the window shows the keys available.
 
 ## Configuration
 
-- **Horizon** reads one optional file,
-  `$XDG_CONFIG_HOME/horizon/config.toml` (or
-  `~/.config/horizon/config.toml`, or the path in `HORIZON_CONFIG`).
-  `config.example.toml` describes every key.
-- **rad-agent** has a file of its own,
-  `$XDG_CONFIG_HOME/rad-agent/config.toml` (`agent/config.example.toml`),
-  whose `default_model` names a provider and a model. Run
-  `rad-agent configure` in a terminal to set up providers; it keeps each
-  key in the operating system's keystore
-  ([provider configuration](docs/provider-configuration.md)).
+- Horizon: `~/.config/horizon/config.toml` (see `config.example.toml`)
+- `rad-agent`: run `rad-agent configure` to set up AI providers
 
-## Working on Horizon
+## Development
 
-- `AGENTS.md` holds the project's rules, for people and coding agents
-  alike.
-- There is no CI. `scripts/gate.sh` runs the checks a change reaches;
-  make it clean before landing on `main`.
-- Tests run with `cargo nextest run --workspace`; the agent's, with
-  `./scripts/agent.sh nextest run`. Some need tools beyond the build's:
-  quint for the workspace model test, Fence for the sandbox tests.
-- Views are verified without a window, painted to pixels in tests.
-- To write an extension, start from
-  [the extension boundary](docs/extension-boundary-design.md). While it
-  is being written, a [preview pane](docs/preview-pane-design.md) shows it
-  from its component's file, and `horizon extension use <extension.wasm>`
-  tries it in place of the extension of its name.
-
-## Documentation
-
-[`docs/roadmap.md`](docs/roadmap.md) lists the open work and indexes the
-design documents. [`docs/ux-principles.md`](docs/ux-principles.md) holds
-the product's direction.
+See `AGENTS.md`. Run `scripts/gate.sh` before landing a change.
 
 ## License
 

@@ -2,6 +2,7 @@
 name = "horizon-shell-runtime"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 
 # The shell's side of the terminal runtime, apart from any UI framework:
 # the eager client of `horizon-terminald` and its route table. A shell
