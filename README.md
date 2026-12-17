@@ -68,52 +68,29 @@ Bundled extensions, in `plugins/`:
 
 ## Architecture
 
-Horizon is written in Rust and runs as several processes:
+Written in Rust. Runs as several processes:
 
 ```text
-+------------------------ horizon (the shell) ------------------------+
-|  window, drawn by Blitz                                             |
-|  workspace: one tree of panes, splits and tab groups                |
-|  command model: palette, keys, control plane                        |
-|  extensions: WebAssembly components run by wasmtime                 |
-+---------+-----------------------+-------------------------+---------+
-          |                       |                         |
-  horizon-terminald      rad-agent or another       horizon <subcommand>
-  (owns every PTY)       ACP agent (a child         (a client over a
-                         of the shell)              Unix socket)
++--------------------- horizon (the shell) ----------------------+
+|  window: Blitz (HTML/CSS engine)                               |
+|  workspace: tabs, split panes, sessions                        |
+|  command palette, keys, control plane                          |
+|  terminal view: libghostty-vt                                  |
+|  extensions: WebAssembly components on wasmtime                |
++--------+---------------------+---------------------+-----------+
+         |                     |                     |
+         horizon-terminald     ACP agent             horizon CLI
+         PTYs, libghostty-vt   rad-agent or other    Unix socket
 ```
-
-The window is drawn by [Blitz](https://github.com/DioxusLabs/blitz), an
-HTML and CSS engine built on Stylo, Taffy, Parley and Vello. Views are
-written in Rust against `crates/horizon-ui`, using the shared parts in
-`crates/horizon-components`.
-
-Terminals are owned by `horizon-terminald`, a separate daemon, which is
-why they survive a restart of the shell. Terminal emulation is done by
-[libghostty-vt](https://github.com/ghostty-org/ghostty).
-
-`rad-agent` is an [ACP](https://agentclientprotocol.com) agent built on
-goose's oi-kit, and records its sessions as JSONL. The agent's pane and
-its ACP client are themselves an extension (`plugins/agent`), which
-starts other ACP agents in the same way.
-
-Extensions are WASI 0.3 components run by wasmtime inside the shell.
-
-`horizon <subcommand>` talks to the running shell over a Unix socket.
-Each pane gets `HORIZON_SOCKET` in its environment, so a command run
-inside a pane reaches the Horizon it is running in.
-
-The repository is laid out as follows:
 
 | Path | Contents |
 | --- | --- |
-| `src/` | the shell: window, workspace, extension host, control plane |
-| `crates/` | libraries of the shell, the terminal daemon, and the UI toolkit for views |
-| `agent/` | `rad-agent` (a separate Cargo workspace) |
-| `plugins/` | extensions: agent, board, wiki, Markdown, image, sessions, status bar, theme settings, web, and others |
-| `tests/` | tests that run the shell together with its extensions and processes |
-| `docs/` | design documents, indexed by `docs/roadmap.md` |
-| `duckdb-ext/` | DuckDB extensions for the code database (a separate Cargo workspace) |
+| `src/` | The shell: window, workspace, extension host, control plane |
+| `crates/` | Libraries of the shell, the terminal daemon, the UI toolkit for views |
+| `agent/` | `rad-agent` (separate Cargo workspace) |
+| `plugins/` | Bundled extensions |
+| `tests/` | Tests of the shell with its extensions and processes |
+| `docs/` | Design documents, indexed by `docs/roadmap.md` |
 
 ## Building
 
