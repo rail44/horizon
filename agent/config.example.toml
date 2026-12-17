@@ -111,21 +111,18 @@
 #           parent directory does NOT cover the projects beneath it.
 #   trees — directories granted read-write, recursively. A leading "~/" is
 #           expanded against $HOME.
-#   network — what a contained call of this project may reach, by shape:
-#             - "ip:port" with an IPv4 loopback address and a non-zero port
-#               (e.g. "127.0.0.1:4226"): a service on this machine, by port.
-#             - Anything else is a domain name ("crates.io",
-#               "*.example.com") its proxy lets through. A host not listed
-#               is refused; a call names one it needs in its `domains`,
-#               approved for that call only. web_fetch reaches these
-#               hosts without asking, and a host a person lets it reach
-#               stays open for the session, for bash too.
+#   network — what a contained call of this project may reach: domain names
+#             ("crates.io", "*.example.com") its proxy lets through. A host
+#             not listed is refused; a call names one it needs in its
+#             `domains`, approved for that call only. web_fetch reaches
+#             these hosts without asking, and a host a person lets it reach
+#             stays open for the session, for bash too.
 #
 # Refused with a warning on stderr (and ignored): a tree that is $HOME
 # itself, "/", or a system directory such as /usr, /etc, /var, /tmp; a
-# network entry shaped like "ip:port" that is not an IPv4 loopback address
-# with a non-zero port; or a network entry that looks like a URL, contains
-# "/", or contains whitespace.
+# network entry that parses as an "ip:port" address (only domain names are
+# taken); or a network entry that looks like a URL, contains "/", or
+# contains whitespace.
 #
 # This lives here, in YOUR config file, and not in the repository: a tracked
 # project file would let a repository you cloned widen its own authority the
@@ -133,17 +130,17 @@
 # any tool configuration living inside it, which can influence later runs of
 # that tool.
 #
-# Read when the agent's process starts, for the sessions whose working
-# directory is the entry's root: the trees are readable without asking and
-# writable by `bash` in the sandbox, the hosts reachable from it. Hosts
-# given as `ip:port` are not used by the agent on oi-kit yet.
+# Read when the agent's process starts, for the sessions of the repository
+# whose main checkout's top level is the entry's root: the trees are
+# readable without asking and writable by `bash` in the sandbox, the hosts
+# reachable from it.
 #
 # Commented out: there is no built-in default, and an active entry here
 # would grant real access to anyone who copied this file verbatim.
 # [[grants.project]]
 # root    = "/home/you/src/github.com/you/your-project"
 # trees   = ["~/.cargo"]
-# network = ["127.0.0.1:4226"]
+# network = ["crates.io", "*.example.com"]
 
 # ---------------------------------------------------------------------------
 # trusted_projects — repository trust gate.

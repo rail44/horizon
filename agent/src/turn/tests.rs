@@ -1,5 +1,8 @@
 use std::sync::Mutex;
 
+use rmcp::model::{CallToolRequestParams, CallToolResult};
+use serde_json::json;
+
 use oi_kit_provider_types::base::{MessageStream, Provider, stream_from_single_message};
 use oi_kit_provider_types::conversation::token_usage::Usage;
 use oi_kit_provider_types::errors::ProviderError;
@@ -143,6 +146,86 @@ async fn a_turn_answers_the_recorded_conversation_with_the_recorded_prompt_and_r
         }
     }
     assert_eq!(streamed, ["hi there"]);
+}
+
+#[test]
+fn a_session_opened_in_its_worktree_restores_the_versions_it_read_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let started = dir.path().join("started");
+    let worktree = dir.path().join("worktree");
+    std::fs::create_dir_all(&started).unwrap();
+    std::fs::create_dir_all(&worktree).unwrap();
+    let file = worktree.join("a.txt");
+    std::fs::write(&file, "x\n").unwrap();
+    let metadata = std::fs::metadata(&file).unwrap();
+    let mtime = metadata.modified().unwrap();
+    let version = crate::tools::place::content_version(&metadata).unwrap();
+    let record = Record::create(dir.path(), "s", &started).unwrap();
+    let entered = crate::tools::worktree::Entered {
+        root: worktree.clone(),
+        worktree: worktree.clone(),
+        branch: "horizon/test".to_string(),
+        base: "0000000".to_string(),
+        copied: Vec::new(),
+    };
+    let enter = CallToolRequestParams::new("worktree_enter");
+    let mut enter_result = CallToolResult::success(Vec::new());
+    enter_result.structured_content = Some(serde_json::to_value(&entered).unwrap());
+    let read = CallToolRequestParams::new("fs_read")
+        .with_arguments(json!({ "path": "a.txt" }).as_object().unwrap().clone());
+    let mut read_result = CallToolResult::success(Vec::new());
+    read_result.structured_content = Some(json!({
+        "path": "a.txt",
+        "content_version": version,
+    }));
+    record
+        .append([
+            Entry::Message {
+                message: Message::assistant()
+                    .with_tool_request("enter", Ok(enter))
+                    .with_id("ask-enter"),
+            },
+            Entry::Message {
+                message: Message::user()
+                    .with_tool_response("enter", Ok(enter_result))
+                    .with_id("got-enter"),
+            },
+            Entry::Message {
+                message: Message::assistant()
+                    .with_tool_request("read", Ok(read))
+                    .with_id("ask-read"),
+            },
+            Entry::Message {
+                message: Message::user()
+                    .with_tool_response("read", Ok(read_result))
+                    .with_id("got-read"),
+            },
+        ])
+        .unwrap();
+    let store = Store::new(
+        "s",
+        record.clone(),
+        Places::for_test(dir.path()),
+        &started,
+        assembly::data(&record, &started),
+        None,
+    );
+    let parts = assembly::session_parts(
+        &store,
+        record.clone(),
+        Err(crate::provider::Unreached {
+            why: "none".to_string(),
+            configure: false,
+        }),
+    );
+    for part in &parts {
+        part.held();
+    }
+    let loaded = store.load().unwrap();
+    assert_eq!(
+        loaded.place().recorded_mtime(&file.canonicalize().unwrap()),
+        Some(mtime)
+    );
 }
 
 #[test]

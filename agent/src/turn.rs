@@ -119,6 +119,14 @@ impl MachineSession for Loaded {
     }
 }
 
+/// Where the session of `folded`, started in `started_in`, works: the
+/// worktree its record says it entered last, else where it was started.
+fn working_root(folded: Option<&Folded>, started_in: &Path) -> PathBuf {
+    folded
+        .and_then(assembly::root)
+        .unwrap_or_else(|| started_in.to_path_buf())
+}
+
 /// The record a turn loads its session from and writes its effects to.
 pub(crate) struct Store {
     pub(crate) id: String,
@@ -146,7 +154,9 @@ impl Store {
         data: Data,
         client_tools: Option<Arc<ClientTools>>,
     ) -> Self {
-        let place = Arc::new(places.place(id, started_in, started_in));
+        let folded = record.lines().ok().map(|lines| fold(&lines));
+        let root = working_root(folded.as_ref(), started_in);
+        let place = Arc::new(places.place(id, &root, started_in));
         Self {
             id: id.to_string(),
             record,
@@ -168,7 +178,7 @@ impl Store {
 
     pub(crate) fn load(&self) -> Result<Loaded> {
         let folded = fold(&self.record.lines()?);
-        let root = assembly::root(&folded).unwrap_or_else(|| self.started_in.clone());
+        let root = working_root(Some(&folded), &self.started_in);
         let place = {
             let mut place = self.place.lock().unwrap_or_else(PoisonError::into_inner);
             let canonical = root.canonicalize().unwrap_or_else(|_| root.clone());

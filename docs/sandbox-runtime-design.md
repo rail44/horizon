@@ -77,7 +77,6 @@ pub struct Containment {
     pub writable: Vec<PathBuf>,       // trees the command may write
     pub read_only: Vec<PathBuf>,      // existing paths inside them kept read-only
     pub domains: Vec<String>,         // hosts the proxy lets through
-    pub loopback_ports: Vec<u16>,     // host 127.0.0.1 ports it may connect to
     pub temp_dir: Option<PathBuf>,    // writable, and the call's TMPDIR
 }
 
@@ -140,15 +139,14 @@ not ship it.
 
 | Session | `writable` | `read_only` |
 |---|---|---|
-| In its own worktree | the worktree, and the session's own git metadata (`agent/src/tools/worktree.rs`): the worktree's gitdir, the common dir's `objects`, the session branch's ref and reflog | the worktree's `.git` file; the gitdir's `config.worktree` (created empty first), `commondir` and `gitdir` (the common dir's `hooks` and `config` are outside `writable`) |
-| In a primary checkout | nothing of the checkout until the session's primary-checkout approval (the one `fs_write`/`fs_edit` ask for there) | — |
-| Read-only (exploration children, consultation stage) | nothing | — |
-| Any of the above | plus `[[grants.project]] trees` | — |
+| In its own worktree | the worktree (the session's root in it), and the repository's whole common git directory (`agent/src/tools/worktree.rs`) | the worktree's `.git` file, and the common directory's `hooks` and `config` (where they exist) |
+| In a primary checkout | nothing of the checkout until the session's primary-checkout approval (the one `fs_write`/`fs_edit` ask for there); then the checkout | —; once approved, `.git/hooks` and `.git/config` (where they exist) |
+| Read-only (explore children, read-only mode) | nothing | a linked worktree's common `hooks` and `config` (where they exist) |
+| Any of the above except read-only | plus `[[grants.project]] trees` | — |
 
 `domains` is the session's domains (`[[grants.project]] network` names,
-plus what a `web_fetch` approval added) and the hosts this call was
-approved for (below). `loopback_ports` comes from `network`
-`127.0.0.1:<port>` entries. The
+which are domain names only, plus what a `web_fetch` approval added) and
+the hosts this call was approved for (below). The
 over-broad tree rule (`is_overbroad_tree`, refusing `$HOME`, `/`, system
 roots) checks `[[grants.project]] trees` when the config is read
 (`agent/src/config/grants/resolution.rs`); no grant is checked again before

@@ -96,6 +96,18 @@ pub(crate) fn git_dirs(dir: &Path) -> Option<GitDirs> {
     })
 }
 
+/// The directory a session's project is known by: the top level of the
+/// repository's main checkout that `dir` is in, or `dir` itself outside a
+/// repository, canonicalized.
+pub(crate) fn project_root(dir: &Path) -> Option<PathBuf> {
+    let top = match git_dirs(dir) {
+        Some(GitDirs::Primary { dot_git }) => dot_git.parent().map(Path::to_path_buf),
+        Some(GitDirs::Linked { common, .. }) => common.parent().map(Path::to_path_buf),
+        None => Some(dir.to_path_buf()),
+    }?;
+    Some(top.canonicalize().unwrap_or(top))
+}
+
 /// The repository a directory is in.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Repository {

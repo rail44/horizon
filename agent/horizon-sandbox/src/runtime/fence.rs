@@ -114,14 +114,10 @@ pub(super) fn settings(containment: &Containment) -> Value {
             .map(|path| path.display().to_string())
             .collect()
     };
-    let mut network = json!({
+    let network = json!({
         "allowedDomains": containment.domains,
         "deniedDomains": [],
     });
-    if !containment.loopback_ports.is_empty() {
-        network["allowLocalOutbound"] = json!(true);
-        network["allowLocalOutboundPorts"] = json!(containment.loopback_ports);
-    }
     let mut writable = paths(&containment.writable);
     writable.extend(paths(containment.temp_dir.as_slice()));
     json!({
