@@ -83,43 +83,19 @@ pub fn row_meta(age: Option<&str>, posts: usize) -> String {
     }
 }
 
-/// `at` as an age. Both arguments are unix milliseconds.
-pub fn relative_time(at_ms: u64, now_ms: u64) -> String {
-    let seconds = now_ms.saturating_sub(at_ms) / 1_000;
-    match seconds {
-        0..=59 => "just now".to_string(),
-        60..=3_599 => format!("{}m ago", seconds / 60),
-        3_600..=86_399 => format!("{}h ago", seconds / 3_600),
-        86_400..=604_799 => format!("{}d ago", seconds / 86_400),
-        _ => format!("{}w ago", seconds / 604_800),
-    }
-}
-
 fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{done_band, list_header_text, more_lines, relative_time, row_meta};
+    use super::{done_band, list_header_text, more_lines, row_meta};
 
     #[test]
     fn the_list_header_names_the_unread_only_when_there_is_some() {
         assert_eq!(list_header_text(25, 3), "25 tasks · 3 unread");
         assert_eq!(list_header_text(1, 0), "1 task");
         assert_eq!(list_header_text(0, 0), "0 tasks");
-    }
-
-    #[test]
-    fn ages_read_in_the_largest_unit_that_fits() {
-        let now = 10_000_000_000u64;
-        assert_eq!(relative_time(now, now), "just now");
-        assert_eq!(relative_time(now - 120_000, now), "2m ago");
-        assert_eq!(relative_time(now - 3 * 3_600_000, now), "3h ago");
-        assert_eq!(relative_time(now - 2 * 86_400_000, now), "2d ago");
-        assert_eq!(relative_time(now - 21 * 86_400_000, now), "3w ago");
-        // A clock behind the message reads as now rather than underflowing.
-        assert_eq!(relative_time(now + 1_000, now), "just now");
     }
 
     #[test]

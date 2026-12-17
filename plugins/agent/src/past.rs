@@ -6,9 +6,8 @@
 //! rows; Enter or a click picks one; Escape, or anything else that takes
 //! the list away, picks none.
 
-use horizon_components::PickerRow;
+use horizon_components::{PickerRow, age, epoch_ms, now_ms};
 use horizon_session_model::agent_display::past;
-use horizon_session_model::agent_view::adapter::unix_epoch_ms;
 
 use crate::client;
 
@@ -25,13 +24,22 @@ pub async fn ask(agent: &str, directory: &str) -> Result<Option<String>, String>
     let picked = crate::modal::ask(
         styles::PAST_SESSIONS,
         move |query: String| {
-            (past::rows(&sessions, &query, unix_epoch_ms()).into_iter())
-                .map(|row| PickerRow {
-                    value: row.id,
-                    name: row.name,
-                    about: row.about,
-                    danger: false,
-                    disabled: false,
+            let now = now_ms();
+            (past::rows(&sessions, &query).into_iter())
+                .map(|row| {
+                    let about = row
+                        .updated_at
+                        .as_deref()
+                        .and_then(epoch_ms)
+                        .map(|at| age(at, now))
+                        .unwrap_or_default();
+                    PickerRow {
+                        value: row.id,
+                        name: row.name,
+                        about,
+                        danger: false,
+                        disabled: false,
+                    }
                 })
                 .collect()
         },

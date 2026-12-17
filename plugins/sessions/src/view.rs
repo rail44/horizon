@@ -17,11 +17,10 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use horizon_components::{
-    AlertDialog, Badge, BadgedIcon, Dialog, GivenIcon, Icon, LIST_ROW, MenuButton, MenuItem,
-    MenuLabel, ROW_SELECTED, Tone, move_keys, selected_key, stepped, when_keys_leave,
+    AlertDialog, Badge, BadgedIcon, Clock, Dialog, GivenIcon, Icon, LIST_ROW, MenuButton, MenuItem,
+    MenuLabel, ROW_SELECTED, Tone, age, move_keys, now_ms, selected_key, stepped, when_keys_leave,
 };
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::guest::bindings::horizon::ui::session_control as control;
@@ -211,13 +210,7 @@ struct State {
     set_asked: Setter<Option<Asked>>,
     /// The time the rows' times are told from: read again as the sessions
     /// change, and as a key is pressed.
-    now: Accessor<u64>,
-    /// When a key was last pressed.
-    set_pressed: Setter<u64>,
-}
-
-fn now_ms() -> u64 {
-    (SystemTime::now().duration_since(UNIX_EPOCH)).map_or(0, |since| since.as_millis() as u64)
+    clock: Clock,
 }
 
 impl State {
@@ -315,10 +308,10 @@ fn row(state: State, this: Accessor<Row>, run: Run, within: El) -> El {
         .class(move || (this.with(|row| !row.session.attached)).then_some(styles::AWAY))
         .text(said(|session| session.title.clone()));
     let time = el("span").class(styles::TIME).text(move || {
-        let now = state.now.get();
+        let now = state.clock.now().get();
         this.with(|row| {
             let activity = row.session.activity.as_ref()?;
-            Some(list::ago(activity.since_ms, now))
+            Some(age(activity.since_ms, now))
         })
         .unwrap_or_default()
     });
@@ -642,12 +635,7 @@ fn list(shown: Shown) -> El {
     let (searching, set_searching) = signal(false);
     let (picked, set_picked) = signal(workspace.with_untracked(followed));
     let (asked, set_asked) = signal(None);
-    let (pressed, set_pressed) = signal(now_ms());
-    let now = memo(move |_| {
-        sessions.track();
-        pressed.track();
-        now_ms()
-    });
+    let clock = Clock::new(now_ms, move || sessions.track());
     let groups = memo(move |_| sessions.with(|sessions| list::groups(sessions, &query.get())));
     let order: Accessor<Vec<Row>> = memo(move |_| {
         groups.with(|groups| groups.iter().flat_map(|group| group.rows.clone()).collect())
@@ -665,8 +653,7 @@ fn list(shown: Shown) -> El {
         chosen: choice(workspace, order, picked, set_picked, query, has_keys),
         asked,
         set_asked,
-        now,
-        set_pressed,
+        clock,
     };
 
     let run = run(state, order, shown.gone);
@@ -720,6 +707,6 @@ fn list(shown: Shown) -> El {
 
     // Any key reads the clock again, for what is said of when.
     root.keys(keys(state, run, order, takes_back))
-        .on("keydown", move |_| state.set_pressed.set(now_ms()));
+        .on("keydown", move |_| state.clock.key_pressed());
     root.focus()
 }

@@ -48,6 +48,7 @@ mod picker;
 mod select;
 mod selection;
 mod slider;
+mod time;
 
 pub use alert::AlertDialog;
 pub use button::{Button, ButtonKind, ButtonSize, Press};
@@ -71,6 +72,7 @@ pub use selection::{
     move_keys, remembered_selection, remembered_selection_with_search, selected_key,
 };
 pub use slider::{Range, Slider};
+pub use time::{Clock, age, age_sentence, epoch_ms, now_ms};
 
 /// Hears where the pointer is, on the page.
 type Moved = Rc<dyn Fn(f32, f32)>;

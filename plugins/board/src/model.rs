@@ -472,14 +472,6 @@ pub fn voice(author: &str) -> Voice {
     }
 }
 
-/// Wall-clock now in unix milliseconds, `0` when the clock is unreadable.
-pub fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|since| since.as_millis() as u64)
-        .unwrap_or(0)
-}
-
 /// The status line a row and the thread header show.
 pub fn status_text(item: &Item) -> String {
     match (item.is_closed, item.status.trim().is_empty()) {

@@ -173,7 +173,12 @@ fn list(name: &str, items: Vec<Item>) -> Opened {
 
 /// [`open`] `width` wide, with the thread of `task` in a pane of its own.
 fn thread_of(name: &str, task: u64, width: u32) -> Opened {
-    let opened = open(name, thread(), width);
+    thread_of_items(name, thread(), task, width)
+}
+
+/// [`thread_of`], the project's board holding `items`.
+fn thread_of_items(name: &str, items: Vec<Item>, task: u64, width: u32) -> Opened {
+    let opened = open(name, items, width);
     let answer = opened.new_pane(&["board.thread", &task.to_string()]);
     std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
     // (The task is read after the thread is built: its title is empty
@@ -305,6 +310,17 @@ fn a_post_nobody_has_read_marks_its_row() {
 fn a_tasks_status_is_a_chip() {
     let opened = list("status", tasks());
     assert_eq!(opened.texts("chip"), ["doing", "review"]);
+}
+
+/// A row's age is how long ago its last post was, in the board's form.
+#[test]
+fn a_rows_age_is_shown_as_it_was_written() {
+    let now = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
+        .map_or(0, |since| since.as_millis() as u64);
+    let mut items = tasks();
+    items[0].comments[0].at = Some(now - 5 * 60_000 - 30_000);
+    let opened = list("row-age", items);
+    assert_eq!(opened.texts("meta")[0], "5m ago · 1 post");
 }
 
 /// The finished task is behind the band, which `o` opens and shuts.
@@ -563,6 +579,21 @@ fn what_is_shown_of_a_thread_is_read_and_a_long_post_read_folds() {
         folded.contains("line 1") && !folded.contains("line 60"),
         "{folded}"
     );
+}
+
+/// A post's age is how long ago it was written, in the board's form, and
+/// the band says when the task last moved.
+#[test]
+fn a_posts_age_is_shown_as_it_was_written() {
+    let now = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
+        .map_or(0, |since| since.as_millis() as u64);
+    let at = now - 5 * 60_000 - 30_000;
+    let mut items = thread();
+    items[0].comments[0].at = Some(at);
+    items[0].comments[2].at = Some(at);
+    let opened = thread_of_items("age", items, 7, 700);
+    assert_eq!(opened.texts("time"), ["5m ago", "5m ago"]);
+    assert_eq!(opened.texts("updated"), ["Updated 5m ago"]);
 }
 
 /// Task 7's thread, its long post folded once read.

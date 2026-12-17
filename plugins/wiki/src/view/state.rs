@@ -16,7 +16,7 @@ use horizon_ui::{Callback, El, Page, el};
 use horizon_ui::{Resource, Setter, Stored, effect, memo, signal, untrack};
 use horizon_wiki::Store;
 
-use horizon_components::markdown;
+use horizon_components::{Clock, markdown, now_ms};
 use horizon_markdown::{LinkTarget, resolve_link};
 use horizon_wiki::annotation::{Agent, markdown_body};
 use horizon_wiki::view_model::{PlacedThread, WikiPage};
@@ -142,6 +142,8 @@ pub(super) struct State {
     /// The page as last read: one that could not be read again leaves it
     /// as it was.
     pub(super) page: Accessor<Option<Arc<WikiPage>>>,
+    /// The time the posts' ages are told from.
+    pub(super) clock: Clock,
     /// Why the page could not be read, when it could not.
     pub(super) error: Accessor<Option<String>>,
     /// The thread in focus, and the threads open, of those the page has.
@@ -253,6 +255,7 @@ impl State {
                 _ => None,
             })
         });
+        let clock = Clock::new(now_ms, move || page.track());
         // The page's threads: what is open or in focus is so while its
         // thread is there.
         let roots = memo(move |_| {
@@ -291,6 +294,7 @@ impl State {
             open_url,
             file,
             page,
+            clock,
             error,
             focused,
             set_focused,

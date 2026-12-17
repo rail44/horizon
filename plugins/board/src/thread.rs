@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use crate::chrome;
 use crate::model::{
-    self, THREAD_KEYS, ThreadCommand, Voice, fold_preview, read_through, status_text, step_post,
+    THREAD_KEYS, ThreadCommand, Voice, fold_preview, read_through, status_text, step_post,
     unread_count, voice,
 };
 use horizon_board::{Comment, Item, read_position_advances};
@@ -19,7 +19,9 @@ use horizon_ui::keys::Key;
 
 use crate::views::{Elements, Job, Source, follow, keyed, tone, unread_chip, write_refusal};
 use horizon_components::markdown::{Headings, render};
-use horizon_components::{Button, ButtonKind, Chip, Field, Notice, NoticeTone, Prompt, Tone};
+use horizon_components::{
+    Button, ButtonKind, Chip, Clock, Field, Notice, NoticeTone, Prompt, Tone, age_sentence, now_ms,
+};
 
 /// How many cells wide a post is taken to be when deciding whether to
 /// fold it: an owner's is narrower by its indent.
@@ -104,6 +106,8 @@ pub struct BoardThread {
     /// The task as last read, by the task it was read for.
     read: Resource<(u64, Result<Read, String>)>,
     item: Accessor<Option<Item>>,
+    /// The time the posts' and the band's ages are told from.
+    clock: Clock,
     positions: Accessor<HashMap<u64, String>>,
     /// Where the owner's reading of a task was moved to here, before the
     /// store is read again.
@@ -310,6 +314,11 @@ fn actions(on_command: Callback<ThreadCommand>, closed: bool) -> El {
         ))
 }
 
+/// When the task was last written to, as the band says it.
+fn last_at(state: BoardThread) -> Option<u64> {
+    (state.item).with(|item| item.as_ref()?.comments.last()?.at)
+}
+
 /// What the band says of the task under its title: its status, how much of
 /// it is unread and when it was last written to, each following the task.
 fn chips(state: BoardThread) -> El {
@@ -323,10 +332,7 @@ fn chips(state: BoardThread) -> El {
         })
     };
     let updated = move || {
-        (state.item).with(|item| {
-            let at = item.as_ref()?.comments.last()?.at?;
-            Some(chrome::updated(&chrome::relative_time(at, model::now_ms())))
-        })
+        last_at(state).map(|at| chrome::updated(&age_sentence(at, state.clock.now().get())))
     };
     let line = el("div").class(styles::CHIPS).when(
         move || !status().is_empty(),
@@ -338,7 +344,7 @@ fn chips(state: BoardThread) -> El {
     );
     unread_chip(line, unread);
     line.when(
-        move || updated().is_some(),
+        move || last_at(state).is_some(),
         move || {
             el("span")
                 .class(styles::UPDATED)
@@ -370,6 +376,7 @@ fn post(
     on_command: Callback<ThreadCommand>,
     current: &OneOf<Option<usize>>,
     post: Accessor<Post>,
+    now: Accessor<u64>,
 ) -> El {
     let current = current.clone();
     let (id, author, at) = post.with_untracked(|post| {
@@ -415,8 +422,11 @@ fn post(
         .class(styles::HEAD)
         .child(el("span").class(styles::AUTHOR).text(author_label(&author)));
     if let Some(at) = at {
-        let age = chrome::relative_time(at, model::now_ms());
-        head.child(el("span").class(styles::TIME).text(&age));
+        head.child(
+            el("span")
+                .class(styles::TIME)
+                .text(move || age_sentence(at, now.get())),
+        );
     }
     head.child(el("div").class(styles::SPACER));
     let collapse = id.clone();
@@ -505,6 +515,7 @@ impl BoardThread {
                 _ => None,
             })
         });
+        let clock = Clock::new(now_ms, move || item.track());
         let (marked, set_marked) = signal(HashMap::<u64, String>::new());
         let positions = memo(move |was: Option<&HashMap<u64, String>>| {
             let mut positions = read.with(|read| match read {
@@ -563,6 +574,7 @@ impl BoardThread {
             task: given,
             read,
             item,
+            clock,
             positions,
             set_marked,
             cursor,
@@ -776,7 +788,7 @@ fn body_and_posts(
                     .collect::<Vec<_>>()
             })
             .map_keyed(move |shown| {
-                let element = post(on_command, &current, shown);
+                let element = post(on_command, &current, shown, state.clock.now());
                 elements.keep(shown.with_untracked(Keyed::key), element);
                 element
             }),
@@ -886,6 +898,7 @@ fn root(
     let missing = move || !found() && state.read.with(|read| read.is_some());
     element
         .keys(keyed(THREAD_KEYS, on_command))
+        .on("keydown", move |_| state.clock.key_pressed())
         // The band, the column and the field are built once and stay: with no
         // task to show they are only not drawn.
         .class(styles::BOARD_THREAD)

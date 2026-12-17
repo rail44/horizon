@@ -1,9 +1,9 @@
 //! A comment thread as the wiki view draws it: its card, closed or open,
 //! the field for a comment, and the dialog a thread is read in.
 
-use horizon_ui::{Callback, Component, El, el};
+use horizon_ui::{Accessor, Callback, Component, El, el};
 
-use horizon_components::{Button, ButtonSize, Chip, Dialog, Tone};
+use horizon_components::{Button, ButtonSize, Chip, Dialog, Tone, age_sentence, epoch_ms};
 use horizon_ui::keys::Key;
 use horizon_wiki::anchor::Anchor;
 use horizon_wiki::annotation::{AgentType, Annotation};
@@ -53,12 +53,13 @@ pub(super) fn composer(state: State) -> El {
         )
 }
 
-pub(super) fn post(annotation: &Annotation) -> El {
+pub(super) fn post(annotation: &Annotation, now: Accessor<u64>) -> El {
     let person = match annotation.creator.kind {
         AgentType::Person => Some((styles::PERSON, horizon_components::CARD_SENT)),
         AgentType::Software => None,
     };
-    let when = annotation.created.replace('T', " ").replace('Z', "");
+    let stored = annotation.created.clone();
+    let at = epoch_ms(&stored);
     el("div")
         .class((styles::POST, horizon_components::CARD, person))
         .child(horizon_components::markdown::render(
@@ -66,7 +67,10 @@ pub(super) fn post(annotation: &Annotation) -> El {
             horizon_components::markdown::Headings::AsText,
             None,
         ))
-        .child(el("div").class(styles::WHEN).text(&when))
+        .child(el("div").class(styles::WHEN).text(move || match at {
+            Some(at) => age_sentence(at, now.get()),
+            None => stored.clone(),
+        }))
 }
 
 /// What a thread's card shows, as text: the card is built again when any
@@ -124,9 +128,11 @@ pub(super) fn dialog(state: State) -> El {
         },
         None => return el("div"),
     };
-    let list = el("div")
-        .class(styles::POSTS)
-        .children(posts.iter().map(post));
+    let list = el("div").class(styles::POSTS).children(
+        posts
+            .iter()
+            .map(|annotation| post(annotation, state.clock.now())),
+    );
     if replying {
         list.child(replying_line());
     }
@@ -199,7 +205,11 @@ pub(super) fn thread(state: State, placed: &PlacedThread, replying: bool) -> El 
         ))
         .child(head);
     if open {
-        card.children(posts.iter().map(|annotation| post(annotation)));
+        card.children(
+            posts
+                .iter()
+                .map(|annotation| post(annotation, state.clock.now())),
+        );
         if replying {
             card.child(replying_line());
         }

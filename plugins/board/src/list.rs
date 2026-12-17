@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use crate::chrome;
 use crate::model::{
-    self, DropHalf, LIST_KEYS, ListCommand, Row, drop_position_from_half, finished_summary,
+    DropHalf, LIST_KEYS, ListCommand, Row, drop_position_from_half, finished_summary,
     parse_new_task, sibling_move, status_text, tree_rows, visible_rows,
 };
 use horizon_board::{Item, Position};
@@ -21,8 +21,8 @@ use horizon_ui::{Resource, Setter, Stored, effect, memo, signal, untrack};
 
 use crate::views::{Elements, Job, Source, follow, keyed, tone, unread_chip, write_refusal};
 use horizon_components::{
-    Chip, Field, LIST_ROW, Notice, NoticeTone, Prompt, ROW_SELECTED, Tone, remembered_selection,
-    stepped,
+    Chip, Clock, Field, LIST_ROW, Notice, NoticeTone, Prompt, ROW_SELECTED, Tone, age_sentence,
+    now_ms, remembered_selection, stepped,
 };
 
 // The measurements are in the theme's scaled lengths (`--u8` is 8 px at
@@ -117,6 +117,8 @@ pub struct BoardList {
     items: Accessor<Vec<Item>>,
     /// The rows, as the tasks, the read positions and what is folded say.
     rows: Accessor<Vec<Row>>,
+    /// The time the rows' ages are told from.
+    clock: Clock,
     /// Sets the parents whose children are folded away.
     set_collapsed: Setter<HashSet<u64>>,
     /// Sets the task chosen, shown or not.
@@ -311,7 +313,12 @@ struct Marks {
     indicator: OneOf<Option<(u64, DropHalf)>>,
 }
 
-fn row(on_command: Callback<ListCommand>, marks: &Marks, row: Accessor<Row>) -> El {
+fn row(
+    on_command: Callback<ListCommand>,
+    marks: &Marks,
+    row: Accessor<Row>,
+    now: Accessor<u64>,
+) -> El {
     let (marked, above, below, kept) = (marks.clone(), marks.clone(), marks.clone(), marks.clone());
     let id = row.with_untracked(|row| row.item.id);
     let has_children = move || row.with(|row| row.has_children);
@@ -370,7 +377,7 @@ fn row(on_command: Callback<ListCommand>, marks: &Marks, row: Accessor<Row>) -> 
         row.with(|row| {
             let item = &row.item;
             let last = item.comments.last().and_then(|comment| comment.at);
-            let age = last.map(|at| chrome::relative_time(at, model::now_ms()));
+            let age = last.map(|at| age_sentence(at, now.get()));
             chrome::row_meta(age.as_deref(), item.comments.len())
         })
     };
@@ -491,6 +498,7 @@ impl BoardList {
                 })
             })
         });
+        let clock = Clock::new(now_ms, move || rows.track());
         let keys = Accessor::from(move || shown_tasks(rows, finished_expanded, true));
         let selected = remembered_selection(keys, chosen);
         let (refused, set_refused) = signal(None::<String>);
@@ -503,6 +511,7 @@ impl BoardList {
             read,
             items,
             rows,
+            clock,
             set_collapsed,
             set_chosen,
             selected,
@@ -582,6 +591,7 @@ fn view(state: BoardList, on_command: Callback<ListCommand>) -> El {
     let scroll = rows(state, on_command, drag, elements.clone());
     drag_handlers(state, on_command, root, drag, elements);
     root.keys(keyed(LIST_KEYS, on_command))
+        .on("keydown", move |_| state.clock.key_pressed())
         .child(head(state))
         .child(scroll)
         .when(
@@ -625,12 +635,13 @@ fn rows(
     let task_row = move |known: Elements<u64>, marks: Marks| {
         move |task: Accessor<Row>| {
             let id = task.with_untracked(|task| task.item.id);
-            let element = row(on_command, &marks, task).on("pointerdown", move |event| {
-                if let DomEventData::PointerDown(pointer) = &event.data {
-                    drag.set_pressed
-                        .set(Some((id, pointer.page_x(), pointer.page_y())));
-                }
-            });
+            let element =
+                row(on_command, &marks, task, state.clock.now()).on("pointerdown", move |event| {
+                    if let DomEventData::PointerDown(pointer) = &event.data {
+                        drag.set_pressed
+                            .set(Some((id, pointer.page_x(), pointer.page_y())));
+                    }
+                });
             known.keep(id, element);
             element
         }

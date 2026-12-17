@@ -194,6 +194,12 @@ impl Opened {
         horizon_ui::testing::find(&self.app, pane, class)
     }
 
+    fn texts(&self, class: &str) -> Vec<String> {
+        (self.all(class).into_iter())
+            .map(|node| self.text_of(node))
+            .collect()
+    }
+
     /// The element a block's own text is in: its first child.
     fn text_root(&self, block: usize) -> El {
         let block = self.all("block")[block];
@@ -310,6 +316,36 @@ fn a_page_is_its_header_and_its_blocks() {
     opened.until("the page kept again", || {
         opened.kept().1.contains("sandbox.md")
     });
+}
+
+/// A post's age is how long ago it was written, in the board's form; a
+/// time that cannot be read is shown as it is stored.
+#[test]
+fn a_posts_age_is_shown_as_it_was_written() {
+    use horizon_wiki::annotation::{Agent, Annotation, format_utc, markdown_body};
+
+    let opened = open("age");
+    opened.a_thread_on_helper();
+    let page = horizon_wiki::page::page_id(&opened.store.read_page("sandbox").unwrap()).unwrap();
+    let root = opened.threads()[0].root.id.clone();
+    let now = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
+        .map_or(0, |since| since.as_millis() as u64);
+    let mut reply = Annotation::reply(
+        &root,
+        Agent::session(uuid::Uuid::new_v4()),
+        markdown_body("An answer."),
+    );
+    reply.created = format_utc((now - 5 * 60_000 - 30_000) / 1_000);
+    opened.store.append_annotation(page, &reply).unwrap();
+    let mut unknown = Annotation::reply(
+        &root,
+        Agent::session(uuid::Uuid::new_v4()),
+        markdown_body("Another answer."),
+    );
+    unknown.created = "yesterday".to_string();
+    opened.store.append_annotation(page, &unknown).unwrap();
+    opened.until("the replies", || opened.all("post").len() == 3);
+    assert_eq!(opened.texts("when"), ["just now", "5m ago", "yesterday"]);
 }
 
 impl Opened {

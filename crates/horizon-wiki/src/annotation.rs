@@ -296,7 +296,9 @@ pub fn now_utc() -> String {
     format_utc(secs)
 }
 
-fn format_utc(secs: u64) -> String {
+/// `secs` seconds since the Unix epoch as `xsd:dateTime` in UTC with `Z`,
+/// seconds precision.
+pub fn format_utc(secs: u64) -> String {
     let days = (secs / 86_400) as i64;
     let rem = secs % 86_400;
     // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).

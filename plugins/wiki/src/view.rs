@@ -729,6 +729,7 @@ fn build(given: Wiki) -> El {
     });
 
     root.keys(keys(state, scroll, scroll.size()))
+        .on("keydown", move |_| state.clock.key_pressed())
         // The dialog, built again when what it shows is other.
         .children(dialog_key(state).map_keyed(move |_| dialog(state)))
         .child(header)
