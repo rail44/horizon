@@ -75,9 +75,7 @@ Blitz の上に JS と Web API を載せた実装のうち、一番広く揃っ�
 
 ## 送る形が MessagePack である理由
 
-- 計測用の試作で選んだものが残っている。ほかの形式との比較はしていない。
-- anyrender の型を serde でそのまま送るには、フィールド名を一緒に書く形式が要る(上の `formal-web` の説明と同じ理由)。MessagePack はその一つで、バイト列も短く書ける。
-- Horizon のほかのプロセス間の通信は、`crates/horizon-wire` の `WireCodec`(`remoc::codec::Postbag`)にそろえてある。命令の型を自前で定義すれば、上の制約はなくなる。
+計測用の試作で、変換を書かずに anyrender の型を送れたので選んだものが残っている。ほかの形式との比較は後からした(`docs/research/web-view-wire-2026-12-17.md`)。
 
 ## JS なしで差分を最後まで出せるか
 
