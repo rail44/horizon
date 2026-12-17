@@ -10,7 +10,7 @@ use std::rc::Rc;
 use crate::chrome;
 use crate::model::{
     self, DropHalf, LIST_KEYS, ListCommand, Row, drop_position_from_half, finished_summary,
-    parse_new_task, sibling_move, status_text, step_selection, tree_rows, visible_rows,
+    parse_new_task, sibling_move, status_text, tree_rows, visible_rows,
 };
 use horizon_board::{Item, Position};
 use horizon_ui::blitz_traits::events::DomEventData;
@@ -23,7 +23,10 @@ use crate::activity::task_session_state;
 use crate::views::{
     Activity, Elements, Job, Source, activity_chip, follow, keyed, tone, unread_chip, write_refusal,
 };
-use horizon_components::{Chip, Field, LIST_ROW, Notice, NoticeTone, Prompt, ROW_SELECTED, Tone};
+use horizon_components::{
+    Chip, Field, LIST_ROW, Notice, NoticeTone, Prompt, ROW_SELECTED, Tone, remembered_selection,
+    stepped,
+};
 
 // The measurements are in the theme's scaled lengths (`--u8` is 8 px at
 // the reference type size).
@@ -121,8 +124,8 @@ pub struct BoardList {
     set_collapsed: Setter<HashSet<u64>>,
     /// Sets the task chosen, shown or not.
     set_chosen: Setter<Option<u64>>,
-    /// The task selected: the one chosen while its row is shown, and the
-    /// first shown when it is not.
+    /// The task selected: the one chosen while its row is shown, else what
+    /// was selected before while it is shown, else what took its place.
     pub selected: Accessor<Option<u64>>,
     pub finished_expanded: Accessor<bool>,
     set_finished_expanded: Setter<bool>,
@@ -206,7 +209,12 @@ impl BoardList {
     fn step(&self, forward: bool) {
         let visible = self.visible();
         let selected = self.selected.get_untracked();
-        let next = step_selection(&visible, selected, forward);
+        let at = selected.and_then(|id| visible.iter().position(|row| *row == id));
+        let by = if forward { 1 } else { -1 };
+        let next = match at {
+            Some(at) => visible.get(stepped(at, visible.len(), by)).copied(),
+            None => visible.first().copied(),
+        };
         if next != selected {
             self.set_chosen.set(next);
         }
@@ -497,13 +505,8 @@ impl BoardList {
                 })
             })
         });
-        let selected = memo(move |_| {
-            let visible = shown_tasks(rows, finished_expanded, true);
-            match chosen.get() {
-                Some(id) if visible.contains(&id) => Some(id),
-                _ => visible.first().copied(),
-            }
-        });
+        let keys = Accessor::from(move || shown_tasks(rows, finished_expanded, true));
+        let selected = remembered_selection(keys, chosen);
         let (refused, set_refused) = signal(None::<String>);
         let notice = memo(move |_| {
             let unread = read.with(|read| read.and_then(|read| read.as_ref().err().cloned()));

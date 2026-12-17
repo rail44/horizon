@@ -114,7 +114,7 @@ mod flows {
     /// the steps it has come to.
     #[view(pane)]
     pub mod flow {
-        use horizon_components::{LIST_ROW, ROW_SELECTED};
+        use horizon_components::{LIST_ROW, ROW_SELECTED, move_keys, stepped};
         use horizon_ui::keys::Key;
         use horizon_ui::{Accessor, Component, El, el, memo, signal};
 
@@ -175,9 +175,7 @@ mod flows {
                         .iter()
                         .position(|row| Some(&row.step) == chosen.as_ref()))
                     .unwrap_or_default();
-                    let to = at
-                        .saturating_add_signed(by)
-                        .min(rows.len().saturating_sub(1));
+                    let to = stepped(at, rows.len(), by);
                     if let Some(row) = rows.get(to) {
                         set_picked.set(Some(row.step.clone()));
                     }
@@ -197,11 +195,7 @@ mod flows {
                     .class(styles::FLOW)
                     .attr("tabindex", "0")
                     .keys(vec![
-                        Key::group("j/k", "move")
-                            .bind("j", move || step(1))
-                            .bind("down", move || step(1))
-                            .bind("k", move || step(-1))
-                            .bind("up", move || step(-1)),
+                        move_keys(step),
                         Key::new("enter", "open session", move || {
                             let chosen = chosen.get_untracked();
                             if let Err(error) = drive::open(&opened, chosen.as_deref()) {

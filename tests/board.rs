@@ -333,6 +333,28 @@ fn the_keys_move_the_lists_selection() {
     assert_eq!(opened.selected().as_deref(), Some("child one"));
 }
 
+/// A task finished by another writer goes into the folded band, and the
+/// selection goes to the row that took its place; reopened, it is
+/// selected again.
+#[test]
+fn a_task_finished_elsewhere_keeps_the_selection_on_what_took_its_place() {
+    let opened = list("finished-elsewhere", tasks());
+    // (A finished child stays under its parent, so the top-level task is
+    // the one that leaves the rows when it is finished.)
+    opened.click(opened.all("row")[3]);
+    assert_eq!(opened.selected().as_deref(), Some("second"));
+    futures::executor::block_on(opened.store.set_status(4, "done")).unwrap();
+    opened.until("the task finished", || {
+        opened.titles() == ["first", "child one", "child two"]
+    });
+    assert_eq!(opened.selected().as_deref(), Some("child two"));
+    futures::executor::block_on(opened.store.set_status(4, "")).unwrap();
+    opened.until("the task reopened", || {
+        opened.titles() == ["first", "child one", "child two", "second"]
+    });
+    assert_eq!(opened.selected().as_deref(), Some("second"));
+}
+
 /// `h` on a leaf selects its parent; again, it folds the parent, and the
 /// children's rows go. `l` unfolds it.
 #[test]

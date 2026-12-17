@@ -888,6 +888,24 @@ fn a_search_finds_only_the_sessions_that_match() {
     opened.until("the one found", || opened.titles() == ["tests"]);
 }
 
+/// A search chooses the first row it finds when the chosen one is hidden;
+/// taken back, the row chosen before is chosen again.
+#[test]
+fn a_search_chooses_the_first_found_and_escape_chooses_the_row_from_before() {
+    let (opened, _places, _) = listing("search-first");
+    opened.choose("shell");
+    opened.character("/");
+    opened.until("the field", || !opened.texts("search").is_empty());
+    opened.commit("agent");
+    opened.until("the rows found", || {
+        opened.titles() == ["build", "tests", "wiki"]
+    });
+    assert_eq!(opened.chosen().as_deref(), Some("build"));
+    opened.key(Key::Named(NamedKey::Escape));
+    opened.until("all of them", || opened.titles().len() == 5);
+    assert_eq!(opened.chosen().as_deref(), Some("shell"));
+}
+
 /// The model changes: the list follows it. Looked at, what finished is at
 /// rest, and goes below what still works.
 #[test]
@@ -938,6 +956,33 @@ fn a_session_is_ended_on_y_and_the_choice_goes_to_what_took_its_place() {
     });
     assert_eq!(opened.chosen().as_deref(), Some("shell"));
     assert!(opened.has(made.waiting));
+}
+
+/// The choice stays on what took the ended session's place when another
+/// session changes after it.
+#[test]
+fn an_ended_sessions_choice_stays_on_its_place_when_another_session_changes() {
+    let (opened, _places, made) = listing_with_the_bar("ended-place-kept");
+    opened.choose("tests");
+    opened.character("x");
+    let asked = opened.question();
+    assert!(
+        asked.starts_with("Terminate “tests”?It ends what runs in it."),
+        "{asked}"
+    );
+    opened.character("y");
+    opened.until("the session ended", || !opened.has(made.working));
+    opened.until("the rows", || {
+        opened.titles() == ["build", "measure", "shell", "wiki"]
+    });
+    assert_eq!(opened.chosen().as_deref(), Some("shell"));
+    (opened.shell.set_model).update(|model| {
+        _ = model.set_session_derived_title(made.waiting, Some("build two"));
+    });
+    opened.until("the title changed", || {
+        opened.titles().first().map(String::as_str) == Some("build two")
+    });
+    assert_eq!(opened.chosen().as_deref(), Some("shell"));
 }
 
 /// `t`: a terminal where the chosen session works, in a tab of its own.

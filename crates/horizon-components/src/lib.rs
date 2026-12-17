@@ -46,6 +46,7 @@ mod navigation;
 mod notice;
 mod picker;
 mod select;
+mod selection;
 mod slider;
 
 pub use alert::AlertDialog;
@@ -66,6 +67,9 @@ pub use navigation::Navigation;
 pub use notice::{Notice, NoticeTone};
 pub use picker::{Picker, PickerList, PickerRow, stepped};
 pub use select::Select;
+pub use selection::{
+    move_keys, remembered_selection, remembered_selection_with_search, selected_key,
+};
 pub use slider::{Range, Slider};
 
 /// Hears where the pointer is, on the page.

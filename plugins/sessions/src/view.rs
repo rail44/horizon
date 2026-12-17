@@ -21,7 +21,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use horizon_components::{
     AlertDialog, Badge, BadgedIcon, Dialog, GivenIcon, Icon, LIST_ROW, MenuButton, MenuItem,
-    MenuLabel, ROW_SELECTED, Tone, when_keys_leave,
+    MenuLabel, ROW_SELECTED, Tone, move_keys, selected_key, stepped, when_keys_leave,
 };
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::guest::bindings::horizon::ui::session_control as control;
@@ -387,40 +387,42 @@ fn followed(at: &workspace::State) -> Option<String> {
 ///
 /// Where the workspace is, and whether the list has the keys, are read when
 /// the rows change, not followed: where only the workspace moves, `follow`
-/// moves the choice.
+/// moves the choice. The search is read with the rows, which are narrowed
+/// by it.
 fn choice(
     at: Accessor<workspace::State>,
     order: Accessor<Vec<Row>>,
     picked: Accessor<Option<String>>,
     set_picked: Setter<Option<String>>,
+    query: Accessor<String>,
     has_keys: Accessor<bool>,
 ) -> Accessor<Option<String>> {
-    // The choice, with the sessions it was made among.
-    let choice = memo(move |before: Option<&(Option<String>, Vec<String>)>| {
-        let rows: Vec<String> =
-            order.with(|order| order.iter().map(|row| row.session.id.clone()).collect());
-        let mut wanted = picked.get();
-        let changed = before.is_none_or(|(_, was)| *was != rows);
-        if changed
-            && !has_keys.get_untracked()
-            && let Some(followed) =
-                (at.with_untracked(followed)).filter(|followed| rows.contains(followed))
-        {
-            wanted = Some(followed);
-        }
-        let chosen = match wanted {
-            Some(wanted) if rows.contains(&wanted) => Some(wanted),
-            wanted => {
-                let was = (before.zip(wanted)).and_then(|((_, was), wanted)| {
-                    was.iter().position(|session| *session == wanted)
-                });
-                rows.get(was.unwrap_or(0).min(rows.len().saturating_sub(1)))
-                    .cloned()
+    // The choice, with the sessions and the search it was made among.
+    let choice = memo(
+        move |before: Option<&(Option<String>, Vec<String>, String)>| {
+            let rows: Vec<String> =
+                order.with(|order| order.iter().map(|row| row.session.id.clone()).collect());
+            let query = query.get();
+            let mut wanted = picked.get();
+            let changed = before.is_none_or(|(_, was, _)| *was != rows);
+            if changed
+                && !has_keys.get_untracked()
+                && let Some(followed) =
+                    (at.with_untracked(followed)).filter(|followed| rows.contains(followed))
+            {
+                wanted = Some(followed);
             }
-        };
-        (chosen, rows)
-    });
-    let chosen = memo(move |_| choice.with(|(chosen, _)| chosen.clone()));
+            let chosen = selected_key(
+                wanted.as_ref(),
+                before.and_then(|(selected, _, _)| selected.as_ref()),
+                before.map_or(&[][..], |(_, was, _)| was.as_slice()),
+                &rows,
+                (before.map_or("", |(_, _, was)| was.as_str()), &query),
+            );
+            (chosen, rows, query)
+        },
+    );
+    let chosen = memo(move |_| choice.with(|(chosen, _, _)| chosen.clone()));
     // The cursor follows the workspace's cursor and focus to a session the
     // list shows, but while the focus is in the list: its own cursor is the
     // one shown then, and what the workspace says of it may be behind it.
@@ -505,7 +507,7 @@ fn step(order: Accessor<Vec<Row>>, state: State, by: isize, waiting: bool) {
         true => (1..=count)
             .map(|step| (at as isize + step).rem_euclid(count) as usize)
             .find(|at| list::waits(&rows[*at].session)),
-        false => Some((at as isize + by).clamp(0, count - 1) as usize),
+        false => Some(stepped(at, rows.len(), by)),
     };
     if let Some(next) = next {
         state.set_picked.set(Some(rows[next].session.id.clone()));
@@ -583,13 +585,7 @@ fn asking_over_the_workspace(state: State) {
 
 /// The list's keys, in the order they are wanted.
 fn keys(state: State, run: Run, order: Accessor<Vec<Row>>, takes_back: bool) -> Vec<Key> {
-    let mut keys = vec![
-        Key::group("j/k", "move")
-            .bind("j", move || step(order, state, 1, false))
-            .bind("down", move || step(order, state, 1, false))
-            .bind("k", move || step(order, state, -1, false))
-            .bind("up", move || step(order, state, -1, false)),
-    ];
+    let mut keys = vec![move_keys(move |by| step(order, state, by, false))];
     for (spelled, chord, label, act) in [
         ("enter", "enter", "go to", Act::GoTo),
         ("t", "t", "terminal", Act::Terminal),
@@ -666,7 +662,7 @@ fn list(shown: Shown) -> El {
         searching,
         set_searching,
         set_picked,
-        chosen: choice(workspace, order, picked, set_picked, has_keys),
+        chosen: choice(workspace, order, picked, set_picked, query, has_keys),
         asked,
         set_asked,
         now,

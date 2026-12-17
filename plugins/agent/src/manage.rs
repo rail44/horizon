@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 
 use horizon_components::{
     Button, ButtonKind, ButtonSize, Chip, Field, GivenIcon, Icon, LIST_ROW, Prompt, ROW_SELECTED,
-    Tone,
+    Tone, move_keys, remembered_selection_with_search, stepped,
 };
 use horizon_ui::commands::Command;
 use horizon_ui::guest::bindings::horizon::ui::settings;
@@ -255,8 +255,9 @@ struct List {
     set_status: Setter<Status>,
     /// How the last thing done here went, and whether it failed.
     set_said: Setter<Option<(String, bool)>>,
-    /// The row the keys act on, by its key: the first, where none was
-    /// picked or the one picked is gone.
+    /// The row the keys act on, by its key: the one picked while it is
+    /// there, else what was chosen before while it is there, else what
+    /// took its place.
     chosen: Accessor<Option<String>>,
     set_picked: Setter<Option<String>>,
 }
@@ -512,7 +513,7 @@ fn step(order: Accessor<Vec<Row>>, state: List, by: isize) {
     else {
         return;
     };
-    let next = (at as isize + by).clamp(0, rows.len() as isize - 1) as usize;
+    let next = stepped(at, rows.len(), by);
     state.set_picked.set(Some(rows[next].key.clone()));
 }
 
@@ -550,7 +551,8 @@ struct Listing {
     said: Accessor<Option<(String, bool)>>,
     /// The rows in the order the keys step through them.
     order: Accessor<Vec<Row>>,
-    set_order: Setter<Vec<Row>>,
+    /// Writes the search and the rows it narrowed, of the same moment.
+    set_ordered: Setter<(String, Vec<Row>)>,
 }
 
 impl Listing {
@@ -564,15 +566,13 @@ impl Listing {
         let (status, set_status) = signal(Status::default());
         let (said, set_said) = signal(None);
         let (picked, set_picked) = signal(None::<String>);
-        let (order, set_order) = signal(Vec::<Row>::new());
-        let chosen = memo(move |_| {
-            let picked = picked.get();
-            order.with(|order| {
-                let stands = |key: &&String| order.iter().any(|row| &row.key == *key);
-                (picked.as_ref().filter(stands).cloned())
-                    .or_else(|| order.first().map(|row| row.key.clone()))
-            })
+        let (ordered, set_ordered) = signal((String::new(), Vec::<Row>::new()));
+        let order = Accessor::from(move || ordered.with(|(_, rows)| rows.clone()));
+        let search = Accessor::from(move || ordered.with(|(search, _)| search.clone()));
+        let keys = Accessor::from(move || {
+            order.with(|rows| rows.iter().map(|row| row.key.clone()).collect::<Vec<_>>())
         });
+        let chosen = remembered_selection_with_search(keys, picked, search);
         let state = List {
             settings,
             set_listed,
@@ -600,7 +600,7 @@ impl Listing {
             status,
             said,
             order,
-            set_order,
+            set_ordered,
         }
     }
 }
@@ -610,8 +610,9 @@ impl Listing {
 /// installed the index looked at changed.
 #[derive(Clone, Copy)]
 struct Shown {
-    /// Both lists as the rows are read from them.
-    both: Accessor<(Vec<Row>, Vec<Row>)>,
+    /// The search the rows were narrowed by, those the settings name, and
+    /// the rest of the registry's.
+    both: Accessor<(String, Vec<Row>, Vec<Row>)>,
     /// Those the settings name.
     ours: Accessor<Vec<Row>>,
     /// The rest of the registry's.
@@ -635,19 +636,21 @@ impl Shown {
                 listed: &listing.listed.get(),
                 newer: &listing.newer.get(),
             });
-            let query = query.get();
+            let search = query.get();
             let narrowed = |rows: Vec<Row>| -> Vec<Row> {
-                rows.into_iter().filter(|row| holds(row, &query)).collect()
+                rows.into_iter().filter(|row| holds(row, &search)).collect()
             };
-            (narrowed(ours), narrowed(rest))
+            let ours = narrowed(ours);
+            let rest = narrowed(rest);
+            (search, ours, rest)
         });
-        let ours = Accessor::from(move || both.get().0);
-        let rest = Accessor::from(move || both.get().1);
+        let ours = Accessor::from(move || both.get().1);
+        let rest = Accessor::from(move || both.get().2);
         effect(move |_| {
-            let (ours, rest) = both.get();
+            let (search, ours, rest) = both.get();
             listing
-                .set_order
-                .set(ours.into_iter().chain(rest).collect());
+                .set_ordered
+                .set((search, ours.into_iter().chain(rest).collect()));
         });
         let updates = memo(move |_| {
             let newer = listing.newer.get();
@@ -783,7 +786,7 @@ fn body(listing: Listing, shown: Shown, query: Accessor<String>) -> El {
             move || {
                 shown
                     .both
-                    .with(|(ours, rest)| ours.is_empty() && rest.is_empty())
+                    .with(|(_, ours, rest)| ours.is_empty() && rest.is_empty())
             },
             || el("div").class(styles::NONE).text("No agent matches"),
         )
@@ -804,11 +807,7 @@ fn body(listing: Listing, shown: Shown, query: Accessor<String>) -> El {
 /// `/` for the search field.
 fn keys(listing: Listing, field: El) -> Vec<Key> {
     vec![
-        Key::group("j/k", "move")
-            .bind("j", move || step(listing.order, listing.state, 1))
-            .bind("down", move || step(listing.order, listing.state, 1))
-            .bind("k", move || step(listing.order, listing.state, -1))
-            .bind("up", move || step(listing.order, listing.state, -1)),
+        move_keys(move |by| step(listing.order, listing.state, by)),
         Key::new("enter", "install", move || {
             run_on_chosen(listing.order, listing.state, |of, id| match of {
                 registry::State::Available => Some(Act::Install(id)),

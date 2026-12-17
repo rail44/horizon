@@ -2085,6 +2085,58 @@ fn an_agent_named_twice_is_listed_twice() {
     }
 }
 
+/// A search in the list of agents chooses the first row it finds when the
+/// chosen one is hidden; taken back, the row chosen before is chosen
+/// again.
+#[test]
+fn a_search_in_the_list_of_agents_chooses_the_first_found() {
+    let agents = horizon::agent_program::AgentProgram::own(scripted());
+    let mut config = horizon_config::RawConfig::default();
+    for (name, command) in [("alpha", "zzone"), ("beta", "zztwo"), ("gamma", "three")] {
+        support::name_agent(&mut config, name, &format!("command = [{command:?}]"));
+    }
+    let opened = open_shell_in(agents, Workspace::mvp(), config);
+    let answer = opened.shell.control(&ControlRequest::Invoke(Invoke {
+        command: "new".to_string(),
+        args: serde_json::json!({ "plugin": "agent.agents", "directory": "/", "activate": true }),
+    }));
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.until("the list", || opened.text().contains("Agent Settings"));
+    let rows = || {
+        (opened.all("row").into_iter())
+            .map(|row| opened.text_of(row))
+            .collect::<Vec<_>>()
+    };
+    opened.until("the rows", || rows().len() == 4);
+    for _ in 0..3 {
+        opened.character("j");
+    }
+    let selected = || {
+        let row = *opened.all("selected").first()?;
+        Some(opened.text_of(row))
+    };
+    assert!(
+        selected().is_some_and(|row| row.starts_with("gamma")),
+        "{:?}",
+        selected()
+    );
+    opened.character("/");
+    opened.commit("zz");
+    opened.until("the rows found", || rows().len() == 2);
+    assert!(
+        selected().is_some_and(|row| row.starts_with("alpha")),
+        "{:?}",
+        selected()
+    );
+    opened.key(Key::Named(NamedKey::Escape));
+    opened.until("all of them", || rows().len() == 4);
+    assert!(
+        selected().is_some_and(|row| row.starts_with("gamma")),
+        "{:?}",
+        selected()
+    );
+}
+
 /// The index fetched to look at leaves the one kept, and what was
 /// unpacked, as they are, and says the version an installed agent would
 /// come to; updating keeps it, and unpacks the agent again as it says.
