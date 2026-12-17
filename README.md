@@ -5,6 +5,8 @@ and other tools run in the tabs and split panes of one window, and
 everything is operated from the keyboard through a single set of
 commands.
 
+![Horizon with the list of sessions on the left, an AI agent at work and a terminal](docs/screenshot.png)
+
 Horizon is in early development and changes quickly. There are no
 releases yet; it is built from source and used daily on macOS and Linux.
 
