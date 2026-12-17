@@ -1269,6 +1269,61 @@ fn a_turns_line_and_its_stop_stay_in_place_through_its_calls() {
     opened.until("the turn ended", || opened.all("live").is_empty());
 }
 
+/// What the judge decided is among the calls it decided of, not counted
+/// with them, and what the system says during a turn is in its card, where
+/// it came.
+#[test]
+fn a_verdict_is_among_its_calls_and_a_notice_where_it_came_in_the_turn() {
+    let opened = open(0);
+    opened.send("judged");
+    opened.until("the turn ended", || {
+        opened.text().contains("ran them") && opened.all("live").is_empty()
+    });
+    let turn = opened.all("turn")[0];
+    let within = |class: &str| horizon_ui::testing::find(&opened.app, turn, class);
+    let said = |node: NodeId| {
+        let document = opened.app.document();
+        let document = document.borrow();
+        document.get_node(node).unwrap().text_content()
+    };
+    let receipts = within("receipt-line");
+    let lines: Vec<String> = receipts.iter().map(|line| said(*line)).collect();
+    assert_eq!(lines, ["Ran 2 commands", "Ran 1 command1 failed"]);
+    let notices = within("notice");
+    assert_eq!(notices.len(), 1);
+    assert_eq!(said(notices[0]), "A tool is gone");
+    let top = |node: NodeId| opened.span(node).0;
+    assert!(top(receipts[0]) < top(notices[0]) && top(notices[0]) < top(receipts[1]));
+
+    for receipt in receipts {
+        opened.click(receipt);
+        opened.settle();
+    }
+    let calls: Vec<String> = (within("call-row").into_iter()).map(said).collect();
+    assert_eq!(
+        calls,
+        [
+            "Run npm test",
+            "Run git push",
+            "Judge allowed: Run npm test",
+            "Judge allowed: Run git push",
+            "Run make",
+            "Judge could not decide: Run make",
+        ]
+    );
+    opened.click(within("call-row")[2]);
+    opened.settle();
+    assert!(
+        (opened.text()).contains("harmful 0.05, unrequested 0.10 (clef; 240 ms)"),
+        "{}",
+        opened.text()
+    );
+    {
+        let p = horizon_ui::testing::paint(&opened.app);
+        eprintln!("{}x{}", p.width, p.height);
+    }
+}
+
 /// The pane's commands answer what the session waits on.
 #[test]
 fn the_panes_commands_answer_the_approval() {

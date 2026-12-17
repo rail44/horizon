@@ -413,7 +413,8 @@ fn approvals_on(
 }
 
 /// One turn span's units. A notice that arrives before the turn's first
-/// output precedes its card and one that arrives after follows it. A
+/// output precedes its card, and one that arrives after is in it, where it
+/// came: a run of calls it came amid is before it, whole. A
 /// message sent into the session after the first output closes the card
 /// so far (done, without elapsed time) and starts the next one; the span's
 /// end state and elapsed time go to the last card. `phase` is the
@@ -430,7 +431,6 @@ fn span_units(
     let running = span.ended.is_none() && phase.is_some_and(SessionPhase::indicates_turn_in_flight);
     let ended = span.ended.as_ref();
     let mut before = Vec::new();
-    let mut after = Vec::new();
     let mut parts = Vec::new();
     // The call views behind the last receipt in `parts`.
     let mut receipt_views = Vec::new();
@@ -470,7 +470,6 @@ fn span_units(
                             elapsed: None,
                             live: None,
                         }));
-                        units.append(&mut after);
                         started = false;
                     }
                     before.push(Unit::User(Message {
@@ -486,10 +485,10 @@ fn span_units(
                 }
             }
             AgentFrameItem::Thought(_) => started = true,
-            item => {
-                let side = if started { &mut after } else { &mut before };
-                side.extend(notice(item).map(Unit::Notice));
-            }
+            item => match started {
+                true => parts.extend(notice(item).map(TurnPart::Notice)),
+                false => before.extend(notice(item).map(Unit::Notice)),
+            },
         }
     }
     let thinking = matches!(turn_items.last(), Some(AgentFrameItem::Thought(_)))
@@ -532,7 +531,6 @@ fn span_units(
             live,
         }));
     }
-    units.extend(after);
     units
 }
 
@@ -544,7 +542,7 @@ fn live(parts: &[TurnPart], thinking: bool, asked: Option<Approval>) -> Live {
         (parts.iter())
             .filter_map(|part| match part {
                 TurnPart::Receipt(receipt) => Some(&receipt.calls),
-                TurnPart::Text(_) | TurnPart::Images(_) => None,
+                TurnPart::Text(_) | TurnPart::Images(_) | TurnPart::Notice(_) => None,
             })
             .flatten()
     };
@@ -1069,10 +1067,7 @@ mod tests {
                 json!({"base_path": ".", "pattern": "x"}),
                 json!({"returned_count": 1, "matches": [], "truncated": false}),
             ),
-            AgentFrameItem::Compaction(Compaction {
-                id: "c1".to_string(),
-                summary: String::new(),
-            }),
+            assistant_delta(""),
             run("b3", "make"),
             assistant_delta("between"),
             run("b4", "date"),
@@ -1097,6 +1092,50 @@ mod tests {
         assert_eq!(turn.parts[1], TurnPart::Text("between".to_string()));
         std::assert_matches!(turn.parts[2], TurnPart::Receipt(_));
         assert_eq!(turn.parts[3], TurnPart::Text("after".to_string()));
+    }
+
+    #[test]
+    fn a_notice_among_calls_is_after_those_before_it() {
+        let run = |id: &str| {
+            let input = json!({ "command": "ls" });
+            tool_finished(id, "bash", input, bash_output("ok", 0))
+        };
+        let notice = AgentFrameItem::Notice(Notice {
+            warning: true,
+            text: "noted".to_string(),
+        });
+        let compaction = AgentFrameItem::Compaction(Compaction {
+            id: "c1".to_string(),
+            summary: String::new(),
+        });
+        let items = vec![
+            user_message("go"),
+            run("b1"),
+            notice,
+            run("b2"),
+            compaction,
+            run("b3"),
+            turn_end(TurnEndReason::Completed),
+        ];
+        let adapted = adapt(&model(SessionPhase::Idle, items), false, 0);
+        let parts: Vec<&str> = (turns(&adapted.transcript)[0].parts.iter())
+            .map(|part| match part {
+                TurnPart::Receipt(receipt) => receipt.summary.as_str(),
+                TurnPart::Notice(notice) => notice.text.as_str(),
+                part => panic!("{part:?}"),
+            })
+            .collect();
+        // A run of calls is one line, before what came amid it; a
+        // compaction ends the run.
+        assert_eq!(
+            parts,
+            [
+                "Ran 2 commands",
+                "noted",
+                "History compacted",
+                "Ran 1 command"
+            ]
+        );
     }
 
     #[test]
@@ -1244,7 +1283,7 @@ mod tests {
     }
 
     #[test]
-    fn system_items_read_as_notices_before_or_after_the_turn_where_they_came() {
+    fn system_items_read_as_notices_before_the_turn_or_in_it_where_they_came() {
         let items = vec![
             user_message("q"),
             AgentFrameItem::Notice(Notice {
@@ -1256,34 +1295,47 @@ mod tests {
                 id: "c1".to_string(),
                 summary: "## Goal\nWhat the model is sent in the place of the history".to_string(),
             }),
+            assistant_delta("b"),
             AgentFrameItem::Error("boom".to_string()),
             turn_end(TurnEndReason::Failed),
             AgentFrameItem::Exited("gone".to_string()),
         ];
         let adapted = adapt(&model(SessionPhase::Terminated, items), false, 0);
-        let notices: Vec<(Tone, String)> = adapted
-            .transcript
-            .units
-            .iter()
-            .filter_map(|unit| match unit.as_ref() {
-                Unit::Notice(notice) => Some((notice.tone, notice.text.clone())),
+        let line = |notice: &crate::agent_display::Notice| (notice.tone, notice.text.clone());
+        let units = &adapted.transcript.units;
+        let outside: Vec<_> = (units.iter())
+            .map(|unit| match unit.as_ref() {
+                Unit::Notice(notice) => Some(line(notice)),
                 _ => None,
             })
             .collect();
         assert_eq!(
-            notices,
-            vec![
-                (
+            outside,
+            [
+                None,
+                Some((
                     Tone::Warning,
                     "Provider rate limited (attempt 2, retrying in 2s)".to_string()
-                ),
-                (Tone::Muted, "History compacted".to_string()),
-                (Tone::Danger, "boom".to_string()),
-                (Tone::Danger, "gone".to_string()),
+                )),
+                None,
+                Some((Tone::Danger, "gone".to_string())),
             ]
         );
-        std::assert_matches!(*adapted.transcript.units[1], Unit::Notice(_));
-        std::assert_matches!(*adapted.transcript.units[2], Unit::Turn(_));
+        let within: Vec<_> = (turns(&adapted.transcript)[0].parts.iter())
+            .map(|part| match part {
+                TurnPart::Notice(notice) => Some(line(notice)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            within,
+            [
+                None,
+                Some((Tone::Muted, "History compacted".to_string())),
+                None,
+                Some((Tone::Danger, "boom".to_string())),
+            ]
+        );
         assert_eq!(adapted.transcript.status, Status::Terminated);
     }
 

@@ -114,6 +114,8 @@ pub enum TurnPart {
     /// Images the agent said, each as a URL an `img` draws.
     Images(Vec<std::sync::Arc<str>>),
     Receipt(Receipt),
+    /// A line from the system, where it came in the turn.
+    Notice(Notice),
 }
 
 /// What a turn in progress does now: one of these at a time.

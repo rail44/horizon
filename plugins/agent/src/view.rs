@@ -642,7 +642,12 @@ fn session_end(status: Status) -> Option<Notice> {
     })
 }
 
+/// A notice as a line of the column, in from its edge as a card's text is.
 fn notice_line(notice: &Notice) -> El {
+    notice_text(notice).class(styles::NOTICE)
+}
+
+fn notice_text(notice: &Notice) -> El {
     let tone = match notice.tone {
         Tone::Muted => NoticeTone::Muted,
         Tone::Warning => NoticeTone::Warning,
@@ -652,7 +657,7 @@ fn notice_line(notice: &Notice) -> El {
         tone,
         text: notice.text.as_str().into(),
     }
-    .class(styles::NOTICE)
+    .view()
 }
 
 /// A value at a version: one that changed is another, built again.

@@ -38,6 +38,9 @@
 //! - `links <text>`: it sends tool output and a Markdown reply with URLs;
 //! - `picture <path>`: a tool call produces the PNG in the file at that
 //!   path, and the reply says it between two lines of text;
+//! - `judged`: it runs two commands, each judged by a call of the agent's
+//!   own (`think`), then warns of something (a notice), runs a third, whose
+//!   judge fails, and says `ran them`;
 //! - `plan`, `plan text`: it makes a plan, a list of five steps or a
 //!   Markdown one, tells the context and cost so far, and says `planned`;
 //! - `job`: it starts background work, `sleep 600` in a terminal
@@ -691,6 +694,36 @@ fn main() {
                         serde_json::from_value(usage).expect("usage reads"),
                     );
                     agent(&session, "planned");
+                    idle(&session);
+                } else if text == "judged" {
+                    user(&session, &text);
+                    running(&session);
+                    let call = |id: &str, title: &str, kind, status, says: &str| {
+                        let call = v2::ToolCallUpdate::new(id.to_string())
+                            .title(title.to_string())
+                            .kind(kind)
+                            .content(vec![v2::ContentBlock::from(says.to_string()).into()])
+                            .status(status);
+                        update(&session, v2::SessionUpdate::ToolCallUpdate(call));
+                    };
+                    let (run, think) = (v2::ToolKind::Execute, v2::ToolKind::Think);
+                    let done = v2::ToolCallStatus::Completed;
+                    let failed = v2::ToolCallStatus::Failed;
+                    agent(&session, "I will check, then push.");
+                    let answered = "harmful 0.05, unrequested 0.10 (clef; 240 ms)";
+                    call("a", "Run npm test", run.clone(), done.clone(), "ok");
+                    call("b", "Run git push", run.clone(), done.clone(), "ok");
+                    let allowed = "Judge allowed: Run npm test";
+                    call("ja", allowed, think.clone(), done.clone(), answered);
+                    let allowed = "Judge allowed: Run git push";
+                    call("jb", allowed, think.clone(), done.clone(), answered);
+                    agent(&session, "Both went well.");
+                    let warning = v2::Notice::new(v2::NoticeSeverity::Warning, "A tool is gone");
+                    update(&session, v2::SessionUpdate::Notice(warning));
+                    call("c", "Run make", run, done, "ok");
+                    let undecided = "Judge could not decide: Run make";
+                    call("jc", undecided, think, failed, "timed out (clef; 60.0 s)");
+                    agent(&session, "ran them");
                     idle(&session);
                 } else if text == "job" {
                     user(&session, &text);

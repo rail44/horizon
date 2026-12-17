@@ -1,5 +1,6 @@
 //! A turn as the agent view draws it: its card, following it as it goes on
-//! (its text, the images it sent, its receipts and their calls), the line
+//! (its text, the images it sent, its receipts and their calls, what the
+//! system said meanwhile), the line
 //! that says what it does now with `Stop`, and how it ended and how long it
 //! took. A plan the agent changed, and what an approval asks and what
 //! answers it, are here too: they are drawn with the dots and the chips a
@@ -20,7 +21,7 @@ use horizon_session_model::agent_display::{
 };
 use horizon_session_model::agent_display::{Attachment, chrome, local};
 
-use super::{Agent, Asked, built, picture, styles, with_urls};
+use super::{Agent, Asked, built, notice_text, picture, styles, with_urls};
 
 /// What the column has opened: the receipts whose calls are shown, by
 /// receipt key, and the call bodies shown, by receipt key and call index.
@@ -76,10 +77,10 @@ fn thinking() -> El {
 struct Part(usize, TurnPart);
 
 impl horizon_ui::Keyed for Part {
-    type Key = (usize, bool);
+    type Key = (usize, std::mem::Discriminant<TurnPart>);
 
     fn key(&self) -> Self::Key {
-        (self.0, matches!(self.1, TurnPart::Text(_)))
+        (self.0, std::mem::discriminant(&self.1))
     }
 }
 
@@ -184,6 +185,13 @@ pub(super) fn turn_card(turn: Accessor<Turn>, state: Agent, opened: Opened) -> E
                         _ => None,
                     },
                     move |receipt| receipt_block(receipt, opened),
+                )),
+                TurnPart::Notice(_) => el("div").children(built(
+                    move || match part() {
+                        TurnPart::Notice(notice) => Some(notice),
+                        _ => None,
+                    },
+                    |notice| notice_text(&notice),
                 )),
             }
         }))
