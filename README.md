@@ -68,28 +68,7 @@ Bundled extensions, in `plugins/`:
 
 ## Architecture
 
-Written in Rust. Runs as several processes:
-
-```text
-  horizon <subcommand>   (CLI, run from any terminal)
-          |
-          | Unix socket: commands
-          v
-+----------------------- horizon (the shell) -----------------------+
-|  window, drawn by Blitz                                           |
-|  workspace, command palette, key bindings                         |
-|  terminal views (libghostty-vt)                                   |
-|  extensions: WebAssembly components on wasmtime                   |
-+-----------------+-------------------------------+-----------------+
-                  |                               |
-                  | Unix socket: terminal I/O     | stdin/stdout: ACP
-                  v                               v
-          horizon-terminald               rad-agent, or another
-          owns every PTY,                 ACP agent, started by
-          outlives the shell              the agent extension
-```
-
-Components:
+Written in Rust.
 
 - Shell
   - Drawn by [Blitz](https://github.com/DioxusLabs/blitz), an HTML/CSS
