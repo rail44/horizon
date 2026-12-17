@@ -5,12 +5,15 @@ use horizon_ui::{El, dispatched, el, stop_propagation};
 use horizon_ui::{Setter, signal};
 use keyboard_types::Key;
 
-pub const NAMES: [&str; 24] = [
+pub const NAMES: [&str; 27] = [
     "heard",
     "opener",
     "fetched",
     "fetched-elsewhere",
+    "credentialed",
+    "credentialed-elsewhere",
     "agent",
+    "agent-other",
     "program",
     "terminated",
     "rows",
@@ -48,7 +51,13 @@ pub fn view(name: &str) -> Option<El> {
         // What a host the manifest names gives, and one it does not.
         "fetched" => Some(fetched("https://first.example/thing")),
         "fetched-elsewhere" => Some(fetched("https://elsewhere.example/thing")),
-        "agent" => Some(agent()),
+        // A request sent with a key put on it by the credentials
+        // extension, to a host it has a key of and to one it has none of.
+        "credentialed" => Some(credentialed("https://api.example/ask")),
+        "credentialed-elsewhere" => Some(credentialed("https://elsewhere.example/ask")),
+        "agent" => Some(agent(None)),
+        // A session of the agent the settings name `other`.
+        "agent-other" => Some(agent(Some("other"))),
         // What the provider's hosted sessions were terminated.
         "terminated" => Some(el("div").text(format!(
             "terminated {}",
@@ -495,13 +504,36 @@ fn fetched(url: &'static str) -> El {
     el("div").text(move || said.get())
 }
 
-/// An agent session, started through the agent extension: its id, and how
-/// many messages the agent has sent for it since it was prompted.
-fn agent() -> El {
+/// What a POST to `url` is answered with, sent by the credentials
+/// extension with the key of its host: the status and the body, or why
+/// it was not sent.
+fn credentialed(url: &'static str) -> El {
+    use crate::fixture::horizon_ext::credentials::http;
+    let (said, set_said) = signal("sending".to_string());
+    horizon_ui::guest::spawn(async move {
+        let request = http::Request {
+            method: "POST".to_string(),
+            url: url.to_string(),
+            headers: vec![("content-type".to_string(), "text/plain".to_string())],
+            body: "question".to_string(),
+        };
+        set_said.set(match http::send(request).await {
+            Ok(answer) => format!("answered {} {}", answer.status, answer.body),
+            Err(error) => format!("not sent: {error}"),
+        });
+    });
+    el("div").text(move || said.get())
+}
+
+/// A session of `agent` (none, the default), started through the agent
+/// extension: its id, and how many messages the agent has sent for it
+/// since it was prompted.
+fn agent(agent: Option<&'static str>) -> El {
     use crate::fixture::horizon_ext::agent::sessions;
     let (said, set_said) = signal("starting".to_string());
     horizon_ui::guest::spawn(async move {
         let start = sessions::SessionStart {
+            agent: agent.map(str::to_string),
             directory: "/tmp".to_string(),
             read_only_tools: true,
         };
@@ -511,7 +543,9 @@ fn agent() -> El {
         };
         let id = session.id();
         let (_, mut coming) = session.messages();
-        session.prompt("hello");
+        if let Err(error) = session.prompt("hello".to_string()).await {
+            return set_said.set(format!("refused {error}"));
+        }
         let mut heard = 0;
         set_said.set(format!("session {id} heard {heard}"));
         if coming.next().await.is_some() {

@@ -533,6 +533,15 @@ interface session-control {
     /// Where the workspace has `id` already, that session is shown in
     /// `was`'s place.
     begin: func(was: string, id: string);
+
+    /// Brings in front of its owner the session `id` that the extension
+    /// `extension` hosts, one the workspace may not have: a session
+    /// another extension started of it (`horizon-ext:agent/sessions`).
+    /// The workspace keeps it from here as it does any session its
+    /// extension hosts, as one that works where the session `beside` was
+    /// started. An extension that hosts no sessions, or a `beside` the
+    /// workspace does not have, changes nothing.
+    open: func(extension: string, id: string, beside: string);
 }
 
 /// A view of a plugin's over the workspace.
@@ -667,7 +676,8 @@ interface agent-program {
     record mcp-server {
         name: string,
         program: string,
-        /// `{directory}` in one is the session's directory.
+        /// `{directory}` in one is the session's directory, and
+        /// `{token}` a token of the session's own.
         args: list<string>,
         /// Its tools' descriptions are Horizon's own text, which the agent
         /// may hand its approval judge.
@@ -810,6 +820,10 @@ interface hosted-sessions {
         /// the agent's name). None: the extension asks its person when
         /// there is more than one, else takes its only one.
         %variant: option<string>,
+        /// What else it was given by name (`horizon new <extension>
+        /// --<name> <value>`), each once. The extension refuses a name it
+        /// takes nothing for.
+        named: list<tuple<string, string>>,
     }
 
     /// A new session, once it has its id.
@@ -897,9 +911,11 @@ world finder-imports {
 
 /// The standard interfaces the SDK binds for an extension: requests over
 /// HTTP, made by the shell, each host permitted by the extension's person
-/// (`docs/standard-interfaces-design.md`). Their WIT is in `deps`, as the
-/// shell's `wasmtime-wasi-http` implements it.
+/// (`docs/standard-interfaces-design.md`), and the clock that waits. Their
+/// WIT is in `deps`, as the shell's `wasmtime-wasi-http` and
+/// `wasmtime-wasi` implement them.
 world standard-imports {
+    import wasi:clocks/monotonic-clock@0.3.0;
     import wasi:http/client@0.3.0;
 }
 

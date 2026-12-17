@@ -228,6 +228,9 @@ mod fixture_provider {
         async fn start(
             start: hosted_sessions::SessionStart,
         ) -> Result<hosted_sessions::Session, String> {
+            if let Some((name, _)) = start.named.first() {
+                return Err(format!("nothing takes `--{name}`"));
+            }
             Ok(Hosted::session(format!("started-in-{}", start.directory)))
         }
 

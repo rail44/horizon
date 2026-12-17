@@ -1,7 +1,10 @@
-//! `horizon mcp board --dir <dir>` and `horizon mcp wiki --dir <dir>`: the
-//! board, or the wiki, of the project `dir` is in, as an MCP server over
+//! `horizon mcp board --dir <dir>`, `horizon mcp wiki --dir <dir>` and
+//! `horizon mcp flows --dir <dir>`: the board, or the wiki, of the project
+//! `dir` is in, or the flows to start there, as an MCP server over
 //! standard input and output, for an agent session a client names it for
-//! (`docs/agent-sessions-on-demand-design.md`). A board comment's author
+//! (`docs/agent-sessions-on-demand-design.md`). `horizon mcp flows` takes
+//! a `--token <token>` too, what the agent extension knows the session by:
+//! a flow started tells that session how it goes. A board comment's author
 //! is the session in `HORIZON_SESSION_ID`, which the agent sets for the
 //! servers it starts.
 
@@ -19,15 +22,21 @@ use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde_json::Value;
 
-const USAGE: &str = "usage: horizon mcp board|wiki --dir <dir>";
+const USAGE: &str = "usage: horizon mcp board|wiki --dir <dir>\n\
+       horizon mcp flows --dir <dir> [--token <token>]";
 
 /// Runs `horizon mcp ...` when `args` names it; `None` otherwise.
 pub fn try_run(args: &[String], stderr: &mut impl Write) -> Option<u8> {
     if args.first().map(String::as_str) != Some("mcp") {
         return None;
     }
-    let (server, dir) = match &args[1..] {
-        [server, flag, dir] if flag == "--dir" => (server.as_str(), PathBuf::from(dir)),
+    let (server, dir, token) = match &args[1..] {
+        [server, flag, dir] if flag == "--dir" => (server.as_str(), PathBuf::from(dir), None),
+        [server, flag, dir, also, token]
+            if server == "flows" && flag == "--dir" && also == "--token" =>
+        {
+            (server.as_str(), PathBuf::from(dir), Some(token.clone()))
+        }
         _ => return Some(usage(stderr)),
     };
     // A directory with no board or wiki (outside a git repository) gets a
@@ -42,6 +51,14 @@ pub fn try_run(args: &[String], stderr: &mut impl Write) -> Option<u8> {
                 .unwrap_or_else(|_| "agent".to_string());
             Some(serve(BoardServer { store, author }, stderr))
         }
+        "flows" => Some(serve(
+            FlowsServer {
+                socket: crate::flows::socket(),
+                dir,
+                token,
+            },
+            stderr,
+        )),
         "wiki" => {
             let store = horizon_wiki::Store::for_dir(&dir);
             // Where its threads' agent sessions are to work.
@@ -166,6 +183,55 @@ impl ServerHandler for WikiServer {
     }
 }
 
+/// The flows an agent session starts in the directory it works in, through
+/// the running Horizon at `socket`.
+struct FlowsServer {
+    socket: PathBuf,
+    dir: PathBuf,
+    /// What the agent extension knows the session by.
+    token: Option<String>,
+}
+
+impl ServerHandler for FlowsServer {
+    fn get_info(&self) -> InitializeResult {
+        server_info("horizon-flows")
+    }
+
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        let tools = (crate::flows::tools().into_iter())
+            .map(|(name, title, description, schema, read_only)| {
+                Tool::new(name, description, Arc::new(object(schema)))
+                    .with_title(title)
+                    .annotate(ToolAnnotations::new().read_only(read_only))
+            })
+            .collect();
+        Ok(ListToolsResult::with_all_items(tools))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let input = request.arguments.map(Value::Object).unwrap_or(Value::Null);
+        let (socket, dir, name) = (self.socket.clone(), self.dir.clone(), request.name);
+        let token = self.token.clone();
+        // (It waits on the running Horizon, off the server's own thread.)
+        let result = tokio::task::spawn_blocking(move || {
+            crate::flows::call(&socket, &dir, token.as_deref(), &name, &input)
+        })
+        .await
+        .unwrap_or_else(|error| Err(error.to_string()));
+        Ok(answered(result, |value| {
+            CallToolResult::success(vec![ContentBlock::text(value.to_string())])
+        }))
+    }
+}
+
 struct BoardServer {
     store: Option<Store>,
     author: String,
@@ -254,6 +320,51 @@ mod tests {
             .unwrap();
         assert_eq!(result.is_error, Some(false));
         assert_eq!(result.content[0].as_text().unwrap().text, "[]");
+    }
+
+    /// The flows' tools as an agent's MCP client sees them; with no Horizon
+    /// running, a call says it is none to carry it out.
+    #[tokio::test]
+    async fn an_agent_sees_the_flows_tools_and_is_told_where_no_horizon_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = FlowsServer {
+            socket: dir.path().join("no-horizon.sock"),
+            dir: dir.path().to_path_buf(),
+            token: None,
+        };
+        let (client_side, server_side) = tokio::io::duplex(1 << 16);
+        tokio::spawn(async move {
+            let running = server.serve(server_side).await.unwrap();
+            let _ = running.waiting().await;
+        });
+        let client = ().serve(client_side).await.unwrap();
+        let tools = client.list_all_tools().await.unwrap();
+        let read_only: Vec<_> = (tools.iter())
+            .map(|tool| {
+                let hint = tool.annotations.as_ref().and_then(|a| a.read_only_hint);
+                (tool.name.to_string(), hint)
+            })
+            .collect();
+        assert_eq!(
+            read_only,
+            [
+                ("flow_list".to_string(), Some(true)),
+                ("flow_start".to_string(), Some(false)),
+                ("flow_status".to_string(), Some(true)),
+                ("flow_answer".to_string(), Some(false)),
+            ]
+        );
+        let arguments = serde_json::json!({"flow": "reviewed", "request": "add a flag"});
+        let Value::Object(arguments) = arguments else {
+            unreachable!()
+        };
+        let result = client
+            .call_tool(CallToolRequestParams::new("flow_start").with_arguments(arguments))
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(true));
+        let said = &result.content[0].as_text().unwrap().text;
+        assert!(said.contains("none answers at"), "{said}");
     }
 
     /// Outside a git repository there is no board: the server still serves,

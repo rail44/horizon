@@ -290,23 +290,34 @@ impl Shell {
     }
 
     /// Starts a session `extension` hosts for the workspace's `was`, in
-    /// `directory`; once it has its id the workspace keeps it under that
-    /// (`Shell::rename_agent_session`), or hears it did not start.
+    /// `directory`, as `begins` says; once it has its id the workspace
+    /// keeps it under that (`Shell::rename_agent_session`), or hears it did
+    /// not start.
     pub fn start_hosted(
         &self,
         extension: &'static str,
         was: SessionId,
         directory: String,
-        prompt: Option<String>,
-        variant: Option<String>,
+        begins: crate::plugin::Begins,
     ) {
+        let crate::plugin::Begins {
+            prompt,
+            variant,
+            named,
+        } = begins;
         let text = |text: Option<String>| {
             Carried::Option(text.map(|text| Box::new(Carried::String(text))))
         };
+        let named = (named.into_iter())
+            .map(|(name, value)| {
+                Carried::Tuple(vec![Carried::String(name), Carried::String(value)])
+            })
+            .collect();
         let start = Carried::Record(vec![
             ("directory".to_string(), Carried::String(directory)),
             ("prompt".to_string(), text(prompt)),
             ("variant".to_string(), text(variant)),
+            ("named".to_string(), Carried::List(named)),
         ]);
         self.after_hosting(extension, "start", vec![start], move |shell, answer| {
             let held = match held_of(answer) {
@@ -587,8 +598,11 @@ impl Shell {
                 host,
                 session,
                 directory.to_string_lossy().into_owned(),
-                start.prompt,
-                start.variant,
+                crate::plugin::Begins {
+                    prompt: start.prompt,
+                    variant: start.variant,
+                    named: start.named,
+                },
             );
             return None;
         }

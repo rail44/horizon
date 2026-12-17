@@ -171,7 +171,7 @@ Decided (the owner, #120):
   it is of (`plugins/agent/src/chooser.rs`): a pane made for one, from
   the view chooser or workspace mode's `a`, whether there is one agent or
   several; `horizon new agent`, when there is more than one, and
-  `horizon new agent --agent <name>` names it. Escape picks none: the
+  `horizon new agent <name>` names it. Escape picks none: the
   session does not start, and the workspace ends it with its pane (as it
   does any session whose start is refused, `Shell::start_refused`). The
   last row is the agents' settings, which picks none and shows the list
@@ -194,8 +194,15 @@ How it is carried:
   `PATH` for the file whose change says a new build is there.
 - `horizon:ui/hosted-sessions`' `session-start` has `variant`, which of
   its kind's own a session is of (for an agent session, the agent's
-  name); none, the extension asks or takes its only one. The CLI's
-  `--agent` is carried to it as `new`'s named `agent`.
+  name); none, the extension asks or takes its only one. It is `new`'s
+  argument (`horizon new agent <name>`). The rest `new` is given by name
+  but `--prompt` is carried as `named`, for the extension to take or
+  refuse (the agent's takes none; a flow takes `--definition`).
+  `horizon-ext:agent/sessions`' `session-start` has `agent`, the same
+  name, for another extension that starts a session; none is the
+  default agent, with nobody asked. Its `session` has `terminate`
+  (2026-12-15), for an extension that ends the sessions it started (a
+  flow's, `plugins/flows`).
 - The extension keeps each agent's processes apart, one per build as
   before. The workspace knows a session by its agent's id when that is a
   UUID, else by a UUID v5 of the agent's name and its id, the same every

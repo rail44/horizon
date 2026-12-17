@@ -1127,8 +1127,8 @@ fn a_tabs_other_panes_fold_into_dots_until_the_label_is_hovered() {
     let (last_x, last_y, last_width, last_height) = dots[1];
     assert_eq!(
         last_x + last_width,
-        cx + cw,
-        "the dots over the close button"
+        cx + cw - 4.,
+        "the dots 4px in from the close button's right edge"
     );
     assert_eq!(
         last_y + last_height / 2.,
@@ -1152,8 +1152,54 @@ fn a_tabs_other_panes_fold_into_dots_until_the_label_is_hovered() {
         icons[1].0 + icons[1].2 < cx,
         "{icons:?} ends before the close button at {cx}"
     );
-    let (_, _, fold_width, _) = opened.bounds(fold);
-    assert_eq!(fold_width, 0., "the dots hidden while hovered");
+    let visibility = |node: NodeId| {
+        let document = opened.app.document();
+        let document = document.borrow();
+        let node = document.get_node(node).expect("the node");
+        let styles = node.primary_styles().expect("its style");
+        format!("{:?}", styles.get_inherited_box().visibility)
+    };
+    assert_eq!(visibility(fold), "Hidden", "the dots hidden while hovered");
+    assert_eq!(visibility(row), "Visible", "the icons shown while hovered");
+    pointer(&opened.app, 600., 400., Pointer::Move);
+    opened.settle();
+    assert_eq!(visibility(fold), "Visible", "the dots shown again");
+    assert_eq!(visibility(row), "Hidden", "the icons hidden again");
+}
+
+/// A ring turning in the folded dots keeps its phase while the label is
+/// hovered and left again: the fold is hidden by visibility, not display.
+#[test]
+fn a_folded_turning_ring_keeps_its_phase_across_a_hover() {
+    use horizon_workspace::types::ProgramState;
+    let opened = open();
+    let reporting = Reporting::of(&opened);
+    reporting.says("working", "", ProgramState::Working);
+    opened.chord();
+    opened.character("s");
+    opened.chord();
+    opened.character("s");
+    opened.settle();
+    let turning = horizon_ui::testing::find(&opened.app, opened.root, "turning");
+    let fold_dot = *turning.last().expect("the folded dot");
+    let transform = |seconds: f64| -> String {
+        opened.app.resolve_at(seconds);
+        let document = opened.app.document();
+        let document = document.borrow();
+        let node = document.get_node(fold_dot).expect("the dot");
+        let styles = node.primary_styles().expect("its style");
+        format!("{:?}", styles.get_box().transform)
+    };
+    assert_eq!(transform(0.25), "GenericTransform([Rotate(Angle(90.0))])");
+    let label = opened.all("tab-label")[0];
+    let (x, y) = opened.middle(label);
+    pointer(&opened.app, x, y, Pointer::Move);
+    opened.app.run_effects();
+    opened.app.resolve_at(0.5);
+    pointer(&opened.app, 600., 400., Pointer::Move);
+    opened.app.run_effects();
+    assert_eq!(transform(0.75), "GenericTransform([Rotate(Angle(270.0))])");
+    assert_eq!(transform(1.0), "GenericTransform([Rotate(Angle(360.0))])");
 }
 
 /// A folded pane's dot is in the tone of what its session is doing, and

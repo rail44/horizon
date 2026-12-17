@@ -20,6 +20,7 @@ pub mod plugin;
 pub mod plugin_host;
 pub mod preview;
 pub mod primary;
+pub mod process;
 pub mod provided;
 pub mod restore;
 mod streams;

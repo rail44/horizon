@@ -191,7 +191,6 @@ fn open_at(url: String, program: Vec<String>) -> Opened {
         "web".to_string(),
         toml::Table::from_iter([("program".to_string(), toml::Value::from(program))]),
     );
-    let own = horizon::agent_program::AgentProgram::own(PathBuf::from("cat"));
     let (app, shell, _) = support::open_shell(
         1200,
         800,
@@ -200,7 +199,7 @@ fn open_at(url: String, program: Vec<String>) -> Opened {
                 support::package_dir().join("target/wasm32-wasip3/debug/horizon_web_plugin.wasm"),
             ],
             config,
-            agent_program: Some(Arc::new(own)),
+            starter: Some(Arc::new(horizon::process::Starter::default())),
             ..Opening::default()
         },
     );

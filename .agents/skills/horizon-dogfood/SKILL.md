@@ -23,13 +23,12 @@ use `./target/debug/horizon-agent-probe` instead (`agent/AGENTS.md`): it needs n
 
 ## The loop
 
-**Spawn.** `horizon new agent --agent rad-agent --prompt "<prompt>"`
+**Spawn.** `horizon new agent rad-agent --prompt "<prompt>"`
 creates a session of Horizon's own agent and sends the prompt (without
-`--agent`, a Horizon with other agents in `[extension.agent.agents.<name>]` asks the
-owner which, and the command waits on that). The session starts in the issuing
-terminal's directory — its shell's cwd as `horizon-terminald` last
-published it, so a `cd` inside a program running in that shell (e.g. a
-Bash tool call) does not move it — not in a worktree; tier-1 auto-approval applies there (`bash`
+the agent's name, a Horizon with other agents in `[extension.agent.agents.<name>]` asks the
+owner which, and the command waits on that). The session starts in the
+directory the `horizon` command is run in — in a linked worktree, that
+worktree's repository instead, so never in a worktree; tier-1 auto-approval applies there (`bash`
 contained by Fence, in-root `fs_write`/`fs_edit`), with `.git/hooks` and
 `.git/config` read-only to the sandbox (`docs/sandbox-runtime-design.md`). When a worktree is wanted, have
 the session call the automatic `worktree_enter` tool (e.g. say so in the
@@ -77,7 +76,9 @@ without a working sandbox (no Fence, or Linux without `bwrap`/`socat`),
 every `bash` call asks and an approved one runs once on the host.
 
 **Inspect the work.** `horizon open-terminal-in-session-directory`
-opens a terminal in the *active* session's directory; or `cd` to the
+opens a terminal in the *active* session's directory (shell commands
+such as this, `reload-config` and `reload-terminal-runtime` are run by
+their command-model names); or `cd` to the
 worktree yourself and use `git diff`/`git log` — every tier-1 write is
 an ordinary commit-able change on the session's branch.
 

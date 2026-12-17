@@ -13,7 +13,8 @@ mod views;
     access(fetch = ["first.example", "second.example"], start = true, workspace = true),
     uses = [
         "horizon-ext:fixture-provider/counter",
-        "horizon-ext:agent/sessions"
+        "horizon-ext:agent/sessions",
+        "horizon-ext:credentials/http"
     ]
 )]
 mod fixture {

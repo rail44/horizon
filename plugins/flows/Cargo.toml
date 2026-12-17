@@ -1,0 +1,30 @@
+[package]
+name = "horizon-flows-plugin"
+description = "Carries flows out: starts the sessions a flow names, asks each step of its session, and has a decision model tell how the turn ended. An extension: a wasm component that hosts a session for each flow."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Built for `wasm32-wasip3` (`scripts/extensions.sh`); for any other
+# target the crate is empty.
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+horizon-ui = { path = "../../crates/horizon-ui" }
+# The look of the rows that show the steps a flow is at.
+horizon-components = { path = "../../crates/horizon-components" }
+# A flow as it is written, and where one being carried out is.
+horizon-flow = { path = "../../crates/horizon-flow" }
+# How a turn's end is read from what its session's agent sent.
+horizon-session-model = { path = "../../crates/horizon-session-model" }
+# The repository a directory is in, whose flows are its own, and where
+# Horizon's data is.
+horizon-project = { path = "../../crates/horizon-project" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+uuid = { version = "1.18", features = ["v4"] }
+wit-bindgen = { version = "0.64", features = ["async", "async-spawn", "inter-task-wakeup"] }
+
+[lints]
+workspace = true

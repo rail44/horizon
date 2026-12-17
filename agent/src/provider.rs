@@ -26,7 +26,7 @@ use crate::context::{Window, window};
 use crate::keys::Keys;
 use crate::record::Folded;
 use known::{Definition, Key};
-use setup::Home;
+use setup::{Home, Setup};
 
 /// A model of a provider, as a session names it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -105,16 +105,16 @@ impl From<Unreached> for String {
 }
 
 /// The providers that are set up at `home`: those of `providers/`, then
-/// the built-in ones `providers.toml` turns on, in its order. A name that
-/// is both is the file's.
-pub(crate) fn set_up(home: &Home) -> Result<Vec<Definition>, String> {
+/// the built-in ones `setup` turns on, in its order. A name that is both
+/// is the file's.
+pub(crate) fn set_up(home: &Home, setup: &Setup) -> Result<Vec<Definition>, String> {
     let mut set_up = known::custom(home.custom()?);
     let built_in = known::built_in();
-    for name in home.setup()?.enabled {
-        if set_up.iter().any(|known| known.name == name) {
+    for name in &setup.enabled {
+        if set_up.iter().any(|known| known.name == *name) {
             continue;
         }
-        match built_in.iter().find(|known| known.name == name) {
+        match built_in.iter().find(|known| known.name == *name) {
             Some(known) => set_up.push(known.clone()),
             None => {
                 eprintln!("rad-agent: providers.toml turns on `{name}`, which is not a provider")
@@ -603,7 +603,7 @@ mod tests {
         // A file named as a built-in provider is that provider here.
         home.save_custom(&known::endpoint("openai", "http://127.0.0.1:9/v1"))
             .unwrap();
-        let set_up = set_up(&home).unwrap();
+        let set_up = set_up(&home, &home.setup().unwrap()).unwrap();
         let mut names: Vec<&str> = set_up.iter().map(|known| known.name.as_str()).collect();
         assert_eq!(names.pop(), Some("deepseek"));
         names.sort_unstable();

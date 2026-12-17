@@ -11,7 +11,8 @@ use oi_kit_provider_types::conversation::message::MessageContent;
 use super::rpc::{self, Answers, AnswersLater, RpcError};
 use super::{Agent, Input, Session, Work, given, internal, options, prompt, updates};
 use crate::assembly;
-use crate::parts::{Item, Set};
+use crate::configuration::Configuration;
+use crate::parts::{Item, Server, Set};
 use crate::record::{self, Entry, Folded, Record, Section, fold};
 use crate::turn::first_sections;
 
@@ -99,11 +100,14 @@ impl Agent {
             self,
             of_agent: [
                 v2::InitializeRequest,
-                v2::NewSessionRequest,
                 v2::ListSessionsRequest,
-                v2::ResumeSessionRequest,
             ],
-            of_agent_later: [v2::CloseSessionRequest, v2::SessionOptionsRequest],
+            of_agent_later: [
+                v2::NewSessionRequest,
+                v2::ResumeSessionRequest,
+                v2::CloseSessionRequest,
+                v2::SessionOptionsRequest,
+            ],
             of_session: [
                 v2::SetSessionConfigOptionRequest,
                 v2::CancelTerminalRequest,
@@ -213,12 +217,30 @@ impl Answers<v2::InitializeRequest> for Arc<Agent> {
     }
 }
 
-impl Answers<v2::NewSessionRequest> for Arc<Agent> {
+impl AnswersLater<v2::NewSessionRequest> for Arc<Agent> {
+    fn answer_later(
+        &self,
+        request: v2::NewSessionRequest,
+        responder: Responder<v2::NewSessionResponse>,
+    ) {
+        let agent = self.clone();
+        tokio::spawn(async move {
+            let configuration = agent.refresh().await.configuration;
+            let _ = rpc::answer(responder, agent.new_session(request, &configuration));
+        });
+    }
+}
+
+impl Agent {
     /// A new session in `request`'s directory, its system prompt the agent's
     /// own sections and then, when the client gave them, its instructions;
     /// its options set as the client gave them, in their order, one this
     /// agent cannot apply passed over.
-    fn answer(&self, request: v2::NewSessionRequest) -> Result<v2::NewSessionResponse, RpcError> {
+    fn new_session(
+        self: &Arc<Self>,
+        request: v2::NewSessionRequest,
+        configuration: &Arc<Configuration>,
+    ) -> Result<v2::NewSessionResponse, RpcError> {
         given::absolute(&request.cwd.0)?;
         if let Some(other) = (request.config_options.iter())
             .find(|initial| matches!(options::set_of(&initial.value), Set::Other))
@@ -244,13 +266,15 @@ impl Answers<v2::NewSessionRequest> for Arc<Agent> {
         (record.append([Entry::Prompt { sections }])).map_err(internal)?;
         for initial in &request.config_options {
             let folded = fold(&record.lines().map_err(internal)?);
-            if let Ok(entry) = self.option_change(&folded, &initial.config_id.0, &initial.value) {
+            if let Ok(entry) =
+                self.option_change(&folded, configuration, &initial.config_id.0, &initial.value)
+            {
                 record.append([entry]).map_err(internal)?;
             }
         }
-        self.hold(&id, record, &cwd, given.servers);
-        let options = self.config_options(&id);
-        self.list_models_for(&id);
+        self.hold(&id, record, &cwd, given.servers, configuration);
+        let options = self.config_options(&id, configuration);
+        self.list_models_for(&id, configuration.clone());
         Ok(v2::NewSessionResponse::new(v2::SessionId::new(id)).config_options(options))
     }
 }
@@ -265,19 +289,20 @@ impl AnswersLater<v2::SessionOptionsRequest> for Arc<Agent> {
         request: v2::SessionOptionsRequest,
         responder: Responder<v2::SessionOptionsResponse>,
     ) {
-        let folded = match self.as_opened(&request) {
-            Ok(folded) => folded,
-            Err(refusal) => {
-                let _ = responder.respond_with_error(refusal.into());
-                return;
-            }
-        };
         let agent = self.clone();
         tokio::spawn(async move {
-            if let Ok(models) = &agent.models {
+            let configuration = agent.refresh().await.configuration;
+            let folded = match agent.as_opened(&request) {
+                Ok(folded) => folded,
+                Err(refusal) => {
+                    let _ = responder.respond_with_error(refusal.into());
+                    return;
+                }
+            };
+            if let Ok(models) = &configuration.models {
                 models.groups().await;
             }
-            let options = agent.options_of(&folded);
+            let options = agent.options_of(&folded, &configuration);
             let _ = responder.respond(v2::SessionOptionsResponse::new().config_options(options));
         });
     }
@@ -322,10 +347,28 @@ impl Answers<v2::ListSessionsRequest> for Arc<Agent> {
     }
 }
 
-impl Answers<v2::ResumeSessionRequest> for Arc<Agent> {
-    fn answer(
+impl AnswersLater<v2::ResumeSessionRequest> for Arc<Agent> {
+    fn answer_later(
         &self,
         request: v2::ResumeSessionRequest,
+        responder: Responder<v2::ResumeSessionResponse>,
+    ) {
+        let agent = self.clone();
+        tokio::spawn(async move {
+            let configuration = agent.refresh().await.configuration;
+            let answer = agent.resume_session(request, &configuration).await;
+            let _ = rpc::answer(responder, answer);
+        });
+    }
+}
+
+impl Agent {
+    /// Resumes the session `request` names, from its record; its options
+    /// and what its parts show, and what it is now.
+    async fn resume_session(
+        self: &Arc<Self>,
+        request: v2::ResumeSessionRequest,
+        configuration: &Arc<Configuration>,
     ) -> Result<v2::ResumeSessionResponse, RpcError> {
         let id = request.session_id.0.to_string();
         self.not_a_child(&id)?;
@@ -346,18 +389,7 @@ impl Answers<v2::ResumeSessionRequest> for Arc<Agent> {
             request.system_prompt.as_ref(),
             request.mcp_servers,
         )?;
-        let session = match self.held(&id) {
-            // (A session already held here keeps the servers it has.)
-            Some(session) => session,
-            None => {
-                let record = Record::at(&self.dir, &id);
-                if !record.exists() {
-                    return Err(RpcError::no_session(&id));
-                }
-                let header = record.header().map_err(internal)?;
-                self.hold(&id, record, &header.cwd, given.servers)
-            }
-        };
+        let session = self.resume_held(&id, given.servers, configuration).await?;
         let mut loaded = session.store.load().map_err(internal)?;
         // The client's instructions, when they are not those the session
         // has: the session's from its next turn.
@@ -376,15 +408,15 @@ impl Answers<v2::ResumeSessionRequest> for Arc<Agent> {
         // Its history, and nothing else of the session until it is whole.
         if replays {
             let root = session.store.place().root().to_path_buf();
-            let history = updates::replay(&loaded.folded, &root, &self.calls);
+            let history = updates::replay(&loaded.folded, &root, &configuration.calls);
             (self.out).replay(&id, history.into_iter().chain([updates::replayed()]));
         }
         // What it is now: its options, which the client reads from the
         // update, what its parts show, and then its state, which lists what
         // runs.
-        let options = self.config_options(&id);
+        let options = self.config_options(&id, configuration);
         self.update(&id, updates::options(options.clone()));
-        self.list_models_for(&id);
+        self.list_models_for(&id, configuration.clone());
         for part in &session.parts {
             for shown in part.resumed() {
                 self.show(&id, shown);
@@ -405,6 +437,31 @@ impl Answers<v2::ResumeSessionRequest> for Arc<Agent> {
             self.update(&id, updates::idle(None));
         }
         Ok(v2::ResumeSessionResponse::new().config_options(options))
+    }
+
+    /// Session `id` as the agent holds it, holding it from its record in
+    /// `cwd` with `servers` when it does not hold it yet (a session already
+    /// held here keeps the servers it has). One at a time: two resumes of
+    /// one session make one session of it.
+    async fn resume_held(
+        self: &Arc<Self>,
+        id: &str,
+        servers: Vec<Server>,
+        configuration: &Configuration,
+    ) -> Result<Arc<Session>, RpcError> {
+        if let Some(session) = self.held(id) {
+            return Ok(session);
+        }
+        let _holding = self.holding.lock().await;
+        if let Some(session) = self.held(id) {
+            return Ok(session);
+        }
+        let record = Record::at(&self.dir, id);
+        if !record.exists() {
+            return Err(RpcError::no_session(id));
+        }
+        let header = record.header().map_err(internal)?;
+        Ok(self.hold(id, record, &header.cwd, servers, configuration))
     }
 }
 
@@ -500,10 +557,16 @@ impl Answers<v2::SetSessionConfigOptionRequest> for Held {
     ) -> Result<v2::SetSessionConfigOptionResponse, RpcError> {
         let Held { agent, id, session } = self;
         agent.not_a_child(id)?;
+        let configuration = agent.live.latest().configuration;
         let loaded = session.store.load().map_err(internal)?;
-        let entry = agent.option_change(&loaded.folded, &request.config_id.0, &request.value)?;
+        let entry = agent.option_change(
+            &loaded.folded,
+            &configuration,
+            &request.config_id.0,
+            &request.value,
+        )?;
         (session.store.record.append([entry])).map_err(internal)?;
-        let options = agent.config_options(id);
+        let options = agent.config_options(id, &configuration);
         agent.update(id, updates::options(options.clone()));
         Ok(v2::SetSessionConfigOptionResponse::new(options))
     }
@@ -523,5 +586,72 @@ impl Answers<v2::CancelTerminalRequest> for Held {
             )));
         }
         Ok(v2::CancelTerminalResponse::new())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+    use std::sync::atomic::AtomicBool;
+
+    use super::*;
+    use crate::configuration::Live;
+    use crate::keys::Held;
+
+    /// An agent over `dir`, its configuration read from `config` with
+    /// `keys` as the keystore.
+    fn agent(
+        dir: &std::path::Path,
+        config: Option<&std::path::Path>,
+        keys: Arc<dyn crate::Keys>,
+    ) -> Arc<Agent> {
+        let live = Live::start(
+            config.map(std::path::Path::to_path_buf),
+            |_| None,
+            &crate::Home::at(dir),
+            keys,
+        );
+        Arc::new(Agent {
+            dir: dir.to_path_buf(),
+            live: Arc::new(live),
+            takes: crate::assembly::takes(),
+            servers: Arc::default(),
+            out: rpc::Out::default(),
+            sessions: Mutex::default(),
+            holding: tokio::sync::Mutex::new(()),
+            changes: tokio::sync::Mutex::new(()),
+            ending: AtomicBool::new(false),
+        })
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn two_resumes_of_one_session_hold_it_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().join("work");
+        std::fs::create_dir_all(&cwd).unwrap();
+        Record::create(dir.path(), "s", &cwd).unwrap();
+        let agent = agent(dir.path(), None, Arc::new(Held::default()));
+        let configuration = agent.live.latest().configuration;
+        // Both wait for the one holding, as two resumes sent together do.
+        let guard = agent.holding.lock().await;
+        let spawn = |agent: &Arc<Agent>, configuration: &Arc<Configuration>| {
+            let (agent, configuration) = (agent.clone(), configuration.clone());
+            tokio::spawn(async move { agent.resume_held("s", Vec::new(), &configuration).await })
+        };
+        let first = spawn(&agent, &configuration);
+        let second = spawn(&agent, &configuration);
+        tokio::task::yield_now().await;
+        drop(guard);
+        let first = first.await.unwrap().unwrap();
+        let second = second.await.unwrap().unwrap();
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(
+            (agent
+                .sessions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner))
+            .len(),
+            1
+        );
     }
 }

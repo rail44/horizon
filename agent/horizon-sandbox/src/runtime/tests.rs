@@ -8,7 +8,6 @@ fn containment_becomes_fence_settings() {
         writable: vec!["/work/tree".into(), "/home/u/.cargo".into()],
         read_only: vec!["/work/tree/.git".into()],
         domains: vec!["crates.io".into(), "*.crates.io".into()],
-        loopback_ports: vec![4226],
         temp_dir: Some("/run/tmp/session".into()),
     };
 
@@ -18,8 +17,6 @@ fn containment_becomes_fence_settings() {
             "network": {
                 "allowedDomains": ["crates.io", "*.crates.io"],
                 "deniedDomains": [],
-                "allowLocalOutbound": true,
-                "allowLocalOutboundPorts": [4226],
             },
             "filesystem": {
                 "allowWrite": ["/work/tree", "/home/u/.cargo", "/run/tmp/session"],

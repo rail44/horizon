@@ -31,7 +31,7 @@ use horizon_ui::{
 use kurbo::{Affine, Rect};
 use tokio::sync::mpsc::{UnboundedSender, WeakUnboundedSender};
 
-use crate::agent_program::Output;
+use crate::process::Output;
 use crate::wake::Wake;
 
 /// What writes to the program, for as long as the extension holds the

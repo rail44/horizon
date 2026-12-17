@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use horizon_workspace::lineage::{abbreviate_directory, project_root};
 use horizon_workspace::types::{Attention, Doing, SessionActivity, SessionSummary};
-use horizon_workspace::{Workspace, parse_session_id};
+use horizon_workspace::{SessionId, SessionKind, Workspace, parse_session_id};
 
 use super::Shell;
 use crate::plugin_host::{
@@ -113,7 +113,7 @@ impl Shell {
     /// any.
     fn refused(&self, extension: &str, governs_all: bool, ask: &SessionAsk) -> Option<String> {
         let id = match ask {
-            SessionAsk::Show(_) => return None,
+            SessionAsk::Show(_) | SessionAsk::Open { .. } => return None,
             _ if governs_all => return None,
             SessionAsk::Terminate(id) | SessionAsk::OpenTerminal(id) => id,
             SessionAsk::Begin { was, .. } => was,
@@ -157,7 +157,39 @@ impl Shell {
                     self.begin_session(was, is);
                 }
             }
+            SessionAsk::Open {
+                extension,
+                id,
+                beside,
+            } => {
+                if let (Some(session), Some(beside)) =
+                    (parse_session_id(&id), parse_session_id(&beside))
+                {
+                    self.open_hosted(&extension, session, beside);
+                }
+            }
         }
+    }
+
+    /// Shows the session `session` that `extension` hosts, which the
+    /// workspace keeps from here where it did not: as one that works where
+    /// `beside` was started.
+    fn open_hosted(&self, extension: &str, session: SessionId, beside: SessionId) {
+        let kind = SessionKind::hosted(extension);
+        if self.host_of(kind).is_none() {
+            return;
+        }
+        self.change(|model| {
+            let Some(directory) = model.session_start_directory(beside).map(PathBuf::from) else {
+                return;
+            };
+            if model.session_kind(session).is_none() {
+                model.register_detached_session(kind, session);
+                model.set_session_directory(session, directory.clone());
+                model.set_session_start_directory(session, directory);
+            }
+            model.show_session(session);
+        });
     }
 }
 

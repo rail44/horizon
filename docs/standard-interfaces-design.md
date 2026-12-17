@@ -128,7 +128,9 @@ what it reads would otherwise leave the machine by a page it opens.
   `open-terminal` and `begin` act on a session
   the extension hosts (`Shell::host_keeping`, an unstarted one of its
   kind too); on another, the shell refuses, and says why on its standard
-  error. `show` only brings a session into view, and is any extension's.
+  error. `show` only brings a session into view, and is any extension's. So is
+  `open`, which shows a session another extension hosts, by its id, and
+  has the workspace keep it.
 - **What its `access` says.** `access(sessions = true)` acts on any of
   the workspace's sessions (`plugins/sessions`), and reads the
   workspace; `access(workspace = true)` reads the workspace, its

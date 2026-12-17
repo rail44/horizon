@@ -199,7 +199,8 @@ impl State {
 
 impl super::horizon::ui::agent_program::Host for State {
     fn own_agent(&mut self) -> wasmtime::Result<Option<super::horizon::ui::agent_program::Agent>> {
-        // (None where no program is given: `start` says so.)
+        // (None where no agent's program is given: `mcp_servers` says
+        // so.)
         Ok(self.agent_program.as_ref().map(|program| {
             let own = &program.own;
             let program = own.program.to_string_lossy().into_owned();
@@ -265,12 +266,12 @@ impl<T: Send> super::horizon::ui::process::HostWithStore<T> for HasSelf<State> {
         accessor: &Accessor<T, Self>,
         name: String,
         command: Vec<String>,
-    ) -> wasmtime::Result<Result<Resource<crate::agent_program::AgentProcess>, String>> {
-        let program = accessor.with(|mut access| -> wasmtime::Result<_> {
+    ) -> wasmtime::Result<Result<Resource<crate::process::Process>, String>> {
+        let starter = accessor.with(|mut access| -> wasmtime::Result<_> {
             let state = access.get();
-            Ok(state.agent_program.clone())
+            Ok(state.starter.clone())
         })?;
-        let Some(program) = program else {
+        let Some(starter) = starter else {
             return Ok(Err("no program is given to this plugin".to_string()));
         };
         if command.is_empty() {
@@ -282,7 +283,7 @@ impl<T: Send> super::horizon::ui::process::HostWithStore<T> for HasSelf<State> {
         if let Err(why) = permitted(accessor, reach).await {
             return Ok(Err(why));
         }
-        accessor.with(|mut access| match program.start(&name, &command) {
+        accessor.with(|mut access| match starter.start(&name, &command) {
             Ok(process) => Ok(Ok(access.get().table.push(process)?)),
             Err(error) => Ok(Err(error)),
         })
@@ -290,18 +291,12 @@ impl<T: Send> super::horizon::ui::process::HostWithStore<T> for HasSelf<State> {
 }
 
 impl super::horizon::ui::process::HostProcess for State {
-    fn close(
-        &mut self,
-        process: Resource<crate::agent_program::AgentProcess>,
-    ) -> wasmtime::Result<()> {
+    fn close(&mut self, process: Resource<crate::process::Process>) -> wasmtime::Result<()> {
         self.table.get_mut(&process)?.close();
         Ok(())
     }
 
-    fn drop(
-        &mut self,
-        process: Resource<crate::agent_program::AgentProcess>,
-    ) -> wasmtime::Result<()> {
+    fn drop(&mut self, process: Resource<crate::process::Process>) -> wasmtime::Result<()> {
         self.table.delete(process)?;
         Ok(())
     }
@@ -310,7 +305,7 @@ impl super::horizon::ui::process::HostProcess for State {
 impl<T: Send> super::horizon::ui::process::HostProcessWithStore<T> for HasSelf<State> {
     fn read(
         mut host: wasmtime::component::Access<'_, T, Self>,
-        process: Resource<crate::agent_program::AgentProcess>,
+        process: Resource<crate::process::Process>,
     ) -> wasmtime::Result<StreamReader<u8>> {
         let output = host.get().table.get(&process)?.output();
         StreamReader::new(host, process_streams::OutputBytes(output))
@@ -318,7 +313,7 @@ impl<T: Send> super::horizon::ui::process::HostProcessWithStore<T> for HasSelf<S
 
     fn write(
         mut host: wasmtime::component::Access<'_, T, Self>,
-        process: Resource<crate::agent_program::AgentProcess>,
+        process: Resource<crate::process::Process>,
         data: StreamReader<u8>,
     ) -> wasmtime::Result<()> {
         let input = host.get().table.get(&process)?.input();
@@ -327,7 +322,7 @@ impl<T: Send> super::horizon::ui::process::HostProcessWithStore<T> for HasSelf<S
 
     async fn superseded(
         accessor: &Accessor<T, Self>,
-        process: Resource<crate::agent_program::AgentProcess>,
+        process: Resource<crate::process::Process>,
     ) -> wasmtime::Result<bool> {
         accessor.with(|mut access| Ok(access.get().table.get(&process)?.superseded()))
     }
@@ -379,6 +374,14 @@ impl super::horizon::ui::session_control::Host for State {
 
     fn begin(&mut self, was: String, id: String) -> wasmtime::Result<()> {
         self.ask_of_session(SessionAsk::Begin { was, is: id })
+    }
+
+    fn open(&mut self, extension: String, id: String, beside: String) -> wasmtime::Result<()> {
+        self.ask_of_session(SessionAsk::Open {
+            extension,
+            id,
+            beside,
+        })
     }
 }
 

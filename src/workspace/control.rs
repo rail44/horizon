@@ -7,7 +7,8 @@ use horizon_control::contract::{
 };
 use horizon_control::host::executor::{ControlRequest, error_body};
 use horizon_shell_runtime::control_invoke::{self, Command};
-use horizon_workspace::commands::{CommandId, core_commands};
+use horizon_workspace::commands::core_commands;
+use horizon_workspace::lineage::worktree_repository;
 use horizon_workspace::types::{Attention, SessionActivity};
 use horizon_workspace::{PaneId, PluginPane, SessionId, SessionKind, Workspace, parse_session_id};
 
@@ -18,6 +19,16 @@ use crate::terminal::plugin::TerminalPlugin;
 
 /// The answer to a command this shell has no view or runtime for yet.
 const NOT_YET: &str = "this command is not carried out yet";
+
+/// Where a new session's pane goes, and where the session starts from.
+struct Placed {
+    /// The session whose pane it splits, and how.
+    split: Option<(SessionId, horizon_workspace::SplitAxis)>,
+    /// The session that asked for it.
+    issuer: Option<SessionId>,
+    /// The directory it was asked for from.
+    asked_in: Option<std::path::PathBuf>,
+}
 
 impl Shell {
     pub fn control(&self, request: &ControlRequest) -> EnvelopeBody {
@@ -140,14 +151,6 @@ impl Shell {
                 true => done,
                 false => Err("unknown session".to_string()),
             },
-            Command::TerminateAllDetached => {
-                self.execute(CommandId::TerminateAllDetachedSessions);
-                done
-            }
-            Command::Execute(command) => {
-                self.execute(command);
-                done
-            }
             Command::New {
                 plugin,
                 arguments,
@@ -191,23 +194,45 @@ impl Shell {
         issuer: Option<SessionId>,
         activate: bool,
     ) -> Result<EnvelopeBody, String> {
+        // Where it was asked for from: none from a client that says none.
+        let asked_in = Some(given.directory.clone()).filter(|at| !at.as_os_str().is_empty());
         if name == TerminalPlugin::NAME {
             let begins = TerminalPlugin::begin(given)?;
-            return self.new_session(SessionKind::Terminal, begins, split, issuer, activate);
+            let at = Placed {
+                split,
+                issuer,
+                asked_in,
+            };
+            return self.new_session(SessionKind::Terminal, begins, at, activate);
         }
-        // A session of an extension that hosts them, as it is first told
-        // `--prompt`, of what `--agent` names.
+        // A session of an extension that hosts them, of what its argument
+        // names, as it is first told `--prompt`; the rest given by name is
+        // its extension's to take or refuse.
         let hosting = self
             .extension(name)
             .filter(|extension| super::hosted::hosts(extension));
         if let Some(extension) = hosting {
             let mut given = given;
             let prompt = given.named("prompt");
-            let variant = given.named("agent");
+            let variant = given.argument();
+            let named = std::mem::take(&mut given.named);
             given.done()?;
-            let begins = Begins { prompt, variant };
+            let begins = Begins {
+                prompt,
+                variant,
+                named,
+            };
             let kind = SessionKind::hosted(extension.name);
-            return self.new_session(kind, begins, split, issuer, activate);
+            // (A linked worktree is another session's: one started from in
+            // it works in its repository, as one made from a session there
+            // does, board #130.)
+            let asked_in = asked_in.map(|at| worktree_repository(&at).unwrap_or(at));
+            let at = Placed {
+                split,
+                issuer,
+                asked_in,
+            };
+            return self.new_session(kind, begins, at, activate);
         }
         let made = match plugins::created(name, given.clone()) {
             Some(made) => made?,
@@ -266,20 +291,29 @@ impl Shell {
         Ok(plugins::extension_pane(&extension, view, state))
     }
 
-    /// A new session of `kind` in a pane, as `begins` says it begins.
+    /// A new session of `kind` in a pane placed `at`, as `begins` says it
+    /// begins.
     fn new_session(
         &self,
         kind: SessionKind,
         begins: Begins,
-        split: Option<(SessionId, horizon_workspace::SplitAxis)>,
-        issuer: Option<SessionId>,
+        at: Placed,
         activate: bool,
     ) -> Result<EnvelopeBody, String> {
+        let Placed {
+            split,
+            issuer,
+            asked_in,
+        } = at;
         let kept = self.kept();
         if kind != SessionKind::Terminal && self.host_of(kind).is_none() {
             return Err(NOT_YET.to_string());
         }
-        let Begins { prompt, variant } = begins;
+        let Begins {
+            prompt,
+            variant,
+            named,
+        } = begins;
         let made = self.opened(|model| {
             let made = match split {
                 Some((target, axis)) => {
@@ -287,14 +321,18 @@ impl Shell {
                 }
                 None => Some(model.open_tab_with_new_session_activated(kind, activate)),
             };
-            // It starts where the session split, or else the one that
-            // asked, is.
+            // It starts where the session split is, or else where it was
+            // asked for from, or else where the one that asked is.
             if let Some(made) = made {
                 let start = Start {
                     from: split.map(|(target, _)| target).or(issuer),
+                    directory: match split {
+                        Some(_) => None,
+                        None => asked_in.clone(),
+                    },
                     prompt: prompt.clone(),
                     variant: variant.clone(),
-                    ..Start::default()
+                    named: named.clone(),
                 };
                 kept.starting.borrow_mut().insert(made, start);
             }
@@ -424,10 +462,7 @@ fn state_flags(activity: Option<&SessionActivity>) -> (bool, bool) {
 fn destructive_commands() -> Vec<String> {
     (core_commands().into_iter())
         .filter(|spec| spec.destructive)
-        .filter_map(|spec| match spec.id {
-            CommandId::TerminateAllDetachedSessions => Some("terminate-all-detached".to_string()),
-            _ => None,
-        })
+        .map(|spec| spec.name.to_string())
         .chain(std::iter::once("terminate-session".to_string()))
         .collect()
 }
@@ -486,5 +521,17 @@ mod tests {
         assert_eq!(state_flags(Some(&approving)), (true, false));
         let running = agent("running-a-tool");
         assert_eq!(state_flags(Some(&running)), (false, true));
+    }
+
+    #[test]
+    fn destructive_commands_names_every_destructive_shell_command_and_terminate_session() {
+        assert_eq!(
+            destructive_commands(),
+            vec![
+                "terminate-active-session".to_string(),
+                "terminate-all-detached-sessions".to_string(),
+                "terminate-session".to_string(),
+            ]
+        );
     }
 }

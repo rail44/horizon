@@ -10,8 +10,8 @@ use wasmtime::StoreContextMut;
 use wasmtime::component::{Destination, StreamProducer, StreamResult};
 
 use super::*;
-use crate::agent_program::{AgentProcess, Output};
 use crate::drawing::{Drawn, ToInput};
+use crate::process::{Output, Process};
 
 /// A drawing, held by the plugin.
 pub struct DrawingHeld {
@@ -41,7 +41,7 @@ impl super::horizon::ui::drawing::HostDrawing for State {
     fn new(
         &mut self,
         node: u64,
-        process: Resource<AgentProcess>,
+        process: Resource<Process>,
     ) -> wasmtime::Result<Resource<DrawingHeld>> {
         self.viewed()?;
         let node = self.own(node)?;

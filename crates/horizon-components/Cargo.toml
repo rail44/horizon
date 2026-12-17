@@ -8,6 +8,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+horizon-markdown = { path = "../horizon-markdown" }
 horizon-ui = { path = "../horizon-ui" }
 keyboard-types = "0.8"
 pulldown-cmark = "0.13"

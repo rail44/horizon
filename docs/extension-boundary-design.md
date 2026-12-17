@@ -279,6 +279,12 @@ The decisions and who made them are on board #76. What they come to:
   without the lock the daemon's writers take: a log is only appended to,
   a line at a time. `create` may refuse, in words (`result<state,
   string>`), which is what the command line answers with.
+- **A directory beside the config file is lent as `{config}`**
+  (2026-12-15): `access(read = ["{config}/flows"])` lends the flows
+  extension the `flows` of the directory `config.toml` is in, with
+  `HORIZON_CONFIG`, the file's path, in its environment. What a person
+  keeps there is theirs to make: a directory that is not there is not
+  lent, and not made.
 - **The list of sessions is the fourth extension** (`plugins/sessions`),
   and the first that reads and acts on the workspace. Two interfaces of
   `horizon:ui` are for that, apart so that reading the sessions is not
@@ -286,7 +292,10 @@ The decisions and who made them are on board #76. What they come to:
   -- each one's kind, title, directory, the project the directory is in,
   and what it is doing, the types of `sessions` -- with the focus and
   the cursor, `docs/host-state-streams-design.md`) and `session-control`
-  (`show`, `terminate`, `open-terminal`, each on a session's id). The
+  (`show`, `terminate`, `open-terminal`, each on a session's id; and
+  `open`, which shows a session of another extension's that the workspace
+  may not have yet -- one started through `horizon-ext:agent/sessions` --
+  and has the workspace keep it from there). The
   shell says what its sessions are whenever its model changes
   (`src/workspace/session_feed.rs`) and does what is asked with the
   functions its own commands use; it knows nothing of the list. The keys
@@ -466,7 +475,7 @@ Status: decided 2026-12-08 (board #149); built
 (`src/permits.rs`, `src/fetch.rs`, `src/workspace/permit.rs`).
 
 An extension reaches two things outside the page and the directories it
-is lent: the network, to fetch what a URL names, and the machine's
+is lent: the network, to send a request to a host, and the machine's
 programs, to start one as the shell's child. Each takes two steps, the
 extension's own word and its person's.
 

@@ -10,12 +10,15 @@ edition = "2024"
 [dependencies]
 # A directory's project, and where Horizon's data is.
 horizon-project = { path = "../horizon-project" }
-# The front matter a page's view model splits off the body.
+# The front matter a page's view model splits off the body, and the
+# Markdown parser options the view draws with.
 horizon-markdown = { path = "../horizon-markdown" }
+# How a thread's answer is read from what its session's agent sent.
+horizon-session-model = { path = "../horizon-session-model" }
 libc = "0.2"
-# The parser gpui-component's TextView renders Markdown with, so the logical
-# text built here and the view's rendering read the same syntax tree.
-markdown = "=1.0.0"
+# The Markdown parser the view draws with, so the logical text built here
+# and the view's rendering read the same events.
+pulldown-cmark = "0.13"
 # The page tools' result types derive their schemas, from which the agent
 # catalog renders each tool's field legend (horizon-agent's output_legend).
 schemars = "1"

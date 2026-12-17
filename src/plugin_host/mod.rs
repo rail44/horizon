@@ -93,7 +93,7 @@ wasmtime::component::bindgen!({
         "horizon:ui/files.working-directory": WorkingDirectory,
         "horizon:ui/modal.modal": ModalShown,
         "horizon:ui/jobs.job": JobHeld,
-        "horizon:ui/process.process": crate::agent_program::AgentProcess,
+        "horizon:ui/process.process": crate::process::Process,
         "horizon:ui/drawing.drawing": drawn::DrawingHeld,
     },
 });
@@ -279,6 +279,9 @@ pub struct State {
     laid_out: LaidOut,
     /// The agent's program, if whoever shows it gives it.
     agent_program: Option<Arc<crate::agent_program::AgentProgram>>,
+    /// What starts the processes it asks for, if whoever shows it gives
+    /// it.
+    starter: Option<Arc<crate::process::Starter>>,
     /// The directories it is lent to write in.
     writable: Vec<std::path::PathBuf>,
     /// What the plugin may reach outside the page; none where whoever

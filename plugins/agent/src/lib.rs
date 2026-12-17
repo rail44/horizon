@@ -156,8 +156,8 @@ mod agent {
             self.session.0.id.clone()
         }
 
-        fn prompt(&self, text: String) {
-            self.session.0.prompt(text);
+        async fn prompt(&self, text: String) -> Result<(), String> {
+            self.session.0.prompted(text, Vec::new()).await
         }
 
         fn messages(&self) -> (Vec<String>, wit_bindgen::StreamReader<String>) {
@@ -205,6 +205,10 @@ mod agent {
         async fn set_option(&self, id: String, value: String) -> Result<(), String> {
             self.session.0.set_option(id, value).await
         }
+
+        async fn terminate(&self) {
+            self.session.0.terminate().await;
+        }
     }
 
     impl sessions::Guest for HorizonPlugin {
@@ -212,7 +216,7 @@ mod agent {
 
         async fn start(start: sessions::SessionStart) -> Result<sessions::Session, String> {
             let session = client::start(client::Start {
-                agent: None,
+                agent: start.agent.map(crate::agents::canonical_name),
                 directory: start.directory,
                 read_only_tools: start.read_only_tools,
                 options: Vec::new(),
@@ -221,8 +225,13 @@ mod agent {
             Ok(sessions::Session::new(Held::new(session)))
         }
 
-        async fn resume(id: String) -> Result<sessions::Session, String> {
-            Ok(sessions::Session::new(Held::resume(id).await?))
+        async fn resume(id: String) -> Result<Option<sessions::Session>, String> {
+            let found = client::find(&id).await?;
+            Ok(found.map(|session| sessions::Session::new(Held::new(session))))
+        }
+
+        fn session_of(token: String) -> Option<String> {
+            client::session_of(&token)
         }
     }
 
@@ -322,6 +331,9 @@ mod agent {
         async fn start(
             start: hosted_sessions::SessionStart,
         ) -> Result<hosted_sessions::Session, String> {
+            if let Some((name, _)) = start.named.first() {
+                return Err(format!("nothing takes `--{name}`"));
+            }
             // The agent named, else the one picked when there are several.
             let agent = match start.variant {
                 Some(agent) => Some(crate::agents::canonical_name(agent)),
@@ -399,7 +411,8 @@ mod agent {
     pub fn send(session: String, text: String) {
         job(async move {
             if let Ok(session) = held::resume(session).await {
-                session.prompt(text);
+                // (What refuses it is said in the session.)
+                let _ = session.prompt(text).await;
             }
         });
     }

@@ -116,14 +116,18 @@ pub(crate) mod styles {
         /* The others, over the close button's place while the label is not
            hovered: a dot for each, in the tone of what its session is doing
            and the muted one where it is at rest; the row of their icons, as
-           far apart as they are without a ground, while it is. */
-        .tab-label .pane-icons { flex: none; display: none; align-items: center;
+           far apart as they are without a ground, while it is. The one not
+           shown is out of the flow and hidden by visibility rather than
+           display, so a ring turning in it keeps its phase to come back
+           with. */
+        .tab-label .pane-icons { flex: none; display: flex; align-items: center;
+                                 position: absolute; visibility: hidden;
                                  margin-right: calc(var(--u4) * -6 - var(--u8)); }
         .tab-label .title + .pane-icons { margin-left: calc(var(--u8) - var(--u2)); }
         .tab-label .pane-fold { flex: none; display: flex; align-self: center;
                                 align-items: center; gap: var(--u4);
                                 margin-left: var(--u4);
-                                margin-right: calc(var(--u4) * -6 - var(--u8)); }
+                                margin-right: calc(var(--u4) * -6 - var(--u8) + var(--u4)); }
         .tab-label .pane-fold:empty { margin-left: 0; margin-right: 0; }
         /* One after the title is pressed to go to its pane: a button's
            ground under the pointer, a little out from the icon, the icons
@@ -133,11 +137,12 @@ pub(crate) mod styles {
                                               border-radius: var(--radius); }
         .tab-label .pane-icons > .pane-icon:hover { background: var(--hover); }
         .tab-label .more-panes { flex: none; font-size: var(--meta-size); }
-        .tab-label:hover .pane-icons { display: flex; margin-right: 0; }
+        .tab-label:hover .pane-icons { position: static; visibility: visible;
+                                       margin-right: 0; }
         .tab-label .pane-icons:empty { display: none; }
         .tab-label:hover .pane-icons > .pane-icon + .pane-icon { margin-left: var(--u4); }
         .tab-label:hover .pane-icons > .more-panes { margin-left: calc(var(--u8) - var(--u2)); }
-        .tab-label:hover .pane-fold { display: none; }
+        .tab-label:hover .pane-fold { position: absolute; visibility: hidden; }
         /* Square, as tall as the line, as the icons' grounds are. */
         .tab-label .close { flex: none; width: calc(var(--u4) * 6); text-align: center;
                             border-radius: var(--radius);
@@ -354,6 +359,8 @@ pub struct Opening {
     pub notify: Option<Notify>,
     /// The agent's program, for the extension that is its client.
     pub agent_program: Option<Arc<crate::agent_program::AgentProgram>>,
+    /// What starts the processes an extension asks for.
+    pub starter: Option<Arc<crate::process::Starter>>,
     /// What each extension is permitted to reach outside the page, and
     /// the file what is permitted later is written to. None: what
     /// `config` permits, with what is permitted later kept nowhere.
@@ -390,6 +397,7 @@ impl Default for Opening {
             open_url: None,
             notify: None,
             agent_program: None,
+            starter: None,
             permits: None,
             fetcher: None,
             reload_terminals: None,
@@ -412,6 +420,8 @@ struct Start {
     prompt: Option<String>,
     /// Which of its kind's own it is of (an agent session's agent).
     variant: Option<String>,
+    /// What else it was given by name, for its extension to take.
+    named: std::collections::BTreeMap<String, String>,
 }
 
 impl Start {
@@ -574,6 +584,7 @@ struct Kept {
     open_url: OpenUrl,
     notify: Option<Notify>,
     agent_program: Option<Arc<crate::agent_program::AgentProgram>>,
+    starter: Option<Arc<crate::process::Starter>>,
     reload_terminals: Option<ReloadTerminals>,
     reloading: Cell<Option<Reloading>>,
     /// The agent sessions this shell started that the agent has not named
@@ -1563,6 +1574,7 @@ fn open(spawn: Spawn, opening: Opening) -> Shell {
             open_url: opening.open_url.unwrap_or_else(|| Rc::new(|_| {})),
             notify: opening.notify,
             agent_program: opening.agent_program,
+            starter: opening.starter,
             reload_terminals: opening.reload_terminals,
             reloading: Cell::new(None),
             unnamed: RefCell::default(),

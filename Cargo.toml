@@ -17,6 +17,7 @@ members = [
     "crates/horizon-markdown",
     "crates/horizon-board",
     "crates/horizon-wiki",
+    "crates/horizon-flow",
     "crates/horizon-project",
     "crates/horizon-ui",
     "crates/horizon-components",
@@ -34,6 +35,8 @@ members = [
     "plugins/fixture",
     "plugins/fixture-provider",
     "plugins/agent",
+    "plugins/credentials",
+    "plugins/flows",
     "plugins/web",
 ]
 resolver = "3"

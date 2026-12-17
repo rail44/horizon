@@ -71,11 +71,14 @@ environment-independent semantics from day one.
 ### Authorization: socket permissions + client-side confirmation
 
 The server relies on Unix socket file permissions (per prior art). The
-`CommandSpec.destructive` flag travels in query responses so a CLI
-front-end can prompt for confirmation; headless callers pass an
-explicit acknowledgment flag by convention. Server-side policy
-(allowlists, per-capability grants) can be layered later through
-handshake capabilities if remote/ACP scenarios ever demand it.
+`state` query's `destructive_commands` lists every command whose
+`CommandSpec.destructive` is true by its command-model name, plus
+`terminate-session`; a CLI front-end asks for confirmation whenever its
+subcommand's external name (on the generic path, the name given) is in
+that list, and headless callers pass an explicit acknowledgment flag by
+convention. Server-side policy (allowlists, per-capability grants) can be
+layered later through handshake capabilities if remote/ACP scenarios ever
+demand it.
 
 ## One binary, one socket, placement
 
@@ -131,9 +134,10 @@ way: a built-in one in `Plugin::create` (`src/plugin.rs`; a session's in
 `SessionPlugin::begin`), an extension in the `create` it exports.
 
 A subcommand that is not one of the client's own is a command of the
-plugin the cursor's pane shows, by the name the palette lists it under
-(`horizon back`): the same commands, delivered the same way, as inside
-Horizon. The client's own subcommands come first.
+shell's own or of the plugin the cursor's pane shows, by the name the
+palette lists it under (`horizon back`, `horizon reload-config`,
+`horizon terminate-all-detached-sessions`): the same commands, delivered
+the same way, as inside Horizon. The client's own subcommands come first.
 
 ## Extensions on the command line
 

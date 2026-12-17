@@ -41,13 +41,64 @@ first, and asks until `Done`:
 
 Picking something that is set up stores a new key for it or removes it.
 
-The agent reads what is set up when its process starts. A session whose
+The agent reads what is set up when its process starts, and again when
+its files change ("When the files are read"). A session whose
 provider has no key stored ends its turn at once with ACP's
-"authentication required" error, saying to run it. To an ACP
+"authentication required" error, saying to run `rad-agent configure`.
+To an ACP
 client that says it runs an agent's login in a terminal
 (`capabilities.auth.terminal`), the agent names this command as its one
 authentication method, of type `terminal`, with the argument
 `configure`.
+
+## When the files are read
+
+The agent reads `config.toml`, `providers.toml`, the files of `providers/`
+and, where the keys are kept in a file, `keys.toml` when its process
+starts, and again when any of them changed: before a session is made,
+resumed or asked its options (`session/new`, `session/resume`,
+`session/options`), and at the start of every turn (a `task` child's
+turns too). The check is the files' metadata; a file that appeared or is
+gone is a change too. Only when something changed is everything read
+again. There is no file watcher.
+
+What is read is one value, replaced whole: the model pairs, the providers
+and their keys, the decision model and the settings a session has with it,
+the search key and what the tools are given, grants, `trusted_projects`,
+`[context]` and `[sandbox]`. The sessions directory and the environment
+stay as they were at the start. A turn that is running keeps what it
+started with through all its steps; the next turn has the new settings,
+grants and sandbox runtime, and keeps the versions of the files the
+session read, its root and its temporary directory; what a person allowed
+in the session stays. A session that has not switched models goes by
+`default_model`, so it moves to a new default with its next turn; one that
+switched keeps its model while it is reached. After a change the model
+list is fetched again, and the sessions that are open are sent their
+options again (`config_option_update`) when they differ from what they
+were.
+
+A changed file that cannot be read or does not parse leaves everything as
+it was: no part of the change is taken, and each session whose turn
+starts then is told once of the change, with a warning `notice` that
+names the file and the error and says that the settings from before are
+used. Once the file is right again, it is read as any change. A file that
+parses is used, with what it gets wrong said on standard error as at the
+start; one that names no usable model is a change like any other, and the
+turn ends saying why. At the process's own start a broken file leaves what
+it held at its default, as before.
+
+A key kept in the operating system's keystore changes no file, so
+`rad-agent configure` writes `providers.toml` again whenever it stored or
+removed a key there; the keystore is not polled. A keystore that does not
+answer a key a reading asks for (it is locked, or not reached) holds the
+reading back only when taking it would lose a key the settings in use
+have: when the reading in use was read with a key of that name. Then
+everything stays as it was, what it says is tried again at the next check
+(a keystore unlocked later changes no file), and a session is told of it
+once while the same change keeps failing. A key the settings in use did
+not have is no loss: the reading is taken as at the start, with that
+provider or the search going without its key, and is not tried again
+until a file changes.
 
 ## What it writes
 

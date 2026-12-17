@@ -111,12 +111,16 @@ fn open_in(
         let permitted = support::permitting("agent", agent).grants.extension;
         config.grants.extension.extend(permitted);
     }
+    let starter = agent
+        .as_ref()
+        .map(|_| std::sync::Arc::new(horizon::process::Starter::default()));
     let (app, shell, _) = support::open_shell(
         width,
         700,
         Opening {
             extensions,
             agent_program: agent.map(std::sync::Arc::new),
+            starter,
             config,
             ..Opening::default()
         },

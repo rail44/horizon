@@ -28,51 +28,10 @@ pub struct PageInfo {
     pub title: Option<String>,
 }
 
-/// The frontmatter's `key: value` lines and where the body starts.
-struct Frontmatter<'a> {
-    entries: Vec<(&'a str, &'a str)>,
-    /// Byte offset of the line after the closing `---`.
-    body_start: usize,
-}
-
-/// Recognizes the same block the Markdown view splits off
-/// (`crates/horizon-markdown`): an opening `---` line (LF or CRLF) and the
-/// first `---` or `...` line after it, so a page's body starts at the same
-/// byte here and in the view.
-fn frontmatter(text: &str) -> Option<Frontmatter<'_>> {
-    let (rest, mut offset) = match text.strip_prefix("---\n") {
-        Some(rest) => (rest, 4),
-        None => (text.strip_prefix("---\r\n")?, 5),
-    };
-    let mut entries = Vec::new();
-    for line in rest.split_inclusive('\n') {
-        offset += line.len();
-        let trimmed = line.trim_end_matches(['\n', '\r']);
-        if trimmed == "---" || trimmed == "..." {
-            return Some(Frontmatter {
-                entries,
-                body_start: offset,
-            });
-        }
-        if let Some((key, value)) = trimmed.split_once(':') {
-            entries.push((key.trim(), value.trim()));
-        }
-    }
-    None
-}
-
-impl<'a> Frontmatter<'a> {
-    fn get(&self, key: &str) -> Option<&'a str> {
-        self.entries
-            .iter()
-            .find(|(k, _)| *k == key)
-            .map(|(_, value)| *value)
-    }
-}
-
 /// A page's `id`, when its frontmatter has a well-formed one.
 pub fn page_id(text: &str) -> Option<Uuid> {
-    let value = frontmatter(text)?.get(ID_KEY)?;
+    let front = horizon_markdown::front_matter(text)?;
+    let value = front.get(ID_KEY)?;
     Uuid::parse_str(value.strip_prefix(URN_UUID)?).ok()
 }
 
@@ -82,7 +41,7 @@ pub fn urn(id: Uuid) -> String {
 
 /// The body below the frontmatter (the whole text when there is none).
 pub fn body(text: &str) -> &str {
-    frontmatter(text).map_or(text, |fm| &text[fm.body_start..])
+    horizon_markdown::front_matter(text).map_or(text, |front| front.body())
 }
 
 /// `text` (which opens with a frontmatter block) with `id` as the block's
@@ -128,7 +87,7 @@ impl Store {
     /// `id` different from the existing page's is refused.
     pub fn write_page(&self, name: &str, text: &str) -> Result<Uuid> {
         let path = self.page_path(name)?;
-        if frontmatter(text).is_none() {
+        if horizon_markdown::front_matter(text).is_none() {
             return Err(WikiError::Invalid(
                 "a page opens with a `---` frontmatter block".into(),
             ));
@@ -211,7 +170,8 @@ impl Store {
                 continue;
             }
             let text = self.read_page(name)?;
-            let title = frontmatter(&text).and_then(|fm| fm.get("title").map(str::to_string));
+            let title = horizon_markdown::front_matter(&text)
+                .and_then(|front| front.scalar("title").map(str::to_string));
             pages.push(PageInfo {
                 name: name.to_string(),
                 id: page_id(&text),
@@ -362,5 +322,26 @@ mod tests {
         let id = store.ensure_page_id("old").unwrap();
         assert_eq!(store.ensure_page_id("old").unwrap(), id);
         assert_eq!(store.list_pages().unwrap()[0].id, Some(id));
+    }
+
+    #[test]
+    fn a_page_list_title_is_unquoted_as_the_view_reads_it() {
+        let (dir, store) = store();
+        std::fs::write(
+            dir.path().join("quoted.md"),
+            "---\ntitle: \"Foo\"\n---\nbody\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("single.md"),
+            "---\ntitle: 'Bar'\n---\nbody\n",
+        )
+        .unwrap();
+        let listed = store.list_pages().unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].name, "quoted");
+        assert_eq!(listed[0].title.as_deref(), Some("Foo"));
+        assert_eq!(listed[1].name, "single");
+        assert_eq!(listed[1].title.as_deref(), Some("Bar"));
     }
 }

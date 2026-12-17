@@ -1,6 +1,6 @@
 //! `web_search` through a search service, behind [`Search`] so another can
 //! stand in. Exa answers it: through its search API with the key
-//! `rad-agent configure` stored for it, read when the agent starts, or
+//! `rad-agent configure` stored for it, read with the configuration, or
 //! without a key through its public MCP server ([`ExaPublic`]), which a
 //! person lets the session reach first. What one call returns of the
 //! results' excerpts is capped in all ([`MAX_TOTAL_CONTENT_CHARACTERS`]).

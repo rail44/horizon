@@ -41,6 +41,13 @@ pub enum SessionAsk {
         was: String,
         is: String,
     },
+    /// The session `id` that `extension` hosts is shown, kept from here
+    /// as one that works where `beside` was started.
+    Open {
+        extension: String,
+        id: String,
+        beside: String,
+    },
 }
 
 /// What the host does to the workspace's sessions for a plugin.
@@ -180,6 +187,8 @@ pub struct Asks {
     pub finder: Option<FinderAsks>,
     /// The agent's program.
     pub agent_program: Option<Arc<crate::agent_program::AgentProgram>>,
+    /// What starts the processes an extension asks for.
+    pub starter: Option<Arc<crate::process::Starter>>,
     /// What the plugin may reach outside the page.
     pub permits: Option<PermitAsks>,
 }

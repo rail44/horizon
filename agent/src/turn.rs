@@ -119,13 +119,23 @@ impl MachineSession for Loaded {
     }
 }
 
+/// Where the session of `folded`, started in `started_in`, works: the
+/// worktree its record says it entered last, else where it was started.
+fn working_root(folded: Option<&Folded>, started_in: &Path) -> PathBuf {
+    folded
+        .and_then(assembly::root)
+        .unwrap_or_else(|| started_in.to_path_buf())
+}
+
 /// The record a turn loads its session from and writes its effects to.
 pub(crate) struct Store {
     pub(crate) id: String,
     pub(crate) record: Record,
     /// The directory the session was started in.
     started_in: PathBuf,
-    places: Places,
+    /// Where the session's place is made from: the grants and the sandbox
+    /// runtime as the configuration has them now.
+    places: Mutex<Places>,
     /// Where the session works: where it was started, or the worktree its
     /// record says it entered last.
     place: Mutex<Arc<Place>>,
@@ -146,16 +156,31 @@ impl Store {
         data: Data,
         client_tools: Option<Arc<ClientTools>>,
     ) -> Self {
-        let place = Arc::new(places.place(id, started_in, started_in));
+        let folded = record.lines().ok().map(|lines| fold(&lines));
+        let root = working_root(folded.as_ref(), started_in);
+        let place = Arc::new(places.place(id, &root, started_in));
         Self {
             id: id.to_string(),
             record,
             started_in: started_in.to_path_buf(),
-            places,
+            places: Mutex::new(places),
             place: Mutex::new(place),
             data: Arc::new(data),
             client_tools,
         }
+    }
+
+    /// Gives the session's place the grants and the sandbox runtime of
+    /// `places`, keeping where it works, its temporary directory and the
+    /// versions of the files it read.
+    pub(crate) fn set_places(&self, places: Places) {
+        let (grants, sandbox) = {
+            let mut held = self.places.lock().unwrap_or_else(PoisonError::into_inner);
+            *held = places;
+            (held.grants_for(&self.started_in), held.sandbox())
+        };
+        let mut place = self.place.lock().unwrap_or_else(PoisonError::into_inner);
+        *place = Arc::new(place.renewed(grants, sandbox));
     }
 
     /// Where the session works now.
@@ -168,12 +193,13 @@ impl Store {
 
     pub(crate) fn load(&self) -> Result<Loaded> {
         let folded = fold(&self.record.lines()?);
-        let root = assembly::root(&folded).unwrap_or_else(|| self.started_in.clone());
+        let root = working_root(Some(&folded), &self.started_in);
         let place = {
             let mut place = self.place.lock().unwrap_or_else(PoisonError::into_inner);
             let canonical = root.canonicalize().unwrap_or_else(|_| root.clone());
             if place.root() != canonical {
-                *place = Arc::new(self.places.place(&self.id, &root, &self.started_in));
+                let places = self.places.lock().unwrap_or_else(PoisonError::into_inner);
+                *place = Arc::new(places.place(&self.id, &root, &self.started_in));
             }
             place.clone()
         };

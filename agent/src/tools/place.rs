@@ -41,15 +41,35 @@ impl Places {
         }
     }
 
-    /// Session `id`'s place, working in `root`; its grants are those of
-    /// `project`, the directory the session was started in.
+    /// Session `id`'s place, working in `root`; its grants are those of the
+    /// repository `project` is in, looked up by its main checkout's top
+    /// level (or `project` itself outside a repository).
     pub(crate) fn place(&self, id: &str, root: &Path, project: &Path) -> Place {
-        let project = (project.canonicalize()).unwrap_or_else(|_| project.to_path_buf());
-        let grants = Grants {
+        Place::new(
+            root,
+            self.grants_for(project),
+            self.sandbox(),
+            self.temp_root.join(id),
+        )
+    }
+
+    /// The grants of the repository `project` is in, looked up by its main
+    /// checkout's top level (or `project` itself outside a repository).
+    pub(crate) fn grants_for(&self, project: &Path) -> Grants {
+        let project = super::worktree::project_root(project).unwrap_or_else(|| {
+            project
+                .canonicalize()
+                .unwrap_or_else(|_| project.to_path_buf())
+        });
+        Grants {
             trees: crate::config::grants::trees_for_project(&self.grants, &project),
             domains: crate::config::grants::domains_for_project(&self.grants, &project),
-        };
-        Place::new(root, grants, self.sandbox.clone(), self.temp_root.join(id))
+        }
+    }
+
+    /// The sandbox runtime.
+    pub(crate) fn sandbox(&self) -> Arc<dyn SandboxRuntime> {
+        self.sandbox.clone()
     }
 }
 
@@ -60,7 +80,7 @@ pub(crate) struct Place {
     temp_dir: PathBuf,
     /// The modification time of each file as the session last read or wrote
     /// it.
-    read: Mutex<HashMap<PathBuf, SystemTime>>,
+    read: Arc<Mutex<HashMap<PathBuf, SystemTime>>>,
     /// Whether `root` is in a repository's primary checkout.
     primary: bool,
 }
@@ -85,7 +105,26 @@ impl Place {
             },
             sandbox,
             temp_dir,
-            read: Mutex::default(),
+            read: Arc::new(Mutex::default()),
+        }
+    }
+
+    /// The same place with `grants` and `sandbox` instead, keeping where it
+    /// works, its temporary directory and the versions of the files it
+    /// read.
+    pub(crate) fn renewed(&self, grants: Grants, sandbox: Arc<dyn SandboxRuntime>) -> Self {
+        Self {
+            primary: self.primary,
+            root: self.root.clone(),
+            grants: Grants {
+                trees: (grants.trees.into_iter())
+                    .map(|tree| tree.canonicalize().unwrap_or(tree))
+                    .collect(),
+                domains: grants.domains,
+            },
+            sandbox,
+            temp_dir: self.temp_dir.clone(),
+            read: self.read.clone(),
         }
     }
 

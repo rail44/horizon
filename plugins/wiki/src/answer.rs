@@ -61,13 +61,14 @@ fn thread(store: &Store, page: Uuid, root: &str) -> Result<Thread, String> {
 /// first prompt; a resumed one has it in its history).
 async fn session_of(store: &Store, root: &str) -> Result<(AgentSession, bool), String> {
     if let Some(id) = store.thread_session(root)
-        && let Ok(session) = sessions::resume(id.clone()).await
+        && let Ok(Some(session)) = sessions::resume(id.clone()).await
     {
         return Ok((session, false));
     }
     let directory = (store.project())
         .ok_or("the wiki does not say which project it is of; open it from the project once")?;
     let session = sessions::start(SessionStart {
+        agent: None,
         directory: directory.to_string_lossy().into_owned(),
         read_only_tools: true,
     })
@@ -112,7 +113,7 @@ async fn answer(store: &Store, page: &str, root: &str) -> Result<(), String> {
                 false => agent::comment_prompt(store, &name, &thread, &asked),
             };
             opening = false;
-            session.prompt(&prompt);
+            session.prompt(prompt).await?;
         }
         let text = loop {
             if let Some(text) = answered.answer {

@@ -889,7 +889,7 @@ fn with_a_markdown_of_another_build() -> (Opened, PathBuf) {
     let named = fixture().to_string_lossy().into_owned();
     let extensions = own();
     assert_eq!(extensions.first(), Some(&component()));
-    assert_eq!(extensions.len(), 8, "{extensions:?}");
+    assert_eq!(extensions.len(), 10, "{extensions:?}");
     let opened = open_with(Opening {
         extensions,
         reload: Some(Box::new(move || {
@@ -942,7 +942,7 @@ fn an_extension_used_from_a_file_is_in_place_of_the_one_of_its_name() {
         Some(("temporary".to_string(), tried))
     );
     assert!(opened.in_chooser("Notebook") && !opened.in_chooser("Markdown"));
-    assert_eq!(opened.extensions().len(), 8);
+    assert_eq!(opened.extensions().len(), 10);
 }
 
 /// A file that is no extension is refused, and nothing changes.
@@ -1360,6 +1360,7 @@ fn an_extension_starts_the_agents_program_and_speaks_with_it() {
         agent_program: Some(Arc::new(horizon::agent_program::AgentProgram::own(
             PathBuf::from("cat"),
         ))),
+        starter: Some(Arc::new(horizon::process::Starter::default())),
         ..Opening::default()
     });
     opened.new_fixture("program");
@@ -1386,6 +1387,7 @@ fn what_an_extension_reaches_for_twice_is_asked_once() {
         agent_program: Some(Arc::new(horizon::agent_program::AgentProgram::own(
             PathBuf::from("cat"),
         ))),
+        starter: Some(Arc::new(horizon::process::Starter::default())),
         ..Opening::default()
     });
     // (Two panes of the view, each starting the program; their states are
@@ -1481,6 +1483,87 @@ fn a_host_an_extension_does_not_name_is_refused_unasked() {
     opened.until("the refusal", || opened.text().contains("not fetched"));
     let text = opened.text();
     assert!(text.contains("HttpRequestDenied"), "{text}");
+    assert!(opened.shell.modal().is_none());
+}
+
+/// A shell with the fixture and the credentials extension, whose requests
+/// are answered by the test: `api.example` answers what it was sent, the
+/// Authorization it came with and its body. The credentials extension
+/// gives `api.example` the key `api`, which its command writes as
+/// `key-of-api`; its person has permitted the host and the command's
+/// program.
+fn the_fixture_with_credentials() -> Opened {
+    let fetcher: horizon::fetch::Fetcher = Arc::new(|request| {
+        let said = format!(
+            "{} {} {} {}",
+            request.method(),
+            request.uri(),
+            (request.headers().get("authorization"))
+                .map(|value| value.to_str().unwrap().to_string())
+                .unwrap_or_default(),
+            String::from_utf8_lossy(request.body()),
+        );
+        let (sent, body) = tokio::sync::mpsc::unbounded_channel();
+        sent.send(said.into_bytes()).unwrap();
+        Ok(http::Response::new(body))
+    });
+    let mut config = horizon_config::RawConfig::default();
+    let grant = horizon_config::RawExtensionGrant {
+        fetch: vec!["api.example".to_string()],
+        start: vec!["sh".to_string()],
+    };
+    config
+        .grants
+        .extension
+        .insert("credentials".to_string(), grant);
+    let settings: toml::Table = toml::from_str(
+        r#"
+        command = ["sh", "-c", "printf 'key-of-%s\n' \"$1\"", "sh"]
+        hosts = { "api.example" = "api" }
+        "#,
+    )
+    .expect("the settings");
+    config.extension.insert("credentials".to_string(), settings);
+    open_with(Opening {
+        extensions: vec![fixture(), built("credentials")],
+        agent_program: Some(Arc::new(horizon::agent_program::AgentProgram::own(
+            PathBuf::from("cat"),
+        ))),
+        starter: Some(Arc::new(horizon::process::Starter::default())),
+        fetcher: Some(fetcher),
+        config,
+        ..Opening::default()
+    })
+}
+
+/// A request another extension gives the credentials extension is sent
+/// with the key its command gives for the host, the extension that gave
+/// it having no leave to reach the network of its own.
+#[test]
+fn the_credentials_extension_sends_a_request_with_the_key_of_its_host() {
+    let opened = the_fixture_with_credentials();
+    opened.new_fixture("credentialed");
+    opened.until("the answer", || opened.text().contains("answered"));
+    let text = opened.text();
+    assert!(
+        text.contains("answered 200 POST https://api.example/ask Bearer key-of-api question"),
+        "{text}"
+    );
+    assert!(opened.shell.modal().is_none());
+}
+
+/// A host the credentials extension has no key of is refused, and nothing
+/// is asked of its person.
+#[test]
+fn the_credentials_extension_refuses_a_host_it_has_no_key_of() {
+    let opened = the_fixture_with_credentials();
+    opened.new_fixture("credentialed-elsewhere");
+    opened.until("the refusal", || opened.text().contains("not sent"));
+    let text = opened.text();
+    assert!(
+        text.contains("elsewhere.example has no key in [extension.credentials.hosts]"),
+        "{text}"
+    );
     assert!(opened.shell.modal().is_none());
 }
 
@@ -1811,7 +1894,11 @@ fn what_an_extensions_command_answers_or_refuses_is_the_answer() {
 /// own, which is given too. The agent reads its places from the
 /// environment it inherits: a test that calls this is the only one in its
 /// process.
-fn offline_agent() -> (PathBuf, Arc<horizon::agent_program::AgentProgram>) {
+fn offline_agent() -> (
+    PathBuf,
+    Arc<horizon::agent_program::AgentProgram>,
+    Arc<horizon::process::Starter>,
+) {
     let root = support::package_dir();
     let program = root.join("target/debug/rad-agent");
     assert!(
@@ -1841,11 +1928,12 @@ fn offline_agent() -> (PathBuf, Arc<horizon::agent_program::AgentProgram>) {
         std::env::set_var("RAD_AGENT_SESSIONS_DIR", dir.join("sessions"));
         std::env::set_var("XDG_DATA_HOME", dir.join("data"));
     }
-    let program = Arc::new(horizon::agent_program::AgentProgram {
+    let program = Arc::new(horizon::agent_program::AgentProgram::own(program));
+    let starter = Arc::new(horizon::process::Starter {
         log: Some(dir.join("agent.log")),
-        ..horizon::agent_program::AgentProgram::own(program)
+        ..horizon::process::Starter::default()
     });
-    (dir, program)
+    (dir, program, starter)
 }
 
 /// An agent session of the workspace, through the agent extension that
@@ -1854,7 +1942,7 @@ fn offline_agent() -> (PathBuf, Arc<horizon::agent_program::AgentProgram>) {
 /// with it from the command line, told `hello`: the shell, the agent's
 /// directory, the agent's name for the session and the workspace's.
 fn an_agent_session() -> (Opened, PathBuf, String, SessionId) {
-    let (dir, program) = offline_agent();
+    let (dir, program, starter) = offline_agent();
     let mut config = support::permitting("agent", &program);
     let entry = toml::to_string(&toml::Table::from_iter([(
         "command".to_string(),
@@ -1866,12 +1954,13 @@ fn an_agent_session() -> (Opened, PathBuf, String, SessionId) {
         extensions: vec![built("agent"), built("sessions")],
         config,
         agent_program: Some(program),
+        starter: Some(starter),
         ..Opening::default()
     });
     let answer = opened.answered(
         "new",
         serde_json::json!({
-            "plugin": "agent", "named": { "agent": "offline-acp", "prompt": "hello" }, "directory": "/tmp",
+            "plugin": "agent", "arguments": ["offline-acp"], "named": { "prompt": "hello" }, "directory": "/tmp",
             "activate": true,
         }),
     );
@@ -1951,11 +2040,12 @@ fn an_agent_session_terminated_is_let_go_of() {
 /// and not asked for again.
 #[test]
 fn an_agent_session_the_agent_has_not_is_out_of_reach() {
-    let (_dir, program) = offline_agent();
+    let (_dir, program, starter) = offline_agent();
     let opened = open_with(Opening {
         extensions: vec![built("agent")],
         config: support::permitting("agent", &program),
         agent_program: Some(program),
+        starter: Some(starter),
         ..Opening::default()
     });
     let gone = SessionId::new();
@@ -1976,11 +2066,12 @@ fn an_agent_session_the_agent_has_not_is_out_of_reach() {
 /// instance started, and is sent to there.
 #[test]
 fn an_agent_session_goes_on_when_its_extension_is_used_from_a_file() {
-    let (dir, program) = offline_agent();
+    let (dir, program, starter) = offline_agent();
     let opened = open_with(Opening {
         extensions: vec![built("agent")],
         config: support::permitting("agent", &program),
         agent_program: Some(program),
+        starter: Some(starter),
         ..Opening::default()
     });
     let answer = opened.answered(
@@ -2038,11 +2129,12 @@ fn an_agent_session_goes_on_when_its_extension_is_used_from_a_file() {
 /// keeps the session, its title what it was first sent.
 #[test]
 fn the_agent_extension_starts_a_session_another_extension_prompts() {
-    let (dir, program) = offline_agent();
+    let (dir, program, starter) = offline_agent();
     let opened = open_with(Opening {
         extensions: vec![fixture(), built("agent")],
         config: support::permitting("agent", &program),
         agent_program: Some(program),
+        starter: Some(starter),
         ..Opening::default()
     });
     opened.new_fixture("agent");
@@ -2068,6 +2160,70 @@ fn the_agent_extension_starts_a_session_another_extension_prompts() {
             .is_some_and(|summary| summary.title == "hello")
     });
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A shell with the fixture and the agent extension, whose default agent
+/// is `cat`, which answers nothing. With `named`, the settings name the
+/// scripted agent as `other`.
+fn the_fixture_with_agents(named: bool) -> Opened {
+    let scripted =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/horizon-scripted-agent");
+    assert!(
+        scripted.is_file(),
+        "no {}: run `cargo build --workspace` first",
+        scripted.display()
+    );
+    let scripted = scripted.to_string_lossy().into_owned();
+    let mut config = horizon_config::RawConfig::default();
+    let grant = horizon_config::RawExtensionGrant {
+        start: vec![scripted.clone()],
+        ..Default::default()
+    };
+    config.grants.extension.insert("agent".to_string(), grant);
+    if named {
+        let command = [&scripted, "--name", "other", "--session", "other-session"];
+        let entry = toml::to_string(&toml::Table::from_iter([(
+            "command".to_string(),
+            toml::Value::from(command.to_vec()),
+        )]))
+        .unwrap();
+        support::name_agent(&mut config, "other", &entry);
+    }
+    open_with(Opening {
+        extensions: vec![fixture(), built("agent")],
+        config,
+        agent_program: Some(Arc::new(horizon::agent_program::AgentProgram::own(
+            PathBuf::from("cat"),
+        ))),
+        starter: Some(Arc::new(horizon::process::Starter::default())),
+        ..Opening::default()
+    })
+}
+
+/// Another extension starts a session of the agent it names, where the
+/// settings name several: the scripted agent `other`, not the default.
+#[test]
+fn another_extension_starts_a_session_of_the_agent_it_names() {
+    let opened = the_fixture_with_agents(true);
+    opened.new_fixture("agent-other");
+    opened.until("the session", || {
+        let text = opened.text();
+        text.contains("session ") || text.contains("refused")
+    });
+    let text = opened.text();
+    // (The default agent is `cat`: a session there is, is the named
+    // agent's.)
+    assert!(!text.contains("refused"), "{text}");
+}
+
+/// An agent the settings do not name is refused to another extension.
+#[test]
+fn an_agent_the_settings_do_not_name_is_refused_to_another_extension() {
+    let opened = the_fixture_with_agents(false);
+    opened.new_fixture("agent-other");
+    opened.until("the refusal", || opened.text().contains("refused"));
+    let text = opened.text();
+    assert!(text.contains("no agent is named `other`"), "{text}");
 }
 
 /// The fixture's view `named`, on `rows`, in a pane of its own with the

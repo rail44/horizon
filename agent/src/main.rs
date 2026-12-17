@@ -29,13 +29,8 @@ fn main() -> anyhow::Result<()> {
         }
         _ => anyhow::bail!("usage: rad-agent [{}]", configure::COMMAND),
     }
-    // The keystore is asked before the runtime starts: it waits on its own.
-    let keys = rad_agent::keys::open(&home);
-    let config = config::read(path.as_deref());
-    let start = rad_agent::Start::read(&config, var, &home, keys.as_ref());
-    if let Err(unreached) = &start.model {
-        eprintln!("rad-agent: no model to run on: {}", unreached.why);
-    }
+    let keys: std::sync::Arc<dyn rad_agent::Keys> = std::sync::Arc::new(rad_agent::keys::Keystore);
+    let start = rad_agent::Start::read(path, var, &home, keys);
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?

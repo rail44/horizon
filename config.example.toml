@@ -229,7 +229,7 @@ cyan = "#56b6c2"
 # is always there and the default: the first in the list, and what the
 # wiki's sessions are of. An entry named `rad-agent` starts it from its
 # command instead. With more than one agent, a new agent session asks
-# which it is of, in this order; `horizon new agent --agent <name>` names
+# which it is of, in this order; `horizon new agent <name>` names
 # one. A package fetched by its runner (pnpm dlx, npx) is best given with
 # its version: unpinned, each start resolves it again, and a new release
 # is taken without a word.
