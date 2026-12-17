@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::instructions;
 use crate::judge::{self, Definition, Judge};
-use crate::parts::{Pick, Set, Setting, SettingValue, Settings, Show};
+use crate::parts::{Calls, Pick, Set, Setting, SettingValue, Settings, Show};
 use crate::record::{Folded, Record, State};
 use crate::tools::{Group, HasPlace, Reach};
 
@@ -136,8 +136,10 @@ pub(crate) struct Tiers {
     /// The instructions the project's files give, as the judge is told
     /// them.
     instructions: Option<String>,
-    /// What shows the session's client what the judge decided.
+    /// What shows the session's client the judge at work.
     show: Show,
+    /// How the client is shown the calls it judges.
+    calls: Calls,
 }
 
 impl Tiers {
@@ -147,6 +149,7 @@ impl Tiers {
         groups: Vec<Arc<dyn Group>>,
         instructions: Option<String>,
         show: Show,
+        calls: Calls,
     ) -> Self {
         Self {
             judge,
@@ -154,6 +157,7 @@ impl Tiers {
             groups,
             instructions,
             show,
+            calls,
         }
     }
 
@@ -191,13 +195,15 @@ impl Tiers {
             human_decisions: judge::Decided::of(conversation),
             project_instructions: self.instructions.clone(),
         };
+        // The person is shown the judge at work on the call, and what it
+        // answered, whether the call runs or is put to them.
+        let title = judge::title_of(request, &self.calls);
+        let reviewing = judge::Reviewing::start(&self.show, &request.id, title);
         let verdict = judge.review(&request.id, &call).await;
         let allowed = verdict.allowed;
         // A verdict that is not kept still decides the call.
         let _ = self.record.keep(State::of(judge::PART, &verdict));
-        // The person is told the judge looked at the call, and what it
-        // answered, whether the call runs or is put to them.
-        (self.show)(verdict.shown());
+        reviewing.decided(&verdict);
         if allowed {
             ApprovalDecision::Allow
         } else {
@@ -442,6 +448,7 @@ pub(crate) fn step<'a>(
         groups,
         instructions,
         turn.run.show.clone(),
+        crate::assembly::calls(&turn.run.services),
     );
     oi_kit_agent::machine::Step::Operation(Arc::new(
         oi_kit_agent::tool_approval::ToolApprovalOperation::new(Arc::new(tiers)),

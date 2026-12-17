@@ -1,7 +1,7 @@
 //! What a session's parts show its client, and when they are asked to
 //! (docs/agent-oikit-runtime-design.md, "部品とクライアント"): a part says
 //! what it shows in the units of ACP itself (a terminal, a child session,
-//! the session's title, a notice, the background list), and the ACP side
+//! the session's title, a call, a notice, the background list), and the ACP side
 //! sends each as ACP has it without knowing which part it came from.
 
 use std::any::{Any, TypeId};
@@ -25,7 +25,18 @@ pub(crate) enum Shown {
     Title(String),
     /// Where the session works changed: the client reads it again.
     Moved,
-    /// Something the person is told.
+    /// What the part does itself, shown as one of the session's tool calls:
+    /// shown again under the same id, it is that one, changed.
+    Call {
+        id: String,
+        call: Call,
+        state: CallState,
+        /// What it was given.
+        input: serde_json::Value,
+        /// What came of it, once something has.
+        text: Option<String>,
+    },
+    /// Something the person is told that no call or message holds.
     Notice {
         severity: Severity,
         title: String,
@@ -51,6 +62,15 @@ pub(crate) enum Terminal {
         exit_code: Option<i32>,
         signal: Option<String>,
     },
+}
+
+/// Where a call a part shows is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CallState {
+    Running,
+    Done,
+    Failed,
+    Cancelled,
 }
 
 /// How much a notice matters.
@@ -96,6 +116,7 @@ pub(crate) enum Kind {
     Execute,
     Search,
     Fetch,
+    Think,
     Other,
 }
 

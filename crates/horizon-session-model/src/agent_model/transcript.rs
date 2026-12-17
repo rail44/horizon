@@ -228,6 +228,8 @@ enum CallClass {
     Edit,
     Run,
     Query,
+    /// What the agent did itself between its calls, which counts as none.
+    Think,
 }
 
 fn class_of(kind: ToolKind) -> CallClass {
@@ -235,6 +237,7 @@ fn class_of(kind: ToolKind) -> CallClass {
         ToolKind::Read => CallClass::Read,
         ToolKind::Edit | ToolKind::Delete | ToolKind::Move => CallClass::Edit,
         ToolKind::Execute => CallClass::Run,
+        ToolKind::Think => CallClass::Think,
         _ => CallClass::Query,
     }
 }
@@ -270,6 +273,7 @@ pub fn aggregate_receipt(tool_calls: &[ToolCallView]) -> ReceiptAggregate {
                 false => read_paths.extend(call.files.iter().cloned()),
             },
             CallClass::Query => aggregate.query_count += 1,
+            CallClass::Think => {}
         }
     }
 

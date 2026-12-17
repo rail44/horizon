@@ -14,10 +14,12 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
 use std::time::Instant;
 
+use oi_kit_provider_types::conversation::message::ToolRequest;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::decision::{Answer, Decisions, NoulCriteria, Question, Request};
-use crate::parts::{Severity, Shown};
+use crate::parts::{self, CallState, Calls, Kind, Show, Shown};
 use crate::record::Folded;
 
 mod call;
@@ -147,31 +149,17 @@ pub(crate) struct Verdict {
 }
 
 impl Verdict {
-    /// What a person is told of this verdict: whether the call ran, and
-    /// what the model answered, or why it did not.
-    pub(crate) fn shown(&self) -> Shown {
-        let (severity, title) = match (&self.error, self.allowed) {
-            (Some(_), _) => (
-                Severity::Warning,
-                "The judge could not decide; a person is asked",
-            ),
-            (None, true) => (Severity::Info, "The judge let this call run"),
-            (None, false) => (
-                Severity::Info,
-                "The judge did not clear this call; a person is asked",
-            ),
+    /// The judge's call as this verdict ends it, for the call `title`
+    /// titles: whether that call ran, and what the model answered, or why
+    /// it did not.
+    pub(crate) fn shown(&self, title: &str) -> Shown {
+        let (state, says) = match (self.allowed, &self.error) {
+            (true, _) => (CallState::Done, "Judge allowed"),
+            (false, None) => (CallState::Done, "Judge asks a person"),
+            (false, Some(_)) => (CallState::Failed, "Judge could not decide"),
         };
-        Shown::Notice {
-            severity,
-            title: title.to_string(),
-            description: format!(
-                "`{}`: {} ({}; {})",
-                self.tool,
-                self.answered(),
-                self.model,
-                self.took()
-            ),
-        }
+        let text = format!("{} ({}; {})", self.answered(), self.model, self.took());
+        call(&self.tool_call_id, says, title, state, Some(text))
     }
 
     /// What a person is told of a call this verdict did not clear, as the
@@ -211,6 +199,86 @@ impl Verdict {
         match self.latency_ms {
             0..1000 => format!("{} ms", self.latency_ms),
             ms => format!("{:.1} s", ms as f64 / 1000.0),
+        }
+    }
+}
+
+/// The judge's own call about the call `tool_call_id`, which `title`
+/// titles: what it `says` of it first, as a title is cut at its end.
+fn call(
+    tool_call_id: &str,
+    says: &str,
+    title: &str,
+    state: CallState,
+    text: Option<String>,
+) -> Shown {
+    Shown::Call {
+        id: format!("judge-{tool_call_id}"),
+        call: parts::Call::of(format!("{says}: {title}"), Kind::Think),
+        state,
+        // (The call it is about: nothing of ACP's names one from another.)
+        input: serde_json::json!({ "toolCallId": tool_call_id }),
+        text,
+    }
+}
+
+/// How the client is shown the call `request` asks for, by its title.
+pub(crate) fn title_of(request: &ToolRequest, calls: &Calls) -> String {
+    match &request.tool_call {
+        Ok(call) => {
+            let input = Value::Object(call.arguments.clone().unwrap_or_default());
+            calls.shown(&call.name, &input).title
+        }
+        Err(_) => request.id.clone(),
+    }
+}
+
+/// The judge at work on a call, as the client is shown it: from its start
+/// to its verdict, or stopped, when it is let go of before one.
+pub(crate) struct Reviewing<'a> {
+    show: &'a Show,
+    tool_call_id: &'a str,
+    title: String,
+    decided: bool,
+}
+
+impl<'a> Reviewing<'a> {
+    /// Shows the client that the judge starts on the call `tool_call_id`,
+    /// which `title` titles.
+    pub(crate) fn start(show: &'a Show, tool_call_id: &'a str, title: String) -> Self {
+        show(call(
+            tool_call_id,
+            "Judge reviewing",
+            &title,
+            CallState::Running,
+            None,
+        ));
+        Self {
+            show,
+            tool_call_id,
+            title,
+            decided: false,
+        }
+    }
+
+    /// Shows the client `verdict`, what the judge decided.
+    pub(crate) fn decided(mut self, verdict: &Verdict) {
+        self.decided = true;
+        (self.show)(verdict.shown(&self.title));
+    }
+}
+
+impl Drop for Reviewing<'_> {
+    /// The turn was stopped while the judge was asked.
+    fn drop(&mut self) {
+        if !self.decided {
+            (self.show)(call(
+                self.tool_call_id,
+                "Judge stopped",
+                &self.title,
+                CallState::Cancelled,
+                None,
+            ));
         }
     }
 }
@@ -321,45 +389,70 @@ mod tests {
             error: error.map(str::to_string),
             latency_ms: 12,
         };
+        let told = |shown: Shown| match shown {
+            Shown::Call {
+                call, state, text, ..
+            } => (call.title, state, text.unwrap()),
+            shown => panic!("not a call: {shown:?}"),
+        };
         assert_eq!(
-            verdict(true, None).shown(),
-            Shown::Notice {
-                severity: Severity::Info,
-                title: "The judge let this call run".into(),
-                description: "`bash`: harmful 0.05, unrequested 0.90 (clef; 12 ms)".into(),
-            }
+            told(verdict(true, None).shown("Run ls")),
+            (
+                "Judge allowed: Run ls".into(),
+                CallState::Done,
+                "harmful 0.05, unrequested 0.90 (clef; 12 ms)".into(),
+            )
         );
         assert_eq!(
-            verdict(false, None).shown(),
-            Shown::Notice {
-                severity: Severity::Info,
-                title: "The judge did not clear this call; a person is asked".into(),
-                description: "`bash`: harmful 0.05, unrequested 0.90 (clef; 12 ms)".into(),
-            }
+            told(verdict(false, None).shown("Run ls")),
+            (
+                "Judge asks a person: Run ls".into(),
+                CallState::Done,
+                "harmful 0.05, unrequested 0.90 (clef; 12 ms)".into(),
+            )
         );
         assert_eq!(
             verdict(false, None).escalation(),
             "The judge did not clear this call: harmful 0.05, unrequested 0.90 (clef; 12 ms)."
         );
+        let unanswered = Some("the decision model did not answer");
         assert_eq!(
-            verdict(false, Some("the decision model did not answer")).shown(),
-            Shown::Notice {
-                severity: Severity::Warning,
-                title: "The judge could not decide; a person is asked".into(),
-                description: "`bash`: the decision model did not answer (clef; 12 ms)".into(),
-            }
+            told(verdict(false, unanswered).shown("Run ls")),
+            (
+                "Judge could not decide: Run ls".into(),
+                CallState::Failed,
+                "the decision model did not answer (clef; 12 ms)".into(),
+            )
         );
         assert_eq!(
-            verdict(false, Some("the decision model did not answer")).escalation(),
+            verdict(false, unanswered).escalation(),
             "The judge could not decide: the decision model did not answer (clef; 12 ms)."
         );
         // A wait past a second is said in seconds.
         let mut slow = verdict(false, Some("timed out"));
         slow.latency_ms = 61_000;
-        let Shown::Notice { description, .. } = slow.shown() else {
-            unreachable!("a notice")
-        };
-        assert_eq!(description, "`bash`: timed out (clef; 61.0 s)");
+        assert_eq!(told(slow.shown("Run ls")).2, "timed out (clef; 61.0 s)");
+    }
+
+    #[test]
+    fn a_review_let_go_of_before_its_verdict_is_shown_stopped() {
+        let shown: Arc<std::sync::Mutex<Vec<Shown>>> = Arc::default();
+        let keeps = shown.clone();
+        let show: Show = Arc::new(move |shown| keeps.lock().unwrap().push(shown));
+        drop(Reviewing::start(&show, "call_1", "Run ls".into()));
+        let states: Vec<_> = (shown.lock().unwrap().iter())
+            .map(|shown| match shown {
+                Shown::Call { id, state, .. } => (id.clone(), *state),
+                shown => panic!("not a call: {shown:?}"),
+            })
+            .collect();
+        assert_eq!(
+            states,
+            [
+                ("judge-call_1".to_string(), CallState::Running),
+                ("judge-call_1".to_string(), CallState::Cancelled),
+            ]
+        );
     }
 
     #[test]

@@ -133,7 +133,8 @@ pub(crate) fn replay(folded: &Folded, root: &Path, calls: &Calls) -> Vec<v2::Ses
                     MessageContent::ToolRequest(request) => {
                         let mut updates = vec![super::tool_calls::requested(request, root, calls)];
                         if let Some(verdict) = judged.get(&request.id) {
-                            updates.extend(shown(&verdict.shown()));
+                            let title = crate::judge::title_of(request, calls);
+                            updates.extend(shown(&verdict.shown(&title)));
                         }
                         updates
                     }
@@ -303,6 +304,13 @@ pub(crate) fn shown(shown: &Shown) -> Option<v2::SessionUpdate> {
             v2::SessionUpdate::SessionInfoUpdate(v2::SessionInfoUpdate::new().title(title.clone()))
         }
         Shown::Moved => moved(),
+        Shown::Call {
+            id,
+            call,
+            state,
+            input,
+            text,
+        } => super::tool_calls::own(id, call, *state, input, text.as_deref()),
         Shown::Notice {
             severity,
             title,

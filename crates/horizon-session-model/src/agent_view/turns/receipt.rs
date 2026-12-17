@@ -24,7 +24,9 @@ pub fn humanize_duration(elapsed: Duration) -> String {
 /// commands · {n} searches`, only the non-zero parts. The aggregate counts
 /// the calls that succeeded; a call still running or failed is counted by
 /// its tool as well. Calls that never ran (denied, cancelled) count only
-/// in the `{n} calls` fallback for a burst with nothing else to say.
+/// in the `{n} calls` fallback for a burst with nothing else to say. What
+/// the agent did itself between them (`think`: the judge's verdicts) is not
+/// counted.
 pub fn receipt_summary(calls: &[ToolCallView]) -> String {
     let aggregate = aggregate_receipt(calls);
     let mut reads = aggregate.read_file_count;
@@ -39,6 +41,7 @@ pub fn receipt_summary(calls: &[ToolCallView]) -> String {
             ToolKind::Read => reads += 1,
             ToolKind::Edit | ToolKind::Delete | ToolKind::Move => edits += call.files.len().max(1),
             ToolKind::Execute => runs += 1,
+            ToolKind::Think => {}
             _ => searches += 1,
         }
     }
@@ -56,7 +59,11 @@ pub fn receipt_summary(calls: &[ToolCallView]) -> String {
         parts.push(pluralize(searches, "search", "searches"));
     }
     if parts.is_empty() {
-        return pluralize(calls.len(), "call", "calls");
+        let counted = (calls.iter())
+            .filter(|call| call.kind != ToolKind::Think)
+            .count();
+        let counted = if counted == 0 { calls.len() } else { counted };
+        return pluralize(counted, "call", "calls");
     }
     parts.join(" · ")
 }
@@ -122,6 +129,34 @@ mod tests {
         assert_eq!(
             receipt_summary(&tool_calls),
             "Read 1 file · Edited 1 file · Ran 1 command · 2 searches"
+        );
+    }
+
+    #[test]
+    fn what_the_agent_did_itself_counts_as_no_call() {
+        let call = |kind, outcome| ToolCallView {
+            occurrence_id: "c".into(),
+            request_index: 0,
+            result_index: None,
+            title: "t".into(),
+            kind,
+            files: Vec::new(),
+            outcome,
+        };
+        let judged = |outcome| call(ToolKind::Think, Some(outcome));
+        let ran = call(ToolKind::Execute, Some(ToolOutcome::Succeeded));
+        assert_eq!(
+            receipt_summary(&[
+                ran,
+                judged(ToolOutcome::Succeeded),
+                judged(ToolOutcome::Failed)
+            ]),
+            "Ran 1 command"
+        );
+        let denied = call(ToolKind::Execute, Some(ToolOutcome::Denied));
+        assert_eq!(
+            receipt_summary(&[denied, judged(ToolOutcome::Succeeded)]),
+            "1 call"
         );
     }
 

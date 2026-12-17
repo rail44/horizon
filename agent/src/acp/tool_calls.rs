@@ -7,7 +7,7 @@ use agent_client_protocol::v2::schema as v2;
 use oi_kit_provider_types::conversation::message::{ToolRequest, ToolResponse};
 use serde_json::Value;
 
-use crate::parts::{Calls, Kind};
+use crate::parts::{Call, CallState, Calls, Kind};
 use crate::tools::output::{CANCELLED, INTERRUPTED, PATCH_META};
 
 /// A call the model asked for, waiting to run, shown as `calls` say.
@@ -23,6 +23,31 @@ pub(crate) fn requested(request: &ToolRequest, root: &Path, calls: &Calls) -> v2
             .kind(kind(shown.kind))
             .locations(locations(root, &shown.paths))
             .raw_input(input);
+    }
+    v2::SessionUpdate::ToolCallUpdate(update)
+}
+
+/// What a part does itself, as a call of its own: `call`, given `input`,
+/// with the `text` that came of it.
+pub(crate) fn own(
+    id: &str,
+    call: &Call,
+    state: CallState,
+    input: &Value,
+    text: Option<&str>,
+) -> v2::SessionUpdate {
+    let mut update = v2::ToolCallUpdate::new(id.to_string())
+        .title(call.title.clone())
+        .kind(kind(call.kind))
+        .status(match state {
+            CallState::Running => v2::ToolCallStatus::InProgress,
+            CallState::Done => v2::ToolCallStatus::Completed,
+            CallState::Failed => v2::ToolCallStatus::Failed,
+            CallState::Cancelled => v2::ToolCallStatus::Cancelled,
+        })
+        .raw_input(input.clone());
+    if let Some(text) = text {
+        update = update.content(vec![v2::ContentBlock::from(text.to_string()).into()]);
     }
     v2::SessionUpdate::ToolCallUpdate(update)
 }
@@ -82,6 +107,7 @@ fn kind(kind: Kind) -> v2::ToolKind {
         Kind::Execute => v2::ToolKind::Execute,
         Kind::Search => v2::ToolKind::Search,
         Kind::Fetch => v2::ToolKind::Fetch,
+        Kind::Think => v2::ToolKind::Think,
         Kind::Other => v2::ToolKind::Other,
     }
 }
