@@ -1378,6 +1378,7 @@ dependencies = [
  "blitz-traits",
  "blitz-vibey-script",
  "cursor-icon",
+ "encoding_rs",
  "horizon-drawing",
  "keyboard-types",
  "parley",

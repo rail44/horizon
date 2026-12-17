@@ -124,6 +124,10 @@ fn take_in(output: Output, shown: &Shown, told: &UnboundedSender<String>, wake: 
                 receiving.image(id, format, alpha, (width, height), bytes);
                 continue;
             }
+            FromProgram::ForgetImages => {
+                receiving.forget_images();
+                continue;
+            }
             FromProgram::Picture { commands } => {
                 let scene = receiving.scene(commands);
                 *shown.picture.lock().unwrap() = Newest {
@@ -278,6 +282,11 @@ pub fn draw(
             // each layout, as a terminal's is.)
             let focused = page.has_focus(element) && crate::window::active();
             if focused != laid_out.focused.replace(focused) {
+                // (What an input method says from here on goes elsewhere,
+                // that it composes no more too.)
+                if !focused && laid_out.composing.take() {
+                    laid_out.tell(&ToProgram::Ime(Ime::Disabled));
+                }
                 laid_out.tell(&ToProgram::Focus(focused));
             }
             if let Some(origin) = page.painted_at(element) {

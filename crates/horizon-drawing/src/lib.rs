@@ -26,6 +26,10 @@ mod commands;
 /// The longest a message may be: a longer one is the end of what is read.
 pub const MESSAGE_LIMIT: usize = 256 << 20;
 
+/// The most bytes a font or an image may have, to be sent with what else
+/// its message says.
+const DATA_LIMIT: usize = MESSAGE_LIMIT - 64;
+
 /// What the host tells the program.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToProgram {
@@ -71,6 +75,8 @@ pub enum FromProgram {
         #[serde(with = "serde_bytes")]
         bytes: Vec<u8>,
     },
+    /// No picture from here on names an image sent before.
+    ForgetImages,
     /// The element's whole picture, in place of the one before. The next
     /// waits for [`ToProgram::Painted`].
     Picture {
@@ -262,14 +268,28 @@ fn mapped<F, B, I, G, C, J>(
 pub struct Sending {
     fonts: HashSet<u64>,
     images: HashSet<u64>,
+    /// Whether the host is yet to be told that it needs none of the images
+    /// it has.
+    forgotten: bool,
     last: Vec<Command>,
 }
 
 impl Sending {
+    /// Has the host let go of the images it was sent, before the next
+    /// picture: another page's are others.
+    pub fn forget_images(&mut self) {
+        self.forgotten |= !self.images.is_empty();
+        self.images.clear();
+    }
+
     /// What is to be written for the host to show `scene`: nothing where it
-    /// is the last one again.
+    /// is the last one again. A font or an image too large to be sent is
+    /// left out of it.
     pub fn picture(&mut self, scene: Scene) -> Vec<FromProgram> {
         let mut messages = Vec::new();
+        if std::mem::take(&mut self.forgotten) {
+            messages.push(FromProgram::ForgetImages);
+        }
         let mut commands = Vec::new();
         for command in scene.commands {
             let mut images = Vec::new();
@@ -277,6 +297,9 @@ impl Sending {
             commands.extend(mapped(
                 command,
                 |font: FontData| {
+                    if font.data.data().len() > DATA_LIMIT {
+                        return None;
+                    }
                     let id = font.data.id();
                     if self.fonts.insert(id) {
                         fonts.push(FromProgram::Font {
@@ -292,6 +315,11 @@ impl Sending {
                 |paint| match paint {
                     anyrender::Paint::Solid(color) => Brush::Solid(color),
                     anyrender::Paint::Gradient(gradient) => Brush::Gradient(gradient),
+                    anyrender::Paint::Image(brush)
+                        if brush.image.data.data().len() > DATA_LIMIT =>
+                    {
+                        Brush::Solid(Color::TRANSPARENT)
+                    }
                     anyrender::Paint::Image(brush) => {
                         let image = brush.image;
                         let id = image.data.id();
@@ -336,6 +364,11 @@ pub struct Receiving {
 impl Receiving {
     pub fn font(&mut self, id: u64, bytes: Vec<u8>) {
         self.fonts.insert(id, Blob::new(Arc::new(bytes)));
+    }
+
+    /// Lets go of every image.
+    pub fn forget_images(&mut self) {
+        self.images.clear();
     }
 
     /// Keeps an image, unless its bytes are not as many as its size takes.

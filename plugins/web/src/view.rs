@@ -1,6 +1,6 @@
 //! The address, and the element the program draws.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use horizon_components::Field;
@@ -48,12 +48,15 @@ fn url_of(typed: &str) -> String {
 /// The view of the page at `url`: `on_url` is told where it has gone.
 pub(crate) fn page(url: String, on_url: Callback<String>) -> El {
     let (address, set_address) = signal(url.clone());
+    // Where the page is; and whether another address is being typed.
+    let (at, set_at) = signal(url.clone());
+    let typing = Rc::new(Cell::new(false));
     let (title, set_title) = signal(String::new());
     let (said, set_said) = signal("starting".to_string());
     let page = el("div").class(styles::PAGE);
     let drawing = Rc::new(RefCell::new(None::<Drawing>));
 
-    let drawn = drawing.clone();
+    let (drawn, typed_over) = (drawing.clone(), typing.clone());
     horizon_ui::guest::spawn(async move {
         // (Held while the view is there: let go of, the program ends.)
         let process = match process::start("web".to_string(), program(), false).await {
@@ -72,10 +75,13 @@ pub(crate) fn page(url: String, on_url: Callback<String>) -> El {
                 continue;
             };
             let text = |name: &str| words[name].as_str().unwrap_or_default().to_string();
-            let at = text("url");
-            if !at.is_empty() {
-                set_address.set(at.clone());
-                on_url.run(at);
+            let now = text("url");
+            if !now.is_empty() && now != at.get_untracked() {
+                if !typed_over.get() {
+                    set_address.set(now.clone());
+                }
+                set_at.set(now.clone());
+                on_url.run(now);
             }
             set_title.set(text("title"));
             set_said.set(
@@ -91,12 +97,15 @@ pub(crate) fn page(url: String, on_url: Callback<String>) -> El {
     });
 
     let typed = el("input").attr("type", "text");
+    let (typed_on, left, gone) = (typing.clone(), typing.clone(), typing);
+    typed.on("focusout", move |_| left.set(false));
     typed.on("keydown", move |event| {
         if let DomEventData::KeyDown(key) = &event.data
             && key.key == Key::Named(NamedKey::Enter)
             && !key.is_composing
             && let Some(drawing) = &*drawing.borrow()
         {
+            gone.set(false);
             let url = url_of(&address.get_untracked());
             drawing.tell(&json!({ "go": url }).to_string());
             page.focus();
@@ -106,7 +115,10 @@ pub(crate) fn page(url: String, on_url: Callback<String>) -> El {
         input: typed,
         prompt: None,
         value: Some(address),
-        on_input: Some(Callback::new(move |now| set_address.set(now))),
+        on_input: Some(Callback::new(move |now| {
+            typed_on.set(true);
+            set_address.set(now);
+        })),
     };
     el("div")
         .class(styles::WEB)
@@ -118,7 +130,7 @@ pub(crate) fn page(url: String, on_url: Callback<String>) -> El {
         )
         .child(page)
         .title(move || match title.get() {
-            title if title.is_empty() => address.get(),
+            title if title.is_empty() => at.get(),
             title => title,
         })
 }

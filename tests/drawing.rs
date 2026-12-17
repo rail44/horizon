@@ -9,9 +9,11 @@
 //! `scripts/web-engine.sh build`.
 
 use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use horizon::workspace::{Opening, Shell};
 use horizon_control::contract::EnvelopeBody;
@@ -79,6 +81,42 @@ const TICKING: &str = r#"<!doctype html><title>0</title><style>
     }, 10);
 </script>"#;
 
+/// Asks for a script that comes once the page's link has been followed to
+/// where there is no page.
+const SLOW: &str = r#"<!doctype html><title>Waiting</title><style>
+    body, p { margin: 0; }
+</style><p><a href="missing.html">a link to no page</a></p>
+<script src="slow.js"></script>"#;
+
+/// Leads to a page that comes once one that is not there has been asked for.
+const LEAVING: &str = r#"<!doctype html><title>Leaving</title><style>
+    body, p { margin: 0; }
+</style><p><a href="late.html">a link to a page that comes late</a></p>"#;
+
+/// Names a script that never comes, before one of its own.
+const WITHOUT_A_SCRIPT: &str = r#"<!doctype html><title>Waiting</title>
+<script async src="never"></script>
+<script>document.querySelector("title").textContent = "Run";</script>"#;
+
+/// Reads what never comes.
+const WITHOUT_A_READING: &str = r#"<!doctype html><title>Waiting</title><script>
+    const say = (what) => { document.querySelector("title").textContent = what; };
+    fetch("never").then(() => say("read"), () => say("refused"));
+</script>"#;
+
+/// "日本" as its title, and "語" from its script, in Shift_JIS.
+const SHIFT_JIS: &[u8] = b"<!doctype html><!-- <meta charset=euc-jp> -->\
+    <meta http-equiv='Content-Type' content='text/html; charset=Shift_JIS'>\
+    <title>\x93\xfa\x96\x7b</title><script src='shift_jis.js'></script>";
+const SHIFT_JIS_SCRIPT: &[u8] = b"document.querySelector('title').textContent += '\x8c\xea';";
+
+/// A picture, and a link to the page itself.
+const PICTURED: &str = r#"<!doctype html><title>Pictured</title><style>
+    body, p { margin: 0; }
+    img { display: block; width: 100px; height: 100px; }
+</style><p><a href="pictured.html?again">again</a></p>
+<img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==">"#;
+
 /// What the document asks of the window, in place of one.
 #[derive(Default)]
 struct Asked {
@@ -144,38 +182,74 @@ fn served(other: &str) -> String {
     let script = SCRIPT.replace("OTHER", other);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
+    let missed = Arc::new(AtomicBool::new(false));
     std::thread::spawn(move || {
         for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let mut asked = String::new();
-            let mut lines = BufReader::new(&stream);
-            let _ = lines.read_line(&mut asked);
-            // (The rest of the request, to its empty line.)
-            let mut line = String::new();
-            while lines.read_line(&mut line).is_ok_and(|read| read > 2) {
-                line.clear();
-            }
-            let path = asked.split([' ', '?']).nth(1).unwrap_or_default();
-            let (kind, body) = match path {
-                "/second.html" => (
-                    "text/html",
-                    "<!doctype html><title>Second</title><p>the second page",
-                ),
-                "/scripted.html" => ("text/html", SCRIPTED),
-                "/ticking.html" => ("text/html", TICKING),
-                "/script.js" => ("text/javascript", script.as_str()),
-                "/word" => ("text/plain", "read"),
-                _ => ("text/html", PAGE),
-            };
-            let _ = write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
-                 Connection: close\r\n\r\n{body}",
-                body.len(),
-            );
+            let (script, missed) = (script.clone(), missed.clone());
+            std::thread::spawn(move || answer(&stream.unwrap(), &script, &missed));
         }
     });
     format!("http://{address}")
+}
+
+/// Answers what `stream` asks for. `missed` is whether a page that is not
+/// there has been asked for.
+fn answer(mut stream: &TcpStream, script: &str, missed: &AtomicBool) {
+    let mut asked = String::new();
+    let mut lines = BufReader::new(stream);
+    let _ = lines.read_line(&mut asked);
+    // (The rest of the request, to its empty line.)
+    let mut line = String::new();
+    while lines.read_line(&mut line).is_ok_and(|read| read > 2) {
+        line.clear();
+    }
+    let path = asked.split([' ', '?']).nth(1).unwrap_or_default();
+    let mut status = "200 OK";
+    let (kind, body) = match path {
+        "/second.html" => (
+            "text/html",
+            &b"<!doctype html><title>Second</title><p>the second page"[..],
+        ),
+        "/scripted.html" => ("text/html", SCRIPTED.as_bytes()),
+        "/ticking.html" => ("text/html", TICKING.as_bytes()),
+        "/slow.html" => ("text/html", SLOW.as_bytes()),
+        "/leaving.html" => ("text/html", LEAVING.as_bytes()),
+        "/without_a_script.html" => ("text/html", WITHOUT_A_SCRIPT.as_bytes()),
+        "/without_a_reading.html" => ("text/html", WITHOUT_A_READING.as_bytes()),
+        "/shift_jis.html" => ("text/html", SHIFT_JIS),
+        "/pictured.html" => ("text/html", PICTURED.as_bytes()),
+        "/script.js" => ("text/javascript", script.as_bytes()),
+        "/shift_jis.js" => ("text/javascript", SHIFT_JIS_SCRIPT),
+        "/slow.js" | "/late.html" => {
+            while !missed.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            match path {
+                "/slow.js" => (
+                    "text/javascript",
+                    &b"document.querySelector('title').textContent = 'Run';"[..],
+                ),
+                _ => ("text/html", &b"<!doctype html><title>Late</title>"[..]),
+            }
+        }
+        "/word" => ("text/plain", &b"read"[..]),
+        "/never" => loop {
+            std::thread::park();
+        },
+        "/missing.html" | "/sec" => {
+            missed.store(true, Ordering::Relaxed);
+            status = "404 Not Found";
+            ("text/html", &b"no such page"[..])
+        }
+        _ => ("text/html", PAGE.as_bytes()),
+    };
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n",
+        body.len(),
+    );
+    let _ = stream.write_all(body);
 }
 
 /// A shell with a pane of the first page, drawn by `program`, which its
@@ -265,6 +339,31 @@ impl Opened {
             let plugin = model.pane_plugin(pane).expect("its plugin");
             plugin.state.as_str().unwrap_or_default().to_string()
         })
+    }
+
+    /// What the extension says beside the address.
+    fn says(&self, what: &str) -> bool {
+        horizon_ui::testing::text(&self.app).contains(what)
+    }
+
+    /// A press in the field of the address, its caret put at the end.
+    fn press_the_address(&self) {
+        let pane = (self.model(Workspace::cursor_pane_id))
+            .and_then(|pane| self.shell.pane_element(pane))
+            .expect("the cursor's pane, drawn");
+        let (x, y) = self.middle(find_one(&self.app, pane, "address"));
+        click_at(&self.app, x, y);
+        self.key(Key::Named(NamedKey::End));
+    }
+
+    /// A press on the link at the page's top, once it is there.
+    fn press_the_link(&self) {
+        let (x, y) = self.at(10., 10.);
+        self.until("the link", || {
+            move_to(&self.app, x, y);
+            self.asked.cursor.lock().unwrap().as_deref() == Some("pointer")
+        });
+        click_at(&self.app, x, y);
     }
 
     /// A press in the page's field, which has the keys once the input
@@ -395,6 +494,194 @@ fn a_pages_scripts_are_run() {
     opened.until("the script's answer", || opened.title() == "Pressed");
 }
 
+/// The address is the typist's while one is typed, whatever the page says
+/// of itself meanwhile; and one that led nowhere is there to be corrected.
+#[test]
+fn an_address_is_typed_over_a_page_that_changes() {
+    let server = served("");
+    let opened = open_at(format!("{server}/ticking.html"), vec![engine()]);
+    let ticks = || opened.title().parse::<usize>().unwrap_or_default();
+    opened.until("a tick", || ticks() > 0);
+    opened.press_the_address();
+    opened.key_with(Key::Character("a".into()), Modifiers::CONTROL);
+    opened.type_text(&format!("{server}/se"));
+    // (The page says its next titles once its pictures are painted or not.)
+    let now = ticks();
+    opened.until("another tick", || ticks() > now);
+    opened.type_text("c");
+    opened.key(Key::Named(NamedKey::Enter));
+    opened.until("that it is not there", || opened.says("404"));
+    let now = ticks();
+    opened.until("another tick", || ticks() > now);
+    assert!(opened.kept().contains("ticking"), "{}", opened.kept());
+    opened.press_the_address();
+    opened.type_text("ond.html");
+    opened.key(Key::Named(NamedKey::Enter));
+    opened.until("the second page", || opened.title() == "Second");
+}
+
+/// Nor is what is typed lost as the page a link led to comes meanwhile.
+#[test]
+fn an_address_is_typed_over_a_page_that_leaves() {
+    let server = served("");
+    let opened = open_at(format!("{server}/leaving.html"), vec![engine()]);
+    opened.press_the_link();
+    opened.until("the other page on its way", || opened.says("loading"));
+    opened.press_the_address();
+    opened.key_with(Key::Character("a".into()), Modifiers::CONTROL);
+    opened.type_text(&format!("{server}/sec"));
+    let mut asking = TcpStream::connect(server.trim_start_matches("http://")).unwrap();
+    asking
+        .write_all(b"GET /missing.html HTTP/1.1\r\n\r\n")
+        .unwrap();
+    opened.until("the other page", || opened.title() == "Late");
+    opened.type_text("ond.html");
+    opened.key(Key::Named(NamedKey::Enter));
+    opened.until("the second page", || opened.title() == "Second");
+}
+
+/// A page whose link led nowhere goes on: the scripts it was still waiting
+/// for are run as they come.
+#[test]
+fn a_page_that_is_not_left_after_all_has_its_scripts_run() {
+    let opened = open_at(format!("{}/slow.html", served("")), vec![engine()]);
+    opened.until("the page", || opened.title() == "Waiting");
+    opened.press_the_link();
+    opened.until("its script run", || opened.title() == "Run");
+    opened.until("that the link led nowhere", || opened.says("404"));
+}
+
+/// What never comes is done without: a script the page names, and what one
+/// reads, which the page stands still for.
+#[test]
+fn a_script_that_never_comes_is_done_without() {
+    let page = format!("{}/without_a_script.html", served(""));
+    let opened = open_at(page, vec![engine()]);
+    opened.until("the page", || opened.title() == "Waiting");
+    opened.until("its other script run", || opened.title() == "Run");
+}
+
+#[test]
+fn a_reading_that_never_comes_is_given_up() {
+    let page = format!("{}/without_a_reading.html", served(""));
+    let opened = open_at(page, vec![engine()]);
+    opened.until("the reading given up", || opened.title() == "refused");
+}
+
+#[test]
+fn a_page_is_read_in_the_encoding_it_declares() {
+    let page = format!("{}/shift_jis.html", served(""));
+    let opened = open_at(page, vec![engine()]);
+    opened.until("its title", || opened.title() == "日本語");
+}
+
+/// Left in the middle of a composition, the page's field has the keys when
+/// it is come back to, and nothing of what was composed.
+#[test]
+fn a_composition_ends_as_the_field_is_left() {
+    let opened = on_the_page();
+    opened.press_the_field();
+    let composed = BlitzImeEvent::Preedit("にほん".to_string(), Some((9, 9)));
+    opened.app.dispatch(UiEventData::Ime(composed));
+    opened.settle();
+    opened.press_the_address();
+    opened.press_the_field();
+    opened.type_text("ab");
+    opened.key(Key::Named(NamedKey::Enter));
+    opened.until("the second page", || opened.title() == "Second");
+    assert!(opened.kept().contains("?q=ab\""), "{}", opened.kept());
+}
+
+/// A file of the machine's is shown as a page and is for such a page's
+/// use; a page from elsewhere neither uses one nor leads to one.
+#[test]
+fn a_file_is_for_a_page_that_is_one() {
+    let directory = std::env::temp_dir().join(format!("hzb-web-files-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let place = format!("file://{}", directory.display());
+    let page = format!(
+        r#"<!doctype html><title>Local</title><style>
+            body {{ margin: 0; }}
+            .band {{ height: 100px; background: blue; }}
+            a {{ display: block; height: 100px; }}
+        </style><link rel="stylesheet" href="{place}/red.css">
+        <div class="band"></div><a href="{place}/page.html">the file</a>"#
+    );
+    std::fs::write(directory.join("red.css"), ".band { background: red; }").unwrap();
+    std::fs::write(directory.join("page.html"), &page).unwrap();
+    let opened = open_at(format!("{place}/page.html"), vec![engine()]);
+    opened.until("the file's color", || opened.color(20., 20.) == RED);
+    drop(opened);
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let page = page.replace("Local", "Remote");
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut lines = BufReader::new(&stream).lines();
+            while lines.next().is_some_and(|line| !line.unwrap().is_empty()) {}
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+                page.len(),
+            );
+        }
+    });
+    let opened = open_at(format!("http://{address}/"), vec![engine()]);
+    opened.until("the page's own color", || opened.color(20., 20.) == BLUE);
+    let (x, y) = opened.at(10., 110.);
+    click_at(&opened.app, x, y);
+    opened.until("that it may not", || opened.says("may not open file:"));
+    assert_eq!(opened.title(), "Remote");
+    assert_eq!(opened.color(20., 20.), BLUE);
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+/// The images of a page that is left are let go of.
+#[test]
+fn a_pages_images_are_let_go_of_with_it() {
+    use horizon_drawing::FromProgram;
+    let kept = std::env::temp_dir().join(format!("hzb-web-images-{}", std::process::id()));
+    let opened = open_at(
+        format!("{}/pictured.html", served("")),
+        keeping_its_output(&kept),
+    );
+    let images = || {
+        let bytes = std::fs::read(&kept).unwrap_or_default();
+        let mut from = &bytes[..];
+        let mut images = String::new();
+        while let Ok(Some(message)) = horizon_drawing::read::<FromProgram>(&mut from) {
+            match message {
+                FromProgram::Image { .. } => images.push('+'),
+                FromProgram::ForgetImages => images.push('-'),
+                _ => {}
+            }
+        }
+        images
+    };
+    opened.until("its image", || {
+        paint(&opened.app);
+        images() == "+"
+    });
+    let (x, y) = opened.at(5., 5.);
+    click_at(&opened.app, x, y);
+    opened.until("another page's", || {
+        paint(&opened.app);
+        images() == "+-+"
+    });
+    drop(opened);
+    let _ = std::fs::remove_file(kept);
+}
+
+/// The engine, its output copied to the file `kept`.
+fn keeping_its_output(kept: &std::path::Path) -> Vec<String> {
+    let (engine, kept) = (engine(), kept.to_string_lossy());
+    ["sh", "-c", r#""$0" | tee "$1""#, &engine, &kept]
+        .map(str::to_string)
+        .to_vec()
+}
+
 /// What the engine has written so far to `kept`, a copy of its output: how
 /// many pictures, and how many ticks the page says it has had.
 fn written(kept: &std::path::Path) -> (usize, usize) {
@@ -423,15 +710,8 @@ fn written(kept: &std::path::Path) -> (usize, usize) {
 #[test]
 fn a_picture_waits_for_the_last_to_be_painted() {
     let kept = std::env::temp_dir().join(format!("hzb-web-written-{}", std::process::id()));
-    let program = [
-        "sh",
-        "-c",
-        r#""$0" | tee "$1""#,
-        &engine(),
-        &kept.to_string_lossy(),
-    ];
     let page = format!("{}/ticking.html", served(""));
-    let opened = open_at(page, program.map(str::to_string).to_vec());
+    let opened = open_at(page, keeping_its_output(&kept));
     let pictures = || written(&kept).0;
     let ten_ticks_on = || {
         let now = written(&kept).1;
@@ -512,7 +792,7 @@ fn a_program_that_says_no_message_is_said_to_have_ended() {
 #[test]
 #[ignore = "times a page of the network's"]
 fn a_wheel_over_a_real_page_timed() {
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     /// Told of as the program's picture is in.
     struct Woken(std::thread::Thread, Mutex<Option<Instant>>);

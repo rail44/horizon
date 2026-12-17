@@ -38,6 +38,9 @@ after its length (`crates/horizon-drawing`):
 - **To the host**: each font and image once, whole, and after it the
   pictures, which name it by its number; the pointer's shape; where text
   is being edited; text for the clipboard, and that its text is wanted.
+  The images are let go of with the page they were on, and the fonts are
+  kept. An image too large for a message (256 MiB, as its pixels) is left
+  out of the picture.
 - **To the program**: the element's size and scale; the pointer, the
   wheel, the keys, the input method and the clipboard's text; and that a
   picture has been painted.
@@ -64,9 +67,21 @@ before it is the page's.
   it may be read; unchecked, a page could read a server only this machine
   reaches.
 - Scripts, and what they import, come from anywhere.
+- A file of the machine's (`file:`) is for a page that is one itself. A
+  page from elsewhere neither uses one nor leads to one; typed as the
+  address, it is opened.
 - The program is not told where Horizon is commanded (`HORIZON_SOCKET`).
   That is not containment: it runs as its person, with their files and
   network, and the socket's usual place is known. It has no sandbox.
+
+## What a page waits for
+
+The page is shown as its markup has it until the scripts it names have
+come, `async` ones too, and then they are run. One that has not come in
+10 s is done without. `blitz-vibey-script` has `fetch()` and `import`
+answered at once, so the page stands still while one is under way, for 5 s
+at most. A script that never ends holds its page for good: only closing
+the pane ends it.
 
 ## What a page does not have
 
@@ -74,6 +89,10 @@ before it is the page's.
   `MutationObserver`, import maps and `XMLHttpRequest`. A page that builds
   itself with those is shown as far as its markup goes; the rest of a long
   diff on GitHub does not come.
+- A script that leads elsewhere: `location` takes another address and the
+  page stays. Links and forms lead on.
+- The encoding its server names. A page is read in what its byte order
+  mark or its `<meta>` says, else in UTF-8; a frame in it, in UTF-8.
 - Cookies that are kept, and so a page behind a login.
 - Back and forward, search in the page, a `<select>`'s list, a context
   menu of the page's.

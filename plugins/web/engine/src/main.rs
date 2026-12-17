@@ -15,7 +15,6 @@ use std::time::{Duration, Instant};
 use anyrender::{AntiAliasing, PaintScene as _, recording::Scene};
 use blitz_dom::{Document, DocumentConfig};
 use blitz_net::Provider;
-use blitz_traits::navigation::{NavigationOptions, NavigationProvider};
 use blitz_traits::net::{NetWaker, Request};
 use blitz_traits::shell::{ClipboardError, ColorScheme, ShellProvider, Viewport};
 use blitz_traits::time::Timestamp;
@@ -26,7 +25,9 @@ use serde_json::{Value, json};
 use url::Url;
 
 mod events;
+mod net;
 mod scripts;
+mod text;
 
 /// How long after a picture the next one of a page that moves by itself
 /// is drawn.
@@ -40,9 +41,11 @@ enum Event {
     Woken,
     /// The page asked to be somewhere else.
     Go(Box<Request>),
+    /// The page asked to be where it may not go, and why not.
+    Refused(String),
     /// The page the `.0`th going asked for, with where it is.
     Loaded(u64, Result<(String, Vec<u8>), String>),
-    /// The scripts that page names have been fetched.
+    /// The scripts the `.0`th page shown names have been fetched.
     Scripts(u64),
 }
 
@@ -75,15 +78,6 @@ impl ShellProvider for Shell {
     }
 }
 
-struct Navigation(Mutex<Events>);
-
-impl NavigationProvider for Navigation {
-    fn navigate_to(&self, options: NavigationOptions) {
-        let going = Event::Go(Box::new(options.into_request()));
-        let _ = self.0.lock().unwrap().send(going);
-    }
-}
-
 /// Has the page looked at again.
 struct Waking(Mutex<Events>);
 
@@ -103,6 +97,7 @@ struct Page {
     runtime: tokio::runtime::Runtime,
     net: Arc<Provider>,
     events: Events,
+    waking: Arc<Waking>,
     waker: Waker,
     asked: Arc<Asked>,
     /// The fonts, one set for every page: a font read again for the next
@@ -115,10 +110,14 @@ struct Page {
     /// Width and height in the display's pixels, and the scale.
     shown: (u32, u32, f32),
     origin: Instant,
-    /// How many times it has been asked to go somewhere.
+    /// How many times it has been asked to go somewhere, and whether the
+    /// last of them is still under way.
     goings: u64,
+    going: bool,
+    /// How many pages have been shown: the one shown stays so while
+    /// another is on its way, and where that does not come.
+    pages: u64,
     url: String,
-    loading: bool,
     error: Option<String>,
     /// What was last said of where it is, and of where text is edited.
     said: Value,
@@ -190,16 +189,18 @@ impl Page {
             runtime,
             net,
             events,
-            waker: waking.into(),
+            waker: waking.clone().into(),
+            waking,
             asked: Arc::default(),
             document: ScriptDocument::from_markup("", DocumentConfig::default()),
-            running: false,
+            running: true,
             fonts,
             shown: (0, 0, 1.),
             origin: Instant::now(),
             goings: 0,
+            going: false,
+            pages: 0,
             url: String::new(),
-            loading: false,
             error: None,
             said: Value::Null,
             edited_at: None,
@@ -252,15 +253,16 @@ impl Page {
             }
             Event::Woken => {}
             Event::Go(request) => self.go(*request),
+            Event::Refused(why) => self.error = Some(why),
             Event::Loaded(going, loaded) if going == self.goings => self.loaded(loaded),
-            Event::Scripts(going) if going == self.goings => self.run(),
+            Event::Scripts(page) if page == self.pages => self.run(),
             Event::Loaded(..) | Event::Scripts(_) => {}
         }
     }
 
     fn go(&mut self, request: Request) {
         self.goings += 1;
-        self.loading = true;
+        self.going = true;
         self.error = None;
         let (net, events, going) = (self.net.clone(), self.events.clone(), self.goings);
         self.runtime.spawn(async move {
@@ -273,43 +275,52 @@ impl Page {
     }
 
     fn loaded(&mut self, loaded: Result<(String, Vec<u8>), String>) {
+        self.going = false;
         let (url, bytes) = match loaded {
             Ok(loaded) => loaded,
-            Err(error) => {
-                self.loading = false;
-                return self.error = Some(error);
-            }
+            Err(error) => return self.error = Some(error),
         };
+        let page = Url::parse(&url).ok();
         let config = DocumentConfig {
             base_url: Some(url.clone()),
-            net_provider: Some(self.net.clone()),
+            net_provider: Some(Arc::new(net::OfPage {
+                page: page.clone(),
+                net: self.net.clone(),
+                waking: self.waking.clone(),
+            })),
             shell_provider: Some(Arc::new(Shell(self.asked.clone()))),
-            navigation_provider: Some(Arc::new(Navigation(Mutex::new(self.events.clone())))),
+            navigation_provider: Some(Arc::new(net::Navigation {
+                page: page.clone(),
+                events: Mutex::new(self.events.clone()),
+            })),
             viewport: Some(self.viewport()),
             font_ctx: Some(self.fonts.clone()),
             time_origin: self.now(),
             ..Default::default()
         };
         let _entered = self.runtime.enter();
-        let sources = scripts::Sources::default();
-        self.document = scripts::document(
-            &url,
-            &String::from_utf8_lossy(&bytes),
-            config,
-            sources.clone(),
-            self.net.clone(),
-            self.runtime.handle().clone(),
-        );
+        let encoding = text::encoding_of(&bytes);
+        let fetcher = scripts::Fetcher {
+            page,
+            encoding,
+            sources: Default::default(),
+            net: self.net.clone(),
+            runtime: self.runtime.handle().clone(),
+        };
+        let markup = text::decoded(&bytes, encoding);
+        self.document = ScriptDocument::from_markup(&markup, config).with_fetcher(fetcher.clone());
         self.running = false;
+        self.pages += 1;
         self.url = url;
+        self.sending.forget_images();
         // (Nothing of it is under the pointer until that moves.)
         self.asked.ask(FromProgram::Cursor(None));
         // It is shown as it is until its scripts are there.
-        let fetching = sources.fetch(self.net.clone(), self.document.external_script_urls());
-        let (events, going) = (self.events.clone(), self.goings);
+        let fetching = fetcher.fetch_all(self.document.external_script_urls());
+        let (events, page) = (self.events.clone(), self.pages);
         self.runtime.spawn(async move {
             fetching.await;
-            let _ = events.send(Event::Scripts(going));
+            let _ = events.send(Event::Scripts(page));
         });
     }
 
@@ -317,7 +328,6 @@ impl Page {
         let _entered = self.runtime.enter();
         scripts::run(&mut self.document);
         self.running = true;
-        self.loading = false;
     }
 
     /// Lays the page out and writes what has changed of it: its picture too,
@@ -363,8 +373,9 @@ impl Page {
         }
         messages.append(&mut self.asked.0.lock().unwrap());
         let title = (self.document.inner().find_title_node()).map(|title| title.text_content());
+        let loading = self.going || !self.running;
         let said = json!({
-            "url": self.url, "title": title, "loading": self.loading, "error": self.error,
+            "url": self.url, "title": title, "loading": loading, "error": self.error,
         });
         if said != self.said {
             messages.push(FromProgram::Told(said.to_string()));

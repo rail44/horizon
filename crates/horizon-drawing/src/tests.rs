@@ -93,6 +93,79 @@ fn a_picture_crosses_and_an_image_crosses_once() {
     std::assert_matches!(sending.picture(more)[..], [FromProgram::Picture { .. }]);
 }
 
+/// Let go of, an image is sent again with the next picture that names it.
+#[test]
+fn an_image_let_go_of_is_sent_again() {
+    let (mut sending, mut receiving) = (Sending::default(), Receiving::default());
+    let drawn = || Scene {
+        commands: scene().commands,
+        ..Scene::new()
+    };
+    sending.forget_images();
+    let first = sending.picture(drawn());
+    std::assert_matches!(
+        first[..],
+        [FromProgram::Image { .. }, FromProgram::Picture { .. }]
+    );
+    sending.forget_images();
+    let second = crossed(&sending.picture(drawn()));
+    std::assert_matches!(
+        second[..],
+        [
+            FromProgram::ForgetImages,
+            FromProgram::Image { .. },
+            FromProgram::Picture { .. }
+        ]
+    );
+    receiving.image(
+        1,
+        ImageFormat::Rgba8,
+        ImageAlphaType::Alpha,
+        (2, 2),
+        vec![7; 16],
+    );
+    receiving.forget_images();
+    assert!(receiving.images.is_empty());
+}
+
+/// An image whose message would be too long to be read is left out, and
+/// the rest of the picture is drawn.
+#[test]
+fn an_image_too_large_to_be_sent_is_left_out() {
+    let side = 8192;
+    let image = ImageBrush {
+        image: ImageData {
+            data: Blob::new(Arc::new(vec![0; MESSAGE_LIMIT])),
+            format: ImageFormat::Rgba8,
+            alpha_type: ImageAlphaType::Alpha,
+            width: side,
+            height: side,
+        },
+        sampler: ImageSampler::default(),
+    };
+    let mut drawn = scene();
+    drawn.fill(
+        Fill::NonZero,
+        Affine::IDENTITY,
+        anyrender::Paint::Image(image.as_ref()),
+        None,
+        &Rect::new(0., 0., 10., 10.),
+        AntiAliasing::Enabled,
+    );
+    let messages = Sending::default().picture(drawn);
+    let [
+        FromProgram::Image { width: 2, .. },
+        FromProgram::Picture { commands },
+    ] = &messages[..]
+    else {
+        panic!("{} messages", messages.len());
+    };
+    let Some(RenderCommand::Fill(last)) = commands.last() else {
+        panic!("{commands:?}");
+    };
+    assert_eq!(last.brush, Brush::Solid(Color::TRANSPARENT));
+}
+
 /// Each kind of command is read as it was written, the fields anyrender's
 /// own form leaves out or guesses at too.
 #[test]
