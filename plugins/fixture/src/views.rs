@@ -460,7 +460,7 @@ fn program() -> El {
         let Some(default) = default else {
             return set_said.set("no agent".to_string());
         };
-        let process = match process::start(default.name, default.command).await {
+        let process = match process::start(default.name, default.command, true).await {
             Ok(process) => process,
             Err(error) => return set_said.set(error),
         };

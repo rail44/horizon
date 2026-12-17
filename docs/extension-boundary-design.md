@@ -515,10 +515,11 @@ extension's own word and its person's.
 
 At the boundary (`crates/horizon-ui/wit/plugin.wit`):
 
-- `process.start(name, command)` starts the command the extension gives,
+- `process.start(name, command, controls)` starts the command the extension gives,
   its program and then its arguments; `name` is the agent its standard
-  error is logged as; a leading `~/` in its program is the person's
-  home. `agent-program.own-agent` gives Horizon's own agent with its
+  error is logged as; `controls` is whether it is told where Horizon is
+  commanded (`HORIZON_SOCKET`), which an agent is, for its tools; a
+  leading `~/` in its program is the person's home. `agent-program.own-agent` gives Horizon's own agent with its
   command; the others are the agent extension's own settings (below).
 - `files.set-executable(path)` makes a file in a directory the extension
   is lent to write in one that can be run, as WASI's files cannot; it is

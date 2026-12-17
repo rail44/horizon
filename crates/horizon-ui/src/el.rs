@@ -12,7 +12,7 @@ use crate::input_method::InputPurpose;
 use crate::list::Children;
 use crate::reactive::Accessor;
 use crate::shared::{
-    Focus, Handler, Handlers, drop_node, inside, name, shared, with_document, write,
+    Focus, Handler, Handlers, TextTarget, drop_node, inside, name, shared, with_document, write,
 };
 use crate::value::{ClassList, Given, Value};
 
@@ -343,7 +343,22 @@ impl El {
         purpose: InputPurpose,
         area: impl Fn() -> Option<(f32, f32, f32, f32)> + 'static,
     ) -> Self {
-        (shared().text_targets.borrow_mut()).insert(self.0, (purpose, Box::new(area)));
+        let target = TextTarget {
+            purpose,
+            area: Box::new(area),
+            taking: None,
+        };
+        (shared().text_targets.borrow_mut()).insert(self.0, target);
+        self
+    }
+
+    /// Has an element that takes text ([`takes_text`](Self::takes_text))
+    /// take it only while `taking`, asked after each layout: the input
+    /// method is off otherwise.
+    pub fn takes_text_while(self, taking: impl Fn() -> bool + 'static) -> Self {
+        if let Some(target) = shared().text_targets.borrow_mut().get_mut(&self.0) {
+            target.taking = Some(Box::new(taking));
+        }
         self
     }
 

@@ -353,7 +353,8 @@ fn hear(element: El, state: &Rc<Element>) {
             state.pointer(kind, pointer);
         });
     }
-    let (turned, pressed, released, composed, pasted, area) = (
+    let (turned, pressed, released, composed, pasted, area, taking) = (
+        state.clone(),
         state.clone(),
         state.clone(),
         state.clone(),
@@ -422,5 +423,6 @@ fn hear(element: El, state: &Rc<Element>) {
         .takes_text(InputPurpose::Normal, move || {
             let area = *area.shown.edited_at.lock().unwrap();
             area.map(|[x, y, width, height]| (x, y, width, height))
-        });
+        })
+        .takes_text_while(move || taking.shown.edited_at.lock().unwrap().is_some());
 }

@@ -68,10 +68,14 @@ pub(crate) fn place_input_method(shared: &Shared, document: &BaseDocument) {
     let focused = document.get_focussed_node_id();
     let target = focused.and_then(|id| {
         let targets = shared.text_targets.borrow();
-        let (purpose, area) = targets.get(&id)?;
+        let target = targets.get(&id)?;
+        if target.taking.as_ref().is_some_and(|taking| !taking()) {
+            return None;
+        }
         let origin = document.get_node(id)?.absolute_position(0., 0.);
-        let area = area().map(|(x, y, width, height)| (origin.x + x, origin.y + y, width, height));
-        Some((*purpose, area))
+        let area = (target.area)()
+            .map(|(x, y, width, height)| (origin.x + x, origin.y + y, width, height));
+        Some((target.purpose, area))
     });
     match target {
         Some((purpose, area)) => {

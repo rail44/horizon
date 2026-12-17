@@ -18,9 +18,14 @@ pub(crate) type Deferred = Box<dyn FnOnce(&mut BaseDocument)>;
 /// Where an element's text is being written: x, y, width and height in
 /// the element's own box, or nowhere to show.
 pub(crate) type TextArea = Box<dyn Fn() -> Option<(f32, f32, f32, f32)>>;
-/// An element that takes text without being a text field: the kind of
-/// text it takes, and where it is being written.
-pub(crate) type TextTarget = (InputPurpose, TextArea);
+/// An element that takes text without being a text field.
+pub(crate) struct TextTarget {
+    /// The kind of text it takes.
+    pub(crate) purpose: InputPurpose,
+    pub(crate) area: TextArea,
+    /// Whether it takes text now: always, where there is none.
+    pub(crate) taking: Option<Box<dyn Fn() -> bool>>,
+}
 pub(crate) type PasteTaker = Rc<dyn Fn(&str)>;
 /// Makes the widget that paints an element.
 pub(crate) type WidgetMaker = Rc<dyn Fn() -> Box<dyn blitz_dom::Widget>>;

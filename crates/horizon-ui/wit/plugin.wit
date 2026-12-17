@@ -735,7 +735,10 @@ interface process {
     /// Starts a process of `command`, its program and then its arguments,
     /// as the agent `name`: its standard error is appended to that
     /// agent's log. Refused where its person refuses the program.
-    start: async func(name: string, command: list<string>) -> result<process, string>;
+    ///
+    /// `controls` is whether it is told where Horizon is commanded
+    /// (`HORIZON_SOCKET`): for an agent, whose tools run `horizon`.
+    start: async func(name: string, command: list<string>, controls: bool) -> result<process, string>;
 }
 
 /// An element of a plugin's view that a program draws: Horizon's own web

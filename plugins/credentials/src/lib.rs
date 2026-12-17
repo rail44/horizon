@@ -131,7 +131,7 @@ async fn key(command: &[String], name: &str) -> Result<String, String> {
     }
     let mut run = command.to_vec();
     run.push(name.to_string());
-    let process = process::start("credentials".to_string(), run).await?;
+    let process = process::start("credentials".to_string(), run, false).await?;
     process.close();
     let written = fetch::read_all(process.read()).await;
     drop(process);

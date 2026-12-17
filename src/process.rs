@@ -12,11 +12,12 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
-/// What starts the processes an extension asks for: each reaches the shell
-/// at its control socket and writes its standard error to its log.
+/// What starts the processes an extension asks for: each writes its
+/// standard error to its log, and one that is to command the shell is told
+/// of its control socket.
 #[derive(Clone, Debug, Default)]
 pub struct Starter {
-    /// The control socket its processes reach the shell at
+    /// The control socket a process that commands the shell reaches it at
     /// (`HORIZON_SOCKET`).
     pub control_socket: Option<PathBuf>,
     /// Where the default agent's standard error is appended; another's is
@@ -87,8 +88,9 @@ impl Stamp {
 
 impl Starter {
     /// A process of `command`, its program and then its arguments, as
-    /// the agent `name`, its program's file as it is now.
-    pub fn start(&self, name: &str, command: &[String]) -> Result<Process, String> {
+    /// the agent `name`, its program's file as it is now; `controls` is
+    /// whether it is told of the control socket.
+    pub fn start(&self, name: &str, command: &[String], controls: bool) -> Result<Process, String> {
         let (program, args) = command
             .split_first()
             .ok_or("a command names its program first")?;
@@ -103,8 +105,10 @@ impl Starter {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(self.stderr(name))
-            .env_remove("HORIZON_SESSION_ID");
-        if let Some(socket) = &self.control_socket {
+            .env_remove("HORIZON_SESSION_ID")
+            // (A Horizon started in another's pane has that one's.)
+            .env_remove("HORIZON_SOCKET");
+        if controls && let Some(socket) = &self.control_socket {
             started.env("HORIZON_SOCKET", socket);
         }
         let mut child = started
@@ -227,7 +231,7 @@ mod tests {
     fn a_process_is_written_to_and_read_and_ends_when_closed() {
         let starter = Starter::default();
         let mut process = starter
-            .start(horizon_config::OWN_AGENT, &["cat".to_string()])
+            .start(horizon_config::OWN_AGENT, &["cat".to_string()], false)
             .unwrap();
         let input = process.input().unwrap();
         input.send(Some(b"{\"jsonrpc\":".to_vec())).unwrap();
@@ -243,7 +247,7 @@ mod tests {
     fn a_process_ends_when_dropped() {
         let starter = Starter::default();
         let process = starter
-            .start(horizon_config::OWN_AGENT, &["cat".to_string()])
+            .start(horizon_config::OWN_AGENT, &["cat".to_string()], false)
             .unwrap();
         let output = process.output().unwrap();
         drop(process);
@@ -260,13 +264,32 @@ mod tests {
         std::fs::copy("/bin/cat", &file).unwrap();
         let starter = Starter::default();
         let command = [file.to_string_lossy().into_owned()];
-        let process = starter.start(horizon_config::OWN_AGENT, &command).unwrap();
+        let process = starter
+            .start(horizon_config::OWN_AGENT, &command, false)
+            .unwrap();
         assert!(!process.superseded());
         let fresh = dir.join("agent.new");
         std::fs::copy("/bin/cat", &fresh).unwrap();
         std::fs::rename(&fresh, &file).unwrap();
         assert!(process.superseded());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The control socket is told of to a process that is to command the
+    /// shell, and to no other.
+    #[test]
+    fn a_process_is_told_of_the_control_socket_only_to_command_the_shell() {
+        let starter = Starter {
+            control_socket: Some("/nonexistent/control.sock".into()),
+            ..Starter::default()
+        };
+        let command = ["sh", "-c", "echo \"${HORIZON_SOCKET-none}\""].map(String::from);
+        let told = |controls: bool| {
+            let process = starter.start("other", &command, controls).unwrap();
+            all_of(process.output().unwrap())
+        };
+        assert_eq!(told(true), "/nonexistent/control.sock\n");
+        assert_eq!(told(false), "none\n");
     }
 
     /// An agent is started with its command's arguments, and its standard
@@ -281,13 +304,13 @@ mod tests {
             ..Starter::default()
         };
         let command = ["sh", "-c", "echo said; echo told >&2"].map(String::from);
-        let process = starter.start("other", &command).unwrap();
+        let process = starter.start("other", &command, false).unwrap();
         assert_eq!(all_of(process.output().unwrap()), "said\n");
         let told = std::fs::read_to_string(dir.join("agent-other.log")).unwrap();
         assert_eq!(told, "told\n");
         assert!(!dir.join("agent.log").exists());
         assert!(!process.superseded(), "`sh` is found on PATH and unchanged");
-        assert!(starter.start("other", &[]).is_err());
+        assert!(starter.start("other", &[], false).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

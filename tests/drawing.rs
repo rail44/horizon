@@ -82,6 +82,8 @@ const TICKING: &str = r#"<!doctype html><title>0</title><style>
 /// What the document asks of the window, in place of one.
 #[derive(Default)]
 struct Asked {
+    /// Whether the input method is on, where anything was said of it.
+    composes: Mutex<Option<bool>>,
     areas: Mutex<Vec<(f32, f32, f32, f32)>>,
     cursor: Mutex<Option<String>>,
     copied: Mutex<Vec<String>>,
@@ -89,6 +91,9 @@ struct Asked {
 }
 
 impl ShellProvider for Asked {
+    fn set_ime_enabled(&self, is_enabled: bool) {
+        *self.composes.lock().unwrap() = Some(is_enabled);
+    }
     fn set_ime_cursor_area(&self, x: f32, y: f32, width: f32, height: f32) {
         self.areas.lock().unwrap().push((x, y, width, height));
     }
@@ -318,6 +323,25 @@ fn what_is_typed_and_composed_goes_into_the_pages_field() {
         kept.contains("second.html?q=ab%E6%97%A5%E6%9C%AC"),
         "{kept}"
     );
+}
+
+/// The input method is on while the focus is in a field of the page, and
+/// not over the rest of it, where the keys are the page's.
+#[test]
+fn the_input_method_is_on_in_the_pages_fields_alone() {
+    let opened = on_the_page();
+    let on = || *opened.asked.composes.lock().unwrap() == Some(true);
+    let press_the_band = || {
+        let (x, y) = opened.at(20., 20.);
+        click_at(&opened.app, x, y);
+    };
+    press_the_band();
+    opened.settle();
+    assert!(!on());
+    opened.press_the_field();
+    assert!(on());
+    press_the_band();
+    opened.until("the input method off", || !on());
 }
 
 #[test]

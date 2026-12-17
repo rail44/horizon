@@ -224,7 +224,7 @@ async fn start_agent(name: String) -> Result<Rc<Generation>, String> {
         Some(id) => crate::registry::command(name, id).await?,
         None => agent.command,
     };
-    let process = process::start(name.to_string(), command).await?;
+    let process = process::start(name.to_string(), command, true).await?;
     let connection = Connection::new(process);
     let generation = Rc::new(Generation {
         agent: name.to_string(),

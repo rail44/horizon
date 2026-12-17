@@ -266,6 +266,7 @@ impl<T: Send> super::horizon::ui::process::HostWithStore<T> for HasSelf<State> {
         accessor: &Accessor<T, Self>,
         name: String,
         command: Vec<String>,
+        controls: bool,
     ) -> wasmtime::Result<Result<Resource<crate::process::Process>, String>> {
         let starter = accessor.with(|mut access| -> wasmtime::Result<_> {
             let state = access.get();
@@ -283,10 +284,12 @@ impl<T: Send> super::horizon::ui::process::HostWithStore<T> for HasSelf<State> {
         if let Err(why) = permitted(accessor, reach).await {
             return Ok(Err(why));
         }
-        accessor.with(|mut access| match starter.start(&name, &command) {
-            Ok(process) => Ok(Ok(access.get().table.push(process)?)),
-            Err(error) => Ok(Err(error)),
-        })
+        accessor.with(
+            |mut access| match starter.start(&name, &command, controls) {
+                Ok(process) => Ok(Ok(access.get().table.push(process)?)),
+                Err(error) => Ok(Err(error)),
+            },
+        )
     }
 }
 

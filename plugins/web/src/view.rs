@@ -56,7 +56,7 @@ pub(crate) fn page(url: String, on_url: Callback<String>) -> El {
     let drawn = drawing.clone();
     horizon_ui::guest::spawn(async move {
         // (Held while the view is there: let go of, the program ends.)
-        let process = match process::start("web".to_string(), program()).await {
+        let process = match process::start("web".to_string(), program(), false).await {
             Ok(process) => process,
             Err(error) => return set_said.set(error),
         };
