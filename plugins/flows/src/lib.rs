@@ -69,6 +69,9 @@ mod flows {
         description = "Answer which flows there are to start in a directory."
     )]
     pub async fn list_flows(directory: String) -> Result<String, String> {
+        // (As a flow is started: from in a linked worktree, it works in the
+        // repository.)
+        let directory = found::repository(&directory);
         serde_json::to_string(&found::all(&directory)).map_err(|error| error.to_string())
     }
 
@@ -352,18 +355,15 @@ mod flows {
         }
 
         /// Gives the flow up: it is carried out no further, and the
-        /// sessions it started end, as they did already where it ended
-        /// of itself. Those kept across flows do not: it asks them no
-        /// more.
+        /// sessions it started end, where they have not already. Those
+        /// kept across flows do not: it asks them no more.
         async fn terminate(&self) {
             let Some(running) = running::running(&self.id) else {
                 return;
             };
             running.stop();
             crate::kept::release_all(&self.id);
-            if !running.flow.borrow().finished() {
-                drive::end_sessions(&running).await;
-            }
+            drive::end_sessions(&running).await;
         }
     }
 

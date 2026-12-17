@@ -19,6 +19,7 @@
 //!   no tool call), offering `Allow once`, `Always allow npm test` and
 //!   `Reject`, and says `chose <optionId>` (or `chose nothing`) once
 //!   answered;
+//! - `refuse`, or a prompt with a line that is: it refuses the prompt;
 //! - `withdraw`: it asks so, then withdraws the request at once
 //!   (`$/cancel_request`), and says `withdrawn, answered cancelled` once
 //!   it is answered so;
@@ -44,11 +45,13 @@
 //!   the child), and says `stopped child-1` once it is stopped.
 //!
 //! With `--request-log <path>`, it appends the requests it receives to the
-//! file, one JSON message per line.
+//! file, one JSON message per line. With `--lists-unless <path>`, it
+//! refuses to list its sessions while there is a file at the path.
 //!
 //! Its sessions have a model, of two groups (`Alpha`: `alpha-1`, `alpha-2`;
 //! `Beta`: `beta-1`), an effort (`low`, `high`) and an approval mode (`ask`,
-//! `read-only`), which the client can set. A new one offers the commands
+//! `read-only`), which the client can set; one set to `never` is never
+//! answered. A new one offers the commands
 //! `review`, `plan` and `explain`
 //! (ACP's available commands, in its answer); a prompt that asks for one
 //! is answered as any other.
@@ -206,6 +209,7 @@ fn options(model: &str, effort: &str, mode: &str) -> Vec<v2::SessionConfigOption
 
 /// A turn waiting for its permission's answer: the prompt's request id.
 struct Asking {
+    session: v2::SessionId,
     prompt: Value,
     permission: u64,
     /// The request was withdrawn as soon as it was sent.
@@ -269,7 +273,7 @@ fn main() {
                 .and_then(Value::as_str);
             let chose = format!("chose {}", selected.unwrap_or("nothing"));
             agent(
-                &session,
+                &waiting.session,
                 match (waiting.withdrawn, selected, outcome) {
                     _ if waiting.told => &chose,
                     (true, _, Some("cancelled")) => "withdrawn, answered cancelled",
@@ -278,7 +282,7 @@ fn main() {
                     _ => "denied",
                 },
             );
-            idle(&session);
+            idle(&waiting.session);
             respond(&waiting.prompt, value(v2::PromptResponse::new(fresh())));
             continue;
         };
@@ -356,6 +360,13 @@ fn main() {
                 respond(&id, value(answer));
                 history(&session);
             }
+            "session/list"
+                if argument("--lists-unless")
+                    .is_some_and(|path| std::path::Path::new(&path).exists()) =>
+            {
+                let error = json!({ "code": -32000, "message": "no list now" });
+                send(&json!({ "jsonrpc": "2.0", "id": id, "error": error }));
+            }
             "session/list" => {
                 let info = v2::SessionInfo::new(session.clone(), std::path::PathBuf::from(&cwd))
                     .title(title.clone());
@@ -377,6 +388,9 @@ fn main() {
                 let set = (params.get("value"))
                     .and_then(|set| set.as_str().or_else(|| set.get("value")?.as_str()))
                     .unwrap_or_default();
+                if set == "never" {
+                    continue;
+                }
                 match params.get("configId").and_then(Value::as_str) {
                     Some("model") => model = set.to_string(),
                     Some("effort") => effort = set.to_string(),
@@ -408,6 +422,11 @@ fn main() {
                 if text == "exit" {
                     break;
                 }
+                if text.lines().any(|line| line == "refuse") {
+                    let error = json!({ "code": -32000, "message": "not now" });
+                    send(&json!({ "jsonrpc": "2.0", "id": id, "error": error }));
+                    continue;
+                }
                 if text == "run" {
                     user(&session, &text);
                     running(&session);
@@ -436,6 +455,7 @@ fn main() {
                         "method": "session/request_permission", "params": value(request),
                     }));
                     asking = Some(Asking {
+                        session: session.clone(),
                         prompt: id,
                         permission: next_request,
                         withdrawn: false,
@@ -483,6 +503,7 @@ fn main() {
                         }));
                     }
                     asking = Some(Asking {
+                        session: session.clone(),
                         prompt: id,
                         permission: next_request,
                         withdrawn,

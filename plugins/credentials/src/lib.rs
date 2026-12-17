@@ -24,10 +24,16 @@
 #![cfg(target_family = "wasm")]
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use horizon_ui::guest::bindings::horizon::ui::{process, settings};
-use horizon_ui::guest::fetch;
+use horizon_ui::guest::{fetch, within};
 use serde::Deserialize;
+
+/// How long a request may take to be answered whole, once it has its key:
+/// a connection that went silent is not waited on for ever. (How long the
+/// vault takes is its person's.)
+const ANSWERED_WITHIN: Duration = Duration::from_secs(120);
 
 #[horizon_ui::plugin(
     name = "credentials",
@@ -103,13 +109,18 @@ async fn send(
         "authorization".to_string(),
         format!("Bearer {key}").into_bytes(),
     ));
-    let answer = fetch::send(method, url, &sent, body.into_bytes()).await?;
-    let headers = (answer.headers.into_iter())
+    let answered = async {
+        let answer = fetch::send(method, url, &sent, body.into_bytes()).await?;
+        let body = fetch::read_all(answer.body).await;
+        Ok::<_, String>((answer.status, answer.headers, body))
+    };
+    let (status, headers, body) = (within(ANSWERED_WITHIN, answered).await)
+        .ok_or_else(|| format!("{url}: no answer within {} s", ANSWERED_WITHIN.as_secs()))??;
+    let headers = (headers.into_iter())
         .map(|(name, value)| (name, String::from_utf8_lossy(&value).into_owned()))
         .collect();
-    let body = fetch::read_all(answer.body).await;
     let body = String::from_utf8(body).map_err(|_| format!("{url}: the answer is not text"))?;
-    Ok((answer.status, headers, body))
+    Ok((status, headers, body))
 }
 
 /// The key `name`, as `command` gives it with the name after its

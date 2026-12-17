@@ -156,8 +156,8 @@ mod agent {
             self.session.0.id.clone()
         }
 
-        fn prompt(&self, text: String) {
-            self.session.0.prompt(text);
+        async fn prompt(&self, text: String) -> Result<(), String> {
+            self.session.0.prompted(text, Vec::new()).await
         }
 
         fn messages(&self) -> (Vec<String>, wit_bindgen::StreamReader<String>) {
@@ -216,7 +216,7 @@ mod agent {
 
         async fn start(start: sessions::SessionStart) -> Result<sessions::Session, String> {
             let session = client::start(client::Start {
-                agent: start.agent,
+                agent: start.agent.map(crate::agents::canonical_name),
                 directory: start.directory,
                 read_only_tools: start.read_only_tools,
                 options: Vec::new(),
@@ -225,8 +225,9 @@ mod agent {
             Ok(sessions::Session::new(Held::new(session)))
         }
 
-        async fn resume(id: String) -> Result<sessions::Session, String> {
-            Ok(sessions::Session::new(Held::resume(id).await?))
+        async fn resume(id: String) -> Result<Option<sessions::Session>, String> {
+            let found = client::find(&id).await?;
+            Ok(found.map(|session| sessions::Session::new(Held::new(session))))
         }
 
         fn session_of(token: String) -> Option<String> {
@@ -410,7 +411,8 @@ mod agent {
     pub fn send(session: String, text: String) {
         job(async move {
             if let Ok(session) = held::resume(session).await {
-                session.prompt(text);
+                // (What refuses it is said in the session.)
+                let _ = session.prompt(text).await;
             }
         });
     }

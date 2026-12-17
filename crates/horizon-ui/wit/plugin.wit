@@ -883,9 +883,11 @@ world finder-imports {
 
 /// The standard interfaces the SDK binds for an extension: requests over
 /// HTTP, made by the shell, each host permitted by the extension's person
-/// (`docs/standard-interfaces-design.md`). Their WIT is in `deps`, as the
-/// shell's `wasmtime-wasi-http` implements it.
+/// (`docs/standard-interfaces-design.md`), and the clock that waits. Their
+/// WIT is in `deps`, as the shell's `wasmtime-wasi-http` and
+/// `wasmtime-wasi` implement them.
 world standard-imports {
+    import wasi:clocks/monotonic-clock@0.3.0;
     import wasi:http/client@0.3.0;
 }
 

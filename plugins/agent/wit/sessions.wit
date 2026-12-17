@@ -22,8 +22,11 @@ interface sessions {
     resource session {
         /// The agent's name for it.
         id: func() -> string;
-        /// Sends it a prompt (ACP's `session/prompt`).
-        prompt: func(text: string);
+        /// Sends it a prompt (ACP's `session/prompt`), and comes back once
+        /// the agent has taken it, or with why it was refused. An agent
+        /// may take one only once the turn under way has ended: what the
+        /// session does meanwhile is in `messages`.
+        prompt: async func(text: string) -> result<_, string>;
         /// What the agent has sent for it, as ACP JSON: each a
         /// `session/update`'s `{"method", "params"}` or a
         /// `session/request_permission`'s `{"method", "id", "params"}`,
@@ -56,7 +59,10 @@ interface sessions {
     /// A new session, once the agent has named it.
     start: async func(start: session-start) -> result<session, string>;
     /// The session the agent names `id`, from where it rests or runs.
-    resume: async func(id: string) -> result<session, string>;
+    /// None: every agent was asked, and none has it. An error is of one
+    /// that could not be asked, or did not take the session up: the
+    /// session may be there still.
+    resume: async func(id: string) -> result<option<session>, string>;
     /// The id of the session whose MCP servers were given `token` (in
     /// place of `{token}` in their arguments): which session a server's
     /// call came from, which the server itself is not told. None: no

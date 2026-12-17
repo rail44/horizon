@@ -72,7 +72,7 @@ struct Agent {
     /// By the workspace's id.
     sessions: RefCell<HashMap<String, Rc<Session>>>,
     /// The sessions being resumed, by the workspace's id.
-    resuming: Doing<String, Result<Rc<Session>, String>>,
+    resuming: Doing<String, Result<Option<Rc<Session>>, String>>,
     /// A subagent's session, by the session that started it, both by the
     /// workspace's id: its approvals are shown there.
     parents: RefCell<HashMap<String, String>>,
@@ -560,20 +560,27 @@ pub async fn start(start: Start) -> Result<Rc<Session>, String> {
     Ok(session)
 }
 
+/// The session the workspace knows as `id` ([`find`]), or why it is not
+/// held here.
+pub async fn resume(id: &str) -> Result<Rc<Session>, String> {
+    (find(id).await?).ok_or_else(|| format!("no agent has the session {id}"))
+}
+
 /// The session the workspace knows as `id`: the one held here, else
 /// resumed on the newest process of the agent that lists it (each asked
-/// in turn, Horizon's own first), its history sent again.
-pub async fn resume(id: &str) -> Result<Rc<Session>, String> {
+/// in turn, Horizon's own first), its history sent again. None: every
+/// agent was asked, and none has it.
+pub async fn find(id: &str) -> Result<Option<Rc<Session>>, String> {
     let (resuming, id) = (AGENT.with(|agent| agent.resuming.clone()), id.to_string());
     if !resuming.going(&id)
         && let Some(session) = session(&id).filter(|session| !session.ended.get())
     {
-        return Ok(session);
+        return Ok(Some(session));
     }
     (resuming.once(id.clone(), move || find_and_resume(id))).await
 }
 
-async fn find_and_resume(id: String) -> Result<Rc<Session>, String> {
+async fn find_and_resume(id: String) -> Result<Option<Rc<Session>>, String> {
     let id = id.as_str();
     let mut refused = Vec::new();
     for agent in crate::agents::agents() {
@@ -586,16 +593,16 @@ async fn find_and_resume(id: String) -> Result<Rc<Session>, String> {
                 let info = (all.into_iter())
                     .find(|info| generation.known(&info.session_id.to_string()) == id);
                 if let Some(info) = info {
-                    return resume_on(generation, info).await;
+                    return resume_on(generation, info).await.map(Some);
                 }
             }
             Err(error) => refused.push(format!("{}: {error}", agent.name)),
         }
     }
     match refused.is_empty() {
-        true => Err(format!("no agent has the session {id}")),
+        true => Ok(None),
         false => Err(format!(
-            "no agent has the session {id} ({})",
+            "no agent asked has the session {id}, and not every one could be ({})",
             refused.join("; ")
         )),
     }
@@ -986,28 +993,34 @@ impl Session {
     pub fn prompt_with(self: &Rc<Self>, text: String, carried: Vec<Carried>) {
         let session = self.clone();
         horizon_ui::guest::spawn(async move {
-            let mut blocks: Vec<v2::ContentBlock> = Vec::new();
-            if !text.is_empty() || carried.is_empty() {
-                blocks.push(text.into());
-            }
-            for carried in carried {
-                blocks.push(match carried {
-                    Carried::File { directory, path } => {
-                        session.file_block(&directory, &path).await
-                    }
-                    Carried::Image { mime_type, data } => {
-                        v2::ContentBlock::Image(v2::ImageContent::new(data, mime_type))
-                    }
-                });
-            }
-            let request = v2::PromptRequest::new(session.own.clone(), blocks);
-            let sent = (session.generation.connection)
-                .request::<Value>(AGENT_METHOD_NAMES.session_prompt, &request)
-                .await;
-            if let Err(error) = sent {
-                session.notice(format!("prompt failed: {error}"));
-            }
+            // (Said in the session.)
+            let _ = session.prompted(text, carried).await;
         });
+    }
+
+    /// Sends a prompt of `text` and what it carries, and comes back once
+    /// the agent has taken it; what refuses it is said in the session too.
+    pub async fn prompted(&self, text: String, carried: Vec<Carried>) -> Result<(), String> {
+        let mut blocks: Vec<v2::ContentBlock> = Vec::new();
+        if !text.is_empty() || carried.is_empty() {
+            blocks.push(text.into());
+        }
+        for carried in carried {
+            blocks.push(match carried {
+                Carried::File { directory, path } => self.file_block(&directory, &path).await,
+                Carried::Image { mime_type, data } => {
+                    v2::ContentBlock::Image(v2::ImageContent::new(data, mime_type))
+                }
+            });
+        }
+        let request = v2::PromptRequest::new(self.own.clone(), blocks);
+        let sent = (self.generation.connection)
+            .request::<Value>(AGENT_METHOD_NAMES.session_prompt, &request)
+            .await;
+        if let Err(error) = &sent {
+            self.notice(format!("prompt failed: {error}"));
+        }
+        sent.map(|_| ())
     }
 
     fn notice(&self, message: String) {

@@ -25,25 +25,26 @@ pub fn tools() -> Vec<(&'static str, &'static str, &'static str, Value, bool)> {
         (
             "flow_list",
             "List flows",
-            "The flows there are to start by name in this session's directory: each one's \
-             name, what it is for, its file, and what keeps one that cannot be started from \
-             being started. A flow is looked for in `.horizon/flows/<name>.toml` of the \
-             checkout, then in `flows/<name>.toml` beside Horizon's config.toml; of two of a \
-             name, the checkout's is the one.",
+            "The flows there are to start by name from this session: each one's name, what it \
+             is for, its file, and what keeps one that cannot be started from being started. A \
+             flow works in this session's directory, or, where that is in a linked git \
+             worktree, in the repository the worktree is of. It is looked for in \
+             `.horizon/flows/<name>.toml` of that checkout, then in `flows/<name>.toml` beside \
+             Horizon's config.toml; of two of a name, the checkout's is the one.",
             json!({"type": "object", "properties": {}, "additionalProperties": false}),
             true,
         ),
         (
             "flow_start",
             "Start a flow",
-            "Starts a flow in this session's directory: one of `flow_list` by its `flow` name, \
-             or one written out as `definition` (TOML, or JSON as an object), never both. \
-             `request` is what the whole flow is asked to do; each step's session is told it. \
-             The flow is a session of its own, shown in Horizon's session list, which answers \
-             with its id. This session is told in a message of its own, between its turns, \
-             where the flow stops and when it has finished: end the turn rather than wait for \
-             it. A flow that cannot be carried out is refused with why, and nothing is \
-             started.",
+            "Starts a flow, which works where `flow_list` says: one of the flows listed, by \
+             its `flow` name, or one written out as `definition` (TOML, or JSON as an object), \
+             never both. `request` is what the whole flow is asked to do; each step's session \
+             is told it. The flow is a session of its own, shown in Horizon's session list, \
+             which answers with its id. This session is told in a message of its own, between \
+             its turns, where the flow stops and when it has finished: end the turn rather \
+             than wait for it. A flow that cannot be carried out is refused with why, and \
+             nothing is started.",
             json!({
                 "type": "object",
                 "properties": {

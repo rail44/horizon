@@ -49,7 +49,7 @@ pub use effects::run_effects;
 pub use pane::{
     Place, Shown, Wave, mount_pane, mount_stateless, show, show_stateless, wave_string,
 };
-pub use tasks::{Watch, give, job, spawn, spawn_unowned, start_tasks, state, watch};
+pub use tasks::{Watch, give, job, spawn, spawn_unowned, start_tasks, state, watch, within};
 
 use effects::Effects;
 use events::dom_event;

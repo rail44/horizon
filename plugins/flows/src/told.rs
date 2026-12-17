@@ -5,6 +5,9 @@
 //! way: what an agent does with a prompt that comes during one, ACP does
 //! not say.
 //!
+//! One the session refuses is not sent again: what the flow waits for is
+//! in the session list as well.
+//!
 //! ACP has no way to tell an agent something that is not its user's
 //! message, so the message itself says who it is from.
 
@@ -45,7 +48,11 @@ pub async fn tell(running: Rc<Running>) {
         }
     };
     let session = match sessions::resume(upstream.clone()).await {
-        Ok(session) => session,
+        Ok(Some(session)) => session,
+        Ok(None) => {
+            running.note(Record::UpstreamEnded);
+            return;
+        }
         Err(error) => {
             eprintln!("flows: the session {upstream}, which started a flow, is not told: {error}");
             return;
@@ -93,9 +100,14 @@ pub async fn tell(running: Rc<Running>) {
                 };
                 // (It has it already where Horizon ended between the
                 // prompt and its record.)
-                if !turn::after(&past, &marker).asked {
-                    session.prompt(&text);
+                if turn::users_since(&past, &marker).is_none() {
                     rests.set(false);
+                    if let Err(error) = session.prompt(text).await {
+                        eprintln!(
+                            "flows: the session {upstream} refused what a flow tells: {error}"
+                        );
+                        rests.set(true);
+                    }
                 }
                 running.note(Record::Told { notice: notice.nth });
                 // (A record that could not be kept.)

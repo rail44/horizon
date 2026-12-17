@@ -12,6 +12,7 @@ use reactive_graph::owner::Owner;
 use super::Task;
 use super::bindings;
 use super::effects::Effects;
+use super::standard_bindings::wasi::clocks::monotonic_clock;
 use crate::reactive::Accessor;
 
 thread_local! {
@@ -199,4 +200,22 @@ pub fn job(task: impl std::future::Future<Output = ()> + 'static) {
         task.await;
         drop(held);
     });
+}
+
+/// What `work` comes to, where it does within `limit`; none, and `work`
+/// given up, where it does not.
+pub async fn within<T>(
+    limit: std::time::Duration,
+    work: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    let limit = u64::try_from(limit.as_nanos()).unwrap_or(u64::MAX);
+    let mut over = std::pin::pin!(monotonic_clock::wait_for(limit));
+    let mut work = std::pin::pin!(work);
+    std::future::poll_fn(|context| {
+        if let std::task::Poll::Ready(done) = work.as_mut().poll(context) {
+            return std::task::Poll::Ready(Some(done));
+        }
+        over.as_mut().poll(context).map(|()| None)
+    })
+    .await
 }

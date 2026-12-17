@@ -1,7 +1,7 @@
 //! A flow being carried out: what happened to it, a record each, and what
 //! is to be done next.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -54,10 +54,12 @@ pub enum Record {
     /// The turn of `step` ended, the session's last message being `said`;
     /// or, where the flow had stopped there, a turn after the stop did,
     /// which is told again as the step's, and `answer` is what the session
-    /// was answered with.
+    /// was answered with. `users` is how many user messages the session
+    /// has had by that end, from the flow's last prompt on.
     Ended {
         step: String,
         said: String,
+        users: usize,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         answer: Option<String>,
     },
@@ -73,6 +75,12 @@ pub enum Record {
     /// The flow stopped at `step`. What else is under way side by side
     /// goes on.
     Stopped { step: String, why: Why },
+    /// The session of `step`, where the flow stopped with nothing asked
+    /// of it, waits to be answered from here: it has had `users` user
+    /// messages from the flow's last prompt on ([`Do::Count`]).
+    Counted { step: String, users: usize },
+    /// The flow's own session `name` has ended.
+    Closed { name: String },
     /// The session that started the flow was told the notice `notice`
     /// ([`Notice::nth`]).
     Told { notice: usize },
@@ -93,8 +101,8 @@ pub struct Notice {
 }
 
 /// Why a flow stopped at a step. All but a failure leave the step's
-/// session to be answered: the next turn of it that ends is told as the
-/// step's ([`Do::Await`]).
+/// session to be answered: what it does from the next user message it is
+/// sent is told as the step's ([`Do::Await`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "why", rename_all = "snake_case")]
 pub enum Why {
@@ -206,16 +214,20 @@ pub enum Do {
     /// How the turn ended is to be told: [`Flow::decided`] makes the
     /// record of the answer.
     Decide(Question),
-    /// The flow stopped at a step whose session can be answered: the
-    /// next turn of `session` the flow has not been told the end of is to
-    /// be awaited: what it began with and what it says last are that
-    /// turn's [`Record::Ended`]. The session's turns are counted from the one of
-    /// the prompt that carries `marker`, the last the flow sent it, which
-    /// is turn 0: the one awaited is turn `turn`.
+    /// The flow stopped at a step it had not asked its session anything
+    /// at, and others may have asked the session since the flow last did:
+    /// the user messages `session` has had from the one with `marker` in
+    /// it on are to be counted ([`Record::Counted`]).
+    Count { session: String, marker: String },
+    /// The flow stopped at a step whose session can be answered: the next
+    /// user message of `session` is to be awaited, and the end of the turn
+    /// it is in: what it says and what the session says last are that
+    /// turn's [`Record::Ended`]. It is the message `nth`, counted from the
+    /// one with `marker` in it, the last prompt the flow sent, which is 0.
     Await {
         session: String,
         marker: String,
-        turn: usize,
+        nth: usize,
     },
 }
 
@@ -268,10 +280,12 @@ pub struct Flow {
     routes: BTreeMap<String, Routed>,
     /// How many times each step has been run.
     runs: BTreeMap<String, u32>,
+    /// The sessions that have ended, of the flow's own.
+    closed: BTreeSet<String>,
     /// The last prompt sent to each session, by the session's name: its
-    /// marker, and how many of the session's turns from that prompt's on
-    /// the flow has been told the end of.
-    asked: BTreeMap<String, (String, usize)>,
+    /// marker, and how many user messages of the session's from that
+    /// prompt on the flow knows of. None where others are to be counted.
+    asked: BTreeMap<String, (String, Option<usize>)>,
     /// The answers its sessions have had where it stopped, in order.
     answers: Vec<Answer>,
     /// The steps it is at, in the order they were started in. None: it
@@ -315,6 +329,7 @@ impl Flow {
             sessions: BTreeMap::new(),
             routes: BTreeMap::new(),
             runs: BTreeMap::new(),
+            closed: BTreeSet::new(),
             asked: BTreeMap::new(),
             answers: Vec::new(),
             upstream,
@@ -339,6 +354,7 @@ impl Flow {
             Record::Started { .. } => {}
             Record::Session { name, id, route } => {
                 self.sessions.insert(name.clone(), id.clone());
+                self.closed.remove(name);
                 if let Some(route) = route {
                     self.routes.insert(name.clone(), route.clone());
                 }
@@ -349,10 +365,15 @@ impl Flow {
                 };
                 *self.runs.entry(step.clone()).or_default() += 1;
                 let session = self.definition.steps[step].session.clone();
-                self.asked.insert(session, (self.marker(step), 0));
+                self.asked.insert(session, (self.marker(step), Some(0)));
                 self.places[at].state = State::Working;
             }
-            Record::Ended { step, said, answer } => {
+            Record::Ended {
+                step,
+                said,
+                users,
+                answer,
+            } => {
                 // The turn under way; or, where the flow stopped, the
                 // turn its session was answered with.
                 let awaited = |state: &State| match state {
@@ -364,8 +385,8 @@ impl Flow {
                     return;
                 };
                 let session = &self.definition.steps[step].session;
-                if let Some((_, told)) = self.asked.get_mut(session) {
-                    *told += 1;
+                if let Some((_, known)) = self.asked.get_mut(session) {
+                    *known = Some(*users);
                 }
                 let before = self.places[at].said.replace(said.clone());
                 self.places[at].state = State::Deciding;
@@ -405,9 +426,26 @@ impl Flow {
                     return;
                 };
                 self.places[at].state = State::Stopped(why.clone());
+                if *why == Why::Max {
+                    let session = &self.definition.steps[step].session;
+                    if let Some((_, known)) = self.asked.get_mut(session) {
+                        *known = None;
+                    }
+                }
                 let said = self.places[at].said().to_string();
                 self.owe(Some((step.clone(), why.clone())), said);
             }
+            Record::Counted { step, users } => {
+                let stopped = |state: &State| matches!(state, State::Stopped(_));
+                if self.place(step, stopped).is_none() {
+                    return;
+                }
+                let session = &self.definition.steps[step].session;
+                if let Some((_, known)) = self.asked.get_mut(session) {
+                    *known = Some(*users);
+                }
+            }
+            Record::Closed { name } => _ = self.closed.insert(name.clone()),
             Record::Told { notice } => self.owed.retain(|owed| owed.nth != *notice),
             Record::UpstreamEnded => {
                 self.upstream = None;
@@ -500,6 +538,16 @@ impl Flow {
         self.sessions.get(name).map(String::as_str)
     }
 
+    /// The flow's own sessions that have been started and have not ended,
+    /// by their names in the definition, each with its id.
+    pub fn open(&self) -> Vec<(String, String)> {
+        (self.sessions.iter())
+            .filter(|(name, _)| self.definition.sessions.contains_key(*name))
+            .filter(|(name, _)| !self.closed.contains(*name))
+            .map(|(name, id)| (name.clone(), id.clone()))
+            .collect()
+    }
+
     /// The route the session of the definition's `name` was started by,
     /// if by one.
     pub fn route(&self, name: &str) -> Option<&Routed> {
@@ -557,11 +605,16 @@ impl Flow {
             State::Stopped(Why::Failed { .. }) | State::Joining => return None,
             State::Stopped(_) => {
                 // (A session never asked has no turn to await.)
-                let (marker, turn) = self.asked.get(&session()).cloned()?;
-                Do::Await {
-                    session: session(),
-                    marker,
-                    turn,
+                match self.asked.get(&session()).cloned()? {
+                    (marker, None) => Do::Count {
+                        session: session(),
+                        marker,
+                    },
+                    (marker, Some(nth)) => Do::Await {
+                        session: session(),
+                        marker,
+                        nth,
+                    },
                 }
             }
         })
@@ -739,11 +792,7 @@ mod tests {
             kept: Declared::new(),
             upstream: Some("s0".to_string()),
         }];
-        let ended = |said: &str| Record::Ended {
-            step: start.clone(),
-            said: said.to_string(),
-            answer: None,
-        };
+        let ended = |said: &str| ended(&start, said);
         let stopped = || Record::Stopped {
             step: start.clone(),
             why: Why::Asks,
@@ -849,9 +898,16 @@ mod tests {
     }
 
     fn ended(step: &str, said: &str) -> Record {
+        ended_by(step, said, 1)
+    }
+
+    /// The turn of `step` ended, its session having had `users` user
+    /// messages from the flow's last prompt on.
+    fn ended_by(step: &str, said: &str, users: usize) -> Record {
         Record::Ended {
             step: step.to_string(),
             said: said.to_string(),
+            users,
             answer: None,
         }
     }
@@ -954,6 +1010,7 @@ mod tests {
         flow.take_in(&Record::Ended {
             step: "implement".to_string(),
             said: "committed on branch x".to_string(),
+            users: 2,
             answer: Some("on x\n".to_string()),
         });
         let moved = flow.decided("implement", DONE, 0.95, 0.8);
@@ -1037,15 +1094,27 @@ mod tests {
         assert_eq!(made, [stopped("fix", Why::Max)]);
         assert_eq!(flow.places()[0].stopped(), Some(&Why::Max));
         assert_eq!(at(&flow), ["fix"]);
-        // What its session does next, once it has been answered, is the
-        // step's turn.
+        // What its session has been asked since the flow last did is no
+        // answer: it is counted first.
+        let (session, marker) = ("implementer".to_string(), "(flow f1 fix #3)".to_string());
+        let count = Do::Count {
+            session: session.clone(),
+            marker: marker.clone(),
+        };
+        assert_eq!(next(&flow), Some(count));
+        flow.take_in(&Record::Counted {
+            step: "fix".to_string(),
+            users: 4,
+        });
+        // What it does next, once it has been answered, is the step's
+        // turn.
         let awaited = Do::Await {
-            session: "implementer".to_string(),
-            marker: "(flow f1 fix #3)".to_string(),
-            turn: 1,
+            session,
+            marker,
+            nth: 4,
         };
         assert_eq!(next(&flow), Some(awaited));
-        flow.take_in(&ended("fix", "fixed by hand"));
+        flow.take_in(&ended_by("fix", "fixed by hand", 5));
         let moved = flow.decided("fix", DONE, 0.95, 0.8);
         flow.take_in(&moved);
         assert_eq!(at(&flow), ["review"]);
@@ -1072,13 +1141,18 @@ mod tests {
         let mut flow = deciding();
         let asked = flow.decided("implement", ASKS, 0.99, 0.8);
         flow.take_in(&asked);
-        let awaited = |turn| Do::Await {
+        let awaited = |nth| Do::Await {
             session: "implementer".to_string(),
             marker: "(flow f1 implement #1)".to_string(),
-            turn,
+            nth,
         };
         assert_eq!(next(&flow), Some(awaited(1)));
-        flow.take_in(&ended("implement", "on the branch you named, committed"));
+        // (It was answered in two messages.)
+        flow.take_in(&ended_by(
+            "implement",
+            "on the branch you named, committed",
+            3,
+        ));
         assert_eq!(flow.places()[0].stopped(), None);
         let Some(Do::Decide(question)) = next(&flow) else {
             panic!("the turn's end is not to be told: {:?}", flow.next());
@@ -1087,7 +1161,7 @@ mod tests {
         // Told to have asked again, it stops again, and is awaited again.
         let asked = flow.decided("implement", ASKS, 0.99, 0.8);
         flow.take_in(&asked);
-        assert_eq!(next(&flow), Some(awaited(2)));
+        assert_eq!(next(&flow), Some(awaited(3)));
         flow.take_in(&ended("implement", "committed"));
         let moved = flow.decided("implement", DONE, 0.95, 0.8);
         flow.take_in(&moved);
@@ -1263,6 +1337,29 @@ mod tests {
             panic!("`back` is not asked");
         };
         assert!(prompt.contains("planned"), "{prompt}");
+    }
+
+    #[test]
+    fn a_flows_own_sessions_are_open_until_they_have_ended() {
+        let mut flow = started("");
+        let session = |name: &str, id: &str| Record::Session {
+            name: name.to_string(),
+            id: id.to_string(),
+            route: None,
+        };
+        flow.take_in(&session("implementer", "s1"));
+        flow.take_in(&session("reviewer", "s2"));
+        // (One kept across flows is none of its own.)
+        flow.take_in(&session("owner", "s3"));
+        let named = |name: &str, id: &str| (name.to_string(), id.to_string());
+        assert_eq!(
+            flow.open(),
+            [named("implementer", "s1"), named("reviewer", "s2")]
+        );
+        flow.take_in(&Record::Closed {
+            name: "implementer".to_string(),
+        });
+        assert_eq!(flow.open(), [named("reviewer", "s2")]);
     }
 
     #[test]

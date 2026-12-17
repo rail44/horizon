@@ -6,7 +6,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::task::Waker;
 
@@ -214,20 +214,49 @@ pub fn create(id: &str, started: &Record) -> Result<(), String> {
 fn append(id: &str, record: &Record) -> Result<(), String> {
     let path = log(id)?;
     let said = |error: std::io::Error| format!("{}: {error}", path.display());
-    let line = serde_json::to_string(record).map_err(|error| error.to_string())?;
+    let mut line = serde_json::to_string(record).map_err(|error| error.to_string())?;
+    line.push('\n');
     let mut file = (std::fs::OpenOptions::new().create(true).append(true))
         .open(&path)
         .map_err(said)?;
-    writeln!(file, "{line}").map_err(said)
+    file.write_all(line.as_bytes()).map_err(said)
 }
 
-/// The records the flow `id`'s log keeps, in order. (A line that is no
-/// record ends them: one cut short as it was written.)
+/// The records the flow `id`'s log keeps, in order. One cut short as it
+/// was written, which ends the log, is taken out of it: the next is a line
+/// of its own.
 pub fn kept(id: &str) -> Result<Vec<Record>, String> {
     let path = log(id)?;
-    let text =
-        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-    Ok((text.lines())
-        .map_while(|line| serde_json::from_str(line).ok())
-        .collect())
+    let said = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
+    let mut log = std::fs::read(&path).map_err(|error| said(&error))?;
+    let (mut records, mut whole) = (Vec::new(), 0);
+    for line in log.split_inclusive(|byte| *byte == b'\n') {
+        match serde_json::from_slice(line) {
+            Ok(record) => records.push(record),
+            Err(_) if !line.ends_with(b"\n") => break,
+            Err(error) => {
+                return Err(said(&format!("line {}: {error}", records.len() + 1)));
+            }
+        }
+        whole += line.len();
+    }
+    if whole < log.len() || !log.ends_with(b"\n") {
+        log.truncate(whole);
+        if !log.ends_with(b"\n") {
+            log.push(b'\n');
+        }
+        replace(&path, &log)?;
+    }
+    Ok(records)
+}
+
+/// Has the file at `path` hold `contents`: all of it, or what it held
+/// before, whenever Horizon ends.
+pub fn replace(path: &Path, contents: &[u8]) -> Result<(), String> {
+    let said = |error: std::io::Error| format!("{}: {error}", path.display());
+    let written = path.with_extension("written");
+    let mut file = std::fs::File::create(&written).map_err(said)?;
+    file.write_all(contents).map_err(said)?;
+    file.sync_all().map_err(said)?;
+    std::fs::rename(&written, path).map_err(said)
 }

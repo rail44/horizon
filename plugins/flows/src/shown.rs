@@ -190,6 +190,8 @@ pub fn text(id: &str) -> String {
             Record::Started { .. }
             | Record::Session { .. }
             | Record::Ended { .. }
+            | Record::Counted { .. }
+            | Record::Closed { .. }
             | Record::Told { .. }
             | Record::UpstreamEnded => {}
         }

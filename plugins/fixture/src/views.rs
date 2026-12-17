@@ -543,7 +543,9 @@ fn agent(agent: Option<&'static str>) -> El {
         };
         let id = session.id();
         let (_, mut coming) = session.messages();
-        session.prompt("hello");
+        if let Err(error) = session.prompt("hello".to_string()).await {
+            return set_said.set(format!("refused {error}"));
+        }
         let mut heard = 0;
         set_said.set(format!("session {id} heard {heard}"));
         if coming.next().await.is_some() {

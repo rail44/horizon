@@ -203,9 +203,16 @@ fn open_routed(
         .join("requests.jsonl")
         .to_string_lossy()
         .into_owned();
-    agents.own.args = ["--many", "--request-log", &requests]
-        .map(str::to_string)
-        .to_vec();
+    let unlisted = scratch.join("unlisted").to_string_lossy().into_owned();
+    agents.own.args = [
+        "--many",
+        "--request-log",
+        &requests,
+        "--lists-unless",
+        &unlisted,
+    ]
+    .map(str::to_string)
+    .to_vec();
     // (The scripted agent starts no MCP server: what it is asked has the
     // arguments, for a test to call as the server would.)
     agents.mcp_servers = vec![horizon::agent_program::McpServer {
@@ -454,6 +461,55 @@ impl Opened {
         (text.lines())
             .map(|line| serde_json::from_str(line).expect("a record"))
             .collect()
+    }
+
+    /// How many of the flow's own sessions its log says have ended.
+    fn ended_sessions(&self, session: SessionId) -> usize {
+        (self.log(session).iter())
+            .filter(|record| record["record"] == "closed")
+            .count()
+    }
+
+    /// The first record of a flow of `definition`.
+    fn start_of(&self, definition: &str) -> Value {
+        let definition = toml::from_str::<toml::Table>(definition).unwrap();
+        json!({
+            "record": "started", "definition": definition, "request": "add a flag",
+            "directory": self.project(),
+        })
+    }
+
+    /// Has the log of the flow `session` be `log`.
+    fn write_log(&self, session: SessionId, log: &[u8]) {
+        let logs = self.scratch.join("data/horizon/flows");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join(format!("{}.jsonl", session.as_uuid())), log).unwrap();
+    }
+
+    /// The workspace keeps the flow `session`, which it did not have, as
+    /// its log has it.
+    fn keep_flow(&self, session: SessionId) {
+        (self.shell.set_model)
+            .update(|model| model.register_detached_session(SessionKind::hosted("flows"), session));
+        self.shell.keep_hosted("flows", session);
+    }
+
+    /// The workspace lets go of the flow `session`.
+    fn let_go_of_flow(&self, session: SessionId) {
+        self.shell.let_go_of_hosted(session);
+        self.until("let go of", || !self.shell.keeps_hosted(session));
+    }
+
+    /// Whether the agent was asked a prompt with `text` a line of it.
+    fn prompted(&self, text: &str) -> bool {
+        let requests = std::fs::read_to_string(self.scratch.join("requests.jsonl"));
+        (requests.unwrap_or_default().lines())
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|request| request["method"] == "session/prompt")
+            .any(|request| {
+                (request["params"]["prompt"][0]["text"].as_str())
+                    .is_some_and(|asked| asked.lines().any(|line| line == text))
+            })
     }
 
     /// The agent's session the flow `session` started for the
@@ -752,6 +808,7 @@ fn a_flow_is_carried_on_from_its_log() {
         .update(|model| model.register_detached_session(SessionKind::hosted("flows"), session));
     opened.shell.keep_hosted("flows", session);
     opened.until_doing(session, "finished");
+    opened.until("the sessions ended", || opened.ended_sessions(session) == 2);
     let kinds: Vec<String> = (opened.log(session).iter())
         .map(|record| record["record"].as_str().unwrap().to_string())
         .collect();
@@ -759,9 +816,75 @@ fn a_flow_is_carried_on_from_its_log() {
         kinds,
         [
             "started", "prompted", "session", "ended", "moved", "prompted", "session", "ended",
-            "moved"
+            "moved", "closed", "closed"
         ]
     );
+}
+
+/// A record cut short as Horizon ended is taken out of the log: those
+/// written after it are read when the flow is carried on once more.
+#[test]
+fn a_record_cut_short_loses_none_after_it() {
+    let opened = open("cut", Kept::InProject, REVIEWED, passing);
+    let session = SessionId::new();
+    let started = opened.start_of(REVIEWED);
+    // (Cut within a character: what is there of it is no text.)
+    let cut = "{\"record\":\"ended\",\"step\":\"write\",\"said\":\"済".as_bytes();
+    let mut log = format!("{started}\n").into_bytes();
+    log.extend(&cut[..cut.len() - 1]);
+    opened.write_log(session, &log);
+    opened.keep_flow(session);
+    opened.until_doing(session, "finished");
+    opened.until("the sessions ended", || opened.ended_sessions(session) == 2);
+    let written = opened.log(session);
+    assert_eq!(written[0]["record"], "started");
+
+    opened.let_go_of_flow(session);
+    opened.shell.keep_hosted("flows", session);
+    opened.until_doing(session, "finished");
+    assert_eq!(opened.log(session), written);
+    assert_eq!(opened.asked.lock().unwrap().len(), 2);
+}
+
+/// The sessions of a flow that has finished are ended when it is carried
+/// on from its log, where Horizon ended before they were; those that were
+/// are not asked for again.
+#[test]
+fn a_finished_flows_sessions_left_over_are_ended() {
+    let opened = open("left-over", Kept::InProject, REVIEWED, passing);
+    let writer = opened.answered(
+        "new",
+        json!({
+            "plugin": "agent", "arguments": [], "named": {},
+            "directory": opened.project(), "activate": true,
+        }),
+    );
+    let EnvelopeBody::Ok {
+        session_id: Some(writer),
+    } = writer
+    else {
+        panic!("{writer:?}");
+    };
+    let session = SessionId::new();
+    let records = [
+        opened.start_of(REVIEWED),
+        json!({ "record": "session", "name": "writer", "id": writer }),
+        // (One that ended, which is not asked for.)
+        json!({ "record": "session", "name": "reviewer", "id": uuid::Uuid::new_v4() }),
+        json!({ "record": "closed", "name": "reviewer" }),
+        json!({ "record": "prompted", "step": "write" }),
+        json!({ "record": "ended", "step": "write", "said": "done", "users": 1 }),
+        json!({
+            "record": "moved", "step": "write", "outcome": "done", "confidence": 1.0, "to": [],
+        }),
+    ];
+    let log: String = records.iter().map(|record| format!("{record}\n")).collect();
+    opened.write_log(session, log.as_bytes());
+    opened.keep_flow(session);
+    opened.until("the session ended", || opened.ended_sessions(session) == 2);
+    let closed = opened.closed_sessions();
+    assert_eq!(opened.closed(), 1);
+    assert!(closed.contains(&writer), "{closed}");
 }
 
 /// A flow terminated is given up: the workspace keeps it no more, and
@@ -812,6 +935,7 @@ fn a_stopped_flow_goes_on_once_its_session_is_answered() {
     let answer = opened.run("agent", "send", &[&writer, "on the main branch"]);
     std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
     opened.until_doing(session, "finished");
+    opened.until("the sessions ended", || opened.ended_sessions(session) == 2);
     let asked = opened.asked.lock().unwrap();
     // The turn that answered is told as the step's own.
     let said = asked[1].2["state"]["said"].as_str().unwrap_or_default();
@@ -824,7 +948,7 @@ fn a_stopped_flow_goes_on_once_its_session_is_answered() {
         kinds,
         [
             "started", "prompted", "session", "ended", "stopped", "ended", "moved", "prompted",
-            "session", "ended", "moved"
+            "session", "ended", "moved", "closed", "closed"
         ]
     );
     // What it was answered is kept, and the reviewer, another session, is
@@ -1231,8 +1355,10 @@ fn a_route_whose_option_is_refused_fails_the_step() {
         detail.contains("the route `odd` sets `speed` to `fast`, which the agent refused"),
         "{detail}"
     );
-    assert!(opened.routes(session).is_empty());
     opened.until("the session ended", || opened.closed() == 1);
+    // It was asked nothing, and is the flow's no more.
+    assert!(opened.told_roles().is_empty());
+    assert_eq!(opened.ended_sessions(session), 1);
 }
 
 /// The flow `reviewed` whose review is asked of `owner`, a session that
@@ -1241,6 +1367,85 @@ fn reviewed_by_owner() -> String {
     REVIEWED
         .replace("[sessions.reviewer]\nrole = \"Reviews the change.\"\n", "")
         .replace("session = \"reviewer\"", "session = \"owner\"")
+}
+
+/// A flow given up while the session of its step is being made ready ends
+/// that session too.
+#[test]
+fn a_session_not_yet_asked_ends_with_its_flow() {
+    let waits = r#"
+[[routes]]
+name = "slow"
+suits = "Any work."
+options = { model = "never" }
+"#;
+    let opened = open_routed("given-up-early", Kept::InProject, REVIEWED, waits, passing);
+    let session = opened.started("add a flag");
+    opened.until("the option asked for", || !opened.options_set().is_empty());
+    assert_eq!(opened.closed(), 0);
+    opened.shell.terminate_hosted(session);
+    opened.until("the session ended", || opened.closed() == 1);
+}
+
+/// `horizon`, what Horizon's own agent was called, is its name in a route
+/// as it is in the settings and on the command line.
+#[test]
+fn a_route_names_horizons_own_agent_as_it_was_called() {
+    let routes = r#"
+[[routes]]
+name = "everyday"
+suits = "Any work."
+agent = "horizon"
+"#;
+    let opened = open_routed("own-agent", Kept::InProject, REVIEWED, routes, passing);
+    let session = opened.started("add a flag");
+    opened.until_doing(session, "finished");
+}
+
+/// A step whose session refuses its prompt has failed, and the flow says
+/// why.
+#[test]
+fn a_step_whose_prompt_is_refused_fails() {
+    let opened = open("refused", Kept::InProject, REVIEWED, passing);
+    let session = opened.started("refuse");
+    let (hosted, detail) = opened.until_doing(session, "stopped");
+    assert_eq!(hosted.attention, Some(Attention::Failed));
+    let detail = detail.unwrap_or_default();
+    assert!(
+        detail.contains("the session `writer` refused what it was asked: not now"),
+        "{detail}"
+    );
+}
+
+/// The flows listed from in a linked worktree are those that start there:
+/// its repository's.
+#[test]
+fn the_flows_listed_in_a_worktree_are_its_repositorys() {
+    let opened = open("worktree", Kept::InProject, REVIEWED, passing);
+    std::fs::create_dir_all(opened.project().join(".git/worktrees/side")).unwrap();
+    let worktree = opened.scratch.join("side");
+    let flows = worktree.join(".horizon/flows");
+    std::fs::create_dir_all(&flows).unwrap();
+    std::fs::write(flows.join("only-here.toml"), REVIEWED).unwrap();
+    let linked = opened.project().join(".git/worktrees/side");
+    std::fs::write(
+        worktree.join(".git"),
+        format!("gitdir: {}\n", linked.display()),
+    )
+    .unwrap();
+    let directory = worktree.to_string_lossy().into_owned();
+    let EnvelopeBody::Answered { text } = opened.run("flows", "list-flows", &[&directory]) else {
+        panic!("no list");
+    };
+    let listed: Value = serde_json::from_str(&text).unwrap();
+    let names: Vec<&str> = (listed.as_array().unwrap().iter())
+        .map(|flow| flow["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["reviewed"]);
+    let mut asked = opened.new_flow(&["reviewed"], json!({ "prompt": "add a flag" }));
+    asked["directory"] = json!(worktree);
+    let started = opened.answered("new", asked);
+    std::assert_matches!(started, EnvelopeBody::Ok { .. }, "{started:?}");
 }
 
 /// One route, which every session is started by.
@@ -1401,6 +1606,126 @@ fn a_session_kept_that_ended_is_started_anew() {
     let second = opened.started("add another");
     opened.until_doing(second, "finished");
     assert_ne!(opened.session_of(second, "owner"), owner);
+}
+
+/// What another flow asked a session kept across flows is no answer to a
+/// flow that comes back to it and stops, having run its step as often as
+/// it may: the next message is.
+#[test]
+fn another_flows_turn_answers_no_stop() {
+    let flow = reviewed_by_owner().replace(
+        "prompt = \"Review the change.\"",
+        "prompt = \"Review the change.\"\nmax = 1",
+    );
+    // The first flow's review finds something, and its writer asks. The
+    // second flow is carried out meanwhile.
+    let decides = |body: &Value, before: usize| match before {
+        1 => ("findings", 0.9),
+        2 => ("asks", 0.9),
+        _ => passing(body, before),
+    };
+    let opened = open_routed("kept-counted", Kept::InProject, &flow, ONE_ROUTE, decides);
+    opened.declare(OWNER);
+    let first = opened.started("add a flag");
+    opened.until_doing(first, "stopped");
+    let second = opened.started("add another");
+    opened.until_doing(second, "finished");
+    let writer = opened.session_of(first, "writer");
+    let answer = opened.run("agent", "send", &[&writer, "go on"]);
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+    opened.until_said(first, "as many times as it may be");
+    opened.until("what it was asked counted", || {
+        (opened.log(first).iter()).any(|record| record["record"] == "counted")
+    });
+    let (hosted, _) = opened.doing(first).unwrap();
+    assert_eq!(hosted.state, "stopped");
+    assert_eq!(opened.asked.lock().unwrap().len(), 6);
+
+    let owner = opened.session_of(first, "owner");
+    let answer = opened.run("agent", "send", &[&owner, "it is fine"]);
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+    opened.until_doing(first, "finished");
+    let log = opened.log(first);
+    let ended = (log.iter().rev()).find(|record| record["record"] == "ended");
+    assert_eq!(ended.unwrap()["answer"], "it is fine");
+}
+
+/// A step asks a session kept across flows once the turn its person has
+/// with it has ended.
+#[test]
+fn a_step_waits_for_the_turn_under_way_at_a_session() {
+    let flow = reviewed_by_owner();
+    let opened = open_routed("kept-busy", Kept::InProject, &flow, ONE_ROUTE, passing);
+    opened.declare(OWNER);
+    let first = opened.started("add a flag");
+    opened.until_doing(first, "finished");
+    let owner = opened.session_of(first, "owner");
+    // The turn waits for an approval.
+    let answer = opened.run("agent", "send", &[&owner, "ask"]);
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+    opened.until("the person's turn", || opened.prompted("ask"));
+    let second = opened.started("add another");
+    opened.until_said(second, "its session waits for an approval");
+    assert!(!opened.prompted(&format!("(flow {} review #1)", second.as_uuid())));
+
+    let answer = opened.run("agent", "approve", &[&owner, "call-1000"]);
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+    opened.until_doing(second, "finished");
+}
+
+/// A session kept across flows that cannot be asked for now is not taken
+/// for gone: the step fails, and the next flow asks for it again.
+#[test]
+fn a_session_kept_that_is_not_to_be_had_now_is_kept() {
+    let flow = reviewed_by_owner();
+    let opened = open_routed("kept-unlisted", Kept::InProject, &flow, ONE_ROUTE, passing);
+    opened.declare(OWNER);
+    let owner = uuid::Uuid::new_v4().to_string();
+    let entry = json!([{
+        "directory": opened.project(), "name": "owner", "session": owner, "asking": null,
+    }]);
+    let file = opened.scratch.join("data/horizon/flows/kept.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, entry.to_string()).unwrap();
+    let unlisted = opened.scratch.join("unlisted");
+    std::fs::write(&unlisted, "").unwrap();
+
+    let first = opened.started("add a flag");
+    let (hosted, detail) = opened.until_doing(first, "stopped");
+    assert_eq!(hosted.attention, Some(Attention::Failed));
+    let detail = detail.unwrap_or_default();
+    assert!(detail.contains("no list now"), "{detail}");
+    let kept = || {
+        let text = std::fs::read_to_string(&file).unwrap();
+        let kept: Value = serde_json::from_str(&text).unwrap();
+        kept[0]["session"].as_str().unwrap_or_default().to_string()
+    };
+    assert_eq!(kept(), owner);
+
+    // Every agent asked, and none having it, it is started anew.
+    std::fs::remove_file(&unlisted).unwrap();
+    let second = opened.started("add another");
+    opened.until_doing(second, "finished");
+    assert_eq!(kept(), opened.session_of(second, "owner"));
+    assert_ne!(kept(), owner);
+}
+
+/// What keeps the sessions kept across flows, where it cannot be read, is
+/// not written over: the step fails, and says which file it is.
+#[test]
+fn what_keeps_the_sessions_is_not_written_over_unread() {
+    let flow = reviewed_by_owner();
+    let opened = open_routed("kept-unread", Kept::InProject, &flow, ONE_ROUTE, passing);
+    opened.declare(OWNER);
+    let file = opened.scratch.join("data/horizon/flows/kept.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "[{\"directory\":").unwrap();
+    let session = opened.started("add a flag");
+    let (hosted, detail) = opened.until_doing(session, "stopped");
+    assert_eq!(hosted.attention, Some(Attention::Failed));
+    let detail = detail.unwrap_or_default();
+    assert!(detail.contains("kept.json"), "{detail}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "[{\"directory\":");
 }
 
 /// A flow whose step asks a session that is neither its own nor declared,

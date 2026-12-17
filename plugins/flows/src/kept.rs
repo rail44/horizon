@@ -65,32 +65,43 @@ fn file() -> Option<PathBuf> {
     Some(home.join("horizon").join("flows").join("kept.json"))
 }
 
-/// Runs `with` over all of them, read from the file the first time.
-fn all<T>(with: impl FnOnce(&mut Vec<Rc<Kept>>) -> T) -> T {
+/// Those the file keeps: none where there is no file yet. One that cannot
+/// be read is not taken for none, which would be written over it.
+fn read() -> Result<Vec<Rc<Kept>>, String> {
+    let file = file().ok_or("no data home to keep sessions in")?;
+    let said = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
+    let entries: Vec<Entry> = match std::fs::read(&file) {
+        Ok(text) => serde_json::from_slice(&text).map_err(|error| said(&error))?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(said(&error)),
+    };
+    let kept = |entry: Entry| Kept {
+        directory: entry.directory,
+        name: entry.name,
+        id: RefCell::new(entry.session),
+        held: RefCell::new(None),
+        asking: RefCell::new(entry.asking),
+        waiting: RefCell::default(),
+        wakers: RefCell::default(),
+    };
+    Ok(entries.into_iter().map(kept).map(Rc::new).collect())
+}
+
+/// Runs `with` over all of them, read from the file the first time, or
+/// says why they cannot be read.
+fn all<T>(with: impl FnOnce(&mut Vec<Rc<Kept>>) -> T) -> Result<T, String> {
     ALL.with_borrow_mut(|all| {
-        let all = all.get_or_insert_with(|| {
-            let entries: Vec<Entry> = (file())
-                .and_then(|file| std::fs::read_to_string(file).ok())
-                .and_then(|text| serde_json::from_str(&text).ok())
-                .unwrap_or_default();
-            let kept = |entry: Entry| Kept {
-                directory: entry.directory,
-                name: entry.name,
-                id: RefCell::new(entry.session),
-                held: RefCell::new(None),
-                asking: RefCell::new(entry.asking),
-                waiting: RefCell::default(),
-                wakers: RefCell::default(),
-            };
-            entries.into_iter().map(kept).map(Rc::new).collect()
-        });
-        with(all)
+        let all = match all {
+            Some(all) => all,
+            None => all.insert(read()?),
+        };
+        Ok(with(all))
     })
 }
 
 /// Keeps them all in the file.
 fn save() {
-    let entries: Vec<Entry> = all(|all| {
+    let entries = all(|all| {
         (all.iter())
             .map(|kept| Entry {
                 directory: kept.directory.clone(),
@@ -98,24 +109,23 @@ fn save() {
                 session: kept.id.borrow().clone(),
                 asking: kept.asking.borrow().clone(),
             })
-            .collect()
+            .collect::<Vec<Entry>>()
     });
-    let Some(file) = file() else { return };
-    let written = serde_json::to_string_pretty(&entries)
-        .map_err(|error| error.to_string())
-        .and_then(|text| {
-            if let Some(directory) = file.parent() {
-                std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
-            }
-            std::fs::write(&file, text).map_err(|error| error.to_string())
-        });
+    let written = entries.and_then(|entries| {
+        let file = file().ok_or("no data home to keep sessions in")?;
+        let text = serde_json::to_vec_pretty(&entries).map_err(|error| error.to_string())?;
+        if let Some(directory) = file.parent() {
+            std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+        }
+        crate::running::replace(&file, &text)
+    });
     if let Err(error) = written {
-        eprintln!("flows: {}: {error}", file.display());
+        eprintln!("flows: the sessions kept across flows: {error}");
     }
 }
 
 /// The one named `name` in the repository `directory`.
-pub fn of(directory: &str, name: &str) -> Rc<Kept> {
+pub fn of(directory: &str, name: &str) -> Result<Rc<Kept>, String> {
     all(|all| {
         let found = (all.iter()).find(|kept| kept.directory == directory && kept.name == name);
         if let Some(kept) = found {
@@ -207,7 +217,7 @@ pub async fn turn(running: &Running, step: &str, kept: &Kept) {
 }
 
 /// Whether `session` has ended, as what it has sent says.
-fn over(session: &Session) -> bool {
+pub fn over(session: &Session) -> bool {
     let (past, _) = session.messages();
     (past.iter())
         .filter(|message| message.contains("horizon/ended"))
@@ -218,26 +228,29 @@ fn over(session: &Session) -> bool {
 /// The agent's session `kept` is, where it has one: the one held, else
 /// the one the file names, held from here. One that was held and has
 /// ended is it no more: its person ended it, and the agent is not asked
-/// for it again, which some agents would answer by taking it up.
-pub async fn session(kept: &Kept) -> Option<Rc<Session>> {
+/// for it again, which some agents would answer by taking it up. An error
+/// is of one that may be there still.
+pub async fn session(kept: &Kept) -> Result<Option<Rc<Session>>, String> {
     let held = kept.held.borrow().clone();
     if let Some(held) = held {
         if !over(&held) {
-            return Some(held);
+            return Ok(Some(held));
         }
         *kept.held.borrow_mut() = None;
         *kept.id.borrow_mut() = None;
         save();
-        return None;
+        return Ok(None);
     }
-    let id = kept.id.borrow().clone()?;
-    let session = sessions::resume(id).await.ok()?;
-    if over(&session) {
-        return None;
-    }
+    let id = kept.id.borrow().clone();
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    let Some(session) = (sessions::resume(id).await?).filter(|session| !over(session)) else {
+        return Ok(None);
+    };
     let session = Rc::new(session);
     *kept.held.borrow_mut() = Some(session.clone());
-    Some(session)
+    Ok(Some(session))
 }
 
 /// `session`, just started, is what `kept` is from here.
@@ -267,7 +280,9 @@ pub fn release_unneeded(running: &Running) {
             .filter(|kept| !(flow.keeps(&kept.name) && asked(&kept.name)))
             .cloned()
             .collect()
-    });
+    })
+    // (Those that cannot be read are asked by none.)
+    .unwrap_or_default();
     if done.is_empty() {
         return;
     }
@@ -284,7 +299,8 @@ pub fn release_all(id: &str) {
             .filter(|kept| kept.asking.borrow().as_deref() == Some(id))
             .cloned()
             .collect()
-    });
+    })
+    .unwrap_or_default();
     for kept in &asked {
         kept.release();
     }
