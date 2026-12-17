@@ -50,6 +50,25 @@ agents or like to build their own tools.
 - Persistent sessions. Closing a pane detaches its session instead of
   ending it, and terminals keep running when Horizon itself is restarted.
 
+## Extensions
+
+Most of what Horizon shows is provided by extensions. These come with
+it, in `plugins/`:
+
+| Extension | Description |
+| --- | --- |
+| agent | The pane for AI agents. Starts `rad-agent` or another ACP agent and talks to it. |
+| board | A task list, with a discussion thread for each task. |
+| wiki | Pages of a project wiki, with comment threads. |
+| flows | Runs a flow: starts the agent sessions it names and takes each through its steps. |
+| markdown | A Markdown viewer. |
+| image | An image viewer. |
+| web | A web page in a pane, drawn by a separate program. Experimental. |
+| sessions | A list of the sessions in the workspace. |
+| status-bar | The bar at the bottom of the window, listing the keys that work in the focused view. |
+| theme-settings | Settings for the colour theme. |
+| credentials | Sends HTTP requests for other extensions, adding API keys obtained by a configured command, such as a password manager's. |
+
 ## Architecture
 
 Horizon is written in Rust and runs as several processes:
