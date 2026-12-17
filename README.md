@@ -7,9 +7,8 @@ commands.
 
 ![Horizon with the list of sessions on the left, an AI agent at work and a terminal](docs/screenshot.png)
 
-Horizon is in early development and changes quickly. There are no
-releases yet, so it has to be built from source. Supported platforms
-are macOS and Linux.
+Horizon is in early development and changes quickly. Supported
+platforms are macOS and Linux.
 
 ## Motivation
 
