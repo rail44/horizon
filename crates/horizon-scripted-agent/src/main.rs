@@ -26,6 +26,9 @@
 //! - `stream <n>`: it says `part <i>` n times, a message each, 30 ms apart;
 //! - `think <ms>`: it thinks for that long (a thought), then says
 //!   `thought it over`;
+//! - `hold <path>`: it says `holding` and waits until there is a file at
+//!   the path, then says `let go` and answers the prompt, going on with
+//!   what else it is asked meanwhile;
 //! - `tools <n>`: it calls a tool n times, each after a thought, the
 //!   call running for 40 ms, then says `read <n> files`;
 //! - any other prompt comes back with the blocks it was sent in, and the
@@ -46,12 +49,15 @@
 //!
 //! With `--request-log <path>`, it appends the requests it receives to the
 //! file, one JSON message per line. With `--lists-unless <path>`, it
-//! refuses to list its sessions while there is a file at the path.
+//! refuses to list its sessions while there is a file at the path. With
+//! `--slow-resume <ms>`, it waits that long before answering
+//! `session/resume`.
 //!
-//! Its sessions have a model, of two groups (`Alpha`: `alpha-1`, `alpha-2`;
-//! `Beta`: `beta-1`), an effort (`low`, `high`) and an approval mode (`ask`,
-//! `read-only`), which the client can set; one set to `never` is never
-//! answered. A new one offers the commands
+//! Its sessions have a model, of two groups (`Alpha`: `alpha-1`, `alpha-2`,
+//! `refused`; `Beta`: `beta-1`), an effort (`low`, `high`) and an approval
+//! mode (`ask`, `read-only`), which the client can set; one set to `never`
+//! is never answered, and one set to `refused` is refused. A new one offers
+//! the commands
 //! `review`, `plan` and `explain`
 //! (ACP's available commands, in its answer); a prompt that asks for one
 //! is answered as any other.
@@ -188,7 +194,7 @@ fn options(model: &str, effort: &str, mode: &str) -> Vec<v2::SessionConfigOption
         )
     };
     let models = vec![
-        group("alpha", "Alpha", &["alpha-1", "alpha-2"]),
+        group("alpha", "Alpha", &["alpha-1", "alpha-2", "refused"]),
         group("beta", "Beta", &["beta-1"]),
     ];
     let modes = ["ask", "read-only"]
@@ -245,6 +251,9 @@ fn main() {
             .expect("open request log")
     });
     let title = argument("--title");
+    let slow_resume: u64 = argument("--slow-resume")
+        .and_then(|ms| ms.parse().ok())
+        .unwrap_or(0);
     // (Where its session works before it is started here: `--cwd`.)
     let mut cwd = argument("--cwd").unwrap_or_else(|| String::from("/"));
     let mut asking: Option<Asking> = None;
@@ -379,6 +388,9 @@ fn main() {
                 respond(&id, value(v2::ListSessionsResponse::new(listed)));
             }
             "session/resume" => {
+                if slow_resume > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(slow_resume));
+                }
                 history(&session);
                 let options = v2::ConfigOptionUpdate::new(options(&model, &effort, &mode));
                 update(&session, v2::SessionUpdate::ConfigOptionUpdate(options));
@@ -389,6 +401,11 @@ fn main() {
                     .and_then(|set| set.as_str().or_else(|| set.get("value")?.as_str()))
                     .unwrap_or_default();
                 if set == "never" {
+                    continue;
+                }
+                if set == "refused" {
+                    let error = json!({ "code": -32602, "message": "refused" });
+                    send(&json!({ "jsonrpc": "2.0", "id": id, "error": error }));
                     continue;
                 }
                 match params.get("configId").and_then(Value::as_str) {
@@ -525,6 +542,22 @@ fn main() {
                     std::thread::sleep(std::time::Duration::from_millis(ms));
                     agent(&session, "thought it over");
                     idle(&session);
+                } else if let Some(path) = text.strip_prefix("hold ") {
+                    user(&session, &text);
+                    running(&session);
+                    agent(&session, "holding");
+                    let held = session.clone();
+                    let answer = id.clone();
+                    let path = path.to_string();
+                    std::thread::spawn(move || {
+                        while !std::path::Path::new(&path).exists() {
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                        }
+                        agent(&held, "let go");
+                        idle(&held);
+                        respond(&answer, value(v2::PromptResponse::new(fresh())));
+                    });
+                    continue;
                 } else if let Some(count) = text
                     .strip_prefix("stream ")
                     .and_then(|count| count.parse::<usize>().ok())

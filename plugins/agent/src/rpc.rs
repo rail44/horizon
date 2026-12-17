@@ -127,13 +127,13 @@ impl Connection {
             .map_err(|refusal| refusal.message)
     }
 
-    /// Asks `method` with `params`, and gives its result, or the error
-    /// the agent answered, with its code.
-    pub async fn call<R: DeserializeOwned>(
+    /// Asks `method` with `params` now, and gives the slot its answer will
+    /// be put in.
+    pub fn begin(
         &self,
         method: &str,
         params: &impl Serialize,
-    ) -> Result<R, Refusal> {
+    ) -> Result<Slot<Result<Value, Refusal>>, Refusal> {
         if self.ended.get() {
             return Err(Refusal::ended());
         }
@@ -143,7 +143,17 @@ impl Connection {
         self.waiting.borrow_mut().insert(id, answered.clone());
         let params = serde_json::to_value(params).map_err(Refusal::said)?;
         self.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
-        let result = answered.take().await?;
+        Ok(answered)
+    }
+
+    /// Asks `method` with `params`, and gives its result, or the error
+    /// the agent answered, with its code.
+    pub async fn call<R: DeserializeOwned>(
+        &self,
+        method: &str,
+        params: &impl Serialize,
+    ) -> Result<R, Refusal> {
+        let result = self.begin(method, params)?.take().await?;
         serde_json::from_value(result)
             .map_err(|error| Refusal::said(format!("`{method}`'s result: {error}")))
     }

@@ -566,6 +566,31 @@ pub async fn resume(id: &str) -> Result<Rc<Session>, String> {
     (find(id).await?).ok_or_else(|| format!("no agent has the session {id}"))
 }
 
+/// The session the workspace knows as `id`, where it is held here and has
+/// not ended: one being resumed is waited for. A session held nowhere is
+/// not resumed for this, and is given as not running.
+pub async fn held(id: &str) -> Result<Rc<Session>, String> {
+    let missing = format!("the session {id} is not running");
+    let resuming = AGENT.with(|agent| agent.resuming.clone());
+    let waiting = id.to_string();
+    if resuming.going(&waiting) {
+        let fallback = missing.clone();
+        let resumed = resuming
+            .once(waiting, move || async move { Err(fallback) })
+            .await;
+        if let Ok(Some(session)) = resumed
+            && !session.ended.get()
+        {
+            return Ok(session);
+        }
+        return Err(missing);
+    }
+    match session(id).filter(|session| !session.ended.get()) {
+        Some(session) => Ok(session),
+        None => Err(missing),
+    }
+}
+
 /// The session the workspace knows as `id`: the one held here, else
 /// resumed on the newest process of the agent that lists it (each asked
 /// in turn, Horizon's own first), its history sent again. None: every
@@ -842,14 +867,14 @@ impl Session {
         identity: &str,
         kinds: [v2::PermissionOptionKind; 2],
         decision: PermissionDecision,
-    ) {
+    ) -> bool {
         let held = {
             let mut held = self.held.borrow_mut();
             let at = held.iter().position(|held| held.identity == identity);
             at.map(|at| held.remove(at))
         };
         let Some(held) = held else {
-            return;
+            return false;
         };
         let option = (kinds.iter())
             .find_map(|kind| held.options.iter().find(|option| option.kind == *kind))
@@ -869,6 +894,7 @@ impl Session {
             }
         };
         self.resolved(identity, decision);
+        true
     }
 
     /// Answers the held request of `identity` with the option the agent
@@ -904,25 +930,30 @@ impl Session {
         self.resolved(identity, decision);
     }
 
-    pub fn approve(&self, identity: &str) {
+    /// Answers the held request of `identity` as approved; `false` where
+    /// nothing waits under it.
+    pub fn approve(&self, identity: &str) -> bool {
         use v2::PermissionOptionKind::{AllowAlways, AllowOnce};
         self.answer(
             identity,
             [AllowOnce, AllowAlways],
             PermissionDecision::Approved,
-        );
+        )
     }
 
-    pub fn deny(self: &Rc<Self>, identity: &str, reason: Option<String>) {
+    /// Answers the held request of `identity` as denied, and sends `reason`
+    /// after it; `false` where nothing waits under it.
+    pub fn deny(self: &Rc<Self>, identity: &str, reason: Option<String>) -> bool {
         use v2::PermissionOptionKind::{RejectAlways, RejectOnce};
-        self.answer(
+        let answered = self.answer(
             identity,
             [RejectOnce, RejectAlways],
             PermissionDecision::Denied,
         );
-        if let Some(reason) = reason.filter(|reason| !reason.trim().is_empty()) {
+        if answered && let Some(reason) = reason.filter(|reason| !reason.trim().is_empty()) {
             self.prompt(reason);
         }
+        answered
     }
 
     /// Whether the agent takes images in a prompt: only then is one sent.
@@ -996,6 +1027,31 @@ impl Session {
             // (Said in the session.)
             let _ = session.prompted(text, carried).await;
         });
+    }
+
+    /// Sends a prompt of `text` now, not waiting for the agent to take it:
+    /// what waits for its answer, saying in the session what refused it.
+    /// `None` where it could not be sent, which is said in the session too.
+    pub fn prompt_sent(
+        self: &Rc<Self>,
+        text: String,
+    ) -> Option<impl std::future::Future<Output = ()> + 'static> {
+        let blocks: Vec<v2::ContentBlock> = vec![text.into()];
+        let request = v2::PromptRequest::new(self.own.clone(), blocks);
+        match (self.generation.connection).begin(AGENT_METHOD_NAMES.session_prompt, &request) {
+            Ok(answered) => {
+                let session = self.clone();
+                Some(async move {
+                    if let Err(error) = answered.take().await {
+                        session.notice(format!("prompt failed: {}", error.message));
+                    }
+                })
+            }
+            Err(error) => {
+                self.notice(format!("prompt failed: {}", error.message));
+                None
+            }
+        }
     }
 
     /// Sends a prompt of `text` and what it carries, and comes back once

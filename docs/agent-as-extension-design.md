@@ -116,8 +116,12 @@ and code shrink (board #114, #117).
      reads the session itself.
    - The CLI's agent verbs (`approve`, `deny`, `cancel-turn`, `send`,
      `set-model`, `set-effort`) are `plugin-command`s of the agent
-     extension, their arguments WAVE text; each command starts the job
-     that carries it out (`horizon_ui::guest::job`).
+     extension, their arguments WAVE text. Each answers what it did, or
+     an error naming what it could not find (the session, the approval,
+     the model or the effort); it acts only on a session the extension
+     holds and that has not ended, and never resumes one (one being
+     resumed is waited for). `send` answers once the session is found
+     and the prompt sent, not waiting for the agent to take it.
 4. **The agent view is an extension**: the view and the model picker are
    the extension's pane and a view over the workspace; the pane's commands
    keep their names (`approve-tool-call`, `cancel-agent-turn`, ...).

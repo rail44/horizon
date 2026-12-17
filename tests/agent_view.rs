@@ -1283,6 +1283,357 @@ fn the_panes_commands_answer_the_approval() {
     opened.until("the agent told", || opened.text().contains("denied"));
 }
 
+/// `text` as a WAVE string.
+fn wave(text: &str) -> String {
+    serde_json::Value::String(text.to_string()).to_string()
+}
+
+/// Runs the agent extension's command `name` with its WAVE `arguments`.
+fn agent_command(opened: &Opened, name: &str, arguments: &[String]) -> EnvelopeBody {
+    opened.answered(
+        "plugin-command",
+        serde_json::json!({
+            "extension": "agent", "name": name, "arguments": arguments,
+        }),
+    )
+}
+
+/// A session of the scripted agent logging its requests, with its view in
+/// front: the shell, the workspace's id of the session and the log.
+fn a_logged_session() -> (Opened, String, PathBuf) {
+    let session = horizon_workspace::SessionId::new();
+    let (opened, log) = open_logging_agent(session);
+    let answer = opened.answered(
+        "new",
+        serde_json::json!({
+            "plugin": "agent", "named": { "prompt": "hello" }, "directory": "/tmp",
+            "activate": true,
+        }),
+    );
+    let EnvelopeBody::Ok {
+        session_id: Some(named),
+    } = answer
+    else {
+        panic!("{answer:?}");
+    };
+    assert_eq!(named, session.as_uuid().to_string());
+    opened.until("the view", || !opened.all("composer").is_empty());
+    opened.until("the answer", || opened.text().contains("answer to: hello"));
+    (opened, named, log)
+}
+
+/// Each agent command on a session id no session has is an error naming
+/// it, and none asks the agent to resume or list a session.
+#[test]
+fn an_agent_command_on_a_session_no_session_has_is_an_error() {
+    let (opened, _, log) = a_logged_session();
+    let missing = horizon_workspace::SessionId::new().as_uuid().to_string();
+    let w = wave(&missing);
+    let commands = [
+        ("approve", vec![w.clone(), wave("call-1000")]),
+        (
+            "deny",
+            vec![w.clone(), wave("call-1000"), "none".to_string()],
+        ),
+        ("cancel-turn", vec![w.clone()]),
+        ("send", vec![w.clone(), wave("hello")]),
+        ("set-model", vec![w.clone(), wave("Alpha"), wave("alpha-1")]),
+        ("set-effort", vec![w.clone(), wave("low")]),
+    ];
+    for (name, arguments) in commands {
+        let answer = agent_command(&opened, name, &arguments);
+        let EnvelopeBody::Error(error) = answer else {
+            panic!("{name}: {answer:?}");
+        };
+        assert!(
+            error.message.contains(&missing) && error.message.contains("not running"),
+            "{name}: {}",
+            error.message
+        );
+    }
+    let asked = asked_of_the_agent(&log);
+    assert!(!asked.contains(&"session/resume".to_string()), "{asked:?}");
+    assert!(!asked.contains(&"session/list".to_string()), "{asked:?}");
+}
+
+/// A session that ended is not running: each agent command says so, and
+/// none resumes it.
+#[test]
+fn an_ended_agent_session_is_not_running_and_is_not_resumed() {
+    let (opened, session, log) = a_logged_session();
+    let answer = opened.answered(
+        "terminate-session",
+        serde_json::json!({ "session_id": session }),
+    );
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    let id = horizon_workspace::SessionId::from_uuid(uuid::Uuid::parse_str(&session).unwrap());
+    opened.until("the session closed", || {
+        acp_requests(&log, "session/close").len() == 1
+    });
+    opened.until("the session let go of", || !opened.shell.keeps_hosted(id));
+    opened.settle();
+    opened.settle();
+    let prompts = acp_requests(&log, "session/prompt").len();
+    let w = wave(&session);
+    let commands = [
+        ("approve", vec![w.clone(), wave("call-1000")]),
+        (
+            "deny",
+            vec![w.clone(), wave("call-1000"), "none".to_string()],
+        ),
+        ("cancel-turn", vec![w.clone()]),
+        ("send", vec![w.clone(), wave("hello")]),
+        ("set-model", vec![w.clone(), wave("Alpha"), wave("alpha-1")]),
+        ("set-effort", vec![w.clone(), wave("low")]),
+    ];
+    for (name, arguments) in commands {
+        let answer = agent_command(&opened, name, &arguments);
+        let EnvelopeBody::Error(error) = answer else {
+            panic!("{name}: {answer:?}");
+        };
+        assert!(
+            error.message.contains(&session) && error.message.contains("not running"),
+            "{name}: {}",
+            error.message
+        );
+    }
+    let asked = asked_of_the_agent(&log);
+    assert!(!asked.contains(&"session/resume".to_string()), "{asked:?}");
+    assert!(!asked.contains(&"session/list".to_string()), "{asked:?}");
+    assert_eq!(
+        acp_requests(&log, "session/prompt").len(),
+        prompts,
+        "{asked:?}"
+    );
+}
+
+/// An approval nothing waits under is an error naming it; one that waits
+/// is approved or denied, and a turn cancelled when none is under way is a
+/// success.
+#[test]
+fn an_approval_that_is_not_waiting_is_an_error() {
+    let (opened, session, log) = a_logged_session();
+    let w = wave(&session);
+    let answer = agent_command(&opened, "approve", &[w.clone(), wave("call-1000")]);
+    let EnvelopeBody::Error(error) = answer else {
+        panic!("{answer:?}");
+    };
+    assert!(error.message.contains("call-1000"), "{}", error.message);
+    let reason = format!("some({})", wave("why not"));
+    let answer = agent_command(&opened, "deny", &[w.clone(), wave("call-1000"), reason]);
+    let EnvelopeBody::Error(error) = answer else {
+        panic!("{answer:?}");
+    };
+    assert!(error.message.contains("call-1000"), "{}", error.message);
+    assert!(
+        !(acp_requests(&log, "session/prompt")
+            .iter()
+            .any(|request| request["params"]["prompt"][0]["text"] == "why not")),
+        "the reason was sent"
+    );
+    let answer = agent_command(&opened, "cancel-turn", std::slice::from_ref(&w));
+    std::assert_matches!(answer, EnvelopeBody::Answered { ref text } if text.is_empty(), "{answer:?}");
+
+    let answer = agent_command(&opened, "send", &[w.clone(), wave("ask")]);
+    std::assert_matches!(answer, EnvelopeBody::Answered { ref text } if text.is_empty(), "{answer:?}");
+    opened.until("the approval", || !opened.all("approval").is_empty());
+    let answer = agent_command(&opened, "approve", &[w.clone(), wave("call-1000")]);
+    std::assert_matches!(answer, EnvelopeBody::Answered { ref text } if text.is_empty(), "{answer:?}");
+    opened.until("the approval's answer", || {
+        opened.text().contains("approved")
+    });
+    let answer = agent_command(&opened, "approve", &[w.clone(), wave("call-1000")]);
+    std::assert_matches!(answer, EnvelopeBody::Error(_), "{answer:?}");
+
+    let answer = agent_command(&opened, "send", &[w.clone(), wave("ask")]);
+    std::assert_matches!(answer, EnvelopeBody::Answered { ref text } if text.is_empty(), "{answer:?}");
+    opened.until("the second approval", || !opened.all("approval").is_empty());
+    let answer = agent_command(
+        &opened,
+        "deny",
+        &[w.clone(), wave("call-1001"), "none".to_string()],
+    );
+    std::assert_matches!(answer, EnvelopeBody::Answered { ref text } if text.is_empty(), "{answer:?}");
+    opened.until("the denial", || opened.text().contains("denied"));
+}
+
+/// A model or effort the session does not offer is an error naming it; one
+/// it offers is set, and one the agent refuses is an error too.
+#[test]
+fn a_model_or_effort_not_offered_is_an_error() {
+    let (opened, session, log) = a_logged_session();
+    let w = wave(&session);
+    let answer = agent_command(
+        &opened,
+        "set-model",
+        &[w.clone(), wave("Alpha"), wave("nope")],
+    );
+    let EnvelopeBody::Error(error) = answer else {
+        panic!("{answer:?}");
+    };
+    assert!(
+        error.message.contains("Alpha") && error.message.contains("nope"),
+        "{}",
+        error.message
+    );
+    let answer = agent_command(
+        &opened,
+        "set-model",
+        &[w.clone(), wave("Gamma"), wave("alpha-1")],
+    );
+    let EnvelopeBody::Error(error) = answer else {
+        panic!("{answer:?}");
+    };
+    assert!(
+        error.message.contains("Gamma") && error.message.contains("alpha-1"),
+        "{}",
+        error.message
+    );
+    let answer = agent_command(&opened, "set-effort", &[w.clone(), wave("turbo")]);
+    let EnvelopeBody::Error(error) = answer else {
+        panic!("{answer:?}");
+    };
+    assert!(error.message.contains("turbo"), "{}", error.message);
+
+    let answer = agent_command(
+        &opened,
+        "set-model",
+        &[w.clone(), wave("Alpha"), wave("alpha-2")],
+    );
+    std::assert_matches!(answer, EnvelopeBody::Answered { ref text } if text.is_empty(), "{answer:?}");
+    let answer = agent_command(&opened, "set-effort", &[w.clone(), wave("low")]);
+    std::assert_matches!(answer, EnvelopeBody::Answered { ref text } if text.is_empty(), "{answer:?}");
+    let answer = agent_command(
+        &opened,
+        "set-model",
+        &[w.clone(), wave("Alpha"), wave("refused")],
+    );
+    let EnvelopeBody::Error(error) = answer else {
+        panic!("{answer:?}");
+    };
+    assert!(error.message.contains("refused"), "{}", error.message);
+
+    let set: Vec<(String, String)> = (acp_requests(&log, "session/set_config_option").iter())
+        .map(|request| {
+            let params = &request["params"];
+            let value = params["value"].as_str().unwrap_or_default();
+            let id = params["configId"].as_str().unwrap_or_default();
+            (id.to_string(), value.to_string())
+        })
+        .collect();
+    assert!(
+        set.contains(&("model".to_string(), "alpha-2".to_string())),
+        "{set:?}"
+    );
+    assert!(
+        set.contains(&("effort".to_string(), "low".to_string())),
+        "{set:?}"
+    );
+    assert!(
+        !set.iter()
+            .any(|(_, value)| value == "nope" || value == "turbo"),
+        "{set:?}"
+    );
+}
+
+/// A send answers once the session is found and the prompt sent, not
+/// waiting for the agent to take it, and what follows it reaches the
+/// session after it.
+#[test]
+fn a_send_answers_once_sent_and_what_follows_reaches_the_session_after_it() {
+    let (opened, session, log) = a_logged_session();
+    let gate = std::env::temp_dir().join(format!(
+        "horizon-acp-hold-{}-{}",
+        std::process::id(),
+        horizon_workspace::SessionId::new().as_uuid()
+    ));
+    let _ = std::fs::remove_file(&gate);
+    let prompt = format!("hold {}", gate.display());
+    let w = wave(&session);
+    let (answer, answers) = std::sync::mpsc::channel();
+    let request = ControlRequest::Invoke(Invoke {
+        command: "plugin-command".to_string(),
+        args: serde_json::json!({
+            "extension": "agent", "name": "send",
+            "arguments": [w.clone(), wave(&prompt)],
+        }),
+    });
+    (opened.shell).control_answering(&request, move |body| _ = answer.send(body));
+    // (The agent answers the prompt only once the file is there: a send
+    // that waited for that would not answer at all.)
+    let mut sent = None;
+    opened.until("the send answered", || {
+        sent = answers.try_recv().ok();
+        sent.is_some()
+    });
+    let sent = sent.expect("the send's answer");
+    std::assert_matches!(sent, EnvelopeBody::Answered { ref text } if text.is_empty(), "{sent:?}");
+    assert!(!gate.exists(), "the gate was open");
+    assert!(
+        !opened.text().contains("let go"),
+        "the agent had answered the prompt already"
+    );
+    let answer = agent_command(
+        &opened,
+        "set-model",
+        &[w.clone(), wave("Alpha"), wave("alpha-2")],
+    );
+    std::assert_matches!(answer, EnvelopeBody::Answered { ref text } if text.is_empty(), "{answer:?}");
+    let requests = acp_log(&log);
+    let prompt_at = (requests.iter())
+        .position(|request| {
+            request["method"] == "session/prompt"
+                && request["params"]["prompt"][0]["text"] == prompt.as_str()
+        })
+        .expect("the prompt asked");
+    let set_at = (requests.iter())
+        .position(|request| request["method"] == "session/set_config_option")
+        .expect("the option asked");
+    assert!(prompt_at < set_at, "{requests:?}");
+    std::fs::write(&gate, "").unwrap();
+    opened.until("the held prompt answered", || {
+        opened.text().contains("let go")
+    });
+    let _ = std::fs::remove_file(&gate);
+}
+
+/// A session the workspace is resuming is waited for: a command sent while
+/// the agent has not answered `session/resume` yet goes to it once it has.
+#[test]
+fn an_agent_command_waits_for_a_session_being_resumed() {
+    use horizon_workspace::SessionKind;
+    let session = horizon_workspace::SessionId::new();
+    let id = session.as_uuid().to_string();
+    let log = std::env::temp_dir().join(format!("horizon-acp-resuming-{id}.jsonl"));
+    let _ = std::fs::remove_file(&log);
+    let mut agents = horizon::agent_program::AgentProgram::own(scripted());
+    *args_of(&mut agents) = vec![
+        "--session".to_string(),
+        id.clone(),
+        "--history".to_string(),
+        "1".to_string(),
+        "--request-log".to_string(),
+        log.to_string_lossy().into_owned(),
+        "--slow-resume".to_string(),
+        "500".to_string(),
+    ];
+    let mut model = Workspace::mvp();
+    model.register_detached_session(SessionKind::hosted("agent"), session);
+    model.close_active_tab();
+    let opened = open_shell_with(agents, model);
+    opened.until("the resume asked", || {
+        acp_requests(&log, "session/resume").len() == 1
+    });
+    let answer = agent_command(&opened, "send", &[wave(&id), wave("while resuming")]);
+    std::assert_matches!(answer, EnvelopeBody::Answered { ref text } if text.is_empty(), "{answer:?}");
+    opened.until("the prompt", || {
+        acp_requests(&log, "session/prompt")
+            .iter()
+            .any(|request| request["params"]["prompt"][0]["text"] == "while resuming")
+    });
+    assert_eq!(acp_requests(&log, "session/resume").len(), 1);
+}
+
 fn open_logging_agent(session: horizon_workspace::SessionId) -> (Opened, PathBuf) {
     let log = std::env::temp_dir().join(format!("horizon-acp-{}.jsonl", session.as_uuid()));
     let mut agents = horizon::agent_program::AgentProgram::own(scripted());
@@ -1297,11 +1648,17 @@ fn open_logging_agent(session: horizon_workspace::SessionId) -> (Opened, PathBuf
     (open_shell_with(agents, workspace), log)
 }
 
-fn acp_requests(log: &Path, method: &str) -> Vec<serde_json::Value> {
+/// The requests the agent logged, in order.
+fn acp_log(log: &Path) -> Vec<serde_json::Value> {
     std::fs::read_to_string(log)
         .unwrap_or_default()
         .lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .collect()
+}
+
+fn acp_requests(log: &Path, method: &str) -> Vec<serde_json::Value> {
+    (acp_log(log).into_iter())
         .filter(|request| request["method"] == method)
         .collect()
 }

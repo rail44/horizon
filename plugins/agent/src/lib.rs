@@ -382,8 +382,8 @@ mod agent {
     }
 
     // What the control plane asks of a session (`horizon approve` and the
-    // rest, board #114): each a command that starts the job that carries
-    // it out, which goes on after the command has returned.
+    // rest, board #114): each answers what it did, or an error naming what
+    // it could not find, and acts only on a session the extension holds.
     use horizon_ui::guest::job;
 
     #[command(
@@ -395,115 +395,146 @@ mod agent {
     }
 
     #[command(title = "Approve", description = "Allow what a session waits to do.")]
-    pub fn approve(session: String, tool_call: String) {
-        job(async move {
-            if let Ok(session) = held::resume(session).await {
-                session.approve(tool_call);
-            }
-        });
+    pub async fn approve(session: String, tool_call: String) -> Result<String, String> {
+        let held = held::running(session.clone()).await?;
+        if !held.session().approve(&tool_call) {
+            return Err(format!(
+                "the session {session} has no approval waiting under {tool_call}"
+            ));
+        }
+        Ok(String::new())
     }
 
     #[command(title = "Deny", description = "Refuse what a session waits to do.")]
-    pub fn deny(session: String, tool_call: String, reason: Option<String>) {
-        job(async move {
-            if let Ok(session) = held::resume(session).await {
-                session.deny(tool_call, reason);
-            }
-        });
+    pub async fn deny(
+        session: String,
+        tool_call: String,
+        reason: Option<String>,
+    ) -> Result<String, String> {
+        let held = held::running(session.clone()).await?;
+        if !held.session().deny(&tool_call, reason) {
+            return Err(format!(
+                "the session {session} has no approval waiting under {tool_call}"
+            ));
+        }
+        Ok(String::new())
     }
 
     #[command(title = "Stop a Turn", description = "Stop what a session is doing.")]
-    pub fn cancel_turn(session: String) {
-        job(async move {
-            if let Ok(session) = held::resume(session).await {
-                session.cancel();
-            }
-        });
+    pub async fn cancel_turn(session: String) -> Result<String, String> {
+        let held = held::running(session).await?;
+        held.session().cancel();
+        Ok(String::new())
     }
 
     #[command(title = "Send", description = "Send a session a prompt.")]
-    pub fn send(session: String, text: String) {
-        job(async move {
-            if let Ok(session) = held::resume(session).await {
-                // (What refuses it is said in the session.)
-                let _ = session.prompt(text).await;
-            }
-        });
+    pub async fn send(session: String, text: String) -> Result<String, String> {
+        let held = held::running(session).await?;
+        // (The prompt is sent before this answers, so what follows it
+        // reaches the session after it; what refuses it is said there.)
+        if let Some(taken) = held.session().prompt_sent(text) {
+            job(async move {
+                let _held = held;
+                taken.await;
+            });
+        }
+        Ok(String::new())
     }
 
     #[command(title = "Set the Model", description = "Switch a session's model.")]
-    pub fn set_model(session: String, provider: String, model: String) {
-        job(set_model_of(session, provider, model));
+    pub async fn set_model(
+        session: String,
+        provider: String,
+        model: String,
+    ) -> Result<String, String> {
+        set_model_of(session, provider, model).await?;
+        Ok(String::new())
     }
 
     #[command(
         title = "Set the Effort",
         description = "Switch a session's reasoning effort."
     )]
-    pub fn set_effort(session: String, level: String) {
-        job(set_effort_of(session, level));
+    pub async fn set_effort(session: String, level: String) -> Result<String, String> {
+        set_effort_of(session, level).await?;
+        Ok(String::new())
     }
-
-    use sessions::GuestSession;
 
     /// The extension's own way to its sessions.
     mod held {
         pub use super::Held as Session;
 
-        pub async fn resume(id: String) -> Result<Session, String> {
-            Session::resume(id).await
+        /// The session `id` the extension holds and that has not ended; one
+        /// being resumed is waited for, and one held nowhere is not resumed.
+        pub async fn running(id: String) -> Result<Session, String> {
+            crate::client::held(&id).await.map(Session::new)
         }
     }
 
     /// The session the agent names `id`, and its model as what it sent so
     /// far folds into.
     async fn folded(
-        id: String,
-    ) -> Option<(
-        held::Session,
-        horizon_session_model::agent_model::AgentModel,
-    )> {
-        let session = held::resume(id.clone()).await.ok()?;
-        let own = agent_client_protocol_schema::v2::SessionId::new(id.clone());
-        let mut model = horizon_session_model::agent_model::AgentModel::of_session(id);
+        id: &str,
+    ) -> Result<
+        (
+            held::Session,
+            horizon_session_model::agent_model::AgentModel,
+        ),
+        String,
+    > {
+        let session = held::running(id.to_string()).await?;
+        let own = agent_client_protocol_schema::v2::SessionId::new(id.to_string());
+        let mut model = horizon_session_model::agent_model::AgentModel::of_session(id.to_string());
         for message in session.session().messages_since(0).0 {
             if let Some(event) = crate::shown::event_of(&message, &own) {
                 model.apply(event);
             }
         }
-        Some((session, model))
+        Ok((session, model))
     }
 
-    async fn set_model_of(session: String, provider: String, model: String) {
-        let Some((session, folded)) = folded(session).await else {
-            return;
-        };
+    async fn set_model_of(
+        session_id: String,
+        provider: String,
+        model: String,
+    ) -> Result<(), String> {
+        let (session, folded) = folded(&session_id).await?;
         let choices = folded.models;
         let entry = (choices.groups.iter())
             .filter(|group| group.name == provider)
             .flat_map(|group| group.entries.iter())
             .find(|entry| entry.name == model || entry.value == model);
-        if let Some(entry) = entry {
-            let _ = session
-                .set_option(choices.config_id.clone(), entry.value.clone())
-                .await;
-        }
+        let Some(entry) = entry else {
+            return Err(format!(
+                "the session {session_id} offers no model {provider}/{model}"
+            ));
+        };
+        session
+            .session()
+            .set_option(choices.config_id.clone(), entry.value.clone())
+            .await
+            .map_err(|error| format!("setting the model failed: {error}"))
     }
 
-    async fn set_effort_of(session: String, level: String) {
-        let Some((session, folded)) = folded(session).await else {
-            return;
-        };
+    async fn set_effort_of(session_id: String, level: String) -> Result<(), String> {
+        let (session, folded) = folded(&session_id).await?;
         let Some(effort) = folded.effort else {
-            return;
+            return Err(format!(
+                "the session {session_id} offers no effort level {level}"
+            ));
         };
         let entry =
             (effort.choices.iter()).find(|entry| entry.name == level || entry.value == level);
-        if let Some(entry) = entry {
-            let _ = session
-                .set_option(effort.config_id.clone(), entry.value.clone())
-                .await;
-        }
+        let Some(entry) = entry else {
+            return Err(format!(
+                "the session {session_id} offers no effort level {level}"
+            ));
+        };
+        session
+            .session()
+            .set_option(effort.config_id.clone(), entry.value.clone())
+            .await
+            .map_err(|error| format!("setting the effort failed: {error}"))
     }
 
     /// The view of an agent session: the workspace's pane of it.

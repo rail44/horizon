@@ -364,6 +364,30 @@ fn server_error_reply_is_reported_and_exits_with_a_server_error_code() {
 }
 
 #[test]
+fn a_send_that_fails_is_reported_and_exits_with_a_server_error_code() {
+    let socket_path = temp_socket_path("send-error");
+    stub_server(
+        socket_path.clone(),
+        our_hello_ack(),
+        vec![
+            neutral_state(),
+            EnvelopeBody::Error(ErrorMessage {
+                message: "the session s-1 is not running".to_string(),
+            }),
+        ],
+    );
+
+    let (code, _stdout, stderr) = run_ctl(&["send", "s-1", "hello"], &socket_path, false);
+    assert_eq!(code, 1);
+    assert!(
+        stderr.contains("the session s-1 is not running"),
+        "stderr: {stderr}"
+    );
+
+    let _ = std::fs::remove_file(&socket_path);
+}
+
+#[test]
 fn response_id_mismatch_is_detected_as_a_protocol_violation() {
     let socket_path = temp_socket_path("id-mismatch");
     let listener = UnixListener::bind(&socket_path).expect("bind stub socket");
