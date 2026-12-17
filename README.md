@@ -1,8 +1,9 @@
 # Horizon
 
-Horizon is a tiling development environment. Terminals, AI agents and
-other tools run in the panes of one window, and everything is operated
-from the keyboard through a single set of commands.
+Horizon is a desktop shell for development tools. Terminals, AI agents
+and other tools run in the tabs and split panes of one window, and
+everything is operated from the keyboard through a single set of
+commands.
 
 Horizon is in early development and changes quickly. There are no
 releases yet; it is built from source and used daily on macOS and Linux.
