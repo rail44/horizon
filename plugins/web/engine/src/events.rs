@@ -98,7 +98,9 @@ pub fn of(message: ToProgram, scroll: (f64, f64), now: Timestamp) -> Option<UiEv
         }),
         ToProgram::Paste(text) => UiEventData::Paste(text),
         // (Blitz has no word for a window without the desktop's focus.)
-        ToProgram::Focus(_) | ToProgram::Shown { .. } | ToProgram::Told(_) => return None,
+        ToProgram::Painted | ToProgram::Focus(_) | ToProgram::Shown { .. } | ToProgram::Told(_) => {
+            return None;
+        }
     };
     Some(UiEvent::new(data, now))
 }

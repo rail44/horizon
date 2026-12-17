@@ -66,6 +66,19 @@ const SCRIPT: &str = r#"
     }, 10);
 "#;
 
+/// A page that is another color, and says so as its title, every 10 ms.
+const TICKING: &str = r#"<!doctype html><title>0</title><style>
+    body { margin: 0; }
+    div { height: 100px; }
+</style><body><div></div><script>
+    let ticks = 0;
+    setInterval(() => {
+        ticks += 1;
+        document.querySelector("title").textContent = `${ticks}`;
+        document.querySelector("div").style.background = ticks % 2 ? "red" : "blue";
+    }, 10);
+</script>"#;
+
 /// What the document asks of the window, in place of one.
 #[derive(Default)]
 struct Asked {
@@ -144,6 +157,7 @@ fn served(other: &str) -> String {
                     "<!doctype html><title>Second</title><p>the second page",
                 ),
                 "/scripted.html" => ("text/html", SCRIPTED),
+                "/ticking.html" => ("text/html", TICKING),
                 "/script.js" => ("text/javascript", script.as_str()),
                 "/word" => ("text/plain", "read"),
                 _ => ("text/html", PAGE),
@@ -358,6 +372,74 @@ fn a_pages_scripts_are_run() {
     opened.until("the script's answer", || opened.title() == "Pressed");
 }
 
+/// What the engine has written so far to `kept`, a copy of its output: how
+/// many pictures, and how many ticks the page says it has had.
+fn written(kept: &std::path::Path) -> (usize, usize) {
+    use horizon_drawing::FromProgram;
+    let (mut pictures, mut ticks) = (0, 0);
+    let bytes = std::fs::read(kept).unwrap_or_default();
+    let mut from = &bytes[..];
+    // (It may end in the middle of a message.)
+    while let Ok(Some(message)) = horizon_drawing::read::<FromProgram>(&mut from) {
+        match message {
+            FromProgram::Picture { .. } => pictures += 1,
+            FromProgram::Told(words) => {
+                let words: serde_json::Value = serde_json::from_str(&words).unwrap();
+                let title = words["title"].as_str().unwrap_or_default();
+                ticks = title.parse().unwrap_or(ticks);
+            }
+            _ => {}
+        }
+    }
+    (pictures, ticks)
+}
+
+/// The program sends a picture once the last one has been painted, however
+/// often its page changes meanwhile, and none that would be painted where
+/// nobody sees it: in a tab that is not shown.
+#[test]
+fn a_picture_waits_for_the_last_to_be_painted() {
+    let kept = std::env::temp_dir().join(format!("hzb-web-written-{}", std::process::id()));
+    let program = [
+        "sh",
+        "-c",
+        r#""$0" | tee "$1""#,
+        &engine(),
+        &kept.to_string_lossy(),
+    ];
+    let page = format!("{}/ticking.html", served(""));
+    let opened = open_at(page, program.map(str::to_string).to_vec());
+    let pictures = || written(&kept).0;
+    let ten_ticks_on = || {
+        let now = written(&kept).1;
+        opened.until("ten ticks more", || written(&kept).1 >= now + 10);
+    };
+    // Nothing is painted yet, so the first is all there is.
+    ten_ticks_on();
+    assert_eq!(pictures(), 1);
+    paint(&opened.app);
+    opened.until("the next picture", || pictures() == 2);
+    ten_ticks_on();
+    assert_eq!(pictures(), 2);
+
+    let show_tab = |index: usize| {
+        let root = opened.app.document().borrow().root_element().id;
+        let label = horizon_ui::testing::find(&opened.app, root, "tab-label")[index];
+        let (x, y) = opened.middle(label);
+        click_at(&opened.app, x, y);
+        opened.settle();
+    };
+    show_tab(0);
+    paint(&opened.app);
+    ten_ticks_on();
+    assert_eq!(pictures(), 2);
+    show_tab(1);
+    paint(&opened.app);
+    opened.until("the next picture, shown again", || pictures() == 3);
+    drop(opened);
+    let _ = std::fs::remove_file(kept);
+}
+
 /// The shell's own chords are the shell's, also while the keys go to the
 /// element.
 #[test]
@@ -433,6 +515,8 @@ fn a_wheel_over_a_real_page_timed() {
             opened.settle();
             if woken.1.lock().unwrap().take().is_some() {
                 since = Instant::now();
+                // (The next picture waits for it.)
+                paint(&opened.app);
             }
             std::thread::sleep(Duration::from_millis(5));
         }

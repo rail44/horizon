@@ -7,11 +7,14 @@
 //!
 //! The program's output is read and decoded on a thread of its own, which
 //! keeps the newest picture and wakes the page; the element's widget gives
-//! the picture's commands to the scene the page is painted into.
+//! the picture's commands to the scene the page is painted into, and tells
+//! the program, which waits for it with its next: no picture is drawn that
+//! nobody sees, and none is left to be read before the newest.
 
 use std::cell::{Cell, RefCell};
 use std::io::Read;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use horizon_drawing::{
@@ -50,10 +53,19 @@ struct Said {
     wants_paste: bool,
 }
 
+/// The newest picture, and whether it is still to be painted.
+#[derive(Default)]
+struct Newest {
+    scene: anyrender::Scene,
+    unpainted: bool,
+}
+
 /// What the reading thread and the element share.
 #[derive(Default)]
 struct Shown {
-    picture: Mutex<anyrender::Scene>,
+    picture: Mutex<Newest>,
+    /// Whether the element is on the page, as it was last laid out.
+    on_the_page: AtomicBool,
     /// Where text is being edited, in the element's CSS pixels.
     edited_at: Mutex<Option<[f32; 4]>>,
     said: Mutex<Said>,
@@ -113,7 +125,11 @@ fn take_in(output: Output, shown: &Shown, told: &UnboundedSender<String>, wake: 
                 continue;
             }
             FromProgram::Picture { commands } => {
-                *shown.picture.lock().unwrap() = receiving.scene(commands);
+                let scene = receiving.scene(commands);
+                *shown.picture.lock().unwrap() = Newest {
+                    scene,
+                    unpainted: true,
+                };
             }
             FromProgram::Cursor(cursor) => shown.said.lock().unwrap().cursor = Some(cursor),
             FromProgram::EditedAt(area) => *shown.edited_at.lock().unwrap() = area,
@@ -130,7 +146,10 @@ fn take_in(output: Output, shown: &Shown, told: &UnboundedSender<String>, wake: 
 }
 
 /// Paints the newest picture in the element's box.
-struct Picture(Arc<Shown>);
+struct Picture {
+    shown: Arc<Shown>,
+    input: ToInput,
+}
 
 impl horizon_ui::blitz_dom::Widget for Picture {
     fn paint(
@@ -147,9 +166,15 @@ impl horizon_ui::blitz_dom::Widget for Picture {
         // program has drawn the one it is.)
         let whole = Rect::new(0., 0., f64::from(width), f64::from(height));
         scene.push_clip_layer(peniko::Fill::NonZero, Affine::IDENTITY, &whole);
-        let picture = self.0.picture.lock().unwrap();
-        scene.commands.extend_from_slice(&picture.commands);
+        let mut picture = self.shown.picture.lock().unwrap();
+        scene.commands.extend_from_slice(&picture.scene.commands);
         scene.pop_layer();
+        // (Blitz has a widget paint also while its element is off the
+        // page, in a tab that is not shown.)
+        if self.shown.on_the_page.load(Ordering::Relaxed) && std::mem::take(&mut picture.unpainted)
+        {
+            tell(&self.input, &ToProgram::Painted);
+        }
         scene
     }
 }
@@ -234,7 +259,11 @@ pub fn draw(
         cursor_changed: Cell::default(),
     });
     hear(element, &state);
-    element.widget(move || Picture(shown.clone()));
+    let input = state.input.clone();
+    element.widget(move || Picture {
+        shown: shown.clone(),
+        input: input.clone(),
+    });
 
     let owner = Owner::new();
     owner.with(|| {
@@ -243,6 +272,8 @@ pub fn draw(
             if laid_out.cursor_changed.take() {
                 cursor_changed();
             }
+            let on_the_page = page.bounds(element).is_some();
+            (laid_out.shown.on_the_page).store(on_the_page, Ordering::Relaxed);
             // (Whether the window has the desktop's focus is asked with
             // each layout, as a terminal's is.)
             let focused = page.has_focus(element) && crate::window::active();

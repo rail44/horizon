@@ -728,7 +728,10 @@ interface process {
     start: async func(name: string, command: list<string>) -> result<process, string>;
 }
 
-/// An element of a plugin's view that a program draws.
+/// An element of a plugin's view that a program draws: Horizon's own web
+/// extension's page, and made for that alone. What the program says is
+/// `horizon-drawing`'s types as they are, so the host and the program are
+/// built together, and both change with them.
 interface drawing {
     use process.{process};
 

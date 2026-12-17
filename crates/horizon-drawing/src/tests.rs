@@ -1,5 +1,6 @@
-use anyrender::{AntiAliasing, PaintScene as _};
-use peniko::kurbo::{Affine, Rect};
+use anyrender::recording::{BoxShadowCommand, ClipCommand, MaskLayerCommand};
+use anyrender::{AntiAliasing, BoxShadowKind, Glyph, GlyphPixelSnap, MaskMode, PaintScene as _};
+use peniko::kurbo::{Affine, Rect, Shape as _, Stroke};
 use peniko::{Fill, ImageSampler};
 
 use super::*;
@@ -90,6 +91,98 @@ fn a_picture_crosses_and_an_image_crosses_once() {
     let mut more = drawn;
     more.commands.remove(1);
     std::assert_matches!(sending.picture(more)[..], [FromProgram::Picture { .. }]);
+}
+
+/// Each kind of command is read as it was written, the fields anyrender's
+/// own form leaves out or guesses at too.
+#[test]
+fn each_command_is_read_as_it_was_written() {
+    let shape = || Rect::new(0.1, 0.2, 10.3, 10.4).to_path(0.1);
+    let transform = Affine::new([1., 0.1, 0.2, 1., 0.3, -4.]);
+    let gradient = Gradient::new_linear((0., 0.), (0., 10.))
+        .with_stops([Color::from_rgb8(1, 2, 3), Color::from_rgba8(4, 5, 6, 7)]);
+    let image = ImageBrush {
+        image: 7,
+        sampler: ImageSampler::default(),
+    };
+    let mut commands: Vec<Command> = vec![
+        RenderCommand::PushLayer(LayerCommand {
+            fill: Fill::EvenOdd,
+            blend: peniko::Mix::Multiply.into(),
+            alpha: 0.5,
+            transform,
+            clip: shape(),
+            filter: None,
+            backdrop_filter: None,
+        }),
+        RenderCommand::PushClipLayer(ClipCommand {
+            fill: Fill::NonZero,
+            transform,
+            clip: shape(),
+        }),
+        RenderCommand::PushMaskLayer(MaskLayerCommand {
+            fill: Fill::NonZero,
+            mode: MaskMode::Luminance,
+            transform,
+            clip: shape(),
+        }),
+        RenderCommand::PopLayer,
+        RenderCommand::BoxShadow(BoxShadowCommand {
+            transform,
+            box_shape: Rect::new(0., 0., 5., 5.).into(),
+            offset: (1., 2.).into(),
+            spread: 3.,
+            std_dev: 4.,
+            color: Color::BLACK,
+            kind: BoxShadowKind::Outset,
+        }),
+    ];
+    for anti_aliasing in [AntiAliasing::Enabled, AntiAliasing::Disabled] {
+        commands.extend([
+            RenderCommand::Stroke(StrokeCommand {
+                style: Stroke::new(2.).with_dashes(1., [3., 4.]),
+                transform,
+                brush: Brush::Gradient(gradient.clone()),
+                brush_transform: Some(transform),
+                shape: shape(),
+                anti_aliasing,
+            }),
+            RenderCommand::Fill(FillCommand {
+                fill: Fill::EvenOdd,
+                transform,
+                brush: Brush::Image(image),
+                brush_transform: None,
+                shape: shape(),
+                anti_aliasing,
+            }),
+        ]);
+        for pixel_snap in [
+            GlyphPixelSnap::Hinted,
+            GlyphPixelSnap::Baseline,
+            GlyphPixelSnap::None,
+        ] {
+            commands.push(RenderCommand::GlyphRun(GlyphRunCommand {
+                font_data: FontRef { id: 1, index: 2 },
+                font_size: 13.5,
+                pixel_snap,
+                normalized_coords: vec![-3, 400],
+                embolden: (0.5, 0.).into(),
+                style: Fill::NonZero.into(),
+                brush: Brush::Solid(Color::from_rgb8(8, 9, 10)),
+                brush_alpha: 0.9,
+                transform,
+                glyph_transform: Some(transform),
+                glyphs: vec![Glyph {
+                    id: 70_000,
+                    x: 1.5,
+                    y: -2.5,
+                }],
+                anti_aliasing,
+            }));
+        }
+    }
+    let picture = [FromProgram::Picture { commands }];
+    assert_eq!(crossed(&picture), picture);
 }
 
 /// What a program sends is put among the host's own commands: a layer it

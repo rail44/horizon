@@ -7,11 +7,11 @@ publish = false
 
 # Both ends link it: the host, and the program, which is built in a
 # workspace of its own. The scene's types are in what crosses, so both have
-# the same anyrender and peniko.
+# the same anyrender and peniko, and are built together.
 [dependencies]
 anyrender = { version = "0.16", features = ["serde"] }
 peniko = "0.6"
-rmp-serde = "1"
+postcard = { version = "1.2", default-features = false, features = ["alloc"] }
 serde = { version = "1.0", features = ["derive"] }
 # A font's bytes as bytes: serde's own form of a `Vec<u8>` is a number each.
 serde_bytes = "0.11"

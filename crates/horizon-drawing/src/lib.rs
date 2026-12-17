@@ -3,9 +3,9 @@
 //! input and output: the draw commands of each picture one way, and what
 //! the element's person does to it the other.
 //!
-//! A message is MessagePack, its fields by name, after its length as a
-//! little-endian `u32`. The fields are named because anyrender leaves some
-//! of a command's out when they are what they are by default.
+//! A message is its values as `postcard` writes them, after its length as a
+//! little-endian `u32`. Nothing in it says what it is a message of: the
+//! host and the program are built together, from the same types.
 //!
 //! Places and sizes are in CSS pixels from the element's corner, but for a
 //! picture's and [`ToProgram::Shown`]'s, which are in the display's.
@@ -21,6 +21,8 @@ use peniko::{Blob, Color, FontData, Gradient, ImageAlphaType, ImageBrush, ImageD
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+mod commands;
+
 /// The longest a message may be: a longer one is the end of what is read.
 pub const MESSAGE_LIMIT: usize = 256 << 20;
 
@@ -34,6 +36,9 @@ pub enum ToProgram {
         height: u32,
         scale: f32,
     },
+    /// The last picture has been painted: until then the program sends no
+    /// other.
+    Painted,
     /// Whether the keys go to the element.
     Focus(bool),
     Pointer(Pointer),
@@ -66,8 +71,12 @@ pub enum FromProgram {
         #[serde(with = "serde_bytes")]
         bytes: Vec<u8>,
     },
-    /// The element's whole picture, in place of the one before.
-    Picture { commands: Vec<Command> },
+    /// The element's whole picture, in place of the one before. The next
+    /// waits for [`ToProgram::Painted`].
+    Picture {
+        #[serde(with = "commands")]
+        commands: Vec<Command>,
+    },
     /// The pointer's shape over the element, as CSS names it.
     Cursor(Option<String>),
     /// Where text is being edited, as x, y, width and height: nowhere
@@ -146,8 +155,7 @@ pub enum Ime {
 
 /// `message` as it is written.
 pub fn encoded(message: &impl Serialize) -> Vec<u8> {
-    let mut bytes = vec![0; 4];
-    rmp_serde::encode::write_named(&mut bytes, message).expect("a message has a form");
+    let mut bytes = postcard::to_extend(message, vec![0; 4]).expect("a message has a form");
     let length = u32::try_from(bytes.len() - 4).expect("a message is shorter than 4 GiB");
     bytes[..4].copy_from_slice(&length.to_le_bytes());
     bytes
@@ -167,7 +175,7 @@ pub fn read<T: DeserializeOwned>(from: &mut impl Read) -> io::Result<Option<T>> 
     }
     let mut bytes = vec![0; length];
     from.read_exact(&mut bytes)?;
-    (rmp_serde::from_slice(&bytes).map(Some)).map_err(io::Error::other)
+    (postcard::from_bytes(&bytes).map(Some)).map_err(io::Error::other)
 }
 
 /// A draw command as it crosses: its fonts and images by their numbers,

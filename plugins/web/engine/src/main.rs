@@ -124,6 +124,10 @@ struct Page {
     said: Value,
     edited_at: Option<[f32; 4]>,
     sending: Sending,
+    /// Whether something may have changed since the last picture was drawn.
+    changed: bool,
+    /// Whether the host has yet to paint the last picture: the next waits.
+    awaited: bool,
 }
 
 fn main() {
@@ -142,8 +146,9 @@ fn main() {
     });
     let mut page = Page::new(events);
     loop {
-        // (A page that moves by itself is drawn again without an event.)
-        let first = match page.document.inner().is_animating() {
+        // (A page that moves by itself is drawn again without an event, but
+        // not before its last picture is painted.)
+        let first = match !page.awaited && page.document.inner().is_animating() {
             true => match heard.recv_timeout(FRAME) {
                 Ok(event) => Some(event),
                 Err(mpsc::RecvTimeoutError::Timeout) => None,
@@ -199,6 +204,8 @@ impl Page {
             said: Value::Null,
             edited_at: None,
             sending: Sending::default(),
+            changed: true,
+            awaited: false,
         }
     }
 
@@ -212,6 +219,10 @@ impl Page {
     }
 
     fn take(&mut self, event: Event) {
+        if let Event::Host(ToProgram::Painted) = event {
+            return self.awaited = false;
+        }
+        self.changed = true;
         match event {
             Event::Host(ToProgram::Shown {
                 width,
@@ -309,17 +320,23 @@ impl Page {
         self.loading = false;
     }
 
-    /// Lays the page out and writes what has changed of it.
+    /// Lays the page out and writes what has changed of it: its picture too,
+    /// unless the host has yet to paint the last one.
     fn write(&mut self) -> std::io::Result<()> {
         let (width, height, scale) = self.shown;
         let mut messages = Vec::new();
         if width > 0 && height > 0 {
             let now = self.now();
             let _entered = self.runtime.enter();
+            // (Asked before it is laid out, which may end what moves.)
+            self.changed |= self.document.inner().is_animating();
             if self.running {
                 self.document.poll(Some(Context::from_waker(&self.waker)));
             }
             self.document.resolve_and_settle(now, Some(&self.waker));
+        }
+        if width > 0 && height > 0 && self.changed && !self.awaited {
+            self.changed = false;
             let mut scene = Scene::new();
             scene.fill(
                 peniko::Fill::NonZero,
@@ -334,6 +351,7 @@ impl Page {
             blitz_paint::paint_scene(&mut scene, &mut document, 1., width, height, 0, 0);
             drop(document);
             messages = self.sending.picture(scene);
+            self.awaited = matches!(messages.last(), Some(FromProgram::Picture { .. }));
         }
         for error in self.document.take_js_errors() {
             eprintln!("{}: {error}", self.url);
