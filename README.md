@@ -8,7 +8,8 @@ commands.
 ![Horizon with the list of sessions on the left, an AI agent at work and a terminal](docs/screenshot.png)
 
 Horizon is in early development and changes quickly. There are no
-releases yet; it is built from source and used daily on macOS and Linux.
+releases yet, so it has to be built from source. It runs on macOS and
+Linux.
 
 ## Motivation
 
