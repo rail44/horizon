@@ -27,9 +27,8 @@ use crate::agent_display::{
 };
 use crate::agent_model::{
     AgentFrameItem, AgentModel, BackgroundTerminal, MessageRole, Permission, PlanBody,
-    PlanItemStatus, SessionMessage, SessionState, Subagent, ToolCallIdentity, ToolCallStatus,
+    PlanItemStatus, SessionMessage, SessionPhase, Subagent, ToolCallIdentity, ToolCallStatus,
     ToolOutcome, TurnEnd, TurnEndReason, TurnSpan, actionable_pending_approval_identities_in,
-    state_indicates_turn_in_flight,
 };
 
 /// The display model, and the identity behind each approval id it carries.
@@ -80,7 +79,8 @@ pub fn adapt(
     settled: &mut SettledUnits,
 ) -> Adapted {
     let frame = &model.frame;
-    let state = frame.state();
+    let phase = frame.phase;
+    let tool_running = matches!(phase, Some(SessionPhase::Running)) && frame.tool_running();
     let pending = actionable_pending_approval_identities_in(&frame.items);
     let mut approvals = HashMap::new();
     for identity in &pending {
@@ -88,7 +88,7 @@ pub fn adapt(
     }
     let units = units(
         &frame.items,
-        state,
+        phase,
         &pending,
         settled,
         frame.settled_revision,
@@ -98,13 +98,8 @@ pub fn adapt(
             id: approval_id(identity),
         },
         None if matches!(
-            state,
-            Some(
-                SessionState::Running
-                    | SessionState::ToolRunning
-                    | SessionState::Unknown
-                    | SessionState::Busy
-            )
+            phase,
+            Some(SessionPhase::Running | SessionPhase::Unknown | SessionPhase::Busy)
         ) =>
         {
             ComposerMode::Running
@@ -114,7 +109,7 @@ pub fn adapt(
     Adapted {
         transcript: Transcript {
             model: model_label(model),
-            status: status(state, unreachable),
+            status: status(phase, tool_running, unreachable),
             units,
             tasks: task_lines(model, &pending, now_ms),
             composer,
@@ -235,16 +230,16 @@ fn approval_id(identity: &ToolCallIdentity) -> String {
     identity.occurrence_id.clone()
 }
 
-fn status(state: Option<SessionState>, unreachable: bool) -> Status {
+fn status(phase: Option<SessionPhase>, tool_running: bool, unreachable: bool) -> Status {
     if unreachable {
         return Status::Unreachable;
     }
-    match state {
-        Some(SessionState::Running | SessionState::Unknown | SessionState::Busy) => Status::Running,
-        Some(SessionState::ToolRunning) => Status::ToolRunning,
-        Some(SessionState::WaitingForApproval) => Status::WaitingForApproval,
-        Some(SessionState::Terminated) => Status::Terminated,
-        Some(SessionState::Idle) | None => Status::Idle,
+    match phase {
+        Some(SessionPhase::Running) if tool_running => Status::ToolRunning,
+        Some(SessionPhase::Running | SessionPhase::Unknown | SessionPhase::Busy) => Status::Running,
+        Some(SessionPhase::RequiresAction) => Status::WaitingForApproval,
+        Some(SessionPhase::Terminated) => Status::Terminated,
+        Some(SessionPhase::Idle) | None => Status::Idle,
     }
 }
 
@@ -355,7 +350,7 @@ fn task_line(subagent: &Subagent, now_ms: u64) -> Task {
 /// worded before under the same `revision`, and kept there once worded.
 fn units(
     items: &[AgentFrameItem],
-    state: Option<SessionState>,
+    phase: Option<SessionPhase>,
     pending: &[ToolCallIdentity],
     settled: &mut SettledUnits,
     revision: u64,
@@ -368,7 +363,7 @@ fn units(
     for (position, span) in group_into_turns(items).into_iter().enumerate() {
         if span.ended.is_none() {
             units.extend(
-                span_units(items, &span, state, pending)
+                span_units(items, &span, phase, pending)
                     .into_iter()
                     .map(Rc::new),
             );
@@ -421,18 +416,18 @@ fn approvals_on(
 /// output precedes its card and one that arrives after follows it. A
 /// message sent into the session after the first output closes the card
 /// so far (done, without elapsed time) and starts the next one; the span's
-/// end state and elapsed time go to the last card. `state` is the
+/// end state and elapsed time go to the last card. `phase` is the
 /// session's, which only the open span reads.
 fn span_units(
     items: &[AgentFrameItem],
     span: &TurnSpan,
-    state: Option<SessionState>,
+    phase: Option<SessionPhase>,
     pending: &[ToolCallIdentity],
 ) -> Vec<Unit> {
     let mut units = Vec::new();
     let turn_items = &items[span.start..span.end];
     let bursts = segment_bursts(turn_items);
-    let running = span.ended.is_none() && state_indicates_turn_in_flight(state);
+    let running = span.ended.is_none() && phase.is_some_and(SessionPhase::indicates_turn_in_flight);
     let ended = span.ended.as_ref();
     let mut before = Vec::new();
     let mut after = Vec::new();
@@ -512,11 +507,11 @@ fn span_units(
         }
         _ => None,
     });
-    let live = running.then(|| match (live(&parts, thinking, asked), state) {
+    let live = running.then(|| match (live(&parts, thinking, asked), phase) {
         // An approval asked is still to be answered.
         (live @ Live::Approving(_), _) => live,
-        (_, Some(SessionState::Unknown)) => Live::Unknown,
-        (_, Some(SessionState::Busy)) => Live::Busy,
+        (_, Some(SessionPhase::Unknown)) => Live::Unknown,
+        (_, Some(SessionPhase::Busy)) => Live::Busy,
         (live, _) => live,
     });
     let state = match &span.ended {

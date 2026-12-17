@@ -4,23 +4,38 @@
 //! workspace's agent sessions
 //! (`horizon:ui/hosted-sessions`), and provides them to other extensions
 //! and to its own view (`horizon-ext:agent/sessions`).
-#![cfg(target_family = "wasm")]
+pub mod summary;
 
+#[cfg(target_family = "wasm")]
 mod agents;
+#[cfg(target_family = "wasm")]
 mod chooser;
+#[cfg(target_family = "wasm")]
 mod client;
+#[cfg(target_family = "wasm")]
 mod manage;
+#[cfg(target_family = "wasm")]
 mod modal;
+#[cfg(target_family = "wasm")]
 mod options;
+#[cfg(target_family = "wasm")]
 mod past;
+#[cfg(target_family = "wasm")]
 mod picker;
+#[cfg(target_family = "wasm")]
 mod registry;
+#[cfg(target_family = "wasm")]
 mod rpc;
+#[cfg(target_family = "wasm")]
 mod shown;
+#[cfg(target_family = "wasm")]
 mod unstarted;
+#[cfg(target_family = "wasm")]
 mod view;
+#[cfg(target_family = "wasm")]
 mod wait;
 
+#[cfg(target_family = "wasm")]
 #[horizon_ui::plugin(
     name = "agent",
     title = "Agent",
@@ -82,6 +97,7 @@ mod agent {
     use std::rc::Rc;
 
     use crate::client::{self, Session};
+    use crate::summary::{Attention, Shown};
 
     use exports::horizon::ui::hosted_sessions;
     use exports::horizon_ext::agent::sessions;
@@ -276,32 +292,30 @@ mod agent {
 
     /// What the session list shows of `session`.
     fn summary_of(session: &Session) -> hosted_sessions::Summary {
-        let (title, directory, doing, detail) = session.summary();
-        // The reading of its status that is the same for every kind.
-        let attention = match doing.as_str() {
-            "waiting-for-approval" => Some(hosted_sessions::Attention::Approval),
-            "paused" => Some(hosted_sessions::Attention::Input),
-            "failed" => Some(hosted_sessions::Attention::Failed),
-            _ => None,
-        };
+        let summary = session.summary();
+        let shown = Shown::of(summary.doing);
         // An agent of the ACP registry is shown by its entry's name and
         // icon.
-        let shown = crate::registry::shown(session.agent_name());
+        let entry = crate::registry::shown(session.agent_name());
         hosted_sessions::Summary {
-            title,
-            directory,
+            title: summary.title,
+            directory: summary.directory,
             app: Some(
-                shown.name.unwrap_or_else(|| {
+                entry.name.unwrap_or_else(|| {
                     crate::agents::display_name(session.agent_name()).to_string()
                 }),
             ),
-            icon: shown.icon,
-            attention,
-            working: matches!(doing.as_str(), "running" | "running-a-tool"),
-            present: !matches!(doing.as_str(), "loading" | "unavailable" | "terminated"),
-            finished: doing == "completed",
-            doing,
-            detail,
+            icon: entry.icon,
+            attention: shown.attention.map(|attention| match attention {
+                Attention::Approval => hosted_sessions::Attention::Approval,
+                Attention::Input => hosted_sessions::Attention::Input,
+                Attention::Failed => hosted_sessions::Attention::Failed,
+            }),
+            working: shown.working,
+            present: shown.present,
+            finished: shown.finished,
+            doing: shown.word.to_string(),
+            detail: summary.detail,
         }
     }
 

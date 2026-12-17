@@ -447,21 +447,8 @@ pub enum SessionPhase {
     Terminated,
 }
 
-/// The execution state the view labels, derived from the phase and the
-/// tool calls in flight.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SessionState {
-    Running,
-    ToolRunning,
-    WaitingForApproval,
-    Idle,
-    Unknown,
-    Busy,
-    Terminated,
-}
-
-/// The session status shared with the board, combining the execution state
-/// with the retained stop result.
+/// The session status shared with the board, combining the phase and the
+/// tool calls in flight with the retained stop result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionStatus {
     Starting,
